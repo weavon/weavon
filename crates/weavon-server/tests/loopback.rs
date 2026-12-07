@@ -2098,19 +2098,15 @@ fn v1_lint_accepts_text_format_alias() {
 
 #[test]
 fn idle_half_open_connections_do_not_starve_healthz() {
+    // More than the 64 connection workers. Each idle connection holds two
+    // descriptors in this process, so 100 stays under the macOS default
+    // `ulimit -n` of 256.
+    const IDLE: usize = 100;
     let server = bind_server(&config(10).with_compat(CompatMode::Native)).unwrap();
-    let mut idle = Vec::new();
-    for _ in 0..300 {
-        match TcpStream::connect(server.local_addr()) {
-            Ok(stream) => idle.push(stream),
-            Err(_) => break,
-        }
-    }
-    assert!(
-        idle.len() >= 150,
-        "expected many idle connections, opened {}",
-        idle.len()
-    );
+    let idle = (0..IDLE)
+        .map(|_| TcpStream::connect(server.local_addr()))
+        .collect::<std::io::Result<Vec<_>>>()
+        .expect("open idle connections");
     let started = std::time::Instant::now();
     let reply = request(&server, "GET /healthz HTTP/1.1\r\nHost: localhost\r\n\r\n");
     assert_eq!(reply.status, 200, "{}", reply.body());
