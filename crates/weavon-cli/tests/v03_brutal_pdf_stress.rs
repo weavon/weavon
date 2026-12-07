@@ -38,6 +38,8 @@ fn run_weavon(args: &[&str], stdin_bytes: Option<&[u8]>) -> Output {
     let mut cmd = Command::new(WEAVON);
     cmd.args(args)
         .env_remove("XDG_DATA_HOME")
+        // Keep the missing-glyph assertions independent of installed fonts.
+        .env("WEAVON_NO_SYSTEM_FONTS", "1")
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     if stdin_bytes.is_some() {
