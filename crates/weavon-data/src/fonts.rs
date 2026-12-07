@@ -526,7 +526,8 @@ pub struct FontPackSpec {
 }
 
 /// The font packs for scripts that the core fonts do not cover, in the
-/// fallback order of the embedded PDF engine.
+/// default fallback order of the embedded PDF engine. The engine moves the
+/// pack of the document's CJK language first.
 ///
 /// Each file is a static TrueType or name-keyed OpenType font, because the
 /// engine cannot embed CID-keyed CFF fonts and the default instance of a

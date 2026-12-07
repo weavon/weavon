@@ -1437,7 +1437,7 @@ mod tests {
 
     fn test_typeset() -> Result<(Typeset, StyleId)> {
         let mut ctx = Context::pure();
-        let fonts = Fonts::load(&mut ctx, &[], "")?;
+        let fonts = Fonts::load(&mut ctx, &[], None)?;
         let mut ts = Typeset::new(fonts);
         let style = RunStyle {
             size: 11.0,

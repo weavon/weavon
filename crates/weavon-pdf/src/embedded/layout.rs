@@ -10638,7 +10638,7 @@ mod tests {
     #[test]
     fn push_char_broken_segs_handles_thousands_of_zero_width_chars_linearly() {
         let mut ctx = weavon_core::Context::pure();
-        let fonts = Fonts::load(&mut ctx, &[], "").expect("load bundled fonts");
+        let fonts = Fonts::load(&mut ctx, &[], None).expect("load bundled fonts");
         let mut ts = Typeset::new(fonts);
         let style = ts
             .intern(&RunStyle {

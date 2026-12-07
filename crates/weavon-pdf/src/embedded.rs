@@ -28,6 +28,7 @@ mod pack_coverage;
 mod page_import;
 mod pdf;
 mod presets;
+mod system_fonts;
 mod tags;
 
 use std::fmt::Write as _;
@@ -841,11 +842,13 @@ fn font_file(value: &str) -> Option<FontFile> {
         return Some(FontFile {
             path: path.to_owned(),
             index: Some(index),
+            lang: None,
         });
     }
     is_font(value).then(|| FontFile {
         path: value.to_owned(),
         index: None,
+        lang: None,
     })
 }
 
@@ -1223,6 +1226,7 @@ fn render(
                     FontFile {
                         path: value,
                         index: None,
+                        lang: None,
                     },
                 ));
             } else if font::is_bundled_core_family(role, &value) {
@@ -1344,7 +1348,15 @@ fn render(
         effective_info.title = None;
     }
 
-    let fonts = Fonts::load(context, &explicit, &info.lang)?;
+    // Native mode orders the optional font packs and may find an installed
+    // system font for the document's CJK language. Compat mode uses the core
+    // faces only, so it never scans.
+    let cjk = context
+        .compat_mode()
+        .is_native()
+        .then(|| font::document_cjk_lang(doc, &info.lang))
+        .flatten();
+    let fonts = Fonts::load(context, &explicit, cjk)?;
 
     context.check_deadline()?;
     let mut rendered = layout::render(doc, &effective_info, &settings, fonts, context)?;

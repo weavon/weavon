@@ -3,6 +3,16 @@
 This file records each notable change to Weavon. The version numbers follow
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Embedded PDF
+
+- Find installed system CJK fonts in native mode when the font pack for the
+  document's language is absent. The search covers the standard font folders
+  of Windows, macOS and Linux, chooses the face of the document's language
+  from a CJK collection such as Noto Sans CJK, and keeps an installed font
+  pack first. `--sandbox` and `WEAVON_NO_SYSTEM_FONTS=1` disable the search.
+
 ## [0.3.0] - 2026-12-07
 
 This release moves compatibility mode to Pandoc 3.14, adds major embedded PDF,

@@ -39,17 +39,28 @@ impl Fixture {
     }
 
     /// Converts `cjk.md` to an embedded PDF with an empty data folder, so
-    /// that no font pack loads.
+    /// that no font pack loads and no installed system font changes the
+    /// result.
     fn convert(&self, extra: &[&str]) -> Output {
-        Command::new(WEAVON)
+        self.convert_with(extra, false)
+    }
+
+    /// Converts `cjk.md`; `system_fonts` permits the system font discovery.
+    fn convert_with(&self, extra: &[&str], system_fonts: bool) -> Output {
+        let mut command = Command::new(WEAVON);
+        command
             .current_dir(&self.0)
             .args(["cjk.md", "--pdf-engine=embedded", "-o", "out.pdf"])
             .arg("--data-dir")
             .arg(self.path("data"))
             .args(extra)
-            .env_remove("XDG_DATA_HOME")
-            .output()
-            .unwrap()
+            .env_remove("XDG_DATA_HOME");
+        if system_fonts {
+            command.env_remove("WEAVON_NO_SYSTEM_FONTS");
+        } else {
+            command.env("WEAVON_NO_SYSTEM_FONTS", "1");
+        }
+        command.output().unwrap()
     }
 }
 
@@ -393,10 +404,14 @@ fn be16(value: u16) -> [u8; 2] {
     value.to_be_bytes()
 }
 
+fn synthetic_cjk_font() -> Vec<u8> {
+    synthetic_cjk_font_named(SYNTHETIC_NAME)
+}
+
 /// Builds a small valid TrueType font with a square glyph for each
 /// character of [`SYNTHETIC_CHARS`]: the tables `head`, `hhea`, `maxp`,
 /// `hmtx`, `loca`, `glyf`, `cmap` (format 12) and `name`.
-fn synthetic_cjk_font() -> Vec<u8> {
+fn synthetic_cjk_font_named(name: &str) -> Vec<u8> {
     let glyph_count = u16::try_from(SYNTHETIC_CHARS.len() + 1).unwrap();
     let square: Vec<u8> = {
         let mut glyph = Vec::new();
@@ -475,10 +490,7 @@ fn synthetic_cjk_font() -> Vec<u8> {
     cmap.extend(subtable);
 
     // `name`: the family (ID 1) and the PostScript name (ID 6).
-    let text: Vec<u8> = SYNTHETIC_NAME
-        .encode_utf16()
-        .flat_map(u16::to_be_bytes)
-        .collect();
+    let text: Vec<u8> = name.encode_utf16().flat_map(u16::to_be_bytes).collect();
     let length = u16::try_from(text.len()).unwrap();
     let mut name = Vec::new();
     name.extend(be16(0));
@@ -567,6 +579,126 @@ fn a_font_pack_file_in_the_data_folder_gives_the_cjk_glyphs() {
     fs::create_dir_all(&fonts).unwrap();
     fs::write(fonts.join("NanumGothic-Regular.ttf"), synthetic_cjk_font()).unwrap();
     assert_synthetic_font_embeds(&fixture, &[]);
+}
+
+/// Writes a Japanese and a Chinese font pack of the same glyphs but
+/// different PostScript names.
+fn write_two_cjk_packs(fixture: &Fixture) {
+    let fonts = fixture.path("data").join("fonts");
+    fs::create_dir_all(&fonts).unwrap();
+    fs::write(
+        fonts.join("Kosugi-Regular.ttf"),
+        synthetic_cjk_font_named("WeavonJapanese"),
+    )
+    .unwrap();
+    fs::write(
+        fonts.join("ChocolateClassicalSans-Regular.ttf"),
+        synthetic_cjk_font_named("WeavonChinese"),
+    )
+    .unwrap();
+}
+
+/// Returns the text of the PDF as a lossy string.
+fn pdf_text(fixture: &Fixture) -> String {
+    String::from_utf8_lossy(&fs::read(fixture.path("out.pdf")).unwrap()).into_owned()
+}
+
+#[test]
+fn a_chinese_document_uses_the_chinese_font_pack_first() {
+    let fixture = Fixture::new("pack-order-zh");
+    write_two_cjk_packs(&fixture);
+    fs::write(fixture.path("cjk.md"), "\u{4E2D}\n").unwrap();
+    let output = fixture.convert(&[]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let body = pdf_text(&fixture);
+    assert!(
+        body.contains("+WeavonChinese"),
+        "the Chinese pack comes first"
+    );
+    assert!(
+        !body.contains("+WeavonJapanese"),
+        "the Japanese pack stays unused"
+    );
+}
+
+#[test]
+fn a_japanese_document_uses_the_japanese_font_pack_first() {
+    let fixture = Fixture::new("pack-order-ja");
+    write_two_cjk_packs(&fixture);
+    // Hiragana selects Japanese even though only the Han glyph is in the font.
+    fs::write(fixture.path("cjk.md"), "\u{3053}\u{308C}\u{306F}\u{65E5}\n").unwrap();
+    let output = fixture.convert(&[]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let body = pdf_text(&fixture);
+    assert!(
+        body.contains("+WeavonJapanese"),
+        "the Japanese pack comes first"
+    );
+    assert!(
+        !body.contains("+WeavonChinese"),
+        "the Chinese pack stays unused"
+    );
+}
+
+/// A system CJK font that the discovery finds on this platform.
+fn system_cjk_font() -> Option<&'static Path> {
+    #[cfg(target_os = "windows")]
+    const PATHS: &[&str] = &[
+        "C:/Windows/Fonts/msyh.ttc",
+        "C:/Windows/Fonts/simhei.ttf",
+        "C:/Windows/Fonts/simsun.ttc",
+    ];
+    #[cfg(target_os = "macos")]
+    const PATHS: &[&str] = &[
+        "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
+        "/System/Library/Fonts/Supplemental/Songti.ttc",
+        "/System/Library/Fonts/Hiragino Sans GB.ttc",
+    ];
+    #[cfg(all(unix, not(target_os = "macos")))]
+    const PATHS: &[&str] = &[
+        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
+    ];
+    #[cfg(not(any(unix, target_os = "windows")))]
+    const PATHS: &[&str] = &[];
+    PATHS
+        .iter()
+        .map(|path| Path::new(*path))
+        .find(|path| path.is_file())
+}
+
+#[test]
+fn a_system_cjk_font_is_used_without_a_pack() {
+    if system_cjk_font().is_none() {
+        eprintln!("skipped: no system CJK font");
+        return;
+    }
+    let fixture = Fixture::new("system-font");
+    fs::write(fixture.path("cjk.md"), "\u{4E2D}\n").unwrap();
+    let output = fixture.convert_with(&[], true);
+    let errors = stderr(&output);
+    assert!(output.status.success(), "{errors}");
+    assert!(!errors.contains("W_PDF_GLYPH_MISSING"), "{errors}");
+    assert!(is_pdf(&fixture.path("out.pdf")));
+}
+
+#[test]
+fn the_language_metadata_overrides_the_script() {
+    let fixture = Fixture::new("pack-order-tag");
+    write_two_cjk_packs(&fixture);
+    fs::write(
+        fixture.path("cjk.md"),
+        "---\nlang: zh-CN\n---\n\n\u{3053}\u{308C}\u{306F}\u{65E5}\n",
+    )
+    .unwrap();
+    let output = fixture.convert(&[]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let body = pdf_text(&fixture);
+    assert!(
+        body.contains("+WeavonChinese"),
+        "the language metadata selects the Chinese pack"
+    );
 }
 
 /// Joins single fonts into a font collection (`ttcf` version 1.0). The
