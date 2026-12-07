@@ -33,6 +33,8 @@ cargo clippy --workspace --all-targets --quiet -- -D warnings
 step "documentation"
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --quiet
 target_dir="${CARGO_TARGET_DIR:-target}"
+# `cargo test` does not rebuild the staticlib that the C ABI tests link against.
+cargo build --quiet -p weavon-c
 # The conformance test also checks the local baseline. The harness program does not.
 if $update_spec && [ ! -e target/harness/local-baseline.json ]; then
   step "tests without the conformance suite"
