@@ -701,6 +701,24 @@ fn the_language_metadata_overrides_the_script() {
     );
 }
 
+#[test]
+fn the_traditional_chinese_metadata_uses_the_chinese_pack_first() {
+    let fixture = Fixture::new("pack-order-tag-tw");
+    write_two_cjk_packs(&fixture);
+    fs::write(
+        fixture.path("cjk.md"),
+        "---\nlang: zh-TW\n---\n\n\u{3053}\u{308C}\u{306F}\u{65E5}\n",
+    )
+    .unwrap();
+    let output = fixture.convert(&[]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let body = pdf_text(&fixture);
+    assert!(
+        body.contains("+WeavonChinese"),
+        "the Traditional Chinese tag selects the Chinese pack"
+    );
+}
+
 /// Joins single fonts into a font collection (`ttcf` version 1.0). The
 /// table offsets of each font change to offsets from the start of the
 /// collection file, as the format requires.

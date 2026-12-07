@@ -316,7 +316,7 @@ impl Fonts {
             return Self::core();
         }
         for (role, file) in explicit {
-            match read_faces(context, *role, file, true) {
+            match read_faces(context, *role, file, true, false) {
                 Ok(faces) => extras.extend(faces),
                 Err(error) if error.bitmap_only => {
                     context.emit_diagnostic(
@@ -350,31 +350,31 @@ impl Fonts {
         // A pack for the document's language makes system discovery
         // unnecessary. Discovery stays in native mode and never reads a file
         // under `--sandbox`.
-        let system = match lang {
+        let discovered = match lang {
             Some(lang) if !primary_pack_exists(context, user_data_dir.as_deref(), lang) => {
                 system_fonts::discover(context, lang)
             }
             _ => Vec::new(),
         };
+        // A TrueType system font keeps the PDF subsettable, so it wins over a
+        // CFF collection that embeds whole. The first CFF candidate stays as
+        // a fallback for a machine without a TrueType font for the language.
+        let (system, mut system_faces) = match choose_system_font(context, &discovered) {
+            Some((file, faces)) => (vec![file], Some(faces)),
+            None => (Vec::new(), None),
+        };
         // Optional packs load in language-aware fallback order, with the
         // discovered system font after the pack of the document language. A
         // missing pack is silent, while an existing pack that fails to read
         // or parse emits `W_PDF_FONT_UNAVAILABLE`.
-        let mut system_loaded = false;
         for file in fallback_files(user_data_dir.as_deref(), lang, system) {
             if file.lang.is_some() {
-                // The discovered files are best-effort: the first one that
-                // loads joins the fallback chain.
-                if system_loaded {
-                    continue;
-                }
-                if let Ok(faces) = read_faces(context, Role::Fallback, &file, false) {
-                    system_loaded = true;
+                if let Some(faces) = system_faces.take() {
                     extras.extend(faces);
                 }
                 continue;
             }
-            match read_faces(context, Role::Fallback, &file, false) {
+            match read_faces(context, Role::Fallback, &file, false, false) {
                 Ok(faces) => extras.extend(faces),
                 Err(error) if error.missing => {}
                 Err(error) => {
@@ -1109,6 +1109,9 @@ pub(super) struct FontFile {
     pub(super) lang: Option<CjkLang>,
 }
 
+/// The faces that one font file contributes to the fallback chain.
+type LoadedFaces = Vec<(Role, Arc<FaceData>)>;
+
 /// The paths of the font packs in the user data folder, in default fallback
 /// order (Japanese, Chinese, Korean, Arabic, math).
 pub(super) fn font_pack_paths(user_data_dir: &str) -> Vec<String> {
@@ -1181,20 +1184,57 @@ fn fallback_files(
     files
 }
 
-/// The CJK language of a document, which selects the first font pack.
+/// Returns the first discovered font file that loads, with its faces. A
+/// TrueType face wins because it subsets; the first CFF collection is kept
+/// only when every candidate is CFF. Discovery is opportunistic, so a file
+/// that does not load gives no warning.
+fn choose_system_font(
+    context: &mut Context,
+    files: &[FontFile],
+) -> Option<(FontFile, LoadedFaces)> {
+    let mut cff = None;
+    for file in files {
+        let Ok(faces) = read_faces(context, Role::Fallback, file, false, true) else {
+            continue;
+        };
+        if faces.is_empty() {
+            continue;
+        }
+        if faces.iter().all(|(_, face)| !face.is_cff()) {
+            return Some((file.clone(), faces));
+        }
+        if cff.is_none() {
+            cff = Some((file.clone(), faces));
+        }
+    }
+    cff
+}
+
+/// The CJK language of a document, which selects the first font pack and
+/// the face of a collection.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum CjkLang {
-    Chinese,
+    ChineseSimplified,
+    ChineseTraditional,
     Japanese,
     Korean,
 }
 
 impl CjkLang {
     /// Returns the language of a BCP-47 tag, for example `zh-Hans` or
-    /// `ko-KR`, or `None` for another language.
+    /// `ko-KR`, or `None` for another language. A `zh` tag without a script
+    /// or region subtag is Simplified Chinese.
     fn from_tag(tag: &str) -> Option<Self> {
-        match tag.split(['-', '_']).next()?.to_ascii_lowercase().as_str() {
-            "zh" => Some(Self::Chinese),
+        let mut parts = tag.split(['-', '_']);
+        let primary = parts.next()?.to_ascii_lowercase();
+        match primary.as_str() {
+            "zh" => {
+                let subtag = parts.next().unwrap_or("").to_ascii_lowercase();
+                Some(match subtag.as_str() {
+                    "hant" | "tw" | "hk" | "mo" => Self::ChineseTraditional,
+                    _ => Self::ChineseSimplified,
+                })
+            }
             "ja" => Some(Self::Japanese),
             "ko" => Some(Self::Korean),
             _ => None,
@@ -1204,7 +1244,7 @@ impl CjkLang {
     /// The id of the font pack for the language, as in `FONT_PACKS`.
     fn pack(self) -> &'static str {
         match self {
-            Self::Chinese => "chinese",
+            Self::ChineseSimplified | Self::ChineseTraditional => "chinese",
             Self::Japanese => "japanese",
             Self::Korean => "korean",
         }
@@ -1214,7 +1254,9 @@ impl CjkLang {
     /// `FONT_PACKS`, so it keeps the default order.
     fn preferred_packs(self) -> &'static [&'static str] {
         match self {
-            Self::Chinese => &["chinese", "japanese", "korean", "arabic", "math"],
+            Self::ChineseSimplified | Self::ChineseTraditional => {
+                &["chinese", "japanese", "korean", "arabic", "math"]
+            }
             Self::Korean => &["korean", "chinese", "japanese", "arabic", "math"],
             Self::Japanese => &[],
         }
@@ -1274,7 +1316,7 @@ pub(super) fn document_cjk_lang(doc: &Pandoc, tag: &str) -> Option<CjkLang> {
     } else if counts.hangul > 0 {
         Some(CjkLang::Korean)
     } else if counts.han > 0 {
-        Some(CjkLang::Chinese)
+        Some(CjkLang::ChineseSimplified)
     } else {
         None
     }
@@ -1532,19 +1574,15 @@ impl From<FontError> for FontLoadError {
 fn regular_face(collection: &Collection<'_>, lang: Option<CjkLang>) -> Option<usize> {
     if let Some(lang) = lang
         && collection.is_collection()
-        && let Some((_, index)) = (0..collection.len())
+        && let Some((_, _, index)) = (0..collection.len())
             .filter_map(|index| {
                 let face = collection.face(index).ok()?;
-                let style = face.style();
-                if style.is_bold() || style.italic {
-                    return None;
-                }
                 let score = [face.postscript_name(), face.family_name()]
                     .into_iter()
                     .flatten()
                     .filter_map(|name| language_score(&name, lang))
                     .min()?;
-                Some((score, index))
+                Some((score, style_distance_regular(face.style()), index))
             })
             .min()
     {
@@ -1554,8 +1592,9 @@ fn regular_face(collection: &Collection<'_>, lang: Option<CjkLang>) -> Option<us
 }
 
 /// Returns the position of the first language marker in a face name, or
-/// `None`. A smaller position is a better match; the markers of a
-/// Traditional Chinese face follow the Simplified Chinese markers.
+/// `None`. A smaller position is a better match. A face of the requested
+/// Chinese variant comes before a generic Chinese family, and both come
+/// before the other variant.
 pub(super) fn language_score(name: &str, lang: CjkLang) -> Option<usize> {
     let lower = name.to_ascii_lowercase();
     let words: Vec<&str> = lower
@@ -1563,25 +1602,61 @@ pub(super) fn language_score(name: &str, lang: CjkLang) -> Option<usize> {
         .filter(|word| !word.is_empty())
         .collect();
     let markers: &[&str] = match lang {
-        CjkLang::Chinese => &[
+        CjkLang::ChineseSimplified => &[
             "sc",
             "cn",
             "gb",
             "hans",
-            "hk",
-            "tc",
-            "tw",
-            "big5",
-            "traditional",
-            "song",
+            "sg",
+            "simsun",
             "songti",
+            "song",
             "hei",
             "simhei",
             "heiti",
             "yahei",
+            "dengxian",
+            "pingfang",
+            "tc",
+            "tw",
+            "hk",
+            "mo",
+            "big5",
+            "hant",
+            "traditional",
+            "jhenghei",
+            "mingliu",
+            "pmingliu",
             "ming",
             "kai",
+        ],
+        CjkLang::ChineseTraditional => &[
+            "tc",
+            "tw",
+            "hk",
+            "mo",
+            "big5",
+            "hant",
+            "traditional",
+            "jhenghei",
+            "mingliu",
+            "pmingliu",
+            "ming",
+            "songti",
+            "song",
+            "kai",
+            "hei",
+            "simhei",
+            "heiti",
+            "yahei",
             "dengxian",
+            "pingfang",
+            "simsun",
+            "sc",
+            "cn",
+            "gb",
+            "hans",
+            "sg",
         ],
         CjkLang::Japanese => &[
             "jp", "japan", "gothic", "mincho", "meiryo", "hiragino", "ipag", "ipam", "takao",
@@ -1595,6 +1670,7 @@ pub(super) fn language_score(name: &str, lang: CjkLang) -> Option<usize> {
             "gulim",
             "batang",
             "dotum",
+            "applegothic",
             "applesdgothic",
         ],
     };
@@ -1612,7 +1688,8 @@ fn read_faces(
     role: Role,
     file: &FontFile,
     explicit: bool,
-) -> std::result::Result<Vec<(Role, Arc<FaceData>)>, FontLoadError> {
+    quiet: bool,
+) -> std::result::Result<LoadedFaces, FontLoadError> {
     // A collection can hold many faces, so the read limit is the collection
     // limit. The parser applies the smaller limit of a single font.
     let limits = FontLimits::default();
@@ -1678,17 +1755,19 @@ fn read_faces(
                     bitmap_only: true,
                 });
             }
-            context.emit_diagnostic(
-                Diagnostic::warning("W_PDF_FONT_BITMAP_ONLY", reason).with_help(
-                    "Use a TrueType (`glyf`) or OpenType (`CFF`) vector font for PDF embedding.",
-                ),
-            );
+            if !quiet {
+                context.emit_diagnostic(
+                    Diagnostic::warning("W_PDF_FONT_BITMAP_ONLY", reason).with_help(
+                        "Use a TrueType (`glyf`) or OpenType (`CFF`) vector font for PDF embedding.",
+                    ),
+                );
+            }
             if role == Role::Main {
                 break;
             }
             continue;
         }
-        if let Some(face) = usable_face(context, &name, face) {
+        if let Some(face) = usable_face(context, &name, face, quiet) {
             out.push((role, face));
         } else if role == Role::Main {
             break;
@@ -1701,17 +1780,24 @@ fn read_faces(
 /// charset does not give one CID for each glyph gives `W_PDF_FONT_CID_KEYED`
 /// and does not load: the PDF selects the glyphs of such a font by CID, so
 /// without the map its glyphs would show wrong.
-fn usable_face(context: &mut Context, path: &str, face: FaceData) -> Option<Arc<FaceData>> {
+fn usable_face(
+    context: &mut Context,
+    path: &str,
+    face: FaceData,
+    quiet: bool,
+) -> Option<Arc<FaceData>> {
     if face.is_cid_keyed_cff() && face.face().cid_map().is_none() {
-        context.emit_diagnostic(
-            Diagnostic::warning(
-                "W_PDF_FONT_CID_KEYED",
-                format!(
-                    "The font file {path} has CID-keyed CFF outlines with a charset that the embedded PDF engine cannot map. It uses the other fonts."
-                ),
-            )
-            .with_help("Use a TrueType font, a name-keyed OpenType CFF font or a CID-keyed font with a valid charset."),
-        );
+        if !quiet {
+            context.emit_diagnostic(
+                Diagnostic::warning(
+                    "W_PDF_FONT_CID_KEYED",
+                    format!(
+                        "The font file {path} has CID-keyed CFF outlines with a charset that the embedded PDF engine cannot map. It uses the other fonts."
+                    ),
+                )
+                .with_help("Use a TrueType font, a name-keyed OpenType CFF font or a CID-keyed font with a valid charset."),
+            );
+        }
         return None;
     }
     Some(Arc::new(face))
@@ -1877,7 +1963,7 @@ mod tests {
         let face = FaceData::new(cid, &FontLimits::default()).unwrap();
         assert!(face.is_cff() && face.is_cid_keyed_cff());
         let mut context = Context::pure();
-        assert!(usable_face(&mut context, "cid.otf", face).is_none());
+        assert!(usable_face(&mut context, "cid.otf", face, false).is_none());
         let codes: Vec<&str> = context
             .diagnostics()
             .iter()
@@ -1889,7 +1975,7 @@ mod tests {
         let face = FaceData::new(named, &FontLimits::default()).unwrap();
         assert!(face.is_cff() && !face.is_cid_keyed_cff());
         let mut context = Context::pure();
-        assert!(usable_face(&mut context, "named.otf", face).is_some());
+        assert!(usable_face(&mut context, "named.otf", face, false).is_some());
         assert!(context.diagnostics().is_empty());
     }
 
@@ -2061,11 +2147,48 @@ mod tests {
     }
 
     #[test]
+    fn the_regular_weight_wins_over_light() {
+        let light = FaceStyle {
+            weight: 300,
+            ..FaceStyle::REGULAR
+        };
+        let regular = FaceStyle::REGULAR;
+        let rank = |index, style| (0usize, style_distance_regular(style), index);
+        // `Songti.ttc` face 6 is Regular and face 3 is Light.
+        assert!(rank(6, regular) < rank(3, light));
+        assert!(rank(0, regular) < rank(1, regular));
+    }
+
+    #[test]
+    fn the_system_font_selection_skips_missing_files() {
+        let mut host = weavon_core::PureHost::default();
+        host.files
+            .insert("/fonts/arimo.ttf".into(), arimo_regular().to_vec());
+        let mut context = Context::new(Box::new(host)).with_compat(weavon_core::CompatMode::Native);
+        let file = |path: &str| FontFile {
+            path: path.into(),
+            index: None,
+            lang: Some(CjkLang::ChineseSimplified),
+        };
+        let chosen = choose_system_font(
+            &mut context,
+            &[file("/fonts/missing.ttf"), file("/fonts/arimo.ttf")],
+        )
+        .expect("the loadable font");
+        assert_eq!(chosen.0.path, "/fonts/arimo.ttf");
+        assert_eq!(chosen.1.len(), 1);
+        assert!(
+            choose_system_font(&mut context, &[file("/fonts/missing.ttf")]).is_none(),
+            "a missing candidate gives no system font"
+        );
+    }
+
+    #[test]
     fn the_document_language_puts_its_fonts_first() {
         let system = |path: &str| FontFile {
             path: path.into(),
             index: None,
-            lang: Some(CjkLang::Chinese),
+            lang: Some(CjkLang::ChineseSimplified),
         };
         let names = |lang, system| -> Vec<String> {
             fallback_files(Some("/data"), lang, system)
@@ -2082,7 +2205,17 @@ mod tests {
         ];
         assert_eq!(names(None, Vec::new()), default);
         assert_eq!(
-            names(Some(CjkLang::Chinese), Vec::new()),
+            names(Some(CjkLang::ChineseSimplified), Vec::new()),
+            [
+                "/data/fonts/ChocolateClassicalSans-Regular.ttf",
+                "/data/fonts/Kosugi-Regular.ttf",
+                "/data/fonts/NanumGothic-Regular.ttf",
+                "/data/fonts/DroidNaskh-Regular.ttf",
+                "/data/fonts/STIXTwoMath-Regular.otf",
+            ]
+        );
+        assert_eq!(
+            names(Some(CjkLang::ChineseTraditional), Vec::new()),
             [
                 "/data/fonts/ChocolateClassicalSans-Regular.ttf",
                 "/data/fonts/Kosugi-Regular.ttf",
@@ -2114,7 +2247,10 @@ mod tests {
         // A system font comes after the pack of its language and before the
         // packs of the other languages.
         assert_eq!(
-            names(Some(CjkLang::Chinese), vec![system("/sys/zh.ttc")]),
+            names(
+                Some(CjkLang::ChineseSimplified),
+                vec![system("/sys/zh.ttc")]
+            ),
             [
                 "/data/fonts/ChocolateClassicalSans-Regular.ttf",
                 "/sys/zh.ttc",
@@ -2126,7 +2262,11 @@ mod tests {
         );
         // Without a data folder the system font is the only fallback.
         assert_eq!(
-            fallback_files(None, Some(CjkLang::Chinese), vec![system("/sys/zh.ttc")]),
+            fallback_files(
+                None,
+                Some(CjkLang::ChineseSimplified),
+                vec![system("/sys/zh.ttc")]
+            ),
             vec![system("/sys/zh.ttc")]
         );
         // The sandbox path list stays complete and independent of language.
@@ -2145,7 +2285,7 @@ mod tests {
         };
         assert_eq!(
             document_cjk_lang(&doc("这是一篇中文文档。"), "en"),
-            Some(CjkLang::Chinese)
+            Some(CjkLang::ChineseSimplified)
         );
         assert_eq!(
             document_cjk_lang(&doc("これは日本語の文書です。"), "en"),
@@ -2158,12 +2298,20 @@ mod tests {
         // The language tag wins over the text.
         assert_eq!(
             document_cjk_lang(&doc("日本語の文書"), "zh-Hans"),
-            Some(CjkLang::Chinese)
+            Some(CjkLang::ChineseSimplified)
+        );
+        assert_eq!(
+            document_cjk_lang(&doc("漢字"), "zh-TW"),
+            Some(CjkLang::ChineseTraditional)
+        );
+        assert_eq!(
+            document_cjk_lang(&doc("漢字"), "zh-Hant-HK"),
+            Some(CjkLang::ChineseTraditional)
         );
         // Katakana alone is not enough: Chinese text often quotes Japanese.
         assert_eq!(
             document_cjk_lang(&doc("中文 テスト"), "en"),
-            Some(CjkLang::Chinese)
+            Some(CjkLang::ChineseSimplified)
         );
         assert_eq!(document_cjk_lang(&doc("plain text"), "en"), None);
     }
@@ -2177,7 +2325,10 @@ mod tests {
                 "# 中文注释\nprint('你好')".into(),
             )))],
         };
-        assert_eq!(document_cjk_lang(&doc, "en"), Some(CjkLang::Chinese));
+        assert_eq!(
+            document_cjk_lang(&doc, "en"),
+            Some(CjkLang::ChineseSimplified)
+        );
     }
 
     #[test]
@@ -2212,12 +2363,33 @@ mod tests {
 
     #[test]
     fn font_pack_paths_order_cjk_by_lang() {
-        assert_eq!(CjkLang::from_tag("zh-CN"), Some(CjkLang::Chinese));
+        assert_eq!(CjkLang::from_tag("zh-CN"), Some(CjkLang::ChineseSimplified));
+        assert_eq!(
+            CjkLang::from_tag("zh-Hans"),
+            Some(CjkLang::ChineseSimplified)
+        );
+        assert_eq!(CjkLang::from_tag("zh"), Some(CjkLang::ChineseSimplified));
+        assert_eq!(
+            CjkLang::from_tag("zh-TW"),
+            Some(CjkLang::ChineseTraditional)
+        );
+        assert_eq!(
+            CjkLang::from_tag("zh-Hant"),
+            Some(CjkLang::ChineseTraditional)
+        );
+        assert_eq!(
+            CjkLang::from_tag("zh-HK"),
+            Some(CjkLang::ChineseTraditional)
+        );
+        assert_eq!(
+            CjkLang::from_tag("zh-MO"),
+            Some(CjkLang::ChineseTraditional)
+        );
         assert_eq!(CjkLang::from_tag("ja-JP"), Some(CjkLang::Japanese));
         assert_eq!(CjkLang::from_tag("ko_KR"), Some(CjkLang::Korean));
         assert_eq!(CjkLang::from_tag("en-US"), None);
 
-        let zh = font_pack_paths_for_lang("/data", Some(CjkLang::Chinese));
+        let zh = font_pack_paths_for_lang("/data", Some(CjkLang::ChineseSimplified));
         assert!(
             zh[0].ends_with("ChocolateClassicalSans-Regular.ttf"),
             "{zh:?}"
@@ -2285,7 +2457,7 @@ mod tests {
             ctx
         };
         let mut zh_ctx = make_ctx();
-        let zh_fonts = Fonts::load(&mut zh_ctx, &[], Some(CjkLang::Chinese)).unwrap();
+        let zh_fonts = Fonts::load(&mut zh_ctx, &[], Some(CjkLang::ChineseSimplified)).unwrap();
         // faces[0..3] are core; faces[3] is the first loaded pack.
         assert_eq!(
             zh_fonts.faces[3].data.postscript_name(),

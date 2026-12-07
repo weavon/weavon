@@ -12,6 +12,10 @@ This file records each notable change to Weavon. The version numbers follow
   of Windows, macOS and Linux, chooses the face of the document's language
   from a CJK collection such as Noto Sans CJK, and keeps an installed font
   pack first. `--sandbox` and `WEAVON_NO_SYSTEM_FONTS=1` disable the search.
+- Match Simplified and Traditional Chinese separately, choose the Regular
+  weight in a collection that also holds lighter or heavier faces, and prefer
+  a subsettable TrueType system font over a CFF collection that embeds whole.
+  Font names are normalized to NFC, so decomposed macOS names match.
 
 ## [0.3.0] - 2026-12-07
 
