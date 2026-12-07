@@ -59,10 +59,18 @@ impl Renderer<'_> {
                 let mark = if adjacent { "**" } else { "*" };
                 wrap(mark, body, mark)
             }
-            Inline::Emph(body) => {
-                let mark = if adjacent { "__" } else { "_" };
-                wrap(mark, body, mark)
-            }
+            // Asciidoctor cannot open a constrained `*` right after `_`, so
+            // emphasis around strong is written with strong outside.
+            Inline::Emph(body) => match body.as_slice() {
+                [Inline::Strong(inner)] => {
+                    let mark = if adjacent { "**" } else { "*" };
+                    hcat([literal(mark), wrap("_", inner, "_"), literal(mark)])
+                }
+                _ => {
+                    let mark = if adjacent { "__" } else { "_" };
+                    wrap(mark, body, mark)
+                }
+            },
             Inline::Strikeout(body) => wrap("[line-through]#", body, "#"),
             Inline::Underline(body) => wrap("[.underline]#", body, "#"),
             Inline::Superscript(body) | Inline::Subscript(body) => {
