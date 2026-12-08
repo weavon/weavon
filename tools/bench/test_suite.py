@@ -7,6 +7,7 @@ import copy
 import hashlib
 import io
 import json
+import os
 import pathlib
 import subprocess
 import sys
@@ -21,6 +22,8 @@ if str(BENCH_DIR) not in sys.path:
     sys.path.insert(0, str(BENCH_DIR))
 
 import suite as bench_suite  # noqa: E402
+import make_inputs  # noqa: E402
+import pdf_engines  # noqa: E402
 import verify_results  # noqa: E402
 
 
@@ -408,6 +411,83 @@ class CommittedResultsTests(unittest.TestCase):
             self.assertEqual(errors, [], f"{path.name} failed validation:\n" + "\n".join(errors))
         self.assertIn("macos-arm64", platforms)
         self.assertIn("linux-x86_64", platforms)
+
+
+class InputReproducibilityTests(unittest.TestCase):
+    def _sha256_bytes(self, raw: bytes) -> str:
+        return hashlib.sha256(raw).hexdigest()
+
+    def test_text_and_pdf_inputs_match_generator_sha256(self) -> None:
+        inputs_dir = ROOT / "benchmarks" / "inputs"
+        expected_texts = {
+            inputs_dir / "suite-1m.md": make_inputs.markdown(make_inputs.SUITE_SCALES["md"]),
+            inputs_dir / "pdf" / "short-note.md": pdf_engines.short_note_markdown(),
+            inputs_dir / "pdf" / "short-note.tex": pdf_engines.short_note_latex(),
+            inputs_dir / "pdf" / "short-note.typ": pdf_engines.short_note_typst(),
+            inputs_dir / "pdf" / "tech-report.md": pdf_engines.tech_report_markdown(),
+            inputs_dir / "pdf" / "tech-report.tex": pdf_engines.tech_report_latex(),
+            inputs_dir / "pdf" / "tech-report.typ": pdf_engines.tech_report_typst(),
+        }
+        for path, generated in expected_texts.items():
+            with self.subTest(path=str(path.relative_to(ROOT))):
+                self.assertEqual(
+                    self._sha256_bytes(path.read_bytes()),
+                    self._sha256_bytes(generated.encode("utf-8")),
+                )
+
+    def test_converted_inputs_match_weavon_and_oracle_when_available(self) -> None:
+        inputs_dir = ROOT / "benchmarks" / "inputs"
+        weavon = pdf_engines.find_executable(
+            os.environ.get("WEAVON_BIN"),
+            [
+                ROOT / "target" / "debug" / "weavon",
+                ROOT / "target" / "release" / "weavon",
+                ROOT / "target" / "dist" / "weavon",
+            ],
+            "weavon",
+        )
+        if weavon is not None:
+            for name, fmt in (("suite-1m.html", "html"), ("suite-1m.tex", "latex")):
+                scale = make_inputs.SUITE_SCALES["html" if fmt == "html" else "tex"]
+                out = subprocess.run(
+                    [str(weavon), "--compat=pandoc-3.14", "-f", "markdown", "-t", fmt],
+                    input=make_inputs.markdown(scale).encode("utf-8"),
+                    capture_output=True,
+                    check=True,
+                ).stdout
+                if fmt == "latex":
+                    out = out.replace(b"\\begin{description}\n\\tightlist\n", b"\\begin{description}\n")
+                self.assertEqual(
+                    self._sha256_bytes((inputs_dir / name).read_bytes()),
+                    self._sha256_bytes(out),
+                    f"{name} drifted from make_inputs.py output",
+                )
+            docx_out = subprocess.run(
+                [str(weavon), "--compat=pandoc-3.14", "-f", "markdown", "-t", "docx"],
+                input=make_inputs.markdown(make_inputs.SUITE_SCALES["docx"]).encode("utf-8"),
+                capture_output=True,
+                check=True,
+            ).stdout
+            with zipfile.ZipFile(inputs_dir / "suite-106k.docx") as z_repo, zipfile.ZipFile(io.BytesIO(docx_out)) as z_gen:
+                self.assertEqual(
+                    self._sha256_bytes(z_repo.read("word/document.xml")),
+                    self._sha256_bytes(z_gen.read("word/document.xml")),
+                    "suite-106k.docx word/document.xml drifted from make_inputs.py output",
+                )
+
+        oracle = os.environ.get("WEAVON_ORACLE_PANDOC")
+        if oracle and pathlib.Path(oracle).is_file():
+            json_out = subprocess.run(
+                [oracle, "-f", "markdown", "-t", "json"],
+                input=make_inputs.markdown(make_inputs.SUITE_SCALES["json"]).encode("utf-8"),
+                capture_output=True,
+                check=True,
+            ).stdout
+            self.assertEqual(
+                self._sha256_bytes((inputs_dir / "suite-1m.json").read_bytes()),
+                self._sha256_bytes(json_out),
+                "suite-1m.json drifted from make_inputs.py output",
+            )
 
 
 if __name__ == "__main__":
