@@ -590,6 +590,41 @@ fn a_font_without_a_font_matrix_keeps_its_units_per_em() {
 }
 
 #[test]
+fn the_font_matrix_of_a_subset_is_one_over_units_per_em_for_each_units_per_em() {
+    // The subset writes real numbers with 9 significant digits, so the
+    // relative error is at most half a unit in the 9th digit. CoreGraphics
+    // draws wrong glyphs when the FontMatrix real number has 18 or more
+    // characters, so the text of each number stays at 17 or fewer.
+    let cff = name_keyed(&[vec![14], simple_glyph()], &[], &[]);
+    for upem in 16..=16384u16 {
+        let font = sfnt(tag::CFF, cff.clone(), &[500, 600], upem);
+        let f = face(&font);
+        let sub = subset(&f, &GlyphSet::from([(GlyphId(1), vec!['x'])])).unwrap();
+        let d = dicts(&sub.bytes);
+        let matrix = super::parse::find(&d.top, super::parse::op::FONT_MATRIX);
+        if upem == 1000 {
+            assert!(matrix.is_none());
+            continue;
+        }
+        let xx = &matrix.unwrap()[0];
+        let error = (xx.value() * f64::from(upem) - 1.0).abs();
+        assert!(error <= 5e-9, "unitsPerEm {upem}: relative error {error}");
+        let super::parse::Operand::Real { bytes, .. } = xx else {
+            panic!("unitsPerEm {upem}: the FontMatrix value is not a real number")
+        };
+        let characters = bytes[1..]
+            .iter()
+            .flat_map(|b| [b >> 4, b & 0xF])
+            .take_while(|&n| n != 0xF)
+            .count();
+        assert!(
+            characters <= 17,
+            "unitsPerEm {upem}: {characters} characters"
+        );
+    }
+}
+
+#[test]
 fn a_real_number_with_an_undefined_nibble_is_an_error() {
     // FontMatrix [0.001 0 0 0.001 0 0], with the nibble 0xD in the first
     // value.
