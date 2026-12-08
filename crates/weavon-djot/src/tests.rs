@@ -507,6 +507,27 @@ fn writer_unwraps_heading_divs_without_section_class() {
 }
 
 #[test]
+fn writer_writes_raw_djot_blocks_verbatim() {
+    let raw = |fmt: &str, text: &str| {
+        Block::RawBlock(Box::new((weavon_ast::Format(fmt.into()), text.into())))
+    };
+    let cases = [
+        (vec![raw("djot", "*x*")], "*x*\n"),
+        (vec![raw("djot", "*x*\n\n")], "*x*\n"),
+        (vec![raw("djot", "a\nb\n")], "a\nb\n"),
+        (vec![raw("DJOT", "a")], "```=DJOT\na\n```\n"),
+        (vec![Block::BulletList(vec![vec![raw("djot", "")]])], "- \n"),
+    ];
+    for (blocks, expected) in cases {
+        let doc = Pandoc {
+            blocks,
+            ..Pandoc::default()
+        };
+        assert_eq!(write(&doc, &mut Context::pure()).unwrap(), expected);
+    }
+}
+
+#[test]
 fn inline_attributes_and_delimiters() {
     let doc = read(
         "word{.w} [_em_]{.span} **strong** {+new+} `x`{=html}",

@@ -166,7 +166,11 @@ impl<'a> Render<'a> {
             }
             Block::RawBlock(b) => {
                 let (format, content) = &**b;
-                code_block(content, &weavon_data::concat2("=", &format.0))
+                if format.0 == "djot" {
+                    layout::literal(content.trim_end_matches('\n'))
+                } else {
+                    code_block(content, &weavon_data::concat2("=", &format.0))
+                }
             }
             Block::Header(b) => {
                 let (level, attr, nodes) = &**b;
