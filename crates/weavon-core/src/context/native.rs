@@ -10,7 +10,10 @@ use super::files::{
     copy_real_file, is_plain_file_name, list_real_directory, read_real_file_limited,
     real_path_kind, write_real_media_file,
 };
-use super::net::{curl_fetch_once, follow_redirects, http_error, http_scheme};
+use super::net::{
+    NetworkGuard, check_native_url_guard, curl_fetch_once, effective_address_policy,
+    follow_redirects, http_error, http_scheme,
+};
 use super::{
     FetchRequest, FetchResponse, Host, PathKind, PathTimes, ProcessOutput, ProcessRequest,
     Timestamp,
@@ -108,17 +111,25 @@ impl NetworkPolicy {
     }
 }
 
-/// Fetches `request` through `curl` when `network` permits it, and follows
-/// each redirect in Rust.
-fn native_fetch(network: NetworkPolicy, request: &FetchRequest<'_>) -> Result<FetchResponse> {
+/// Fetches `request` through `curl` when `network` permits it, enforcing
+/// `guard` on every hop and following each redirect in Rust.
+fn native_fetch(
+    network: NetworkPolicy,
+    guard: &NetworkGuard,
+    request: &FetchRequest<'_>,
+) -> Result<FetchResponse> {
     if network == NetworkPolicy::Disabled {
         return Err(http_error(request.url, "network access is not available"));
     }
     follow_redirects(
         request,
-        |hop| curl_fetch_once(&mut NativeHost, hop),
+        |hop| {
+            let addresses = effective_address_policy(guard, hop.addresses, hop.url);
+            let guarded = hop.with_addresses(addresses);
+            curl_fetch_once(&mut NativeHost, &guarded)
+        },
         |url| match http_scheme(url) {
-            Some(_) => Ok(()),
+            Some(_) => check_native_url_guard(guard, url),
             None => Err(http_error(url, "only http and https URLs can be fetched")),
         },
     )
@@ -232,7 +243,7 @@ impl Host for NativeHost {
     }
 
     fn fetch(&mut self, request: &FetchRequest<'_>) -> Result<FetchResponse> {
-        native_fetch(NetworkPolicy::Disabled, request)
+        native_fetch(NetworkPolicy::Disabled, &NetworkGuard::AllowAny, request)
     }
 
     fn fetch_url(
@@ -387,125 +398,15 @@ impl Host for NativeHost {
         deadline: Option<std::time::Instant>,
         cancel: Option<&crate::CancelToken>,
     ) -> io::Result<ProcessOutput> {
-        use std::io::Write;
-        use std::process::{Command, Stdio};
-        let mut command = Command::new(request.program);
-        command
-            .args(request.arguments)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        if let Some(directory) = request.working_directory {
-            command.current_dir(directory);
-        }
-        for (name, value) in environment_changes()
-            .iter()
-            .chain(request.environment.iter())
-        {
-            match value {
-                Some(value) => command.env(name, value),
-                None => command.env_remove(name),
-            };
-        }
-        let check_abort = || -> io::Result<()> {
-            if cancel.is_some_and(crate::CancelToken::is_cancelled) {
-                return Err(io::Error::new(
-                    io::ErrorKind::Interrupted,
-                    "The conversion was cancelled.",
-                ));
-            }
-            if deadline.is_some_and(|d| std::time::Instant::now() >= d) {
-                return Err(io::Error::new(
-                    io::ErrorKind::TimedOut,
-                    "The child process exceeded the deadline.",
-                ));
-            }
-            Ok(())
-        };
-        check_abort()?;
-        let mut child = command.spawn()?;
-        // Detached threads move the input and read the pipes. A grandchild
-        // can keep a pipe open after the child ends; a timeout or a cancel
-        // then returns at once and does not wait for those threads.
-        if let Some(mut stdin) = child.stdin.take() {
-            let input = request.input.to_vec();
-            std::thread::spawn(move || {
-                // The process can end before it reads all of its input.
-                let _ = stdin.write_all(&input);
-            });
-        }
-        let (ready, done) = std::sync::mpsc::channel();
-        let stdout = child.stdout.take();
-        spawn_pipe_reader(
-            0,
-            stdout,
-            request.max_stdout_bytes,
-            "Standard output",
-            ready.clone(),
-        );
-        spawn_pipe_reader(
-            1,
-            child.stderr.take(),
-            request.max_stderr_bytes,
-            "Standard error",
-            ready,
-        );
-        let stop = |child: &mut std::process::Child, error: io::Error| {
-            let _ = child.kill();
-            let _ = child.wait();
-            Err(error)
-        };
-        let step = (deadline.is_some() || cancel.is_some())
-            .then_some(std::time::Duration::from_millis(25));
-        let mut outputs = [Vec::new(), Vec::new()];
-        let mut finished = 0;
-        while finished < 2 {
-            let received = match step {
-                Some(step) => done.recv_timeout(step),
-                None => done
-                    .recv()
-                    .map_err(|_| std::sync::mpsc::RecvTimeoutError::Disconnected),
-            };
-            match received {
-                Ok((index, Ok(bytes))) => {
-                    if let Some(slot) = outputs.get_mut(index) {
-                        *slot = bytes;
-                    }
-                    finished += 1;
-                }
-                Ok((_, Err(error))) => return stop(&mut child, error),
-                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-                    if let Err(error) = check_abort() {
-                        return stop(&mut child, error);
-                    }
-                }
-                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
-                    return stop(
-                        &mut child,
-                        io::Error::other("process pipe channel disconnected"),
-                    );
-                }
-            }
-        }
-        let status = if step.is_none() {
-            child.wait()?
-        } else {
-            loop {
-                if let Some(status) = child.try_wait()? {
-                    break status;
-                }
-                if let Err(error) = check_abort() {
-                    return stop(&mut child, error);
-                }
-                std::thread::sleep(std::time::Duration::from_millis(10));
-            }
-        };
-        let [stdout_bytes, stderr_bytes] = outputs;
-        Ok(ProcessOutput {
-            exit_code: exit_code(status),
-            stdout: stdout_bytes,
-            stderr: stderr_bytes,
-        })
+        run_process_inner(request, deadline, cancel, None)
+    }
+
+    fn run_process_with_idle(
+        &mut self,
+        request: &ProcessRequest<'_>,
+        idle_timeout: Option<std::time::Duration>,
+    ) -> io::Result<ProcessOutput> {
+        run_process_inner(request, None, None, idle_timeout)
     }
 
     fn create_temporary_directory(&mut self, parent: &str, template: &str) -> io::Result<Text> {
@@ -559,6 +460,153 @@ pub(super) fn check_environment_change(name: &str, value: Option<&str>) -> io::R
     Ok(())
 }
 
+fn run_process_inner(
+    request: &ProcessRequest<'_>,
+    deadline: Option<std::time::Instant>,
+    cancel: Option<&crate::CancelToken>,
+    idle_timeout: Option<std::time::Duration>,
+) -> io::Result<ProcessOutput> {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    let mut command = Command::new(request.program);
+    command
+        .args(request.arguments)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    if let Some(directory) = request.working_directory {
+        command.current_dir(directory);
+    }
+    for (name, value) in environment_changes()
+        .iter()
+        .chain(request.environment.iter())
+    {
+        match value {
+            Some(value) => command.env(name, value),
+            None => command.env_remove(name),
+        };
+    }
+    let started = std::time::Instant::now();
+    let last_activity_ms = Arc::new(AtomicU64::new(0));
+    let check_abort = |stdout_done: bool| -> io::Result<()> {
+        if cancel.is_some_and(crate::CancelToken::is_cancelled) {
+            return Err(io::Error::new(
+                io::ErrorKind::Interrupted,
+                "The conversion was cancelled.",
+            ));
+        }
+        if deadline.is_some_and(|d| std::time::Instant::now() >= d) {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "The child process exceeded the deadline.",
+            ));
+        }
+        if !stdout_done && let Some(idle) = idle_timeout {
+            let elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+            let last_ms = last_activity_ms.load(Ordering::Relaxed);
+            let idle_ms = u64::try_from(idle.as_millis()).unwrap_or(u64::MAX);
+            if elapsed_ms.saturating_sub(last_ms) >= idle_ms {
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    format!(
+                        "no data received from server for {:.1}s",
+                        idle.as_secs_f64()
+                    ),
+                ));
+            }
+        }
+        Ok(())
+    };
+    check_abort(false)?;
+    let mut child = command.spawn()?;
+    if let Some(mut stdin) = child.stdin.take() {
+        let input = request.input.to_vec();
+        std::thread::spawn(move || {
+            let _ = stdin.write_all(&input);
+        });
+    }
+    let (ready, done) = std::sync::mpsc::channel();
+    spawn_pipe_reader(
+        0,
+        child.stdout.take(),
+        request.max_stdout_bytes,
+        "Standard output",
+        idle_timeout.map(|_| (started, Arc::clone(&last_activity_ms))),
+        ready.clone(),
+    );
+    spawn_pipe_reader(
+        1,
+        child.stderr.take(),
+        request.max_stderr_bytes,
+        "Standard error",
+        None,
+        ready,
+    );
+    let stop = |child: &mut std::process::Child, error: io::Error| {
+        let _ = child.kill();
+        let _ = child.wait();
+        Err(error)
+    };
+    let step = (deadline.is_some() || cancel.is_some() || idle_timeout.is_some())
+        .then_some(std::time::Duration::from_millis(25));
+    let mut outputs = [Vec::new(), Vec::new()];
+    let mut finished = 0;
+    let mut stdout_done = false;
+    while finished < 2 {
+        let received = match step {
+            Some(step) => done.recv_timeout(step),
+            None => done
+                .recv()
+                .map_err(|_| std::sync::mpsc::RecvTimeoutError::Disconnected),
+        };
+        match received {
+            Ok((index, Ok(bytes))) => {
+                if index == 0 {
+                    stdout_done = true;
+                }
+                if let Some(slot) = outputs.get_mut(index) {
+                    *slot = bytes;
+                }
+                finished += 1;
+            }
+            Ok((_, Err(error))) => return stop(&mut child, error),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                if let Err(error) = check_abort(stdout_done) {
+                    return stop(&mut child, error);
+                }
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                return stop(
+                    &mut child,
+                    io::Error::other("process pipe channel disconnected"),
+                );
+            }
+        }
+    }
+    let status = if step.is_none() {
+        child.wait()?
+    } else {
+        loop {
+            if let Some(status) = child.try_wait()? {
+                break status;
+            }
+            if let Err(error) = check_abort(true) {
+                return stop(&mut child, error);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    };
+    let [stdout_bytes, stderr_bytes] = outputs;
+    Ok(ProcessOutput {
+        exit_code: exit_code(status),
+        stdout: stdout_bytes,
+        stderr: stderr_bytes,
+    })
+}
+
 /// Reads a pipe of a child process on a detached thread and sends the bytes
 /// with the index of the pipe.
 fn spawn_pipe_reader(
@@ -566,35 +614,57 @@ fn spawn_pipe_reader(
     pipe: Option<impl io::Read + Send + 'static>,
     limit: Option<u64>,
     name: &'static str,
+    activity: Option<(
+        std::time::Instant,
+        std::sync::Arc<std::sync::atomic::AtomicU64>,
+    )>,
     ready: std::sync::mpsc::Sender<(usize, io::Result<Vec<u8>>)>,
 ) {
     std::thread::spawn(move || {
-        let _ = ready.send((index, read_process_pipe(pipe, limit, name)));
+        let _ = ready.send((index, read_process_pipe(pipe, limit, name, activity)));
     });
 }
 
-/// Reads a pipe of a child process, with an optional byte limit.
+/// Reads a pipe of a child process in chunks, enforcing an optional byte limit
+/// and updating `activity` on each received chunk.
 fn read_process_pipe(
     pipe: Option<impl io::Read>,
     limit: Option<u64>,
     name: &str,
+    activity: Option<(
+        std::time::Instant,
+        std::sync::Arc<std::sync::atomic::AtomicU64>,
+    )>,
 ) -> io::Result<Vec<u8>> {
-    use std::io::Read;
+    use std::sync::atomic::Ordering;
 
     let mut bytes = Vec::new();
     let Some(mut pipe) = pipe else {
         return Ok(bytes);
     };
-    if let Some(limit) = limit {
-        pipe.take(limit.saturating_add(1)).read_to_end(&mut bytes)?;
-        if bytes.len() as u64 > limit {
-            return Err(io::Error::new(
-                io::ErrorKind::FileTooLarge,
-                format!("{name} exceeds {limit} bytes."),
-            ));
+    let mut chunk = [0u8; 16384];
+    loop {
+        match io::Read::read(&mut pipe, &mut chunk) {
+            Ok(0) => break,
+            Ok(n) => {
+                if let Some((started, ref last_ms)) = activity {
+                    let elapsed = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+                    last_ms.store(elapsed, Ordering::Relaxed);
+                }
+                if let Some(limit) = limit {
+                    let new_len = (bytes.len() as u64).saturating_add(n as u64);
+                    if new_len > limit {
+                        return Err(io::Error::new(
+                            io::ErrorKind::FileTooLarge,
+                            format!("{name} exceeds {limit} bytes."),
+                        ));
+                    }
+                }
+                bytes.extend_from_slice(&chunk[..n]);
+            }
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(error) => return Err(error),
         }
-    } else {
-        pipe.read_to_end(&mut bytes)?;
     }
     Ok(bytes)
 }
@@ -627,20 +697,45 @@ pub(super) fn exit_code(status: std::process::ExitStatus) -> i32 {
 /// assert_eq!(host.network(), NetworkPolicy::Disabled);
 /// assert!(host.fetch(&FetchRequest::new("https://example.org/", &[])).is_err());
 /// ```
-#[derive(Debug, Default, Clone, Copy)]
+#[derive(Debug, Default, Clone)]
 pub struct ConfiguredNativeHost {
     network: NetworkPolicy,
+    guard: NetworkGuard,
 }
 
 impl ConfiguredNativeHost {
     /// Makes a host with the network policy `network`.
     pub fn new(network: NetworkPolicy) -> Self {
-        ConfiguredNativeHost { network }
+        ConfiguredNativeHost {
+            network,
+            guard: NetworkGuard::AllowAny,
+        }
+    }
+
+    /// Makes a host for a conversion in `mode` with command-line `inputs`,
+    /// enforcing the native SSRF guard on every hop in native mode.
+    pub fn for_mode(mode: CompatMode, offline: bool, inputs: &[String]) -> Self {
+        ConfiguredNativeHost {
+            network: NetworkPolicy::for_mode(mode, offline),
+            guard: NetworkGuard::for_mode(mode, inputs),
+        }
+    }
+
+    /// Returns the same host with the address guard `guard`.
+    #[must_use]
+    pub fn with_guard(mut self, guard: NetworkGuard) -> Self {
+        self.guard = guard;
+        self
     }
 
     /// Returns the network policy of the host.
     pub fn network(&self) -> NetworkPolicy {
         self.network
+    }
+
+    /// Returns the address guard of the host.
+    pub fn guard(&self) -> &NetworkGuard {
+        &self.guard
     }
 }
 
@@ -660,7 +755,7 @@ impl Host for ConfiguredNativeHost {
     }
 
     fn fetch(&mut self, request: &FetchRequest<'_>) -> Result<FetchResponse> {
-        native_fetch(self.network, request)
+        native_fetch(self.network, &self.guard, request)
     }
 
     fn fetch_url(
@@ -704,6 +799,7 @@ impl Host for ConfiguredNativeHost {
         fn run_process(&mut self, program: &str, arguments: &[Text], input: &[u8]) -> io::Result<ProcessOutput>;
         fn run_process_with(&mut self, request: &ProcessRequest<'_>) -> io::Result<ProcessOutput>;
         fn run_process_until(&mut self, request: &ProcessRequest<'_>, deadline: Option<std::time::Instant>, cancel: Option<&crate::CancelToken>) -> io::Result<ProcessOutput>;
+        fn run_process_with_idle(&mut self, request: &ProcessRequest<'_>, idle_timeout: Option<std::time::Duration>) -> io::Result<ProcessOutput>;
         fn create_temporary_directory(&mut self, parent: &str, template: &str) -> io::Result<Text>;
     }
 }

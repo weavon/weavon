@@ -23,6 +23,7 @@ use std::time::{Duration, Instant};
 
 use weavon_ast::Text;
 
+use crate::compat::CompatMode;
 use crate::error::{Error, Result};
 
 use super::{FetchRequest, FetchResponse, Host, ProcessRequest};
@@ -55,6 +56,197 @@ pub enum AddressPolicy {
     /// the checks of [`AddressPolicy::Public`]. Use it only for a page on
     /// the local computer, for example a test server on `127.0.0.1`.
     PublicOrLoopback,
+}
+
+/// Host-level address guard enforced on every hop of every HTTP(S) fetch.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum NetworkGuard {
+    /// Permit any address unless a caller requests a stricter [`AddressPolicy`]
+    /// (compatibility mode, matching Pandoc 3.14).
+    #[default]
+    AllowAny,
+    /// Native-mode SSRF guard: permit only public addresses on every hop,
+    /// except that an exact literal loopback authority (`127.0.0.0/8` or
+    /// `[::1]`, exact `host:port`, no trailing dot or alternate IP encodings)
+    /// listed here may be reached at that exact authority.
+    PublicExceptLoopback(Vec<Text>),
+}
+
+impl NetworkGuard {
+    /// Builds the network guard for a conversion in `mode` with command-line
+    /// `inputs`.
+    pub fn for_mode(mode: CompatMode, inputs: &[String]) -> Self {
+        if !mode.is_native() {
+            return NetworkGuard::AllowAny;
+        }
+        let mut allowed = Vec::new();
+        for input in inputs {
+            if let Some(auth) = literal_loopback_authority(input)
+                && !allowed
+                    .iter()
+                    .any(|existing: &Text| existing.as_str() == auth)
+            {
+                allowed.push(crate::shared::text_owned(auth));
+            }
+        }
+        NetworkGuard::PublicExceptLoopback(allowed)
+    }
+}
+
+/// Extracts the canonical `(ip, port)` key only when `url` is an `http` or
+/// `https` URL whose host is an exact standard literal loopback IP
+/// (`127.0.0.0/8` or `[::1]`) with no credentials, trailing dot, percent
+/// encoding, numeric shorthand, or IPv4-mapped IPv6 form.
+fn literal_loopback_authority(url: &str) -> Option<String> {
+    let scheme = http_scheme(url)?;
+    let rest = url.split_once("://")?.1;
+    let authority = rest.split(['/', '?', '#']).next()?;
+    if authority.is_empty() || authority.contains(['@', '%', '\\']) {
+        return None;
+    }
+    let default_port: u16 = if scheme == "https" { 443 } else { 80 };
+    if let Some(bracketed) = authority.strip_prefix('[') {
+        let (host, after) = bracketed.split_once(']')?;
+        let port = match after {
+            "" => default_port,
+            _ => {
+                let digits = after.strip_prefix(':')?;
+                if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+                    return None;
+                }
+                let p: u16 = digits.parse().ok()?;
+                if p == 0 {
+                    return None;
+                }
+                p
+            }
+        };
+        let ip: Ipv6Addr = host.parse().ok()?;
+        if !ip.is_loopback() {
+            return None;
+        }
+        Some(format!("[{ip}]:{port}"))
+    } else {
+        let (host, port) = match authority.split_once(':') {
+            Some((h, digits)) => {
+                if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+                    return None;
+                }
+                let p: u16 = digits.parse().ok()?;
+                if p == 0 {
+                    return None;
+                }
+                (h, p)
+            }
+            None => (authority, default_port),
+        };
+        if host.ends_with('.') {
+            return None;
+        }
+        let ip: Ipv4Addr = host.parse().ok()?;
+        if !ip.is_loopback() {
+            return None;
+        }
+        Some(format!("{ip}:{port}"))
+    }
+}
+
+/// Single decision point for the [`AddressPolicy`] of every network hop.
+///
+/// Under [`NetworkGuard::PublicExceptLoopback`] (native mode), callers can
+/// tighten the policy (for example to [`AddressPolicy::Public`]), never weaken
+/// it: any hop whose authority does not match a permitted literal loopback
+/// authority receives [`AddressPolicy::Public`].
+pub fn effective_address_policy(
+    guard: &NetworkGuard,
+    requested: AddressPolicy,
+    url: &str,
+) -> AddressPolicy {
+    match guard {
+        NetworkGuard::AllowAny => requested,
+        NetworkGuard::PublicExceptLoopback(allowed) => {
+            if requested == AddressPolicy::Public {
+                return AddressPolicy::Public;
+            }
+            if literal_loopback_authority(url)
+                .is_some_and(|auth| allowed.iter().any(|item| item.as_str() == auth))
+            {
+                AddressPolicy::PublicOrLoopback
+            } else {
+                AddressPolicy::Public
+            }
+        }
+    }
+}
+
+/// Rejects credentials and blocked loopback/metadata hostnames under a native
+/// [`NetworkGuard`] before any DNS query or network connection is made.
+pub(crate) fn check_native_url_guard(guard: &NetworkGuard, url: &str) -> Result<()> {
+    let NetworkGuard::PublicExceptLoopback(_) = guard else {
+        return Ok(());
+    };
+    let Some(rest) = url.split_once("://").map(|(_, rest)| rest) else {
+        return Err(http_error(url, "only http and https URLs can be fetched"));
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    if authority.is_empty() {
+        return Err(http_error(url, "URL has an empty host"));
+    }
+    if authority.contains('@') {
+        return Err(http_error(url, "URL must not contain credentials"));
+    }
+    if authority.contains(['%', '\\']) {
+        return Err(http_error(
+            url,
+            "URL host contains a character that is not permitted",
+        ));
+    }
+    let host = if let Some(bracketed) = authority.strip_prefix('[') {
+        bracketed
+            .split_once(']')
+            .map(|(h, _)| h)
+            .ok_or_else(|| http_error(url, "URL has an invalid host"))?
+    } else {
+        authority.split(':').next().unwrap_or(authority)
+    };
+    let normalized = host.trim_end_matches('.').to_ascii_lowercase();
+    if normalized.is_empty() {
+        return Err(http_error(url, "URL has an empty host"));
+    }
+    if normalized == "localhost" || normalized.ends_with(".localhost") {
+        return Err(http_error(url, format!("blocked loopback host '{host}'")));
+    }
+    if matches!(
+        normalized.as_str(),
+        "metadata.google.internal"
+            | "metadata.goog"
+            | "metadata"
+            | "instance-data"
+            | "instance-data.ec2.internal"
+    ) || normalized.ends_with(".internal")
+        || normalized.ends_with(".local")
+    {
+        return Err(http_error(url, format!("blocked metadata host '{host}'")));
+    }
+    Ok(())
+}
+
+/// Resolves a relative resource reference (such as `img.png`, `sub/a.png`,
+/// `/a.png`, or `//host/a.png`) against `source_url` when `source_url` is an
+/// `http://` or `https://` URL and `source` has no URI scheme.
+pub fn resolve_resource_url(source_url: Option<&str>, source: &str) -> Option<String> {
+    let base = source_url.filter(|url| http_scheme(url).is_some())?;
+    let has_scheme = source.split_once(':').is_some_and(|(scheme, _)| {
+        scheme.len() > 1
+            && scheme.as_bytes()[0].is_ascii_alphabetic()
+            && scheme
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
+    });
+    if has_scheme {
+        return None;
+    }
+    resolve_redirect(base, source).filter(|url| http_scheme(url).is_some())
 }
 
 /// Returns `true` when `policy` permits a connection to `ip`.
@@ -237,10 +429,12 @@ pub(crate) struct Pin {
     host: String,
     port: u16,
     ip: IpAddr,
+    is_literal: bool,
 }
 
 impl Pin {
-    /// The value of `curl --resolve`: `host:port:address`.
+    /// The value of `curl --resolve`: `host:port:address` (used only for DNS
+    /// hostnames, never for literal IP addresses).
     fn resolve_argument(&self) -> String {
         match self.ip {
             IpAddr::V4(ip) => format!("{}:{}:{ip}", self.host, self.port),
@@ -263,6 +457,7 @@ pub(crate) fn pin_address(
         return Ok(None);
     }
     let target = target(url).map_err(|message| http_error(url, message))?;
+    let is_literal = target.literal.is_some();
     let addresses = match target.literal {
         Some(ip) => vec![ip],
         None => resolve(target.host.trim_end_matches('.'), target.port)
@@ -281,6 +476,7 @@ pub(crate) fn pin_address(
         host: target.host,
         port: target.port,
         ip: first,
+        is_literal,
     }))
 }
 
@@ -604,9 +800,12 @@ fn curl_arguments(request: &FetchRequest<'_>, has_headers: bool, pin: Option<&Pi
     use crate::shared::{text_from, text_owned, text_words};
     // `-q` must be first: it stops `curl` from reading `.curlrc`.
     let mut arguments = text_words(
-        "-q --silent --show-error --globoff --proto =http,https --proto-redir =http,https --max-redirs 0 --max-filesize",
+        "-q --silent --show-error --globoff --compressed --proto =http,https --proto-redir =http,https --max-redirs 0 --max-filesize",
     );
     arguments.push(text_owned(request.max_bytes.to_string()));
+    if request.idle_timeout.is_some() {
+        arguments.push(text_from("--no-buffer"));
+    }
     if !request
         .headers
         .iter()
@@ -622,10 +821,16 @@ fn curl_arguments(request: &FetchRequest<'_>, has_headers: bool, pin: Option<&Pi
     if let Some(timeout) = request.timeout {
         let seconds = timeout.as_secs_f64().max(0.001);
         push_pair("--max-time", text_owned(format!("{seconds:.3}")));
-        push_pair(
-            "--connect-timeout",
-            text_owned(format!("{:.3}", seconds.min(30.0))),
-        );
+    }
+    let connect_limit = match (request.timeout, request.idle_timeout) {
+        (Some(t), Some(i)) => Some(t.min(i)),
+        (Some(t), None) => Some(t),
+        (None, Some(i)) => Some(i),
+        (None, None) => None,
+    };
+    if let Some(limit) = connect_limit {
+        let seconds = limit.as_secs_f64().clamp(0.001, 30.0);
+        push_pair("--connect-timeout", text_owned(format!("{seconds:.3}")));
     }
     if has_headers {
         push_pair("--header", text_from("@-"));
@@ -633,7 +838,7 @@ fn curl_arguments(request: &FetchRequest<'_>, has_headers: bool, pin: Option<&Pi
     if request.addresses != AddressPolicy::Any {
         push_pair("--noproxy", text_from("*"));
     }
-    if let Some(pin) = pin {
+    if let Some(pin) = pin.filter(|p| !p.is_literal) {
         push_pair("--resolve", text_owned(pin.resolve_argument()));
     }
     push_pair(
@@ -734,7 +939,7 @@ pub(crate) fn curl_fetch_once<H: Host + ?Sized>(
     host: &mut H,
     request: &FetchRequest<'_>,
 ) -> Result<FetchResponse> {
-    let timeout = request.timeout;
+    let timeout = request.timeout.or(request.idle_timeout);
     curl_fetch_once_with(host, request, move |h, p| {
         system_resolve_with_timeout(h, p, timeout)
     })
@@ -761,23 +966,34 @@ pub(crate) fn curl_fetch_once_with<H: Host + ?Sized>(
         }
         effective_request.timeout = Some(left);
     }
-    let headers = header_lines(url, effective_request.headers)?;
+    let mut headers = header_lines(url, effective_request.headers)?;
+    if !effective_request
+        .headers
+        .iter()
+        .any(|(name, _)| name.trim().eq_ignore_ascii_case("accept-encoding"))
+    {
+        headers.extend_from_slice(b"Accept-Encoding: gzip\n");
+    }
     let arguments = curl_arguments(&effective_request, !headers.is_empty(), pin.as_ref());
     let output = host
-        .run_process_with(&ProcessRequest {
-            program: "curl",
-            arguments: &arguments,
-            input: &headers,
-            working_directory: None,
-            environment: &[],
-            max_stdout_bytes: Some(request.max_bytes),
-            max_stderr_bytes: Some(MAX_STDERR_BYTES),
-        })
+        .run_process_with_idle(
+            &ProcessRequest {
+                program: "curl",
+                arguments: &arguments,
+                input: &headers,
+                working_directory: None,
+                environment: &[],
+                max_stdout_bytes: Some(request.max_bytes),
+                max_stderr_bytes: Some(MAX_STDERR_BYTES),
+            },
+            effective_request.idle_timeout,
+        )
         .map_err(|error| match error.kind() {
             io::ErrorKind::FileTooLarge => http_error(
                 url,
                 format!("the response exceeds {} bytes", request.max_bytes),
             ),
+            io::ErrorKind::TimedOut => http_error(url, error.to_string()),
             io::ErrorKind::NotFound => http_error(url, "the curl program is not available"),
             _ => http_error(url, format!("curl: {error}")),
         })?;
@@ -981,5 +1197,159 @@ mod tests {
             })
         );
         assert_eq!(split_stderr(b"curl: (6) no host").1, None);
+    }
+
+    #[test]
+    fn literal_ip_pins_omit_resolve_argument_for_ipv6_and_ipv4() {
+        let v6_pin = pin_address(
+            "http://[::1]:8080/a",
+            AddressPolicy::PublicOrLoopback,
+            |_, _| unreachable!("literal IPv6 must not call DNS"),
+        )
+        .unwrap()
+        .unwrap();
+        assert!(v6_pin.is_literal);
+        let req = FetchRequest::new("http://[::1]:8080/a", &[])
+            .with_addresses(AddressPolicy::PublicOrLoopback);
+        let args = curl_arguments(&req, false, Some(&v6_pin));
+        assert!(!args.iter().any(|a| a == "--resolve"), "{args:?}");
+        assert!(args.iter().any(|a| a == "--noproxy"), "{args:?}");
+    }
+
+    #[test]
+    fn effective_address_policy_blocks_alternate_local_forms_and_cross_port() {
+        let guard = NetworkGuard::for_mode(
+            CompatMode::Native,
+            &["http://127.0.0.1:18671/a.md".to_owned()],
+        );
+        assert_eq!(
+            effective_address_policy(&guard, AddressPolicy::Any, "http://127.0.0.1:18671/b.md"),
+            AddressPolicy::PublicOrLoopback
+        );
+        // Caller can tighten to Public, never weaken.
+        assert_eq!(
+            effective_address_policy(&guard, AddressPolicy::Public, "http://127.0.0.1:18671/b.md"),
+            AddressPolicy::Public
+        );
+        for blocked in [
+            "http://127.0.0.1:18672/secret.md",
+            "http://2130706433:18672/secret.md",
+            "http://0x7f000001:18672/secret.md",
+            "http://0177.0.0.1:18672/secret.md",
+            "http://[::ffff:127.0.0.1]:18672/secret.md",
+            "http://127.0.0.1.:18671/secret.md",
+            "http://localhost.:18671/secret.md",
+        ] {
+            assert_eq!(
+                effective_address_policy(&guard, AddressPolicy::Any, blocked),
+                AddressPolicy::Public,
+                "{blocked}"
+            );
+        }
+    }
+
+    #[test]
+    fn resolve_resource_url_resolves_relative_and_protocol_relative_only() {
+        let base = Some("http://127.0.0.1:18671/dir/a.md");
+        assert_eq!(
+            resolve_resource_url(base, "img.png").as_deref(),
+            Some("http://127.0.0.1:18671/dir/img.png")
+        );
+        assert_eq!(
+            resolve_resource_url(base, "/img.png").as_deref(),
+            Some("http://127.0.0.1:18671/img.png")
+        );
+        assert_eq!(
+            resolve_resource_url(base, "//cdn.example/p.png").as_deref(),
+            Some("http://cdn.example/p.png")
+        );
+        assert_eq!(resolve_resource_url(base, "data:image/png;base64,AA"), None);
+        assert_eq!(resolve_resource_url(base, "https://x.example/a.png"), None);
+        assert_eq!(resolve_resource_url(None, "img.png"), None);
+    }
+
+    #[test]
+    fn idle_timeout_aborts_hang_and_allows_slow_stream() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        if !std::process::Command::new("curl")
+            .arg("--version")
+            .output()
+            .is_ok_and(|o| o.status.success())
+        {
+            return;
+        }
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_s = Arc::clone(&stop);
+        let server = std::thread::spawn(move || {
+            for incoming in listener.incoming() {
+                if stop_s.load(Ordering::Acquire) {
+                    break;
+                }
+                let Ok(mut stream) = incoming else {
+                    break;
+                };
+                if stop_s.load(Ordering::Acquire) {
+                    break;
+                }
+                let stop_c = Arc::clone(&stop_s);
+                std::thread::spawn(move || {
+                    let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                    let mut buf = [0u8; 2048];
+                    let n = stream.read(&mut buf).unwrap_or(0);
+                    let req = String::from_utf8_lossy(&buf[..n]);
+                    if req.contains("GET /hang ") {
+                        for _ in 0..50 {
+                            if stop_c.load(Ordering::Acquire) {
+                                break;
+                            }
+                            std::thread::sleep(Duration::from_millis(100));
+                        }
+                    } else if req.contains("GET /slow ") {
+                        let _ = stream.write_all(
+                            b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\n",
+                        );
+                        for _ in 0..6 {
+                            if stream.write_all(b"a").is_err() {
+                                break;
+                            }
+                            std::thread::sleep(Duration::from_millis(300));
+                        }
+                    }
+                });
+            }
+        });
+
+        let mut host =
+            crate::context::ConfiguredNativeHost::new(crate::context::NetworkPolicy::Enabled);
+        let hang_url = format!("http://127.0.0.1:{port}/hang");
+        let hang_req =
+            FetchRequest::new(&hang_url, &[]).with_idle_timeout(Some(Duration::from_secs(1)));
+        let t0 = Instant::now();
+        let err = host.fetch(&hang_req).unwrap_err();
+        assert_eq!(err.exit_code(), 61, "{err}");
+        assert!(
+            t0.elapsed() < Duration::from_secs(5),
+            "took {:?}",
+            t0.elapsed()
+        );
+
+        // /slow sends 6 bytes over 1.8s (> 1s idle timeout) and must succeed!
+        let slow_url = format!("http://127.0.0.1:{port}/slow");
+        let mut slow_req =
+            FetchRequest::new(&slow_url, &[]).with_idle_timeout(Some(Duration::from_secs(1)));
+        slow_req.timeout = None;
+        let resp = host.fetch(&slow_req).unwrap();
+        assert_eq!(resp.status, 200);
+        assert_eq!(resp.body, b"aaaaaa");
+
+        stop.store(true, Ordering::Release);
+        let _ = std::net::TcpStream::connect(("127.0.0.1", port));
+        let _ = server.join();
     }
 }

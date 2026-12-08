@@ -30,11 +30,12 @@ pub use bwt::decompress_bwt;
 pub use compat::CompatMode;
 pub use context::{
     AddressPolicy, CapabilityPolicy, CommonState, ConfiguredNativeHost, Context, DependencyLog,
-    FetchRequest, FetchResponse, Host, Limits, MediaBag, MediaItem, NativeHost, NetworkPolicy,
-    PathKind, PathTimes, PolicyHost, ProcessOutput, ProcessRequest, PureHost, ReadDigest,
-    RecordingHost, ScopedNativeHost, Term, Timestamp, TranslationLoader, check_address,
-    follow_redirects, is_safe_media_segment, open_regular_nofollow, read_real_file_limited,
-    read_regular_nofollow_file, resolve_redirect, write_real_media_file,
+    FetchRequest, FetchResponse, Host, Limits, MediaBag, MediaItem, NativeHost, NetworkGuard,
+    NetworkPolicy, PathKind, PathTimes, PolicyHost, ProcessOutput, ProcessRequest, PureHost,
+    ReadDigest, RecordingHost, ScopedNativeHost, Term, Timestamp, TranslationLoader, check_address,
+    effective_address_policy, follow_redirects, is_safe_media_segment, open_regular_nofollow,
+    read_real_file_limited, read_regular_nofollow_file, resolve_redirect, resolve_resource_url,
+    write_real_media_file,
 };
 pub use control::{CancelToken, ProgressEvent, ProgressSink, Stage};
 pub use diagnostics::{

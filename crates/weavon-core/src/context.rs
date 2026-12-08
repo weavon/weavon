@@ -27,7 +27,10 @@ pub use files::{
     read_regular_nofollow_file, write_real_media_file,
 };
 pub use native::{ConfiguredNativeHost, NativeHost, NetworkPolicy};
-pub use net::{AddressPolicy, check_address, follow_redirects, resolve_redirect};
+pub use net::{
+    AddressPolicy, NetworkGuard, check_address, effective_address_policy, follow_redirects,
+    resolve_redirect, resolve_resource_url,
+};
 pub use policy::{CapabilityPolicy, PolicyHost};
 pub use recording::{DependencyLog, ReadDigest, RecordingHost};
 pub use scoped::ScopedNativeHost;
@@ -117,6 +120,9 @@ pub struct FetchRequest<'a> {
     pub max_bytes: u64,
     /// The longest permitted time for the full request. `None` sets no limit.
     pub timeout: Option<std::time::Duration>,
+    /// The longest permitted time without receiving data from the server
+    /// (and the connection timeout cap). `None` sets no idle limit.
+    pub idle_timeout: Option<std::time::Duration>,
     /// The largest number of redirects that the host follows. With 0, a
     /// redirect response is the result, with its `Location` in
     /// [`FetchResponse::location`].
@@ -134,16 +140,33 @@ impl<'a> FetchRequest<'a> {
     /// [`Limits::max_resource_size`].
     pub const DEFAULT_MAX_BYTES: u64 = 1 << 30;
 
+    /// Default idle/no-data timeout matching Pandoc 3.14's 30-second response
+    /// timeout.
+    pub const DEFAULT_IDLE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
+    /// Default idle/no-data timeout for interactive native-mode CLI requests.
+    pub const NATIVE_IDLE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
+
     /// Makes a request with the default limits: 1 GiB, a time limit of
-    /// 300 seconds and 10 redirects.
+    /// 300 seconds, a 30-second idle timeout, and 10 redirects.
     pub fn new(url: &'a str, headers: &'a [(Text, Text)]) -> Self {
         FetchRequest {
             url,
             headers,
             max_bytes: Self::DEFAULT_MAX_BYTES,
             timeout: Some(std::time::Duration::from_secs(300)),
+            idle_timeout: Some(Self::DEFAULT_IDLE_TIMEOUT),
             max_redirects: Self::DEFAULT_MAX_REDIRECTS,
             addresses: AddressPolicy::Any,
+        }
+    }
+
+    /// Returns the same request with the idle timeout `idle_timeout`.
+    #[must_use]
+    pub fn with_idle_timeout(self, idle_timeout: Option<std::time::Duration>) -> Self {
+        FetchRequest {
+            idle_timeout,
+            ..self
         }
     }
 
@@ -463,6 +486,20 @@ pub trait Host: Send {
         cancel: Option<&CancelToken>,
     ) -> io::Result<ProcessOutput> {
         let _ = (deadline, cancel);
+        self.run_process_with(request)
+    }
+
+    /// Runs a child process bounded by an optional stdout idle timeout
+    /// `idle_timeout`, terminating the child if no stdout byte arrives for that
+    /// duration.
+    ///
+    /// The default delegates to [`Host::run_process_with`].
+    fn run_process_with_idle(
+        &mut self,
+        request: &ProcessRequest<'_>,
+        idle_timeout: Option<std::time::Duration>,
+    ) -> io::Result<ProcessOutput> {
+        let _ = idle_timeout;
         self.run_process_with(request)
     }
 
