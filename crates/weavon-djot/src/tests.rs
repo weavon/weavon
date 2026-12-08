@@ -528,6 +528,100 @@ fn writer_writes_raw_djot_blocks_verbatim() {
 }
 
 #[test]
+fn writer_matches_pandoc_block_blank_lines_and_chomp() {
+    let div = |blocks| Block::Div(Box::new((Attr::default(), blocks)));
+    let figure = |blocks| {
+        Block::Figure(Box::new((
+            Attr::default(),
+            weavon_ast::Caption::default(),
+            blocks,
+        )))
+    };
+    let cases = [
+        (
+            vec![Block::BulletList(vec![vec![
+                Block::Plain(vec![]),
+                Block::Para(vec![plain("a")]),
+            ]])],
+            "- \n\n  a\n",
+        ),
+        (
+            vec![Block::BulletList(vec![vec![
+                Block::Plain(vec![]),
+                Block::BulletList(vec![vec![]]),
+            ]])],
+            "- \n\n  -\n",
+        ),
+        (
+            vec![div(vec![
+                Block::Plain(vec![]),
+                Block::Para(vec![plain("a")]),
+            ])],
+            ":::\n\na\n\n:::\n",
+        ),
+        (
+            vec![div(vec![Block::BlockQuote(vec![
+                Block::Plain(vec![]),
+                Block::BlockQuote(vec![Block::Para(vec![])]),
+            ])])],
+            ":::\n>\n:::\n",
+        ),
+        (
+            vec![figure(vec![Block::Para(vec![])])],
+            "::::\n\n{.caption}\n:::\n:::\n\n::::\n",
+        ),
+        (
+            vec![Block::BulletList(vec![vec![
+                Block::Plain(vec![plain("o")]),
+                Block::BulletList(vec![vec![Block::Para(vec![])]]),
+            ]])],
+            "- o\n\n  -\n",
+        ),
+        (
+            vec![Block::BulletList(vec![vec![
+                Block::Plain(vec![plain("o")]),
+                Block::BulletList(vec![vec![
+                    Block::BlockQuote(vec![Block::Para(vec![])]),
+                    Block::Plain(vec![]),
+                ]]),
+            ]])],
+            "- o\n\n  -\n",
+        ),
+        (
+            vec![Block::BulletList(vec![vec![
+                Block::Plain(vec![plain("o")]),
+                Block::BulletList(vec![vec![
+                    Block::Plain(vec![]),
+                    Block::BlockQuote(vec![Block::Para(vec![])]),
+                ]]),
+            ]])],
+            "- o\n\n  - \n",
+        ),
+        (
+            vec![Block::DefinitionList(vec![(
+                vec![plain("t")],
+                vec![vec![Block::BlockQuote(vec![Block::Para(vec![])])]],
+            )])],
+            ": t\n\n",
+        ),
+        (
+            vec![Block::DefinitionList(vec![(
+                vec![plain("t")],
+                vec![vec![Block::Para(vec![])]],
+            )])],
+            ": t\n",
+        ),
+    ];
+    for (blocks, expected) in cases {
+        let doc = Pandoc {
+            blocks,
+            ..Pandoc::default()
+        };
+        assert_eq!(write(&doc, &mut Context::pure()).unwrap(), expected);
+    }
+}
+
+#[test]
 fn inline_attributes_and_delimiters() {
     let doc = read(
         "word{.w} [_em_]{.span} **strong** {+new+} `x`{=html}",
