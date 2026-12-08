@@ -85,7 +85,8 @@ pub(super) fn os_text(text: &std::ffi::OsStr) -> Text {
 /// assert_eq!(NetworkPolicy::default(), NetworkPolicy::Disabled);
 /// assert_eq!(NetworkPolicy::for_mode(CompatMode::Native, false), NetworkPolicy::Enabled);
 /// assert_eq!(NetworkPolicy::for_mode(CompatMode::Native, true), NetworkPolicy::Disabled);
-/// assert_eq!(NetworkPolicy::for_mode(CompatMode::Pandoc3_14, false), NetworkPolicy::Disabled);
+/// assert_eq!(NetworkPolicy::for_mode(CompatMode::Pandoc3_14, false), NetworkPolicy::Enabled);
+/// assert_eq!(NetworkPolicy::for_mode(CompatMode::Pandoc3_14, true), NetworkPolicy::Disabled);
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum NetworkPolicy {
@@ -97,12 +98,12 @@ pub enum NetworkPolicy {
 }
 
 impl NetworkPolicy {
-    /// Returns the policy of a conversion: enabled in native mode, unless
-    /// the conversion is offline; disabled in compat mode.
-    pub fn for_mode(mode: CompatMode, offline: bool) -> Self {
-        match mode {
-            CompatMode::Native if !offline => NetworkPolicy::Enabled,
-            _ => NetworkPolicy::Disabled,
+    /// Returns the policy of a conversion: enabled unless `offline` is set.
+    pub fn for_mode(_mode: CompatMode, offline: bool) -> Self {
+        if offline {
+            NetworkPolicy::Disabled
+        } else {
+            NetworkPolicy::Enabled
         }
     }
 }

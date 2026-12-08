@@ -607,8 +607,14 @@ fn curl_arguments(request: &FetchRequest<'_>, has_headers: bool, pin: Option<&Pi
         "-q --silent --show-error --globoff --proto =http,https --proto-redir =http,https --max-redirs 0 --max-filesize",
     );
     arguments.push(text_owned(request.max_bytes.to_string()));
-    arguments.push(text_from("--user-agent"));
-    arguments.push(text_from(USER_AGENT));
+    if !request
+        .headers
+        .iter()
+        .any(|(name, _)| name.trim().eq_ignore_ascii_case("user-agent"))
+    {
+        arguments.push(text_from("--user-agent"));
+        arguments.push(text_from(USER_AGENT));
+    }
     let mut push_pair = |flag: &str, val: Text| {
         arguments.push(text_from(flag));
         arguments.push(val);
@@ -942,6 +948,12 @@ mod tests {
 
         let request = FetchRequest::new("https://example.org/-o", &[]);
         let arguments = curl_arguments(&request, true, None);
+        assert!(arguments.iter().any(|arg| arg == "--user-agent"));
+
+        let custom_ua = [(Text::from("User-Agent"), Text::from("pandoc/3.14"))];
+        let custom_req = FetchRequest::new("https://example.org/a", &custom_ua);
+        let custom_args = curl_arguments(&custom_req, true, None);
+        assert!(!custom_args.iter().any(|arg| arg == "--user-agent"));
         assert_eq!(arguments.first().map(Text::as_str), Some("-q"));
         assert_eq!(
             arguments.iter().rev().take(2).collect::<Vec<_>>(),
