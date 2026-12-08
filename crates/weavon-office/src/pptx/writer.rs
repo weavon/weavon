@@ -573,6 +573,11 @@ impl DocumentState<'_, '_> {
         } else if source.starts_with("https://") || source.starts_with("http://") {
             let headers = self.context.state.request_headers.clone();
             self.context.host().fetch_url(source, &headers)?
+        } else if let Some(resolved) =
+            weavon_core::resolve_resource_url(self.context.state.source_url.as_deref(), source)
+        {
+            let headers = self.context.state.request_headers.clone();
+            self.context.host().fetch_url(&resolved, &headers)?
         } else {
             let path = resource_path(self.context, source)
                 .ok_or_else(|| Error::ResourceNotFound(weavon_core::shared::text_from(source)))?;

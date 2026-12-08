@@ -36,15 +36,17 @@ pub fn fetch_resource(
         return Ok((item.contents.clone(), item.mime_type.clone()));
     }
 
-    let absolute_url = source.starts_with("//").then(|| {
+    let absolute_url = if source.starts_with("//") {
         let scheme = context
             .state
             .source_url
             .as_deref()
             .and_then(|url| url.split_once(':'))
             .map_or("http", |(scheme, _)| scheme);
-        format!("{scheme}:{source}")
-    });
+        Some(format!("{scheme}:{source}"))
+    } else {
+        weavon_core::resolve_resource_url(context.state.source_url.as_deref(), source)
+    };
     let location = absolute_url.as_deref().unwrap_or(source);
     let scheme = location.split_once(':').filter(|(scheme, _)| {
         let mut bytes = scheme.bytes();

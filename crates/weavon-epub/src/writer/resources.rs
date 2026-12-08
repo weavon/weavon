@@ -132,6 +132,12 @@ pub(super) fn fetch(source: &str, context: &mut Context) -> Result<MediaItem> {
         let headers = context.state.request_headers.clone();
         let (bytes, mime) = context.host().fetch_url(&url, &headers)?;
         (bytes, mime.map(|m| m.into_string()))
+    } else if let Some(resolved) =
+        weavon_core::resolve_resource_url(context.state.source_url.as_deref(), source)
+    {
+        let headers = context.state.request_headers.clone();
+        let (bytes, mime) = context.host().fetch_url(&resolved, &headers)?;
+        (bytes, mime.map(|m| m.into_string()))
     } else {
         let decoded = path::decode(source.strip_prefix("file://").unwrap_or(source));
         (local(&decoded, context)?, None)

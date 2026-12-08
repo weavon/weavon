@@ -614,6 +614,13 @@ fn fetch(context: &mut Context, url: &str) -> Option<(Vec<u8>, Option<weavon_ast
         let (body, mime) = context.host().fetch_url(url, &headers).ok()?;
         return (body.len() as u64 <= max).then_some((body, mime));
     }
+    if let Some(resolved) =
+        weavon_core::resolve_resource_url(context.state.source_url.as_deref(), url)
+    {
+        let headers = context.state.request_headers.clone();
+        let (body, mime) = context.host().fetch_url(&resolved, &headers).ok()?;
+        return (body.len() as u64 <= max).then_some((body, mime));
+    }
     let limit = usize::try_from(max).unwrap_or(usize::MAX);
     let path = Path::new(url);
     for dir in context.state.resource_path.clone() {

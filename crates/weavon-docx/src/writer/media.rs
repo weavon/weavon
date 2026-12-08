@@ -216,6 +216,11 @@ fn fetch(
     if is_web_url(source) {
         return fetch_url(context, source, limit).ok();
     }
+    if let Some(resolved) =
+        weavon_core::resolve_resource_url(context.state.source_url.as_deref(), source)
+    {
+        return fetch_url(context, &resolved, limit).ok();
+    }
     let path = resource_path(source, context)?;
     let bytes = context.read_file_limited(&path, limit as usize).ok()?;
     context.report(LogMessage::LoadedResource(

@@ -30,6 +30,11 @@ pub(super) fn fetch(source: &str, context: &mut Context) -> Result<Vec<u8>> {
         };
         let headers = context.state.request_headers.clone();
         context.host().fetch_url(&url, &headers)?.0
+    } else if let Some(resolved) =
+        weavon_core::resolve_resource_url(context.state.source_url.as_deref(), source)
+    {
+        let headers = context.state.request_headers.clone();
+        context.host().fetch_url(&resolved, &headers)?.0
     } else {
         let path = source.strip_prefix("file://").unwrap_or(source);
         let decoded =

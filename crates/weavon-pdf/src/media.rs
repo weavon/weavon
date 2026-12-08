@@ -330,6 +330,18 @@ fn load(
             Err(_) => Ok(None),
         };
     }
+    if let Some(resolved) = weavon_core::resolve_resource_url(state.source_url.as_deref(), url) {
+        return match host.fetch_url(&resolved, &state.request_headers) {
+            Ok((contents, mime)) => {
+                check_size(contents.len(), limit, "Image resource")?;
+                Ok(Some(MediaItem {
+                    mime_type: mime.unwrap_or_else(|| mime_for(&resolved, &contents)),
+                    contents,
+                }))
+            }
+            Err(_) => Ok(None),
+        };
+    }
     let Some(path) =
         decode_percent_bytes(url, url.len()).and_then(|bytes| String::from_utf8(bytes).ok())
     else {
