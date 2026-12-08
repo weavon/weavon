@@ -677,3 +677,29 @@ fn exact_url_in_media_bag_skips_network_fetch() -> Result<()> {
     assert!(ctx.log().is_empty());
     Ok(())
 }
+
+#[test]
+fn relative_urls_resolve_against_source_url() -> Result<()> {
+    let requests = Requests::default();
+    let mut ctx = Context::new(Box::new(MockHttp {
+        requests: requests.clone(),
+        compressed: Vec::new(),
+    }));
+    ctx.state.source_url = Some("https://example.test/dir/page.html".into());
+    let out = embed_resources(r#"<img src="../no-type.png">"#, &mut ctx)?;
+    assert_eq!(
+        out,
+        r#"<img src="data:application/octet-stream;base64,aGk=">"#
+    );
+    let requests = requests
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    assert_eq!(
+        requests
+            .iter()
+            .map(|(url, _)| url.as_str())
+            .collect::<Vec<_>>(),
+        ["https://example.test/no-type.png"]
+    );
+    Ok(())
+}

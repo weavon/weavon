@@ -60,6 +60,39 @@ fn read_theme(
     Ok((bytes, theme))
 }
 
+fn fetch_media_url(
+    url: &str,
+    max_bytes: u64,
+    context: &mut Context,
+) -> std::result::Result<(Vec<u8>, Option<String>), String> {
+    context.report(LogMessage::Fetching(url.into()));
+    let wire_url = url.split('#').next().unwrap_or(url);
+    let mut headers = context.state.request_headers.clone();
+    if !headers
+        .iter()
+        .any(|(name, _)| name.trim().eq_ignore_ascii_case("user-agent"))
+        && !context.compat_mode().is_native()
+    {
+        headers.push((
+            "User-Agent".into(),
+            format!("pandoc/{}", weavon::PANDOC_VERSION).into(),
+        ));
+    }
+    let mut request = weavon::FetchRequest::new(wire_url, &headers);
+    request.max_bytes = max_bytes;
+    let response = context.host().fetch(&request).map_err(|err| match err {
+        Error::Http { message, .. } => message.into_string(),
+        other => other.to_string(),
+    })?;
+    if !response.is_success() {
+        return Err(format!("HTTP status {}", response.status));
+    }
+    Ok((
+        response.body,
+        response.content_type.map(weavon::Text::into_string),
+    ))
+}
+
 /// Extracts media into `dir` and rewrites matching `Image` URLs in `doc` to
 /// match Pandoc 3.13's `--extract-media` output.
 ///
@@ -133,10 +166,101 @@ pub(super) fn extract_media(
             }
             continue;
         }
+        let remaining = max_total.saturating_sub(fetched_total).min(max_single);
+        if super::clipper::is_http_url(&url) {
+            match fetch_media_url(&url, remaining, context) {
+                Ok((bytes, response_mime)) => {
+                    fetched_total = fetched_total.saturating_add(bytes.len() as u64);
+                    let path_part = url.split(['?', '#']).next().unwrap_or(&url);
+                    let (_, sniffed_mime) =
+                        weavon_archive::media::image_size_and_mime(&bytes, Some(path_part));
+                    let mime = response_mime
+                        .as_deref()
+                        .and_then(|ct| ct.split(';').next())
+                        .map(str::trim)
+                        .filter(|ct| !ct.is_empty())
+                        .or(sniffed_mime)
+                        .unwrap_or("application/octet-stream");
+                    let digest = weavon_archive::media::sha1_hex(&bytes);
+                    let key = match extension_for_mime(mime) {
+                        Some(ext) => weavon_data::concat3(&digest, ".", ext),
+                        None => weavon_data::concat2(&digest, ".so"),
+                    };
+                    context.media.insert(
+                        key.clone(),
+                        weavon::MediaItem {
+                            mime_type: mime.into(),
+                            contents: bytes,
+                        },
+                    );
+                    url_to_key.insert(url, key);
+                }
+                Err(detail) => {
+                    context.report(LogMessage::CouldNotFetchResource(
+                        url.as_str().into(),
+                        detail.into(),
+                    ));
+                    missing_urls.insert(url);
+                }
+            }
+            continue;
+        }
         if has_uri_scheme(&url) {
             continue;
         }
-        let remaining = max_total.saturating_sub(fetched_total).min(max_single);
+        let remote_from_source = context
+            .state
+            .source_url
+            .as_deref()
+            .and_then(|base| weavon::resolve_redirect(base, &url))
+            .filter(|resolved| super::clipper::is_http_url(resolved));
+        if let Some(resolved) = remote_from_source {
+            match fetch_media_url(&resolved, remaining, context) {
+                Ok((bytes, response_mime)) => {
+                    fetched_total = fetched_total.saturating_add(bytes.len() as u64);
+                    let path = percent_decode(&url);
+                    let (_, sniffed_mime) =
+                        weavon_archive::media::image_size_and_mime(&bytes, Some(&path));
+                    let mime = response_mime
+                        .as_deref()
+                        .and_then(|ct| ct.split(';').next())
+                        .map(str::trim)
+                        .filter(|ct| !ct.is_empty())
+                        .or(sniffed_mime)
+                        .unwrap_or("application/octet-stream");
+                    let key = if weavon_archive::media::is_safe_media_path(stripped)
+                        && !stripped.contains(['%', ' ', '[', ']'])
+                    {
+                        stripped.to_owned()
+                    } else if let Some(ext) = extension_for_mime(mime) {
+                        weavon_data::concat3(&(weavon_archive::media::sha1_hex(&bytes)), ".", ext)
+                    } else {
+                        let key = weavon_archive::media::hashed_media_path(&path, &bytes);
+                        if key.contains('.') {
+                            key.into_string()
+                        } else {
+                            weavon_data::concat2(&key, ".so")
+                        }
+                    };
+                    context.media.insert(
+                        key.clone(),
+                        weavon::MediaItem {
+                            mime_type: mime.into(),
+                            contents: bytes,
+                        },
+                    );
+                    url_to_key.insert(url, key);
+                }
+                Err(detail) => {
+                    context.report(LogMessage::CouldNotFetchResource(
+                        resolved.as_str().into(),
+                        detail.into(),
+                    ));
+                    missing_urls.insert(url);
+                }
+            }
+            continue;
+        }
         let limit = usize::try_from(remaining).unwrap_or(usize::MAX);
         let mut loaded: Option<Vec<u8>> = None;
         let path = percent_decode(&url);
