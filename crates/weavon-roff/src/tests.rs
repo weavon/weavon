@@ -776,3 +776,40 @@ fn roff_writers_match_pandoc_on_block_edge_spaces_and_breaks() {
         "\\\" .IMAGE \"a.png\"\n.ce 2\n.br\nx\n.sp 1"
     );
 }
+
+#[test]
+fn ms_figure_center_count_ignores_caption_wrapping() {
+    let figure = |caption: Vec<Inline>| Pandoc {
+        blocks: vec![Block::figure(
+            Attr::default(),
+            weavon_ast::Caption {
+                short: None,
+                long: vec![Block::Plain(caption)],
+            },
+            vec![Block::Plain(vec![Inline::image(
+                Attr::default(),
+                vec![],
+                weavon_ast::Target::new("a.png", ""),
+            )])],
+        )],
+        ..Pandoc::default()
+    };
+    let mut options = WriterOptions::default();
+    options.columns = 20;
+    let run = |doc: &Pandoc| render("ms", doc, &options, &mut Context::pure()).unwrap();
+    let mut words = Vec::new();
+    for word in ["aaaa", "bbbb", "cccc", "dddd", "eeee"] {
+        words.extend([Inline::Str(word.into()), Inline::Space]);
+    }
+    words.pop();
+    // The caption wraps to two lines, but `.ce` counts the unwrapped lines.
+    assert_eq!(
+        run(&figure(words.clone())),
+        "\\\" .IMAGE \"a.png\"\n.ce 1\naaaa bbbb cccc dddd\neeee\n.sp 1"
+    );
+    words.extend([Inline::LineBreak, Inline::Str("x".into())]);
+    assert_eq!(
+        run(&figure(words)),
+        "\\\" .IMAGE \"a.png\"\n.ce 3\naaaa bbbb cccc dddd\neeee\n.br\nx\n.sp 1"
+    );
+}
