@@ -614,9 +614,11 @@ pub(super) fn abbreviations(
         .collect())
 }
 
-/// The host of `--sandbox`: it reads only the files that the command line or
-/// a defaults file names, and only when the conversion needs them. It has no
-/// other system access.
+/// The host of `--sandbox`: it reads only the local files and command-line
+/// input URLs that the command line or a defaults file names, and only when
+/// the conversion needs them. Secondary remote resources (images, CSS,
+/// includes) and all other system access are blocked, and permitted input URLs
+/// still pass through the same network address guard as non-sandbox runs.
 ///
 /// The font files of the embedded PDF engine are permitted only when the
 /// caller names them: a `-V` or `-M` value (or a `variables` or `metadata`
@@ -630,8 +632,8 @@ pub struct SandboxHost {
     permitted: HashSet<String>,
     /// Permitted command-line input HTTP(S) URLs (with `#fragment` stripped).
     permitted_urls: HashSet<String>,
-    /// Network policy for permitted command-line input URLs.
-    network: weavon::NetworkPolicy,
+    /// Guarded network host used only for permitted command-line input URLs.
+    inner: weavon::ConfiguredNativeHost,
     /// The font files that the caller names. Only regular files read.
     fonts: HashSet<String>,
     /// The font packs of the user data folder. A pack reads only when it is
@@ -775,7 +777,7 @@ impl SandboxHost {
         SandboxHost {
             permitted,
             permitted_urls,
-            network: weavon::NetworkPolicy::for_mode(settings.native.mode, settings.native.offline),
+            inner: crate::native_host(settings, inputs),
             fonts: caller_font_files(settings),
             font_packs: weavon_pdf::embedded_font_pack_paths(data_dir)
                 .into_iter()
@@ -872,10 +874,7 @@ impl weavon::Host for SandboxHost {
 
     fn fetch(&mut self, request: &weavon::FetchRequest<'_>) -> Result<weavon::FetchResponse> {
         if self.permitted_urls.contains(request.url) {
-            weavon::Host::fetch(
-                &mut weavon::ConfiguredNativeHost::new(self.network),
-                request,
-            )
+            weavon::Host::fetch(&mut self.inner, request)
         } else {
             Err(Error::Http {
                 url: request.url.into(),

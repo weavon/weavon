@@ -371,7 +371,7 @@ fn build(rest: &[String], previous: &Snapshot) -> Step {
     } = prepared;
     let mut bytes = None;
     // The options give the network policy of the conversion.
-    *host.inner_mut() = crate::native_host(&settings);
+    *host.inner_mut() = crate::native_host(&settings, &inputs);
     let hooks = RunHooks {
         capture: None,
         post_process: None,

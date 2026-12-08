@@ -883,14 +883,11 @@ fn native_settings_with_origin(
 }
 
 /// Returns the host of a conversion without `--sandbox`: the real system,
-/// with the network in native mode unless the run is offline. Each
+/// with the network policy and native SSRF guard of the conversion. Each
 /// conversion has its own host, so the policy of one conversion does not
 /// change another.
-pub(crate) fn native_host(settings: &Settings) -> weavon::ConfiguredNativeHost {
-    weavon::ConfiguredNativeHost::new(weavon::NetworkPolicy::for_mode(
-        settings.native.mode,
-        settings.native.offline,
-    ))
+pub(crate) fn native_host(settings: &Settings, inputs: &[String]) -> weavon::ConfiguredNativeHost {
+    weavon::ConfiguredNativeHost::for_mode(settings.native.mode, settings.native.offline, inputs)
 }
 
 /// Returns `true` when the command line turns on the sandbox: the last

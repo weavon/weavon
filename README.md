@@ -289,8 +289,10 @@ In native mode, a `.pdf` output file uses the embedded engine. The engine
 writes PDF 1.7 from the document tree inside the Weavon process. Local PDF
 rendering runs no TeX, no browser, and no external program, so it works with
 `--sandbox` and with an empty `PATH`. Fetching remote `https://` images uses
-`curl` when network access is allowed (`--sandbox` and `--offline` disable
-remote fetches). These parts make local rendering possible.
+`curl` when network access is allowed (`--offline` disables all remote
+fetches; `--sandbox` blocks remote image and secondary resource fetches while
+still allowing command-line input URLs, as in Pandoc). These parts make local
+rendering possible.
 
 - **Fonts.** The engine embeds subsets of its bundled fonts. For Chinese,
   Japanese, Korean, Arabic, or more math glyphs, install a font pack with

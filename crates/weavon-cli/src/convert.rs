@@ -743,7 +743,7 @@ pub(crate) fn run_with(
     } else if let Some(host) = host {
         Context::new(host)
     } else {
-        Context::new(Box::new(crate::native_host(&settings)))
+        Context::new(Box::new(crate::native_host(&settings, &inputs)))
     };
     context.limits.max_nesting_depth = crate::CLI_MAX_NESTING_DEPTH;
     context.state.verbosity = settings.verbosity;

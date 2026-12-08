@@ -328,21 +328,29 @@ pub(super) struct RawInput {
 
 /// Default cap on a single HTTP(S) input body fetched from the command line
 /// (64 MiB) so an endless or oversized response cannot exhaust memory.
-const MAX_HTTP_INPUT_BYTES: u64 = 64 << 20;
+pub(super) const MAX_HTTP_INPUT_BYTES: u64 = 64 << 20;
 
 /// Extracts the `charset` parameter value from an HTTP `Content-Type` header.
-fn parse_charset(content_type: &str) -> Option<&str> {
+///
+/// Compatibility mode keeps surrounding quotes verbatim (matching Pandoc 3.14,
+/// which rejects `charset="utf-8"` with exit 94 `Unsupported charset '"UTF-8"'`).
+/// Native mode strips surrounding double quotes.
+fn parse_charset(content_type: &str, strip_quotes: bool) -> Option<&str> {
     for param in content_type.split(';').skip(1) {
         let Some((key, value)) = param.split_once('=') else {
             continue;
         };
         if key.trim().eq_ignore_ascii_case("charset") {
             let value = value.trim();
-            let value = value
-                .strip_prefix('"')
-                .and_then(|rest| rest.strip_suffix('"'))
-                .unwrap_or(value)
-                .trim();
+            let value = if strip_quotes {
+                value
+                    .strip_prefix('"')
+                    .and_then(|rest| rest.strip_suffix('"'))
+                    .unwrap_or(value)
+                    .trim()
+            } else {
+                value
+            };
             if !value.is_empty() {
                 return Some(value);
             }
@@ -360,7 +368,8 @@ pub(crate) fn decode_input(
     content_type: Option<&str>,
     context: &mut Context,
 ) -> Result<String> {
-    let Some(charset) = content_type.and_then(parse_charset) else {
+    let strip_quotes = context.compat_mode().is_native();
+    let Some(charset) = content_type.and_then(|ct| parse_charset(ct, strip_quotes)) else {
         return decode_owned(name, bytes, context);
     };
     let mut text = if charset.eq_ignore_ascii_case("utf-8") {
@@ -415,12 +424,18 @@ pub(super) fn fetch_input_url(
     let max_bytes = context.limits.max_input_size.min(MAX_HTTP_INPUT_BYTES);
     let mut request = weavon::FetchRequest::new(wire_url, &headers);
     request.max_bytes = max_bytes;
+    request.timeout = None;
+    request.idle_timeout = Some(if context.compat_mode().is_native() {
+        weavon::FetchRequest::NATIVE_IDLE_TIMEOUT
+    } else {
+        weavon::FetchRequest::DEFAULT_IDLE_TIMEOUT
+    });
     if let Some(deadline) = context.deadline() {
         let remaining = deadline.saturating_duration_since(std::time::Instant::now());
         if remaining.is_zero() {
             return Err(Error::Timeout);
         }
-        request.timeout = Some(request.timeout.map_or(remaining, |t| t.min(remaining)));
+        request.timeout = Some(remaining);
     }
     let response = context.host().fetch(&request).map_err(|err| match err {
         Error::Http { message, .. } => Error::Http {
