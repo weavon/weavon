@@ -872,7 +872,10 @@ impl weavon::Host for SandboxHost {
 
     fn fetch(&mut self, request: &weavon::FetchRequest<'_>) -> Result<weavon::FetchResponse> {
         if self.permitted_urls.contains(request.url) {
-            weavon::Host::fetch(&mut weavon::ConfiguredNativeHost::new(self.network), request)
+            weavon::Host::fetch(
+                &mut weavon::ConfiguredNativeHost::new(self.network),
+                request,
+            )
         } else {
             Err(Error::Http {
                 url: request.url.into(),

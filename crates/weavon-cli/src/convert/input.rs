@@ -319,6 +319,7 @@ pub(crate) fn read_stdin_limited(max_bytes: u64) -> Result<Vec<u8>> {
 }
 
 /// One raw input read from a local file, standard input, or an HTTP(S) URL.
+#[derive(Debug)]
 pub(super) struct RawInput {
     pub(super) name: String,
     pub(super) bytes: Vec<u8>,
@@ -434,10 +435,7 @@ pub(super) fn fetch_input_url(
             message: format!("HTTP status {}", response.status).into(),
         });
     }
-    Ok((
-        response.body,
-        response.content_type.map(Text::into_string),
-    ))
+    Ok((response.body, response.content_type.map(Text::into_string)))
 }
 
 /// Reads the input files (local files, standard input, or HTTP(S) URLs).
@@ -860,7 +858,9 @@ impl InputReader {
                 let mut combined = Pandoc::default();
                 for input in &raw {
                     let part = match reader {
-                        ReaderSource::Builtin(reader) => reader.read(&input.bytes, options, context),
+                        ReaderSource::Builtin(reader) => {
+                            reader.read(&input.bytes, options, context)
+                        }
                         ReaderSource::Script(script, names) => {
                             script.read_binary(&input.bytes, options, names, context)
                         }
@@ -899,5 +899,131 @@ mod limit_tests {
         ctx.limits.max_input_size = 16;
         let err = read_inputs(&["big.md".to_owned()], None, &mut ctx).unwrap_err();
         assert!(err.to_string().contains("16 bytes"), "{err}");
+    }
+
+    fn curl_is_available() -> bool {
+        std::process::Command::new("curl")
+            .arg("--version")
+            .output()
+            .is_ok_and(|output| output.status.success())
+    }
+
+    fn drain_http_request(stream: &mut std::net::TcpStream) {
+        let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(2)));
+        let mut buf = [0u8; 4096];
+        let mut received = Vec::new();
+        while !received.windows(4).any(|w| w == b"\r\n\r\n") {
+            match stream.read(&mut buf) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => {
+                    received.extend_from_slice(&buf[..n]);
+                    if received.len() >= 16384 {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn fetch_input_url_rejects_oversized_http_body() {
+        if !curl_is_available() {
+            return;
+        }
+        use std::io::Write;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                drain_http_request(&mut stream);
+                let body = vec![b'a'; 4096];
+                let head = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = stream.write_all(head.as_bytes());
+                let _ = stream.write_all(&body);
+            }
+        });
+
+        let mut ctx = Context::new(Box::new(weavon::ConfiguredNativeHost::new(
+            weavon::NetworkPolicy::Enabled,
+        )));
+        ctx.limits.max_input_size = 64;
+        let url = format!("http://127.0.0.1:{port}/big.md");
+        let err = fetch_input_url(&url, &mut ctx).unwrap_err();
+        assert_eq!(err.exit_code(), 61, "{err}");
+        assert!(err.to_string().contains("exceeds 64 bytes"), "{err}");
+        let _ = server.join();
+    }
+
+    #[test]
+    fn fetch_input_url_stops_endless_stream_at_limit() {
+        if !curl_is_available() {
+            return;
+        }
+        use std::io::Write;
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_server = Arc::clone(&stop);
+        let server = std::thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                drain_http_request(&mut stream);
+                let _ = stream.set_write_timeout(Some(std::time::Duration::from_secs(2)));
+                let head =
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\n";
+                if stream.write_all(head.as_bytes()).is_ok() {
+                    let chunk = [b'x'; 1024];
+                    for _ in 0..4096 {
+                        if stop_server.load(Ordering::Relaxed) || stream.write_all(&chunk).is_err()
+                        {
+                            break;
+                        }
+                    }
+                }
+            }
+        });
+
+        let mut ctx = Context::new(Box::new(weavon::ConfiguredNativeHost::new(
+            weavon::NetworkPolicy::Enabled,
+        )));
+        // Small memory limit so an endless stream stops immediately.
+        ctx.limits.max_input_size = 4096;
+        let url = format!("http://127.0.0.1:{port}/endless.txt");
+        let err = fetch_input_url(&url, &mut ctx).unwrap_err();
+        stop.store(true, Ordering::Relaxed);
+        assert_eq!(err.exit_code(), 61, "{err}");
+        assert!(err.to_string().contains("exceeds 4096 bytes"), "{err}");
+        let _ = server.join();
+    }
+
+    #[test]
+    fn public_address_policy_refuses_local_network_urls() {
+        use weavon::{AddressPolicy, ConfiguredNativeHost, FetchRequest, Host, NetworkPolicy};
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let mut host = ConfiguredNativeHost::new(NetworkPolicy::Enabled);
+
+        for url in [
+            format!("http://127.0.0.1:{port}/secret"),
+            "http://10.0.0.1/secret".to_owned(),
+            "http://169.254.169.254/latest/meta-data/".to_owned(),
+            format!("http://[::1]:{port}/secret"),
+        ] {
+            let req = FetchRequest::new(&url, &[]).with_addresses(AddressPolicy::Public);
+            let err = host.fetch(&req).unwrap_err();
+            assert_eq!(err.exit_code(), 61, "{url}: {err}");
+        }
+        assert_eq!(
+            listener.accept().unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock,
+            "local listener must receive zero connections"
+        );
     }
 }
