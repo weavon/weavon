@@ -1,0 +1,44 @@
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath}
+\usepackage{booktabs}
+\title{Release Readiness Note}
+\author{Platform Engineering}
+\date{2026-12-05}
+\begin{document}
+\maketitle
+
+\section{Summary}
+
+The quarterly document pipeline migrated from external TeX workers to a single
+static binary. Median conversion time fell below 65 ms on 1 MB inputs while
+peak memory stayed under 36 MiB.
+
+Inline energy equivalence $E = mc^2$ and throughput ratio $r = T_0 / T_1$
+confirm that per-document startup dominates short jobs.
+
+\section{Checklist}
+
+\begin{itemize}
+\item Verify SHA-256 checksums for all five release targets.
+\item Run offline PDF generation with an empty \texttt{PATH} under \texttt{--sandbox}.
+\item Archive reproducible artifacts with \texttt{SOURCE\_DATE\_EPOCH} pinned.
+\end{itemize}
+
+\begin{tabular}{lrrl}
+\toprule
+Target & Binary (MB) & Archive (MB) & Status \\
+\midrule
+macOS ARM64 & 9.32 & 5.96 & Verified \\
+Linux x86\_64 & 13.70 & 6.92 & Verified \\
+Windows x86\_64 & 12.07 & 6.50 & Verified \\
+\bottomrule
+\end{tabular}
+
+\begin{verbatim}
+pub fn throughput(docs: usize, seconds: f64) -> f64 {
+    docs as f64 / seconds.max(1e-9)
+}
+\end{verbatim}
+
+\end{document}
