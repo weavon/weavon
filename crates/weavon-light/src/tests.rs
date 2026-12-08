@@ -653,3 +653,28 @@ fn light_writers_match_pandoc_on_block_edge_spaces_and_breaks() {
         "    h ~\n\n    x"
     );
 }
+
+#[test]
+fn textile_code_block_at_the_end_keeps_the_pandoc_line_ends() {
+    let code = |classes: Vec<weavon_ast::Text>, text: &str| {
+        Block::CodeBlock(Box::new((Attr::new("", classes, vec![]), text.into())))
+    };
+    let render = |blocks| {
+        let doc = Pandoc {
+            meta: Meta::default(),
+            blocks,
+        };
+        let output = writer("textile")
+            .expect("Missing writer.")
+            .write(&doc, &WriterOptions::default(), &mut Context::pure())
+            .expect("Textile output");
+        String::from_utf8(output.into_bytes()).expect("UTF-8 output")
+    };
+    assert_eq!(render(vec![code(vec![], "a\n")]), "bc. a\n\n\n");
+    assert_eq!(render(vec![code(vec![], "a")]), "bc. a\n\n");
+    assert_eq!(
+        render(vec![code(vec!["python".into()], "a\n  b\n")]),
+        "bc(python). a\n  b\n\n\n"
+    );
+    assert_eq!(render(vec![code(vec![], "a\n\n")]), "<pre>\na\n\n\n</pre>");
+}

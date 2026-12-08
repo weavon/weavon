@@ -63,7 +63,13 @@ pub(crate) fn write(
     let notes = state.footnotes(doc.blocks.last())?;
     let mut body = if matches!(format, Format::Textile | Format::T2t) {
         let mut rendered = state.render_body(&(body + notes))?;
-        if state.notes.is_empty() && matches!(doc.blocks.last(), Some(Block::Plain(_))) {
+        // The Textile line count below for a `bc.` code block at the end
+        // expects a body without a line end, as for a `Plain` at the end.
+        let textile_code_end = format == Format::Textile
+            && matches!(doc.blocks.last(), Some(Block::CodeBlock(b)) if textile_native_code(&b.1));
+        if state.notes.is_empty()
+            && (textile_code_end || matches!(doc.blocks.last(), Some(Block::Plain(_))))
+        {
             rendered.truncate(rendered.trim_end_matches('\n').len());
         }
         rendered
