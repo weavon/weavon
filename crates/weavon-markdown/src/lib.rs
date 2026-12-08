@@ -62,7 +62,11 @@ pub fn reader(format: &str) -> Option<Reader> {
     let deprecated = format == "markdown_github";
     Some(Reader::Text(Arc::new(
         move |sources: &Sources, options: &ReaderOptions, context: &mut Context| {
-            if deprecated {
+            if deprecated
+                && !context.log().iter().any(|message| {
+                    matches!(message, LogMessage::Deprecated(name, _) if name == "markdown_github")
+                })
+            {
                 context.report(LogMessage::Deprecated(
                     "markdown_github".into(),
                     "Use gfm instead.".into(),

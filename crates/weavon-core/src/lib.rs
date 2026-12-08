@@ -61,7 +61,8 @@ pub use options::{
     WrapOption, WriterOptions,
 };
 pub use sniff::{
-    SniffConfidence, SniffedFormat, input_not_text_error, is_binary_input, sniff_format,
+    SniffConfidence, SniffedFormat, decode_unicode_bom, detect_binary_format, input_not_text_error,
+    input_not_text_with_format, is_binary_input, sniff_format,
 };
 pub use spans::{
     ByteSpan, FileId, IncludeOrigin, LineCol, LineIndex, NodeKind, NodePath, SourceMap,

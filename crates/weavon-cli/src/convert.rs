@@ -1809,6 +1809,19 @@ fn convert_with_cache(
             to_spec.extensions_with_mode(mode)?,
         )
     };
+    let writer_deprecated = matches!(to_spec.name.as_str(), "asciidoctor" | "markdown_github");
+    let reader_replacement = match from_spec.name.as_str() {
+        "markdown_github" => Some("Use gfm instead."),
+        _ => None,
+    };
+    if let Some(message) = reader_replacement
+        && !(writer_deprecated && from_spec.name == to_spec.name)
+    {
+        context.report(LogMessage::Deprecated(
+            from_spec.name.clone(),
+            message.into(),
+        ));
+    }
     let mut writer_extensions = writer_extensions;
     // Pandoc disables citations for the writer even with an explicit +citations.
     if citeproc_enabled {

@@ -269,20 +269,64 @@ fn bad_input_and_unknown_formats_are_errors() {
 fn pipeline_and_include_reject_binary_inputs_as_text() {
     let mut options = PipelineOptions::new(CompatMode::Native, "markdown");
     options.from = Some("markdown".into());
-    for (name, bytes) in [
-        ("b.docx", b"PK\x03\x04\x14\x00\xff".as_slice()),
-        ("b.pdf", b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n".as_slice()),
-        ("b.doc", b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1\x00".as_slice()),
-        ("b.djvu", b"AT&TFORM\x00\x00\x00\x10DJVU\xff".as_slice()),
+    for (name, bytes, expected_format) in [
+        (
+            "b.docx",
+            b"PK\x03\x04\x14\x00\xff".as_slice(),
+            "ZIP archive",
+        ),
+        (
+            "b.pdf",
+            b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n".as_slice(),
+            "PDF document",
+        ),
+        (
+            "b.doc",
+            b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1\x00".as_slice(),
+            "Microsoft Office (OLE2) document",
+        ),
+        (
+            "b.djvu",
+            b"AT&TFORM\x00\x00\x00\x10DJVU\xff".as_slice(),
+            "DjVu document",
+        ),
+        (
+            "p.png",
+            b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\xff".as_slice(),
+            "PNG image",
+        ),
+        (
+            "a.gz",
+            b"\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\x03\xff".as_slice(),
+            "gzip archive",
+        ),
+        (
+            "bin.elf",
+            b"\x7fELF\x02\x01\x01\x00\xff".as_slice(),
+            "ELF executable",
+        ),
     ] {
         assert_eq!(
             convert_bytes(bytes, Some(name), &options, &mut context(&[])).unwrap_err(),
-            Error::InputNotText(format!("file '{name}'").into())
+            weavon_core::input_not_text_with_format(name, expected_format)
         );
         assert_eq!(
             convert_bytes(bytes, None, &options, &mut context(&[])).unwrap_err(),
-            Error::InputNotText("stdin".into())
+            weavon_core::input_not_text_with_format("", expected_format)
         );
+    }
+
+    // UTF-16 and UTF-32 with BOM decode cleanly in native pipeline.
+    for bom_bytes in [
+        b"\xFF\xFE#\x00 \x00H\x00i\x00\n\x00".as_slice(),
+        b"\xFE\xFF\x00#\x00 \x00H\x00i\x00\n".as_slice(),
+        b"\xFF\xFE\x00\x00#\x00\x00\x00 \x00\x00\x00H\x00\x00\x00i\x00\x00\x00\n\x00\x00\x00"
+            .as_slice(),
+        b"\x00\x00\xFE\xFF\x00\x00\x00#\x00\x00\x00 \x00\x00\x00H\x00\x00\x00i\x00\x00\x00\n"
+            .as_slice(),
+    ] {
+        let out = convert_bytes(bom_bytes, Some("u.md"), &options, &mut context(&[])).unwrap();
+        assert_eq!(out.output.into_bytes(), b"# Hi\n");
     }
 
     // Including a binary document as text via `x_include` fails with InputNotText.
@@ -301,7 +345,10 @@ fn pipeline_and_include_reject_binary_inputs_as_text() {
         &mut ctx,
     )
     .unwrap_err();
-    assert_eq!(err, Error::InputNotText("file 'b.docx'".into()));
+    assert_eq!(
+        err,
+        weavon_core::input_not_text_with_format("b.docx", "ZIP archive")
+    );
 }
 
 #[test]

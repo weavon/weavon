@@ -249,7 +249,22 @@ pub fn decode(name: &str, bytes: &[u8], context: &mut Context) -> Result<String>
 }
 
 /// Decodes a text input as [`decode`] does. Valid UTF-8 needs no copy.
+///
+/// In native mode, UTF-16 and UTF-32 inputs with a byte order mark are decoded
+/// to UTF-8 text, and non-text binary inputs fail with [`Error::InputNotText`]
+/// naming the input and detected format. Compatibility mode follows Pandoc 3.14.
 pub(crate) fn decode_owned(name: &str, bytes: Vec<u8>, context: &mut Context) -> Result<String> {
+    if context.compat_mode().is_native() {
+        if let Some(mut text) = weavon::decode_unicode_bom(&bytes) {
+            if text.contains('\r') {
+                text.retain(|c| c != '\r');
+            }
+            return Ok(text);
+        }
+        if let Some(format) = weavon::detect_binary_format(&bytes) {
+            return Err(weavon::input_not_text_with_format(name, format));
+        }
+    }
     let mut text = match String::from_utf8(bytes) {
         Ok(mut text) => {
             if text.starts_with('\u{feff}') {
@@ -258,7 +273,7 @@ pub(crate) fn decode_owned(name: &str, bytes: Vec<u8>, context: &mut Context) ->
             text
         }
         Err(error) => {
-            if weavon::is_binary_input(error.as_bytes()) {
+            if !context.compat_mode().is_native() && weavon::is_binary_input(error.as_bytes()) {
                 return Err(weavon::input_not_text_error(name));
             }
             let source = if name.is_empty() { "input" } else { name };

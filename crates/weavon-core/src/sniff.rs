@@ -33,6 +33,334 @@ pub fn input_not_text_error(name: &str) -> Error {
     Error::InputNotText(source)
 }
 
+/// Builds an [`Error::InputNotText`] error (exit 95) for native mode that names
+/// both the input source and the binary format the bytes resemble.
+pub fn input_not_text_with_format(name: &str, format: &str) -> Error {
+    let source: Text = if name.is_empty() {
+        format!("stdin (looks like {format})").into()
+    } else {
+        format!("file '{name}' (looks like {format})").into()
+    };
+    Error::InputNotText(source)
+}
+
+/// Decodes UTF-32 or UTF-16 input that begins with a byte order mark into a
+/// UTF-8 [`String`], rejecting malformed sequences or embedded NUL characters.
+///
+/// Checked in order: UTF-32 LE (`FF FE 00 00`), UTF-32 BE (`00 00 FE FF`),
+/// UTF-16 LE (`FF FE`), UTF-16 BE (`FE FF`). Returns `None` if no Unicode BOM
+/// is present or if the payload is not valid UTF-32/UTF-16 text.
+pub fn decode_unicode_bom(bytes: &[u8]) -> Option<String> {
+    if let Some(rest) = bytes.strip_prefix(b"\xFF\xFE\x00\x00") {
+        return decode_utf32(rest, u32::from_le_bytes);
+    }
+    if let Some(rest) = bytes.strip_prefix(b"\x00\x00\xFE\xFF") {
+        return decode_utf32(rest, u32::from_be_bytes);
+    }
+    if let Some(rest) = bytes.strip_prefix(b"\xFF\xFE") {
+        return decode_utf16(rest, u16::from_le_bytes);
+    }
+    if let Some(rest) = bytes.strip_prefix(b"\xFE\xFF") {
+        return decode_utf16(rest, u16::from_be_bytes);
+    }
+    None
+}
+
+fn decode_utf32(rest: &[u8], decode_word: fn([u8; 4]) -> u32) -> Option<String> {
+    if !rest.len().is_multiple_of(4) {
+        return None;
+    }
+    let mut out = String::with_capacity(rest.len() / 4);
+    for chunk in rest.chunks_exact(4) {
+        let code = decode_word([chunk[0], chunk[1], chunk[2], chunk[3]]);
+        let ch = char::from_u32(code)?;
+        if ch == '\0' {
+            return None;
+        }
+        out.push(ch);
+    }
+    Some(out)
+}
+
+fn decode_utf16(rest: &[u8], decode_unit: fn([u8; 2]) -> u16) -> Option<String> {
+    if !rest.len().is_multiple_of(2) {
+        return None;
+    }
+    let units = rest
+        .chunks_exact(2)
+        .map(|pair| decode_unit([pair[0], pair[1]]));
+    let mut out = String::with_capacity(rest.len() / 2);
+    for decoded in char::decode_utf16(units) {
+        let ch = decoded.ok()?;
+        if ch == '\0' {
+            return None;
+        }
+        out.push(ch);
+    }
+    Some(out)
+}
+
+/// Detects whether raw bytes passed to a native-mode text reader look like
+/// non-text binary data, returning a short human-readable description of the
+/// detected format.
+///
+/// Call [`decode_unicode_bom`] before this function so UTF-16 and UTF-32 files
+/// with a byte order mark are decoded as text rather than rejected. Valid 8-bit
+/// text encodings (Latin-1, Windows-1252, Shift JIS, GB18030, EUC-KR, KOI8-R,
+/// Big5) return `None`.
+pub fn detect_binary_format(bytes: &[u8]) -> Option<&'static str> {
+    let body = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
+    if body.is_empty() {
+        return None;
+    }
+    let is_valid_utf8 = std::str::from_utf8(body).is_ok();
+    let has_nul = body.contains(&0);
+
+    if let Some(format) = detect_binary_magic(body, is_valid_utf8, has_nul) {
+        return Some(format);
+    }
+
+    if has_nul {
+        if let Some(enc) = detect_nobom_utf32(body) {
+            return Some(enc);
+        }
+        if let Some(enc) = detect_nobom_utf16(body) {
+            return Some(enc);
+        }
+        return Some("binary data (contains NUL bytes)");
+    }
+
+    if !is_valid_utf8 {
+        let sample = &body[..body.len().min(8192)];
+        let c0_count = sample
+            .iter()
+            .filter(|&&b| b < 0x20 && !matches!(b, b'\t' | b'\n' | 0x0C | b'\r' | 0x1B))
+            .count();
+        if c0_count > 0 && c0_count.saturating_mul(100) >= sample.len().max(1) {
+            return Some("binary data");
+        }
+    }
+
+    None
+}
+
+fn detect_binary_magic(body: &[u8], is_valid_utf8: bool, has_nul: bool) -> Option<&'static str> {
+    let non_text_bytes = !is_valid_utf8 || has_nul;
+
+    if body.starts_with(b"PK\x03\x04") {
+        return Some(match sniff_zip(body).format {
+            "docx" => "DOCX document",
+            "odt" => "ODT document",
+            "epub" => "EPUB document",
+            "pptx" => "PPTX presentation",
+            "xlsx" => "XLSX spreadsheet",
+            _ => "ZIP archive",
+        });
+    }
+    if body.starts_with(b"PK\x05\x06")
+        || body.starts_with(b"PK\x07\x08")
+        || body.starts_with(b"PK\x01\x02")
+    {
+        return Some("ZIP archive");
+    }
+    if body.starts_with(b"\x1F\x8B\x08") || (body.starts_with(b"\x1F\x8B") && non_text_bytes) {
+        return Some("gzip archive");
+    }
+    if body.len() >= 10
+        && body.starts_with(b"BZh")
+        && (b'1'..=b'9').contains(&body[3])
+        && (&body[4..10] == b"1AY&SY" || &body[4..10] == b"\x17rE8P\x90")
+    {
+        return Some("bzip2 archive");
+    }
+    if body.starts_with(b"\xFD7zXZ\x00") {
+        return Some("XZ archive");
+    }
+    if body.starts_with(b"\x28\xB5\x2F\xFD") {
+        return Some("Zstandard archive");
+    }
+    if body.starts_with(b"7z\xBC\xAF\x27\x1C") {
+        return Some("7-Zip archive");
+    }
+    if body.starts_with(b"Rar!\x1A\x07\x00") || body.starts_with(b"Rar!\x1A\x07\x01\x00") {
+        return Some("RAR archive");
+    }
+    if body.starts_with(b"\x89PNG\r\n\x1A\n") {
+        return Some("PNG image");
+    }
+    if body.starts_with(b"\xFF\xD8\xFF") {
+        return Some("JPEG image");
+    }
+    if (body.starts_with(b"GIF87a") || body.starts_with(b"GIF89a")) && non_text_bytes {
+        return Some("GIF image");
+    }
+    if body.starts_with(b"II*\x00") || body.starts_with(b"MM\x00*") {
+        return Some("TIFF image");
+    }
+    if body.len() >= 12 && body.starts_with(b"RIFF") {
+        match &body[8..12] {
+            b"WEBP" => return Some("WebP image"),
+            b"WAVE" => return Some("WAV audio"),
+            b"AVI " => return Some("AVI video"),
+            _ => {}
+        }
+    }
+    if body.len() >= 14 && body.starts_with(b"BM") && non_text_bytes {
+        return Some("BMP image");
+    }
+    if body.len() >= 6 && body.starts_with(b"\x00\x00\x01\x00") && non_text_bytes {
+        return Some("ICO image");
+    }
+    let trimmed = body.trim_ascii_start();
+    if trimmed.starts_with(b"%PDF-")
+        && (trimmed.get(5).is_some_and(u8::is_ascii_digit) || non_text_bytes)
+    {
+        return Some("PDF document");
+    }
+    if body.starts_with(b"%PDF") && !is_valid_utf8 {
+        return Some("PDF document");
+    }
+    if non_text_bytes
+        && body[..body.len().min(1024)]
+            .windows(5)
+            .any(|w| w == b"%PDF-")
+    {
+        return Some("PDF document");
+    }
+    if body.starts_with(b"%!PS-Adobe-") && non_text_bytes {
+        return Some("PostScript");
+    }
+    if body.starts_with(b"\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1") {
+        return Some("Microsoft Office (OLE2) document");
+    }
+    if body.len() >= 15 && body.starts_with(b"AT&TFORM") && &body[12..15] == b"DJV" {
+        return Some("DjVu document");
+    }
+    if body.starts_with(b"SQLite format 3\x00") {
+        return Some("SQLite database");
+    }
+    if body.starts_with(b"\x7FELF") {
+        return Some("ELF executable");
+    }
+    if body.starts_with(b"\xCF\xFA\xED\xFE")
+        || body.starts_with(b"\xCE\xFA\xED\xFE")
+        || body.starts_with(b"\xFE\xED\xFA\xCF")
+        || body.starts_with(b"\xFE\xED\xFA\xCE")
+    {
+        return Some("Mach-O executable");
+    }
+    if body.len() >= 8 && body.starts_with(b"\xCA\xFE\xBA\xBE") {
+        let count_or_version = u32::from_be_bytes([body[4], body[5], body[6], body[7]]);
+        return Some(if count_or_version >= 45 {
+            "Java class file"
+        } else {
+            "Mach-O universal binary"
+        });
+    }
+    if body.len() >= 4 && body.starts_with(b"MZ") && non_text_bytes {
+        return Some("Windows PE executable");
+    }
+    if body.starts_with(b"\x00asm") {
+        return Some("WebAssembly binary");
+    }
+    if body.len() >= 5 && body.starts_with(b"ID3") && body[3] <= 4 && body[4] == 0 {
+        return Some("MP3 audio");
+    }
+    if (body.starts_with(b"\xFF\xFB")
+        || body.starts_with(b"\xFF\xF3")
+        || body.starts_with(b"\xFF\xF2"))
+        && non_text_bytes
+    {
+        return Some("MP3 audio");
+    }
+    if body.len() >= 12
+        && &body[4..8] == b"ftyp"
+        && u32::from_be_bytes([body[0], body[1], body[2], body[3]]) >= 8
+    {
+        return Some("MP4 media");
+    }
+    if body.starts_with(b"OggS\x00") {
+        return Some("Ogg media");
+    }
+    if body.starts_with(b"fLaC") && non_text_bytes {
+        return Some("FLAC audio");
+    }
+    if body.starts_with(b"wOFF") && non_text_bytes {
+        return Some("WOFF font");
+    }
+    if body.starts_with(b"wOF2") && non_text_bytes {
+        return Some("WOFF2 font");
+    }
+    if body.starts_with(b"\x00\x01\x00\x00") && non_text_bytes {
+        return Some("TrueType font");
+    }
+    if body.starts_with(b"OTTO\x00") {
+        return Some("OpenType font");
+    }
+
+    None
+}
+
+fn is_text_ascii(byte: u8) -> bool {
+    matches!(byte, b'\t' | b'\n' | b'\r' | 0x20..=0x7E)
+}
+
+fn detect_nobom_utf32(body: &[u8]) -> Option<&'static str> {
+    if body.len() < 8 || !body.len().is_multiple_of(4) {
+        return None;
+    }
+    let sample_len = (body.len().min(512) / 4) * 4;
+    let sample = &body[..sample_len];
+    let chunks = sample.len() / 4;
+    let le_ok = sample.chunks_exact(4).all(|c| c[2] == 0 && c[3] == 0)
+        && sample
+            .chunks_exact(4)
+            .filter(|c| c[1] == 0 && is_text_ascii(c[0]))
+            .count()
+            * 4
+            >= chunks * 3
+        && decode_utf32(body, u32::from_le_bytes).is_some();
+    if le_ok {
+        return Some("UTF-32LE without BOM");
+    }
+    let be_ok = sample.chunks_exact(4).all(|c| c[0] == 0 && c[1] == 0)
+        && sample
+            .chunks_exact(4)
+            .filter(|c| c[2] == 0 && is_text_ascii(c[3]))
+            .count()
+            * 4
+            >= chunks * 3
+        && decode_utf32(body, u32::from_be_bytes).is_some();
+    if be_ok {
+        return Some("UTF-32BE without BOM");
+    }
+    None
+}
+
+fn detect_nobom_utf16(body: &[u8]) -> Option<&'static str> {
+    if body.len() < 4 || !body.len().is_multiple_of(2) {
+        return None;
+    }
+    let sample_len = (body.len().min(512) / 2) * 2;
+    let sample = &body[..sample_len];
+    let pairs = sample.len() / 2;
+    let le_ascii = sample
+        .chunks_exact(2)
+        .filter(|p| p[1] == 0 && is_text_ascii(p[0]))
+        .count();
+    if le_ascii * 4 >= pairs * 3 && decode_utf16(body, u16::from_le_bytes).is_some() {
+        return Some("UTF-16LE without BOM");
+    }
+    let be_ascii = sample
+        .chunks_exact(2)
+        .filter(|p| p[0] == 0 && is_text_ascii(p[1]))
+        .count();
+    if be_ascii * 4 >= pairs * 3 && decode_utf16(body, u16::from_be_bytes).is_some() {
+        return Some("UTF-16BE without BOM");
+    }
+    None
+}
+
 /// How sure [`sniff_format`] is about its result.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SniffConfidence {
@@ -1048,5 +1376,145 @@ mod tests {
         let stdin_err = input_not_text_error("");
         assert_eq!(stdin_err, Error::InputNotText("stdin".into()));
         assert_eq!(stdin_err.exit_code(), 95);
+
+        let native_err = input_not_text_with_format("p.png", "PNG image");
+        assert_eq!(
+            native_err,
+            Error::InputNotText("file 'p.png' (looks like PNG image)".into())
+        );
+        assert_eq!(native_err.exit_code(), 95);
+    }
+
+    #[test]
+    fn decode_unicode_bom_decodes_utf16_and_utf32_and_rejects_malformed() {
+        assert_eq!(
+            decode_unicode_bom(b"\xFF\xFE#\x00 \x00H\x00i\x00\n\x00").as_deref(),
+            Some("# Hi\n")
+        );
+        assert_eq!(
+            decode_unicode_bom(b"\xFE\xFF\x00#\x00 \x00H\x00i\x00\n").as_deref(),
+            Some("# Hi\n")
+        );
+        assert_eq!(
+            decode_unicode_bom(
+                b"\xFF\xFE\x00\x00#\x00\x00\x00 \x00\x00\x00H\x00\x00\x00i\x00\x00\x00\n\x00\x00\x00"
+            )
+            .as_deref(),
+            Some("# Hi\n")
+        );
+        assert_eq!(
+            decode_unicode_bom(
+                b"\x00\x00\xFE\xFF\x00\x00\x00#\x00\x00\x00 \x00\x00\x00H\x00\x00\x00i\x00\x00\x00\n"
+            )
+            .as_deref(),
+            Some("# Hi\n")
+        );
+        // Odd length, embedded NUL, or unpaired surrogate returns None.
+        assert!(decode_unicode_bom(b"\xFF\xFE#").is_none());
+        assert!(decode_unicode_bom(b"\xFF\xFE\x00\xD8").is_none());
+        assert!(decode_unicode_bom(b"\xFF\xFEa\x00\x00\x00").is_none());
+        assert!(decode_unicode_bom(b"plain utf8\n").is_none());
+    }
+
+    #[test]
+    fn detect_binary_format_identifies_binary_formats_and_allows_legacy_text() {
+        let tail = b"\x00\xff\xfe\x80 binary tail\n";
+        let with_tail = |head: &[u8]| [head, tail].concat();
+
+        for (bytes, expected) in [
+            (with_tail(b"PK\x03\x04\x14\x00"), "ZIP archive"),
+            (with_tail(b"PK\x05\x06\x00\x00"), "ZIP archive"),
+            (with_tail(b"PK\x07\x08"), "ZIP archive"),
+            (with_tail(b"PK\x01\x02"), "ZIP archive"),
+            (with_tail(b"\x1f\x8b\x08\x00"), "gzip archive"),
+            (with_tail(b"BZh91AY&SY"), "bzip2 archive"),
+            (with_tail(b"\xfd7zXZ\x00"), "XZ archive"),
+            (with_tail(b"\x28\xb5\x2f\xfd"), "Zstandard archive"),
+            (with_tail(b"7z\xbc\xaf\x27\x1c"), "7-Zip archive"),
+            (with_tail(b"Rar!\x1a\x07\x00"), "RAR archive"),
+            (with_tail(b"Rar!\x1a\x07\x01\x00"), "RAR archive"),
+            (with_tail(b"\x89PNG\r\n\x1a\n"), "PNG image"),
+            (with_tail(b"\xff\xd8\xff\xe0"), "JPEG image"),
+            (with_tail(b"GIF89a\x01\x00"), "GIF image"),
+            (with_tail(b"II*\x00\x08\x00"), "TIFF image"),
+            (with_tail(b"MM\x00*\x00\x00"), "TIFF image"),
+            (with_tail(b"RIFF\x24\x00\x00\x00WEBPVP8 "), "WebP image"),
+            (with_tail(b"BM\x36\x00\x00\x00\x00\x00"), "BMP image"),
+            (with_tail(b"\x00\x00\x01\x00\x01\x00"), "ICO image"),
+            (b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n".to_vec(), "PDF document"),
+            (b"\x00\x00junk%PDF-1.4\n%\xe2\n".to_vec(), "PDF document"),
+            (with_tail(b"%!PS-Adobe-3.0\n"), "PostScript"),
+            (
+                with_tail(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"),
+                "Microsoft Office (OLE2) document",
+            ),
+            (with_tail(b"AT&TFORM\x00\x00\x00\x10DJVU"), "DjVu document"),
+            (with_tail(b"SQLite format 3\x00"), "SQLite database"),
+            (with_tail(b"\x7fELF\x02\x01"), "ELF executable"),
+            (with_tail(b"\xcf\xfa\xed\xfe\x0c\x00"), "Mach-O executable"),
+            (
+                with_tail(b"\xca\xfe\xba\xbe\x00\x00\x00\x02"),
+                "Mach-O universal binary",
+            ),
+            (
+                with_tail(b"\xca\xfe\xba\xbe\x00\x00\x00\x34"),
+                "Java class file",
+            ),
+            (with_tail(b"MZ\x90\x00\x03\x00"), "Windows PE executable"),
+            (with_tail(b"\x00asm\x01\x00\x00\x00"), "WebAssembly binary"),
+            (with_tail(b"ID3\x04\x00\x00\x00"), "MP3 audio"),
+            (with_tail(b"\xff\xfb\x90\x64"), "MP3 audio"),
+            (with_tail(b"\x00\x00\x00\x18ftypmp42"), "MP4 media"),
+            (with_tail(b"OggS\x00\x02"), "Ogg media"),
+            (with_tail(b"fLaC\x00\x00\x00\x22"), "FLAC audio"),
+            (with_tail(b"wOFF\x00\x01\x00\x00"), "WOFF font"),
+            (with_tail(b"wOF2\x00\x01\x00\x00"), "WOFF2 font"),
+            (with_tail(b"\x00\x01\x00\x00\x00\x0f"), "TrueType font"),
+            (with_tail(b"OTTO\x00\x0b\x00\x80"), "OpenType font"),
+            (
+                b"#\x00 \x00H\x00i\x00\n\x00".to_vec(),
+                "UTF-16LE without BOM",
+            ),
+            (
+                b"\x00#\x00 \x00H\x00i\x00\n".to_vec(),
+                "UTF-16BE without BOM",
+            ),
+            (
+                b"#\x00\x00\x00 \x00\x00\x00H\x00\x00\x00i\x00\x00\x00".to_vec(),
+                "UTF-32LE without BOM",
+            ),
+            (
+                b"\x00\x00\x00#\x00\x00\x00 \x00\x00\x00H\x00\x00\x00i".to_vec(),
+                "UTF-32BE without BOM",
+            ),
+            (
+                b"hello\x00world\n".to_vec(),
+                "binary data (contains NUL bytes)",
+            ),
+        ] {
+            assert_eq!(
+                detect_binary_format(&bytes),
+                Some(expected),
+                "bytes={bytes:?}"
+            );
+        }
+
+        // Valid UTF-8 and 8-bit legacy text encodings must NOT be rejected.
+        for text in [
+            b"".as_slice(),
+            b"# Hello\n\nworld\n".as_slice(),
+            b"Caf\xe9 na\xefve \xfcber\n".as_slice(), // Latin-1
+            b"\x93Smart\x94 quotes \x97 \x80 5\n".as_slice(), // Windows-1252
+            b"\x93\xfa\x96{\x8c\xea\n".as_slice(),    // Shift JIS
+            b"\xd6\xd0\xce\xc4\n".as_slice(),         // GB18030
+            b"\xc7\xd1\xb1\xb9\xbe\xee\n".as_slice(), // EUC-KR
+            b"\xf2\xd5\xd3\xd3\xcb\xc9\xca\n".as_slice(), // KOI8-R
+            b"\xc1c\xc5\xe9\xa4\xa4\xa4\xe5\n".as_slice(), // Big5
+            b"AT&T is a company \xe9\n".as_slice(),
+            b"PKWARE caf\xe9\n".as_slice(),
+            b"{\\rtf1 caf\xe9}\n".as_slice(),
+        ] {
+            assert_eq!(detect_binary_format(text), None, "text={text:?}");
+        }
     }
 }

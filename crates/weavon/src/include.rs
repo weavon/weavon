@@ -563,7 +563,7 @@ impl State<'_> {
         self.visits.push(path.clone());
         let limit = usize::try_from(context.limits.max_input_size.min(MAX_INCLUDE_BYTES))
             .unwrap_or(usize::MAX);
-        let bytes_read = match context.host().read_file_limited(&path, limit) {
+        let mut bytes_read = match context.host().read_file_limited(&path, limit) {
             Ok(bytes) => bytes,
             Err(error) => {
                 return Err(fail(
@@ -579,11 +579,12 @@ impl State<'_> {
         } else {
             None
         };
-        if !data_format.is_some_and(DataFormat::is_binary)
-            && std::str::from_utf8(&bytes_read).is_err()
-            && weavon_core::is_binary_input(&bytes_read)
-        {
-            return Err(weavon_core::input_not_text_error(&path).into());
+        if !data_format.is_some_and(DataFormat::is_binary) {
+            if let Some(decoded) = weavon_core::decode_unicode_bom(&bytes_read) {
+                bytes_read = decoded.into_bytes();
+            } else if let Some(format) = weavon_core::detect_binary_format(&bytes_read) {
+                return Err(weavon_core::input_not_text_with_format(&path, format).into());
+            }
         }
         let (blocks, meta) = if let Some(data_fmt) = data_format {
             if !self.included.contains(&path) {
