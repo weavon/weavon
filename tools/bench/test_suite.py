@@ -400,9 +400,9 @@ class ReleaseAssetCollectionTests(unittest.TestCase):
 
 
 class CommittedResultsTests(unittest.TestCase):
-    def test_committed_v2_results_are_valid_and_cover_macos_and_linux(self) -> None:
+    def test_committed_v2_results_are_valid_and_cover_all_platforms(self) -> None:
         files = verify_results.discover_v2_result_files(ROOT / "benchmarks" / "results")
-        self.assertGreaterEqual(len(files), 2, "expected committed macOS and Linux v2 result files")
+        self.assertGreaterEqual(len(files), 3, "expected committed macOS, Linux, and Windows v2 result files")
         platforms = set()
         for path in files:
             data = json.loads(path.read_text(encoding="utf-8"))
@@ -411,6 +411,7 @@ class CommittedResultsTests(unittest.TestCase):
             self.assertEqual(errors, [], f"{path.name} failed validation:\n" + "\n".join(errors))
         self.assertIn("macos-arm64", platforms)
         self.assertIn("linux-x86_64", platforms)
+        self.assertIn("windows-x86_64", platforms)
 
 
 class InputReproducibilityTests(unittest.TestCase):
