@@ -20,6 +20,7 @@ import math
 import pathlib
 import re
 import statistics
+import subprocess
 import sys
 
 BENCH_DIR = pathlib.Path(__file__).resolve().parent
@@ -188,8 +189,17 @@ def validate_result(data: object, *, root: pathlib.Path = ROOT) -> list[str]:
         short = weavon.get("short_commit")
         if not isinstance(commit, str) or not HEX40_RE.fullmatch(commit):
             errors.append(f"weavon.commit must be a 40-char hex SHA, got {commit!r}")
-        elif short != commit[:7]:
-            errors.append(f"weavon.short_commit ({short!r}) must equal commit[:7] ({commit[:7]!r})")
+        else:
+            if short != commit[:7]:
+                errors.append(f"weavon.short_commit ({short!r}) must equal commit[:7] ({commit[:7]!r})")
+            if (root / ".git").exists():
+                anc = subprocess.run(
+                    ["git", "-C", str(root), "merge-base", "--is-ancestor", commit, "HEAD"],
+                    capture_output=True,
+                    check=False,
+                )
+                if anc.returncode != 0:
+                    errors.append(f"weavon.commit ({commit}) is not an ancestor of HEAD")
         if not isinstance(weavon.get("dirty"), bool):
             errors.append("weavon.dirty must be a boolean")
         if not _is_pos_int(weavon.get("binary_bytes")):

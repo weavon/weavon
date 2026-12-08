@@ -8,6 +8,7 @@ import hashlib
 import io
 import json
 import pathlib
+import subprocess
 import sys
 import tarfile
 import tempfile
@@ -26,7 +27,12 @@ import verify_results  # noqa: E402
 def _make_valid_result(root: pathlib.Path = ROOT) -> dict:
     """Construct a complete, mathematically consistent schema-v2 result against real repo inputs."""
     dummy_sha = "a" * 64
-    dummy_commit = "b" * 40
+    dummy_commit = subprocess.run(
+        ["git", "-C", str(root), "rev-parse", "HEAD"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
     workloads: list[dict] = []
 
     # 1. Cold start
@@ -341,6 +347,14 @@ class VerifyResultsPlantedFaultTests(unittest.TestCase):
         data["workloads"][1]["tools"]["weavon"]["runs"] = 99
         errors = verify_results.validate_result(data)
         self.assertTrue(any("len(samples_ms)" in e for e in errors), errors)
+
+    def test_planted_fault_non_ancestor_commit(self) -> None:
+        data = _make_valid_result()
+        bogus = "deadbeef" * 5
+        data["weavon"]["commit"] = bogus
+        data["weavon"]["short_commit"] = bogus[:7]
+        errors = verify_results.validate_result(data)
+        self.assertTrue(any("not an ancestor of HEAD" in e for e in errors), errors)
 
 
 class ReleaseAssetCollectionTests(unittest.TestCase):

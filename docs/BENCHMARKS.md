@@ -864,9 +864,15 @@ whether an output is correct.
 `tools/bench/suite.py` writes one JSON file per platform under
 `benchmarks/results/<short-commit>-<platform>.json` (for example
 `3a17a7d-macos-arm64.json` and `3a17a7d-linux-x86_64.json`). The GitHub Actions
-workflow `.github/workflows/benchmarks.yml` runs the same command on macOS ARM64
-and Linux x86_64 on demand and for each release tag, verifying every downloaded
-tool archive with a pinned SHA-256.
+workflow `.github/workflows/benchmarks.yml` runs the same command on macOS ARM64,
+Linux x86_64, and Windows x86_64 on demand and for each release tag, verifying
+every downloaded tool archive with a pinned SHA-256. Because pull requests merge
+into `main` with a squash, recorded results for `main` follow a two-step flow:
+after merging a change to `main` (or tagging a release), run the Benchmarks
+workflow on `main`, then open a small follow-up pull request that adds the new
+`main`-commit result files and removes any superseded branch-commit files.
+`tools/bench/verify_results.py` enforces `git merge-base --is-ancestor <commit> HEAD`
+so every committed result file traces to a reachable commit in history.
 
 ```sh
 python3 tools/bench/suite.py --out benchmarks/results/<commit>-<platform>.json
