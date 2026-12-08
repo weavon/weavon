@@ -21,7 +21,6 @@ on:
         default: "20"
   push:
     tags: ['v*']
-    branches: ['bench/result-files']
 
 permissions:
   contents: read

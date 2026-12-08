@@ -517,6 +517,8 @@ because `--expect-equal` finds the deliberate differences above.
 
 | Path | Purpose |
 | --- | --- |
+| `tools/bench/suite.py` | Runs the full benchmark suite (12 Weavon vs Pandoc 3.14 workloads, 5-engine PDF comparison, 7-target release asset sizes, and WASM bundle sizes and speed) and writes one schema-v2 JSON result file. |
+| `tools/bench/verify_results.py` | Validates schema-v2 result files: required fields, sample-to-median and spread arithmetic, and repository input SHA-256 digests. |
 | `tools/bench/run.py` | Runs the benchmarks, writes the raw data, compares two programs. |
 | `tools/bench/make_inputs.py` | Writes the files in `benchmarks/inputs/`. |
 | `tools/bench/make_slow.py` | Makes a wrapper program that is slower by a known factor, to test the tool. |
@@ -856,3 +858,45 @@ whether an output is correct.
   and the value can be negative. Use the slope for small inputs.
 - **Peak memory.** `ru_maxrss` is the peak resident memory. On macOS it
   includes shared libraries. The tool records it but does not compare it.
+
+## Result file format
+
+`tools/bench/suite.py` writes one JSON file per platform under
+`benchmarks/results/<short-commit>-<platform>.json` (for example
+`3a17a7d-macos-arm64.json` and `3a17a7d-linux-x86_64.json`). The GitHub Actions
+workflow `.github/workflows/benchmarks.yml` runs the same command on macOS ARM64
+and Linux x86_64 on demand and for each release tag, verifying every downloaded
+tool archive with a pinned SHA-256.
+
+```sh
+python3 tools/bench/suite.py --out benchmarks/results/<commit>-<platform>.json
+python3 tools/bench/verify_results.py
+```
+
+Each result file uses `schema_version: 2` and `kind: "weavon-benchmark-result"`,
+with these top-level keys:
+
+| Key | Content |
+| --- | --- |
+| `schema_version`, `kind`, `measured_utc`, `platform_id` | Format version (`2`), file kind, UTC timestamp, and platform slug (`macos-arm64`, `linux-x86_64`). |
+| `weavon` | `version`, 40-char Git `commit`, `short_commit`, `dirty`, build `profile`, `binary_bytes`, `binary_sha256`, and `shared_libs`. |
+| `machine` | `os`, `os_family`, `arch`, `platform`, `cpu_model`, `core_count`, `memory_bytes`, `python`, `load_avg_start`, and `load_avg_end`. |
+| `tools` | Exact `version`, `binary_bytes`, `sha256`, and `shared_libs` for each benchmarked binary (`weavon`, `pandoc`, `typst`, `tectonic`, `node`). |
+| `settings` | Selected `suites`, run and warm-up counts, `interleaved: true`, `timeout_seconds`, and invoking `command`. |
+| `workloads` | Ordered list covering `cold-start`, the 11 conversion workloads (`cm-json` through `docx-json`), the 3 five-engine PDF workloads (`pdf-cold-start`, `pdf-short-note`, `pdf-tech-report`), and the 3 WASM speed workloads (`wasm-instantiate`, `wasm-md-html`, `wasm-cm-html`). |
+| `release_assets` | Release `tag`, `checksums_sha256`, and all 7 release targets with `archive_bytes`, `archive_sha256`, `binary_bytes`, and `binary_sha256`. |
+| `wasm_bundles` | Raw bytes, `gzip -9` bytes, and `sha256` for `core-dist`, `pdf-dist-wasm`, and `core-dist-wasm`. |
+
+Each `workloads[]` entry carries `id`, `suite`, `label`, `interleaved`, primary
+`input` (`path`, `bytes`, `sha256`, or `null` for `--version` / instantiate), a
+`tools` map, and `comparison` (`speedup_median`, `ratio_median`,
+`paired_ratio_median`, `paired_ratio_spread`, `rss_ratio`, and `output_equal`).
+Each `tools.<name>` entry records `tool`, exact `version`, repo-relative
+`command`, `input`, `runs`, `warmup`, `samples_ms`, `median_ms`, `spread_ms`
+(`min`, `p25`, `p75`, `p95`, `max`, `iqr`), `cpu_samples_ms` / `cpu_median_ms`
+for CLI and PDF runs, `peak_memory_bytes`, `peak_memory_mib`,
+`peak_memory_samples_bytes`, `peak_memory_method` (`wait4` on macOS, `gnu-time`
+on Linux, `node-rss` for Node.js WASM), and `output_bytes` / `output_sha256`.
+All summary values derive directly from their stored sample arrays, and
+`tools/bench/verify_results.py` checks every field, median, spread, and input
+SHA-256 against the repository.
