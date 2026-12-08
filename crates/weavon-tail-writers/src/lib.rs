@@ -161,6 +161,29 @@ fn set_template_defaults(
     }
 }
 
+fn render_template_unwrapped(
+    doc: &Pandoc,
+    options: &WriterOptions,
+    context: &Context,
+    body: Doc,
+    blocks: &mut dyn FnMut(&[Block]) -> Result<Doc>,
+    inlines: &mut dyn FnMut(&[Inline]) -> Result<Doc>,
+    fields: impl IntoIterator<Item = (&'static str, Val)>,
+) -> Result<String> {
+    render_template_width(
+        doc,
+        options,
+        context,
+        body,
+        blocks,
+        inlines,
+        None,
+        |scope| {
+            set_template_defaults(scope, fields);
+        },
+    )
+}
+
 fn render_template_with(
     doc: &Pandoc,
     options: &WriterOptions,
@@ -170,7 +193,29 @@ fn render_template_with(
     inlines: &mut dyn FnMut(&[Inline]) -> Result<Doc>,
     set_fields: impl FnOnce(&mut weavon_templates::Context),
 ) -> Result<String> {
-    let width = columns(options);
+    render_template_width(
+        doc,
+        options,
+        context,
+        body,
+        blocks,
+        inlines,
+        columns(options),
+        set_fields,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_template_width(
+    doc: &Pandoc,
+    options: &WriterOptions,
+    context: &Context,
+    body: Doc,
+    blocks: &mut dyn FnMut(&[Block]) -> Result<Doc>,
+    inlines: &mut dyn FnMut(&[Inline]) -> Result<Doc>,
+    width: Option<usize>,
+    set_fields: impl FnOnce(&mut weavon_templates::Context),
+) -> Result<String> {
     let limit = usize::try_from(context.limits.max_input_size).unwrap_or(usize::MAX);
     let Some(template) = &options.template else {
         return if width.is_none() {

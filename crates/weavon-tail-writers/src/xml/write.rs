@@ -498,7 +498,7 @@ impl<'a> XmlWriter<'a> {
             }
             Inline::Str(text) => self.escaped(text, false),
             Inline::Space => self.push(" "),
-            Inline::SoftBreak => self.push("\n"),
+            Inline::SoftBreak => self.newline(),
             Inline::LineBreak => self.leaf("LineBreak", vec![], ""),
             Inline::Emph(items) => self.mixed("Emph", vec![], items),
             Inline::Strong(items) => self.mixed("Strong", vec![], items),

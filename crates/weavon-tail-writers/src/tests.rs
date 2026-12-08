@@ -1057,3 +1057,235 @@ fn icml_strips_illegal_xml_1_0_control_characters() {
         "ICML contained illegal XML 1.0 character: {xml:?}"
     );
 }
+
+#[test]
+fn tail_writers_match_pandoc_on_block_edge_spaces_and_breaks() {
+    use weavon_ast::{
+        Alignment, Caption, Cell, ColSpec, ColWidth, Row, Table, TableBody, TableFoot, TableHead,
+    };
+
+    let render = |format: &str, blocks: Vec<Block>| -> String {
+        let doc = Pandoc {
+            blocks,
+            ..Pandoc::default()
+        };
+        let bytes = write(
+            format,
+            &doc,
+            &WriterOptions::default(),
+            &mut Context::pure(),
+        )
+        .expect("render tail writer");
+        let mut text = String::from_utf8(bytes).expect("utf-8");
+        if !text.ends_with('\n') {
+            text.push('\n');
+        }
+        text
+    };
+    let s = |v: &str| Inline::Str(v.into());
+    let simple_table = |cap: Vec<Block>, head: Vec<Block>, body: Vec<Block>| {
+        Block::Table(Box::new(Table {
+            attr: Attr::default(),
+            caption: Caption {
+                short: None,
+                long: cap,
+            },
+            col_specs: vec![ColSpec {
+                align: Alignment::AlignDefault,
+                width: ColWidth::ColWidthDefault,
+            }],
+            head: TableHead {
+                attr: Attr::default(),
+                rows: vec![Row {
+                    attr: Attr::default(),
+                    cells: vec![Cell {
+                        attr: Attr::default(),
+                        align: Alignment::AlignDefault,
+                        row_span: 1,
+                        col_span: 1,
+                        content: head,
+                    }],
+                }],
+            },
+            bodies: vec![TableBody {
+                attr: Attr::default(),
+                row_head_columns: 0,
+                head: vec![],
+                body: vec![Row {
+                    attr: Attr::default(),
+                    cells: vec![Cell {
+                        attr: Attr::default(),
+                        align: Alignment::AlignDefault,
+                        row_span: 1,
+                        col_span: 1,
+                        content: body,
+                    }],
+                }],
+            }],
+            foot: TableFoot::default(),
+        }))
+    };
+
+    let checkbox = vec![Block::BulletList(vec![vec![Block::Plain(vec![
+        s("\u{2610}"),
+        Inline::Space,
+    ])]])];
+    for (fmt, list_tag) in [
+        ("bbcode", "list"),
+        ("bbcode_fluxbb", "list"),
+        ("bbcode_hubzilla", "ul"),
+        ("bbcode_phpbb", "list"),
+        ("bbcode_steam", "list"),
+        ("bbcode_xenforo", "list"),
+    ] {
+        assert_eq!(
+            render(fmt, checkbox.clone()),
+            format!("[{list_tag}]\n[*]\u{2610}\n[/{list_tag}]\n"),
+            "{fmt} checkbox"
+        );
+        assert_eq!(
+            render(
+                fmt,
+                vec![Block::Plain(vec![Inline::Space, s("x"), Inline::Space])]
+            ),
+            "x\n",
+            "{fmt} plain"
+        );
+        assert_eq!(
+            render(
+                fmt,
+                vec![Block::Para(vec![
+                    Inline::LineBreak,
+                    s("x"),
+                    Inline::LineBreak
+                ])]
+            ),
+            "x\n",
+            "{fmt} para linebreak"
+        );
+        assert_eq!(
+            render(
+                fmt,
+                vec![Block::BlockQuote(vec![Block::Para(vec![
+                    Inline::Space,
+                    s("x"),
+                    Inline::Space,
+                ])])]
+            ),
+            "[quote]\nx\n[/quote]\n",
+            "{fmt} blockquote"
+        );
+    }
+    assert_eq!(
+        render(
+            "bbcode",
+            vec![Block::header(
+                1,
+                Attr::new("h", vec![], vec![]),
+                vec![Inline::Space, s("x"), Inline::Space],
+            )]
+        ),
+        "[u][b] x [/b][/u]\n"
+    );
+    assert_eq!(
+        render(
+            "bbcode",
+            vec![simple_table(
+                vec![],
+                vec![Block::Plain(vec![Inline::Space, s("h"), Inline::Space])],
+                vec![Block::Para(vec![s("c"), Inline::SoftBreak])],
+            )]
+        ),
+        "[table]\n[tr][th] h[/th][/tr]\n[tr][td]c[/td][/tr]\n[/table]\n"
+    );
+    assert_eq!(
+        render(
+            "bbcode",
+            vec![simple_table(
+                vec![],
+                vec![Block::Plain(vec![Inline::LineBreak, s("h")])],
+                vec![Block::Plain(vec![s("b")])],
+            )]
+        ),
+        "\n"
+    );
+
+    // XML: indented SoftBreak preserves indentation.
+    assert_eq!(
+        render(
+            "xml",
+            vec![Block::BulletList(vec![vec![Block::Plain(vec![
+                Inline::SoftBreak,
+                s("x"),
+                Inline::SoftBreak,
+            ])]])]
+        ),
+        "<BulletList>\n  <item>\n    <Plain>\n    x\n    </Plain>\n  </item>\n</BulletList>\n"
+    );
+
+    // ConTeXt: xtable cell edge spaces and LineBlock \startlines.
+    assert_eq!(
+        render(
+            "context",
+            vec![Block::LineBlock(vec![
+                vec![Inline::Space, s("x"), Inline::Space],
+                vec![s("b")],
+            ])]
+        ),
+        "\\startlines\nx\nb\n\\stoplines\n"
+    );
+    let ctx_table = render(
+        "context",
+        vec![simple_table(
+            vec![Block::Plain(vec![s("cap"), Inline::Space])],
+            vec![Block::Plain(vec![Inline::Space, s("h"), Inline::Space])],
+            vec![Block::Para(vec![s("b")])],
+        )],
+    );
+    assert!(
+        ctx_table.contains("\\startplacetable[title={cap }]"),
+        "{ctx_table}"
+    );
+    assert!(
+        ctx_table.contains("\\startxcell h  \\stopxcell"),
+        "{ctx_table}"
+    );
+    assert!(
+        ctx_table.contains("\\startxcell b\n\n \\stopxcell"),
+        "{ctx_table}"
+    );
+
+    // Texinfo: header and caption edge linebreaks/spaces.
+    let texi_head = render(
+        "texinfo",
+        vec![Block::header(
+            1,
+            Attr::new("h", vec![], vec![]),
+            vec![s("x"), Inline::LineBreak],
+        )],
+    );
+    assert_eq!(
+        texi_head,
+        "@node Top\n@top Top\n\n@menu\n* x@*\n::\n@end menu\n\n@node x@*\n@chapter x@*\n"
+    );
+
+    // ANSI: end LineBreak and single-column table rule width.
+    assert_eq!(
+        render("ansi", vec![Block::Plain(vec![s("x"), Inline::LineBreak])]),
+        "x\n\x1b[0m\x1b]8;;\x1b\\\n"
+    );
+
+    // ICML: table body Para uses TablePar > Paragraph.
+    let icml = render(
+        "icml",
+        vec![simple_table(
+            vec![],
+            vec![Block::Plain(vec![s("h")])],
+            vec![Block::Para(vec![s("x")])],
+        )],
+    );
+    assert!(
+        icml.contains("AppliedParagraphStyle=\"ParagraphStyle/TablePar &gt; Paragraph\""),
+        "{icml}"
+    );
+}

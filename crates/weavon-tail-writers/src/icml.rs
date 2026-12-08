@@ -809,7 +809,7 @@ impl Renderer<'_> {
                         _ => "",
                     },
                 );
-                let text = self.blocks_as(&cell.content, &style)?;
+                let text = self.blocks(&cell.content, &style)?;
                 let text = indent(&text, 2, limit.saturating_sub(output.len() as u64))?;
                 append_output(
                     &mut output,

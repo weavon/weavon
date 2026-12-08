@@ -127,7 +127,7 @@ pub(super) fn write(
         parts.push(
             literal(weavon_data::concat5(
                 "@node ",
-                &(node.name),
+                node.name.trim_end_matches('\n'),
                 "\n@",
                 command,
                 " ",
@@ -211,7 +211,7 @@ fn node_name(title: &str) -> String {
         }
         out.push(c);
     }
-    out.split_whitespace().collect::<Vec<_>>().join(" ")
+    out
 }
 
 fn menu(nodes: &[Node<'_>], entries: &[usize], level: i64) -> Doc {
@@ -399,7 +399,7 @@ impl Renderer<'_> {
             Block::Table(table) => return self.table_with_caption(table, None),
             Block::Figure(b) => {
                 let (_, caption, blocks) = &**b;
-                let title = chomp(self.blocks(&caption.long));
+                let title = self.caption_blocks(&caption.long);
                 if let [Block::Table(table)] = blocks.as_slice() {
                     return self.table_with_caption(table, Some(title));
                 }
@@ -440,6 +440,13 @@ impl Renderer<'_> {
             + blankline()
     }
 
+    fn caption_blocks(&mut self, blocks: &[Block]) -> Doc {
+        match blocks {
+            [Block::Plain(items)] => self.inlines(items),
+            _ => chomp(self.blocks(blocks)),
+        }
+    }
+
     /// Returns a table, and `true` when the document can end with a line
     /// end after it. Pandoc 3.13 ends a document at the `@end float` of a
     /// captioned table.
@@ -448,7 +455,11 @@ impl Renderer<'_> {
         for (head, row) in super::rows(table) {
             let mut cells = Vec::with_capacity(row.cells.len());
             for cell in &row.cells {
-                cells.push(chomp(self.blocks(&cell.content)));
+                let content = match cell.content.as_slice() {
+                    [Block::Plain(items) | Block::Para(items)] => self.inlines(items),
+                    _ => chomp(self.blocks(&cell.content)),
+                };
+                cells.push(content);
             }
             rows.push((head, cells));
         }
@@ -464,7 +475,7 @@ impl Renderer<'_> {
                 }
             }
         }
-        let caption = caption.unwrap_or_else(|| chomp(self.blocks(&table.caption.long)));
+        let caption = caption.unwrap_or_else(|| self.caption_blocks(&table.caption.long));
         let mut out = Vec::new();
         if !caption.is_empty() {
             out.extend([text("@float Table"), cr()]);
@@ -485,11 +496,7 @@ impl Renderer<'_> {
             }
         } else {
             for prototype in prototypes {
-                out.push(text(weavon_data::concat3(
-                    "{",
-                    &(prototype.replace('\n', " ")),
-                    "} ",
-                )));
+                out.push(text(weavon_data::concat3("{", prototype, "} ")));
             }
         }
         out.push(cr());

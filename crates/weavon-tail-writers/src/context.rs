@@ -155,7 +155,12 @@ impl Renderer<'_> {
                 }
             }
             Block::LineBlock(lines) => {
-                vcat(lines.iter().map(|line| self.inlines(line) + text("\\crlf"))) + blankline()
+                text("\\startlines")
+                    + cr()
+                    + vcat(lines.iter().map(|line| self.inlines(line)))
+                    + cr()
+                    + text("\\stoplines")
+                    + blankline()
             }
             Block::Header(b) => {
                 let (level, attr, items) = &**b;
@@ -220,7 +225,7 @@ impl Renderer<'_> {
             })),
             Block::Figure(b) => {
                 let (attr, caption, blocks) = &**b;
-                let title = chomp(self.blocks(&caption.long));
+                let title = self.caption_content(&caption.long);
                 let mut args = Vec::new();
                 if !attr.id.is_empty() {
                     args.push(text(weavon_data::concat3(
@@ -464,7 +469,7 @@ impl Renderer<'_> {
     }
 
     fn table(&mut self, table: &Table) -> Doc {
-        let title = self.table_content(&table.caption.long);
+        let title = self.caption_content(&table.caption.long);
         let name = &table.attr.id;
         let reference = if name.is_empty() {
             String::new()
@@ -524,19 +529,40 @@ impl Renderer<'_> {
         hcat(out)
     }
 
-    fn table_content(&mut self, blocks: &[Block]) -> Doc {
-        chomp(hcat(blocks.iter().map(|block| match block {
-            Block::Plain(items) | Block::Para(items) => {
+    fn caption_content(&mut self, blocks: &[Block]) -> Doc {
+        match blocks {
+            [Block::Plain(items)] => {
                 let body = self.inlines(items);
-                let body = if self.options.extensions.contains(Extension::Tagging) {
+                if self.options.extensions.contains(Extension::Tagging) {
                     inside(text("\\bpar{}"), text("\\epar{}"), body)
                 } else {
                     body
-                };
-                body + cr()
+                }
+            }
+            _ => chomp(self.blocks(blocks)),
+        }
+    }
+
+    fn table_content(&mut self, blocks: &[Block]) -> Doc {
+        hcat(blocks.iter().map(|block| match block {
+            Block::Plain(items) => {
+                let body = self.inlines(items);
+                if self.options.extensions.contains(Extension::Tagging) {
+                    inside(text("\\bpar{}"), text("\\epar{}"), body)
+                } else {
+                    body
+                }
+            }
+            Block::Para(items) => {
+                let body = self.inlines(items);
+                if self.options.extensions.contains(Extension::Tagging) {
+                    inside(text("\\bpar{}"), text("\\epar{}"), body) + blankline()
+                } else {
+                    body + blankline()
+                }
             }
             _ => self.block(block),
-        })))
+        }))
     }
 
     fn natural_rows(&mut self, group: &str, rows: &[Row], header: bool) -> Doc {
@@ -653,7 +679,7 @@ impl Renderer<'_> {
         } else {
             weavon_data::concat3("[", &(props.join(",")), "]")
         };
-        text(weavon_data::concat3("\\startxcell", &suffix, " ")) + body + text(" \\stopxcell")
+        text(weavon_data::concat2("\\startxcell", &suffix)) + space() + body + text(" \\stopxcell")
     }
 
     fn inlines(&mut self, items: &[Inline]) -> Doc {

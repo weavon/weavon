@@ -131,15 +131,50 @@ fn ends_with_line_break(mut blocks: &[Block]) -> bool {
         let (_, children) = &**b;
         blocks = children;
     }
-    matches!(
-        blocks.last(),
+    match blocks.last() {
         Some(
             Block::Header(..)
-                | Block::OrderedList(..)
-                | Block::DefinitionList(_)
-                | Block::CodeBlock(..)
-        )
-    )
+            | Block::OrderedList(..)
+            | Block::DefinitionList(_)
+            | Block::CodeBlock(..)
+            | Block::BlockQuote(_),
+        ) => true,
+        Some(Block::Plain(items) | Block::Para(items)) => inlines_end_with_line_break(items),
+        Some(Block::BulletList(items)) => {
+            items.last().is_some_and(|item| ends_with_line_break(item))
+        }
+        Some(Block::LineBlock(lines)) => lines
+            .last()
+            .is_some_and(|line| inlines_end_with_line_break(line)),
+        Some(Block::Figure(b)) => {
+            if !b.1.long.is_empty() {
+                ends_with_line_break(&b.1.long)
+            } else {
+                ends_with_line_break(&b.2)
+            }
+        }
+        Some(Block::Table(table)) => ends_with_line_break(&table.caption.long),
+        _ => false,
+    }
+}
+
+fn inlines_end_with_line_break(items: &[Inline]) -> bool {
+    match items.last() {
+        Some(Inline::LineBreak) => true,
+        Some(
+            Inline::Emph(xs)
+            | Inline::Underline(xs)
+            | Inline::Strong(xs)
+            | Inline::Strikeout(xs)
+            | Inline::Superscript(xs)
+            | Inline::Subscript(xs)
+            | Inline::SmallCaps(xs)
+            | Inline::Quoted(_, xs),
+        ) => inlines_end_with_line_break(xs),
+        Some(Inline::Cite(b)) => inlines_end_with_line_break(&b.1),
+        Some(Inline::Span(b)) => inlines_end_with_line_break(&b.1),
+        _ => false,
+    }
 }
 
 fn format_number(style: ListNumberStyle, start: i64, index: usize) -> String {
@@ -229,9 +264,7 @@ impl Renderer<'_> {
             Block::Plain(items) => self.inlines(items) + blankline(),
             Block::Para(items) => self.inlines(items) + blankline(),
             Block::LineBlock(lines) => {
-                chomp(hcat(
-                    lines.iter().map(|line| self.inlines(line) + literal("\n")),
-                )) + blankline()
+                chomp(hcat(lines.iter().map(|line| self.inlines(line) + cr()))) + blankline()
             }
             Block::Header(b) => {
                 let (level, attr, items) = &**b;
@@ -379,9 +412,7 @@ impl Renderer<'_> {
             .col_specs
             .iter()
             .map(|spec| match spec.width {
-                ColWidth::ColWidthDefault => {
-                    self.width.saturating_div(columns).saturating_sub(1).max(1)
-                }
+                ColWidth::ColWidthDefault => width.saturating_div(columns).max(1),
                 ColWidth::ColWidth(fraction) => ((width as f64 * fraction) as usize).min(width),
             })
             .collect();
