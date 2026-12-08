@@ -1,4 +1,4 @@
-use weavon_ast::ucd::{GeneralCategory, general_category};
+use weavon_ast::ucd::{GeneralCategory, general_category_15_1};
 use weavon_ast::{Attr, Block, Inline, MathType, QuoteType, Target};
 use weavon_core::WrapOption;
 use weavon_layout::{Doc, chomp, cr, empty, hcat, literal, space, text};
@@ -7,17 +7,20 @@ use super::{Dialect, Renderer};
 
 impl Renderer<'_> {
     pub(super) fn inlines(&self, inlines: &[Inline], in_link: bool, in_table: bool) -> Doc {
-        let unconstrained = if self.options.native_features {
-            adjacent_markup(inlines)
+        if self.options.native_features {
+            hcat(inlines.iter().enumerate().map(|(index, inline)| {
+                let before = index.checked_sub(1).and_then(|i| inlines.get(i));
+                let after = inlines.get(index + 1);
+                let adjacent = before.is_some_and(|item| joins_markup(item, true))
+                    || after.is_some_and(|item| joins_markup(item, false));
+                self.inline(inline, in_link, in_table, adjacent)
+            }))
         } else {
-            paired_markup(inlines)
-        };
-        hcat(
-            inlines
-                .iter()
-                .zip(unconstrained)
-                .map(|(inline, adjacent)| self.inline(inline, in_link, in_table, adjacent)),
-        )
+            hcat(
+                paired_inlines(inlines)
+                    .map(|(inline, adjacent)| self.inline(inline, in_link, in_table, adjacent)),
+            )
+        }
     }
 
     /// Places display math on separate lines within a paragraph.
@@ -284,45 +287,37 @@ fn dimension(key: &str, value: &str, dpi: i64) -> Option<String> {
     ))
 }
 
-/// Weavon's rule: an item uses unconstrained markup when either neighbour
-/// joins it.
-fn adjacent_markup(inlines: &[Inline]) -> Vec<bool> {
-    (0..inlines.len())
-        .map(|index| {
-            let before = index.checked_sub(1).and_then(|i| inlines.get(i));
-            let after = inlines.get(index + 1);
-            before.is_some_and(|item| joins_markup(item, true))
-                || after.is_some_and(|item| joins_markup(item, false))
-        })
-        .collect()
-}
-
 /// Pandoc's rule: neighbours pair up from left to right. A pair whose left
 /// item does not end in a word separator uses unconstrained markup on both
 /// items when the right item does not start with one either. Each item
 /// belongs to at most one pair.
-fn paired_markup(inlines: &[Inline]) -> Vec<bool> {
-    let mut out = Vec::with_capacity(inlines.len());
+fn paired_inlines(inlines: &[Inline]) -> impl Iterator<Item = (&Inline, bool)> {
     let mut rest = inlines;
-    while let Some((first, tail)) = rest.split_first() {
+    let mut pending = None;
+    std::iter::from_fn(move || {
+        if let Some(item) = pending.take() {
+            return Some(item);
+        }
+        let (first, tail) = rest.split_first()?;
         match tail.split_first() {
             Some((next, after)) if !separates_words(first, true) => {
                 let joined = !separates_words(next, false);
-                out.extend([joined, joined]);
+                pending = Some((next, joined));
                 rest = after;
+                Some((first, joined))
             }
             _ => {
-                out.push(false);
                 rest = tail;
+                Some((first, false))
             }
         }
-    }
-    out
+    })
 }
 
 fn separates_words(inline: &Inline, at_end: bool) -> bool {
     match inline {
         Inline::Space | Inline::SoftBreak | Inline::LineBreak => true,
+        Inline::Link(_) | Inline::Image(_) => at_end,
         Inline::Str(text) => {
             let mut chars = text.chars();
             let edge = if at_end {
@@ -331,7 +326,7 @@ fn separates_words(inline: &Inline, at_end: bool) -> bool {
                 chars.next()
             };
             edge.is_some_and(|ch| {
-                let category = general_category(ch);
+                let category = general_category_15_1(ch);
                 ('\t'..='\r').contains(&ch)
                     || category == GeneralCategory::Space
                     || category.is_punctuation()

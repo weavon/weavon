@@ -117,3 +117,94 @@ fn html_after_a_superscript() {
         "x**a**__b__\n",
     );
 }
+
+#[test]
+fn pandoc_mode_links_and_images_separate_at_end_only() {
+    for (inlines, pandoc, native) in [
+        (
+            r#"Link ("",[],[]) [Str "x"] ("http://a.com",""), Emph [Str "F"]"#,
+            "http://a.com[x]_F_\n",
+            "http://a.com[x]_F_\n",
+        ),
+        (
+            r##"Link ("",[],[]) [Str "x"] ("#sec",""), Strong [Str "S"]"##,
+            "link:#sec[x]*S*\n",
+            "link:#sec[x]*S*\n",
+        ),
+        (
+            r#"Link ("",[],[]) [Str "x"] ("foo.html",""), Span ("q",[],[]) [Str "Q"]"#,
+            "link:foo.html[x][#q]#Q#\n",
+            "link:foo.html[x][#q]#Q#\n",
+        ),
+        (
+            r#"Link ("",[],[]) [Str "http://a.com"] ("http://a.com",""), Emph [Str "F"]"#,
+            "http://a.com_F_\n",
+            "http://a.com__F__\n",
+        ),
+        (
+            r#"Link ("",[],[]) [Str "a@b.com"] ("mailto:a@b.com",""), Strong [Str "S"]"#,
+            "a@b.com*S*\n",
+            "a@b.com**S**\n",
+        ),
+        (
+            r#"Link ("",[],[]) [Str "http://a.com"] ("http://a.com",""), Str "a", Emph [Str "F"]"#,
+            "http://a.coma__F__\n",
+            "http://a.coma__F__\n",
+        ),
+        (
+            r#"Link ("",[],[]) [Str "x"] ("http://a.com",""), Str "a", Emph [Str "F"]"#,
+            "http://a.com[x]a__F__\n",
+            "http://a.com[x]a__F__\n",
+        ),
+        (
+            r#"Emph [Str "E"], Link ("",[],[]) [Str "x"] ("http://a.com",""), Emph [Str "F"]"#,
+            "__E__http://a.com[x]_F_\n",
+            "__E__http://a.com[x]_F_\n",
+        ),
+        (
+            r#"Image ("",[],[]) [Str "x"] ("a.png",""), Emph [Str "F"]"#,
+            "image:a.png[x]_F_\n",
+            "image:a.png[x]__F__\n",
+        ),
+        (
+            r#"Image ("",[],[]) [Str "x"] ("a.png",""), Strong [Str "S"]"#,
+            "image:a.png[x]*S*\n",
+            "image:a.png[x]**S**\n",
+        ),
+        (
+            r#"Image ("",[],[]) [Str "x"] ("a.png",""), Str "a", Emph [Str "F"]"#,
+            "image:a.png[x]a__F__\n",
+            "image:a.png[x]a__F__\n",
+        ),
+        (
+            r#"Emph [Str "E"], Image ("",[],[]) [Str "x"] ("a.png",""), Emph [Str "F"]"#,
+            "__E__image:a.png[x]_F_\n",
+            "__E__image:a.png[x]__F__\n",
+        ),
+    ] {
+        check(&from_native(inlines), pandoc, native);
+    }
+}
+
+#[test]
+fn pandoc_mode_uses_unicode_15_1_punctuation() {
+    for (inlines, pandoc, native) in [
+        (
+            r#"Str "a\70612\&", Emph [Str "F"]"#,
+            "a\u{113d4}__F__\n",
+            "a\u{113d4}_F_\n",
+        ),
+        (
+            r#"Str "a\70612\&", Str "b", Str "c", Emph [Str "F"]"#,
+            "a\u{113d4}bc__F__\n",
+            "a\u{113d4}bc__F__\n",
+        ),
+        (
+            r#"Str "a\6990\&", Emph [Str "F"]"#,
+            "a\u{1b4e}__F__\n",
+            "a\u{1b4e}_F_\n",
+        ),
+    ] {
+        check(&from_native(inlines), pandoc, native);
+    }
+}
