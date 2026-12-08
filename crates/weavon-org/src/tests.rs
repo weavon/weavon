@@ -719,6 +719,147 @@ fn footnote_ends_after_begin_end_block_followed_by_blank_line() -> Result<()> {
 }
 
 #[test]
+fn table_line_after_a_nested_list_starts_a_paragraph() -> Result<()> {
+    // Describes the blocks of the first item after its nested list. Whether
+    // a paragraph is `Para` or `Plain` depends on list tightness, so both
+    // read as `text`.
+    fn after_nested(blocks: &[Block]) -> Vec<String> {
+        let items = match blocks {
+            [Block::BulletList(items), ..] => items,
+            [Block::OrderedList(list), ..] => &list.1,
+            [Block::BlockQuote(blocks)] => return after_nested(blocks),
+            _ => return vec![format!("{blocks:?}")],
+        };
+        let item = items.first().map_or(&[][..], Vec::as_slice);
+        let start = item
+            .iter()
+            .position(|block| {
+                matches!(
+                    block,
+                    Block::BulletList(_) | Block::OrderedList(_) | Block::DefinitionList(_)
+                )
+            })
+            .map_or(item.len(), |index| index + 1);
+        item[start..]
+            .iter()
+            .map(|block| match block {
+                Block::Para(text) | Block::Plain(text) => format!("text {}", stringify(text)),
+                Block::Table(table) => format!("table {}", table.attr.id),
+                Block::RawBlock(raw) => format!("raw {}", raw.1),
+                Block::BulletList(_) => "list".into(),
+                other => format!("{other:?}"),
+            })
+            .collect()
+    }
+    for (input, expected) in [
+        ("- a\n  - b\n  | t |\n- d", &["text | t |"][..]),
+        ("- a\n  - b\n\n  | t |\n- d", &["text | t |"]),
+        (
+            "- a\n  - b\n  | t |\n  | u |\n- d",
+            &["text | t |", "table "],
+        ),
+        ("- a\n  - b\n  | t |\n  c\n- d", &["text | t | c"]),
+        ("- a\n  - b\n  |t\n- d", &["text |t"]),
+        ("- a\n  - b\n    - c\n  | t |\n- d", &["text | t |"]),
+        ("1. a\n   - b\n   | t |\n2. d", &["text | t |"]),
+        ("- a\n  1. b\n  | t |\n- d", &["text | t |"]),
+        ("- a\n  - b :: c\n  | t |\n- d", &["text | t |"]),
+        (
+            "- a\n  - b\n  | t |\n  - c\n  | u |\n- d",
+            &["text | t |", "list", "text | u |"],
+        ),
+        (
+            "- a\n  - b\n  #+name: x\n  | t |\n- d",
+            &["raw #+name: x", "table "],
+        ),
+        (
+            "- a\n  - b\n  #+name: x\n  #+name: y\n  | t |\n- d",
+            &["raw #+name: x", "table y"],
+        ),
+        (
+            "- a\n  - b\n  #+name: x\n  c\n- d",
+            &["raw #+name: x", "text c"],
+        ),
+        (
+            "#+begin_quote\n- a\n  - b\n  | t |\n#+end_quote",
+            &["text | t |"],
+        ),
+        // A paragraph, a fixed-width line or a rule in between, or a nested
+        // list that is not in a bullet or ordered list item, keeps the table.
+        ("- a\n  - b\n  c\n\n  | t |\n- d", &["text c", "table "]),
+        (
+            "- a\n  - b\n  : y\n  | t |\n- d",
+            &[
+                "CodeBlock((Attr { id: \"\", classes: [], attributes: [] }, \"y\\n\"))",
+                "table ",
+            ],
+        ),
+        (
+            "- a\n  - b\n  -----\n  | t |\n- d",
+            &["HorizontalRule", "table "],
+        ),
+    ] {
+        let doc = read(input, &mut Context::pure())?;
+        assert_eq!(after_nested(&doc.blocks), expected, "{input:?}");
+    }
+    let doc = read("- a :: x\n  - b\n  | t |\n- d", &mut Context::pure())?;
+    assert!(
+        matches!(
+            doc.blocks.first(),
+            Some(Block::DefinitionList(items))
+                if matches!(items[0].1[0].as_slice(), [_, Block::BulletList(_), Block::Table(_)])
+        ),
+        "{:?}",
+        doc.blocks
+    );
+    Ok(())
+}
+
+#[test]
+fn footnote_referenced_in_list_keeps_table_after_definition_nested_list() -> Result<()> {
+    for (input, expected_id) in [
+        ("- a[fn:1]\n\n[fn:1] - k :: v\n\n  - b\n  | t |\n", ""),
+        (
+            "- a[fn:1]\n\n[fn:1] - k :: v\n\n  - b\n  #+name: x\n  | t |\n",
+            "x",
+        ),
+    ] {
+        let doc = read(input, &mut Context::pure())?;
+        let Some(Block::BulletList(items)) = doc.blocks.first() else {
+            return Err(Error::App(
+                format!("Expected bullet list for {input:?}").into(),
+            ));
+        };
+        let Some(Block::Plain(inlines) | Block::Para(inlines)) = items[0].first() else {
+            return Err(Error::App(
+                format!("Expected text in item for {input:?}").into(),
+            ));
+        };
+        let Some(Inline::Note(note)) = inlines
+            .iter()
+            .find(|inline| matches!(inline, Inline::Note(_)))
+        else {
+            return Err(Error::App(
+                format!("Expected footnote for {input:?}").into(),
+            ));
+        };
+        assert!(
+            matches!(
+                note.as_slice(),
+                [Block::DefinitionList(defs)]
+                    if matches!(
+                        defs[0].1[0].as_slice(),
+                        [_, Block::BulletList(_), Block::Table(table)]
+                            if table.attr.id == expected_id
+                    )
+            ),
+            "{input:?}: {note:?}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn list_stays_tight_when_content_follows_a_nested_list() -> Result<()> {
     for (input, loose) in [
         ("- a\n  - b\n  c\n- d", false),
@@ -914,5 +1055,111 @@ fn org_table_with_empty_header_row_omits_header_and_rule() -> weavon_core::Resul
     };
     let out = crate::writer::write(&doc, &WriterOptions::default(), &mut Context::pure())?;
     assert_eq!(out, "| 1 | 2 |");
+    Ok(())
+}
+
+#[test]
+fn writer_emits_case_insensitive_special_div_blocks() -> Result<()> {
+    use weavon_ast::{Attr, Meta};
+    for (class, expected) in [
+        ("NOTE", "#+begin_NOTE\nd\n#+end_NOTE"),
+        ("Note", "#+begin_Note\nd\n#+end_Note"),
+        ("TIP", "#+begin_TIP\nd\n#+end_TIP"),
+        ("IMPORTANT", "#+begin_IMPORTANT\nd\n#+end_IMPORTANT"),
+        ("CAUTION", "#+begin_CAUTION\nd\n#+end_CAUTION"),
+        ("WARNING", "#+begin_WARNING\nd\n#+end_WARNING"),
+        ("Center", "#+begin_Center\nd\n#+end_Center"),
+        ("Quote", "#+begin_Quote\nd\n#+end_Quote"),
+        ("CUSTOM", "d"),
+    ] {
+        let doc = Pandoc {
+            meta: Meta::default(),
+            blocks: vec![Block::div(
+                Attr::new("", vec![class.into()], vec![]),
+                vec![Block::Para(vec![Inline::Str("d".into())])],
+            )],
+        };
+        let out = crate::writer::write(&doc, &WriterOptions::default(), &mut Context::pure())?;
+        assert_eq!(out, expected, "{class}");
+    }
+    Ok(())
+}
+
+#[test]
+fn checkbox_parses_without_trailing_space() -> Result<()> {
+    for (input, mark, text) in [
+        ("- [ ]a", "\u{2610}", "a"),
+        ("- [X]b", "\u{2612}", "b"),
+        ("- [-]c", "\u{2610}", "c"),
+        ("1. [ ]a", "\u{2610}", "a"),
+    ] {
+        let doc = read(input, &mut Context::pure())?;
+        let items = match doc.blocks.first() {
+            Some(Block::BulletList(items)) => items,
+            Some(Block::OrderedList(list)) => &list.1,
+            other => {
+                return Err(Error::App(
+                    format!("Expected list for {input:?}, got {other:?}").into(),
+                ));
+            }
+        };
+        assert!(
+            matches!(
+                items[0].first(),
+                Some(Block::Plain(inlines) | Block::Para(inlines))
+                    if matches!(
+                        inlines.as_slice(),
+                        [Inline::Str(m), Inline::Space, Inline::Str(t)]
+                            if m.as_str() == mark && t.as_str() == text
+                    )
+            ),
+            "{input:?}: {:?}",
+            doc.blocks
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn results_marker_requires_no_leading_indent() -> Result<()> {
+    let unindented = read(
+        "#+begin_src python :exports results\n1\n#+end_src\n#+RESULTS:\n: 1\n",
+        &mut Context::pure(),
+    )?;
+    assert!(
+        matches!(unindented.blocks.as_slice(), [Block::CodeBlock(..)]),
+        "{:?}",
+        unindented.blocks
+    );
+
+    let indented = read(
+        "  #+begin_src python :exports results\n  1\n  #+end_src\n  #+RESULTS:\n  : 1\n",
+        &mut Context::pure(),
+    )?;
+    assert!(
+        matches!(
+            indented.blocks.as_slice(),
+            [Block::RawBlock(raw), Block::CodeBlock(..)] if raw.1 == "#+RESULTS:"
+        ),
+        "{:?}",
+        indented.blocks
+    );
+
+    let in_list = read(
+        "- \n  #+begin_src python :exports results\n  1\n  #+end_src\n  #+RESULTS:\n  res\n",
+        &mut Context::pure(),
+    )?;
+    assert!(
+        matches!(
+            in_list.blocks.as_slice(),
+            [Block::BulletList(items)]
+                if matches!(
+                    items[0].as_slice(),
+                    [Block::RawBlock(raw), Block::Plain(_) | Block::Para(_)] if raw.1 == "#+RESULTS:"
+                )
+        ),
+        "{:?}",
+        in_list.blocks
+    );
     Ok(())
 }

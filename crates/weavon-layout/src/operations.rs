@@ -432,8 +432,25 @@ fn join_before(mut before: Vec<Doc>, mut last: Doc) -> Doc {
     last
 }
 
+/// The widest whitespace that [`chomp_trailing`] removed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Trailing {
+    /// Nothing was removed.
+    Nothing,
+    /// Only breaking spaces were removed.
+    Space,
+    /// A line break or blank lines were removed.
+    Break,
+}
+
 /// Removes trailing spaces, line breaks and blank lines from `doc`.
 pub fn chomp(doc: Doc) -> Doc {
+    chomp_trailing(doc).0
+}
+
+/// Removes trailing spaces, line breaks and blank lines from `doc`, and
+/// reports the widest of them.
+pub fn chomp_trailing(doc: Doc) -> (Doc, Trailing) {
     enum Context {
         Prefixed(String),
         Before(Vec<Doc>),
@@ -441,9 +458,19 @@ pub fn chomp(doc: Doc) -> Doc {
     let mut contexts = Vec::new();
     let mut before = Vec::new();
     let mut current = doc;
+    let mut trailing = Trailing::Nothing;
     let mut result = loop {
         match split_last(current, &mut before).into_node() {
-            Node::BlankLines(_) | Node::NewLine | Node::CarriageReturn | Node::BreakingSpace => {
+            node @ (Node::BlankLines(_)
+            | Node::NewLine
+            | Node::CarriageReturn
+            | Node::BreakingSpace) => {
+                let removed = if matches!(node, Node::BreakingSpace) {
+                    Trailing::Space
+                } else {
+                    Trailing::Break
+                };
+                trailing = trailing.max(removed);
                 match before.pop() {
                     Some(previous) => current = previous,
                     None => break empty(),
@@ -463,7 +490,7 @@ pub fn chomp(doc: Doc) -> Doc {
             Context::Before(before) => join_before(before, result),
         };
     }
-    result
+    (result, trailing)
 }
 
 /// Removes leading line breaks and blank lines from `doc`. A carriage

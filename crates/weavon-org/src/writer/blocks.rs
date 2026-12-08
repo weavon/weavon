@@ -288,16 +288,8 @@ impl Render<'_> {
             }
             [class]
                 if matches!(
-                    class.as_str(),
-                    "note"
-                        | "tip"
-                        | "important"
-                        | "caution"
-                        | "warning"
-                        | "center"
-                        | "CENTER"
-                        | "quote"
-                        | "QUOTE"
+                    class.to_ascii_lowercase().as_str(),
+                    "note" | "tip" | "important" | "caution" | "warning" | "center" | "quote"
                 ) =>
             {
                 let admonition = matches!(

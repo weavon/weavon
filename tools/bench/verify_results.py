@@ -199,7 +199,11 @@ def validate_result(data: object, *, root: pathlib.Path = ROOT) -> list[str]:
                     check=False,
                 )
                 if anc.returncode != 0:
-                    errors.append(f"weavon.commit ({commit}) is not an ancestor of HEAD")
+                    errors.append(
+                        f"weavon.commit ({commit}) is not an ancestor of HEAD; "
+                        "commit only result files of a Benchmarks run on main or on a release tag "
+                        "(a squash merge removes the commits of a pull-request branch)"
+                    )
         if not isinstance(weavon.get("dirty"), bool):
             errors.append("weavon.dirty must be a boolean")
         if not _is_pos_int(weavon.get("binary_bytes")):

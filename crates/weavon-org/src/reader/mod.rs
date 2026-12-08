@@ -40,6 +40,9 @@ struct Parser<'a> {
     source: String,
     heading_shift: i64,
     select_active: bool,
+    /// Whether the blocks being read are inside an item of a bullet or ordered
+    /// list, at any depth.
+    in_plain_item: bool,
 }
 
 #[derive(Clone)]
@@ -95,6 +98,7 @@ pub(super) fn read(
         source: String::new(),
         heading_shift: 0,
         select_active: false,
+        in_plain_item: false,
     };
     parser.charge(bytes)?;
     // Collect document-wide definitions before reading any inline references.

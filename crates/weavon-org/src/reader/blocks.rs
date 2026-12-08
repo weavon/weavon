@@ -652,6 +652,9 @@ impl Parser<'_> {
                 let (block, count) = self.list(lines, index, boundaries, item, depth)?;
                 output.push(block);
                 index += count;
+                if self.in_plain_item {
+                    index = self.after_nested_list(lines, index, boundaries, &mut output, depth)?;
+                }
                 continue;
             }
             if self.setting("tex", "t") != "verbatim"
@@ -715,6 +718,43 @@ impl Parser<'_> {
             }
         }
         Ok(flattened)
+    }
+
+    /// Reads the first element after a list nested in a bullet or ordered list
+    /// item, where Pandoc does not start a table: a table line starts a
+    /// paragraph, and the first affiliated keyword before a table stays a raw
+    /// line. Returns the index to go on from.
+    fn after_nested_list(
+        &mut self,
+        lines: &[&str],
+        mut index: usize,
+        boundaries: &Boundaries,
+        output: &mut Vec<Block>,
+        depth: usize,
+    ) -> Result<usize> {
+        while lines.get(index).is_some_and(|line| line.trim().is_empty()) {
+            index += 1;
+        }
+        let Some(&line) = lines.get(index) else {
+            return Ok(index);
+        };
+        let table_line = |line: &str| line.trim_start().starts_with('|');
+        if table_line(line) {
+            let end = self.paragraph_end(lines, boundaries, index);
+            let paragraph = lines.get(index..end).unwrap_or_default().join("\n");
+            output.push(Block::Para(self.inlines(&paragraph, depth + 1)?));
+            return Ok(end);
+        }
+        let mut affiliated = Affiliated::default();
+        let mut end = index;
+        while lines.get(end).is_some_and(|line| affiliated.read(line)) {
+            end += 1;
+        }
+        if end > index && lines.get(end).is_some_and(|line| table_line(line)) {
+            output.push(raw_org(line));
+            index += 1;
+        }
+        Ok(index)
     }
 
     pub(super) fn paragraph_end(
@@ -1098,8 +1138,9 @@ fn result_range(
 }
 
 fn results_marker(line: &str) -> bool {
-    directive(line)
-        .is_some_and(|(key, value)| key.eq_ignore_ascii_case("results") && value.is_empty())
+    !line.starts_with([' ', '\t'])
+        && directive(line)
+            .is_some_and(|(key, value)| key.eq_ignore_ascii_case("results") && value.is_empty())
 }
 
 fn affiliated_lines(lines: &[&str]) -> usize {

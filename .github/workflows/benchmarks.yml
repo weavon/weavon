@@ -279,6 +279,12 @@ jobs:
 
           "$PY" -B tools/bench/verify_results.py "$OUT_FILE"
 
+          # A squash merge removes branch commits, so only main and release-tag results can be committed.
+          case "$GITHUB_REF" in
+            refs/heads/main|refs/tags/v*) ;;
+            *) echo "::warning title=Do not commit this result file::The run is on $GITHUB_REF. Commit only result files of a run on main or on a release tag (see docs/BENCHMARKS.md)." ;;
+          esac
+
       - name: Upload benchmark result artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:

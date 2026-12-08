@@ -115,7 +115,6 @@ impl Parser<'_> {
                 && !definitions
                 && let Some((mark, text)) = body.split_at_checked(3)
                 && matches!(mark, "[ ]" | "[X]" | "[-]")
-                && (text.is_empty() || text.starts_with(char::is_whitespace))
             {
                 checkbox = Some(if mark == "[X]" { "☒" } else { "☐" });
                 body = text.trim_start();
@@ -156,8 +155,12 @@ impl Parser<'_> {
                 }
                 position += 1;
             }
+            let outer = self.in_plain_item;
+            self.in_plain_item |= !definitions;
             let mut tightness = ItemTightness::default();
-            let mut blocks = self.item_blocks(&child, depth + 1, &mut tightness)?;
+            let blocks = self.item_blocks(&child, depth + 1, &mut tightness);
+            self.in_plain_item = outer;
+            let mut blocks = blocks?;
             if let Some(checkbox) = checkbox {
                 if let Some(Block::Para(text) | Block::Plain(text)) = blocks.first_mut() {
                     text.splice(
