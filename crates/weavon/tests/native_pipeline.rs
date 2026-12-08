@@ -266,6 +266,45 @@ fn bad_input_and_unknown_formats_are_errors() {
 }
 
 #[test]
+fn pipeline_and_include_reject_binary_inputs_as_text() {
+    let mut options = PipelineOptions::new(CompatMode::Native, "markdown");
+    options.from = Some("markdown".into());
+    for (name, bytes) in [
+        ("b.docx", b"PK\x03\x04\x14\x00\xff".as_slice()),
+        ("b.pdf", b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n".as_slice()),
+        ("b.doc", b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1\x00".as_slice()),
+        ("b.djvu", b"AT&TFORM\x00\x00\x00\x10DJVU\xff".as_slice()),
+    ] {
+        assert_eq!(
+            convert_bytes(bytes, Some(name), &options, &mut context(&[])).unwrap_err(),
+            Error::InputNotText(format!("file '{name}'").into())
+        );
+        assert_eq!(
+            convert_bytes(bytes, None, &options, &mut context(&[])).unwrap_err(),
+            Error::InputNotText("stdin".into())
+        );
+    }
+
+    // Including a binary document as text via `x_include` fails with InputNotText.
+    let mut host = weavon_core::PureHost::default();
+    host.files
+        .insert("a.md".into(), b"# A\n\n!include b.docx\n".to_vec());
+    host.files
+        .insert("b.docx".into(), b"PK\x03\x04\x14\x00\xff".to_vec());
+    let mut ctx = Context::new(Box::new(host)).with_compat(CompatMode::Native);
+    let mut inc_opts = PipelineOptions::new(CompatMode::Native, "markdown");
+    inc_opts.from = Some("markdown+x_include".into());
+    let err = convert_bytes(
+        b"# A\n\n!include b.docx\n",
+        Some("a.md"),
+        &inc_opts,
+        &mut ctx,
+    )
+    .unwrap_err();
+    assert_eq!(err, Error::InputNotText("file 'b.docx'".into()));
+}
+
+#[test]
 fn an_include_cycle_fails_the_pipeline_with_a_diagnostic() {
     let mut context = context(&[("a.md", "!include b.md\n"), ("b.md", "!include a.md\n")]);
     let mut options = PipelineOptions::new(CompatMode::Native, "html");

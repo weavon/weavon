@@ -355,12 +355,17 @@ pub fn read_bytes(
 }
 
 /// Decodes UTF-8 input. A byte order mark at the start is removed, and
-/// `\r\n` and lone `\r` line endings are normalized to `\n`.
+/// `\r\n` and lone `\r` line endings are normalized to `\n`. Binary headers
+/// fail with [`Error::InputNotText`].
 fn decode(bytes: &[u8], name: &str) -> Result<String> {
-    let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
     match std::str::from_utf8(bytes) {
-        Ok(text) => Ok(normalize_line_endings(text)),
+        Ok(text) => Ok(normalize_line_endings(
+            text.strip_prefix('\u{feff}').unwrap_or(text),
+        )),
         Err(error) => {
+            if weavon_core::is_binary_input(bytes) {
+                return Err(weavon_core::input_not_text_error(name));
+            }
             let offset = error.valid_up_to();
             Err(Error::Utf8Decoding {
                 source: weavon_core::shared::text_from(name),

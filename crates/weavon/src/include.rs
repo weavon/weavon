@@ -579,6 +579,12 @@ impl State<'_> {
         } else {
             None
         };
+        if !data_format.is_some_and(DataFormat::is_binary)
+            && std::str::from_utf8(&bytes_read).is_err()
+            && weavon_core::is_binary_input(&bytes_read)
+        {
+            return Err(weavon_core::input_not_text_error(&path).into());
+        }
         let (blocks, meta) = if let Some(data_fmt) = data_format {
             if !self.included.contains(&path) {
                 self.included.push(path.clone());
