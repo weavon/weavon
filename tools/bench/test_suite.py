@@ -1,0 +1,495 @@
+#!/usr/bin/env python3
+"""Unit tests and planted-fault validation tests for tools/bench/suite.py and verify_results.py."""
+
+from __future__ import annotations
+
+import copy
+import hashlib
+import io
+import json
+import os
+import pathlib
+import subprocess
+import sys
+import tarfile
+import tempfile
+import unittest
+import zipfile
+
+BENCH_DIR = pathlib.Path(__file__).resolve().parent
+ROOT = BENCH_DIR.parents[1]
+if str(BENCH_DIR) not in sys.path:
+    sys.path.insert(0, str(BENCH_DIR))
+
+import suite as bench_suite  # noqa: E402
+import make_inputs  # noqa: E402
+import pdf_engines  # noqa: E402
+import verify_results  # noqa: E402
+
+
+def _make_valid_result(root: pathlib.Path = ROOT) -> dict:
+    """Construct a complete, mathematically consistent schema-v2 result against real repo inputs."""
+    dummy_sha = "a" * 64
+    dummy_commit = subprocess.run(
+        ["git", "-C", str(root), "rev-parse", "HEAD"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    workloads: list[dict] = []
+
+    # 1. Cold start
+    w_cold = bench_suite.build_tool_metrics(
+        tool="weavon",
+        version="weavon 0.3.0",
+        command=["weavon", "--version"],
+        input_record=None,
+        warmup=2,
+        samples_ms=[4.8, 5.0, 5.2],
+        cpu_samples_ms=[2.1, 2.2, 2.3],
+        peak_memory_samples_bytes=[2_900_000, 2_950_000, 3_000_000],
+        output_bytes=128,
+        output_sha256="c" * 64,
+    )
+    p_cold = bench_suite.build_tool_metrics(
+        tool="pandoc",
+        version="pandoc 3.14",
+        command=["pandoc", "--version"],
+        input_record=None,
+        warmup=2,
+        samples_ms=[33.0, 34.0, 35.0],
+        cpu_samples_ms=[18.0, 19.0, 20.0],
+        peak_memory_samples_bytes=[38_000_000, 38_500_000, 39_000_000],
+        output_bytes=256,
+        output_sha256="d" * 64,
+    )
+    workloads.append(
+        {
+            "id": "cold-start",
+            "suite": "cold-start",
+            "label": "Cold start (--version)",
+            "interleaved": True,
+            "input": None,
+            "tools": {"weavon": w_cold, "pandoc": p_cold},
+            "comparison": bench_suite.compute_pair_comparison(
+                w_cold, p_cold, candidate_key="weavon", baseline_key="pandoc", check_output_equal=False
+            ),
+        }
+    )
+
+    # 2. All 11 conversion workloads
+    for spec in bench_suite.CONVERSION_WORKLOADS:
+        inp = bench_suite.input_metadata(spec["input"], root)
+        w_t = bench_suite.build_tool_metrics(
+            tool="weavon",
+            version="weavon 0.3.0",
+            command=["weavon", "--compat=pandoc-3.14", *spec["args"], spec["input"]],
+            input_record=dict(inp),
+            warmup=2,
+            samples_ms=[15.0, 16.0, 17.0],
+            cpu_samples_ms=[14.0, 15.0, 16.0],
+            peak_memory_samples_bytes=[20_000_000, 21_000_000, 22_000_000],
+            output_bytes=1000,
+            output_sha256="e" * 64,
+        )
+        p_t = bench_suite.build_tool_metrics(
+            tool="pandoc",
+            version="pandoc 3.14",
+            command=["pandoc", *spec["args"], spec["input"]],
+            input_record=dict(inp),
+            warmup=2,
+            samples_ms=[300.0, 320.0, 340.0],
+            cpu_samples_ms=[290.0, 310.0, 330.0],
+            peak_memory_samples_bytes=[200_000_000, 210_000_000, 220_000_000],
+            output_bytes=1000,
+            output_sha256="e" * 64,
+        )
+        workloads.append(
+            {
+                "id": spec["id"],
+                "suite": "conversion",
+                "label": spec["label"],
+                "interleaved": True,
+                "input": dict(inp),
+                "tools": {"weavon": w_t, "pandoc": p_t},
+                "comparison": bench_suite.compute_pair_comparison(
+                    w_t, p_t, candidate_key="weavon", baseline_key="pandoc", check_output_equal=True
+                ),
+            }
+        )
+
+    # 3. All 3 PDF workloads x 5 engines
+    engine_kinds = {
+        "weavon-embedded": "markdown",
+        "typst": "typst",
+        "tectonic": "latex",
+        "pandoc-typst": "markdown",
+        "pandoc-tectonic": "markdown",
+    }
+    for spec in bench_suite.PDF_WORKLOADS:
+        wl_tools = {}
+        primary_inp = None
+        if spec["inputs"] is not None:
+            primary_inp = bench_suite.input_metadata(spec["inputs"]["markdown"], root)
+        for ekey, kind in engine_kinds.items():
+            inp = bench_suite.input_metadata(spec["inputs"][kind], root) if spec["inputs"] else None
+            wl_tools[ekey] = bench_suite.build_tool_metrics(
+                tool=ekey,
+                version=f"{ekey} 1.0.0",
+                command=[ekey, "--version" if inp is None else inp["path"]],
+                input_record=inp,
+                warmup=2,
+                samples_ms=[20.0, 25.0, 30.0],
+                cpu_samples_ms=[18.0, 22.0, 26.0],
+                peak_memory_samples_bytes=[15_000_000, 16_000_000, 17_000_000],
+            )
+        vs = {
+            ekey: bench_suite.compute_pair_comparison(
+                wl_tools["weavon-embedded"], wl_tools[ekey],
+                candidate_key="weavon-embedded", baseline_key=ekey, check_output_equal=False,
+            )
+            for ekey in engine_kinds
+            if ekey != "weavon-embedded"
+        }
+        workloads.append(
+            {
+                "id": spec["id"],
+                "suite": "pdf",
+                "label": spec["label"],
+                "interleaved": True,
+                "input": primary_inp,
+                "tools": wl_tools,
+                "comparison": {"candidate_tool": "weavon-embedded", "vs": vs},
+            }
+        )
+
+    # 4. WASM speed workloads
+    wasm_inp = bench_suite.input_metadata(bench_suite.WASM_INPUT_REL, root)
+    for wid, label, inp in (
+        ("wasm-instantiate", "WASM compile and instantiate", None),
+        ("wasm-md-html", "WASM Markdown to HTML (122 KB)", dict(wasm_inp)),
+        ("wasm-cm-html", "WASM CommonMark to HTML (122 KB)", dict(wasm_inp)),
+    ):
+        t_dist = bench_suite.build_tool_metrics(
+            tool="weavon-wasm-dist",
+            version="weavon-wasm 0.3.0 (node v22.14.0)",
+            command=["node", "crates/weavon-wasm/js/weavon.mjs", wid, "core-dist"],
+            input_record=inp,
+            warmup=3,
+            samples_ms=[9.5, 10.0, 10.5],
+            peak_memory_samples_bytes=[50_000_000, 51_000_000, 52_000_000],
+        )
+        t_size = bench_suite.build_tool_metrics(
+            tool="weavon-wasm-dist-wasm",
+            version="weavon-wasm 0.3.0 (node v22.14.0)",
+            command=["node", "crates/weavon-wasm/js/weavon.mjs", wid, "core-dist-wasm"],
+            input_record=inp,
+            warmup=3,
+            samples_ms=[13.5, 14.0, 14.5],
+            peak_memory_samples_bytes=[49_000_000, 50_000_000, 51_000_000],
+        )
+        workloads.append(
+            {
+                "id": wid,
+                "suite": "wasm",
+                "label": label,
+                "interleaved": True,
+                "input": inp,
+                "tools": {"weavon-wasm-dist": t_dist, "weavon-wasm-dist-wasm": t_size},
+                "comparison": bench_suite.compute_pair_comparison(
+                    t_dist, t_size,
+                    candidate_key="weavon-wasm-dist", baseline_key="weavon-wasm-dist-wasm",
+                    check_output_equal=False,
+                ),
+            }
+        )
+
+    release_targets = [
+        {
+            "platform": spec["platform"],
+            "target": spec["target"],
+            "archive_name": f"weavon-v0.3.0-{spec['target']}{spec['archive_ext']}",
+            "archive_ext": spec["archive_ext"],
+            "archive_bytes": 6_000_000,
+            "archive_sha256": dummy_sha,
+            "binary_name": spec["binary_name"],
+            "binary_bytes": 9_000_000,
+            "binary_sha256": dummy_sha,
+        }
+        for spec in bench_suite.RELEASE_TARGETS
+    ]
+
+    return {
+        "schema_version": 2,
+        "kind": "weavon-benchmark-result",
+        "measured_utc": "2026-12-08T12:00:00Z",
+        "platform_id": "macos-arm64",
+        "weavon": {
+            "version": "weavon 0.3.0",
+            "commit": dummy_commit,
+            "short_commit": dummy_commit[:7],
+            "dirty": False,
+            "profile": "dist",
+            "binary_bytes": 8_995_752,
+            "binary_sha256": dummy_sha,
+            "shared_libs": ["/usr/lib/libSystem.B.dylib"],
+        },
+        "machine": {
+            "os": "Darwin 24.3.0",
+            "os_family": "macos",
+            "arch": "arm64",
+            "platform": "macOS-15.3-arm64",
+            "cpu_model": "Apple M1",
+            "core_count": 8,
+            "memory_bytes": 17_179_869_184,
+            "python": "3.12.9",
+            "load_avg_start": [1.0, 1.0, 1.0],
+            "load_avg_end": [1.1, 1.0, 1.0],
+        },
+        "tools": {
+            "weavon": {"name": "weavon", "version": "weavon 0.3.0", "binary_bytes": 8_995_752, "sha256": dummy_sha},
+            "pandoc": {"name": "pandoc", "version": "pandoc 3.14", "binary_bytes": 196_964_448, "sha256": dummy_sha},
+        },
+        "settings": {
+            "suites": list(bench_suite.ALL_SUITES),
+            "conversion_runs": 3,
+            "conversion_warmup": 2,
+            "pdf_runs": 3,
+            "pdf_warmup": 2,
+            "wasm_runs": 3,
+            "wasm_warmup": 3,
+            "interleaved": True,
+            "timeout_seconds": 120.0,
+            "expect_equal": True,
+            "command": "python3 tools/bench/suite.py --suites all",
+        },
+        "workloads": workloads,
+        "release_assets": {
+            "tag": "v0.3.0",
+            "repo": "weavon/weavon",
+            "source": "github-release",
+            "checksums_sha256": dummy_sha,
+            "targets": release_targets,
+        },
+        "wasm_bundles": [
+            {"id": "core-dist", "label": "Core dist", "profile": "dist", "features": ["core-bundle"], "raw_bytes": 4_700_000, "gzip_bytes": 1_900_000, "sha256": dummy_sha},
+            {"id": "pdf-dist-wasm", "label": "PDF dist-wasm", "profile": "dist-wasm", "features": ["core-bundle", "pdf"], "raw_bytes": 5_900_000, "gzip_bytes": 2_500_000, "sha256": dummy_sha},
+            {"id": "core-dist-wasm", "label": "Core dist-wasm", "profile": "dist-wasm", "features": ["core-bundle"], "raw_bytes": 4_400_000, "gzip_bytes": 1_800_000, "sha256": dummy_sha},
+        ],
+    }
+
+
+class VerifyResultsPlantedFaultTests(unittest.TestCase):
+    def test_valid_result_passes(self) -> None:
+        errors = verify_results.validate_result(_make_valid_result())
+        self.assertEqual(errors, [])
+
+    def test_planted_fault_missing_required_fields(self) -> None:
+        for label, mutator in [
+            ("missing weavon.binary_sha256", lambda d: d["weavon"].pop("binary_sha256")),
+            ("missing weavon.commit", lambda d: d["weavon"].pop("commit")),
+            ("missing machine.cpu_model", lambda d: d["machine"].pop("cpu_model")),
+            ("missing machine.core_count", lambda d: d["machine"].pop("core_count")),
+            ("missing machine.memory_bytes", lambda d: d["machine"].pop("memory_bytes")),
+            ("missing tool command", lambda d: d["workloads"][1]["tools"]["weavon"].pop("command")),
+            ("missing tool version", lambda d: d["workloads"][1]["tools"]["weavon"].pop("version")),
+            ("missing tool spread_ms", lambda d: d["workloads"][1]["tools"]["weavon"].pop("spread_ms")),
+            ("missing tool peak_memory_bytes", lambda d: d["workloads"][1]["tools"]["weavon"].pop("peak_memory_bytes")),
+        ]:
+            with self.subTest(label=label):
+                data = _make_valid_result()
+                mutator(data)
+                errors = verify_results.validate_result(data)
+                self.assertTrue(errors, f"expected validator failure for: {label}")
+
+    def test_planted_fault_median_disagrees_with_samples(self) -> None:
+        data = _make_valid_result()
+        data["workloads"][1]["tools"]["weavon"]["median_ms"] = 999.0
+        errors = verify_results.validate_result(data)
+        self.assertTrue(any("median_ms" in e for e in errors), errors)
+
+    def test_planted_fault_spread_disagrees_with_samples(self) -> None:
+        data = _make_valid_result()
+        data["workloads"][1]["tools"]["weavon"]["spread_ms"]["p95"] = 0.01
+        errors = verify_results.validate_result(data)
+        self.assertTrue(any("spread.p95" in e for e in errors), errors)
+
+    def test_planted_fault_peak_memory_disagrees_with_samples(self) -> None:
+        data = _make_valid_result()
+        data["workloads"][1]["tools"]["weavon"]["peak_memory_bytes"] = 123456
+        errors = verify_results.validate_result(data)
+        self.assertTrue(any("peak_memory_bytes" in e for e in errors), errors)
+
+    def test_planted_fault_input_sha256_mismatch(self) -> None:
+        data = _make_valid_result()
+        data["workloads"][1]["input"]["sha256"] = "0" * 64
+        errors = verify_results.validate_result(data)
+        self.assertTrue(any("input.sha256" in e for e in errors), errors)
+
+    def test_planted_fault_input_missing_in_repo(self) -> None:
+        data = _make_valid_result()
+        data["workloads"][1]["tools"]["weavon"]["input"]["path"] = "benchmarks/inputs/does-not-exist.md"
+        errors = verify_results.validate_result(data)
+        self.assertTrue(any("does not exist" in e for e in errors), errors)
+
+    def test_planted_fault_missing_typst_pdf_engine(self) -> None:
+        data = _make_valid_result()
+        pdf_wl = next(w for w in data["workloads"] if w["id"] == "pdf-tech-report")
+        pdf_wl["tools"].pop("typst")
+        errors = verify_results.validate_result(data)
+        self.assertTrue(any("missing engine 'typst'" in e for e in errors), errors)
+
+    def test_planted_fault_leaked_local_path_in_command(self) -> None:
+        data = _make_valid_result()
+        data["workloads"][1]["tools"]["weavon"]["command"][0] = "/Users/devg/weavon"
+        errors = verify_results.validate_result(data)
+        self.assertTrue(any("local machine path" in e for e in errors), errors)
+
+    def test_planted_fault_runs_count_mismatch(self) -> None:
+        data = _make_valid_result()
+        data["workloads"][1]["tools"]["weavon"]["runs"] = 99
+        errors = verify_results.validate_result(data)
+        self.assertTrue(any("len(samples_ms)" in e for e in errors), errors)
+
+    def test_planted_fault_non_ancestor_commit(self) -> None:
+        data = _make_valid_result()
+        bogus = "deadbeef" * 5
+        data["weavon"]["commit"] = bogus
+        data["weavon"]["short_commit"] = bogus[:7]
+        errors = verify_results.validate_result(data)
+        self.assertTrue(any("not an ancestor of HEAD" in e for e in errors), errors)
+
+
+class ReleaseAssetCollectionTests(unittest.TestCase):
+    def test_collect_release_assets_verifies_sha256_and_binary_sizes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_str:
+            tmp = pathlib.Path(tmp_str)
+            tag = "v0.3.0"
+            sums_lines = []
+            expected_bins = {}
+            for idx, spec in enumerate(bench_suite.RELEASE_TARGETS):
+                arc_name = f"weavon-{tag}-{spec['target']}{spec['archive_ext']}"
+                arc_path = tmp / arc_name
+                payload = (f"binary-{idx}-" + "x" * (1000 + idx * 100)).encode("utf-8")
+                expected_bins[spec["target"]] = (len(payload), hashlib.sha256(payload).hexdigest())
+                member_name = f"weavon-{tag}-{spec['target']}/{spec['binary_name']}"
+                if spec["archive_ext"] == ".tar.gz":
+                    with tarfile.open(arc_path, "w:gz") as tf:
+                        info = tarfile.TarInfo(member_name)
+                        info.size = len(payload)
+                        tf.addfile(info, io.BytesIO(payload))
+                else:
+                    with zipfile.ZipFile(arc_path, "w") as zf:
+                        zf.writestr(member_name, payload)
+                arc_sha = hashlib.sha256(arc_path.read_bytes()).hexdigest()
+                sums_lines.append(f"{arc_sha}  {arc_name}")
+
+            (tmp / "SHA256SUMS.txt").write_text("\n".join(sums_lines) + "\n", encoding="utf-8")
+            result = bench_suite.collect_release_assets(tag=tag, repo="weavon/weavon", local_dir=tmp)
+            self.assertEqual(len(result["targets"]), 7)
+            for t in result["targets"]:
+                exp_len, exp_sha = expected_bins[t["target"]]
+                self.assertEqual(t["binary_bytes"], exp_len)
+                self.assertEqual(t["binary_sha256"], exp_sha)
+
+            # Tamper with one archive and confirm SHA-256 check fails loudly.
+            first_arc = tmp / f"weavon-{tag}-{bench_suite.RELEASE_TARGETS[0]['target']}.tar.gz"
+            first_arc.write_bytes(first_arc.read_bytes() + b"tampered")
+            with self.assertRaisesRegex(RuntimeError, "SHA-256 mismatch"):
+                bench_suite.collect_release_assets(tag=tag, repo="weavon/weavon", local_dir=tmp)
+
+
+class CommittedResultsTests(unittest.TestCase):
+    def test_committed_v2_results_are_valid_and_cover_all_platforms(self) -> None:
+        files = verify_results.discover_v2_result_files(ROOT / "benchmarks" / "results")
+        self.assertGreaterEqual(len(files), 3, "expected committed macOS, Linux, and Windows v2 result files")
+        platforms = set()
+        for path in files:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            platforms.add(data.get("platform_id"))
+            errors = verify_results.validate_result(data, root=ROOT)
+            self.assertEqual(errors, [], f"{path.name} failed validation:\n" + "\n".join(errors))
+        self.assertIn("macos-arm64", platforms)
+        self.assertIn("linux-x86_64", platforms)
+        self.assertIn("windows-x86_64", platforms)
+
+
+class InputReproducibilityTests(unittest.TestCase):
+    def _sha256_bytes(self, raw: bytes) -> str:
+        return hashlib.sha256(raw).hexdigest()
+
+    def test_text_and_pdf_inputs_match_generator_sha256(self) -> None:
+        inputs_dir = ROOT / "benchmarks" / "inputs"
+        expected_texts = {
+            inputs_dir / "suite-1m.md": make_inputs.markdown(make_inputs.SUITE_SCALES["md"]),
+            inputs_dir / "pdf" / "short-note.md": pdf_engines.short_note_markdown(),
+            inputs_dir / "pdf" / "short-note.tex": pdf_engines.short_note_latex(),
+            inputs_dir / "pdf" / "short-note.typ": pdf_engines.short_note_typst(),
+            inputs_dir / "pdf" / "tech-report.md": pdf_engines.tech_report_markdown(),
+            inputs_dir / "pdf" / "tech-report.tex": pdf_engines.tech_report_latex(),
+            inputs_dir / "pdf" / "tech-report.typ": pdf_engines.tech_report_typst(),
+        }
+        for path, generated in expected_texts.items():
+            with self.subTest(path=str(path.relative_to(ROOT))):
+                self.assertEqual(
+                    self._sha256_bytes(path.read_bytes()),
+                    self._sha256_bytes(generated.encode("utf-8")),
+                )
+
+    def test_converted_inputs_match_weavon_and_oracle_when_available(self) -> None:
+        inputs_dir = ROOT / "benchmarks" / "inputs"
+        weavon = pdf_engines.find_executable(
+            os.environ.get("WEAVON_BIN"),
+            [
+                ROOT / "target" / "debug" / "weavon",
+                ROOT / "target" / "release" / "weavon",
+                ROOT / "target" / "dist" / "weavon",
+            ],
+            "weavon",
+        )
+        if weavon is not None:
+            for name, fmt in (("suite-1m.html", "html"), ("suite-1m.tex", "latex")):
+                scale = make_inputs.SUITE_SCALES["html" if fmt == "html" else "tex"]
+                out = subprocess.run(
+                    [str(weavon), "--compat=pandoc-3.14", "-f", "markdown", "-t", fmt],
+                    input=make_inputs.markdown(scale).encode("utf-8"),
+                    capture_output=True,
+                    check=True,
+                ).stdout
+                if fmt == "latex":
+                    out = out.replace(b"\\begin{description}\n\\tightlist\n", b"\\begin{description}\n")
+                self.assertEqual(
+                    self._sha256_bytes((inputs_dir / name).read_bytes()),
+                    self._sha256_bytes(out),
+                    f"{name} drifted from make_inputs.py output",
+                )
+            docx_out = subprocess.run(
+                [str(weavon), "--compat=pandoc-3.14", "-f", "markdown", "-t", "docx"],
+                input=make_inputs.markdown(make_inputs.SUITE_SCALES["docx"]).encode("utf-8"),
+                capture_output=True,
+                check=True,
+            ).stdout
+            with zipfile.ZipFile(inputs_dir / "suite-106k.docx") as z_repo, zipfile.ZipFile(io.BytesIO(docx_out)) as z_gen:
+                self.assertEqual(
+                    self._sha256_bytes(z_repo.read("word/document.xml")),
+                    self._sha256_bytes(z_gen.read("word/document.xml")),
+                    "suite-106k.docx word/document.xml drifted from make_inputs.py output",
+                )
+
+        oracle = os.environ.get("WEAVON_ORACLE_PANDOC")
+        if oracle and pathlib.Path(oracle).is_file():
+            json_out = subprocess.run(
+                [oracle, "-f", "markdown", "-t", "json"],
+                input=make_inputs.markdown(make_inputs.SUITE_SCALES["json"]).encode("utf-8"),
+                capture_output=True,
+                check=True,
+            ).stdout
+            self.assertEqual(
+                self._sha256_bytes((inputs_dir / "suite-1m.json").read_bytes()),
+                self._sha256_bytes(json_out),
+                "suite-1m.json drifted from make_inputs.py output",
+            )
+
+
+if __name__ == "__main__":
+    unittest.main()

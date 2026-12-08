@@ -1,0 +1,540 @@
+#!/usr/bin/env python3
+"""Validates Weavon schema-v2 benchmark result JSON files.
+
+Fails with a non-zero exit code when:
+- any required field is missing or has the wrong type,
+- a median, spread, peak memory median, or speedup ratio does not follow from its samples,
+- an input file is missing from the repository or its SHA-256 / byte size disagrees,
+- expected workloads, 5 PDF engines, 7 release targets, or 3 WASM bundles are missing.
+
+Usage:
+    python3 tools/bench/verify_results.py [FILE ...]
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import math
+import pathlib
+import re
+import statistics
+import subprocess
+import sys
+
+BENCH_DIR = pathlib.Path(__file__).resolve().parent
+ROOT = BENCH_DIR.parents[1]
+if str(BENCH_DIR) not in sys.path:
+    sys.path.insert(0, str(BENCH_DIR))
+
+import suite as bench_suite  # noqa: E402
+
+HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
+HEX40_RE = re.compile(r"^[0-9a-f]{40}$")
+ISO_UTC_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
+
+EXPECTED_CONVERSION_IDS = tuple(w["id"] for w in bench_suite.CONVERSION_WORKLOADS)
+EXPECTED_PDF_IDS = tuple(w["id"] for w in bench_suite.PDF_WORKLOADS)
+EXPECTED_PDF_ENGINES = ("weavon-embedded", "typst", "tectonic", "pandoc-typst", "pandoc-tectonic")
+EXPECTED_WASM_IDS = ("wasm-instantiate", "wasm-md-html", "wasm-cm-html")
+EXPECTED_WASM_BUNDLES = ("core-dist", "pdf-dist-wasm", "core-dist-wasm")
+EXPECTED_RELEASE_TARGETS = tuple(t["target"] for t in bench_suite.RELEASE_TARGETS)
+
+
+def _is_number(val) -> bool:
+    return isinstance(val, (int, float)) and not isinstance(val, bool) and math.isfinite(val)
+
+
+def _is_pos_int(val) -> bool:
+    return isinstance(val, int) and not isinstance(val, bool) and val > 0
+
+
+def _is_nonneg_int(val) -> bool:
+    return isinstance(val, int) and not isinstance(val, bool) and val >= 0
+
+
+def _is_nonempty_str(val) -> bool:
+    return isinstance(val, str) and bool(val.strip())
+
+
+def _is_hex64(val) -> bool:
+    return isinstance(val, str) and bool(HEX64_RE.fullmatch(val))
+
+
+def _file_sha256(path: pathlib.Path) -> str:
+    with path.open("rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()
+
+
+def _check_input_record(
+    inp: object,
+    where: str,
+    root: pathlib.Path,
+    errors: list[str],
+    hash_cache: dict[pathlib.Path, tuple[int, str]],
+) -> None:
+    if inp is None:
+        return
+    if not isinstance(inp, dict):
+        errors.append(f"{where}: input must be an object or null")
+        return
+    rel = inp.get("path")
+    size = inp.get("bytes")
+    sha = inp.get("sha256")
+    if not _is_nonempty_str(rel):
+        errors.append(f"{where}: input.path must be a non-empty string")
+        return
+    if pathlib.PurePosixPath(rel).is_absolute() or ".." in pathlib.PurePosixPath(rel).parts:
+        errors.append(f"{where}: input.path must be a safe repo-relative path, got {rel!r}")
+        return
+    if not _is_pos_int(size):
+        errors.append(f"{where}: input.bytes must be a positive integer")
+    if not _is_hex64(sha):
+        errors.append(f"{where}: input.sha256 must be a 64-char hex digest")
+    full = root / rel
+    if not full.is_file():
+        errors.append(f"{where}: input file does not exist in repository: {rel}")
+        return
+    if full not in hash_cache:
+        hash_cache[full] = (full.stat().st_size, _file_sha256(full))
+    actual_size, actual_sha = hash_cache[full]
+    if _is_pos_int(size) and size != actual_size:
+        errors.append(f"{where}: input.bytes ({size}) != repository file size ({actual_size}) for {rel}")
+    if _is_hex64(sha) and sha != actual_sha:
+        errors.append(
+            f"{where}: input.sha256 ({sha}) != repository file SHA-256 ({actual_sha}) for {rel}"
+        )
+
+
+def _check_spread(samples: list[float], spread: object, where: str, errors: list[str]) -> None:
+    if not isinstance(spread, dict):
+        errors.append(f"{where}: spread must be an object")
+        return
+    expected = bench_suite.compute_spread(samples)
+    for key, exp_val in expected.items():
+        if key not in spread:
+            errors.append(f"{where}: missing spread.{key}")
+        elif not _is_number(spread[key]):
+            errors.append(f"{where}: spread.{key} must be a finite number")
+        elif abs(float(spread[key]) - exp_val) > 1e-3:
+            errors.append(
+                f"{where}: spread.{key} ({spread[key]}) does not match samples ({exp_val})"
+            )
+
+
+def _check_pair_comparison(
+    comp: object,
+    candidate: dict,
+    baseline: dict,
+    where: str,
+    errors: list[str],
+) -> None:
+    if not isinstance(comp, dict):
+        errors.append(f"{where}: comparison must be an object")
+        return
+    for key in ("baseline_tool", "candidate_tool", "speedup_median", "ratio_median", "paired_ratio_median", "paired_ratio_spread"):
+        if key not in comp:
+            errors.append(f"{where}: missing comparison.{key}")
+    if not (_is_number(candidate.get("median_ms")) and _is_number(baseline.get("median_ms"))):
+        return
+    cand_med = max(float(candidate["median_ms"]), 1e-6)
+    base_med = max(float(baseline["median_ms"]), 1e-6)
+    exp_speedup = round(base_med / cand_med, 3)
+    exp_ratio = round(cand_med / base_med, 5)
+    if _is_number(comp.get("speedup_median")) and abs(float(comp["speedup_median"]) - exp_speedup) > 0.01:
+        errors.append(
+            f"{where}: speedup_median ({comp['speedup_median']}) != expected ({exp_speedup})"
+        )
+    if _is_number(comp.get("ratio_median")) and abs(float(comp["ratio_median"]) - exp_ratio) > 5e-4:
+        errors.append(
+            f"{where}: ratio_median ({comp['ratio_median']}) != expected ({exp_ratio})"
+        )
+    c_samples = candidate.get("samples_ms")
+    b_samples = baseline.get("samples_ms")
+    if isinstance(c_samples, list) and isinstance(b_samples, list) and len(c_samples) == len(b_samples) and c_samples:
+        paired = [round(max(float(c), 1e-6) / max(float(b), 1e-6), 4) for c, b in zip(c_samples, b_samples)]
+        exp_paired_med = bench_suite.compute_median(paired)
+        if _is_number(comp.get("paired_ratio_median")) and abs(float(comp["paired_ratio_median"]) - exp_paired_med) > 1e-3:
+            errors.append(
+                f"{where}: paired_ratio_median ({comp['paired_ratio_median']}) != expected ({exp_paired_med})"
+            )
+        _check_spread(paired, comp.get("paired_ratio_spread"), f"{where}.paired_ratio_spread", errors)
+
+
+def validate_result(data: object, *, root: pathlib.Path = ROOT) -> list[str]:
+    """Validate one parsed benchmark result JSON document and return a list of error strings."""
+    errors: list[str] = []
+    if not isinstance(data, dict):
+        return ["root JSON value must be an object"]
+
+    if data.get("schema_version") != bench_suite.SCHEMA_VERSION:
+        errors.append(f"schema_version must be {bench_suite.SCHEMA_VERSION}, got {data.get('schema_version')!r}")
+    if data.get("kind") != bench_suite.RESULT_KIND:
+        errors.append(f"kind must be {bench_suite.RESULT_KIND!r}, got {data.get('kind')!r}")
+    if not isinstance(data.get("measured_utc"), str) or not ISO_UTC_RE.fullmatch(data["measured_utc"]):
+        errors.append(f"measured_utc must match YYYY-MM-DDTHH:MM:SSZ, got {data.get('measured_utc')!r}")
+    if not _is_nonempty_str(data.get("platform_id")):
+        errors.append("platform_id must be a non-empty string")
+
+    # 1. Weavon metadata
+    weavon = data.get("weavon")
+    if not isinstance(weavon, dict):
+        errors.append("weavon metadata object is missing")
+    else:
+        for field in ("version", "profile"):
+            if not _is_nonempty_str(weavon.get(field)):
+                errors.append(f"weavon.{field} must be a non-empty string")
+        commit = weavon.get("commit")
+        short = weavon.get("short_commit")
+        if not isinstance(commit, str) or not HEX40_RE.fullmatch(commit):
+            errors.append(f"weavon.commit must be a 40-char hex SHA, got {commit!r}")
+        else:
+            if short != commit[:7]:
+                errors.append(f"weavon.short_commit ({short!r}) must equal commit[:7] ({commit[:7]!r})")
+            if (root / ".git").exists():
+                anc = subprocess.run(
+                    ["git", "-C", str(root), "merge-base", "--is-ancestor", commit, "HEAD"],
+                    capture_output=True,
+                    check=False,
+                )
+                if anc.returncode != 0:
+                    errors.append(f"weavon.commit ({commit}) is not an ancestor of HEAD")
+        if not isinstance(weavon.get("dirty"), bool):
+            errors.append("weavon.dirty must be a boolean")
+        if not _is_pos_int(weavon.get("binary_bytes")):
+            errors.append("weavon.binary_bytes must be a positive integer")
+        if not _is_hex64(weavon.get("binary_sha256")):
+            errors.append("weavon.binary_sha256 must be a 64-char hex digest")
+        if not isinstance(weavon.get("shared_libs"), list):
+            errors.append("weavon.shared_libs must be a list")
+
+    # 2. Machine metadata
+    machine = data.get("machine")
+    if not isinstance(machine, dict):
+        errors.append("machine metadata object is missing")
+    else:
+        for field in ("os", "os_family", "arch", "platform", "cpu_model", "python"):
+            if not _is_nonempty_str(machine.get(field)):
+                errors.append(f"machine.{field} must be a non-empty string")
+        if not _is_pos_int(machine.get("core_count")):
+            errors.append("machine.core_count must be a positive integer")
+        if not _is_pos_int(machine.get("memory_bytes")):
+            errors.append("machine.memory_bytes must be a positive integer")
+
+    # 3. Tools metadata
+    tools_meta = data.get("tools")
+    if not isinstance(tools_meta, dict) or "weavon" not in tools_meta:
+        errors.append("tools object must exist and include 'weavon'")
+    else:
+        for tkey, trec in tools_meta.items():
+            if not isinstance(trec, dict):
+                errors.append(f"tools.{tkey} must be an object")
+                continue
+            if not _is_nonempty_str(trec.get("version")):
+                errors.append(f"tools.{tkey}.version must be a non-empty string")
+            if not _is_pos_int(trec.get("binary_bytes")):
+                errors.append(f"tools.{tkey}.binary_bytes must be a positive integer")
+            if not _is_hex64(trec.get("sha256")):
+                errors.append(f"tools.{tkey}.sha256 must be a 64-char hex digest")
+
+    # 4. Settings
+    settings = data.get("settings")
+    suites_list: list[str] = []
+    if not isinstance(settings, dict):
+        errors.append("settings object is missing")
+    else:
+        if settings.get("interleaved") is not True:
+            errors.append("settings.interleaved must be true")
+        raw_suites = settings.get("suites")
+        if not isinstance(raw_suites, list) or not raw_suites:
+            errors.append("settings.suites must be a non-empty list")
+        else:
+            suites_list = [str(s) for s in raw_suites]
+        if not _is_nonempty_str(settings.get("command")):
+            errors.append("settings.command must be a non-empty string")
+
+    # 5. Workloads
+    workloads = data.get("workloads")
+    hash_cache: dict[pathlib.Path, tuple[int, str]] = {}
+    by_id: dict[str, dict] = {}
+    if not isinstance(workloads, list) or not workloads:
+        errors.append("workloads must be a non-empty list")
+    else:
+        for idx, wl in enumerate(workloads):
+            where = f"workloads[{idx}]"
+            if not isinstance(wl, dict):
+                errors.append(f"{where} must be an object")
+                continue
+            wl_id = wl.get("id")
+            if not _is_nonempty_str(wl_id):
+                errors.append(f"{where}.id must be a non-empty string")
+                continue
+            where = f"workload[{wl_id}]"
+            if wl_id in by_id:
+                errors.append(f"duplicate workload id: {wl_id}")
+            by_id[wl_id] = wl
+            if not _is_nonempty_str(wl.get("suite")):
+                errors.append(f"{where}.suite must be a non-empty string")
+            if not _is_nonempty_str(wl.get("label")):
+                errors.append(f"{where}.label must be a non-empty string")
+            if not isinstance(wl.get("interleaved"), bool):
+                errors.append(f"{where}.interleaved must be a boolean")
+            if "input" not in wl:
+                errors.append(f"{where} missing required 'input' field")
+            else:
+                _check_input_record(wl["input"], where, root, errors, hash_cache)
+
+            wl_tools = wl.get("tools")
+            if not isinstance(wl_tools, dict) or not wl_tools:
+                errors.append(f"{where}.tools must be a non-empty object")
+                continue
+            if len(wl_tools) > 1 and wl.get("interleaved") is not True:
+                errors.append(f"{where}: multi-tool workload must be interleaved")
+
+            for tkey, trec in wl_tools.items():
+                twhere = f"{where}.tools[{tkey}]"
+                if not isinstance(trec, dict):
+                    errors.append(f"{twhere} must be an object")
+                    continue
+                if not _is_nonempty_str(trec.get("tool")):
+                    errors.append(f"{twhere}.tool must be a non-empty string")
+                if not _is_nonempty_str(trec.get("version")):
+                    errors.append(f"{twhere}.version must be a non-empty string")
+                cmd = trec.get("command")
+                if not isinstance(cmd, list) or not cmd or not all(_is_nonempty_str(c) for c in cmd):
+                    errors.append(f"{twhere}.command must be a non-empty list of strings")
+                else:
+                    for arg in cmd:
+                        if "/Users/" in arg or "/home/" in arg or "\\Users\\" in arg:
+                            errors.append(f"{twhere}.command contains a local machine path: {arg!r}")
+                if "input" not in trec:
+                    errors.append(f"{twhere} missing required 'input' field")
+                else:
+                    _check_input_record(trec["input"], twhere, root, errors, hash_cache)
+
+                runs = trec.get("runs")
+                if not _is_pos_int(runs):
+                    errors.append(f"{twhere}.runs must be a positive integer")
+                if not _is_nonneg_int(trec.get("warmup")):
+                    errors.append(f"{twhere}.warmup must be a non-negative integer")
+
+                samples = trec.get("samples_ms")
+                if not isinstance(samples, list) or not samples or not all(_is_number(x) and x >= 0 for x in samples):
+                    errors.append(f"{twhere}.samples_ms must be a non-empty list of non-negative numbers")
+                else:
+                    if _is_pos_int(runs) and len(samples) != runs:
+                        errors.append(f"{twhere}: len(samples_ms) ({len(samples)}) != runs ({runs})")
+                    exp_med = bench_suite.compute_median([float(x) for x in samples])
+                    med = trec.get("median_ms")
+                    if not _is_number(med):
+                        errors.append(f"{twhere}.median_ms must be a finite number")
+                    elif abs(float(med) - exp_med) > 1e-3:
+                        errors.append(
+                            f"{twhere}: median_ms ({med}) does not match samples_ms median ({exp_med})"
+                        )
+                    _check_spread([float(x) for x in samples], trec.get("spread_ms"), f"{twhere}.spread_ms", errors)
+
+                if "cpu_samples_ms" in trec:
+                    cpu_samples = trec["cpu_samples_ms"]
+                    if not isinstance(cpu_samples, list) or not cpu_samples or not all(_is_number(x) and x >= 0 for x in cpu_samples):
+                        errors.append(f"{twhere}.cpu_samples_ms must be a non-empty list of non-negative numbers")
+                    else:
+                        if _is_pos_int(runs) and len(cpu_samples) != runs:
+                            errors.append(f"{twhere}: len(cpu_samples_ms) ({len(cpu_samples)}) != runs ({runs})")
+                        exp_cpu_med = bench_suite.compute_median([float(x) for x in cpu_samples])
+                        cpu_med = trec.get("cpu_median_ms")
+                        if not _is_number(cpu_med) or abs(float(cpu_med) - exp_cpu_med) > 1e-3:
+                            errors.append(
+                                f"{twhere}: cpu_median_ms ({cpu_med}) does not match cpu_samples_ms median ({exp_cpu_med})"
+                            )
+
+                rss_samples = trec.get("peak_memory_samples_bytes")
+                rss_method = trec.get("peak_memory_method", "wait4")
+                if not isinstance(rss_samples, list) or not rss_samples or not all(_is_pos_int(x) for x in rss_samples):
+                    errors.append(f"{twhere}.peak_memory_samples_bytes must be a non-empty list of positive integers")
+                else:
+                    if _is_pos_int(runs):
+                        if rss_method == "gnu-time":
+                            if len(rss_samples) > runs:
+                                errors.append(
+                                    f"{twhere}: len(peak_memory_samples_bytes) ({len(rss_samples)}) > runs ({runs})"
+                                )
+                        elif len(rss_samples) != runs:
+                            errors.append(
+                                f"{twhere}: len(peak_memory_samples_bytes) ({len(rss_samples)}) != runs ({runs})"
+                            )
+                    exp_rss = bench_suite.compute_int_median(rss_samples)
+                    peak_b = trec.get("peak_memory_bytes")
+                    if not _is_pos_int(peak_b) or abs(peak_b - exp_rss) > 1:
+                        errors.append(
+                            f"{twhere}: peak_memory_bytes ({peak_b}) does not match samples median ({exp_rss})"
+                        )
+                    peak_mib = trec.get("peak_memory_mib")
+                    exp_mib = round(exp_rss / (1024.0 * 1024.0), 2)
+                    if not _is_number(peak_mib) or abs(float(peak_mib) - exp_mib) > 0.02:
+                        errors.append(
+                            f"{twhere}: peak_memory_mib ({peak_mib}) does not match peak_memory_bytes ({exp_mib})"
+                        )
+
+            # Check comparisons
+            comp = wl.get("comparison")
+            if wl.get("suite") in ("cold-start", "conversion") and "weavon" in wl_tools and "pandoc" in wl_tools:
+                _check_pair_comparison(comp, wl_tools["weavon"], wl_tools["pandoc"], f"{where}.comparison", errors)
+                if wl.get("suite") == "conversion" and isinstance(comp, dict) and comp.get("output_equal") is not True:
+                    errors.append(f"{where}: conversion output_equal must be true")
+            elif wl.get("suite") == "pdf" and isinstance(comp, dict) and isinstance(comp.get("vs"), dict):
+                cand = wl_tools.get("weavon-embedded")
+                if isinstance(cand, dict):
+                    for other_key, sub_comp in comp["vs"].items():
+                        base = wl_tools.get(other_key)
+                        if isinstance(base, dict):
+                            _check_pair_comparison(sub_comp, cand, base, f"{where}.comparison.vs[{other_key}]", errors)
+
+    # 6. Suite completeness checks
+    if "cold-start" in suites_list:
+        if "cold-start" not in by_id:
+            errors.append("missing 'cold-start' workload")
+        else:
+            for req_t in ("weavon", "pandoc"):
+                if req_t not in by_id["cold-start"].get("tools", {}):
+                    errors.append(f"cold-start missing tool {req_t!r}")
+
+    if "conversion" in suites_list:
+        for cid in EXPECTED_CONVERSION_IDS:
+            if cid not in by_id:
+                errors.append(f"missing conversion workload {cid!r}")
+            else:
+                for req_t in ("weavon", "pandoc"):
+                    if req_t not in by_id[cid].get("tools", {}):
+                        errors.append(f"conversion workload {cid!r} missing tool {req_t!r}")
+
+    if "pdf" in suites_list:
+        for pid in EXPECTED_PDF_IDS:
+            if pid not in by_id:
+                errors.append(f"missing PDF workload {pid!r}")
+            else:
+                for eng in EXPECTED_PDF_ENGINES:
+                    if eng not in by_id[pid].get("tools", {}):
+                        errors.append(f"PDF workload {pid!r} missing engine {eng!r}")
+
+    if "release-assets" in suites_list:
+        ra = data.get("release_assets")
+        if not isinstance(ra, dict):
+            errors.append("release_assets must be an object when release-assets suite ran")
+        else:
+            if not _is_nonempty_str(ra.get("tag")):
+                errors.append("release_assets.tag must be a non-empty string")
+            if not _is_hex64(ra.get("checksums_sha256")):
+                errors.append("release_assets.checksums_sha256 must be a 64-char hex digest")
+            targets = ra.get("targets")
+            if not isinstance(targets, list):
+                errors.append("release_assets.targets must be a list")
+            else:
+                seen_targets = set()
+                for t in targets:
+                    if not isinstance(t, dict):
+                        errors.append("release_assets.targets entry must be an object")
+                        continue
+                    tname = t.get("target")
+                    seen_targets.add(tname)
+                    if not _is_pos_int(t.get("archive_bytes")):
+                        errors.append(f"release_assets[{tname}].archive_bytes must be a positive integer")
+                    if not _is_hex64(t.get("archive_sha256")):
+                        errors.append(f"release_assets[{tname}].archive_sha256 must be a 64-char hex digest")
+                    if not _is_pos_int(t.get("binary_bytes")):
+                        errors.append(f"release_assets[{tname}].binary_bytes must be a positive integer")
+                    if not _is_hex64(t.get("binary_sha256")):
+                        errors.append(f"release_assets[{tname}].binary_sha256 must be a 64-char hex digest")
+                for req_target in EXPECTED_RELEASE_TARGETS:
+                    if req_target not in seen_targets:
+                        errors.append(f"release_assets missing target {req_target!r}")
+
+    if "wasm" in suites_list:
+        wb = data.get("wasm_bundles")
+        if not isinstance(wb, list):
+            errors.append("wasm_bundles must be a list when wasm suite ran")
+        else:
+            seen_wb = set()
+            for entry in wb:
+                if not isinstance(entry, dict):
+                    errors.append("wasm_bundles entry must be an object")
+                    continue
+                bid = entry.get("id")
+                seen_wb.add(bid)
+                raw_b = entry.get("raw_bytes")
+                gz_b = entry.get("gzip_bytes")
+                if not _is_pos_int(raw_b):
+                    errors.append(f"wasm_bundles[{bid}].raw_bytes must be a positive integer")
+                if not _is_pos_int(gz_b):
+                    errors.append(f"wasm_bundles[{bid}].gzip_bytes must be a positive integer")
+                if _is_pos_int(raw_b) and _is_pos_int(gz_b) and gz_b > raw_b:
+                    errors.append(f"wasm_bundles[{bid}].gzip_bytes ({gz_b}) > raw_bytes ({raw_b})")
+                if not _is_hex64(entry.get("sha256")):
+                    errors.append(f"wasm_bundles[{bid}].sha256 must be a 64-char hex digest")
+            for req_wb in EXPECTED_WASM_BUNDLES:
+                if req_wb not in seen_wb:
+                    errors.append(f"wasm_bundles missing bundle {req_wb!r}")
+        for wid in EXPECTED_WASM_IDS:
+            if wid not in by_id:
+                errors.append(f"missing WASM workload {wid!r}")
+
+    return errors
+
+
+def discover_v2_result_files(results_dir: pathlib.Path) -> list[pathlib.Path]:
+    """Find all schema-v2 result files under `benchmarks/results/`."""
+    found: list[pathlib.Path] = []
+    if not results_dir.is_dir():
+        return found
+    for path in sorted(results_dir.glob("*.json")):
+        if path.name.startswith("."):
+            continue
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+            found.append(path)
+            continue
+        if isinstance(raw, dict) and (
+            raw.get("schema_version") == bench_suite.SCHEMA_VERSION
+            or raw.get("kind") == bench_suite.RESULT_KIND
+        ):
+            found.append(path)
+    return found
+
+
+def validate_file(path: pathlib.Path, *, root: pathlib.Path = ROOT) -> list[str]:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as err:
+        return [f"failed to read JSON: {err}"]
+    return validate_result(data, root=root)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("files", nargs="*", type=pathlib.Path, help="result files to validate (default: all schema-v2 files in benchmarks/results/)")
+    parser.add_argument("--root", type=pathlib.Path, default=ROOT, help="repository root for input SHA-256 verification")
+    args = parser.parse_args(argv)
+
+    paths = list(args.files) if args.files else discover_v2_result_files(args.root / "benchmarks" / "results")
+    if not paths:
+        print("verify_results: no schema-v2 result files found", file=sys.stderr)
+        return 1
+
+    failed = 0
+    for path in paths:
+        errs = validate_file(path, root=args.root)
+        if errs:
+            failed += 1
+            print(f"FAIL {path} ({len(errs)} error(s)):", file=sys.stderr)
+            for err in errs:
+                print(f"  - {err}", file=sys.stderr)
+        else:
+            print(f"OK   {path}")
+
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

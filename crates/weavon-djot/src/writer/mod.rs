@@ -1,3 +1,4 @@
+mod captions;
 mod tables;
 
 use weavon_ast::{
@@ -18,6 +19,16 @@ pub(crate) fn write(
     options: &WriterOptions,
     context: &mut Context,
 ) -> Result<String> {
+    let limit = context.limits.max_nesting_depth;
+    if captions::any_to_flatten(&doc.blocks, limit) {
+        let mut doc = doc.clone();
+        captions::flatten(&mut doc.blocks, limit);
+        return write_doc(&doc, options, context);
+    }
+    write_doc(doc, options, context)
+}
+
+fn write_doc(doc: &Pandoc, options: &WriterOptions, context: &mut Context) -> Result<String> {
     let mut render = Render::new(options, context);
     let body = render.blocks(&doc.blocks, 0)?;
     let mut notes = Vec::new();
@@ -71,6 +82,7 @@ pub(crate) fn write(
         return Err(size_error());
     }
     let mut text = doc.render(width);
+    // A trailing hard line break already ends its line.
     if !text.is_empty() && !text.ends_with('\n') {
         text.push('\n');
     }

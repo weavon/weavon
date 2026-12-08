@@ -783,6 +783,130 @@ fn writer_writes_empty_tables_like_pandoc() {
 }
 
 #[test]
+fn writer_writes_table_captions_as_inline_text() {
+    let text = |text: &str| Block::Plain(vec![plain(text)]);
+    let table = |caption: Vec<Block>| {
+        Block::Table(Box::new(weavon_ast::Table {
+            caption: weavon_ast::Caption {
+                short: None,
+                long: caption,
+            },
+            col_specs: vec![Default::default()],
+            bodies: vec![weavon_ast::TableBody {
+                body: vec![weavon_ast::Row {
+                    cells: vec![weavon_ast::Cell {
+                        content: vec![text("a")],
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }],
+            ..Default::default()
+        }))
+    };
+    let cases = [
+        (vec![Block::BulletList(vec![vec![]])], "| a |\n"),
+        (
+            vec![Block::Div(Box::new((Attr::default(), vec![])))],
+            "| a |\n",
+        ),
+        (vec![Block::HorizontalRule], "| a |\n"),
+        (
+            vec![Block::Para(vec![plain("c")]), Block::Para(vec![plain("d")])],
+            "| a |\n\n^ c\\\n  d\n",
+        ),
+        (
+            vec![Block::BulletList(vec![vec![text("c")], vec![text("d")]])],
+            "| a |\n\n^ cd\n",
+        ),
+        (
+            vec![Block::CodeBlock(Box::new((Attr::default(), "x y".into())))],
+            "| a |\n\n^ `x y`\n",
+        ),
+        // A caption that ends with a hard line break ends the document.
+        (
+            vec![Block::LineBlock(vec![vec![plain("c")], vec![]])],
+            "| a |\n\n^ c\\\n",
+        ),
+        (
+            vec![Block::LineBlock(vec![vec![], vec![]])],
+            "| a |\n\n^ \\\n",
+        ),
+        (
+            vec![Block::LineBlock(vec![
+                vec![plain("c")],
+                vec![plain("d")],
+                vec![],
+            ])],
+            "| a |\n\n^ c\\\n  d\\\n",
+        ),
+        (
+            vec![Block::Para(vec![plain("c")]), Block::Para(vec![])],
+            "| a |\n\n^ c\\\n",
+        ),
+        (
+            vec![Block::Plain(vec![plain("c"), Inline::LineBreak])],
+            "| a |\n\n^ c\\\n",
+        ),
+    ];
+    for (caption, expected) in cases {
+        let doc = Pandoc {
+            blocks: vec![table(caption)],
+            ..Pandoc::default()
+        };
+        assert_eq!(write(&doc, &mut Context::pure()).unwrap(), expected);
+    }
+}
+
+#[test]
+fn writer_keeps_soft_break_before_line_block_break_in_caption() {
+    let table = |caption: Vec<Block>| {
+        Block::Table(Box::new(weavon_ast::Table {
+            caption: weavon_ast::Caption {
+                short: None,
+                long: caption,
+            },
+            col_specs: vec![Default::default()],
+            bodies: vec![weavon_ast::TableBody {
+                body: vec![weavon_ast::Row {
+                    cells: vec![weavon_ast::Cell {
+                        content: vec![Block::Plain(vec![plain("a")])],
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }],
+            ..Default::default()
+        }))
+    };
+    let cases = [
+        (
+            vec![Block::LineBlock(vec![
+                vec![plain("a"), Inline::SoftBreak],
+                vec![plain("b")],
+            ])],
+            "| a |\n\n^ a \\\n  b\n",
+        ),
+        (
+            vec![Block::LineBlock(vec![
+                vec![plain("a"), Inline::SoftBreak],
+                vec![],
+            ])],
+            "| a |\n\n^ a \\\n",
+        ),
+    ];
+    for (caption, expected) in cases {
+        let doc = Pandoc {
+            blocks: vec![table(caption)],
+            ..Pandoc::default()
+        };
+        assert_eq!(write(&doc, &mut Context::pure()).unwrap(), expected);
+    }
+}
+
+#[test]
 fn inline_attributes_and_delimiters() {
     let doc = read(
         "word{.w} [_em_]{.span} **strong** {+new+} `x`{=html}",
