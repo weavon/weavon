@@ -252,7 +252,7 @@ impl Write<'_> {
         } else if let [Block::Plain(lines)] = cell.content.as_slice() {
             self.inlines_with_breaks(lines, true)?
         } else if fb {
-            self.caption(&cell.content)?
+            self.blocks(&cell.content, level)?
         } else if jats {
             let mut blocks = Vec::new();
             for block in &cell.content {

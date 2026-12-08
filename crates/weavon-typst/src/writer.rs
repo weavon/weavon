@@ -11,7 +11,9 @@ use weavon_core::{
     CaptionPosition, Context, Error, Extension, HighlightMethod, LogMessage, WrapOption,
     WriterOptions,
 };
-use weavon_layout::{Doc, after_break, blankline, cr, empty, hang, hcat, literal, nest, space};
+use weavon_layout::{
+    Doc, after_break, blankline, cr, empty, hang, hcat, literal, nest, nowrap, space,
+};
 use weavon_templates::Val;
 
 pub(super) fn write(
@@ -241,14 +243,9 @@ impl Renderer<'_> {
                 let mut docs = Vec::new();
                 for (index, line) in lines.iter().enumerate() {
                     if index != 0 {
-                        docs.extend([literal(" \\"), space()]);
+                        docs.extend([space(), literal("\\"), space()]);
                     }
-                    let leading = line
-                        .iter()
-                        .take_while(|i| matches!(i, Inline::Space))
-                        .count();
-                    docs.push(literal("~".repeat(leading)));
-                    docs.push(self.inlines(line.get(leading..).unwrap_or_default(), depth)?);
+                    docs.push(self.inlines(line, depth)?);
                 }
                 hcat(docs)
             }
@@ -285,7 +282,7 @@ impl Renderer<'_> {
                     } else {
                         hcat([
                             literal(weavon_data::concat2(&("=".repeat(level as usize)), " ")),
-                            title,
+                            nowrap(title),
                         ])
                     };
                 heading.above(literal(block_label(attr)))
@@ -545,7 +542,7 @@ impl Renderer<'_> {
             Inline::Space => space(),
             Inline::SoftBreak if self.options.wrap_text == WrapOption::WrapPreserve => cr(),
             Inline::SoftBreak => space(),
-            Inline::LineBreak => hcat([space(), literal("\\ ")]),
+            Inline::LineBreak => hcat([space(), literal("\\"), space()]),
             Inline::Code(b) => {
                 let (attr, text) = &**b;
                 self.code(attr, text, false)?

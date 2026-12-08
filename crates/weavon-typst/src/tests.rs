@@ -1310,3 +1310,87 @@ fn typst_math_hash_sym_resolves_symbols() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn typst_writer_matches_pandoc_on_block_edge_spaces_and_breaks() -> Result<()> {
+    let render = |blocks: Vec<Block>| -> Result<String> {
+        let doc = Pandoc {
+            meta: weavon_ast::Meta::default(),
+            blocks,
+        };
+        Ok(super::writer::write(
+            &doc,
+            &WriterOptions::default(),
+            &mut Context::pure(),
+        )?)
+    };
+    assert_eq!(
+        render(vec![Block::Para(vec![
+            Inline::LineBreak,
+            Inline::Str("x".into()),
+        ])])?,
+        "\\ x\n"
+    );
+    assert_eq!(
+        render(vec![Block::Para(vec![
+            Inline::Str("x".into()),
+            Inline::LineBreak,
+        ])])?,
+        "x \\\n"
+    );
+    assert_eq!(
+        render(vec![Block::header(
+            1,
+            Attr::new("h", vec![], vec![]),
+            vec![Inline::Space, Inline::Str("x".into()), Inline::Space],
+        )])?,
+        "=  x \n<h>"
+    );
+    assert_eq!(
+        render(vec![Block::LineBlock(vec![
+            vec![Inline::Space, Inline::Str("x".into())],
+            vec![Inline::Str("b".into())],
+        ])])?,
+        "x \\ b\n"
+    );
+    assert_eq!(
+        render(vec![Block::Table(Box::new(weavon_ast::Table {
+            col_specs: vec![weavon_ast::ColSpec::default()],
+            head: weavon_ast::TableHead {
+                rows: vec![weavon_ast::Row {
+                    cells: vec![weavon_ast::Cell {
+                        content: vec![Block::Plain(vec![Inline::Str("h".into())])],
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                }],
+                ..Default::default()
+            },
+            bodies: vec![weavon_ast::TableBody {
+                body: vec![weavon_ast::Row {
+                    cells: vec![weavon_ast::Cell {
+                        content: vec![Block::Para(vec![Inline::Str("x".into()), Inline::Space])],
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }],
+            ..Default::default()
+        }))])?,
+        concat!(
+            "#figure(\n",
+            "  align(center)[#table(\n",
+            "    columns: 1,\n",
+            "    align: (auto,),\n",
+            "    table.header([h],),\n",
+            "    table.hline(),\n",
+            "    [x\n\n",
+            "    ],\n",
+            "  )]\n",
+            "  , kind: table\n",
+            "  )\n"
+        )
+    );
+    Ok(())
+}

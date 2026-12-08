@@ -426,3 +426,62 @@ fn jats_escapes_ids_and_cross_references() {
         );
     }
 }
+
+#[test]
+fn xmlformats_match_pandoc_on_block_edge_spaces_and_breaks() {
+    let plain_doc = doc(vec![Block::Plain(vec![string("x"), Inline::Space])]);
+    assert_eq!(write("docbook", &plain_doc, &options()), "x");
+    assert_eq!(write("docbook4", &plain_doc, &options()), "x");
+    assert_eq!(write("docbook5", &plain_doc, &options()), "x");
+
+    let list_doc = doc(vec![Block::BulletList(vec![vec![Block::Plain(vec![
+        string("☐"),
+        Inline::Space,
+    ])]])]);
+    assert_eq!(
+        write("docbook", &list_doc, &options()),
+        "<itemizedlist spacing=\"compact\">\n  <listitem>\n    <para>\n      ☐\n    </para>\n  </listitem>\n</itemizedlist>"
+    );
+
+    let lb_end = doc(vec![Block::LineBlock(vec![
+        vec![string("x"), Inline::LineBreak],
+        vec![string("b")],
+    ])]);
+    let lb_start = doc(vec![Block::LineBlock(vec![
+        vec![string("a")],
+        vec![Inline::LineBreak, string("x")],
+    ])]);
+    for format in ["docbook", "docbook4", "docbook5"] {
+        assert_eq!(
+            write(format, &lb_end, &options()),
+            "<literallayout>x\nb</literallayout>"
+        );
+        assert_eq!(
+            write(format, &lb_start, &options()),
+            "<literallayout>a\n\nx</literallayout>"
+        );
+    }
+    for format in [
+        "jats",
+        "jats_archiving",
+        "jats_articleauthoring",
+        "jats_publishing",
+    ] {
+        assert_eq!(write(format, &lb_end, &options()), "<p>x\nb</p>");
+        assert_eq!(write(format, &lb_start, &options()), "<p>a\nx</p>");
+    }
+    assert_eq!(write("tei", &lb_end, &options()), "<p>x<lb /><lb />b</p>");
+    assert!(
+        write("fb2", &lb_start, &options())
+            .contains("<section><poem><stanza><v>a</v><v>\nx</v></stanza></poem></section>")
+    );
+    let fb_hdr = doc(vec![Block::header(
+        1,
+        Attr::new("h", vec![], vec![]),
+        vec![Inline::LineBreak, string("x")],
+    )]);
+    assert!(
+        write("fb2", &fb_hdr, &options())
+            .contains("<section id=\"h\"><title><p /><p>x</p></title></section>")
+    );
+}
