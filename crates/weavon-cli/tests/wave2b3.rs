@@ -512,22 +512,109 @@ fn url_clipper_converts_to_epub_pdf_and_markdown_and_respects_offline_and_compat
     assert_ne!(offline_env.code, 0, "stderr={}", offline_env.stderr);
     assert!(!work.path("nope2.md").exists());
 
-    // 2. Compat mode (--compat=pandoc-3.13 and argv[0] == "pandoc") must NEVER invoke native clipper.
-    let compat = work.run_compat(&[&article_url, "-o", "compat.md"], "");
-    assert_ne!(compat.code, 0, "stderr={}", compat.stderr);
-    assert!(!work.path("compat.md").exists());
+    assert_eq!(
+        hits.load(Ordering::SeqCst),
+        0,
+        "offline mode must not touch the network"
+    );
+
+    // 2. Compat mode (--compat=pandoc-3.14 and argv[0] == "pandoc") fetches the
+    //    URL like Pandoc 3.14 and must NEVER invoke the native clipper.
+    const EXPECTED_COMPAT_STDERR: &str =
+        "[WARNING] Could not deduce format from file extension \n  Defaulting to markdown\n";
+    const EXPECTED_COMPAT_MD: &str = "\\<!doctype html\\>\n\
+<html lang=\"en\">\n\
+<head>\n\
+<meta charset=\"utf-8\">\n\
+<title>\n\
+Site Noise \\| Deep Dive\n\
+</title>\n\
+<meta property=\"og:title\" content=\"Clipped Article Title\">\n\
+<meta property=\"og:description\" content=\"Concise OpenGraph summary.\">\n\
+<meta property=\"article:author\" content=\"Ada Lovelace\">\n\
+<meta property=\"article:published_time\" content=\"2026-05-01\">\n\
+<script type=\"application/ld+json\">\n  \
+{\n    \
+\"@context\": \"https://schema.org\",\n    \
+\"@type\": \"Article\",\n    \
+\"headline\": \"Fallback LD Title\",\n    \
+\"author\": {\"@type\": \"Person\", \"name\": \"Grace Hopper\"},\n    \
+\"datePublished\": \"2026-05-02\"\n  \
+}\n  \
+</script>\n\
+</head>\n\
+<body>\n\
+<nav>\n\
+`<a href=\"/home\">`{=html}Home`</a>`{=html}`<a href=\"/pricing\">`{=html}Pricing`</a>`{=html}\n\
+</nav>\n\
+<main>\n\
+<article>\n\
+<h1>\n\
+Clipped Article Title\n\
+</h1>\n\
+<p>\n\
+Weavon converts web articles into crisp offline documents with preserved\n\
+metadata, readable typography, and bundled images for long-form reading\n\
+across devices.\n\
+</p>\n\
+<p>\n\
+See the `<a href=\"/docs/guide\">`{=html}complete reference\n\
+guide`</a>`{=html} for further details on how relative links and assets\n\
+are resolved cleanly.\n\
+</p>\n\
+<figure>\n\
+`<img src=\"/pic.png\" alt=\"Sample diagram\">`{=html}\n\
+<figcaption>\n\
+Figure 1: Bundled local diagram.\n\
+</figcaption>\n\
+</figure>\n\
+<p>\n\
+Blocked cloud metadata probe:\n\
+`<img src=\"http://169.254.169.254/latest/meta-data/\" alt=\"BlockedMeta\">`{=html}\n\
+</p>\n\
+</article>\n\
+</main>\n\
+<footer>\n\
+Copyright 2026 Footer Noise\n\
+</footer>\n\
+</body>\n\
+</html>\n";
+
+    let compat = work.run(
+        &["--compat=pandoc-3.14", &article_url, "-o", "compat.md"],
+        "",
+    );
+    assert_eq!(compat.code, 0, "stderr={}", compat.stderr);
+    assert_eq!(compat.stderr, EXPECTED_COMPAT_STDERR);
+    let compat_md = std::fs::read_to_string(work.path("compat.md")).expect("compat.md exists");
+    assert_eq!(compat_md, EXPECTED_COMPAT_MD);
+    assert!(
+        !compat_md.contains(&format!("{base_url}/docs/guide")),
+        "compat mode must not run native clipper URL rewriting"
+    );
+    assert!(
+        compat_md.contains("Footer Noise"),
+        "compat mode must not run native readability stripping"
+    );
+    assert_eq!(
+        hits.load(Ordering::SeqCst),
+        1,
+        "compat mode must fetch only the input URL, never clip images"
+    );
 
     #[cfg(unix)]
     {
         let as_pandoc = work.run_env(&[&article_url, "-o", "pandoc.md"], "", &[], Some("pandoc"));
-        assert_ne!(as_pandoc.code, 0, "stderr={}", as_pandoc.stderr);
-        assert!(!work.path("pandoc.md").exists());
+        assert_eq!(as_pandoc.code, 0, "stderr={}", as_pandoc.stderr);
+        assert_eq!(as_pandoc.stderr, EXPECTED_COMPAT_STDERR);
+        let pandoc_md = std::fs::read_to_string(work.path("pandoc.md")).expect("pandoc.md exists");
+        assert_eq!(pandoc_md, EXPECTED_COMPAT_MD);
+        assert_eq!(
+            hits.load(Ordering::SeqCst),
+            2,
+            "argv[0] == pandoc must fetch only the input URL, never clip images"
+        );
     }
-    assert_eq!(
-        hits.load(Ordering::SeqCst),
-        0,
-        "offline/compat must not touch the network"
-    );
 
     // 3. Native mode -> Markdown: readability extraction + resolved relative URLs + neutralized SSRF image.
     let md_run = work.run(&[&article_url, "-o", "article.md"], "");
