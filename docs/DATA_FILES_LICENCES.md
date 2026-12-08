@@ -1,5 +1,8 @@
 # Licences of the Pandoc data files
 
+The audit in this document used Pandoc 3.13. Nobody has repeated it for
+Pandoc 3.14, the current oracle.
+
 This document examines the data files that Pandoc 3.13 uses for its output.
 For each file or group it gives the licence, whether Weavon can include it,
 the necessary attribution and the size. For each file that Weavon cannot
@@ -7,9 +10,9 @@ include, it gives the gap and a legal way to close it.
 
 Weavon uses the licence `MIT OR Apache-2.0`.
 
-This is an engineering analysis, not legal advice. The owner must approve the
-decisions in the section "Decisions for the owner" before a workstream adds
-data files to the repository.
+This is an engineering analysis, not legal advice. The maintainers must approve
+the decisions in the section "Decisions for the maintainers" before a
+contributor adds data files to the repository.
 
 ## Summary
 
@@ -227,7 +230,7 @@ package" means the optional package of decision D1.
 | `epub.css` | The default EPUB style sheet is different. EPUB output is not content-identical. | (a) Data package. (b) Load at run time. (c) Write a new style sheet. |
 | `creole.lua` | `--print-default-data-file creole.lua` is different. No converter uses it. | Write a new sample reader or print an error. Low priority. |
 | `init.lua` | `--print-default-data-file init.lua` is different. The Lua behaviour is the same, because the file has only comments. | Write a new comment with the same function. |
-| `abbreviations` | The `smart` extension keeps a non-breaking space after these abbreviations in Markdown. A different list changes output. `--print-default-data-file abbreviations` is different. | (a) Data package. (b) Load at run time. (c) See decision D3: the list is 80 common abbreviations in alphabetical order. The owner can decide that such a list is a set of facts and write a list from the behaviour of the oracle. |
+| `abbreviations` | The `smart` extension keeps a non-breaking space after these abbreviations in Markdown. A different list changes output. `--print-default-data-file abbreviations` is different. | (a) Data package. (b) Load at run time. (c) See decision D3: the list is 80 common abbreviations in alphabetical order. The maintainers can decide that such a list is a set of facts and write a list from the behaviour of the oracle. |
 | `docbook-entities.txt` | The DocBook reader resolves named entities (for example `&aacgr;`). A different table changes the reader output. | Build the table from the public entity sets: the W3C "XML Entity Definitions for Characters" (W3C document licence, permissive with notice) and the ISO 8879 entity sets that DocBook ships. Compare each name and code point with the behaviour of the oracle in conformance cases. |
 | `default.csl` | Citations without `--csl` use a different style. Output with `--citeproc` is different. | (a) Include the file as a separately licensed CC BY-SA 3.0 file (decision D2). (b) Download the same version from the Zotero style repository at build time. (c) Load at run time. |
 | `biblatex-localization/*.lbx.strings` | The BibLaTeX reader gives different localized terms. | (a) Data package. (b) The strings use biblatex macro syntax (for example `ed\adddot`), so they derive from the biblatex `.lbx` files (LPPL-1.3c). A build step can extract the same strings from the biblatex distribution that the user has; distribute the result under the LPPL, not under the Weavon licence. |
@@ -236,7 +239,7 @@ package" means the optional package of decision D1.
 | 34 syntax definitions without a clear grant | The same as the row above, for C, JavaScript, Python, Lua, PHP, SQL and 28 other languages. | No package. See the section "Files with no licence grant". |
 | TeX math (`texmath`) | MathML, OMML and other math output need a new implementation. | Write a new converter from the manual and from black-box tests against the oracle. MIT crates (`math-core`, `pulldown-latex`) can give a parser, but their MathML is not the same as texmath output. |
 
-## Decisions for the owner
+## Decisions for the maintainers
 
 - **D1. One optional data package.** Recommendation: make a separate package
   (for example `weavon-data-pandoc`) outside the `MIT OR Apache-2.0` crates.
@@ -250,7 +253,7 @@ package" means the optional package of decision D1.
   byte-identical output to users who install the package. A binary that
   embeds the package is a GPL-2.0-or-later program as a whole; do not make such
   a binary the default distribution.
-- **D2. `default.csl` under CC BY-SA 3.0.** The standing orders list the
+- **D2. `default.csl` under CC BY-SA 3.0.** The project licence rules list the
   licences of dependencies (MIT, Apache-2.0, BSD, ISC, Zlib, Unicode). CC BY-SA
   is not in that list. Recommendation: put the file in the data package of D1,
   not in the main repository.
@@ -277,8 +280,8 @@ package" means the optional package of decision D1.
 - **2026-12-02 update (ADR 25, ADR 27, and ADR 33).** Weavon adopted option
   (a) for original syntax definitions (132 original Rust definitions in
   `clean-syntaxes.zlib` plus 62 KDE language definitions and the shared Alerts
-  helper, covering all 194 Pandoc 3.13 highlight languages) and embedded original CSL defaults (ADR 27). For 1.0 (ADR 33 and
-  [`VISION.md`](VISION.md)), Weavon ships original MIT-licensed templates,
+  helper, covering all 194 Pandoc 3.13 highlight languages) and embedded original CSL defaults (ADR 27). For 1.0 ([ADR 33](ADR.md#adr-33-original-mit-assets-and-normalized-archive-verification)),
+  Weavon ships original MIT-licensed templates,
   `reference.docx`, `reference.pptx`, `reference.odt`, and audited permissive
   Unicode and math fonts, shifts DOCX, PPTX, ODT, and EPUB verification to
   normalized XML and archive-entry equivalence, and keeps `--data-dir` runtime
@@ -286,7 +289,7 @@ package" means the optional package of decision D1.
 
 ## Attribution text for `THIRD_PARTY_NOTICES.md`
 
-When a workstream adds one of the "Yes" files, it adds a row to
+A change that adds one of the "Yes" files also adds a row to
 `THIRD_PARTY_NOTICES.md` with this content:
 
 | Material | Source | Licence | Notice to keep |

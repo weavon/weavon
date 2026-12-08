@@ -1,18 +1,26 @@
+use weavon_ast::ucd::{GeneralCategory, general_category_15_1};
 use weavon_ast::{Attr, Block, Inline, MathType, QuoteType, Target};
 use weavon_core::WrapOption;
-use weavon_layout::{Doc, chomp, cr, empty, hcat, literal, space, text};
+use weavon_layout::{Doc, Trailing, chomp, chomp_trailing, cr, empty, hcat, literal, space, text};
 
 use super::{Dialect, Renderer};
 
 impl Renderer<'_> {
     pub(super) fn inlines(&self, inlines: &[Inline], in_link: bool, in_table: bool) -> Doc {
-        hcat(inlines.iter().enumerate().map(|(index, inline)| {
-            let before = index.checked_sub(1).and_then(|i| inlines.get(i));
-            let after = inlines.get(index + 1);
-            let adjacent = before.is_some_and(|item| joins_markup(item, true))
-                || after.is_some_and(|item| joins_markup(item, false));
-            self.inline(inline, in_link, in_table, adjacent)
-        }))
+        if self.options.native_features {
+            hcat(inlines.iter().enumerate().map(|(index, inline)| {
+                let before = index.checked_sub(1).and_then(|i| inlines.get(i));
+                let after = inlines.get(index + 1);
+                let adjacent = before.is_some_and(|item| joins_markup(item, true))
+                    || after.is_some_and(|item| joins_markup(item, false));
+                self.inline(inline, in_link, in_table, adjacent)
+            }))
+        } else {
+            hcat(
+                paired_inlines(inlines)
+                    .map(|(inline, adjacent)| self.inline(inline, in_link, in_table, adjacent)),
+            )
+        }
     }
 
     /// Places display math on separate lines within a paragraph.
@@ -40,6 +48,12 @@ impl Renderer<'_> {
                 literal(close),
             ])
         };
+        let format = |open: &str, body: Doc, close: &str| {
+            delimit(open, body, close, self.options.native_features)
+        };
+        let formatted = |open: &str, body: &[Inline], close: &str| {
+            format(open, self.inlines(body, in_link, in_table), close)
+        };
         match inline {
             Inline::Str(value) => {
                 let escaped = escape(value, in_link, in_table);
@@ -57,32 +71,29 @@ impl Renderer<'_> {
             Inline::LineBreak => hcat([literal(" +"), cr()]),
             Inline::Strong(body) => {
                 let mark = if adjacent { "**" } else { "*" };
-                wrap(mark, body, mark)
+                formatted(mark, body, mark)
             }
-            Inline::Emph(body) => {
-                let mark = if adjacent { "__" } else { "_" };
-                wrap(mark, body, mark)
-            }
-            Inline::Strikeout(body) => wrap("[line-through]#", body, "#"),
-            Inline::Underline(body) => wrap("[.underline]#", body, "#"),
+            Inline::Emph(body) => self.emph(body, adjacent, in_link, in_table),
+            Inline::Strikeout(body) => formatted("[line-through]#", body, "#"),
+            Inline::Underline(body) => formatted("[.underline]#", body, "#"),
             Inline::Superscript(body) | Inline::Subscript(body) => {
                 let mark = if matches!(inline, Inline::Superscript(_)) {
                     "^"
                 } else {
                     "~"
                 };
-                let body = self.inlines(body, in_link, in_table).render(None);
+                let body = self.inlines(body, in_link, in_table);
                 // Asciidoctor does not see `^a b^` as a superscript, but it
-                // does see `^a<U+00A0>b^`. Pandoc 3.13 keeps the plain
-                // spaces, so the substitution is native-only.
-                let body = if self.options.native_features {
-                    body.replace(' ', "\u{a0}")
+                // does see `^a<U+00A0>b^`. Pandoc keeps the plain spaces, so
+                // the substitution is native-only.
+                if self.options.native_features {
+                    let body = non_breaking(&body.render(None));
+                    literal(weavon_data::concat3(mark, &body, mark))
                 } else {
-                    body
-                };
-                literal(weavon_data::concat3(mark, &body, mark))
+                    delimit(mark, body, mark, false)
+                }
             }
-            Inline::SmallCaps(body) => wrap("[smallcaps]#", body, "#"),
+            Inline::SmallCaps(body) => formatted("[smallcaps]#", body, "#"),
             Inline::Cite(b) => {
                 let (_, body) = &**b;
                 self.inlines(body, in_link, in_table)
@@ -168,6 +179,24 @@ impl Renderer<'_> {
                         mark,
                     )
                 }
+            }
+        }
+    }
+
+    /// Writes emphasis around strong as strong around emphasis, because
+    /// Asciidoctor cannot open a constrained `*` right after `_`. The new
+    /// emphasis is written the same way, so the swap repeats at every level.
+    fn emph(&self, body: &[Inline], adjacent: bool, in_link: bool, in_table: bool) -> Doc {
+        let native = self.options.native_features;
+        match body {
+            [Inline::Strong(inner)] => {
+                let mark = if adjacent { "**" } else { "*" };
+                let inner = self.emph(inner, false, in_link, in_table);
+                delimit(mark, inner, mark, native)
+            }
+            _ => {
+                let mark = if adjacent { "__" } else { "_" };
+                delimit(mark, self.inlines(body, in_link, in_table), mark, native)
             }
         }
     }
@@ -269,6 +298,81 @@ fn dimension(key: &str, value: &str, dpi: i64) -> Option<String> {
         "=",
         &weavon_data::i64_str(pixels as i64),
     ))
+}
+
+/// Closes formatting before trailing whitespace: `**a** y`. Pandoc does the
+/// same with a trailing hard break, `**a +**`, but Asciidoctor only sees
+/// ` +` at the end of a line, so native mode keeps the break inside.
+fn delimit(open: &str, body: Doc, close: &str, break_inside: bool) -> Doc {
+    let (body, trailing) = chomp_trailing(body);
+    if break_inside && trailing == Trailing::Break {
+        return hcat([literal(open), body, cr(), literal(close)]);
+    }
+    let after = match trailing {
+        Trailing::Nothing => empty(),
+        Trailing::Space => space(),
+        Trailing::Break => cr(),
+    };
+    hcat([literal(open), body, literal(close), after])
+}
+
+/// Replaces spaces with U+00A0, except the space of a ` +` hard break,
+/// which Asciidoctor needs to see the break.
+fn non_breaking(text: &str) -> String {
+    let lines = text.split('\n').map(|line| match line.strip_suffix(" +") {
+        Some(words) => weavon_data::concat2(&words.replace(' ', "\u{a0}"), " +"),
+        None => line.replace(' ', "\u{a0}"),
+    });
+    lines.collect::<Vec<_>>().join("\n")
+}
+
+/// Pandoc's rule: neighbours pair up from left to right. A pair whose left
+/// item does not end in a word separator uses unconstrained markup on both
+/// items when the right item does not start with one either. Each item
+/// belongs to at most one pair.
+fn paired_inlines(inlines: &[Inline]) -> impl Iterator<Item = (&Inline, bool)> {
+    let mut rest = inlines;
+    let mut pending = None;
+    std::iter::from_fn(move || {
+        if let Some(item) = pending.take() {
+            return Some(item);
+        }
+        let (first, tail) = rest.split_first()?;
+        match tail.split_first() {
+            Some((next, after)) if !separates_words(first, true) => {
+                let joined = !separates_words(next, false);
+                pending = Some((next, joined));
+                rest = after;
+                Some((first, joined))
+            }
+            _ => {
+                rest = tail;
+                Some((first, false))
+            }
+        }
+    })
+}
+
+fn separates_words(inline: &Inline, at_end: bool) -> bool {
+    match inline {
+        Inline::Space | Inline::SoftBreak | Inline::LineBreak => true,
+        Inline::Link(_) | Inline::Image(_) => at_end,
+        Inline::Str(text) => {
+            let mut chars = text.chars();
+            let edge = if at_end {
+                chars.next_back()
+            } else {
+                chars.next()
+            };
+            edge.is_some_and(|ch| {
+                let category = general_category_15_1(ch);
+                ('\t'..='\r').contains(&ch)
+                    || category == GeneralCategory::Space
+                    || category.is_punctuation()
+            })
+        }
+        _ => false,
+    }
 }
 
 fn joins_markup(inline: &Inline, before: bool) -> bool {

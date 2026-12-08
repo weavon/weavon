@@ -84,10 +84,10 @@ The workspace members are in [`Cargo.toml`](../Cargo.toml). Each crate link open
 ### Internal hot and cold crates
 
 These 10 crates hold code that moved out of a parent crate, so that the code
-can compile at a different optimization level. Only their parent crate uses
-them, and they have no stable API. The section
-[ADR. Hot and cold split crates](#adr-hot-and-cold-split-crates) explains
-why they exist.
+can compile at a different optimization level. They have no stable API. Each
+one is used only by its parent crate, except `weavon-layout-core`, which both
+`weavon-layout` and `weavon-latex-core` depend on.
+[ADR 36](ADR.md#adr-36-hot-and-cold-split-crates) explains why they exist.
 
 | Crate | Parent | Role |
 | --- | --- | --- |
@@ -150,8 +150,8 @@ limit, and the output limit while it runs. The crate has
 
 ## Target 1.0 architecture
 
-The working-backwards 1.0 specification in [`VISION.md`](VISION.md) extends
-the current pipeline across seven areas, tracked in ADRs 28 through 34.
+ADRs 28 through 34 in [`ADR.md`](ADR.md) define the seven areas that extend
+the conversion pipeline toward 1.0.
 
 - **Dual conversion modes (ADR 28).** `--compat=pandoc-3.14` (alias
   `--compat=pandoc-3.13`) and `pandoc` symlink invocations preserve strict
@@ -192,9 +192,9 @@ the current pipeline across seven areas, tracked in ADRs 28 through 34.
 
 ## Shared contracts
 
-The coordinator owns these items. A workstream must not change them. If a
-workstream needs a change, it asks the coordinator, and the coordinator makes
-the change one time for all workstreams.
+All crates depend on these items. Do not change them as part of the work on
+one format. Make a change to one of them as a separate change, so that a
+maintainer can review its effect on all crates.
 
 - In `weavon-ast`, all types, the JSON form, and `walk`.
 - In `weavon-core`, `Reader`, `Writer`, `TextReader`, `BinaryReader`,
@@ -202,7 +202,7 @@ the change one time for all workstreams.
   `Extension`, `Extensions`, `FormatSpec`, `Error`, `LogMessage`, `Context`,
   `Host`, and `Limits`.
 - The registry in `crates/weavon/src/formats.rs`.
-- The root `Cargo.toml`, `scripts/`, `spec/`, and `PROGRESS.md`.
+- The root `Cargo.toml`, `scripts/`, and `spec/`.
 - `weavon-harness` and the case file format.
 
 ## Rules for a reader or a writer
@@ -255,8 +255,8 @@ pub fn reader(format: &str) -> Option<weavon_core::Reader>;
 pub fn writer(format: &str) -> Option<weavon_core::Writer>;
 ```
 
-The coordinator adds the crate to the root `Cargo.toml` and one line to
-`crates/weavon/src/formats.rs`.
+To connect a new format crate, add one line for it to the `members` list of
+the root `Cargo.toml` and one line to `crates/weavon/src/formats.rs`.
 
 ## System access of the host
 
@@ -447,61 +447,12 @@ levels, which is safe on a thread with a 2 MB stack.
 
 ## ADR. Hot and cold split crates
 
-We accepted this decision for v0.3.0. The decision is temporary, and we plan to reverse it.
-
-### Context
-
-The `dist` profile compiles most crates at `opt-level = "z"`, which gives the
-smallest code. The conversion hot paths need `opt-level = "s"` or higher to
-stay fast. Stable Rust sets the optimization level for a whole crate. It
-cannot set it for one function, because the attributes
-`#[optimize(size)]` and `#[optimize(speed)]` are not stable yet.
-
-Some crates mix hot code and cold code. For example, `weavon-commonmark`
-holds the inline parser and also rarely used metadata and path code. At
-`"s"`, the cold code costs size. At `"z"`, the hot code costs speed.
-
-### Decision
-
-Move the hot code or the cold code of a mixed crate into a separate internal
-crate, and give each crate the level that fits its code.
-
-- Eight `*-core` crates hold hot code and compile at `opt-level = "s"`.
-  They are `weavon-ast-core`, `weavon-layout-core`, `weavon-highlight-core`,
-  `weavon-html-core`, `weavon-latex-core`, `weavon-latex-reader-core`,
-  `weavon-markdown-core`, and `weavon-tagsoup-core`.
-- Two `*-cold` crates hold cold code and compile at `opt-level = "z"`. They
-  are `weavon-commonmark-cold` and `weavon-html-reader-cold`. Their parent
-  crates, `weavon-commonmark` and `weavon-html-reader`, stay at
-  `opt-level = "s"`.
-- The `[profile.dist.package.*]` tables of the root `Cargo.toml` set the
-  levels.
-- The workspace pins each split crate with an exact version requirement,
-  for example `version = "=0.3.0"`. A parent crate and its split crate are
-  always released together, so a crates.io install cannot mix versions.
-- The crate descriptions say "internal crate of Weavon; no semver stability
-  guarantee". Other projects must not depend on them.
-
-### Consequences
-
-- The split saved about 710 KB of stripped binary size and kept the speed of
-  the hot paths. Together with other size work, the stripped macOS ARM64
-  binary went from 9.26 MB in v0.2.0 to 9.00 MB.
-- The workspace has 61 crates instead of 51, and a release publishes 10 more
-  crates to crates.io.
-- A function can need to move between a parent crate and its split crate
-  when its use changes. Some items are `pub` only so that the parent crate
-  can call them.
-
-### Plan to reverse
-
-When Rust stabilizes `#[optimize(size)]` and `#[optimize(speed)]`, move the
-code of each split crate back into its parent crate. Mark the hot functions
-with `#[optimize(speed)]` or the cold functions with `#[optimize(size)]`.
-Then remove the split crates from the workspace, from the root `Cargo.toml`,
-and from the `dist` profile tables. Measure the binary size and the
-benchmarks before and after the change. Keep the old crate names on
-crates.io unchanged, and stop publishing new versions of them.
+[ADR 36](ADR.md#adr-36-hot-and-cold-split-crates) records this decision.
+Stable Rust sets the optimization level for a whole crate. So the hot code or
+the cold code of a mixed crate moves into a separate internal crate, and the
+`[profile.dist.package.*]` tables of the root `Cargo.toml` give each crate its
+level. The split is temporary. When Rust stabilizes `#[optimize(size)]` and
+`#[optimize(speed)]`, the code moves back into its parent crate.
 
 ## Licence boundary
 

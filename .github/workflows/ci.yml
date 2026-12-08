@@ -17,7 +17,11 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
+          fetch-depth: 0
           persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
       - name: Install the Rust toolchain from rust-toolchain.toml
         run: rustup show
       - name: Run the merge gate checks
@@ -71,6 +75,16 @@ jobs:
           WEAVON_WASM_PATH="$wasm" node --test bindings/node/tests/test_node.mjs
           # Node 22 does not accept a folder after --test, so each test names its file.
           WEAVON_WASM_PATH="$wasm" node --test bindings/node/tests/test_vite.mjs
+      - name: Verify notices, version pins, and commit hook
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: |
+          python3 -B tools/check_notices.py
+          python3 -B -m unittest tools/test_check_notices.py
+          python3 -B tools/verify_versions.py
+          python3 -B -m unittest tools/test_verify_versions.py
+          LC_ALL=C python3 -B -m unittest scripts/hooks/test_commit_msg.py
+          LC_ALL=C.UTF-8 python3 -B -m unittest scripts/hooks/test_commit_msg.py
       - name: Test the installers and the ecosystem files
         env:
           PYTHONDONTWRITEBYTECODE: "1"
@@ -79,6 +93,8 @@ jobs:
           cargo build --locked -p weavon-cli --bin weavon
           python3 -B -m unittest tools/measure/test_installers.py
           python3 -B -m unittest tools/measure/test_ecosystem.py
+          python3 -B tools/bench/verify_results.py
+          python3 -B -m unittest discover -s tools/bench -p "test_suite.py" -v
       - name: Test the VS Code extension against the weavon program
         env:
           WEAVON_BIN: ${{ github.workspace }}/target/debug/weavon
@@ -98,7 +114,11 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
+          fetch-depth: 0
           persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
       - name: Install the Rust toolchain from rust-toolchain.toml
         run: rustup show
       - uses: Swatinem/rust-cache@401aff9a7a08acb9d27b64936a90db81024cff97 # v2.8.2
@@ -128,6 +148,7 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
+          fetch-depth: 0
           persist-credentials: false
       - name: Install the Rust toolchain from rust-toolchain.toml
         run: rustup show
@@ -145,6 +166,7 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
+          fetch-depth: 0
           persist-credentials: false
       - name: Check the minimum supported Rust version
         run: |

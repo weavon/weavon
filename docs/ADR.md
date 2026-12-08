@@ -19,11 +19,11 @@ They were written afterwards from the merge records of that time (now in the Git
 
 ## ADR 1: Reuse open source before writing new code (2026-11-10)
 
-- **Context.** The first sessions wrote almost each part from zero or ported
-  it by hand. The owner gave a new rule: much of what Weavon needs exists in
+- **Context.** Early work wrote almost each part from zero or ported
+  it by hand. The project adopted a new rule: much of what Weavon needs exists in
   open source, so study it and build on it where that is faster or more
   reliable.
-- **Decision.** Each workstream starts with a search for prior art and
+- **Decision.** Each new crate or feature starts with a search for prior art and
   records the result in `PRIOR_ART.md`. Reuse needs a row there, a record
   here, a licence check and attribution in `THIRD_PARTY_NOTICES.md`. A pinned
   dependency is better than a copy. A fork or a vendored copy is permitted
@@ -89,7 +89,7 @@ They were written afterwards from the merge records of that time (now in the Git
 - **Licence.** BSD-3-Clause (templates), WTFPL (dzslides);
   `crates/weavon-data/data/templates/LICENSE`, `third_party/licences/`.
 - **Consequences.** The other data files of Pandoc have no permissive
-  option and stay outside (decisions D1 to D4 in `PROGRESS.md`).
+  option and stay outside (decisions D1 to D4 in `docs/DATA_FILES_LICENCES.md`).
 
 ## ADR 6: Number formatting follows GHC 9.12.2
 
@@ -122,15 +122,14 @@ They were written afterwards from the merge records of that time (now in the Git
 
 - **Context.** Writers without math support convert TeX math to an inline
   list or to MathML. Pandoc does this with `texmath`.
-- **Decision.** The workstream `math` writes the crate `weavon-math` from
+- **Decision.** Weavon writes the crate `weavon-math` from
   black-box oracle output. It can use parsers and symbol tables with a
   permissive licence as a base (`PRIOR_ART.md`, "TeX math"), after a licence
   check.
 - **Why.** `texmath` has the licence GPL-2.0-or-later, so a port is not
   permitted in a repository with the licence `MIT OR Apache-2.0`.
 - **Licence.** Not applicable until a base is chosen.
-- **Consequences.** More oracle probes than a port would need. The branch
-  `ws/math` holds the first version.
+- **Consequences.** More oracle probes than a port would need.
 
 ## ADR 9: ZIP containers use the crate `zip` 9.5.0 (2026-11-10)
 
@@ -138,6 +137,8 @@ In v0.2.0, `weavon-archive` reads and writes ZIP containers for conversion.
 The conformance harness still uses the `zip` crate. This entry records the
 previous conversion backend.
 
+- **Status.** Superseded for conversion. Commit `de8e5c3` (v0.2.0) removed
+  `zip` from `weavon-archive`. Only `crates/weavon-harness` still depends on `zip`.
 - **Context.** Weavon must read and write the containers of `docx`, `odt`,
   `epub` and `pptx`. The input is untrusted. The harness unpacks each
   archive into a map from entry name to contents. It skips directories and
@@ -189,14 +190,14 @@ previous conversion backend.
   in the list of "The rule". Keep the licence text in
   `third_party/licences/`.
 - **Consequences.** `Limits` has no size limit for an archive file yet;
-  rule 1 needs one (a request to the coordinator). On `wasm32` the crate
+  rule 1 needs one (ADR 18 adds `max_input_size`). On `wasm32` the crate
   depends on `getrandom` 0.4 with `wasm_js`; only encryption and
   `staging_path` call it. The root `Cargo.toml` (line 50) has
   `zip = { version = "9", default-features = false, features = ["deflate"] }`;
-  the coordinator decides the pin. Record the duplicate-name difference
+  the maintainers decide the pin. Record the duplicate-name difference
   in `docs/ISSUES.md`.
 
-  To verify in the workstream, with oracle tests:
+  To verify with oracle tests:
   - Unicode Path fields. The crate replaces the header name with the name
     of a valid Info-ZIP Unicode Path field (`src/extra_fields/extra_field.rs`),
     so `index_for_name_raw` sees the replaced name. Open question: which
@@ -223,6 +224,9 @@ previous conversion backend.
 In v0.2.0, the XML parser in `weavon-archive` replaces `quick-xml`.
 This entry records the previous parser.
 
+- **Status.** Superseded: the dependency was removed. Commit `3ae6562`
+  (v0.2.0) removed `quick-xml` from `weavon-archive` and `weavon-citeproc`, and
+  `Cargo.lock` no longer has it.
 - **Context.** Weavon reads XML for `docx`, `odt`, `epub`, `jats`,
   `docbook`, `opml`, `fb2` and `endnotexml`. The input is untrusted. The
   oracle expands the entities of an internal DTD subset in text and in
@@ -280,10 +284,10 @@ This entry records the previous parser.
   text in `third_party/licences/`.
 - **Consequences.** Weavon maintains the entity expansion, the named-entity
   table and the mapping to oracle error texts. A file that Weavon reads
-  needs a size limit in `Limits` (a request to the coordinator). Do not
+  needs a size limit in `Limits` (ADR 18 adds `max_input_size`). Do not
   read Pandoc's `xml-light` (GPL).
 
-  To verify in the workstream, with oracle tests:
+  To verify with oracle tests:
   - The decoding of a part of an archive that is not UTF-8.
   - The oracle result for an entity whose replacement text has `<` in an
     attribute value.
@@ -368,8 +372,8 @@ This entry records the previous parser.
   sources, a row in `THIRD_PARTY_NOTICES.md`, and a test that compares the
   SHA-256 of each copied file with a list. The build dependencies of
   `mlua-sys` are `cc`, `cfg-if` and `pkg-config` (MIT OR Apache-2.0).
-- **Consequences.** Full mode needs an exception to standing order 22 for
-  one `unsafe` call (a request to the coordinator). Full mode is not a
+- **Consequences.** Full mode needs an exception to the workspace rule that
+  forbids `unsafe`, for one `unsafe` call. Full mode is not a
   security boundary, as in the oracle: a filter can call `debug.sethook()`
   and remove the instruction limit. The instruction limit does not bound
   one long C function, for example a pattern match of `string.find`; the
@@ -385,7 +389,7 @@ This entry records the previous parser.
   no restricted form is not registered in restricted mode. This rule is
   separate from full mode, which keeps the access of the oracle.
 
-  To verify in the workstream, with oracle tests:
+  To verify with oracle tests:
   - A test in restricted mode for each host function with file, network
     or process access (`pandoc.pipe`, the modules `pandoc.system` and
     `pandoc.mediabag`, `pandoc.read` and `pandoc.write` with files, a
@@ -433,8 +437,7 @@ This entry records the previous parser.
 - **Consequences.** Weavon maintains the ported rules and follows a new
   version of the libraries when Pandoc changes its version. Each port has
   oracle cases (`conformance/cases/commonmark/runs.toml`, `rules/r5-*`,
-  `rebase/r5-*`). The rules that are not compared yet stay as they were:
-  the report of the workstream lists them.
+  `rebase/r5-*`). The rules that are not compared yet stay as they were.
 
 ## ADR 13: The HTML reader ports the `tagsoup` tokenizer (2026-11-10)
 
@@ -475,7 +478,7 @@ The tokenizer and tag renderer now live in [`weavon-tagsoup`](../crates/weavon-t
   list of Pandoc (ADR 8). The oracle accepts many TeX commands. A
   hand-written list of command names finds only a part of them.
 - **Decision.** `crates/weavon-math/tools/probe.py` reads 1,013 candidate
-  command names from KaTeX 0.16.11 (`tools/katex-names.txt`) and records
+  command names from KaTeX 0.16.11 (`crates/weavon-math/tools/katex-names.txt`) and records
   the oracle result for each name. The tables of `src/symbols.rs` hold
   these oracle results. The parser and the two writers are our own code.
   No crate is a dependency, and no KaTeX code or symbol data is copied.
@@ -501,7 +504,7 @@ No record has the number 15. The next record after ADR 14 is ADR 16.
   types in Lua for Pandoc 3.13. The `LICENSE` file of the package is MIT.
   Three of its files have the header "License: GNU GPL, version 2 or
   above": `src/Text/Pandoc/Lua/Walk.hs`, `SpliceList.hs` and `Topdown.hs`.
-  They hold the tree walk of a filter. A worker of session 2 printed them
+  They hold the tree walk of a filter. An AI coding agent printed them
   before it saw the header.
 - **Decision.** `weavon-lua` ports the files of the package whose header
   is MIT or that have no header: the peekers, pushers, properties and
@@ -509,7 +512,7 @@ No record has the number 15. The next record after ADR 14 is ADR 16.
   filter names, the field `traverse`, the lookup of a function by
   constructor name and then by type name) and `Marshal/Shared.hs` (the
   four passes of a typewise walk and the topdown dispatch). The three GPL
-  files are not used. The coordinator removed the earlier `walk.rs` with
+  files are not used. A maintainer removed the earlier `walk.rs` with
   `git rm`, unread, on 2026-11-11. The new `crates/weavon-lua/src/walk.rs`
   comes from `doc/lua-filters.md`, the two MIT files above and the oracle
   matrix, which also gives the node order,
@@ -570,7 +573,7 @@ No record has the number 15. The next record after ADR 14 is ADR 16.
 
 ## ADR 18: Limits for table cells and input size, and Host methods for system access (2026-11-11)
 
-- **Context.** Three workstreams asked for shared contracts. The HTML and
+- **Context.** Three groups of crates needed shared contracts. The HTML and
   CommonMark readers each had a constant of 200,000 for the table cells
   that a span or a short row asks for, without input text for them. The
   container readers need a size limit for one input before they open it
@@ -594,7 +597,7 @@ No record has the number 15. The next record after ADR 14 is ADR 16.
   lower it with `Limits::restricted()`. A default body for each method
   keeps each existing host correct: a host that does not know the method
   refuses it. So the `--sandbox` host of the program refuses each new
-  method until the command-line workstream decides otherwise.
+  method until a decision for the command-line program changes this.
 - **Consequences.** `NativeHost` does not change the process environment,
   because `std::env::set_var` is `unsafe` in Rust 2024 and the workspace
   forbids `unsafe`. It keeps the changes in a table of the program, and
@@ -603,7 +606,7 @@ No record has the number 15. The next record after ADR 14 is ADR 16.
   `processor_time` has no `NativeHost` body: `std` has no processor clock,
   and a body needs a dependency or `unsafe`. Pandoc 3.13 permits each of
   these Lua functions under `--sandbox` (probed); a refusal in Weavon is a
-  difference that the command-line workstream must decide.
+  difference that needs a decision for the command-line program.
 
 ## ADR 19: `lpeg` and `re` are the unchanged LPeg 1.1.0 release (2026-11-14)
 
@@ -613,7 +616,7 @@ No record has the number 15. The next record after ADR 14 is ADR 16.
   `lpeg.version` is `LPeg 1.1.0`). Filters of real use call both. No Rust
   crate gives the same results and error texts, and the registration of a
   C library needs `unsafe` (`mlua::Lua::create_c_function`).
-- **Decision.** The coordinator permits a second `unsafe` call. The 13 C
+- **Decision.** The project permits a second `unsafe` call. The 13 C
   files and `re.lua` of the upstream release `lpeg-1.1.0.tar.gz` are a
   copy in `crates/weavon-lua/lpeg-1.1.0/`, with a SHA-256 test of each
   file (`sources.rs`), as the Lua sources of ADR 11. `build.rs` compiles
@@ -676,7 +679,7 @@ No record has the number 15. The next record after ADR 14 is ADR 16.
   of Perl (PRIOR_ART row 130).
 - **Decision.** `crates/weavon-citeproc/src/collate/mod.rs` ports the code
   of `Collation.hs`, `Collator.hs`, `Normalize.hs` and `Trie.hs`.
-  `tools/collation_tables.py` writes `src/collate/ducet.bin` from
+  `crates/weavon-citeproc/tools/collation_tables.py` writes `src/collate/ducet.bin` from
   `allkeys.txt` and `UnicodeData.txt` 13.0.0 of unicode.org (SHA-256 pinned
   in the tool). The Spanish sort key places `ñ` after `n` and before `o`.
   Weavon uses root order for the remaining language-specific tailorings
@@ -798,7 +801,7 @@ and the [local licence](../third_party/licences/typst-codex.txt).
 
 ## ADR 28: Dual conversion modes, compat and native
 
-- **Status.** Accepted target architecture (Phase 2 in [`VISION.md`](VISION.md)).
+- **Status.** Accepted target architecture.
 - **Context.** Strict Pandoc 3.13 byte-for-byte parity reproduces long-standing
   Pandoc limitations such as lossy DOCX round-trips, limited PPTX layout
   fidelity, and source positions restricted to CommonMark. Users want both
@@ -818,7 +821,7 @@ and the [local licence](../third_party/licences/typst-codex.txt).
 
 ## ADR 29: Typed AST and in-process native filter API
 
-- **Status.** Accepted target architecture (Phase 3 in [`VISION.md`](VISION.md)).
+- **Status.** Accepted target architecture.
 - **Context.** Existing Pandoc integrations either shell out to a GPL binary or
   serialize the entire document AST to JSON over standard input and output for
   every filter. String-in and string-out bindings remove subprocess startup but
@@ -860,7 +863,7 @@ and the [local licence](../third_party/licences/typst-codex.txt).
 
 ## ADR 30: Sandboxed Lua virtual filesystem and multi-tenant resource caps
 
-- **Status.** Accepted target architecture (Phase 3 in [`VISION.md`](VISION.md)).
+- **Status.** Accepted target architecture.
 - **Context.** Multi-tenant HTTP services, edge workers, and browser WASM tabs
   convert untrusted documents and filters. Direct host OS calls from Lua break
   browser portability and create security risks, while unbounded LaTeX macro
@@ -895,7 +898,7 @@ and the [local licence](../third_party/licences/typst-codex.txt).
 
 ## ADR 31: AST-direct embedded PDF engine and built-in media rendering
 
-- **Status.** Accepted target architecture (Phase 4 in [`VISION.md`](VISION.md)).
+- **Status.** Accepted target architecture.
 - **Context.** Converting Markdown to PDF through Pandoc requires installing a
   multi-gigabyte TeX Live distribution and external helpers such as
   `rsvg-convert`, while HTML math frequently requires client-side MathJax.
@@ -930,7 +933,7 @@ and the [local licence](../third_party/licences/typst-codex.txt).
 
 ## ADR 32: Modular packaging, WASM chunking, and shared batch state
 
-- **Status.** Accepted target architecture (Phases 4 and 5 in [`VISION.md`](VISION.md)).
+- **Status.** Accepted target architecture.
 - **Context.** Compiling 129 formats, syntax definitions, CSL locales, Lua, and
   bundled Unicode and math fonts monolithically exceeds a 4 MB browser WASM
   budget. In CLI batch builds across thousands of Markdown files, re-parsing
@@ -957,7 +960,7 @@ and the [local licence](../third_party/licences/typst-codex.txt).
 
 ## ADR 33: Original MIT assets and normalized archive verification
 
-- **Status.** Accepted target architecture (Phase 2 in [`VISION.md`](VISION.md)).
+- **Status.** Accepted target architecture.
 - **Context.** Pandoc's reference documents (`reference.docx`, `reference.pptx`,
   `reference.odt`), `default.csl`, and some support data carry GPL or CC BY-SA
   licences, which directly conflicts with distributing a standalone
@@ -981,7 +984,7 @@ and the [local licence](../third_party/licences/typst-codex.txt).
 
 ## ADR 34: Developer wishlist native extensions, spanned diagnostics, LLM/RAG ingestion, and semantic diff
 
-- **Status.** Accepted target architecture (Phases 2 to 5 in [`VISION.md`](VISION.md)).
+- **Status.** Accepted target architecture.
 - **Context.** Two wishlist reports of 2026-11-30 collect public developer,
   academic, AI, and DocOps feedback on Pandoc from 2024 to 2026. Users do not
   ask for more formats. They ask for less glue code around the current
@@ -1170,8 +1173,8 @@ and the [local licence](../third_party/licences/typst-codex.txt).
   `-f PDF`, and `-f pdf+smart` give the two-line Pandoc 3.13 error on each
   surface. `docs/ISSUES.md` gets a deliberate row for the native
   subcommand words, because in native mode an input file named `lint` needs
-  the form `./lint`. The features land in Phases 2 to 5 of
-  [`VISION.md`](VISION.md).
+  the form `./lint`. The features land across releases, and
+  [`CHANGELOG.md`](../CHANGELOG.md) records each landed item.
 
 ## ADR 35: Compact AST nodes and small-string `Text` with `compact_str` 0.10.0 (2026-12-01)
 
@@ -1215,3 +1218,63 @@ and the [local licence](../third_party/licences/typst-codex.txt).
   Pandoc JSON wire format and public struct field layouts do not change. Because
   `Block` is now 32 bytes, `Callout::try_from_block` no longer triggers
   `clippy::result_large_err`, removing the target-dependent lint expectation.
+
+## ADR 36: Hot and cold split crates
+
+- **Status.** Accepted for v0.3.0 (2026-12-06, commit `79171ef`). The
+  decision is temporary, and we plan to reverse it.
+- **Context.** The `dist` profile compiles most crates at `opt-level = "z"`,
+  which gives the smallest code. The conversion hot paths need
+  `opt-level = "s"` or higher to stay fast. Stable Rust sets the optimization
+  level for a whole crate. It cannot set it for one function, because the
+  attributes `#[optimize(size)]` and `#[optimize(speed)]` are not stable yet.
+  Some crates mix hot code and cold code. For example, `weavon-commonmark`
+  holds the inline parser and also rarely used metadata and path code. At
+  `"s"`, the cold code costs size. At `"z"`, the hot code costs speed.
+- **Decision.** Move the hot code or the cold code of a mixed crate into a
+  separate internal crate, and give each crate the level that fits its code.
+  1. Eight `*-core` crates hold hot code and compile at `opt-level = "s"`.
+     They are `weavon-ast-core`, `weavon-layout-core`,
+     `weavon-highlight-core`, `weavon-html-core`, `weavon-latex-core`,
+     `weavon-latex-reader-core`, `weavon-markdown-core`, and
+     `weavon-tagsoup-core`.
+  2. Two `*-cold` crates hold cold code and compile at `opt-level = "z"`.
+     They are `weavon-commonmark-cold` and `weavon-html-reader-cold`. Their
+     parent crates, `weavon-commonmark` and `weavon-html-reader`, stay at
+     `opt-level = "s"`.
+  3. The `[profile.dist.package.*]` tables of the root `Cargo.toml` set the
+     levels.
+  4. The workspace pins each split crate with an exact version requirement,
+     for example `version = "=0.3.0"`. A parent crate and its split crate are
+     always released together, so a crates.io install cannot mix versions.
+  5. The crate descriptions say "internal crate of Weavon; no semver
+     stability guarantee". Other projects must not depend on them.
+- **Consequences.** The split saved about 710 KB of stripped binary size and
+  kept the speed of the hot paths. Together with other size work, the
+  stripped macOS ARM64 binary went from 9.26 MB in v0.2.0 to 9.00 MB. The
+  workspace has 61 crates instead of 51, and a release publishes 10 more
+  crates to crates.io. A function can need to move between a parent crate
+  and its split crate when its use changes. Some items are `pub` only so
+  that the parent crate can call them.
+- **Plan to reverse.** When Rust stabilizes `#[optimize(size)]` and
+  `#[optimize(speed)]`, move the code of each split crate back into its
+  parent crate. Mark the hot functions with `#[optimize(speed)]` or the cold
+  functions with `#[optimize(size)]`. Then remove the split crates from the
+  workspace, from the root `Cargo.toml`, and from the `dist` profile tables.
+  Measure the binary size and the benchmarks before and after the change.
+  Keep the old crate names on crates.io unchanged, and stop publishing new
+  versions of them.
+
+## ADR 37: Fixed output script literals (decision D7)
+
+- **Status.** Accepted before v0.1.0 as decision D7. This record replaces the
+  entry in the removed file `PROGRESS.md`.
+- **Context.** Byte-identical HTML output needs some fixed byte sequences. One
+  example is the loader script that `--katex` writes. The oracle defines these
+  bytes, so Weavon cannot use different text.
+- **Decision.** The source can hold these sequences as documented literals.
+  Stored conformance results check the sequences by digest and do not hold
+  the script text.
+- **Consequences.** `crates/weavon-html/src/digests.rs` names the one
+  permitted place of a marker. Row I-HTML-36 of [`ISSUES.md`](ISSUES.md)
+  records the scope.

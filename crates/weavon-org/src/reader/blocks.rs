@@ -7,7 +7,7 @@ use weavon_core::shared::auto_identifier;
 
 use super::Parser;
 use super::directives::{Affiliated, attributes, block_parameters, directive, words};
-use super::lists::marker;
+use super::lists::{ItemTightness, marker};
 use super::tables::grid_table_len;
 use crate::shared::code_line;
 
@@ -325,14 +325,25 @@ impl Parser<'_> {
         self.source_blocks(lines, depth, depth == 0 && self.select_active, false)
     }
 
-    pub(super) fn blocks_from(
+    /// Reads the blocks of a list item from `lines[start..]` and updates
+    /// `tightness` for paragraphs at this level.
+    pub(super) fn item_blocks_from(
         &mut self,
         lines: &[&str],
         start: usize,
         boundaries: &Boundaries,
         depth: usize,
+        tightness: &mut ItemTightness,
     ) -> Result<Vec<Block>> {
-        self.source_blocks_inner(lines, start, boundaries, depth, false, false)
+        self.source_blocks_inner(
+            lines,
+            start,
+            boundaries,
+            depth,
+            false,
+            false,
+            Some((tightness, 0)),
+        )
     }
 
     pub(super) fn source_blocks(
@@ -344,9 +355,13 @@ impl Parser<'_> {
     ) -> Result<Vec<Block>> {
         self.check_depth(depth)?;
         let boundaries = Boundaries::new(lines);
-        self.source_blocks_inner(lines, 0, &boundaries, depth, filter, final_plain)
+        self.source_blocks_inner(lines, 0, &boundaries, depth, filter, final_plain, None)
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the list reader needs tightness tracking for blocks at this level only"
+    )]
     fn source_blocks_inner(
         &mut self,
         lines: &[&str],
@@ -355,6 +370,7 @@ impl Parser<'_> {
         depth: usize,
         filter: bool,
         final_plain: bool,
+        mut tightness: Option<(&mut ItemTightness, usize)>,
     ) -> Result<Vec<Block>> {
         self.check_depth(depth)?;
         let mut output = Vec::new();
@@ -365,7 +381,16 @@ impl Parser<'_> {
             .then(|| lines.iter().position(|line| !comment(line)))
             .flatten();
         let mut selected = selection.is_none();
+        let mut step_start = start_index;
+        let mut step_len = 0;
         while let Some(&line) = lines.get(index) {
+            if let Some((ref mut tightness, base)) = tightness
+                && output.len() > step_len
+            {
+                tightness.push_blocks(base + step_start, base + index, &output[step_len..]);
+            }
+            step_start = index;
+            step_len = output.len();
             if let Some((level, title)) = heading(line) {
                 if excluded.is_some_and(|old| level > old) {
                     index += 1;
@@ -486,23 +511,43 @@ impl Parser<'_> {
                 index = end + 1;
                 output.extend(parsed);
                 if name.eq_ignore_ascii_case("src")
-                    && let Some((start, finish)) = result_range(
+                    && let Some((res_start, res_finish)) = result_range(
                         lines,
                         boundaries,
                         index,
                         self.enabled(Extension::FancyLists),
                     )
                 {
+                    if let Some((ref mut tightness, base)) = tightness
+                        && output.len() > step_len
+                    {
+                        tightness.push_blocks(base + step_start, base + index, &output[step_len..]);
+                    }
                     let attr = code_attributes("src", args, &affiliated).map(|(attr, _)| attr);
                     if matches!(
                         attr.as_ref().and_then(|attr| attr.get("exports")),
                         Some("results" | "both")
                     ) {
-                        output.extend(
-                            self.blocks(lines.get(start..finish).unwrap_or_default(), depth + 1)?,
-                        );
+                        let result_lines = lines.get(res_start..res_finish).unwrap_or_default();
+                        let result_blocks = if let Some((ref mut tightness, base)) = tightness {
+                            let result_boundaries = Boundaries::new(result_lines);
+                            self.source_blocks_inner(
+                                result_lines,
+                                0,
+                                &result_boundaries,
+                                depth + 1,
+                                false,
+                                false,
+                                Some((tightness, base + res_start)),
+                            )?
+                        } else {
+                            self.blocks(result_lines, depth + 1)?
+                        };
+                        output.extend(result_blocks);
                     }
-                    index = finish;
+                    index = res_finish;
+                    step_start = index;
+                    step_len = output.len();
                 }
                 continue;
             }
@@ -607,6 +652,9 @@ impl Parser<'_> {
                 let (block, count) = self.list(lines, index, boundaries, item, depth)?;
                 output.push(block);
                 index += count;
+                if self.in_plain_item {
+                    index = self.after_nested_list(lines, index, boundaries, &mut output, depth)?;
+                }
                 continue;
             }
             if self.setting("tex", "t") != "verbatim"
@@ -633,6 +681,11 @@ impl Parser<'_> {
                     Block::Para(inlines)
                 });
             }
+        }
+        if let Some((ref mut tightness, base)) = tightness
+            && output.len() > step_len
+        {
+            tightness.push_blocks(base + step_start, base + index, &output[step_len..]);
         }
         let maximum = self.setting("H", "3").parse().unwrap_or(3);
         let mut blocks = output.into_iter().peekable();
@@ -665,6 +718,43 @@ impl Parser<'_> {
             }
         }
         Ok(flattened)
+    }
+
+    /// Reads the first element after a list nested in a bullet or ordered list
+    /// item, where Pandoc does not start a table: a table line starts a
+    /// paragraph, and the first affiliated keyword before a table stays a raw
+    /// line. Returns the index to go on from.
+    fn after_nested_list(
+        &mut self,
+        lines: &[&str],
+        mut index: usize,
+        boundaries: &Boundaries,
+        output: &mut Vec<Block>,
+        depth: usize,
+    ) -> Result<usize> {
+        while lines.get(index).is_some_and(|line| line.trim().is_empty()) {
+            index += 1;
+        }
+        let Some(&line) = lines.get(index) else {
+            return Ok(index);
+        };
+        let table_line = |line: &str| line.trim_start().starts_with('|');
+        if table_line(line) {
+            let end = self.paragraph_end(lines, boundaries, index);
+            let paragraph = lines.get(index..end).unwrap_or_default().join("\n");
+            output.push(Block::Para(self.inlines(&paragraph, depth + 1)?));
+            return Ok(end);
+        }
+        let mut affiliated = Affiliated::default();
+        let mut end = index;
+        while lines.get(end).is_some_and(|line| affiliated.read(line)) {
+            end += 1;
+        }
+        if end > index && lines.get(end).is_some_and(|line| table_line(line)) {
+            output.push(raw_org(line));
+            index += 1;
+        }
+        Ok(index)
     }
 
     pub(super) fn paragraph_end(
@@ -1048,8 +1138,9 @@ fn result_range(
 }
 
 fn results_marker(line: &str) -> bool {
-    directive(line)
-        .is_some_and(|(key, value)| key.eq_ignore_ascii_case("results") && value.is_empty())
+    !line.starts_with([' ', '\t'])
+        && directive(line)
+            .is_some_and(|(key, value)| key.eq_ignore_ascii_case("results") && value.is_empty())
 }
 
 fn affiliated_lines(lines: &[&str]) -> usize {

@@ -39,6 +39,19 @@ impl<'a> Render<'a> {
         {
             return self.list_table(&rows, head, depth + 1);
         }
+        let result = self.pipe_table(table, rows, columns, head, depth);
+        self.bullet = '-';
+        result
+    }
+
+    fn pipe_table(
+        &mut self,
+        table: &'a Table,
+        rows: Vec<Vec<Option<&'a Cell>>>,
+        columns: usize,
+        head: usize,
+        depth: usize,
+    ) -> Result<Doc> {
         let aligns = (0..columns)
             .map(|index| {
                 table
@@ -120,30 +133,32 @@ impl<'a> Render<'a> {
         head: usize,
         depth: usize,
     ) -> Result<Doc> {
+        // The table is written as a bullet list of rows, each a bullet list
+        // of cells, so the markers follow the same alternation as nested
+        // bullet lists. Without a header row the first item holds an empty
+        // list of cells, which still switches the marker.
+        let outer = layout::literal(weavon_data::concat2(&self.bullet.to_string(), " "));
         let mut rendered = Vec::new();
         if head == 0 {
-            rendered.push(layout::literal("- "));
+            rendered.push(outer.clone());
+            self.bullet = super::other_bullet(self.bullet);
         }
-        for (index, row) in rows.iter().enumerate() {
-            let bullet = if index == 0 && head > 0 { '-' } else { '+' };
-            let marker = if bullet == '-' { "- " } else { "+ " };
+        for row in rows {
+            let marker = weavon_data::concat2(&self.bullet.to_string(), " ");
             let mut cells = Vec::with_capacity(row.len());
             for cell in row {
                 let blocks = cell.map_or(&[][..], |cell| cell.content.as_slice());
-                let content = if let [first @ Block::BulletList(_), rest @ ..] = blocks {
-                    self.block(first, depth, bullet)?
-                        .above_blank(self.blocks(rest, depth)?)
-                } else {
-                    self.blocks(blocks, depth)?
-                };
+                let content = self.blocks(blocks, depth)?;
                 cells.push(if content.is_empty() {
                     layout::literal(marker.trim_end())
                 } else {
-                    layout::hang(2, layout::literal(marker), content)
+                    layout::hang(2, layout::literal(marker.clone()), content)
                 });
             }
-            rendered.push(layout::hang(2, layout::literal("- "), layout::vsep(cells)));
+            self.bullet = super::other_bullet(self.bullet);
+            rendered.push(layout::hang(2, outer.clone(), layout::vsep(cells)));
         }
+        self.bullet = super::other_bullet(self.bullet);
         Ok(layout::literal("{.table}").above(layout::vsep(rendered)))
     }
 

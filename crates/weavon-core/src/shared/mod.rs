@@ -1,6 +1,7 @@
 //! Utilities that two or more format crates need, with the results of Pandoc 3.13.
 //!
 //! - The plain text of a tree: [`stringify()`], [`stringify_blocks`], [`stringify_meta`].
+//! - Blocks as inline text: [`blocks_to_inlines`].
 //! - Automatic identifiers: [`auto_identifier`] and [`IdentifierSet`] (Pandoc
 //!   rules), [`commonmark_auto_identifier`] and [`CommonmarkIdentifierSet`]
 //!   (rules of the CommonMark reader).
@@ -29,6 +30,7 @@ mod date;
 mod digest;
 mod emoji;
 mod entities;
+mod flatten;
 mod identifiers;
 mod lang;
 pub mod meta_context;
@@ -49,6 +51,7 @@ pub use date::civil_date;
 pub use digest::{sha256, sha256_hex, sha256_parts};
 pub use emoji::{alias_from_emoji, emoji_from_alias, replace_emoji_with_aliases};
 pub use entities::{entity_name, named_entity, numeric_entity};
+pub use flatten::blocks_to_inlines;
 pub use identifiers::{
     CommonmarkIdentifierSet, IdentifierSet, auto_identifier, commonmark_auto_identifier,
     is_haskell_alphanum, is_haskell_space,

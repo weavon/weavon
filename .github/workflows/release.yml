@@ -23,45 +23,10 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
-      - name: Verify release tag matches package manifests
+      - name: Verify release tag matches package manifests and internal pins
         env:
           TAG: ${{ github.ref_name }}
-        run: |
-          python3 - <<'PY'
-          import json, os, re, sys, tomllib
-          from pathlib import Path
-
-          tag = os.environ.get("TAG", "").strip()
-          if not re.fullmatch(r"v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?", tag):
-              sys.exit(f"Release tag '{tag}' must match vX.Y.Z or vX.Y.Z-prerelease.")
-          expected = tag[1:]
-
-          cargo = tomllib.loads(Path("Cargo.toml").read_text(encoding="utf-8"))
-          pyproject = tomllib.loads(Path("bindings/python/pyproject.toml").read_text(encoding="utf-8"))
-          node_pkg = json.loads(Path("bindings/node/package.json").read_text(encoding="utf-8"))
-          vscode_pkg = json.loads(Path("plugins/vscode/package.json").read_text(encoding="utf-8"))
-
-          manifests = {
-              "Cargo.toml [workspace.package]": cargo["workspace"]["package"]["version"],
-              "bindings/python/pyproject.toml [project]": pyproject["project"]["version"],
-              "bindings/node/package.json": node_pkg["version"],
-              "bindings/python/native/Cargo.toml [package]": tomllib.loads(
-                  Path("bindings/python/native/Cargo.toml").read_text(encoding="utf-8")
-              )["package"]["version"],
-              "bindings/node/native/Cargo.toml [package]": tomllib.loads(
-                  Path("bindings/node/native/Cargo.toml").read_text(encoding="utf-8")
-              )["package"]["version"],
-              "plugins/vscode/package.json": vscode_pkg["version"],
-          }
-
-          for name, version in manifests.items():
-              print(f"{name}: {version}")
-              if version != expected:
-                  sys.exit(
-                      f"Version mismatch in {name}: expected '{expected}' (from tag '{tag}'), found '{version}'."
-                  )
-          print(f"Verified all manifests match release tag {tag}.")
-          PY
+        run: python3 -B tools/verify_versions.py --tag "$TAG" --allow-prerelease
 
   build:
     needs: [verify-version]

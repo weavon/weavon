@@ -993,10 +993,13 @@ int main(void) {
 "##;
 
 /// Builds a C99 program against `weavon.h` with all warnings as errors, and
-/// links and runs it against the static library when the build made one.
+/// links and runs it against `libweavon_c.a`.
 #[test]
 fn the_header_compiles_as_strict_c99() {
     if !cc_available() {
+        if cfg!(unix) {
+            panic!("cc is not on PATH; a C compiler is required for the C99 check.");
+        }
         eprintln!("cc is not on PATH: the C99 check did not run.");
         return;
     }
@@ -1021,13 +1024,11 @@ fn the_header_compiles_as_strict_c99() {
         String::from_utf8_lossy(&compile.stderr)
     );
     let library = build_dir().join("libweavon_c.a");
-    if !library.is_file() {
-        eprintln!(
-            "{} does not exist: the link check did not run.",
-            library.display()
-        );
-        return;
-    }
+    assert!(
+        library.is_file(),
+        "{} does not exist; build the static library first with `cargo build -p weavon-c`.",
+        library.display()
+    );
     let program = work.join("smoke");
     let mut link = Command::new("cc");
     link.arg(&object).arg(&library).arg("-o").arg(&program);

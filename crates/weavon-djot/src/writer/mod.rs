@@ -1,3 +1,4 @@
+mod captions;
 mod tables;
 
 use weavon_ast::{
@@ -18,6 +19,16 @@ pub(crate) fn write(
     options: &WriterOptions,
     context: &mut Context,
 ) -> Result<String> {
+    let limit = context.limits.max_nesting_depth;
+    if captions::any_to_flatten(&doc.blocks, limit) {
+        let mut doc = doc.clone();
+        captions::flatten(&mut doc.blocks, limit);
+        return write_doc(&doc, options, context);
+    }
+    write_doc(doc, options, context)
+}
+
+fn write_doc(doc: &Pandoc, options: &WriterOptions, context: &mut Context) -> Result<String> {
     let mut render = Render::new(options, context);
     let body = render.blocks(&doc.blocks, 0)?;
     let mut notes = Vec::new();
@@ -62,7 +73,8 @@ pub(crate) fn write(
         return Err(size_error());
     }
     let mut text = doc.render(width);
-    if !text.is_empty() {
+    // A trailing hard line break already ends its line.
+    if !text.is_empty() && !text.ends_with('\n') {
         text.push('\n');
     }
     if text.len() > render.budget {
@@ -79,6 +91,13 @@ struct Render<'a> {
     notes: Vec<(&'a [Block], usize)>,
     references: Vec<Doc>,
     fence: usize,
+    /// The marker for the next bullet list: `-` after any block but a
+    /// bullet list, which switches it between `-` and `+`.
+    bullet: char,
+}
+
+const fn other_bullet(bullet: char) -> char {
+    if bullet == '-' { '+' } else { '-' }
 }
 
 impl<'a> Render<'a> {
@@ -97,6 +116,7 @@ impl<'a> Render<'a> {
             notes: Vec::new(),
             references: Vec::new(),
             fence: 2,
+            bullet: '-',
         }
     }
 
@@ -111,21 +131,26 @@ impl<'a> Render<'a> {
     fn blocks(&mut self, blocks: &'a [Block], depth: usize) -> Result<Doc> {
         self.depth(depth)?;
         let mut out = Doc::default();
-        let mut previous_bullet = false;
-        let mut bullet = '-';
         for block in blocks {
-            if previous_bullet {
-                bullet = if bullet == '-' { '+' } else { '-' };
-            } else {
-                bullet = '-';
-            }
-            out = out.above_blank(self.block(block, depth, bullet)?);
-            previous_bullet = matches!(block, Block::BulletList(_));
+            out = out.above_blank(self.block(block, depth)?);
         }
         Ok(out)
     }
 
-    fn block(&mut self, block: &'a Block, depth: usize, bullet: char) -> Result<Doc> {
+    fn block(&mut self, block: &'a Block, depth: usize) -> Result<Doc> {
+        let doc = self.block_doc(block, depth)?;
+        match block {
+            Block::BulletList(_) => self.bullet = other_bullet(self.bullet),
+            // `table` sets the marker that follows it, and a wrapper div
+            // keeps the marker that its only child leaves.
+            Block::Table(_) => {}
+            Block::Div(b) if b.0.get("wrapper") == Some("1") && b.1.len() == 1 => {}
+            _ => self.bullet = '-',
+        }
+        Ok(doc)
+    }
+
+    fn block_doc(&mut self, block: &'a Block, depth: usize) -> Result<Doc> {
         self.depth(depth)?;
         let next = depth + 1;
         Ok(match block {
@@ -155,11 +180,12 @@ impl<'a> Render<'a> {
                 self.heading(*level, attr, nodes, next)?
             }
             Block::HorizontalRule => layout::literal("* * * *"),
+            Block::BlockQuote(blocks) if blocks.is_empty() => layout::literal(">"),
             Block::BlockQuote(blocks) => layout::prefixed("> ", self.blocks(blocks, next)?),
-            Block::BulletList(items) => self.list(items, None, bullet, next)?,
+            Block::BulletList(items) => self.list(items, None, next)?,
             Block::OrderedList(b) => {
                 let (attr, items) = &**b;
-                self.list(items, Some(*attr), bullet, next)?
+                self.list(items, Some(*attr), next)?
             }
             Block::DefinitionList(items) => {
                 let tight = items
@@ -199,11 +225,16 @@ impl<'a> Render<'a> {
                     attr.classes.retain(|class| class != "section");
                     crate::attrs::merge(&mut attr, head_attr.clone());
                     let header = self.heading(*level, &attr, nodes, next)?;
+                    self.bullet = '-';
                     header.above_blank(self.blocks(rest, next)?)
                 } else {
                     let saved = self.fence;
                     self.fence = 2;
-                    let contents = self.blocks(children, next)?;
+                    let contents = if children.is_empty() {
+                        None
+                    } else {
+                        Some(self.blocks(children, next)?)
+                    };
                     self.div(attr, contents, saved)
                 }
             }
@@ -212,28 +243,32 @@ impl<'a> Render<'a> {
                 let saved = self.fence;
                 self.fence = 2;
                 let body = self.blocks(children, next)?;
-                let contents = if caption.long.is_empty() {
-                    body
+                let inner = self.fence;
+                self.fence = 2;
+                let caption = if caption.long.is_empty() {
+                    None
                 } else {
-                    let saved = self.fence;
-                    self.fence = 2;
-                    let caption = self.blocks(&caption.long, next)?;
-                    let caption = self.div(
-                        &Attr::new("", vec![weavon_core::shared::text_from("caption")], vec![]),
-                        caption,
-                        saved,
-                    );
-                    body.above_blank(caption)
+                    Some(self.blocks(&caption.long, next)?)
                 };
-                self.div(attr, contents, saved)
+                let caption = self.div(
+                    &Attr::new("", vec![weavon_core::shared::text_from("caption")], vec![]),
+                    caption,
+                    inner,
+                );
+                self.div(attr, Some(body.above_blank(caption)), saved)
             }
         })
     }
 
-    fn div(&mut self, attr: &Attr, contents: Doc, old: usize) -> Doc {
+    /// Writes a fenced div. `contents` is `None` for a div without blocks,
+    /// whose fences Pandoc writes on adjacent lines.
+    fn div(&mut self, attr: &Attr, contents: Option<Doc>, old: usize) -> Doc {
         let width = self.fence + 1;
         self.fence = old.saturating_add(width.saturating_sub(2));
         let fence = layout::literal(":".repeat(width));
+        let Some(contents) = contents else {
+            return block_attr(attr).above(fence.clone()).above(fence);
+        };
         block_attr(attr)
             .above(fence.clone())
             .above(contents)
@@ -265,20 +300,31 @@ impl<'a> Render<'a> {
         &mut self,
         items: &'a [Vec<Block>],
         attrs: Option<ListAttributes>,
-        bullet: char,
         depth: usize,
     ) -> Result<Doc> {
+        let bullet = self.bullet;
         let mut rendered = Vec::new();
         let tight = items
             .iter()
             .all(|item| !item.iter().any(|block| matches!(block, Block::Para(_))));
+        // Pandoc writes a bare marker for an item without blocks, and, when
+        // the list is tight, for an item whose blocks write nothing and have
+        // the shape `bare_item` accepts. Otherwise the marker keeps its space.
+        let remaining_depth = self.limit.saturating_sub(depth);
+        let bare_when_blank = is_tight_list(items, remaining_depth);
         for (i, item) in items.iter().enumerate() {
             let mark = attrs.map_or_else(
                 || bullet.to_string(),
                 |attr| number_marker(attr, attr.start.saturating_add(i as i64)),
             );
-            let start = weavon_data::concat2(&mark, " ");
             let contents = self.blocks(item, depth)?;
+            if item.is_empty()
+                || bare_when_blank && contents.is_empty() && bare_item(item, remaining_depth)
+            {
+                rendered.push(layout::literal(mark));
+                continue;
+            }
+            let start = weavon_data::concat2(&mark, " ");
             rendered.push(layout::hang(start.len(), layout::literal(start), contents));
         }
         Ok(if tight {
@@ -567,6 +613,48 @@ fn code_inline(text: &str) -> Doc {
         ""
     };
     layout::literal(weavon_data::concat5(&fence, pad, text, pad, &fence))
+}
+
+/// Whether Pandoc treats `items` as a tight list: each item is empty, starts
+/// with plain text, or is a lone nested tight list.
+fn is_tight_list(items: &[Vec<Block>], remaining_depth: usize) -> bool {
+    items.iter().all(|item| match item.as_slice() {
+        [] | [Block::Plain(_), ..] => true,
+        [Block::BulletList(inner)] => {
+            remaining_depth > 0 && is_tight_list(inner, remaining_depth - 1)
+        }
+        [Block::OrderedList(b)] => remaining_depth > 0 && is_tight_list(&b.1, remaining_depth - 1),
+        _ => false,
+    })
+}
+
+/// Whether a list item whose blocks write nothing gets a bare marker: it is a
+/// lone list, or plain text followed by blocks other than block quotes
+/// (including block quotes inside wrapper divs).
+fn bare_item(item: &[Block], remaining_depth: usize) -> bool {
+    match item {
+        [Block::BulletList(_) | Block::OrderedList(..)] => true,
+        [Block::Plain(_), rest @ ..] => !rest
+            .iter()
+            .any(|block| unwraps_to_blockquote(block, remaining_depth)),
+        _ => false,
+    }
+}
+
+fn unwraps_to_blockquote(mut block: &Block, mut remaining_depth: usize) -> bool {
+    loop {
+        match block {
+            Block::BlockQuote(_) => return true,
+            Block::Div(b) if b.0.get("wrapper") == Some("1") && b.1.len() == 1 => {
+                if remaining_depth == 0 {
+                    return false;
+                }
+                remaining_depth -= 1;
+                block = &b.1[0];
+            }
+            _ => return false,
+        }
+    }
 }
 
 fn code_block(text: &str, info: &str) -> Doc {

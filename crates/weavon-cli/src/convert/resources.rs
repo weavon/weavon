@@ -481,7 +481,7 @@ pub(super) fn abbreviations(
         }
     };
     check_utf8(name, &bytes)?;
-    let text = decode_owned(name, bytes, context);
+    let text = decode_owned(name, bytes, context)?;
     Ok(text
         .lines()
         .map(str::trim)

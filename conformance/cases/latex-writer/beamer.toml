@@ -894,7 +894,7 @@ x
 y
 '''
 
-# Matrix: headings in containers against the slide level (`tools/matrix.py toml beamer`).
+# Matrix: headings in containers against the slide level (`crates/weavon-latex/tools/matrix.py toml beamer`).
 
 [[case]]
 id = "m-plain-none-h1-auto"
@@ -4154,7 +4154,7 @@ in
 after
 '''
 
-# Matrix: attributes of sections, frames and columns (`tools/matrix.py toml beamer-attrs`).
+# Matrix: attributes of sections, frames and columns (`crates/weavon-latex/tools/matrix.py toml beamer-attrs`).
 
 [[case]]
 id = "a-frame-classes-h1-auto"

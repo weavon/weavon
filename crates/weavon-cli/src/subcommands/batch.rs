@@ -2062,7 +2062,7 @@ fn assemble_book(
                 let mut ch_doc = match reader {
                     Reader::Binary(r) => r.read(&bytes, &reader_opts, ctx)?,
                     Reader::Text(r) => {
-                        let text = crate::convert::decode(chapter_path, &bytes, ctx);
+                        let text = crate::convert::decode(chapter_path, &bytes, ctx)?;
                         let sources = Sources(vec![Source {
                             name: chapter_path.as_str().into(),
                             text: text.into(),

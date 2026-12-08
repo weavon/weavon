@@ -264,6 +264,23 @@ fn deep_nesting_uses_no_call_stack() {
     assert_eq!(chomp(chain).render(None), "a");
 }
 
+#[test]
+fn chomp_trailing_reports_the_widest_whitespace() {
+    let cases = [
+        (literal("a"), Trailing::Nothing),
+        (literal("a") + space(), Trailing::Space),
+        (literal("a") + cr(), Trailing::Break),
+        (literal("a") + cr() + space(), Trailing::Break),
+        (prefixed("> ", literal("a") + blankline()), Trailing::Break),
+        (space(), Trailing::Space),
+    ];
+    for (doc, expected) in cases {
+        let (chomped, trailing) = chomp_trailing(doc.clone());
+        assert_eq!(trailing, expected);
+        assert_eq!(chomped.render(None), chomp(doc).render(None));
+    }
+}
+
 /// Expected values match `pandoc.layout`.
 #[test]
 fn rblock_zero_width_drops_empty_line() {

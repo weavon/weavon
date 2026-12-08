@@ -60,7 +60,9 @@ pub use options::{
     ObfuscationMethod, ReaderOptions, ReferenceLocation, TopLevelDivision, TrackChanges,
     WrapOption, WriterOptions,
 };
-pub use sniff::{SniffConfidence, SniffedFormat, sniff_format};
+pub use sniff::{
+    SniffConfidence, SniffedFormat, input_not_text_error, is_binary_input, sniff_format,
+};
 pub use spans::{
     ByteSpan, FileId, IncludeOrigin, LineCol, LineIndex, NodeKind, NodePath, SourceMap,
     SourceRange, SourceSpan, SpanRecorder, SpanTable,

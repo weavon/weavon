@@ -3,7 +3,7 @@
 //!
 //! - `WEAVON_PANDOC_SRC`: the Pandoc source tree, for `data/default.csl`.
 //! - `WEAVON_CSL_DATA`: a data directory with `csl/locales/locales-*.xml`
-//!   (`tools/fetch-csl-locales.sh` makes one).
+//!   (`crates/weavon-citeproc/tools/fetch-csl-locales.sh` makes one).
 //! - `WEAVON_ENV`: the folder with `research/citeproc/citeproc-0.14.1.1/locales`.
 //!
 //! A test with no variable prints a message and passes.
