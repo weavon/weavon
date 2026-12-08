@@ -357,7 +357,7 @@ class VerifyResultsPlantedFaultTests(unittest.TestCase):
         data["weavon"]["commit"] = bogus
         data["weavon"]["short_commit"] = bogus[:7]
         errors = verify_results.validate_result(data)
-        self.assertTrue(any("not an ancestor of HEAD" in e for e in errors), errors)
+        self.assertTrue(any("not an ancestor of HEAD" in e and "on main or on a release tag" in e for e in errors), errors)
 
 
 class ReleaseAssetCollectionTests(unittest.TestCase):

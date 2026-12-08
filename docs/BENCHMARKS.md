@@ -863,8 +863,9 @@ whether an output is correct.
 
 `tools/bench/suite.py` writes one JSON file per platform under
 `benchmarks/results/<short-commit>-<platform>.json` (for example
-`ea15dc3-macos-arm64.json`, `ea15dc3-linux-x86_64.json`, and
-`ea15dc3-windows-x86_64.json`). The GitHub Actions
+`4aad83e-macos-arm64.json`, `4aad83e-linux-x86_64.json`, and
+`4aad83e-windows-x86_64.json`). A committed result file must come from a
+Benchmarks run on `main` or on a release tag. The GitHub Actions
 workflow `.github/workflows/benchmarks.yml` runs the same command on macOS ARM64,
 Linux x86_64, and Windows x86_64 on demand and for each release tag, verifying
 every downloaded tool archive with a pinned SHA-256. Because pull requests merge
