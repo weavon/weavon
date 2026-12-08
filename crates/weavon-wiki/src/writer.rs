@@ -34,6 +34,8 @@ pub(crate) fn write(
         in_link: false,
         in_list: false,
         in_figure: false,
+        media_trim_start: true,
+        media_trim_end: true,
         messages: Vec::new(),
     };
     let mut fields = if options.template.is_some() {
@@ -84,6 +86,25 @@ pub(crate) fn write(
     let last = doc.blocks.last();
     if ending == BlockEnd::Raw || wiki == Wiki::Doku && matches!(last, Some(Block::Div(..))) {
         body.pop();
+    } else if matches!(wiki, Wiki::Doku | Wiki::Jira) && ending == BlockEnd::Line {
+        let doku_fig_caption =
+            wiki == Wiki::Doku && matches!(last, Some(Block::Figure(b)) if !b.1.long.is_empty());
+        let doku_code_list = wiki == Wiki::Doku
+            && matches!(
+                last,
+                Some(Block::BulletList(_) | Block::OrderedList(..) | Block::DefinitionList(_))
+            )
+            && body.trim_end_matches('\n').ends_with("</code>");
+        if doku_fig_caption {
+            if body.ends_with("\n\n\n") {
+                body.pop();
+            }
+        } else if doku_code_list {
+            body.truncate(body.trim_end_matches('\n').len());
+            body.push_str("\n\n");
+        } else if body.ends_with("\n\n") {
+            body.pop();
+        }
     } else {
         body.truncate(body.trim_end_matches('\n').len());
         if !body.is_empty() && ending != BlockEnd::NoLine {
@@ -145,6 +166,8 @@ struct Writer<'a> {
     in_link: bool,
     in_list: bool,
     in_figure: bool,
+    media_trim_start: bool,
+    media_trim_end: bool,
     messages: Vec<LogMessage>,
 }
 
@@ -164,6 +187,22 @@ impl Writer<'_> {
             )));
         }
         Ok(())
+    }
+
+    pub(super) fn strip_block_suffix<'a>(&self, block: &Block, text: &'a str) -> &'a str {
+        match block {
+            Block::Plain(_) if self.wiki != Wiki::Jira || self.in_list => {
+                text.strip_suffix('\n').unwrap_or(text)
+            }
+            Block::Para(_) if self.wiki == Wiki::Jira && self.in_list => {
+                text.strip_suffix('\n').unwrap_or(text)
+            }
+            Block::Plain(_) | Block::Para(_) | Block::LineBlock(_) => text
+                .strip_suffix("\n\n")
+                .or_else(|| text.strip_suffix('\n'))
+                .unwrap_or(text),
+            _ => text.trim_end_matches('\n'),
+        }
     }
 
     fn blocks(&mut self, blocks: &[Block], depth: usize) -> Result<String> {
@@ -230,8 +269,13 @@ impl Writer<'_> {
     fn block(&mut self, block: &Block, depth: usize) -> Result<String> {
         Ok(match block {
             Block::Plain(items) | Block::Para(items) => {
-                let mut body = self.inlines(items, depth)?;
-                if self.wiki == Wiki::Media && body.starts_with(['*', '#', ':', ';', ' ']) {
+                let nowiki = self.wiki == Wiki::Media
+                    && matches!(block, Block::Para(_))
+                    && media_starts_with_markup(items);
+                let trim_start = if nowiki { false } else { self.media_trim_start };
+                let mut body =
+                    self.inlines_with_edges(items, depth, trim_start, self.media_trim_end)?;
+                if nowiki {
                     body.insert_str(0, "<nowiki></nowiki>");
                 }
                 if !body.is_empty() {
@@ -263,7 +307,16 @@ impl Writer<'_> {
                                 "\"></span>\n",
                             )
                         };
-                        weavon_data::concat_slices(&[&id, &marks, " ", &body, " ", &marks, "\n\n"])
+                        let close_space = if body.ends_with('\n') { "" } else { " " };
+                        weavon_data::concat_slices(&[
+                            &id,
+                            &marks,
+                            " ",
+                            &body,
+                            close_space,
+                            &marks,
+                            "\n\n",
+                        ])
                     }
                     Wiki::Doku => {
                         let marks = "=".repeat((7 - (*level).clamp(1, 6)) as usize);
@@ -373,8 +426,9 @@ impl Writer<'_> {
             }
             Block::LineBlock(lines) => {
                 let mut rendered = Vec::with_capacity(lines.len());
-                for line in lines {
-                    rendered.push(self.inlines(line, depth + 1)?);
+                for (index, line) in lines.iter().enumerate() {
+                    let trim_end = index + 1 == lines.len();
+                    rendered.push(self.inlines_with_edges(line, depth + 1, true, trim_end)?);
                 }
                 weavon_data::concat2(&(rendered.join(self.line_break())), "\n\n")
             }
@@ -501,13 +555,35 @@ impl Writer<'_> {
         self.depth(depth)?;
         let content = if self.wiki == Wiki::Doku {
             String::new()
+        } else if self.wiki == Wiki::Media {
+            let mut out = String::new();
+            for (index, block) in blocks.iter().enumerate() {
+                let prev = self.media_trim_start;
+                if index == 0 {
+                    self.media_trim_start = false;
+                }
+                let part = self.block(block, depth);
+                self.media_trim_start = prev;
+                out.push_str(&part?);
+            }
+            out
         } else {
             self.blocks(blocks, depth)?
         };
-        let body = content.trim_end_matches('\n');
+        let body = if self.wiki == Wiki::Jira {
+            if let Some(last) = blocks.last() {
+                self.strip_block_suffix(last, &content)
+            } else {
+                content.trim_end_matches('\n')
+            }
+        } else {
+            content.trim_end_matches('\n')
+        };
         Ok(match self.wiki {
             Wiki::Media => weavon_data::concat3("<blockquote>", body, "\n</blockquote>\n"),
-            Wiki::Jira if matches!(blocks, [Block::Para(_) | Block::Plain(_)]) => {
+            Wiki::Jira
+                if matches!(blocks, [Block::Para(_) | Block::Plain(_)]) && !body.contains('\n') =>
+            {
                 weavon_data::concat3("bq. ", body, "\n")
             }
             Wiki::Jira
@@ -664,7 +740,19 @@ impl Writer<'_> {
                 self.charge(cols.checked_mul(lines).ok_or_else(cell_error)? - 1)?;
             }
         }
-        let caption = if self.wiki != Wiki::Jira {
+        let caption = if self.wiki == Wiki::Media {
+            let mut out = String::new();
+            for (index, block) in table.caption.long.iter().enumerate() {
+                let prev = self.media_trim_start;
+                if index == 0 {
+                    self.media_trim_start = false;
+                }
+                let part = self.block(block, depth);
+                self.media_trim_start = prev;
+                out.push_str(&part?);
+            }
+            out
+        } else if self.wiki != Wiki::Jira {
             self.blocks(&table.caption.long, depth)?
         } else {
             String::new()
@@ -675,12 +763,7 @@ impl Writer<'_> {
                 .insert(0, weavon_core::shared::text_from("wikitable"));
             let mut out = weavon_data::concat3("{|", &html_attr(&attr), "\n");
             if !caption.trim().is_empty() {
-                weavon_data::push3(
-                    &mut out,
-                    "|+ ",
-                    &(caption.split_whitespace().collect::<Vec<_>>().join(" ")),
-                    "\n",
-                );
+                weavon_data::push3(&mut out, "|+ ", caption.trim_end_matches('\n'), "\n");
             }
             let mut occupancy = vec![0; width];
             for (index, (row, heads)) in rows.iter().enumerate() {
@@ -788,12 +871,23 @@ impl Writer<'_> {
                     break;
                 }
                 let text = self.blocks(&cell.content, depth)?;
-                let body = text.trim_end_matches('\n');
+                let body = if matches!(self.wiki, Wiki::Doku | Wiki::Jira) {
+                    if let Some(last) = cell.content.last() {
+                        self.strip_block_suffix(last, &text)
+                    } else {
+                        text.trim_end_matches('\n')
+                    }
+                } else {
+                    text.trim_end_matches('\n')
+                };
                 let body = if self.wiki == Wiki::Doku {
-                    body.lines()
-                        .map(|line| line.trim().trim_end_matches("\\\\"))
-                        .collect::<Vec<_>>()
-                        .join("\\\\ ")
+                    let body = if matches!(cell.content.last(), Some(Block::Plain(_))) {
+                        body.strip_suffix("\\\\\n").unwrap_or(body)
+                    } else {
+                        body
+                    };
+                    let normalized = body.replace("\\\\\n", "\\\\ ");
+                    normalized.replace("\n\n", "\\\\ ").replace('\n', "\\\\ ")
                 } else {
                     body.replace("\n\n", "\n")
                 };
@@ -828,7 +922,12 @@ impl Writer<'_> {
         }
         let mut out = String::new();
         if !caption.trim().is_empty() {
-            weavon_data::push2(&mut out, caption.trim_end(), "\n");
+            let cap = if let Some(last) = table.caption.long.last() {
+                self.strip_block_suffix(last, caption)
+            } else {
+                caption.trim_end()
+            };
+            weavon_data::push2(&mut out, cap, "\n");
         }
         for (heading, row) in rendered {
             let mark = match (self.wiki, heading) {
@@ -875,6 +974,13 @@ pub(crate) fn is_highlight_language(name: &str) -> bool {
     weavon_data::cold::get(weavon_data::cold::WIKI_HIGHLIGHT_LANGUAGES)
         .lines()
         .any(|line| line == name)
+}
+
+fn media_starts_with_markup(items: &[Inline]) -> bool {
+    let first = items
+        .iter()
+        .find(|item| !matches!(item, Inline::Space | Inline::SoftBreak));
+    matches!(first, Some(Inline::Str(text)) if text.starts_with(['*', '#', ':', ';']))
 }
 
 fn ensure_newline(mut text: String) -> String {

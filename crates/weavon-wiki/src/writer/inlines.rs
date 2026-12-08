@@ -9,6 +9,16 @@ use crate::inline::url_start;
 
 impl Writer<'_> {
     pub(super) fn inlines(&mut self, items: &[Inline], depth: usize) -> Result<String> {
+        self.inlines_with_edges(items, depth, self.media_trim_start, self.media_trim_end)
+    }
+
+    pub(super) fn inlines_with_edges(
+        &mut self,
+        items: &[Inline],
+        depth: usize,
+        trim_start: bool,
+        trim_end: bool,
+    ) -> Result<String> {
         self.depth(depth)?;
         let mut out = String::new();
         for (index, item) in items.iter().enumerate() {
@@ -29,7 +39,7 @@ impl Writer<'_> {
                 );
             if self.wiki == Wiki::Media && matches!(item, Inline::Space | Inline::SoftBreak) {
                 let trailing_only_dropped =
-                    depth == 0
+                    trim_end
                         && items.get(index + 1..).unwrap_or_default().iter().all(
                             |next| match next {
                                 Inline::Space | Inline::SoftBreak => true,
@@ -43,7 +53,7 @@ impl Writer<'_> {
                 if !(matches!(item, Inline::SoftBreak)
                     && self.options.wrap_text == WrapOption::WrapPreserve
                     && !self.in_list)
-                    && ((depth == 0 && out.is_empty()) || out.ends_with([' ', '\n']))
+                    && ((trim_start && out.is_empty()) || out.ends_with([' ', '\n']))
                 {
                     continue;
                 }
@@ -51,6 +61,10 @@ impl Writer<'_> {
             out.push_str(&self.inline(item, adjacent, isolated, depth)?);
         }
         Ok(out)
+    }
+
+    fn nested_inlines(&mut self, items: &[Inline], depth: usize) -> Result<String> {
+        self.inlines_with_edges(items, depth, false, false)
     }
 
     fn inline(
@@ -91,13 +105,13 @@ impl Writer<'_> {
             Inline::SmallCaps(items) if self.wiki == Wiki::Jira => {
                 self.mark(items, ["", "", "*"], adjacent, depth)?
             }
-            Inline::SmallCaps(items) => self.inlines(items, depth + 1)?,
+            Inline::SmallCaps(items) => self.nested_inlines(items, depth + 1)?,
             Inline::Cite(b) => {
                 let (_, items) = &**b;
-                self.inlines(items, depth + 1)?
+                self.nested_inlines(items, depth + 1)?
             }
             Inline::Quoted(kind, items) => {
-                let body = self.inlines(items, depth + 1)?;
+                let body = self.nested_inlines(items, depth + 1)?;
                 match kind {
                     QuoteType::DoubleQuote if self.wiki == Wiki::Jira => {
                         weavon_data::concat3("\"", &body, "\"")
@@ -205,7 +219,7 @@ impl Writer<'_> {
             },
             Inline::Span(b) => {
                 let (attr, items) = &**b;
-                let body = self.inlines(items, depth + 1)?;
+                let body = self.nested_inlines(items, depth + 1)?;
                 match self.wiki {
                     Wiki::Media => {
                         let mut attr = attr.clone();
@@ -285,7 +299,7 @@ impl Writer<'_> {
         adjacent: bool,
         depth: usize,
     ) -> Result<String> {
-        let body = self.inlines(items, depth + 1)?;
+        let body = self.nested_inlines(items, depth + 1)?;
         let mark = match self.wiki {
             Wiki::Media => marks[0],
             Wiki::Doku => marks[1],
@@ -309,7 +323,7 @@ impl Writer<'_> {
     ) -> Result<String> {
         let nested = self.in_link;
         self.in_link = true;
-        let body = self.inlines(items, depth)?;
+        let body = self.nested_inlines(items, depth)?;
         self.in_link = nested;
         let url = if matches!(self.wiki, Wiki::Media | Wiki::Doku) {
             target.url.strip_prefix('/').unwrap_or(&target.url)
@@ -392,7 +406,7 @@ impl Writer<'_> {
         thumb: bool,
         depth: usize,
     ) -> Result<String> {
-        let body = self.inlines(alt, depth)?;
+        let body = self.nested_inlines(alt, depth)?;
         let url = &target.url;
         let pixels = |key| {
             attr.get(key)

@@ -51,7 +51,12 @@ impl Writer<'_> {
             }
             for body in definitions {
                 let text = self.definition_body(body, depth)?;
-                rendered.push(text.trim_end_matches('\n').to_owned());
+                let trimmed = if matches!(self.wiki, Wiki::Doku | Wiki::Jira) {
+                    text.strip_suffix('\n').unwrap_or(&text)
+                } else {
+                    text.trim_end_matches('\n')
+                };
+                rendered.push(trimmed.to_owned());
             }
             match self.wiki {
                 Wiki::Doku => {
@@ -67,11 +72,12 @@ impl Writer<'_> {
                     );
                 }
                 _ => {
+                    let term_end = if term.ends_with('\n') { "" } else { "\n" };
                     weavon_data::push3(
                         &mut out,
                         "; ",
                         &(term.replace(':', "<nowiki>:</nowiki>")),
-                        "\n",
+                        term_end,
                     );
                     for definition in rendered {
                         weavon_data::push3(&mut out, ": ", &definition, "\n");
@@ -91,13 +97,17 @@ impl Writer<'_> {
         self.depth(depth)?;
         if self.wiki == Wiki::Media {
             let mut text = String::new();
-            for block in blocks {
+            for (index, block) in blocks.iter().enumerate() {
                 if let Some(list) = WikiList::from_block(block) {
                     text.push_str(&self.list(list, ";", depth + 1)?);
                 } else {
-                    text.push_str(&ensure_newline(
-                        self.block(block, depth)?.trim_end_matches('\n').into(),
-                    ));
+                    let prev = self.media_trim_start;
+                    if index == 0 {
+                        self.media_trim_start = false;
+                    }
+                    let rendered = self.block(block, depth);
+                    self.media_trim_start = prev;
+                    text.push_str(&ensure_newline(rendered?.trim_end_matches('\n').into()));
                 }
             }
             return Ok(text);
@@ -115,7 +125,9 @@ impl Writer<'_> {
                 if self.wiki == Wiki::Doku {
                     text.push_str(&doku_item_block(block, rendered));
                 } else {
-                    text.push_str(&ensure_newline(rendered.trim_end_matches('\n').into()));
+                    let stripped = self.strip_block_suffix(block, &rendered);
+                    text.push_str(stripped);
+                    text.push('\n');
                 }
             }
         }
@@ -131,7 +143,9 @@ impl Writer<'_> {
         };
         self.in_list = previous;
         let mut output = result?;
-        if !output.is_empty() && !output.ends_with("\n\n") {
+        if !output.is_empty()
+            && (matches!(self.wiki, Wiki::Doku | Wiki::Jira) || !output.ends_with("\n\n"))
+        {
             output.push('\n');
         }
         Ok(output)
@@ -178,13 +192,16 @@ impl Writer<'_> {
                 out.push_str("</WRAP>\n");
                 continue;
             }
+            let mut ended_with_list = false;
             for child in item {
                 if let Some(list) = WikiList::from_block(child) {
                     if !out.ends_with('\n') {
                         out.push('\n');
                     }
                     out.push_str(&self.list(list, &nested_prefix, depth + 1)?);
+                    ended_with_list = true;
                 } else {
+                    ended_with_list = false;
                     let text = self.block(child, depth)?;
                     if !first && self.wiki != Wiki::Doku && !out.ends_with('\n') {
                         out.push('\n');
@@ -203,6 +220,8 @@ impl Writer<'_> {
                         );
                     } else if self.wiki == Wiki::Jira && ends_with_display_math(child) {
                         out.push_str(&text);
+                    } else if matches!(self.wiki, Wiki::Doku | Wiki::Jira) {
+                        out.push_str(self.strip_block_suffix(child, &text));
                     } else {
                         out.push_str(text.trim_end_matches('\n'));
                     }
@@ -212,7 +231,9 @@ impl Writer<'_> {
             if self.wiki == Wiki::Media && out.len() == start + line_prefix.len() {
                 out.pop();
             }
-            if !out.ends_with('\n') {
+            if (!ended_with_list && matches!(self.wiki, Wiki::Doku | Wiki::Jira))
+                || !out.ends_with('\n')
+            {
                 out.push('\n');
             }
         }
@@ -262,7 +283,12 @@ impl Writer<'_> {
         for block in blocks {
             match block {
                 Block::Para(items) => {
-                    weavon_data::push3(&mut out, "<p>", &(self.inlines(items, depth)?), "</p>\n");
+                    weavon_data::push3(
+                        &mut out,
+                        "<p>",
+                        &(self.inlines_with_edges(items, depth, false, false)?),
+                        "</p>\n",
+                    );
                 }
                 Block::BlockQuote(children) => {
                     weavon_data::push3(
@@ -359,6 +385,18 @@ fn doku_item_block(block: &Block, text: String) -> String {
         Block::CodeBlock(..) | Block::Table(_) | Block::HorizontalRule
     ) {
         ensure_newline(text)
+    } else if matches!(
+        block,
+        Block::Plain(_) | Block::Para(_) | Block::LineBlock(_)
+    ) {
+        let stripped = match block {
+            Block::Plain(_) => text.strip_suffix('\n').unwrap_or(&text),
+            _ => text
+                .strip_suffix("\n\n")
+                .or_else(|| text.strip_suffix('\n'))
+                .unwrap_or(&text),
+        };
+        weavon_data::concat2(stripped, "\n")
     } else {
         ensure_newline(text.trim_end_matches('\n').into())
     }

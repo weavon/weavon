@@ -752,3 +752,232 @@ fn mediawiki_example_list_and_dropped_raw_inline_spacing_match_pandoc() {
         "<ol style=\"list-style-type: example;\">\n<li>ex</li></ol>\n\nBefore after.\n\nStart.\n\nleft\n"
     );
 }
+
+#[test]
+fn wiki_writers_match_pandoc_on_block_edge_spaces_and_breaks() {
+    use weavon_ast::{
+        Alignment, Caption, Cell, ColSpec, ColWidth, ListAttributes, ListNumberDelim,
+        ListNumberStyle, Row, Table, TableBody, TableFoot, TableHead,
+    };
+
+    let render = |format: &str, blocks: Vec<Block>| -> String {
+        let doc = Pandoc {
+            blocks,
+            ..Pandoc::default()
+        };
+        let bytes = super::writer(format)
+            .expect("wiki writer")
+            .write(&doc, &WriterOptions::default(), &mut Context::pure())
+            .expect("write wiki")
+            .into_bytes();
+        let mut text = String::from_utf8(bytes).expect("utf-8");
+        if !text.ends_with('\n') {
+            text.push('\n');
+        }
+        text
+    };
+    let s = |v: &str| Inline::Str(v.into());
+    let simple_table = |cap: Vec<Block>, head: Vec<Block>, body: Vec<Block>| {
+        Block::Table(Box::new(Table {
+            attr: Attr::default(),
+            caption: Caption {
+                short: None,
+                long: cap,
+            },
+            col_specs: vec![ColSpec {
+                align: Alignment::AlignDefault,
+                width: ColWidth::ColWidthDefault,
+            }],
+            head: TableHead {
+                attr: Attr::default(),
+                rows: vec![Row {
+                    attr: Attr::default(),
+                    cells: vec![Cell {
+                        attr: Attr::default(),
+                        align: Alignment::AlignDefault,
+                        row_span: 1,
+                        col_span: 1,
+                        content: head,
+                    }],
+                }],
+            },
+            bodies: vec![TableBody {
+                attr: Attr::default(),
+                row_head_columns: 0,
+                head: vec![],
+                body: vec![Row {
+                    attr: Attr::default(),
+                    cells: vec![Cell {
+                        attr: Attr::default(),
+                        align: Alignment::AlignDefault,
+                        row_span: 1,
+                        col_span: 1,
+                        content: body,
+                    }],
+                }],
+            }],
+            foot: TableFoot::default(),
+        }))
+    };
+
+    let checkbox = vec![Block::BulletList(vec![vec![Block::Plain(vec![
+        s("\u{2610}"),
+        Inline::Space,
+    ])]])];
+    assert_eq!(render("mediawiki", checkbox.clone()), "* \u{2610}\n");
+    assert_eq!(render("xwiki", checkbox), "*. \u{2610}\n");
+
+    // MediaWiki: edge spaces across block types and LineBreak boundaries.
+    assert_eq!(
+        render(
+            "mediawiki",
+            vec![Block::BulletList(vec![vec![Block::Plain(vec![
+                Inline::Space,
+                s("x"),
+                Inline::SoftBreak,
+            ])]])]
+        ),
+        "* x\n"
+    );
+    assert_eq!(
+        render(
+            "mediawiki",
+            vec![Block::ordered_list(
+                ListAttributes {
+                    start: 1,
+                    style: ListNumberStyle::Decimal,
+                    delim: ListNumberDelim::Period,
+                },
+                vec![vec![Block::Plain(vec![
+                    Inline::Space,
+                    s("x"),
+                    Inline::Space
+                ])]],
+            )]
+        ),
+        "# x\n"
+    );
+    assert_eq!(
+        render(
+            "mediawiki",
+            vec![Block::header(
+                1,
+                Attr::new("h", vec![], vec![]),
+                vec![s("x"), Inline::LineBreak],
+            )]
+        ),
+        "<span id=\"h\"></span>\n= x<br />\n=\n"
+    );
+    assert_eq!(
+        render(
+            "mediawiki",
+            vec![simple_table(
+                vec![Block::Plain(vec![Inline::Space, s("c"), Inline::Space])],
+                vec![Block::Plain(vec![Inline::Space, s("h"), Inline::Space])],
+                vec![Block::Para(vec![Inline::Space, s("b"), Inline::Space])],
+            )]
+        ),
+        "{| class=\"wikitable\"\n|+  c\n|-\n! h\n|-\n| b\n|}\n"
+    );
+    assert_eq!(
+        render(
+            "mediawiki",
+            vec![Block::DefinitionList(vec![(
+                vec![Inline::Space, s("t"), Inline::LineBreak],
+                vec![vec![Block::Plain(vec![
+                    Inline::Space,
+                    s("d"),
+                    Inline::Space
+                ])]],
+            )])]
+        ),
+        "; t<br />\n:  d\n"
+    );
+    assert_eq!(
+        render(
+            "mediawiki",
+            vec![Block::LineBlock(vec![
+                vec![Inline::Space, s("a"), Inline::Space],
+                vec![Inline::Space, s("b"), Inline::Space],
+            ])]
+        ),
+        "a <br />\nb\n"
+    );
+    assert_eq!(
+        render(
+            "mediawiki",
+            vec![Block::BlockQuote(vec![Block::Para(vec![
+                Inline::Space,
+                s("x"),
+                Inline::Space,
+            ])])]
+        ),
+        "<blockquote> x\n</blockquote>\n"
+    );
+    assert_eq!(
+        render("mediawiki", vec![Block::Para(vec![Inline::Space, s("*x")])]),
+        "<nowiki></nowiki> *x\n"
+    );
+
+    // XWiki: trims list items, keeps spaces on table cells, wraps Para cells.
+    assert_eq!(
+        render(
+            "xwiki",
+            vec![simple_table(
+                vec![],
+                vec![Block::Plain(vec![Inline::Space, s("h")])],
+                vec![Block::Para(vec![s("b"), Inline::Space])],
+            )]
+        ),
+        "|= h\n|(((b \n)))\n"
+    );
+
+    // ZimWiki: keeps table cell spaces and body Para/LineBreak layout.
+    assert_eq!(
+        render(
+            "zimwiki",
+            vec![simple_table(
+                vec![],
+                vec![Block::Plain(vec![Inline::Space, s("h")])],
+                vec![Block::Para(vec![Inline::LineBreak, s("x")])],
+            )]
+        ),
+        "| h  |\n|----|\n|\\nx\n|\n"
+    );
+
+    // DokuWiki: preserves end LineBreak and table cell spaces.
+    assert_eq!(
+        render(
+            "dokuwiki",
+            vec![Block::Para(vec![s("x"), Inline::LineBreak])]
+        ),
+        "x\\\\\n\n"
+    );
+    assert_eq!(
+        render(
+            "dokuwiki",
+            vec![simple_table(
+                vec![Block::Plain(vec![s("c"), Inline::Space])],
+                vec![Block::Plain(vec![Inline::Space, s("h")])],
+                vec![Block::Para(vec![s("x"), Inline::LineBreak])],
+            )]
+        ),
+        "c \n^ h  ^\n|x\\\\ |\n"
+    );
+
+    // Jira: preserves end LineBreak and uses {quote} for multiline blockquotes.
+    assert_eq!(
+        render("jira", vec![Block::Plain(vec![s("x"), Inline::LineBreak])]),
+        "x\n\n"
+    );
+    assert_eq!(
+        render(
+            "jira",
+            vec![Block::BlockQuote(vec![Block::Para(vec![
+                Inline::LineBreak,
+                s("x"),
+            ])])]
+        ),
+        "{quote}\n\nx\n{quote}\n"
+    );
+}

@@ -318,6 +318,12 @@ impl Renderer<'_> {
                 Task::Item(b) => {
                     let (marker, first_para, nested_first, complex_end) = *b;
                     let mut body: Piece = values.pop().unwrap_or_default();
+                    if self.dialect == Dialect::XWiki {
+                        let trimmed = body.text.trim();
+                        if trimmed.len() != body.text.len() {
+                            body.text = trimmed.to_owned();
+                        }
+                    }
                     self.output_size(
                         body.text
                             .len()
@@ -1014,16 +1020,26 @@ impl Renderer<'_> {
                     .get_mut(column..column + span)
                     .unwrap_or_default()
                     .fill(r + span_length(cell.row_span, group_end - r));
-                let text = if x && (cell.content.len() > 1 || piece.text.contains('\n')) {
-                    weavon_data::concat3("(((", piece.text.trim(), "\n)))")
-                } else if !x && cell.content.len() > 1 {
+                let text = if x
+                    && (cell.content.len() > 1 || piece.text.contains('\n') || piece.after > 1)
+                {
+                    weavon_data::concat3("(((", &piece.text, "\n)))")
+                } else if x {
+                    piece.text
+                } else if r < table.head.rows.len() {
+                    piece.text.replace('\n', " ")
+                } else if cell.content.len() > 1 {
                     let mut text = piece.text;
                     if piece.after > 1 {
                         text.push('\n');
                     }
                     text
                 } else {
-                    piece.text.trim().replace('\n', " ")
+                    let mut text = piece.text.replace('\n', "\\n");
+                    if piece.after > 1 {
+                        text.push('\n');
+                    }
+                    text
                 };
                 let length = literal(text.replace('\n', " ")).offset();
                 let padding = if r >= table.head.rows.len() {
