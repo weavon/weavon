@@ -11,6 +11,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import ctypes
 import dataclasses
 import datetime
 import gzip
@@ -26,6 +27,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import tomllib
 import urllib.error
 import urllib.request
@@ -440,10 +442,60 @@ def normalized_platform_id() -> tuple[str, str, str]:
     return f"{os_family}-{arch}", os_family, arch
 
 
+def _windows_machine_details() -> tuple[str | None, int | None]:
+    """Return (cpu_model, memory_bytes) on Windows using stdlib winreg and ctypes."""
+    cpu_model = None
+    try:
+        import winreg  # type: ignore[import-not-found]
+
+        with winreg.OpenKey(
+            winreg.HKEY_LOCAL_MACHINE,
+            r"HARDWARE\DESCRIPTION\System\CentralProcessor\0",
+        ) as key:
+            cpu_model, _ = winreg.QueryValueEx(key, "ProcessorNameString")
+            cpu_model = str(cpu_model).strip() or None
+    except OSError:
+        cpu_model = None
+
+    memory_bytes = None
+    try:
+        class _MEMORYSTATUSEX(ctypes.Structure):
+            _fields_ = [
+                ("dwLength", ctypes.c_ulong),
+                ("dwMemoryLoad", ctypes.c_ulong),
+                ("ullTotalPhys", ctypes.c_ulonglong),
+                ("ullAvailPhys", ctypes.c_ulonglong),
+                ("ullTotalPageFile", ctypes.c_ulonglong),
+                ("ullAvailPageFile", ctypes.c_ulonglong),
+                ("ullTotalVirtual", ctypes.c_ulonglong),
+                ("ullAvailVirtual", ctypes.c_ulonglong),
+                ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
+            ]
+
+        stat = _MEMORYSTATUSEX()
+        stat.dwLength = ctypes.sizeof(stat)
+        if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(stat)):  # type: ignore[attr-defined]
+            memory_bytes = int(stat.ullTotalPhys)
+    except (AttributeError, OSError):
+        memory_bytes = None
+    return cpu_model, memory_bytes
+
+
 def collect_machine_info() -> dict:
     """Collect OS, CPU model, core count, memory, and load metadata."""
-    env = bench_run.environment()
     _, os_family, arch = normalized_platform_id()
+    if os.name == "nt":
+        win_cpu, win_mem = _windows_machine_details()
+        env = {
+            "os": platform.platform(),
+            "python": platform.python_version(),
+            "cpu_count": os.cpu_count(),
+            "cpu_model": win_cpu,
+            "memory_bytes": win_mem,
+            "load_average": [],
+        }
+    else:
+        env = bench_run.environment()
     cpu_model = env.get("cpu_model")
     if not cpu_model and os_family == "linux" and shutil.which("lscpu"):
         out = subprocess.run(["lscpu"], capture_output=True, text=True, check=False).stdout
@@ -566,6 +618,78 @@ def _use_linux_time_rss() -> bool:
     return platform.system() == "Linux" and pathlib.Path("/usr/bin/time").is_file()
 
 
+def _run_once_windows(
+    argv: list[str],
+    *,
+    env: dict[str, str],
+    stdout_path: str | pathlib.Path = os.devnull,
+    stderr_path: str | pathlib.Path = os.devnull,
+    timeout: float = 120.0,
+) -> tuple[int, bench_run.Sample]:
+    """Run one child process on Windows and read CPU time and peak working set via Win32."""
+    class _FILETIME(ctypes.Structure):
+        _fields_ = [("dwLowDateTime", ctypes.c_ulong), ("dwHighDateTime", ctypes.c_ulong)]
+
+    class _PROCESS_MEMORY_COUNTERS(ctypes.Structure):
+        _fields_ = [
+            ("cb", ctypes.c_ulong),
+            ("PageFaultCount", ctypes.c_ulong),
+            ("PeakWorkingSetSize", ctypes.c_size_t),
+            ("WorkingSetSize", ctypes.c_size_t),
+            ("QuotaPeakPagedPoolUsage", ctypes.c_size_t),
+            ("QuotaPagedPoolUsage", ctypes.c_size_t),
+            ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t),
+            ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
+            ("PagefileUsage", ctypes.c_size_t),
+            ("PeakPagefileUsage", ctypes.c_size_t),
+        ]
+
+    with open(os.devnull, "rb") as fin, open(stdout_path, "wb") as fout, open(stderr_path, "wb") as ferr:
+        start = time.perf_counter()
+        proc = subprocess.Popen(argv, stdin=fin, stdout=fout, stderr=ferr, env=env)
+        try:
+            code = proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            subprocess.run(
+                ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                check=False,
+            )
+            proc.kill()
+            proc.wait()
+            raise
+        wall = time.perf_counter() - start
+
+        user_s = 0.0
+        sys_s = 0.0
+        maxrss = 0
+        handle = int(proc._handle)  # type: ignore[attr-defined]
+        kernel32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
+        creation, exit_t, kernel_t, user_t = _FILETIME(), _FILETIME(), _FILETIME(), _FILETIME()
+        if kernel32.GetProcessTimes(
+            handle,
+            ctypes.byref(creation),
+            ctypes.byref(exit_t),
+            ctypes.byref(kernel_t),
+            ctypes.byref(user_t),
+        ):
+            user_s = ((user_t.dwHighDateTime << 32) | user_t.dwLowDateTime) / 1e7
+            sys_s = ((kernel_t.dwHighDateTime << 32) | kernel_t.dwLowDateTime) / 1e7
+        counters = _PROCESS_MEMORY_COUNTERS()
+        counters.cb = ctypes.sizeof(counters)
+        if kernel32.K32GetProcessMemoryInfo(handle, ctypes.byref(counters), counters.cb):
+            maxrss = int(counters.PeakWorkingSetSize)
+
+    return code, bench_run.Sample(
+        cpu=user_s + sys_s,
+        user=user_s,
+        sys=sys_s,
+        wall=wall,
+        maxrss=maxrss,
+    )
+
+
 def _run_checked(
     argv: list[str],
     *,
@@ -574,14 +698,19 @@ def _run_checked(
     stderr_path: str | pathlib.Path = os.devnull,
     timeout: float = 120.0,
 ) -> bench_run.Sample:
-    code, sample = bench_run.run_once(
-        argv,
-        os.devnull,
-        stdout_path=str(stdout_path),
-        stderr_path=str(stderr_path),
-        timeout=timeout,
-        env=env,
-    )
+    if os.name == "nt":
+        code, sample = _run_once_windows(
+            argv, env=env, stdout_path=stdout_path, stderr_path=stderr_path, timeout=timeout
+        )
+    else:
+        code, sample = bench_run.run_once(
+            argv,
+            os.devnull,
+            stdout_path=str(stdout_path),
+            stderr_path=str(stderr_path),
+            timeout=timeout,
+            env=env,
+        )
     if code != 0:
         err_text = ""
         if str(stderr_path) != os.devnull and pathlib.Path(stderr_path).is_file():
@@ -609,7 +738,7 @@ def run_cold_start_suite(
     probe_meta: dict[str, tuple[int, str]] = {}
     rss_b: dict[str, list[int]] = {k: [] for k, _, _, _ in tools_spec}
     use_linux_time = _use_linux_time_rss()
-    rss_method = "gnu-time" if use_linux_time else "wait4"
+    rss_method = "gnu-time" if use_linux_time else ("win32-working-set" if os.name == "nt" else "wait4")
     with tempfile.TemporaryDirectory(prefix="weavon-cold-") as tmp_str:
         tmp = pathlib.Path(tmp_str)
         for key, argv, _, _ in tools_spec:
@@ -738,7 +867,7 @@ def run_conversion_suite(
             cpu_ms: dict[str, list[float]] = {"weavon": [], "pandoc": []}
             rss_b: dict[str, list[int]] = {"weavon": [], "pandoc": []}
             use_linux_time = _use_linux_time_rss()
-            rss_method = "gnu-time" if use_linux_time else "wait4"
+            rss_method = "gnu-time" if use_linux_time else ("win32-working-set" if os.name == "nt" else "wait4")
             for r in range(runs):
                 order = tools_spec if r % 2 == 0 else list(reversed(tools_spec))
                 for key, argv, _, _ in order:
@@ -986,7 +1115,7 @@ def run_pdf_suite(
             cpu_ms: dict[str, list[float]] = {eng["key"]: [] for eng in engines}
             rss_b: dict[str, list[int]] = {eng["key"]: [] for eng in engines}
             use_linux_time = _use_linux_time_rss()
-            rss_method = "gnu-time" if use_linux_time else "wait4"
+            rss_method = "gnu-time" if use_linux_time else ("win32-working-set" if os.name == "nt" else "wait4")
 
             for r in range(runs):
                 order = engines[r % len(engines) :] + engines[: r % len(engines)]
