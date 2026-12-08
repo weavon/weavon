@@ -141,6 +141,41 @@ fn writer_always_writes_the_figure_caption_div() {
 }
 
 #[test]
+fn writer_omits_trailing_space_on_empty_headings() {
+    let cases = [
+        (vec![Block::header(1, Attr::default(), vec![])], "#\n"),
+        (vec![Block::header(2, Attr::default(), vec![])], "##\n"),
+        (
+            vec![Block::header(1, Attr::default(), vec![plain("")])],
+            "#\n",
+        ),
+        (
+            vec![Block::header(1, Attr::default(), vec![plain("a")])],
+            "# a\n",
+        ),
+        (
+            vec![Block::header(1, Attr::new("hid", vec![], vec![]), vec![])],
+            "{#hid}\n#\n",
+        ),
+        (
+            vec![Block::BlockQuote(vec![Block::header(
+                1,
+                Attr::default(),
+                vec![],
+            )])],
+            "> #\n",
+        ),
+    ];
+    for (blocks, expected) in cases {
+        let doc = Pandoc {
+            blocks,
+            ..Pandoc::default()
+        };
+        assert_eq!(write(&doc, &mut Context::pure()).unwrap(), expected);
+    }
+}
+
+#[test]
 fn inline_attributes_and_delimiters() {
     let doc = read(
         "word{.w} [_em_]{.span} **strong** {+new+} `x`{=html}",

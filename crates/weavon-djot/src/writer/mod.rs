@@ -278,9 +278,13 @@ impl<'a> Render<'a> {
             return Err(size_error());
         }
         let body = self.inlines(nodes, depth)?;
-        Ok(block_attr(&attr).above(
-            layout::literal(weavon_data::concat2(&"#".repeat(level), " ")) + layout::nowrap(body),
-        ))
+        let hashes = layout::literal("#".repeat(level));
+        let heading = if body.is_empty() {
+            hashes
+        } else {
+            hashes + layout::literal(" ") + layout::nowrap(body)
+        };
+        Ok(block_attr(&attr).above(heading))
     }
 
     fn list(
