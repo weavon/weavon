@@ -295,9 +295,7 @@ impl<'a> Render<'a> {
     ) -> Result<Doc> {
         let bullet = self.bullet;
         let mut rendered = Vec::new();
-        let tight = items
-            .iter()
-            .all(|item| !item.iter().any(|block| matches!(block, Block::Para(_))));
+        let tight = is_tight_list(items, self.limit.saturating_sub(depth));
         for (i, item) in items.iter().enumerate() {
             let mark = attrs.map_or_else(
                 || bullet.to_string(),
@@ -593,6 +591,19 @@ fn code_inline(text: &str) -> Doc {
         ""
     };
     layout::literal(weavon_data::concat5(&fence, pad, text, pad, &fence))
+}
+
+/// Whether Pandoc treats `items` as a tight list: each item is empty, starts
+/// with plain text, or is a lone nested tight list.
+fn is_tight_list(items: &[Vec<Block>], remaining_depth: usize) -> bool {
+    items.iter().all(|item| match item.as_slice() {
+        [] | [Block::Plain(_), ..] => true,
+        [Block::BulletList(inner)] => {
+            remaining_depth > 0 && is_tight_list(inner, remaining_depth - 1)
+        }
+        [Block::OrderedList(b)] => remaining_depth > 0 && is_tight_list(&b.1, remaining_depth - 1),
+        _ => false,
+    })
 }
 
 fn code_block(text: &str, info: &str) -> Doc {

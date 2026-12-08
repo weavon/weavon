@@ -176,6 +176,71 @@ fn writer_omits_trailing_space_on_empty_headings() {
 }
 
 #[test]
+fn writer_matches_pandoc_list_tightness() {
+    let cases = [
+        // An item starting with a block quote, div, or loose nested list makes the list loose.
+        (
+            vec![Block::BulletList(vec![
+                vec![Block::BlockQuote(vec![Block::Plain(vec![plain("a")])])],
+                vec![Block::Plain(vec![plain("b")])],
+            ])],
+            "- a\n\n- b\n",
+        ),
+        (
+            vec![Block::BulletList(vec![
+                vec![Block::Div(Box::new((Attr::default(), vec![])))],
+                vec![Block::Plain(vec![plain("b")])],
+            ])],
+            "- :::\n  :::\n\n- b\n",
+        ),
+        (
+            vec![Block::BulletList(vec![
+                vec![Block::BulletList(vec![vec![Block::Para(vec![plain("a")])]])],
+                vec![Block::Plain(vec![plain("b")])],
+            ])],
+            "- - a\n\n- b\n",
+        ),
+        (
+            vec![Block::BulletList(vec![
+                vec![
+                    Block::BulletList(vec![vec![Block::Plain(vec![plain("a")])]]),
+                    Block::Plain(vec![plain("b")]),
+                ],
+                vec![Block::Plain(vec![plain("c")])],
+            ])],
+            "- - a\n\n  b\n\n- c\n",
+        ),
+        // Plain followed by Para, or a lone tight nested list, stays tight.
+        (
+            vec![Block::BulletList(vec![
+                vec![
+                    Block::Plain(vec![plain("a")]),
+                    Block::Para(vec![plain("b")]),
+                ],
+                vec![Block::Plain(vec![plain("c")])],
+            ])],
+            "- a\n\n  b\n- c\n",
+        ),
+        (
+            vec![Block::BulletList(vec![
+                vec![Block::BulletList(vec![vec![Block::Plain(vec![plain(
+                    "a",
+                )])]])],
+                vec![Block::Plain(vec![plain("b")])],
+            ])],
+            "- - a\n- b\n",
+        ),
+    ];
+    for (blocks, expected) in cases {
+        let doc = Pandoc {
+            blocks,
+            ..Pandoc::default()
+        };
+        assert_eq!(write(&doc, &mut Context::pure()).unwrap(), expected);
+    }
+}
+
+#[test]
 fn inline_attributes_and_delimiters() {
     let doc = read(
         "word{.w} [_em_]{.span} **strong** {+new+} `x`{=html}",
