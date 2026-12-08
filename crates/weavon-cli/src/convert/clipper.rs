@@ -29,7 +29,7 @@ use weavon::{
     ReaderOptions, Result, Source, Sources, follow_redirects,
 };
 
-use super::input::decode_owned;
+use super::input::decode_input;
 use crate::settings::Settings;
 
 /// Maximum number of unique images fetched per clipped article.
@@ -74,6 +74,8 @@ pub(crate) struct ClippedPage {
     pub final_url: String,
     /// Raw response body bytes.
     pub bytes: Vec<u8>,
+    /// Raw `Content-Type` header value, if any.
+    pub content_type: Option<String>,
     /// True when the response should go through the HTML readability clipper.
     pub is_html: bool,
     /// Detected input format name (for example `"html"`, `"markdown"`, `"json"`).
@@ -124,6 +126,7 @@ pub(crate) fn fetch_page(url: &str, context: &mut Context) -> Result<ClippedPage
         original_url: url.to_owned(),
         final_url,
         bytes: response.body,
+        content_type: response.content_type.map(Text::into_string),
         is_html,
         format,
     })
@@ -138,7 +141,12 @@ pub(crate) fn clip_html_article(
     reader_options: &ReaderOptions,
     context: &mut Context,
 ) -> Result<Pandoc> {
-    let html = decode_owned(&page.final_url, page.bytes, context)?;
+    let html = decode_input(
+        &page.final_url,
+        page.bytes,
+        page.content_type.as_deref(),
+        context,
+    )?;
     let extracted = extract_html_metadata(&html);
     let sources = Sources(vec![Source {
         name: page.final_url.as_str().into(),

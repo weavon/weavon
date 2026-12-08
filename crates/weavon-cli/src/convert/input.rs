@@ -12,7 +12,28 @@ use crate::lua::ScriptKind;
 use crate::settings::Settings;
 
 /// Returns the format for a file extension, as Pandoc guesses it.
+///
+/// For `http://` and `https://` URLs, strips any `?query` and `#fragment`
+/// before checking the extension, and treats a root URL (`http://host` or
+/// `http://host/`) as `html`.
 pub fn format_from_extension(path: &str) -> Option<&'static str> {
+    let path = if super::clipper::is_http_url(path) {
+        let without_frag = path.split('#').next().unwrap_or(path);
+        let without_query = without_frag.split('?').next().unwrap_or(without_frag);
+        let after_scheme = without_query.split_once("://").map_or("", |(_, rest)| rest);
+        match after_scheme.find('/') {
+            None => return Some("html"),
+            Some(slash) => {
+                let url_path = &after_scheme[slash..];
+                if url_path == "/" {
+                    return Some("html");
+                }
+                url_path
+            }
+        }
+    } else {
+        path
+    };
     let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
     let extension = name.rsplit_once('.')?.1.to_ascii_lowercase();
     if extension.len() == 1 && extension.bytes().all(|b| b.is_ascii_digit()) {
@@ -297,13 +318,136 @@ pub(crate) fn read_stdin_limited(max_bytes: u64) -> Result<Vec<u8>> {
     read_reader_limited(std::io::stdin(), max_bytes, "<stdin>")
 }
 
-/// Reads the input files. An empty list or `-` is standard input.
-/// `stdin_bytes` holds standard input when the caller read it before.
+/// One raw input read from a local file, standard input, or an HTTP(S) URL.
+pub(super) struct RawInput {
+    pub(super) name: String,
+    pub(super) bytes: Vec<u8>,
+    pub(super) content_type: Option<String>,
+}
+
+/// Default cap on a single HTTP(S) input body fetched from the command line
+/// (64 MiB) so an endless or oversized response cannot exhaust memory.
+const MAX_HTTP_INPUT_BYTES: u64 = 64 << 20;
+
+/// Extracts the `charset` parameter value from an HTTP `Content-Type` header.
+fn parse_charset(content_type: &str) -> Option<&str> {
+    for param in content_type.split(';').skip(1) {
+        let Some((key, value)) = param.split_once('=') else {
+            continue;
+        };
+        if key.trim().eq_ignore_ascii_case("charset") {
+            let value = value.trim();
+            let value = value
+                .strip_prefix('"')
+                .and_then(|rest| rest.strip_suffix('"'))
+                .unwrap_or(value)
+                .trim();
+            if !value.is_empty() {
+                return Some(value);
+            }
+        }
+    }
+    None
+}
+
+/// Decodes a text input, honoring an explicit HTTP `Content-Type` `charset`
+/// parameter (`UTF-8` strict, `ISO-8859-1` Latin-1, any other -> exit 94)
+/// when present, and otherwise delegating to [`decode_owned`].
+pub(crate) fn decode_input(
+    name: &str,
+    bytes: Vec<u8>,
+    content_type: Option<&str>,
+    context: &mut Context,
+) -> Result<String> {
+    let Some(charset) = content_type.and_then(parse_charset) else {
+        return decode_owned(name, bytes, context);
+    };
+    let mut text = if charset.eq_ignore_ascii_case("utf-8") {
+        check_utf8(name, &bytes)?;
+        let mut text = String::from_utf8(bytes).map_err(|error| {
+            let utf8_err = error.utf8_error();
+            utf8_decoding_error(name, error.as_bytes(), utf8_err)
+        })?;
+        if text.starts_with('\u{feff}') {
+            text.drain(..'\u{feff}'.len_utf8());
+        }
+        text
+    } else if charset.eq_ignore_ascii_case("iso-8859-1") {
+        bytes.into_iter().map(char::from).collect()
+    } else {
+        return Err(Error::UnsupportedCharset(
+            format!("'{}'", charset.to_ascii_uppercase()).into(),
+        ));
+    };
+    if text.contains('\r') {
+        text.retain(|c| c != '\r');
+    }
+    Ok(text)
+}
+
+/// Fetches an HTTP or HTTPS input URL through `context.host().fetch`,
+/// applying `context.state.request_headers`, size limits, redirects, and
+/// deadline/timeout bounds.
+pub(super) fn fetch_input_url(
+    url: &str,
+    context: &mut Context,
+) -> Result<(Vec<u8>, Option<String>)> {
+    if url.contains(|c: char| c.is_ascii_control() || c.is_whitespace()) {
+        return Err(Error::Http {
+            url: url.into(),
+            message: "URL contains whitespace or control characters".into(),
+        });
+    }
+    context.report(LogMessage::Fetching(url.into()));
+    let wire_url = url.split('#').next().unwrap_or(url);
+    let mut headers = context.state.request_headers.clone();
+    if !headers
+        .iter()
+        .any(|(name, _)| name.trim().eq_ignore_ascii_case("user-agent"))
+        && !context.compat_mode().is_native()
+    {
+        headers.push((
+            "User-Agent".into(),
+            format!("pandoc/{}", weavon::PANDOC_VERSION).into(),
+        ));
+    }
+    let max_bytes = context.limits.max_input_size.min(MAX_HTTP_INPUT_BYTES);
+    let mut request = weavon::FetchRequest::new(wire_url, &headers);
+    request.max_bytes = max_bytes;
+    if let Some(deadline) = context.deadline() {
+        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+        if remaining.is_zero() {
+            return Err(Error::Timeout);
+        }
+        request.timeout = Some(request.timeout.map_or(remaining, |t| t.min(remaining)));
+    }
+    let response = context.host().fetch(&request).map_err(|err| match err {
+        Error::Http { message, .. } => Error::Http {
+            url: url.into(),
+            message,
+        },
+        other => other,
+    })?;
+    if !response.is_success() {
+        return Err(Error::Http {
+            url: url.into(),
+            message: format!("HTTP status {}", response.status).into(),
+        });
+    }
+    Ok((
+        response.body,
+        response.content_type.map(Text::into_string),
+    ))
+}
+
+/// Reads the input files (local files, standard input, or HTTP(S) URLs).
+/// An empty list or `-` is standard input. `stdin_bytes` holds standard input
+/// when the caller read it before.
 pub(super) fn read_inputs(
     inputs: &[String],
     mut stdin_bytes: Option<Vec<u8>>,
     context: &mut Context,
-) -> Result<Vec<(String, Vec<u8>)>> {
+) -> Result<Vec<RawInput>> {
     let mut stdin_used = false;
     let mut out = Vec::new();
     let max_bytes = context.limits.max_input_size;
@@ -325,7 +469,18 @@ pub(super) fn read_inputs(
                 Some(bytes) => bytes,
                 None => read_stdin_limited(max_bytes)?,
             };
-            out.push((String::new(), bytes));
+            out.push(RawInput {
+                name: String::new(),
+                bytes,
+                content_type: None,
+            });
+        } else if super::clipper::is_http_url(&path) {
+            let (bytes, content_type) = fetch_input_url(&path, context)?;
+            out.push(RawInput {
+                name: path,
+                bytes,
+                content_type,
+            });
         } else {
             let mode = context.compat_mode();
             let bytes = context
@@ -334,7 +489,11 @@ pub(super) fn read_inputs(
                 .map_err(|error| {
                     crate::native::hints::io_error_for_mode(mode, &path, "withBinaryFile", &error)
                 })?;
-            out.push((path, bytes));
+            out.push(RawInput {
+                name: path,
+                bytes,
+                content_type: None,
+            });
         }
     }
     Ok(out)
@@ -602,7 +761,7 @@ impl InputReader {
         &mut self,
         format: &str,
         settings: &Settings,
-        raw: Vec<(String, Vec<u8>)>,
+        raw: Vec<RawInput>,
         options: &ReaderOptions,
         context: &mut Context,
     ) -> Result<Pandoc> {
@@ -629,8 +788,13 @@ impl InputReader {
                     usize::try_from(context.limits.max_resource_size).unwrap_or(usize::MAX);
                 let script_reader = matches!(reader, ReaderSource::Script(..));
                 let mut sources = Vec::new();
-                for (name, bytes) in raw {
-                    let mut text = decode_owned(&name, bytes, context)?;
+                for RawInput {
+                    name,
+                    bytes,
+                    content_type,
+                } in raw
+                {
+                    let mut text = decode_input(&name, bytes, content_type.as_deref(), context)?;
                     // A custom reader gets each text with a final line end and
                     // one more line end (oracle probes: `a` and `a\n` give
                     // `a\n\n`, an empty file gives `\n`).
@@ -694,11 +858,11 @@ impl InputReader {
                 // a later input wins, also without `--file-scope` (oracle: a
                 // `ByteStringReader` with `a.txt` and `b.txt`).
                 let mut combined = Pandoc::default();
-                for (_, bytes) in &raw {
+                for input in &raw {
                     let part = match reader {
-                        ReaderSource::Builtin(reader) => reader.read(bytes, options, context),
+                        ReaderSource::Builtin(reader) => reader.read(&input.bytes, options, context),
                         ReaderSource::Script(script, names) => {
-                            script.read_binary(bytes, options, names, context)
+                            script.read_binary(&input.bytes, options, names, context)
                         }
                     }?;
                     combined.meta.0.extend(part.meta.0);

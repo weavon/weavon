@@ -504,6 +504,10 @@ pub(super) fn abbreviations(
 #[derive(Debug, Default)]
 pub struct SandboxHost {
     permitted: HashSet<String>,
+    /// Permitted command-line input HTTP(S) URLs (with `#fragment` stripped).
+    permitted_urls: HashSet<String>,
+    /// Network policy for permitted command-line input URLs.
+    network: weavon::NetworkPolicy,
     /// The font files that the caller names. Only regular files read.
     fonts: HashSet<String>,
     /// The font packs of the user data folder. A pack reads only when it is
@@ -639,8 +643,15 @@ impl SandboxHost {
                 ));
             }
         }
+        let permitted_urls: HashSet<String> = inputs
+            .iter()
+            .filter(|input| super::clipper::is_http_url(input))
+            .map(|url| url.split('#').next().unwrap_or(url).to_owned())
+            .collect();
         SandboxHost {
             permitted,
+            permitted_urls,
+            network: weavon::NetworkPolicy::for_mode(settings.native.mode, settings.native.offline),
             fonts: caller_font_files(settings),
             font_packs: weavon_pdf::embedded_font_pack_paths(data_dir)
                 .into_iter()
@@ -732,6 +743,17 @@ impl weavon::Host for SandboxHost {
                     ": media extraction path is not permitted in sandbox",
                 ),
             ))
+        }
+    }
+
+    fn fetch(&mut self, request: &weavon::FetchRequest<'_>) -> Result<weavon::FetchResponse> {
+        if self.permitted_urls.contains(request.url) {
+            weavon::Host::fetch(&mut weavon::ConfiguredNativeHost::new(self.network), request)
+        } else {
+            Err(Error::Http {
+                url: request.url.into(),
+                message: "network access is not available in sandbox mode".into(),
+            })
         }
     }
 

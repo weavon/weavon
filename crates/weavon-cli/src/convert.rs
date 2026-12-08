@@ -41,8 +41,8 @@ use crate::subsystem;
 use crate::subsystem::Subsystem;
 use crate::template::{Includes, TemplateFiles, TemplateText, find_template};
 use input::{
-    InputReader, format_spec, guess_format, guess_output_format, input_files, read_inputs,
-    reader_options,
+    InputReader, RawInput, format_spec, guess_format, guess_output_format, input_files,
+    read_inputs, reader_options,
 };
 use metadata::{
     Phase, add_citation_metadata, apply_metadata, document_language, load_translations,
@@ -1520,7 +1520,7 @@ fn ast_cache_key(
     apply_east_asian: bool,
     file_meta_json: &str,
     cli_meta_json: &str,
-    raw: &[(String, Vec<u8>)],
+    raw: &[RawInput],
     build_dep_hash: Option<&str>,
 ) -> String {
     let mut exts = String::new();
@@ -1601,10 +1601,10 @@ fn ast_cache_key(
     if let Some(dep_hash) = build_dep_hash {
         builder = builder.field_str("build_deps", dep_hash);
     }
-    for (name, bytes) in raw {
+    for item in raw {
         builder = builder
-            .field_str("input_name", name)
-            .field("input_bytes", bytes);
+            .field_str("input_name", &item.name)
+            .field("input_bytes", &item.bytes);
     }
     builder.finish()
 }
@@ -1696,7 +1696,11 @@ fn convert_with_cache(
     let mut stdin_bytes = None;
     let from = match &settings.from {
         Some(from) => from.clone(),
-        None if mode.is_native() && inputs.len() == 1 && clipper::is_http_url(&inputs[0]) => {
+        None if mode.is_native()
+            && !settings.sandbox
+            && inputs.len() == 1
+            && clipper::is_http_url(&inputs[0]) =>
+        {
             let page = clipper::fetch_page(&inputs[0], context)?;
             let format = page.format.clone();
             clipped_page = Some(page);
@@ -1724,6 +1728,11 @@ fn convert_with_cache(
         }
         None => guess_format(inputs, "markdown", context),
     };
+    if context.state.source_url.is_none()
+        && let Some(first_url) = inputs.first().filter(|p| clipper::is_http_url(p))
+    {
+        context.state.source_url = Some(first_url.as_str().into());
+    }
     let to = settings
         .to
         .clone()
@@ -1964,14 +1973,22 @@ fn convert_with_cache(
         let mut parsed = if page.is_html {
             clipper::clip_html_article(page, settings, &reader_options, context)?
         } else {
-            let raw = vec![(page.final_url, page.bytes)];
+            let raw = vec![RawInput {
+                name: page.final_url,
+                bytes: page.bytes,
+                content_type: page.content_type,
+            }];
             reader.read(&from_spec.name, settings, raw, &reader_options, context)?
         };
         if apply_east_asian {
             remove_east_asian_line_breaks(&mut parsed);
         }
         parsed
-    } else if let Some(pc) = active_cache.filter(|_| stdin_bytes.is_none() && reader.is_builtin()) {
+    } else if let Some(pc) = active_cache.filter(|_| {
+        stdin_bytes.is_none()
+            && reader.is_builtin()
+            && !inputs.iter().any(|p| clipper::is_http_url(p))
+    }) {
         read_cached_document(
             pc,
             inputs,
@@ -1991,9 +2008,9 @@ fn convert_with_cache(
     } else {
         let raw = read_inputs(inputs, stdin_bytes, context)?;
         if loss.is_some() {
-            for (_, bytes) in &raw {
+            for item in &raw {
                 office_events.extend(weavon::audit::scan_office_package(
-                    bytes,
+                    &item.bytes,
                     &from_spec.name,
                     &reader_options,
                     context,
@@ -2022,14 +2039,14 @@ fn convert_with_cache(
             &post_process,
         ) {
             let max_depth = context.limits.max_nesting_depth.saturating_mul(2);
-            let input_bytes = &raw[0].1;
+            let input_bytes = &raw[0].bytes;
             let body = input_bytes.strip_suffix(b"\n").unwrap_or(input_bytes);
             if weavon::ast::json::is_canonical_pandoc_json(body, max_depth) {
                 if can_stream_json {
                     finalize_log_and_warnings(settings, context)?;
                 }
                 let mut bytes = match raw.into_iter().next() {
-                    Some((_, bytes)) => bytes,
+                    Some(item) => item.bytes,
                     None => Vec::new(),
                 };
                 if !bytes.ends_with(b"\n") {
@@ -2774,7 +2791,7 @@ fn can_passthrough_json(
     reader: &InputReader,
     writer: &OutputWriter,
     reader_options: &ReaderOptions,
-    raw: &[(String, Vec<u8>)],
+    raw: &[RawInput],
     standalone: bool,
     apply_east_asian: bool,
     capture: &Option<&mut Option<Pandoc>>,
