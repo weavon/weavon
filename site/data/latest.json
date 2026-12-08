@@ -12,7 +12,9 @@
     "spec/baseline.json",
     "spec/corpus.json",
     "spec/pandoc-testsuite.json",
-    "PROGRESS.md"
+    "docs/SERVER.md",
+    "crates/weavon-lua/MODULES.md",
+    "spec/inventory/highlight-languages.json"
   ],
   "summary": {
     "conformance": {

@@ -57,6 +57,23 @@ fn parses_commands_and_options() {
 }
 
 #[test]
+fn the_default_weavon_is_the_debug_build_with_the_executable_suffix() {
+    let root = Path::new("repo");
+    assert_eq!(
+        super::default_weavon(root, None, ""),
+        root.join("target").join("debug").join("weavon")
+    );
+    assert_eq!(
+        super::default_weavon(root, None, ".exe"),
+        root.join("target").join("debug").join("weavon.exe")
+    );
+    assert_eq!(
+        super::default_weavon(root, Some(PathBuf::from("out")), ".exe"),
+        Path::new("out").join("debug").join("weavon.exe")
+    );
+}
+
+#[test]
 fn rejects_bad_arguments() {
     assert!(parse_config(&[]).is_err());
     assert!(parse_config(&args(&["run", "--nosuch"])).is_err());

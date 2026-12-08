@@ -719,6 +719,144 @@ fn footnote_ends_after_begin_end_block_followed_by_blank_line() -> Result<()> {
 }
 
 #[test]
+fn list_stays_tight_when_content_follows_a_nested_list() -> Result<()> {
+    for (input, loose) in [
+        ("- a\n  - b\n  c\n- d", false),
+        ("- a\n  1. x\n  c\n- d", false),
+        ("- a\n  - x :: y\n  c\n- d", false),
+        ("- a\n  - b\n  c\nText", false),
+        ("- \n  : x\n  c\n- d", false),
+        ("- \n  : x\n\n  c\n- d", false),
+        ("- \n  -----\n\n- d", false),
+        ("- a\n  - b\n\n  -----\n- d", false),
+        ("- a\n  # x\n- d\n- e", true),
+        ("- a\n  -----\n- d", true),
+        ("- a\n  : x\n\n  c\n- d", true),
+        ("- a\n  #+begin_src\n  x\n  #+end_src\n  c\n- d", true),
+        (
+            "- a\n  - b\n  c\n  #+begin_src\n  x\n  #+end_src\n- d",
+            true,
+        ),
+        ("- a\n  - b\n  c\n\n  e\n- d", true),
+        ("- a\n  - b\n  c\n- d\n\n- e", true),
+        ("- a\n  - b\n\n  c\n\n- d", true),
+    ] {
+        let doc = read(input, &mut Context::pure())?;
+        let Some(Block::BulletList(items)) = doc.blocks.first() else {
+            return Err(Error::App(format!("Expected a list for {input:?}.").into()));
+        };
+        let paragraphs = items
+            .iter()
+            .flatten()
+            .filter(|block| matches!(block, Block::Para(_) | Block::Plain(_)))
+            .collect::<Vec<_>>();
+        assert!(!paragraphs.is_empty(), "{input:?}");
+        assert!(
+            paragraphs
+                .iter()
+                .all(|block| matches!(block, Block::Para(_)) == loose),
+            "{input:?}: {:?}",
+            doc.blocks
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn two_blank_lines_split_into_tight_lists() -> Result<()> {
+    for (input, ordered, expected_lists, first_loose) in [
+        ("- a\n\n- b", false, 1, true),
+        ("- a\n\n\n- b", false, 2, false),
+        ("- a\n- b\n\n\n- c", false, 2, false),
+        ("1. a\n\n2. b", true, 1, true),
+        ("1. a\n\n\n2. b", true, 2, false),
+        ("1. a\n2. b\n\n\n3. c", true, 2, false),
+    ] {
+        let doc = read(input, &mut Context::pure())?;
+        assert_eq!(
+            doc.blocks.len(),
+            expected_lists,
+            "{input:?}: {:?}",
+            doc.blocks
+        );
+        let items = match doc.blocks.first() {
+            Some(Block::BulletList(items)) if !ordered => items,
+            Some(Block::OrderedList(list)) if ordered => &list.1,
+            other => {
+                return Err(Error::App(
+                    format!("Unexpected list for {input:?}: {other:?}").into(),
+                ));
+            }
+        };
+        let paragraphs = items
+            .iter()
+            .flatten()
+            .filter(|block| matches!(block, Block::Para(_) | Block::Plain(_)))
+            .collect::<Vec<_>>();
+        assert!(!paragraphs.is_empty(), "{input:?}");
+        assert!(
+            paragraphs
+                .iter()
+                .all(|block| matches!(block, Block::Para(_)) == first_loose),
+            "{input:?}: {:?}",
+            doc.blocks
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn list_tightness_with_exported_results_and_silent_blocks() -> Result<()> {
+    for (input, loose) in [
+        (
+            "- \n  #+begin_src python :exports results\n  1\n  #+end_src\n  #+results:\n  res\n\n- b",
+            true,
+        ),
+        (
+            "- \n  #+begin_src python :exports both\n  1\n  #+end_src\n  #+results:\n  res\n\n- b",
+            true,
+        ),
+        (
+            "- \n  #+begin_src python :exports results\n  1\n  #+end_src\n  #+results:\n  res\n- b",
+            false,
+        ),
+        (
+            "- a\n  #+begin_src python :exports none\n  x\n  #+end_src",
+            false,
+        ),
+        (
+            "- a\n  #+begin_src python :exports none\n  x\n  #+end_src\nText",
+            false,
+        ),
+        (
+            "- a\n  #+begin_src python :exports none\n  x\n  #+end_src\n- b",
+            true,
+        ),
+        ("- a\n  #+begin_comment\n  x\n  #+end_comment", false),
+        ("- a\n  #+begin_comment\n  x\n  #+end_comment\n- b", true),
+    ] {
+        let doc = read(input, &mut Context::pure())?;
+        let Some(Block::BulletList(items)) = doc.blocks.first() else {
+            return Err(Error::App(format!("Expected a list for {input:?}.").into()));
+        };
+        let paragraphs = items
+            .iter()
+            .flatten()
+            .filter(|block| matches!(block, Block::Para(_) | Block::Plain(_)))
+            .collect::<Vec<_>>();
+        assert!(!paragraphs.is_empty(), "{input:?}");
+        assert!(
+            paragraphs
+                .iter()
+                .all(|block| matches!(block, Block::Para(_)) == loose),
+            "{input:?}: {:?}",
+            doc.blocks
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn org_table_with_empty_header_row_omits_header_and_rule() -> weavon_core::Result<()> {
     use weavon_ast::{
         Alignment, Attr, Caption, Cell, ColSpec, ColWidth, Meta, Row, Table, TableBody, TableFoot,

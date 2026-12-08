@@ -1,4 +1,4 @@
 {
   "option:bash-completion": "Pandoc prints its own bash completion script, which is GPL text. Weavon generates its script from its own option table (I-CLI-13).",
-  "output:pdf": "The Pandoc 3.13 matrix has no PDF oracle comparison. Mock-engine tests cover external engines. Native --pdf-engine=embedded has separate tests in crates/weavon-pdf/tests/embedded_pdf.rs."
+  "output:pdf": "The Pandoc 3.14 matrix has no PDF oracle comparison. Mock-engine tests cover external engines. Native --pdf-engine=embedded has separate tests in crates/weavon-pdf/tests/embedded_pdf.rs."
 }

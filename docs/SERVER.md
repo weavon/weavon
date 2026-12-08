@@ -31,7 +31,7 @@ Native mode listens on `127.0.0.1`, so only the local computer can connect. Comp
 
 ## Endpoints
 
-Compat mode serves the Pandoc 3.14 HTTP and CGI interface. In the full server matrix recorded for v0.2.0, 67,813 of 67,828 units match Pandoc 3.13 (99.98%), with 25 of 25 parity groups equal over both HTTP and CGI and 120 of 120 contract cases passing.
+Compat mode serves the Pandoc 3.14 HTTP and CGI interface. In the full server matrix recorded for v0.2.0, 67,813 of 67,828 units match Pandoc 3.13 (99.98%), and the other 15 units are deliberate differences documented in [ISSUES.md](ISSUES.md) (`I-JSON-01`, `I-SERVER-04`, and `I-CLI-09`), with 25 of 25 parity groups equal over both HTTP and CGI and 120 of 120 contract cases passing.
 
 | Route | Mode | Behaviour |
 | --- | --- | --- |

@@ -97,6 +97,235 @@ fn writer_alternates_bullet_markers_like_pandoc() {
 }
 
 #[test]
+fn writer_always_writes_the_figure_caption_div() {
+    let figure = |blocks| {
+        Block::Figure(Box::new((
+            Attr::default(),
+            weavon_ast::Caption::default(),
+            blocks,
+        )))
+    };
+    let cases = [
+        (
+            vec![figure(vec![Block::Plain(vec![plain("a")])])],
+            "::::\na\n\n{.caption}\n:::\n:::\n\n::::\n",
+        ),
+        (vec![figure(vec![])], "::::\n{.caption}\n:::\n:::\n\n::::\n"),
+        (
+            vec![Block::Div(Box::new((
+                Attr::default(),
+                vec![figure(vec![Block::Plain(vec![plain("a")])])],
+            )))],
+            ":::::\n::::\na\n\n{.caption}\n:::\n:::\n\n::::\n\n:::::\n",
+        ),
+        // A caption that holds an empty block is not an empty caption.
+        (
+            vec![Block::Figure(Box::new((
+                Attr::default(),
+                weavon_ast::Caption {
+                    short: None,
+                    long: vec![Block::Para(vec![])],
+                },
+                vec![Block::Plain(vec![plain("a")])],
+            )))],
+            "::::\na\n\n{.caption}\n:::\n\n:::\n\n::::\n",
+        ),
+    ];
+    for (blocks, expected) in cases {
+        let doc = Pandoc {
+            blocks,
+            ..Pandoc::default()
+        };
+        assert_eq!(write(&doc, &mut Context::pure()).unwrap(), expected);
+    }
+}
+
+#[test]
+fn writer_leaves_no_trailing_space_on_empty_blocks() {
+    let para = || Block::Para(vec![plain("a")]);
+    let ordered = |items| Block::OrderedList(Box::new((Default::default(), items)));
+    let div = |blocks| Block::Div(Box::new((Attr::default(), blocks)));
+    let cases = [
+        (vec![Block::BulletList(vec![vec![]])], "-\n"),
+        (
+            vec![Block::BulletList(vec![
+                vec![],
+                vec![Block::Plain(vec![plain("a")])],
+            ])],
+            "-\n- a\n",
+        ),
+        (vec![ordered(vec![vec![]])], "1.\n"),
+        (vec![Block::BlockQuote(vec![]), para()], ">\n\na\n"),
+        (
+            vec![Block::BlockQuote(vec![Block::BlockQuote(vec![])])],
+            "> >\n",
+        ),
+        (vec![div(vec![])], ":::\n:::\n"),
+        (vec![div(vec![div(vec![])])], "::::\n:::\n:::\n\n::::\n"),
+        (
+            vec![Block::BulletList(vec![vec![div(vec![])]])],
+            "- :::\n  :::\n",
+        ),
+        (
+            vec![Block::BulletList(vec![vec![Block::Plain(vec![])]])],
+            "-\n",
+        ),
+        // Blocks that write nothing are not an empty block list.
+        (
+            vec![Block::BulletList(vec![vec![Block::Para(vec![])]])],
+            "- \n",
+        ),
+        (
+            vec![Block::BulletList(vec![vec![Block::LineBlock(vec![])]])],
+            "- \n",
+        ),
+        (
+            vec![para(), Block::BlockQuote(vec![Block::Para(vec![])]), para()],
+            "a\n\na\n",
+        ),
+        (
+            vec![
+                para(),
+                Block::BlockQuote(vec![Block::Plain(vec![])]),
+                para(),
+            ],
+            "a\n\na\n",
+        ),
+        (
+            vec![
+                para(),
+                Block::BlockQuote(vec![Block::LineBlock(vec![])]),
+                para(),
+            ],
+            "a\n\na\n",
+        ),
+        (vec![div(vec![Block::Para(vec![])])], ":::\n\n:::\n"),
+        (vec![div(vec![Block::Plain(vec![])])], ":::\n\n:::\n"),
+        (vec![div(vec![Block::LineBlock(vec![])])], ":::\n\n:::\n"),
+        // The marker keeps its space when a block quote follows plain text,
+        // or when anything follows a nested list.
+        (
+            vec![Block::BulletList(vec![vec![
+                Block::Plain(vec![]),
+                Block::BlockQuote(vec![Block::Para(vec![])]),
+            ]])],
+            "- \n",
+        ),
+        (
+            vec![Block::BulletList(vec![vec![
+                Block::Plain(vec![plain("")]),
+                Block::BlockQuote(vec![Block::Para(vec![])]),
+            ]])],
+            "- \n",
+        ),
+        (
+            vec![Block::BulletList(vec![vec![
+                Block::Plain(vec![]),
+                Block::BlockQuote(vec![Block::Plain(vec![])]),
+            ]])],
+            "- \n",
+        ),
+        (
+            vec![Block::BulletList(vec![vec![
+                Block::BulletList(vec![]),
+                Block::Para(vec![]),
+            ]])],
+            "- \n",
+        ),
+        (
+            vec![Block::BulletList(vec![vec![
+                Block::BulletList(vec![]),
+                Block::LineBlock(vec![]),
+            ]])],
+            "- \n",
+        ),
+        (
+            vec![ordered(vec![vec![
+                Block::Plain(vec![]),
+                Block::BlockQuote(vec![Block::Para(vec![])]),
+            ]])],
+            "1. \n",
+        ),
+        (
+            vec![Block::BulletList(vec![vec![
+                Block::Plain(vec![]),
+                Block::Para(vec![]),
+            ]])],
+            "-\n",
+        ),
+    ];
+    for (blocks, expected) in cases {
+        let doc = Pandoc {
+            blocks,
+            ..Pandoc::default()
+        };
+        assert_eq!(write(&doc, &mut Context::pure()).unwrap(), expected);
+    }
+}
+
+#[test]
+fn writer_keeps_marker_space_for_loose_list_and_wrapped_quote() {
+    let ordered = |items| Block::OrderedList(Box::new((Default::default(), items)));
+    let wrapper = |child| {
+        Block::Div(Box::new((
+            Attr::new("", vec![], vec![("wrapper".into(), "1".into())]),
+            vec![child],
+        )))
+    };
+    let cases = [
+        (
+            vec![Block::BulletList(vec![vec![
+                Block::Plain(vec![]),
+                wrapper(Block::BlockQuote(vec![Block::Para(vec![])])),
+            ]])],
+            "- \n",
+        ),
+        (
+            vec![Block::BulletList(vec![vec![
+                Block::Plain(vec![plain("")]),
+                wrapper(wrapper(Block::BlockQuote(vec![Block::Para(vec![])]))),
+            ]])],
+            "- \n",
+        ),
+        (
+            vec![Block::BulletList(vec![
+                vec![Block::Plain(vec![])],
+                vec![Block::BulletList(vec![]), Block::Para(vec![])],
+            ])],
+            "- \n\n- \n",
+        ),
+        (
+            vec![Block::BulletList(vec![
+                vec![Block::BulletList(vec![]), Block::Para(vec![])],
+                vec![Block::BulletList(vec![])],
+            ])],
+            "- \n\n- \n",
+        ),
+        (
+            vec![Block::BulletList(vec![
+                vec![Block::Plain(vec![]), Block::Para(vec![])],
+                vec![Block::BulletList(vec![vec![Block::Para(vec![plain("a")])]])],
+            ])],
+            "- \n\n- - a\n",
+        ),
+        (
+            vec![ordered(vec![
+                vec![Block::Plain(vec![]), Block::Para(vec![])],
+                vec![Block::BulletList(vec![vec![Block::Para(vec![plain("a")])]])],
+            ])],
+            "1. \n\n2. - a\n",
+        ),
+    ];
+    for (blocks, expected) in cases {
+        let doc = Pandoc {
+            blocks,
+            ..Pandoc::default()
+        };
+        assert_eq!(write(&doc, &mut Context::pure()).unwrap(), expected);
+    }
+}
+
+#[test]
 fn inline_attributes_and_delimiters() {
     let doc = read(
         "word{.w} [_em_]{.span} **strong** {+new+} `x`{=html}",

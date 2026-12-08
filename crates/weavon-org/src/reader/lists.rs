@@ -145,7 +145,6 @@ impl Parser<'_> {
                 }
                 if blank > 0 {
                     child.push("");
-                    loose = true;
                     blank = 0;
                 }
                 child.push(weavon_core::shared::str_from(line, item.indent + 1));
@@ -157,7 +156,8 @@ impl Parser<'_> {
                 }
                 position += 1;
             }
-            let mut blocks = self.item_blocks(&child, depth + 1)?;
+            let mut tightness = ItemTightness::default();
+            let mut blocks = self.item_blocks(&child, depth + 1, &mut tightness)?;
             if let Some(checkbox) = checkbox {
                 if let Some(Block::Para(text) | Block::Plain(text)) = blocks.first_mut() {
                     text.splice(
@@ -197,14 +197,7 @@ impl Parser<'_> {
                     }
                 }
             } else {
-                let is_list = |block: &Block| {
-                    matches!(
-                        block,
-                        Block::BulletList(_) | Block::OrderedList(_) | Block::DefinitionList(_)
-                    )
-                };
-                loose |= (blank == 1 && next_item && !blocks.last().is_some_and(is_list))
-                    || blocks.iter().skip(1).any(|block| !is_list(block));
+                loose |= tightness.loosens_list(child.len(), blank == 1, blank < 2 && next_item);
             }
             items.push(blocks);
             if blank == 2 {
@@ -246,25 +239,74 @@ impl Parser<'_> {
 }
 
 impl Parser<'_> {
-    /// Reads the blocks of a list item. The text on the line of the marker always
-    /// starts a paragraph.
-    fn item_blocks(&mut self, lines: &[&str], depth: usize) -> Result<Vec<Block>> {
+    /// Reads the blocks of a list item and records whether any paragraph at
+    /// this level makes the list loose. The text on the line of the marker
+    /// always starts a paragraph.
+    fn item_blocks(
+        &mut self,
+        lines: &[&str],
+        depth: usize,
+        tightness: &mut ItemTightness,
+    ) -> Result<Vec<Block>> {
         self.check_depth(depth)?;
-        if lines.first().is_none_or(|line| line.trim().is_empty()) {
-            return self.blocks(lines, depth);
-        }
         let boundaries = Boundaries::new(lines);
-        let end = self.paragraph_end(lines, &boundaries, 0);
-        let text = self.inlines(&lines.get(..end).unwrap_or_default().join("\n"), depth + 1)?;
         let mut blocks = Vec::new();
-        if !text.is_empty() {
-            blocks.push(Block::Para(text));
+        let mut end = 0;
+        if lines.first().is_some_and(|line| !line.trim().is_empty()) {
+            end = self.paragraph_end(lines, &boundaries, 0);
+            let text = self.inlines(&lines.get(..end).unwrap_or_default().join("\n"), depth + 1)?;
+            if !text.is_empty() {
+                blocks.push(Block::Para(text));
+                tightness.push_blocks(0, end, &blocks);
+            }
         }
         if end < lines.len() {
-            blocks.extend(self.blocks_from(lines, end, &boundaries, depth)?);
+            blocks.extend(self.item_blocks_from(lines, end, &boundaries, depth, tightness)?);
         }
         Ok(blocks)
     }
+}
+
+/// Tracks whether a paragraph at the current level of a list item makes its
+/// list loose.
+///
+/// A paragraph loosens the list when another emitted block follows it after a
+/// gap (blank line, comment, or silent block), when a non-list block follows it
+/// directly, or when it is the item's last emitted block and either trailing
+/// lines in the item or a single blank line separate it from a next item of the
+/// same list.
+#[derive(Default)]
+pub(super) struct ItemTightness {
+    loose: bool,
+    trailing_para_end: Option<usize>,
+}
+
+impl ItemTightness {
+    pub(super) fn push_blocks(&mut self, start: usize, end: usize, blocks: &[Block]) {
+        let Some(first) = blocks.first() else {
+            return;
+        };
+        if let Some(para_end) = self.trailing_para_end
+            && (start > para_end || !is_list_block(first))
+        {
+            self.loose = true;
+        }
+        self.trailing_para_end = matches!(blocks.last(), Some(Block::Para(_))).then_some(end);
+    }
+
+    fn loosens_list(&self, line_count: usize, trailing_blank: bool, next_item: bool) -> bool {
+        self.loose
+            || self
+                .trailing_para_end
+                .is_some_and(|end| next_item && (end < line_count || trailing_blank))
+    }
+}
+
+fn is_list_block(block: &Block) -> bool {
+    matches!(
+        block,
+        Block::BulletList(_) | Block::OrderedList(_) | Block::DefinitionList(_)
+    )
 }
 
 fn definition(text: &str) -> Option<(&str, &str)> {

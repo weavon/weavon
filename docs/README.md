@@ -10,20 +10,19 @@ first.
 | --- | --- |
 | [Project README](../README.md) | Project overview, status, installation, and differences from Pandoc |
 | [Native features guide](NATIVE_FEATURES.md) | User manual and examples for `x_charts`, `x_include`, `x_criticmarkup`, CSS Paged Media, Notion and Confluence importers, `weavon.yaml`, and native subcommands |
-| [Product vision and roadmap](VISION.md) | Working-backwards 1.0 announcement, full specification, and phased delivery plan |
 | [Citations](CITATIONS.md) | Built-in citation data, style and locale selection, and optional upstream CSL files |
 | [HTTP and CGI server](SERVER.md) | `weavon server` and `pandoc-server` routes, limits, and production panic profiles |
 | [Integrations](INTEGRATIONS.md) | How to use Weavon with GitHub Actions, Homebrew, Scoop, Docker, pre-commit, editors, Quarto, Python, and Node.js |
 | [Changelog](../CHANGELOG.md) | Changes by release |
 | [Security policy](../SECURITY.md) | Vulnerability reporting and security boundaries |
-| [`../PROGRESS.md`](../PROGRESS.md) | Current compatibility metrics, crate status, and next priorities |
+| [`../AGENTS.md`](../AGENTS.md) | Rules, setup, checks, and repository map for AI coding tools and new contributors |
 
 ## Architecture and design
 
 | Document | Purpose |
 | --- | --- |
 | [Architecture](ARCHITECTURE.md) | Conversion pipeline, all 61 workspace crates, shared interfaces, and reader and writer rules |
-| [`ADR.md`](ADR.md) | Architecture decision records through ADR 35 |
+| [`ADR.md`](ADR.md) | Architecture decision records through ADR 37 |
 | [`ISSUES.md`](ISSUES.md) | Known divergences from Pandoc, deliberate safety limits, and open findings |
 
 ## Verification, testing, and benchmarks
@@ -58,7 +57,7 @@ first.
 | [`init.sh`](../init.sh) | Installs the commit-msg hook, builds the workspace, and runs the tests and the baseline |
 | [`action.yml`](../action.yml) | The GitHub Action that installs `weavon` on a Linux, macOS, or Windows runner and can also put a `pandoc` command on the PATH that runs Weavon |
 | [`.pre-commit-hooks.yaml`](../.pre-commit-hooks.yaml) | Three pre-commit hooks that run `weavon lint`, `weavon fmt --check`, and `weavon fmt --write` with the `weavon` program on the PATH |
-| [`deny.toml`](../deny.toml), [`about.toml`](../about.toml) | Dependency licence policy (`cargo-deny`) and release licence report (`cargo-about`) |
+| [`deny.toml`](../deny.toml) | Dependency licence allow-list for `cargo-deny`. The release workflow checks licences with `cargo-about`. |
 | [`LICENSE-MIT`](../LICENSE-MIT), [`LICENSE-APACHE`](../LICENSE-APACHE) | Dual licence (`MIT OR Apache-2.0`) |
 
 ### Top-level directories
@@ -67,13 +66,17 @@ first.
 | --- | --- |
 | [`crates/`](../crates/) | Weavon library, format support, command-line program, and test harness. [Architecture](ARCHITECTURE.md) lists each crate by family. |
 | [`conformance/`](../conformance/README.md) | Differential test cases (`cases/`), oracle results (`expected/`), and test input files (`fixtures/`) |
-| [`spec/`](../spec/) | Pandoc 3.14 feature inventory (`inventory/`), `baseline.json`, `capabilities.json`, `corpus.json`, `pandoc-testsuite.json`, `normalizations.toml`, and `unstable.json` |
+| [`spec/`](../spec/) | Pandoc 3.14 feature inventory and oracle SHA-256 (`inventory/`), the no-regression list `baseline.json`, `capabilities.json`, `corpus.json`, and the harness settings `normalizations.toml`, `unstable.json`, and `not-applicable.json`. `pandoc-testsuite.json`, `pandoc-testsuite-baseline.json`, and `commonmark-spec.json` are records of runs against Pandoc 3.13. |
 | [`scripts/`](../scripts/) | `gate.sh`, `fuzz.sh`, `gen_inventory.py`, and the git `hooks/commit-msg` |
+| [`bindings/`](../bindings/) | The Python package (`python/`) and the Node.js package (`node/`) |
+| [`site/`](../site/) | The source and generated pages of [weavon.org](https://weavon.org/). `tools/site/build_site.py` writes the generated files. |
+| [`assets/`](../assets/) | Logo and wordmark images |
+| [`.claude/skills/verify/`](../.claude/skills/verify/SKILL.md) | End-to-end verification driver (`.claude/skills/verify/scripts/verify-weavon`) for the command line, the servers, the C ABI, and the bindings |
 | [`plugins/`](../plugins/) | Editor plugins that run the `weavon` program. The next table lists them. |
 | [`packaging/`](../packaging/) | Package manager manifests and the script that updates them. The table after the plugins lists them. |
 | [`benchmarks/`](../benchmarks/) | Benchmark definitions, inputs, and recorded results |
 | [`third_party/licences/`](../third_party/licences/) | Full upstream licence texts for all third-party material |
-| [`tools/`](../tools/) | Measurement, verification, and data preparation tools. The tools table below lists them. |
+| [`tools/`](../tools/) | Measurement, verification, and data preparation tools for the whole workspace. The tools table below lists them. A tool for one crate is in `crates/CRATE/tools/`. |
 
 ### Editor plugins
 
@@ -108,7 +111,11 @@ first.
 | `tools/commonmark-spec/` | External CommonMark 0.31.2 specification runner |
 | `tools/bench/` | Performance benchmark runner that compares Weavon with Pandoc |
 | `tools/harness-verdicts/` | Determinism checker that compares parallel harness runs |
-| `tools/commonmark-cases/` | Helper scripts that generate the CommonMark Unicode and URI scheme tables |
+| `tools/commonmark-cases/` | Generators for the CommonMark rule cases, the delimiter run matrix, and the oracle matrices, and a random differential run |
+| `tools/math-parity/` | Writers of the golden files for the math parity tests |
+| `tools/site/` | Site generator (`build_site.py`, with `--check` for CI) and the IndexNow notifier |
+| `tools/fetch-csl-locales.sh` | Installs the optional upstream CSL style and locale files into a data directory |
+| `tools/icc_gen.py` | Writes the small sRGB ICC profile that the PDF writer embeds |
 | `tools/issues_tidy.py` | Moves closed rows of `ISSUES.md` to the closed table and sorts each table (`--check` only reports) |
 
 ### Commands

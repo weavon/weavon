@@ -4,7 +4,10 @@ Each number here comes from a receipt in the repository:
 
 - `spec/capabilities.json`, `spec/corpus.json` and `spec/pandoc-testsuite.json`
   (read at build time by `build_site.py`),
-- `PROGRESS.md` (server matrix, Lua inventory, highlighting),
+- `docs/SERVER.md` and `docs/ISSUES.md` (server matrix),
+- `crates/weavon-lua/MODULES.md` (Lua API names) and
+  `spec/inventory/highlight-languages.json` (highlighting), which
+  `build_site.py` checks against `LUA` and `HIGHLIGHT_LANGUAGES`,
 - `docs/BENCHMARKS.md` (all benchmark tables and raw release JSON),
 - `README.md` (install, features, differences from Pandoc),
 - the quiet Apple M1 run for v0.3.0 on 2026-12-07 (`WALL_ROWS`, `COLD_START`,
@@ -51,7 +54,9 @@ CONFORMANCE = {
     "note": "Each of the 46 deliberate units has a GPL data part or an oracle crash.",
 }
 
-# Recorded for v0.2.0 against Pandoc 3.13 (README "Measured compatibility").
+# Recorded for v0.2.0 against Pandoc 3.13 (`docs/SERVER.md`; the 50 checks and
+# the deliberate groups are rows I-SERVER-02, I-JSON-01, I-SERVER-04 and
+# I-CLI-09 of `docs/ISSUES.md`).
 SERVER = {
     "recordedFor": "v0.2.0",
     "oracle": "Pandoc 3.13",
@@ -76,9 +81,6 @@ TESTSUITE_LABEL = "Pandoc 3.13 test suite, recorded for v0.2.0"
 
 LUA = {"equal": 468, "total": 468}
 HIGHLIGHT_LANGUAGES = 194
-HIGHLIGHT_KDE_DEFS = 62  # 62 KDE language definitions plus the shared Alerts helper (63 KDE XML files total)
-HIGHLIGHT_CLEAN_DEFS = 132
-PANDOC_HIGHLIGHT_NAMES = 194
 CRATES = 61
 CRATES_PUBLISHED = 60  # every workspace crate except the unpublished `weavon-harness`
 CRATES_FORBID_UNSAFE = 58

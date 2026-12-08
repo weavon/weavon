@@ -811,9 +811,10 @@ fn path_note(dir: &Path, path_var: &OsStr) -> String {
         _ => false,
     };
     match Pandoc::find(path_var) {
-        Pandoc::Weavon(found) if same(&found) => {
-            "Drop-in mode is on. The command pandoc now runs Weavon in Pandoc 3.13 mode.".to_owned()
-        }
+        Pandoc::Weavon(found) if same(&found) => format!(
+            "Drop-in mode is on. The command pandoc now runs Weavon in Pandoc {} mode.",
+            weavon::PANDOC_VERSION
+        ),
         Pandoc::Weavon(found) => format!(
             "Drop-in mode is on, through the link {} that comes first on the PATH.",
             found.display()

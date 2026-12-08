@@ -12,7 +12,7 @@ use crate::html::write;
 /// Short pieces of the two scripts. `concat!` keeps them out of this file.
 const MARKERS: [&str; 2] = [concat!("document", ".write("), concat!("katex", ".render(")];
 
-/// The one permitted place of a marker: the `KATEX_SCRIPT` literal (decision D7).
+/// The one permitted place of a marker: the `KATEX_SCRIPT_BODY` literal (ADR 37, decision D7).
 const PERMITTED: (&str, &str) = ("standalone.rs", concat!("katex", ".render("));
 
 fn options(case: &serde_json::Value) -> WriterOptions {

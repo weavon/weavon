@@ -6,7 +6,7 @@ We welcome bug reports, format fixes, performance work, documentation improvemen
 
 Weavon is dual-licensed under `MIT OR Apache-2.0`, while Pandoc is licensed under `GPL-2.0-or-later`. Because Weavon is an independent Rust implementation, no Pandoc code and no copyleft data may enter this repository.
 
-- Never copy, translate, or consult Pandoc's Haskell source code, Pandoc test files, or copyleft data files when writing Weavon code.
+- No person and no agent reads, translates, or copies Pandoc's Haskell source code, Pandoc test files, or copyleft data files to write Weavon code or tests. Local black-box runners (`tools/pandoc-testsuite/`, `crates/weavon-data/tests/check_csl.py`, and ignored crate parity tests under `WEAVON_PANDOC_SRC`) read a local Pandoc `test/` directory at run time to run those files as black-box inputs against Weavon and the oracle, and copy no text from those files into the repository.
 - Verify behaviour as a black box against the Pandoc 3.14 binary, the Pandoc manual, documented interfaces, and format specifications.
 - Permissively licensed companion libraries (such as `pandoc-types`, `doclayout`, `doctemplates`, `commonmark-hs`, `citeproc`, `skylighting-core`, `tagsoup`, and `hslua`) may be studied and ported under the reuse rules below.
 - The `weavon` binary never invokes Pandoc. Only `crates/weavon-harness`, `tools/`, and test suites run the Pandoc oracle (`$WEAVON_ORACLE_PANDOC`).
@@ -37,9 +37,9 @@ Keep pull requests small, focused, and easy to review.
 
 ```sh
 cargo fmt --all -- --check
-cargo test -p <crate>
-cargo clippy -p <crate> --all-targets -- -D warnings
-RUSTDOCFLAGS="-D warnings" cargo doc -p <crate> --no-deps
+cargo test -p CRATE
+cargo clippy -p CRATE --all-targets -- -D warnings
+RUSTDOCFLAGS="-D warnings" cargo doc -p CRATE --no-deps
 ```
 
 For workspace-wide verification, run `scripts/gate.sh` from the repository root.
@@ -73,11 +73,14 @@ The harness and measurement tools read these optional environment variables.
 | Variable | Content |
 | --- | --- |
 | `WEAVON_ORACLE_PANDOC` | The pinned Pandoc 3.14 binary used as the black-box test oracle |
-| `WEAVON_PANDOC_SRC` | A local Pandoc 3.13 source tree for running its external test suite |
+| `WEAVON_PANDOC_SRC` | A local Pandoc source tree. `tools/pandoc-testsuite/` discovers and runs command, golden, and reader cases from `test/`, `crates/weavon-data/tests/check_csl.py` replays citation commands from `test/command/*.md` under `--upstream` and `--upstream-locales`, `crates/weavon-html/tools/classes.py` and `tools/measure/suites/defaults.py` read `MANUAL.txt` for candidate names, and ignored crate parity tests run fixtures from `test/` and `data/default.csl` against Weavon and the oracle. None of them copies Pandoc text into tracked files. |
 | `WEAVON_CORPUS` | Directory for the downloaded real-document corpus |
-| `WEAVON_ENV` | Directory for runs, indexes, and temporary files (defaults to `../env`) |
+| `WEAVON_ENV` | Directory for runs, indexes, and temporary files (defaults to `../env`, a folder next to the clone) |
+| `WEAVON_RUNS` | Directory for the run records of `tools/measure/` (defaults to a folder in `WEAVON_ENV`) |
+| `WEAVON_CACHE` | Directory for cached oracle results of the measurement suites |
+| `WEAVON_ENV_FILE` | A shell file that `init.sh` reads first, for example to set `CARGO_HOME`. Without it, `init.sh` reads `.local/env.sh` when that file exists. |
 
-Set `GHCRTS="-M3g"` to cap the oracle heap. When Pandoc exits with `Heap exhausted` (exit code 251), the oracle hit its own limit and the result is not a Weavon failure. Run heavy or adversarial inputs through `tools/measure/bin/limit-run`. On a machine with limited memory, set `CARGO_BUILD_JOBS=2` and `RUST_TEST_THREADS=3`.
+Set `GHCRTS="-M3g"` to cap the oracle heap. When Pandoc exits with `Heap exhausted` (exit code 251), the oracle hit its own limit and the result is not a Weavon failure. On macOS, run heavy or adversarial inputs through `tools/measure/bin/limit-run MAX_MB SECONDS COMMAND`. On a machine with limited memory, set `CARGO_BUILD_JOBS=2` and `RUST_TEST_THREADS=3`.
 
 Two native commands help you test a build in real pipelines. `weavon init` writes a starter `weavon.yaml` with `web`, `pdf`, and `llm` profiles for testing native mode. `weavon setup --as-pandoc` creates a `pandoc` link to `weavon` so scripts that call `pandoc` run Weavon in compat mode, and `weavon setup --unlink` removes that link only when it points to `weavon`. The conformance harness finds the oracle solely through `WEAVON_ORACLE_PANDOC` or `--oracle`, so a `pandoc` link on `PATH` never replaces the oracle.
 
@@ -137,9 +140,23 @@ The case format is documented in [`../conformance/README.md`](../conformance/REA
 
 Each crate keeps its fuzz targets in `crates/CRATE/fuzz/`. Follow the layout of `crates/weavon-ast/fuzz/` and add small starter inputs in `fuzz/seeds/TARGET/`. Because fuzz crates are not workspace members, add each new fuzz crate to the `exclude` list in the root `Cargo.toml`.
 
+## Releases
+
+Only maintainers make a release. A tag `vX.Y.Z` on `main` starts three workflows. `release.yml` builds the archives and the GitHub Release, `publish.yml` publishes the crates and the Python, Node.js, and VS Code packages, and `docker.yml` builds the container image.
+
+1. Set the new version in the manifests. The `verify-version` job of `release.yml` and `publish.yml` stops when one of them is different from the tag.
+   - `Cargo.toml` (`[workspace.package]` and each `weavon-*` line in `[workspace.dependencies]`)
+   - `bindings/python/pyproject.toml` and `bindings/python/native/Cargo.toml`
+   - `bindings/node/package.json` and `bindings/node/native/Cargo.toml`
+   - `plugins/vscode/package.json`
+2. Set the same version in the files that no job checks. These are `CITATION.cff`, the `WEAVON_VERSION` default in `Dockerfile`, and the `version` default in `action.yml`.
+3. Move the `[Unreleased]` entries of `CHANGELOG.md` under a heading for the new version, and add the link reference for it.
+4. Run `scripts/gate.sh`, then push the tag.
+5. When the GitHub Release exists, run `python3 packaging/update_manifests.py vX.Y.Z SHA256SUMS.txt` with the checksum file of the release. The script updates `packaging/homebrew/weavon.rb` and `packaging/scoop/weavon.json`. Update `packaging/winget/` and `packaging/homebrew-core/weavon.rb` by hand, because the script does not change them.
+
 ## Commits
 
-Use conventional commit messages such as `feat(readers): add docx reader` or `fix(pdf): clamp table column widths`. Keep commit messages free of co-author trailers and tool attribution lines. Running `init.sh` installs a `commit-msg` hook that strips those lines automatically.
+Use conventional commit messages such as `feat(readers): add docx reader` or `fix(pdf): clamp table column widths`. Keep commit messages free of AI co-author trailers and tool attribution lines. Running `init.sh` installs a `commit-msg` hook that strips those trailers automatically when Git `core.hooksPath` is unset.
 
 ## Text style
 

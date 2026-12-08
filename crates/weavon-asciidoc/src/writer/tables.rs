@@ -149,7 +149,6 @@ impl Renderer<'_> {
         let mut occupied = vec![0; table.col_specs.len()];
         for (index, row) in rows.iter().enumerate() {
             output.push(literal(self.row(
-                table,
                 row,
                 index,
                 &mut occupied,
@@ -163,7 +162,6 @@ impl Renderer<'_> {
     #[allow(clippy::too_many_arguments)]
     fn row(
         &mut self,
-        table: &Table,
         cells: &[Placement<'_>],
         index: usize,
         occupied: &mut [usize],
@@ -206,13 +204,7 @@ impl Renderer<'_> {
             if cols > 1 || rows > 1 {
                 prefix.push('+');
             }
-            if table
-                .col_specs
-                .get(col)
-                .is_none_or(|spec| spec.align != align)
-            {
-                prefix.push_str(alignment(align));
-            }
+            prefix.push_str(alignment(align));
             if complex {
                 prefix.push('a');
             }

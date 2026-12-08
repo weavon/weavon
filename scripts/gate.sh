@@ -1,8 +1,8 @@
 #!/bin/sh
 # Runs the mechanical checks of the merge gate: format, lints, documentation,
 # tests and the conformance harness against the baseline.
-# The gate also needs mutation tests, coverage, fuzzing, benchmarks and two
-# reviews. See docs/CONTRIBUTING.md.
+# The full merge gate in docs/CONTRIBUTING.md also asks for mutation tests,
+# coverage, fuzzing, benchmarks and independent review of major changes.
 #
 # Usage: scripts/gate.sh                 the checks
 #        scripts/gate.sh --update-spec   the checks, and when they pass, write
@@ -25,6 +25,16 @@ esac
 step() {
   echo "gate: $1 ($(date -u +%H:%M:%S) UTC)"
 }
+
+if ! command -v python3 >/dev/null 2>&1; then
+  echo "gate: Python 3.11 or later is required, and python3 is not on PATH" >&2
+  exit 1
+fi
+if ! python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)'; then
+  python_version="$(python3 -c 'import sys; print("%d.%d" % sys.version_info[:2])')"
+  echo "gate: Python 3.11 or later is required (found Python $python_version)" >&2
+  exit 1
+fi
 
 step "format"
 cargo fmt --all -- --check

@@ -110,7 +110,8 @@ files/media/` to run those cases and inspect their reports.
   Do not edit them by hand. If a result from the oracle looks wrong, record it
   in `docs/ISSUES.md`.
 - `spec/baseline.json` lists the units that pass on `main`. A change must not
-  make one of them fail. Only the coordinator updates the baseline, after a merge.
+  make one of them fail. After a merge, a maintainer updates the baseline with
+  `scripts/gate.sh --update-spec`.
 - The harness runs each program with a fixed environment and a fixed clock
   (`SOURCE_DATE_EPOCH=1700000000`), under the program name `pandoc`.
 - A stored result belongs to one command line, one standard input, one set
