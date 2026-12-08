@@ -1,0 +1,233 @@
+name: Benchmarks
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "GitHub release tag to inspect for 7-target binary and archive sizes"
+        required: false
+        default: "v0.3.0"
+      conversion_runs:
+        description: "Interleaved timed runs for cold-start and conversion workloads"
+        required: false
+        default: "15"
+      pdf_runs:
+        description: "Interleaved timed runs for the 5-engine PDF comparison"
+        required: false
+        default: "11"
+      wasm_runs:
+        description: "Interleaved timed runs for WebAssembly speed workloads"
+        required: false
+        default: "20"
+  push:
+    tags: ['v*']
+    branches: ['bench/result-files']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: benchmarks-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  benchmark:
+    name: Benchmark (${{ matrix.platform_id }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform_id: macos-arm64
+            runner: macos-15
+            target: aarch64-apple-darwin
+            pandoc_url: https://github.com/jgm/pandoc/releases/download/3.14/pandoc-3.14-arm64-macOS.zip
+            pandoc_sha256: 58d6593884fec9d4424b641b92503c316d9c36decb2891ff8d73ae74dd3b6304
+            pandoc_ext: zip
+            typst_url: https://github.com/typst/typst/releases/download/v0.15.1/typst-aarch64-apple-darwin.tar.xz
+            typst_sha256: 48f62ed034aa3a7978309579ac6ca00045e2ef0da73114e8af27cfd8e74dc05a
+            tectonic_url: https://github.com/tectonic-typesetting/tectonic/releases/download/tectonic%400.17.0/tectonic-0.17.0-aarch64-apple-darwin.tar.gz
+            tectonic_sha256: a3f1cac7c5678f01661a92212f58480ae3b0634115d880dbc59e2953ded45667
+          - platform_id: linux-x86_64
+            runner: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+            pandoc_url: https://github.com/jgm/pandoc/releases/download/3.14/pandoc-3.14-linux-amd64.tar.gz
+            pandoc_sha256: c5f4720cdefb3f7bdc5d07202ef579feef0d1370773c873804dd8fdaa8c4f1b8
+            pandoc_ext: tar.gz
+            typst_url: https://github.com/typst/typst/releases/download/v0.15.1/typst-x86_64-unknown-linux-musl.tar.xz
+            typst_sha256: a6d077d0a95eed5a2eba715b2dae06be954f624ccbf85758a03f389ded33118c
+            tectonic_url: https://github.com/tectonic-typesetting/tectonic/releases/download/tectonic%400.17.0/tectonic-0.17.0-x86_64-unknown-linux-musl.tar.gz
+            tectonic_sha256: 8533d07f9ccbd7a65824b9e0459041bca34af1eb33daba48f59215593753a3b7
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Install Rust toolchain and wasm32 target
+        run: |
+          rustup show
+          rustup target add "${{ matrix.target }}" wasm32-unknown-unknown
+
+      - uses: Swatinem/rust-cache@401aff9a7a08acb9d27b64936a90db81024cff97 # v2.8.2
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22.14.0"
+
+      - name: Install Pandoc 3.14, Typst 0.15.1, and Tectonic 0.17.0 with SHA-256 checks
+        shell: bash
+        env:
+          PANDOC_URL: ${{ matrix.pandoc_url }}
+          PANDOC_SHA256: ${{ matrix.pandoc_sha256 }}
+          PANDOC_EXT: ${{ matrix.pandoc_ext }}
+          TYPST_URL: ${{ matrix.typst_url }}
+          TYPST_SHA256: ${{ matrix.typst_sha256 }}
+          TECTONIC_URL: ${{ matrix.tectonic_url }}
+          TECTONIC_SHA256: ${{ matrix.tectonic_sha256 }}
+        run: |
+          set -euo pipefail
+          TOOLS_DIR="$RUNNER_TEMP/bench-tools"
+          BIN_DIR="$TOOLS_DIR/bin"
+          mkdir -p "$TOOLS_DIR" "$BIN_DIR"
+
+          download_and_verify() {
+            local url="$1"
+            local expected="$2"
+            local out="$3"
+            curl --fail --location --retry 3 --silent --show-error -o "$out" "$url"
+            python3 - "$out" "$expected" <<'PY'
+          import hashlib, pathlib, sys
+          path = pathlib.Path(sys.argv[1])
+          expected = sys.argv[2].lower()
+          actual = hashlib.sha256(path.read_bytes()).hexdigest().lower()
+          if actual != expected:
+              sys.exit(f"SHA-256 mismatch for {path.name}: expected {expected}, got {actual}")
+          print(f"Verified SHA-256 for {path.name}: {actual}")
+          PY
+          }
+
+          # 1. Pandoc 3.14
+          pandoc_arc="$TOOLS_DIR/pandoc.$PANDOC_EXT"
+          download_and_verify "$PANDOC_URL" "$PANDOC_SHA256" "$pandoc_arc"
+          mkdir -p "$TOOLS_DIR/pandoc"
+          if [ "$PANDOC_EXT" = "zip" ]; then
+            unzip -q "$pandoc_arc" -d "$TOOLS_DIR/pandoc"
+          else
+            tar -xzf "$pandoc_arc" -C "$TOOLS_DIR/pandoc"
+          fi
+          pandoc_bin="$(find "$TOOLS_DIR/pandoc" -type f -name pandoc | head -n 1)"
+          chmod +x "$pandoc_bin"
+          cp "$pandoc_bin" "$BIN_DIR/pandoc"
+
+          # 2. Typst 0.15.1
+          typst_arc="$TOOLS_DIR/typst.tar.xz"
+          download_and_verify "$TYPST_URL" "$TYPST_SHA256" "$typst_arc"
+          mkdir -p "$TOOLS_DIR/typst"
+          tar -xJf "$typst_arc" -C "$TOOLS_DIR/typst"
+          typst_bin="$(find "$TOOLS_DIR/typst" -type f -name typst | head -n 1)"
+          chmod +x "$typst_bin"
+          cp "$typst_bin" "$BIN_DIR/typst"
+
+          # 3. Tectonic 0.17.0
+          tectonic_arc="$TOOLS_DIR/tectonic.tar.gz"
+          download_and_verify "$TECTONIC_URL" "$TECTONIC_SHA256" "$tectonic_arc"
+          mkdir -p "$TOOLS_DIR/tectonic"
+          tar -xzf "$tectonic_arc" -C "$TOOLS_DIR/tectonic"
+          tectonic_bin="$(find "$TOOLS_DIR/tectonic" -type f -name tectonic | head -n 1)"
+          chmod +x "$tectonic_bin"
+          cp "$tectonic_bin" "$BIN_DIR/tectonic"
+
+          "$BIN_DIR/pandoc" --version | head -n 1
+          "$BIN_DIR/typst" --version
+          "$BIN_DIR/tectonic" --version
+          node --version
+
+      - name: Build stripped Weavon dist binary
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+          WEAVON_ZOPFLI: "1"
+        run: |
+          set -euo pipefail
+          if [[ "$TARGET" == *-unknown-linux-* ]]; then
+            export WEAVON_DIST_LINK=1
+            host="$(rustc -vV | sed -n 's/^host: //p')"
+            gcc_ld="$(rustc --print sysroot)/lib/rustlib/$host/bin/gcc-ld"
+            test -x "$gcc_ld/ld.lld" || { echo "missing bundled lld at $gcc_ld/ld.lld"; exit 1; }
+            export RUSTFLAGS="-C link-arg=-B$gcc_ld -C link-arg=-fuse-ld=lld"
+          elif [[ "$TARGET" == aarch64-apple-darwin ]]; then
+            export MACOSX_DEPLOYMENT_TARGET=12.0
+            export RUSTFLAGS="-Cllvm-args=-homogeneous-prolog-epilog -Cllvm-args=-machine-outliner-reruns=1"
+          fi
+          export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}/registry/src/= --remap-path-prefix=${GITHUB_WORKSPACE:-$(pwd)}=w"
+          cargo build --locked --profile dist --target "$TARGET" -p weavon-cli --bin weavon
+          "target/$TARGET/dist/weavon" --version
+
+      - name: Build WebAssembly bundles (core dist, core dist-wasm, pdf dist-wasm)
+        shell: bash
+        run: |
+          set -euo pipefail
+          WASM_DIR="$RUNNER_TEMP/wasm-bundles"
+          mkdir -p "$WASM_DIR"
+
+          cargo build --locked --profile dist -p weavon-wasm --target wasm32-unknown-unknown
+          cp target/wasm32-unknown-unknown/dist/weavon_wasm.wasm "$WASM_DIR/core-dist.wasm"
+
+          cargo build --locked --profile dist-wasm -p weavon-wasm --target wasm32-unknown-unknown
+          cp target/wasm32-unknown-unknown/dist-wasm/weavon_wasm.wasm "$WASM_DIR/core-dist-wasm.wasm"
+
+          cargo build --locked --profile dist-wasm -p weavon-wasm --features pdf --target wasm32-unknown-unknown
+          cp target/wasm32-unknown-unknown/dist-wasm/weavon_wasm.wasm "$WASM_DIR/pdf-dist-wasm.wasm"
+
+          ls -la "$WASM_DIR"
+
+      - name: Run full benchmark suite
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+          PLATFORM_ID: ${{ matrix.platform_id }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && github.ref_name || inputs.release_tag || 'v0.3.0' }}
+          CONVERSION_RUNS: ${{ inputs.conversion_runs || '15' }}
+          PDF_RUNS: ${{ inputs.pdf_runs || '11' }}
+          WASM_RUNS: ${{ inputs.wasm_runs || '20' }}
+        run: |
+          set -euo pipefail
+          BIN_DIR="$RUNNER_TEMP/bench-tools/bin"
+          WASM_DIR="$RUNNER_TEMP/wasm-bundles"
+          SHORT_SHA="$(git rev-parse --short=7 HEAD)"
+          OUT_DIR="bench-results"
+          mkdir -p "$OUT_DIR"
+          OUT_FILE="$OUT_DIR/${SHORT_SHA}-${PLATFORM_ID}.json"
+
+          python3 -B tools/bench/suite.py \
+            --weavon "target/$TARGET/dist/weavon" \
+            --profile dist \
+            --pandoc "$BIN_DIR/pandoc" \
+            --typst "$BIN_DIR/typst" \
+            --tectonic "$BIN_DIR/tectonic" \
+            --node "$(which node)" \
+            --wasm-core-dist "$WASM_DIR/core-dist.wasm" \
+            --wasm-core-dist-wasm "$WASM_DIR/core-dist-wasm.wasm" \
+            --wasm-pdf-dist-wasm "$WASM_DIR/pdf-dist-wasm.wasm" \
+            --release-tag "$RELEASE_TAG" \
+            --conversion-runs "$CONVERSION_RUNS" \
+            --pdf-runs "$PDF_RUNS" \
+            --wasm-runs "$WASM_RUNS" \
+            --out "$OUT_FILE"
+
+      - name: Upload benchmark result artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: benchmark-results-${{ matrix.platform_id }}
+          path: bench-results/*.json
+          if-no-files-found: error
+          retention-days: 90
