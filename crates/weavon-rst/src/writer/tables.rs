@@ -345,6 +345,7 @@ impl Layout {
                     + (c.end - c.start - 1) * 3;
                 c.doc
                     .render(Some(width))
+                    .trim_end_matches('\n')
                     .split('\n')
                     .map(str::to_owned)
                     .collect::<Vec<_>>()

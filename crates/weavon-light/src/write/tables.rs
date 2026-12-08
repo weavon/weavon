@@ -18,10 +18,11 @@ impl<'a, 'd> State<'a, 'd> {
             Format::Textile => TableMode::Textile,
             Format::Haddock => return self.grid_table(table, true, None),
             Format::Muse
-                if table
-                    .col_specs
-                    .iter()
-                    .any(|col| col.width != ColWidth::ColWidthDefault) =>
+                if columns < 2
+                    || table
+                        .col_specs
+                        .iter()
+                        .any(|col| col.width != ColWidth::ColWidthDefault) =>
             {
                 return self.grid_table(table, false, None);
             }
@@ -56,8 +57,16 @@ impl<'a, 'd> State<'a, 'd> {
             let mut rendered = Vec::new();
             for cell in row.cells.iter().take(columns) {
                 let doc = self.blocks(&cell.content)?;
-                let content = doc.render_limited(remaining).ok_or_else(output_limit)?;
+                let mut content = doc.render_limited(remaining).ok_or_else(output_limit)?;
                 remaining -= content.len();
+                if mode == TableMode::T2t {
+                    if matches!(cell.content.as_slice(), [Block::Plain(_)])
+                        && let Some(stripped) = content.strip_suffix("\\\\\n")
+                    {
+                        content = stripped.to_owned();
+                    }
+                    content = content.replace('\n', " ");
+                }
                 if let Some(docs) = &mut muse_docs {
                     docs.push((std::ptr::from_ref(cell), doc));
                 }
@@ -105,7 +114,7 @@ impl<'a, 'd> State<'a, 'd> {
                             }
                         };
                         line.push_str(prefix);
-                        line.push_str(field);
+                        line.push_str(field.trim_end_matches('\n'));
                         line.push('|');
                     }
                     line
@@ -133,10 +142,7 @@ impl<'a, 'd> State<'a, 'd> {
                         &(row
                             .iter()
                             .enumerate()
-                            .map(|(i, s)| {
-                                let single = s.split_whitespace().collect::<Vec<_>>().join(" ");
-                                pad(&single, widths[i], aligns[i])
-                            })
+                            .map(|(i, s)| pad(s, widths[i], aligns[i]))
                             .collect::<Vec<_>>()
                             .join("|")),
                         "|",

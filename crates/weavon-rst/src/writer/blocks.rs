@@ -2,7 +2,7 @@ use crate::CrateResult as Result;
 use weavon_ast::{Attr, Block, Caption, Inline, ListAttributes, ListNumberDelim, ListNumberStyle};
 use weavon_core::Extension;
 use weavon_core::shared::auto_identifier;
-use weavon_layout::{Doc, hang, literal, nest, prefixed, real_length, vcat};
+use weavon_layout::{Doc, hang, literal, nest, nowrap, prefixed, real_length, vcat};
 
 use super::Writer;
 use super::inlines::image_options;
@@ -72,9 +72,7 @@ impl Writer<'_> {
 
     fn block(&mut self, block: &Block, depth: usize, heading_level: Option<i64>) -> Result<Doc> {
         Ok(match block {
-            Block::Plain(ils) | Block::Para(ils)
-                if ils.iter().any(|i| matches!(i, Inline::LineBreak)) =>
-            {
+            Block::Para(ils) if ils.iter().any(|i| matches!(i, Inline::LineBreak)) => {
                 let mut out = Vec::new();
                 for (idx, line) in ils.split(|i| matches!(i, Inline::LineBreak)).enumerate() {
                     if idx > 0 && line.is_empty() {
@@ -97,7 +95,7 @@ impl Writer<'_> {
                 if ils.is_empty() {
                     return Ok(Doc::default());
                 }
-                let title = self.inlines(ils, depth)?;
+                let title = nowrap(self.inlines(ils, depth)?);
                 if depth > 1 {
                     let directive = literal(".. rubric:: ") + title;
                     let name = if attr.id.is_empty() {
@@ -152,7 +150,7 @@ impl Writer<'_> {
                 let mut out = Doc::default();
                 let mut blank = false;
                 for (term, defs) in items {
-                    let term = self.inlines(term, depth)?;
+                    let term = nowrap(self.inlines(term, depth)?);
                     let mut definitions = Doc::default();
                     let mut loose = false;
                     for blocks in defs {

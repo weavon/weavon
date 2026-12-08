@@ -160,15 +160,30 @@ impl<'a, 'd> State<'a, 'd> {
                 }
             }
             Block::LineBlock(lines) => {
-                let mut docs = Vec::new();
-                for xs in lines {
-                    docs.push(self.inlines(xs)?);
-                }
-                let body = layout::vcat(docs);
                 if f == Muse {
-                    literal("<verse>").above(body).above(literal("</verse>"))
+                    let prev = std::mem::replace(&mut self.muse_single_line, true);
+                    let mut docs = Vec::new();
+                    for xs in lines {
+                        docs.push(literal("> ") + layout::nowrap(self.inlines(xs)?));
+                    }
+                    self.muse_single_line = prev;
+                    layout::vcat(docs)
+                } else if matches!(f, Textile | T2t) {
+                    let sep = if f == T2t { "\\\\\n" } else { "\n" };
+                    let mut out = Doc::default();
+                    for (index, xs) in lines.iter().enumerate() {
+                        if index > 0 {
+                            out += literal(sep);
+                        }
+                        out += self.inlines(xs)?;
+                    }
+                    out
                 } else {
-                    body
+                    let mut docs = Vec::new();
+                    for xs in lines {
+                        docs.push(self.inlines(xs)?);
+                    }
+                    layout::vcat(docs)
                 }
             }
             Block::BlockQuote(blocks) => {
@@ -222,10 +237,11 @@ impl<'a, 'd> State<'a, 'd> {
                 let start = html.lines().next().unwrap_or("<figure>");
                 let mut figure = literal(start);
                 if !caption.long.is_empty() {
-                    figure = figure
-                        .above_blank(literal("<figcaption>"))
-                        .above_blank(self.blocks(&caption.long)?)
-                        .above_blank(literal("</figcaption>"));
+                    figure = figure.above_blank(literal("<figcaption>"))
+                        + literal("\n\n")
+                        + self.blocks(&caption.long)?
+                        + literal("\n\n")
+                        + literal("</figcaption>");
                 }
                 let blanks = if matches!(contents.last(), Some(Block::Plain(_))) {
                     1
@@ -280,8 +296,23 @@ impl<'a, 'd> State<'a, 'd> {
 
     fn header(&mut self, level: i64, attr: &Attr, xs: &'d [Inline]) -> Result<Doc> {
         let marker_count = usize::try_from(level.clamp(1, 6)).unwrap_or(1);
+        let prev = std::mem::replace(&mut self.muse_single_line, self.format == Format::Muse);
         let doc = self.inlines(xs)?;
-        let title = self.render_unwrapped(&doc)?;
+        self.muse_single_line = prev;
+        let title = if matches!(self.format, Format::Haddock | Format::Muse) {
+            let mut rendered = self.render_unwrapped(&layout::nowrap(doc))?;
+            if self.format == Format::Haddock {
+                if matches!(xs.first(), Some(Inline::LineBreak)) {
+                    rendered.insert(0, '\n');
+                }
+                while rendered.ends_with('\n') {
+                    rendered.pop();
+                }
+            }
+            rendered
+        } else {
+            self.render_unwrapped(&doc)?
+        };
         let id = &attr.id;
         Ok(literal(match self.format {
             Format::Textile => weavon_data::concat5(
@@ -465,6 +496,10 @@ impl<'a, 'd> State<'a, 'd> {
                         literal(prefix.trim_end()).above(body)
                     } else if self.format == Textile {
                         literal(prefix.as_str()) + body
+                    } else if self.format == T2t {
+                        let rendered = self.render_unwrapped(&body)?;
+                        let trimmed = rendered.trim_end_matches([' ', '\n']);
+                        literal(prefix.as_str()) + literal(trimmed)
                     } else {
                         self.charge_indent(prefix.len(), breaks)?;
                         layout::hang(prefix.len(), literal(prefix.as_str()), body)
@@ -528,7 +563,17 @@ impl<'a, 'd> State<'a, 'd> {
                     self.charge_generated(self.columns)?;
                     literal(self.vim_tag(&label, &attr.id, true))
                 }
-                _ => self.inlines(term)?,
+                _ => {
+                    let prev =
+                        std::mem::replace(&mut self.muse_single_line, self.format == Format::Muse);
+                    let doc = self.inlines(term)?;
+                    self.muse_single_line = prev;
+                    if matches!(self.format, Format::Muse | Format::Vimdoc) {
+                        layout::nowrap(doc)
+                    } else {
+                        doc
+                    }
+                }
             };
             let mut row = match self.format {
                 Format::Textile => literal("<dt>") + term + literal("</dt>"),
@@ -550,7 +595,13 @@ impl<'a, 'd> State<'a, 'd> {
                     for (i, block) in blocks.iter().enumerate() {
                         let rendered = self.block(block)?;
                         body = if i == 0 {
-                            body.above(layout::nest(2, rendered))
+                            if matches!(block, Block::OrderedList(..) | Block::BulletList(_)) {
+                                body.above(layout::nest(2, rendered))
+                            } else {
+                                let text = self.render_unwrapped(&rendered)?;
+                                let trimmed = text.trim_end_matches([' ', '\n']);
+                                body.above(literal("  ") + literal(trimmed))
+                            }
                         } else if matches!(block, Block::BlockQuote(_)) {
                             body.above_blank(rendered)
                         } else if matches!(block, Block::OrderedList(..) | Block::BulletList(_)) {

@@ -25,10 +25,12 @@ impl<'a, 'd> State<'a, 'd> {
             id,
             "*",
         );
+        let label_width =
+            display_width(label).saturating_add(label.bytes().filter(|&b| b == b'\n').count());
         let gap = self
             .columns
             .saturating_add(2)
-            .saturating_sub(display_width(label).saturating_add(display_width(&tag)));
+            .saturating_sub(label_width.saturating_add(display_width(&tag)));
         if gap == 0 && wrap {
             let label =
                 layout::hsep(label.split_whitespace().map(literal)).render(Some(self.columns));
@@ -50,10 +52,41 @@ impl<'a, 'd> State<'a, 'd> {
         caption: &str,
         mut widths: Vec<usize>,
     ) -> Result<String> {
+        let has_multiline_para = table
+            .head
+            .rows
+            .iter()
+            .chain(
+                table
+                    .bodies
+                    .iter()
+                    .flat_map(|body| body.head.iter().chain(&body.body)),
+            )
+            .chain(&table.foot.rows)
+            .flat_map(|row| &row.cells)
+            .any(|cell| {
+                cell.content.iter().any(|block| {
+                    matches!(block, Block::Para(inlines) if inlines.contains(&weavon_ast::Inline::LineBreak))
+                })
+            });
+        if has_multiline_para {
+            return Ok("[TABLE]".into());
+        }
+        let multiline = rows.iter().flatten().any(|text| text.contains('\n'));
         let relative = table
             .col_specs
             .iter()
             .any(|col| col.width != ColWidth::ColWidthDefault);
+        if multiline && !relative {
+            for (i, width) in widths.iter_mut().enumerate() {
+                *width = rows
+                    .iter()
+                    .flat_map(|row| row[i].trim_matches('\n').split('\n'))
+                    .map(display_width)
+                    .max()
+                    .unwrap_or(0);
+            }
+        }
         for (i, (width, spec)) in widths.iter_mut().zip(&table.col_specs).enumerate() {
             let padding = usize::from(spec.align != Alignment::AlignDefault) * 2;
             if let ColWidth::ColWidth(fraction) = spec.width {
@@ -82,7 +115,7 @@ impl<'a, 'd> State<'a, 'd> {
         for (index, (row, header)) in rows.iter().zip(headers).enumerate() {
             if index > 0 {
                 out.push('\n');
-                if relative {
+                if relative || multiline {
                     out.push('\n');
                 }
             }
@@ -92,6 +125,11 @@ impl<'a, 'd> State<'a, 'd> {
                 .map(|(text, &width)| {
                     if relative {
                         wrap_cell(text, width)
+                    } else if multiline {
+                        text.trim_matches('\n')
+                            .split('\n')
+                            .map(str::to_owned)
+                            .collect()
                     } else {
                         vec![text.clone()]
                     }
@@ -128,6 +166,7 @@ impl<'a, 'd> State<'a, 'd> {
                 }
             }
         }
+        let caption = caption.trim_matches('\n');
         if !caption.is_empty() {
             out.push_str("\n\n");
             out.push_str(&indent_text(caption, 4));

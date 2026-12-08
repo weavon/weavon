@@ -61,7 +61,15 @@ pub(crate) fn write(
     state.top_level = true;
     let body = state.blocks(&doc.blocks)?;
     let notes = state.footnotes(doc.blocks.last())?;
-    let mut body = state.render_body(&layout::chomp(body + notes))?;
+    let mut body = if matches!(format, Format::Textile | Format::T2t) {
+        let mut rendered = state.render_body(&(body + notes))?;
+        if state.notes.is_empty() && matches!(doc.blocks.last(), Some(Block::Plain(_))) {
+            rendered.truncate(rendered.trim_end_matches('\n').len());
+        }
+        rendered
+    } else {
+        state.render_body(&layout::chomp(body + notes))?
+    };
     let trailing_lines = match format {
         Format::T2t if matches!(doc.blocks.last(), Some(Block::Figure(b)) if !b.1.long.is_empty()) => {
             2
@@ -72,6 +80,7 @@ pub(crate) fn write(
         {
             2
         }
+        Format::T2t if options.template.is_none() && body.ends_with('\n') => 1,
         Format::Textile => {
             if state.notes.is_empty()
                 && let Some(Block::CodeBlock(b)) = doc.blocks.last()
@@ -79,6 +88,16 @@ pub(crate) fn write(
             {
                 let (_, code) = &**b;
                 1 + usize::from(code.ends_with('\n')) + usize::from(options.template.is_none())
+            } else if state.notes.is_empty()
+                && matches!(
+                    doc.blocks.last(),
+                    Some(Block::BlockQuote(quote))
+                        if matches!(quote.as_slice(), [Block::Para(_)] | [Block::Plain(_)])
+                )
+            {
+                2 + usize::from(options.template.is_none())
+            } else if state.notes.is_empty() && options.template.is_none() && body.ends_with('\n') {
+                1
             } else {
                 state.notes.last().map_or(0, |note| {
                     textile_note_spacing(note.blocks.last(), note.compact)
@@ -140,6 +159,8 @@ struct State<'a, 'd> {
     vim_prefix: String,
     top_level: bool,
     textile_definition: bool,
+    in_inline: bool,
+    muse_single_line: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -170,6 +191,8 @@ impl<'a, 'd> State<'a, 'd> {
             vim_prefix: String::new(),
             top_level: false,
             textile_definition: false,
+            in_inline: false,
+            muse_single_line: false,
         }
     }
 

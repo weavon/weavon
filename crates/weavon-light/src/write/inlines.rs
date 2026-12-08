@@ -17,12 +17,17 @@ impl<'a, 'd> State<'a, 'd> {
             let start = index;
             index += 1;
             if self.format == Format::Muse {
+                if start == 0 && !self.in_inline && matches!(x, Inline::Space | Inline::SoftBreak) {
+                    out += literal("<verbatim></verbatim>");
+                }
                 if let Inline::Emph(items) = x {
+                    let prev_inline = std::mem::replace(&mut self.in_inline, true);
                     let mut body = self.inlines(items)?;
                     while let Some(Inline::Emph(items)) = xs.get(index) {
                         body += self.inlines(items)?;
                         index += 1;
                     }
+                    self.in_inline = prev_inline;
                     let previous = start.checked_sub(1).and_then(|pos| xs.get(pos));
                     let next = xs.get(index);
                     let (open, close) = if muse_emph_tag(previous, next) {
@@ -58,21 +63,31 @@ impl<'a, 'd> State<'a, 'd> {
         let f = self.format;
         let doc = match x {
             Inline::Str(s) => literal(escape(f, s)),
-            Inline::Space => self.breaking_space(),
-            Inline::SoftBreak => {
-                if f != Textile && self.options.wrap_text == WrapOption::WrapPreserve {
-                    layout::cr()
+            Inline::Space => {
+                if matches!(f, T2t | Textile) {
+                    literal(" ")
                 } else {
                     self.breaking_space()
                 }
             }
-            Inline::LineBreak => {
-                literal(match f {
-                    Muse => "<br>",
-                    T2t => "\\\\",
-                    _ => "",
-                }) + layout::cr()
+            Inline::SoftBreak => {
+                if f == Textile {
+                    literal(" ")
+                } else if self.options.wrap_text == WrapOption::WrapPreserve {
+                    layout::cr()
+                } else if f == T2t {
+                    literal(" ")
+                } else {
+                    self.breaking_space()
+                }
             }
+            Inline::LineBreak => match f {
+                Muse if self.muse_single_line => literal("<br>"),
+                Muse => literal("<br>") + layout::cr(),
+                T2t => literal("\\\\\n"),
+                Textile | Vimdoc => literal("\n"),
+                _ => layout::cr(),
+            },
             Inline::Emph(xs) => self.enclose(
                 xs,
                 match f {
@@ -275,7 +290,10 @@ impl<'a, 'd> State<'a, 'd> {
     }
 
     fn enclose(&mut self, xs: &'d [Inline], (before, after): (&str, &str)) -> Result<Doc> {
-        Ok(literal(before) + self.inlines(xs)? + literal(after))
+        let prev = std::mem::replace(&mut self.in_inline, true);
+        let body = self.inlines(xs);
+        self.in_inline = prev;
+        Ok(literal(before) + body? + literal(after))
     }
 
     fn math(&mut self, kind: MathType, tex: &str) -> Result<Doc> {

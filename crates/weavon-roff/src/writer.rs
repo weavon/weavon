@@ -184,11 +184,28 @@ impl<'a, 'doc> Renderer<'a, 'doc> {
                 } else {
                     inline::Font::ROMAN
                 };
-                let text_layout = self.render_inlines(text, font, level, false)?;
                 if self.format == Format::Man {
+                    let text_layout = self.render_inlines_mode(
+                        text,
+                        font,
+                        level,
+                        false,
+                        false,
+                        true,
+                        inline::LineBreakMode::Normal,
+                    )?;
                     let request = if *n == 1 { ".SH" } else { ".SS" };
                     line(out, &weavon_data::concat3(request, " ", &text_layout));
                 } else {
+                    let text_layout = self.render_inlines_mode(
+                        text,
+                        font,
+                        level,
+                        false,
+                        false,
+                        false,
+                        inline::LineBreakMode::Drop,
+                    )?;
                     let request = if self.options.number_sections
                         && !attr.classes.iter().any(|c| c == "unnumbered")
                     {
@@ -288,7 +305,27 @@ impl<'a, 'doc> Renderer<'a, 'doc> {
                     } else {
                         inline::Font::ROMAN
                     };
-                    let term = self.render_inlines(term, font, level + 1, false)?;
+                    let term = if ms {
+                        self.render_inlines_mode(
+                            term,
+                            font,
+                            level + 1,
+                            false,
+                            false,
+                            true,
+                            inline::LineBreakMode::Space,
+                        )?
+                    } else {
+                        self.render_inlines_mode(
+                            term,
+                            font,
+                            level + 1,
+                            false,
+                            true,
+                            true,
+                            inline::LineBreakMode::Normal,
+                        )?
+                    };
                     if ms {
                         line(
                             out,
@@ -344,7 +381,15 @@ impl<'a, 'doc> Renderer<'a, 'doc> {
                     }
                     line(
                         out,
-                        &self.render_inlines(inlines, inline::Font::ROMAN, level + 1, false)?,
+                        &self.render_inlines_mode(
+                            inlines,
+                            inline::Font::ROMAN,
+                            level + 1,
+                            false,
+                            true,
+                            false,
+                            inline::LineBreakMode::Normal,
+                        )?,
                     );
                 }
             }
@@ -385,16 +430,22 @@ impl<'a, 'doc> Renderer<'a, 'doc> {
                                 "\"",
                             ),
                         );
-                        line(out, ".ce 1");
+                        let mut cap_out = String::new();
+                        self.blocks(&caption.long, &mut cap_out, Lead::Bare, level + 1)?;
+                        let cap_lines = cap_out
+                            .lines()
+                            .count()
+                            .saturating_add(usize::from(cap_out.ends_with(".br\n")))
+                            .max(1);
+                        line(out, &weavon_data::prefix_u64(".ce ", cap_lines as u64));
+                        line(out, &cap_out);
+                        line(out, ".sp 1");
+                        self.first_para = true;
                     } else {
                         let alt =
                             self.render_inlines(label, inline::Font::ROMAN, level + 1, false)?;
                         line(out, &weavon_data::concat3("[IMAGE: ", &alt, "]"));
-                    }
-                    self.blocks(&caption.long, out, Lead::Bare, level + 1)?;
-                    if self.format == Format::Ms {
-                        line(out, ".sp 1");
-                        self.first_para = true;
+                        self.blocks(&caption.long, out, Lead::Bare, level + 1)?;
                     }
                 } else {
                     self.blocks(blocks, out, Lead::Bare, level + 1)?;

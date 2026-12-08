@@ -28,6 +28,13 @@ impl Font {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum LineBreakMode {
+    Normal,
+    Space,
+    Drop,
+}
+
 impl<'doc> Renderer<'_, 'doc> {
     pub(super) fn escape(&self, text: &str) -> String {
         let mut out = String::with_capacity(text.len());
@@ -78,8 +85,27 @@ impl<'doc> Renderer<'_, 'doc> {
         level: usize,
         wrap: bool,
     ) -> Result<String> {
+        self.render_inlines_mode(text, font, level, wrap, wrap, false, LineBreakMode::Normal)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn render_inlines_mode(
+        &mut self,
+        text: &'doc [Inline],
+        font: Font,
+        level: usize,
+        wrap: bool,
+        line_start: bool,
+        keep_edges: bool,
+        breaks: LineBreakMode,
+    ) -> Result<String> {
         let mut parts = Vec::new();
-        self.inlines(text, font, level, wrap, &mut parts)?;
+        self.inlines_mode(text, font, level, wrap, line_start, breaks, &mut parts)?;
+        let parts = if keep_edges {
+            parts.into_iter().map(weavon_layout::nowrap).collect()
+        } else {
+            parts
+        };
         Ok(render_parts(parts, if wrap { self.width() } else { None }))
     }
 
@@ -89,6 +115,20 @@ impl<'doc> Renderer<'_, 'doc> {
         font: Font,
         level: usize,
         wrap: bool,
+        out: &mut Vec<Doc>,
+    ) -> Result<()> {
+        self.inlines_mode(text, font, level, wrap, wrap, LineBreakMode::Normal, out)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn inlines_mode(
+        &mut self,
+        text: &'doc [Inline],
+        font: Font,
+        level: usize,
+        wrap: bool,
+        line_start: bool,
+        breaks: LineBreakMode,
         out: &mut Vec<Doc>,
     ) -> Result<()> {
         self.check_depth(level)?;
@@ -139,8 +179,8 @@ impl<'doc> Renderer<'_, 'doc> {
                     {
                         out.push(cr());
                     } else if self.format == Format::Man
+                        && line_start
                         && out.is_empty()
-                        && level == 0
                         && iter.clone().any(|next| !renders_empty(next, Format::Man))
                     {
                         out.push(literal("\\ "));
@@ -158,9 +198,17 @@ impl<'doc> Renderer<'_, 'doc> {
                         out.push(space());
                     }
                 }
-                Inline::LineBreak => {
-                    out.extend([cr(), literal(self.hard_break()), cr()]);
-                }
+                Inline::LineBreak => match breaks {
+                    LineBreakMode::Drop => {}
+                    LineBreakMode::Space => out.push(literal(" ")),
+                    LineBreakMode::Normal => {
+                        if self.format == Format::Man && !line_start && out.is_empty() {
+                            out.extend([literal("\n"), literal(self.hard_break()), cr()]);
+                        } else {
+                            out.extend([cr(), literal(self.hard_break()), cr()]);
+                        }
+                    }
+                },
                 Inline::Emph(value) | Inline::Underline(value) => {
                     self.with_font(value, font, Font::ITALIC, level, wrap, out)?;
                 }

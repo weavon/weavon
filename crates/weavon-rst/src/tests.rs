@@ -1100,3 +1100,88 @@ fn nested_emphasis_and_strong_match_pandoc_rst() {
     assert_eq!(render(vec![Inline::Strong(vec![])]), "");
     assert_eq!(render(vec![Inline::Emph(vec![Inline::Space])]), "");
 }
+
+#[test]
+fn rst_writer_matches_pandoc_on_block_edge_spaces_and_breaks() {
+    assert_eq!(
+        write(
+            vec![Block::Plain(vec![
+                Inline::LineBreak,
+                Inline::Str("x".into()),
+            ])],
+            &WriterOptions::default(),
+        ),
+        "x\n"
+    );
+    assert_eq!(
+        write(
+            vec![Block::Para(vec![
+                Inline::LineBreak,
+                Inline::Str("x".into()),
+            ])],
+            &WriterOptions::default(),
+        ),
+        "| \n| x\n"
+    );
+    assert_eq!(
+        write(
+            vec![Block::header(
+                1,
+                Attr::new("h", vec![], vec![]),
+                vec![Inline::Space, Inline::Str("x".into())],
+            )],
+            &WriterOptions::default(),
+        ),
+        ".. _h:\n\n x\n==\n"
+    );
+    assert_eq!(
+        write(
+            vec![Block::DefinitionList(vec![(
+                vec![Inline::Space, Inline::Str("x".into())],
+                vec![vec![Block::Plain(vec![Inline::Str("d".into())])]],
+            )])],
+            &WriterOptions::default(),
+        ),
+        " x\n   d\n"
+    );
+    let make_table = |head_inlines: Vec<Inline>| {
+        vec![Block::Table(Box::new(weavon_ast::Table {
+            col_specs: vec![weavon_ast::ColSpec::default()],
+            head: weavon_ast::TableHead {
+                rows: vec![weavon_ast::Row {
+                    cells: vec![weavon_ast::Cell {
+                        content: vec![Block::Plain(head_inlines)],
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                }],
+                ..Default::default()
+            },
+            bodies: vec![weavon_ast::TableBody {
+                body: vec![weavon_ast::Row {
+                    cells: vec![weavon_ast::Cell {
+                        content: vec![Block::Plain(vec![Inline::Str("b".into())])],
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }],
+            ..Default::default()
+        }))]
+    };
+    assert_eq!(
+        write(
+            make_table(vec![Inline::Str("x".into()), Inline::Space]),
+            &WriterOptions::default(),
+        ),
+        "+----+\n| x  |\n+====+\n| b  |\n+----+\n"
+    );
+    assert_eq!(
+        write(
+            make_table(vec![Inline::Str("x".into()), Inline::LineBreak]),
+            &WriterOptions::default(),
+        ),
+        "+---+\n| x |\n+===+\n| b |\n+---+\n"
+    );
+}

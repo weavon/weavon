@@ -479,3 +479,177 @@ fn opml_native_escapes_the_metadata_of_the_head() {
     .expect("well-formed XML");
     assert!(write(false).contains("<title>R&D <x></title>"));
 }
+
+#[test]
+fn light_writers_match_pandoc_on_block_edge_spaces_and_breaks() {
+    let run = |format: &str, blocks: Vec<Block>| {
+        let doc = Pandoc {
+            meta: Meta::default(),
+            blocks,
+        };
+        let bytes = writer(format)
+            .expect("Missing writer.")
+            .write(&doc, &WriterOptions::default(), &mut Context::pure())
+            .expect("Cannot write document.")
+            .into_bytes();
+        String::from_utf8(bytes).expect("UTF-8")
+    };
+
+    // OPML trims header text and escapes embedded line breaks.
+    assert_eq!(
+        run(
+            "opml",
+            vec![Block::header(
+                1,
+                Attr::new("h", vec![], vec![]),
+                vec![Inline::LineBreak, Inline::Str("x".into()), Inline::Space],
+            )],
+        ),
+        "<outline text=\"&lt;br /&gt;&#10;x\">\n</outline>"
+    );
+
+    // Haddock keeps edge spaces and leading line breaks in headers.
+    assert_eq!(
+        run(
+            "haddock",
+            vec![Block::header(
+                1,
+                Attr::new("h", vec![], vec![]),
+                vec![Inline::Space, Inline::Str("x".into())],
+            )],
+        ),
+        "=  x\n#h#"
+    );
+
+    // Muse escapes leading block space with <verbatim></verbatim> and keeps <br> inline on single-line blocks.
+    assert_eq!(
+        run(
+            "muse",
+            vec![Block::Para(vec![Inline::Space, Inline::Str("x".into())])],
+        ),
+        "<verbatim></verbatim> x"
+    );
+    assert_eq!(
+        run(
+            "muse",
+            vec![Block::LineBlock(vec![
+                vec![Inline::LineBreak, Inline::Str("x".into())],
+                vec![Inline::Str("b".into())],
+            ])],
+        ),
+        "> <br>x\n> b"
+    );
+
+    // T2t trims trailing spaces in list items, avoids hang indent on line breaks, and joins line blocks with \\.
+    assert_eq!(
+        run(
+            "t2t",
+            vec![Block::BulletList(vec![vec![Block::Plain(vec![
+                Inline::Str("☐".into()),
+                Inline::Space,
+            ])]])],
+        ),
+        "- ☐"
+    );
+    assert_eq!(
+        run(
+            "t2t",
+            vec![Block::BulletList(vec![vec![Block::Plain(vec![
+                Inline::LineBreak,
+                Inline::Str("x".into()),
+            ])]])],
+        ),
+        "- \\\\\nx"
+    );
+    assert_eq!(
+        run(
+            "t2t",
+            vec![Block::LineBlock(vec![
+                vec![Inline::Str("a".into())],
+                vec![Inline::Str("x".into()), Inline::LineBreak],
+            ])],
+        ),
+        "a\\\\\nx\\\\\n\n"
+    );
+
+    // Textile preserves edge line breaks in paragraphs, line blocks, and blockquotes, and trims them in table cells.
+    assert_eq!(
+        run(
+            "textile",
+            vec![Block::Para(vec![
+                Inline::Str("x".into()),
+                Inline::LineBreak
+            ])],
+        ),
+        "x\n\n"
+    );
+    assert_eq!(
+        run(
+            "textile",
+            vec![Block::BlockQuote(vec![Block::Para(vec![
+                Inline::Space,
+                Inline::Str("x".into()),
+            ])])],
+        ),
+        "bq.  x\n\n\n"
+    );
+
+    // Vimdoc counts line breaks in header tag alignment and handles multiline table cells.
+    assert_eq!(
+        run(
+            "vimdoc",
+            vec![Block::header(
+                1,
+                Attr::new("h", vec![], vec![]),
+                vec![Inline::LineBreak, Inline::Str("x".into())],
+            )],
+        ),
+        format!("{}\n\nx{}*h*", "=".repeat(72), " ".repeat(69))
+    );
+    let make_table = |body_block: Block| {
+        vec![Block::Table(Box::new(weavon_ast::Table {
+            col_specs: vec![weavon_ast::ColSpec::default()],
+            head: weavon_ast::TableHead {
+                rows: vec![weavon_ast::Row {
+                    cells: vec![weavon_ast::Cell {
+                        content: vec![Block::Plain(vec![Inline::Str("h".into())])],
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                }],
+                ..Default::default()
+            },
+            bodies: vec![weavon_ast::TableBody {
+                body: vec![weavon_ast::Row {
+                    cells: vec![weavon_ast::Cell {
+                        content: vec![body_block],
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }],
+            ..Default::default()
+        }))]
+    };
+    assert_eq!(
+        run(
+            "vimdoc",
+            make_table(Block::Para(vec![
+                Inline::LineBreak,
+                Inline::Str("x".into())
+            ])),
+        ),
+        "[TABLE]"
+    );
+    assert_eq!(
+        run(
+            "vimdoc",
+            make_table(Block::Plain(vec![
+                Inline::LineBreak,
+                Inline::Str("x".into()),
+            ])),
+        ),
+        "    h ~\n\n    x"
+    );
+}

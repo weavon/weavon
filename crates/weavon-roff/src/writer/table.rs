@@ -53,7 +53,15 @@ impl<'doc> Renderer<'_, 'doc> {
                 if let Block::Para(text) | Block::Plain(text) = block {
                     line(
                         out,
-                        &self.render_inlines(text, super::inline::Font::ROMAN, level, false)?,
+                        &self.render_inlines_mode(
+                            text,
+                            super::inline::Font::ROMAN,
+                            level,
+                            false,
+                            true,
+                            false,
+                            super::inline::LineBreakMode::Normal,
+                        )?,
                     );
                 } else {
                     self.block(block, out, Lead::Bare, level)?;

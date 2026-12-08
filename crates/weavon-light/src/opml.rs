@@ -654,7 +654,9 @@ fn open_outline(
     let label = weavon_html::render_blocks(&[Block::Plain(label.to_vec())], &fragment, context)?;
     indent(output, depth);
     output.push_str("<outline text=\"");
-    xml::escape_xml_attr(&label, output);
+    let mut escaped = String::new();
+    xml::escape_xml_attr(label.trim(), &mut escaped);
+    output.push_str(&escaped.replace('\n', "&#10;"));
     output.push('"');
     if !note.is_empty() {
         let Some(markdown) = weavon_markdown_writer::writer("markdown") else {
