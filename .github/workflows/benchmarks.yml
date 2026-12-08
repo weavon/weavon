@@ -114,6 +114,12 @@ jobs:
           PY
           }
 
+          # Ensure GNU time exists on Linux for accurate child peak RSS without Python parent floor.
+          if [ "$(uname -s)" = "Linux" ] && [ ! -x /usr/bin/time ]; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends time
+          fi
+
           # 1. Pandoc 3.14
           pandoc_arc="$TOOLS_DIR/pandoc.$PANDOC_EXT"
           download_and_verify "$PANDOC_URL" "$PANDOC_SHA256" "$pandoc_arc"

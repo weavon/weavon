@@ -538,6 +538,34 @@ def infer_profile(weavon_path: pathlib.Path) -> str:
     return "unknown"
 
 
+def _measure_linux_rss_bytes(argv: list[str], env: dict[str, str], timeout: float) -> int | None:
+    """Measure child peak RSS in bytes via `/usr/bin/time` on Linux.
+
+    Linux `fork`/`posix_spawn` from a ~30 MiB Python interpreter inherits the
+    parent's `hiwater_rss` into `wait4` `ru_maxrss`, clamping smaller workloads
+    to ~30 MiB. Spawning via `/usr/bin/time` (a ~1.5 MiB C binary) removes that
+    floor while leaving timed wall/CPU runs free of wrapper overhead.
+    """
+    time_bin = pathlib.Path("/usr/bin/time")
+    if platform.system() != "Linux" or not time_bin.is_file():
+        return None
+    time_env = dict(env)
+    time_env["LC_ALL"] = "C"
+    time_cmd = [str(time_bin), "-f", "WEAVON_MAXRSS_KB=%M", *argv]
+    code, stderr = pdf_engines._run_in_process_group(time_cmd, time_env, int(math.ceil(timeout)))
+    text = stderr.decode("utf-8", errors="replace")
+    if code != 0:
+        raise RuntimeError(f"/usr/bin/time failed (exit {code}): {' '.join(argv)}\n{text[:1000]}")
+    mib = pdf_engines.parse_rss_mib(text, system="Linux")
+    if mib is None:
+        return None
+    return int(round(mib * 1024.0 * 1024.0))
+
+
+def _use_linux_time_rss() -> bool:
+    return platform.system() == "Linux" and pathlib.Path("/usr/bin/time").is_file()
+
+
 def _run_checked(
     argv: list[str],
     *,
@@ -579,6 +607,9 @@ def run_cold_start_suite(
         ("pandoc", [str(pandoc), "--version"], ["pandoc", "--version"], pandoc_info["version"]),
     ]
     probe_meta: dict[str, tuple[int, str]] = {}
+    rss_b: dict[str, list[int]] = {k: [] for k, _, _, _ in tools_spec}
+    use_linux_time = _use_linux_time_rss()
+    rss_method = "gnu-time" if use_linux_time else "wait4"
     with tempfile.TemporaryDirectory(prefix="weavon-cold-") as tmp_str:
         tmp = pathlib.Path(tmp_str)
         for key, argv, _, _ in tools_spec:
@@ -596,14 +627,22 @@ def run_cold_start_suite(
         # Interleaved timed rounds
         wall_ms: dict[str, list[float]] = {k: [] for k, _, _, _ in tools_spec}
         cpu_ms: dict[str, list[float]] = {k: [] for k, _, _, _ in tools_spec}
-        rss_b: dict[str, list[int]] = {k: [] for k, _, _, _ in tools_spec}
         for r in range(runs):
             order = tools_spec if r % 2 == 0 else list(reversed(tools_spec))
             for key, argv, _, _ in order:
                 sample = _run_checked(argv, env=env, timeout=timeout)
                 wall_ms[key].append(sample.wall * 1000.0)
                 cpu_ms[key].append(sample.cpu * 1000.0)
-                rss_b[key].append(sample.maxrss)
+                if not use_linux_time:
+                    rss_b[key].append(sample.maxrss)
+
+        if use_linux_time:
+            for r in range(min(runs, 3)):
+                order = tools_spec if r % 2 == 0 else list(reversed(tools_spec))
+                for key, argv, _, _ in order:
+                    measured = _measure_linux_rss_bytes(argv, env, timeout)
+                    if measured is not None:
+                        rss_b[key].append(measured)
 
     tool_entries = {}
     for key, _, display_cmd, ver in tools_spec:
@@ -619,6 +658,7 @@ def run_cold_start_suite(
             peak_memory_samples_bytes=rss_b[key],
             output_bytes=out_bytes,
             output_sha256=out_sha,
+            extra={"peak_memory_method": rss_method},
         )
 
     return {
@@ -697,13 +737,24 @@ def run_conversion_suite(
             wall_ms: dict[str, list[float]] = {"weavon": [], "pandoc": []}
             cpu_ms: dict[str, list[float]] = {"weavon": [], "pandoc": []}
             rss_b: dict[str, list[int]] = {"weavon": [], "pandoc": []}
+            use_linux_time = _use_linux_time_rss()
+            rss_method = "gnu-time" if use_linux_time else "wait4"
             for r in range(runs):
                 order = tools_spec if r % 2 == 0 else list(reversed(tools_spec))
                 for key, argv, _, _ in order:
                     sample = _run_checked(argv, env=env, timeout=timeout)
                     wall_ms[key].append(sample.wall * 1000.0)
                     cpu_ms[key].append(sample.cpu * 1000.0)
-                    rss_b[key].append(sample.maxrss)
+                    if not use_linux_time:
+                        rss_b[key].append(sample.maxrss)
+
+            if use_linux_time:
+                for r in range(min(runs, 3)):
+                    order = tools_spec if r % 2 == 0 else list(reversed(tools_spec))
+                    for key, argv, _, _ in order:
+                        measured = _measure_linux_rss_bytes(argv, env, timeout)
+                        if measured is not None:
+                            rss_b[key].append(measured)
 
             tool_entries = {}
             for key, _, display_cmd, ver in tools_spec:
@@ -719,6 +770,7 @@ def run_conversion_suite(
                     peak_memory_samples_bytes=rss_b[key],
                     output_bytes=out_bytes,
                     output_sha256=out_sha,
+                    extra={"peak_memory_method": rss_method},
                 )
 
             workloads_out.append(
@@ -933,6 +985,8 @@ def run_pdf_suite(
             wall_ms: dict[str, list[float]] = {eng["key"]: [] for eng in engines}
             cpu_ms: dict[str, list[float]] = {eng["key"]: [] for eng in engines}
             rss_b: dict[str, list[int]] = {eng["key"]: [] for eng in engines}
+            use_linux_time = _use_linux_time_rss()
+            rss_method = "gnu-time" if use_linux_time else "wait4"
 
             for r in range(runs):
                 order = engines[r % len(engines) :] + engines[: r % len(engines)]
@@ -945,13 +999,26 @@ def run_pdf_suite(
                     verify_pdf(eng["key"], out_path)
                     wall_ms[eng["key"]].append(sample.wall * 1000.0)
                     cpu_ms[eng["key"]].append(sample.cpu * 1000.0)
-                    rss_b[eng["key"]].append(sample.maxrss)
+                    if not use_linux_time:
+                        rss_b[eng["key"]].append(sample.maxrss)
+
+            if use_linux_time:
+                for r in range(min(runs, 3)):
+                    order = engines[r % len(engines) :] + engines[: r % len(engines)]
+                    for eng in order:
+                        argv, _, _, out_path = prepare_call(eng)
+                        if out_path and out_path.exists():
+                            out_path.unlink()
+                        measured = _measure_linux_rss_bytes(argv, env, timeout)
+                        verify_pdf(eng["key"], out_path)
+                        if measured is not None:
+                            rss_b[eng["key"]].append(measured)
 
             tool_entries: dict[str, dict] = {}
             for eng in engines:
                 ekey = eng["key"]
                 _, display_cmd, inp_rec, _ = prepare_call(eng)
-                extra = {}
+                extra: dict = {"peak_memory_method": rss_method}
                 out_bytes = None
                 out_sha = None
                 if ekey in pdf_meta:
@@ -1231,6 +1298,7 @@ def run_wasm_suite(
             warmup=warmup,
             samples_ms=data["instantiate"]["samples"][tkey],
             peak_memory_samples_bytes=data["instantiate"]["rss"][tkey],
+            extra={"peak_memory_method": "node-rss"},
         )
     inst_wl: dict = {
         "id": "wasm-instantiate",
@@ -1278,6 +1346,7 @@ def run_wasm_suite(
                 peak_memory_samples_bytes=block["rss"][tkey],
                 output_bytes=out_info["output_bytes"],
                 output_sha256=out_info["output_sha256"],
+                extra={"peak_memory_method": "node-rss"},
             )
         wl_entry: dict = {
             "id": wl_id,
