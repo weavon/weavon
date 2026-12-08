@@ -65,6 +65,17 @@ impl<'a> Render<'a> {
         for row in rows {
             rendered.push(self.row(row, &mut widths, depth + 1)?);
         }
+        if rendered.is_empty() {
+            let body = block_attr(&table.attr).above(layout::literal("|--|"));
+            if table.caption.long.is_empty() {
+                return Ok(body);
+            }
+            return Ok(body.above_blank(layout::hang(
+                2,
+                layout::literal("^ "),
+                layout::chomp(self.blocks(&table.caption.long, depth + 1)?),
+            )));
+        }
         let separator = head > 0 || aligns.iter().any(|align| *align != Alignment::AlignDefault);
         let min_row = widths.iter().fold(2usize, |total, &width| {
             total.saturating_add(width.saturating_add(3))

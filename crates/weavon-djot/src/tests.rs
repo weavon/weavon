@@ -758,6 +758,31 @@ fn writer_braces_inline_delimiters_around_spaces_breaks_and_empty() {
 }
 
 #[test]
+fn writer_writes_empty_tables_like_pandoc() {
+    let table = |col_specs| {
+        Block::Table(Box::new(weavon_ast::Table {
+            col_specs,
+            ..Default::default()
+        }))
+    };
+    let cases = [
+        (vec![table(vec![])], "|--|\n"),
+        (vec![table(vec![Default::default()])], "|--|\n"),
+        (
+            vec![Block::BulletList(vec![vec![table(vec![])]])],
+            "- |--|\n",
+        ),
+    ];
+    for (blocks, expected) in cases {
+        let doc = Pandoc {
+            blocks,
+            ..Pandoc::default()
+        };
+        assert_eq!(write(&doc, &mut Context::pure()).unwrap(), expected);
+    }
+}
+
+#[test]
 fn inline_attributes_and_delimiters() {
     let doc = read(
         "word{.w} [_em_]{.span} **strong** {+new+} `x`{=html}",
