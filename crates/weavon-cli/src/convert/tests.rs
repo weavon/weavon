@@ -251,10 +251,83 @@ fn format_specifications_must_start_with_a_letter() {
 #[test]
 fn decoding_falls_back_to_latin1() {
     let mut context = Context::pure();
-    assert_eq!(decode("f", b"\xef\xbb\xbfa\r\nb", &mut context), "a\nb");
+    assert_eq!(
+        decode("f", b"\xef\xbb\xbfa\r\nb", &mut context).unwrap(),
+        "a\nb"
+    );
     assert!(context.log().is_empty());
-    assert_eq!(decode("", b"a\xe9", &mut context), "a\u{e9}");
+    assert_eq!(decode("", b"a\xe9", &mut context).unwrap(), "a\u{e9}");
     assert_eq!(context.log(), [LogMessage::NotUtf8Encoded("input".into())]);
+}
+
+#[test]
+fn decoding_rejects_binary_inputs_and_preserves_utf8_and_latin1_rules() {
+    // Non-UTF-8 inputs starting with Pandoc's four binary magic headers fail with InputNotText.
+    for (name, bytes) in [
+        ("b.docx", b"PK\x03\x04\x14\x00\xff".as_slice()),
+        ("b.pdf", b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n".as_slice()),
+        ("b.doc", b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1".as_slice()),
+        ("b.djvu", b"AT&TFORM\x00\x00\x00\x10DJVU\xff".as_slice()),
+        ("b.djvm", b"AT&TFORM1234DJVM\xff".as_slice()),
+    ] {
+        let mut context = Context::pure();
+        let err = decode(name, bytes, &mut context).unwrap_err();
+        assert_eq!(err, Error::InputNotText(format!("file '{name}'").into()));
+        assert_eq!(err.exit_code(), 95);
+        assert!(context.log().is_empty());
+
+        let mut stdin_ctx = Context::pure();
+        let stdin_err = decode("", bytes, &mut stdin_ctx).unwrap_err();
+        assert_eq!(stdin_err, Error::InputNotText("stdin".into()));
+        assert_eq!(stdin_err.exit_code(), 95);
+        assert!(stdin_ctx.log().is_empty());
+    }
+
+    // Valid UTF-8 is accepted even when it begins with a magic prefix.
+    for bytes in [
+        b"PK\x03\x04hello".as_slice(),
+        b"%PDF-1.4\n".as_slice(),
+        b"AT&TFORM1234DJVU".as_slice(),
+        b"hello\x00world\n".as_slice(),
+        b"h\x00i\x00\n\x00".as_slice(),
+        b"\x00h\x00i\x00\n".as_slice(),
+        b"".as_slice(),
+    ] {
+        let mut context = Context::pure();
+        assert!(decode("ok.md", bytes, &mut context).is_ok());
+        assert!(context.log().is_empty());
+    }
+
+    // UTF-8 BOM before invalid UTF-8 is not stripped and does not match binary magic.
+    let mut context = Context::pure();
+    let bom_latin1 = decode("bom.md", b"\xef\xbb\xbfcaf\xe9\n", &mut context).unwrap();
+    assert_eq!(bom_latin1, "\u{ef}\u{bb}\u{bf}caf\u{e9}\n");
+    assert_eq!(context.log(), [LogMessage::NotUtf8Encoded("bom.md".into())]);
+
+    let mut bom_zip_ctx = Context::pure();
+    assert!(decode("bom.zip", b"\xef\xbb\xbfPK\x03\x04\xff", &mut bom_zip_ctx).is_ok());
+    assert_eq!(
+        bom_zip_ctx.log(),
+        [LogMessage::NotUtf8Encoded("bom.zip".into())]
+    );
+
+    // Non-UTF-8 PNG, gzip, and UTF-16 with BOM fall back to Latin-1 with a warning.
+    for (name, bytes) in [
+        (
+            "img.png",
+            b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\xff".as_slice(),
+        ),
+        (
+            "arc.gz",
+            b"\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\x03\xff".as_slice(),
+        ),
+        ("u16le.md", b"\xff\xfeh\x00i\x00\n\x00".as_slice()),
+        ("u16be.md", b"\xfe\xff\x00h\x00i\x00\n".as_slice()),
+    ] {
+        let mut ctx = Context::pure();
+        assert!(decode(name, bytes, &mut ctx).is_ok(), "{name}");
+        assert_eq!(ctx.log(), [LogMessage::NotUtf8Encoded(name.into())]);
+    }
 }
 
 #[test]
@@ -776,7 +849,7 @@ fn utf8_errors_name_the_byte_that_pandoc_names() {
 #[test]
 fn latin1_input_gives_a_warning_and_a_log_file() {
     let mut context = Context::pure();
-    let _ = decode("in.json", b"\xe9", &mut context);
+    let _ = decode("in.json", b"\xe9", &mut context).unwrap();
     let path = out_path("log.json");
     write_log(&path, context.log()).unwrap();
     let log = std::fs::read_to_string(&path).unwrap_or_default();

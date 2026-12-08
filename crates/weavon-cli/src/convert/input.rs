@@ -242,19 +242,25 @@ fn expand_tab_stops(text: &str, tab_stop: usize, max_len: usize) -> Option<Strin
     Some(out)
 }
 
-/// Decodes the bytes of a text input: UTF-8 with a fallback to Latin-1.
-pub fn decode(name: &str, bytes: &[u8], context: &mut Context) -> String {
+/// Decodes the bytes of a text input: UTF-8, else rejects binary data with
+/// [`Error::InputNotText`] or falls back to Latin-1.
+pub fn decode(name: &str, bytes: &[u8], context: &mut Context) -> Result<String> {
     decode_owned(name, bytes.to_vec(), context)
 }
 
 /// Decodes a text input as [`decode`] does. Valid UTF-8 needs no copy.
-pub(crate) fn decode_owned(name: &str, mut bytes: Vec<u8>, context: &mut Context) -> String {
-    if bytes.starts_with(b"\xef\xbb\xbf") {
-        bytes.drain(..3);
-    }
+pub(crate) fn decode_owned(name: &str, bytes: Vec<u8>, context: &mut Context) -> Result<String> {
     let mut text = match String::from_utf8(bytes) {
-        Ok(text) => text,
+        Ok(mut text) => {
+            if text.starts_with('\u{feff}') {
+                text.drain(..'\u{feff}'.len_utf8());
+            }
+            text
+        }
         Err(error) => {
+            if weavon::is_binary_input(error.as_bytes()) {
+                return Err(weavon::input_not_text_error(name));
+            }
             let source = if name.is_empty() { "input" } else { name };
             context.report(LogMessage::NotUtf8Encoded(source.into()));
             error.as_bytes().iter().map(|&b| char::from(b)).collect()
@@ -263,7 +269,7 @@ pub(crate) fn decode_owned(name: &str, mut bytes: Vec<u8>, context: &mut Context
     if text.contains('\r') {
         text.retain(|c| c != '\r');
     }
-    text
+    Ok(text)
 }
 
 /// Reads up to `max_bytes` from `reader`, reading at most `max_bytes + 1` bytes
@@ -624,7 +630,7 @@ impl InputReader {
                 let script_reader = matches!(reader, ReaderSource::Script(..));
                 let mut sources = Vec::new();
                 for (name, bytes) in raw {
-                    let mut text = decode_owned(&name, bytes, context);
+                    let mut text = decode_owned(&name, bytes, context)?;
                     // A custom reader gets each text with a final line end and
                     // one more line end (oracle probes: `a` and `a\n` give
                     // `a\n\n`, an empty file gives `\n`).

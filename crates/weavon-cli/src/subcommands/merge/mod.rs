@@ -169,7 +169,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
             "weavon merge: template '{template_path}' appears to be binary (contains NUL bytes)."
         )));
     }
-    let template_source = decode(template_path, &template_bytes, &mut load_ctx);
+    let template_source = decode(template_path, &template_bytes, &mut load_ctx)?;
     // `{{field}}` escapes the data for the format of the template, as the
     // reader of each row finds it. Validate explicit `--from` eagerly so
     // `--dry-run` also catches unknown readers and invalid extensions.

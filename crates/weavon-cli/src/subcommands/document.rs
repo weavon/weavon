@@ -124,7 +124,7 @@ pub(super) fn load_bytes(
     let mut doc = match reader {
         Reader::Binary(reader) => reader.read(bytes, &reader_options, context)?,
         Reader::Text(reader) => {
-            let content = decode(name, bytes, context);
+            let content = decode(name, bytes, context)?;
             let sources = Sources(vec![Source {
                 name: name.into(),
                 text: content.as_str().into(),

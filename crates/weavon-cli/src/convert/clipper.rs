@@ -138,7 +138,7 @@ pub(crate) fn clip_html_article(
     reader_options: &ReaderOptions,
     context: &mut Context,
 ) -> Result<Pandoc> {
-    let html = decode_owned(&page.final_url, page.bytes, context);
+    let html = decode_owned(&page.final_url, page.bytes, context)?;
     let extracted = extract_html_metadata(&html);
     let sources = Sources(vec![Source {
         name: page.final_url.as_str().into(),
