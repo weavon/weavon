@@ -354,7 +354,7 @@ impl<'a> Render<'a> {
         let heading = if body.is_empty() {
             hashes
         } else {
-            hashes + layout::literal(" ") + layout::nowrap(body)
+            hashes + layout::literal(" ") + layout::nowrap(layout::chomp(body))
         };
         Ok(block_attr(&attr).above(heading))
     }
@@ -419,13 +419,25 @@ impl<'a> Render<'a> {
         self.depth(depth)?;
         let mut docs = Vec::with_capacity(nodes.len());
         let mut after_markup = false;
+        let mut after_linebreak = false;
         let mut groups = nodes
             .chunk_by(|a, b| matches!((a, b), (Inline::Str(_), Inline::Str(_))))
             .peekable();
         while let Some(group) = groups.next() {
             let Some(node) = group.first() else { continue };
+            let next_node = groups.peek().and_then(|group| group.first());
+            if matches!(node, Inline::Space) && matches!(next_node, Some(Inline::LineBreak)) {
+                continue;
+            }
+            if after_linebreak && matches!(node, Inline::SoftBreak) {
+                continue;
+            }
+            if after_linebreak && matches!(node, Inline::Space) {
+                docs.push(layout::literal("{}"));
+                after_linebreak = false;
+            }
             let trailing_dollar = !matches!(
-                groups.peek().and_then(|group| group.first()),
+                next_node,
                 Some(Inline::Space | Inline::SoftBreak | Inline::LineBreak)
             );
             let doc = if group.len() > 1 {
@@ -440,11 +452,15 @@ impl<'a> Render<'a> {
             } else {
                 self.inline(node, depth, after_markup, trailing_dollar)?
             };
+            let empty_str = matches!(node, Inline::Str(s) if s.is_empty()) && group.len() == 1;
             docs.push(doc);
             after_markup = matches!(
                 node,
                 Inline::Code(..) | Inline::Link(..) | Inline::Image(..)
             );
+            if !empty_str {
+                after_linebreak = matches!(node, Inline::LineBreak);
+            }
         }
         Ok(layout::hcat(docs))
     }

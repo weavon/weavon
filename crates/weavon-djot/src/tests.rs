@@ -622,6 +622,78 @@ fn writer_matches_pandoc_block_blank_lines_and_chomp() {
 }
 
 #[test]
+fn writer_handles_spaces_and_soft_breaks_around_hard_line_breaks() {
+    let cases = [
+        (
+            vec![Block::Para(vec![
+                plain("p"),
+                Inline::Space,
+                Inline::LineBreak,
+            ])],
+            "p\\\n",
+        ),
+        (
+            vec![Block::Para(vec![
+                plain("p"),
+                Inline::Space,
+                Inline::Space,
+                Inline::LineBreak,
+            ])],
+            "p \\\n",
+        ),
+        (
+            vec![Block::Para(vec![
+                plain("p"),
+                Inline::LineBreak,
+                Inline::Space,
+            ])],
+            "p\\\n{}\n",
+        ),
+        (
+            vec![Block::Para(vec![
+                plain("p"),
+                Inline::LineBreak,
+                Inline::Space,
+                plain("a"),
+            ])],
+            "p\\\n{} a\n",
+        ),
+        (
+            vec![Block::Para(vec![
+                plain("p"),
+                Inline::LineBreak,
+                Inline::SoftBreak,
+                plain("a"),
+            ])],
+            "p\\\na\n",
+        ),
+        (
+            vec![Block::header(
+                1,
+                Attr::default(),
+                vec![plain("p"), Inline::LineBreak, Inline::Space],
+            )],
+            "# p\\\n{}\n",
+        ),
+        (
+            vec![Block::header(
+                1,
+                Attr::default(),
+                vec![plain("p"), Inline::LineBreak, Inline::SoftBreak],
+            )],
+            "# p\\\n",
+        ),
+    ];
+    for (blocks, expected) in cases {
+        let doc = Pandoc {
+            blocks,
+            ..Pandoc::default()
+        };
+        assert_eq!(write(&doc, &mut Context::pure()).unwrap(), expected);
+    }
+}
+
+#[test]
 fn inline_attributes_and_delimiters() {
     let doc = read(
         "word{.w} [_em_]{.span} **strong** {+new+} `x`{=html}",
