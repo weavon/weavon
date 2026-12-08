@@ -20,6 +20,7 @@ impl Writer<'_> {
                         .is_some()
                 })
             });
+        let indent = self.doku_list_indent();
         let mut out = if html {
             "<dl>\n".to_owned()
         } else {
@@ -37,10 +38,11 @@ impl Writer<'_> {
             }
             let mut rendered = Vec::new();
             if self.wiki == Wiki::Doku && definitions.iter().any(|body| doku_wrap_item(body)) {
-                weavon_data::push3(&mut out, "  * **", &term, "** <WRAP>\n");
+                weavon_data::push_slices(&mut out, &[indent, "* **", &term, "** <WRAP>\n"]);
                 for block in definitions.iter().flatten() {
                     if let Some(list) = WikiList::from_block(block) {
-                        out.push_str(&self.list(list, "  ", depth + 1)?);
+                        let nested = weavon_data::concat2(indent, "  ");
+                        out.push_str(&self.list(list, &nested, depth + 1)?);
                     } else {
                         let text = self.block(block, depth)?;
                         out.push_str(&doku_item_block(block, text));
@@ -62,7 +64,7 @@ impl Writer<'_> {
                 Wiki::Doku => {
                     weavon_data::push_slices(
                         &mut out,
-                        &["  * **", &term, "** ", &(rendered.join("; ")), "\n"],
+                        &[indent, "* **", &term, "** ", &(rendered.join("; ")), "\n"],
                     );
                 }
                 Wiki::Jira => {
@@ -112,14 +114,15 @@ impl Writer<'_> {
             }
             return Ok(text);
         }
+        let nested = if self.wiki == Wiki::Doku {
+            weavon_data::concat2(self.doku_list_indent(), "  ")
+        } else {
+            "*".to_owned()
+        };
         let mut text = String::new();
         for block in blocks {
             if let Some(list) = WikiList::from_block(block) {
-                text.push_str(&self.list(
-                    list,
-                    if self.wiki == Wiki::Doku { "  " } else { "*" },
-                    depth + 1,
-                )?);
+                text.push_str(&self.list(list, &nested, depth + 1)?);
             } else {
                 let rendered = self.block(block, depth)?;
                 if self.wiki == Wiki::Doku {
@@ -135,11 +138,16 @@ impl Writer<'_> {
     }
 
     pub(super) fn list_block(&mut self, list: WikiList<'_>, depth: usize) -> Result<String> {
+        let indent = if self.wiki == Wiki::Doku {
+            self.doku_list_indent()
+        } else {
+            ""
+        };
         let previous = std::mem::replace(&mut self.in_list, true);
         let result = if self.wiki == Wiki::Media && list.needs_html() {
             self.html_list(list, depth)
         } else {
-            self.list(list, "", depth)
+            self.list(list, indent, depth)
         };
         self.in_list = previous;
         let mut output = result?;
@@ -151,6 +159,17 @@ impl Writer<'_> {
         Ok(output)
     }
 
+    /// Returns the indent of a top-level DokuWiki list item. Pandoc removes
+    /// one level of indent from lists in a table cell that is not in a list.
+    fn doku_list_indent(&self) -> &'static str {
+        if self.in_doku_cell && !self.in_list {
+            ""
+        } else {
+            "  "
+        }
+    }
+
+    /// Renders `list`. For DokuWiki, `prefix` is the full indent of the items.
     fn list(&mut self, list: WikiList<'_>, prefix: &str, depth: usize) -> Result<String> {
         self.depth(depth)?;
         let ordered = list.ordered.is_some();
@@ -162,7 +181,7 @@ impl Writer<'_> {
         };
         let (line_prefix, nested_prefix) = if self.wiki == Wiki::Doku {
             (
-                weavon_data::concat4(prefix, "  ", marker, " "),
+                weavon_data::concat3(prefix, marker, " "),
                 weavon_data::concat2(prefix, "  "),
             )
         } else {

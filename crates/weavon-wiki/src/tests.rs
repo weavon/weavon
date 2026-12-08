@@ -1000,3 +1000,10 @@ fn dokuwiki_table_cell_gives_two_breaks_between_blocks() {
         b"|a\\\\ \\\\ b\\\\ \\\\ c|\n"
     );
 }
+
+#[test]
+fn dokuwiki_table_cell_list_has_one_indent_level_less() {
+    let render = render_dokuwiki_from_mediawiki;
+    assert_eq!(render("{|\n|\n* a\n* b\n|}\n"), b"|* a\\\\ * b|\n");
+    assert_eq!(render("{|\n|\n* a\n** b\n|}\n"), b"|* a\\\\   * b|\n");
+}

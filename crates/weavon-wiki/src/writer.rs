@@ -33,6 +33,7 @@ pub(crate) fn write(
         media_notes: false,
         in_link: false,
         in_list: false,
+        in_doku_cell: false,
         in_figure: false,
         media_trim_start: true,
         media_trim_end: true,
@@ -165,6 +166,7 @@ struct Writer<'a> {
     media_notes: bool,
     in_link: bool,
     in_list: bool,
+    in_doku_cell: bool,
     in_figure: bool,
     media_trim_start: bool,
     media_trim_end: bool,
@@ -870,7 +872,10 @@ impl Writer<'_> {
                 if column == width {
                     break;
                 }
-                let text = self.blocks(&cell.content, depth)?;
+                let previous = std::mem::replace(&mut self.in_doku_cell, !self.in_list);
+                let text = self.blocks(&cell.content, depth);
+                self.in_doku_cell = previous;
+                let text = text?;
                 let body = if matches!(self.wiki, Wiki::Doku | Wiki::Jira) {
                     if let Some(last) = cell.content.last() {
                         self.strip_block_suffix(last, &text)
