@@ -25,11 +25,11 @@ pub(crate) fn write(
     while let Some(&(blocks, depth)) = render.notes.get(index) {
         index += 1;
         let label = weavon_data::wrap_u64("[^", (index) as u64, "]: ");
-        notes.push(layout::hang(
-            4,
-            layout::literal(label),
-            render.blocks(blocks, depth)?,
-        ));
+        let saved = render.allow_section_div;
+        render.allow_section_div = false;
+        let note_doc = render.blocks(blocks, depth)?;
+        render.allow_section_div = saved;
+        notes.push(layout::hang(4, layout::literal(label), note_doc));
     }
     let references = layout::vcat(std::mem::take(&mut render.references));
     let body = layout::vsep([body, references, layout::vsep(notes)]);
@@ -82,6 +82,10 @@ struct Render<'a> {
     /// The marker for the next bullet list: `-` after any block but a
     /// bullet list, which switches it between `-` and `+`.
     bullet: char,
+    /// Whether a div starting with a heading can unwrap as a Djot section
+    /// (true at document top level and inside divs, false inside quotes, lists,
+    /// figures, and notes).
+    allow_section_div: bool,
 }
 
 const fn other_bullet(bullet: char) -> char {
@@ -105,6 +109,7 @@ impl<'a> Render<'a> {
             references: Vec::new(),
             fence: 2,
             bullet: '-',
+            allow_section_div: true,
         }
     }
 
@@ -171,9 +176,12 @@ impl<'a> Render<'a> {
             Block::BlockQuote(blocks) if blocks.is_empty() => layout::literal(">"),
             Block::BlockQuote(blocks) => {
                 let saved = self.fence;
+                let saved_sec = self.allow_section_div;
                 self.fence = 2;
+                self.allow_section_div = false;
                 let inner = self.blocks(blocks, next)?;
                 self.fence = saved;
+                self.allow_section_div = saved_sec;
                 layout::prefixed("> ", inner)
             }
             Block::BulletList(items) => self.list(items, None, next)?,
@@ -183,7 +191,9 @@ impl<'a> Render<'a> {
             }
             Block::DefinitionList(items) => {
                 let saved = self.fence;
+                let saved_sec = self.allow_section_div;
                 self.fence = 2;
+                self.allow_section_div = false;
                 let remaining_depth = self.limit.saturating_sub(next);
                 let tight = items
                     .iter()
@@ -199,6 +209,7 @@ impl<'a> Render<'a> {
                     out.push(term.above_blank(layout::nest(2, layout::vsep(defs_out))));
                 }
                 self.fence = saved;
+                self.allow_section_div = saved_sec;
                 if tight {
                     layout::vcat(out)
                 } else {
@@ -212,17 +223,20 @@ impl<'a> Render<'a> {
                     let mut attr = attr.clone();
                     attr.attributes.retain(|(k, _)| k != "wrapper");
                     block_attr(&attr).above(self.blocks(children, next)?)
-                } else if attr.has_class("section")
-                    && let Some((Block::Header(b), rest)) = children.split_first()
-                    && !rest
+                } else if self.allow_section_div
+                    && !attr
+                        .classes
                         .iter()
-                        .any(|block| matches!(block, Block::Header(child) if child.0 <= b.0))
+                        .any(|c| matches!(c.as_str(), "cell" | "column" | "columns"))
+                    && let Some((Block::Header(b), rest)) = children.split_first()
+                    && !rest.iter().any(|block| has_heading_at_most(block, b.0))
                 {
                     let (level, head_attr, nodes) = &**b;
-                    let mut attr = attr.clone();
-                    attr.classes.retain(|class| class != "section");
-                    crate::attrs::merge(&mut attr, head_attr.clone());
-                    let header = self.heading(*level, &attr, nodes, next)?;
+                    let mut div_attr = attr.clone();
+                    div_attr.classes.retain(|class| class != "section");
+                    let mut merged = head_attr.clone();
+                    crate::attrs::merge(&mut merged, div_attr);
+                    let header = self.heading(*level, &merged, nodes, next)?;
                     self.bullet = '-';
                     header.above_blank(self.blocks(rest, next)?)
                 } else {
@@ -305,7 +319,9 @@ impl<'a> Render<'a> {
         depth: usize,
     ) -> Result<Doc> {
         let saved_fence = self.fence;
+        let saved_sec = self.allow_section_div;
         self.fence = 2;
+        self.allow_section_div = false;
         let bullet = self.bullet;
         let mut rendered = Vec::new();
         let remaining_depth = self.limit.saturating_sub(depth);
@@ -327,6 +343,7 @@ impl<'a> Render<'a> {
             rendered.push(layout::hang(start.len(), layout::literal(start), contents));
         }
         self.fence = saved_fence;
+        self.allow_section_div = saved_sec;
         Ok(if tight {
             layout::vcat(rendered)
         } else {
@@ -613,6 +630,14 @@ fn code_inline(text: &str) -> Doc {
         ""
     };
     layout::literal(weavon_data::concat5(&fence, pad, text, pad, &fence))
+}
+
+fn has_heading_at_most(block: &Block, level: i64) -> bool {
+    match block {
+        Block::Header(child) => child.0 <= level,
+        Block::Div(b) => matches!(b.1.first(), Some(Block::Header(child)) if child.0 <= level),
+        _ => false,
+    }
 }
 
 /// Whether Pandoc treats `items` as a tight list: each item is empty, starts

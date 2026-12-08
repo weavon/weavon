@@ -459,6 +459,54 @@ fn writer_isolates_div_fence_width_inside_quotes_and_lists() {
 }
 
 #[test]
+fn writer_unwraps_heading_divs_without_section_class() {
+    let cases = [
+        (
+            vec![Block::Div(Box::new((
+                Attr::default(),
+                vec![Block::header(2, Attr::default(), vec![])],
+            )))],
+            "##\n",
+        ),
+        (
+            vec![Block::Div(Box::new((
+                Attr::new("k", vec!["c".into()], vec![]),
+                vec![Block::header(2, Attr::default(), vec![])],
+            )))],
+            "{#k .c}\n##\n",
+        ),
+        (
+            vec![Block::Div(Box::new((
+                Attr::new("d", vec!["c".into()], vec![("k".into(), "v".into())]),
+                vec![Block::header(
+                    2,
+                    Attr::new("h", vec!["hc".into()], vec![]),
+                    vec![plain("t")],
+                )],
+            )))],
+            "{#d .hc .c k=\"v\"}\n## t\n",
+        ),
+        (
+            vec![Block::Div(Box::new((
+                Attr::default(),
+                vec![
+                    Block::header(1, Attr::default(), vec![plain("h1")]),
+                    Block::header(1, Attr::default(), vec![plain("h2")]),
+                ],
+            )))],
+            ":::\n# h1\n\n# h2\n\n:::\n",
+        ),
+    ];
+    for (blocks, expected) in cases {
+        let doc = Pandoc {
+            blocks,
+            ..Pandoc::default()
+        };
+        assert_eq!(write(&doc, &mut Context::pure()).unwrap(), expected);
+    }
+}
+
+#[test]
 fn inline_attributes_and_delimiters() {
     let doc = read(
         "word{.w} [_em_]{.span} **strong** {+new+} `x`{=html}",
