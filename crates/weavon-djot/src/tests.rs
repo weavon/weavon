@@ -426,6 +426,39 @@ fn writer_matches_pandoc_list_tightness() {
 }
 
 #[test]
+fn writer_isolates_div_fence_width_inside_quotes_and_lists() {
+    let div = |blocks| Block::Div(Box::new((Attr::default(), blocks)));
+    let cases = [
+        (
+            vec![div(vec![Block::BlockQuote(vec![div(vec![])])])],
+            ":::\n> :::\n> :::\n\n:::\n",
+        ),
+        (
+            vec![div(vec![Block::BulletList(vec![vec![div(vec![])]])])],
+            ":::\n- :::\n  :::\n\n:::\n",
+        ),
+        (
+            vec![div(vec![Block::BlockQuote(vec![div(vec![div(vec![])])])])],
+            ":::\n> ::::\n> :::\n> :::\n>\n> ::::\n\n:::\n",
+        ),
+        (
+            vec![div(vec![Block::DefinitionList(vec![(
+                vec![plain("t")],
+                vec![vec![div(vec![])]],
+            )])])],
+            ":::\n: t\n\n  :::\n  :::\n\n:::\n",
+        ),
+    ];
+    for (blocks, expected) in cases {
+        let doc = Pandoc {
+            blocks,
+            ..Pandoc::default()
+        };
+        assert_eq!(write(&doc, &mut Context::pure()).unwrap(), expected);
+    }
+}
+
+#[test]
 fn inline_attributes_and_delimiters() {
     let doc = read(
         "word{.w} [_em_]{.span} **strong** {+new+} `x`{=html}",

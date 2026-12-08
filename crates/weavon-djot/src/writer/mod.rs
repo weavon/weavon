@@ -169,17 +169,26 @@ impl<'a> Render<'a> {
             }
             Block::HorizontalRule => layout::literal("* * * *"),
             Block::BlockQuote(blocks) if blocks.is_empty() => layout::literal(">"),
-            Block::BlockQuote(blocks) => layout::prefixed("> ", self.blocks(blocks, next)?),
+            Block::BlockQuote(blocks) => {
+                let saved = self.fence;
+                self.fence = 2;
+                let inner = self.blocks(blocks, next)?;
+                self.fence = saved;
+                layout::prefixed("> ", inner)
+            }
             Block::BulletList(items) => self.list(items, None, next)?,
             Block::OrderedList(b) => {
                 let (attr, items) = &**b;
                 self.list(items, Some(*attr), next)?
             }
             Block::DefinitionList(items) => {
+                let saved = self.fence;
+                self.fence = 2;
+                let remaining_depth = self.limit.saturating_sub(next);
                 let tight = items
                     .iter()
                     .flat_map(|(_, defs)| defs)
-                    .all(|def| !matches!(def.first(), Some(Block::Para(_))));
+                    .all(|def| is_tight_item(def, remaining_depth));
                 let mut out = Vec::new();
                 for (term, defs) in items {
                     let term = layout::hang(2, layout::literal(": "), self.inlines(term, next)?);
@@ -189,6 +198,7 @@ impl<'a> Render<'a> {
                     }
                     out.push(term.above_blank(layout::nest(2, layout::vsep(defs_out))));
                 }
+                self.fence = saved;
                 if tight {
                     layout::vcat(out)
                 } else {
@@ -294,6 +304,8 @@ impl<'a> Render<'a> {
         attrs: Option<ListAttributes>,
         depth: usize,
     ) -> Result<Doc> {
+        let saved_fence = self.fence;
+        self.fence = 2;
         let bullet = self.bullet;
         let mut rendered = Vec::new();
         let remaining_depth = self.limit.saturating_sub(depth);
@@ -314,6 +326,7 @@ impl<'a> Render<'a> {
             let start = weavon_data::concat2(&mark, " ");
             rendered.push(layout::hang(start.len(), layout::literal(start), contents));
         }
+        self.fence = saved_fence;
         Ok(if tight {
             layout::vcat(rendered)
         } else {
@@ -605,14 +618,20 @@ fn code_inline(text: &str) -> Doc {
 /// Whether Pandoc treats `items` as a tight list: each item is empty, starts
 /// with plain text, or is a lone nested tight list.
 fn is_tight_list(items: &[Vec<Block>], remaining_depth: usize) -> bool {
-    items.iter().all(|item| match item.as_slice() {
+    items
+        .iter()
+        .all(|item| is_tight_item(item, remaining_depth))
+}
+
+fn is_tight_item(item: &[Block], remaining_depth: usize) -> bool {
+    match item {
         [] | [Block::Plain(_), ..] => true,
         [Block::BulletList(inner)] => {
             remaining_depth > 0 && is_tight_list(inner, remaining_depth - 1)
         }
         [Block::OrderedList(b)] => remaining_depth > 0 && is_tight_list(&b.1, remaining_depth - 1),
         _ => false,
-    })
+    }
 }
 
 /// Whether a list item whose blocks write nothing gets a bare marker: it is a
