@@ -934,3 +934,334 @@ fn server_mode_refuses_local_network_urls() {
         "server must not contact local network address"
     );
 }
+
+#[test]
+fn native_network_guard_blocks_all_paths_and_address_forms() {
+    if !curl_is_available() {
+        return;
+    }
+    let work = Work::new("native-ssrf");
+    work.write_bytes("local.md", b"# Local\n\nlocal text\n");
+
+    let b_hits = Arc::new(AtomicUsize::new(0));
+    let b_hits_s = Arc::clone(&b_hits);
+    let server_b = LocalServer::start(move |req, stream| {
+        b_hits_s.fetch_add(1, Ordering::SeqCst);
+        let body = format!("# Doc {}\n", req.target);
+        write_http(
+            stream,
+            "200 OK",
+            &[("Content-Type", "text/markdown; charset=utf-8")],
+            body.as_bytes(),
+        );
+    });
+    let b_port = server_b.port();
+
+    let server_a = LocalServer::start(move |req, stream| {
+        if let Some(target) = req.target.strip_prefix("/redir?to=") {
+            write_http(stream, "302 Found", &[("Location", target)], b"");
+        } else {
+            write_http(stream, "404 Not Found", &[], b"");
+        }
+    });
+
+    // All 4 commands from the review + direct and redirected checks across all
+    // 6 alternate local address forms plus cross-port 127.0.0.1 redirect.
+    let targets = [
+        format!("http://127.0.0.1:{b_port}/secret.md"),
+        format!("http://2130706433:{b_port}/secret.md"),
+        format!("http://0x7f000001:{b_port}/secret.md"),
+        format!("http://0177.0.0.1:{b_port}/secret.md"),
+        format!("http://[::ffff:127.0.0.1]:{b_port}/secret.md"),
+        format!("http://127.0.0.1.:{b_port}/secret.md"),
+        format!("http://localhost.:{b_port}/secret.md"),
+    ];
+
+    for (idx, target) in targets.iter().enumerate() {
+        let redirected = format!("{}/redir?to={target}", server_a.base());
+        let urls_to_check: Vec<&str> = if idx == 0 {
+            // 127.0.0.1:B via redirect from A (cross-port).
+            vec![redirected.as_str()]
+        } else {
+            // Alternate forms: both direct and via redirect from A.
+            vec![target.as_str(), redirected.as_str()]
+        };
+        for url in urls_to_check {
+            for args in [
+                vec!["--compat=native", "-f", "markdown", url],
+                vec!["--compat=native", url, "local.md"],
+                vec!["--compat=native", "--sandbox", url],
+                vec!["-f", "markdown", url],
+                vec!["--compat=native", url],
+            ] {
+                let out = run(&work.0, &args);
+                assert_eq!(out.code, 61, "args={args:?} stderr={}", out.stderr);
+            }
+        }
+    }
+
+    assert_eq!(
+        b_hits.load(Ordering::SeqCst),
+        0,
+        "server B must receive 0 requests across all native paths and address forms"
+    );
+}
+
+#[test]
+fn whitespace_url_and_quoted_charset_match_pandoc() {
+    if !curl_is_available() {
+        return;
+    }
+    let work = Work::new("ws-charset");
+    let server = LocalServer::start(|req, stream| match req.target.as_str() {
+        "/quoted" => write_http(
+            stream,
+            "200 OK",
+            &[("Content-Type", "text/markdown; charset=\"utf-8\"")],
+            b"# Quoted\n",
+        ),
+        _ => write_http(stream, "404 Not Found", &[], b""),
+    });
+
+    // Item 2: URL containing whitespace is treated as a missing local file (exit 1).
+    let space_url = format!("{}/a b.md", server.base());
+    let out = run(&work.0, &["--compat=pandoc-3.14", &space_url]);
+    assert_eq!(out.code, 1, "stderr={}", out.stderr);
+    assert!(
+        out.stderr.contains("withBinaryFile: does not exist"),
+        "stderr={}",
+        out.stderr
+    );
+
+    // Item 3: Quoted charset fails with exit 94 in compat, succeeds in native.
+    let quoted_url = format!("{}/quoted", server.base());
+    let compat = run(
+        &work.0,
+        &["--compat=pandoc-3.14", "-t", "html", &quoted_url],
+    );
+    assert_eq!(compat.code, 94, "stderr={}", compat.stderr);
+    assert!(
+        compat.stderr.contains("Unsupported charset '\"UTF-8\"'"),
+        "stderr={}",
+        compat.stderr
+    );
+
+    let native = run(&work.0, &["--compat=native", "-t", "html", &quoted_url]);
+    assert_eq!(native.code, 0, "stderr={}", native.stderr);
+    assert!(native.stdout_str().contains("Quoted"));
+}
+
+#[test]
+fn gzip_small_decodes_and_gzip_bomb_stops_at_limit() {
+    if !curl_is_available() {
+        return;
+    }
+    use flate2::Compression;
+    use flate2::write::GzEncoder;
+
+    let work = Work::new("gzip");
+    let mut small_enc = GzEncoder::new(Vec::new(), Compression::default());
+    small_enc.write_all(b"# gz\n").unwrap();
+    let gz_small = Arc::new(small_enc.finish().unwrap());
+
+    // 72 MiB of zeros compresses to ~72 KiB, exceeding the 64 MiB decoded cap.
+    let mut bomb_enc = GzEncoder::new(Vec::new(), Compression::best());
+    let zero_mb = vec![0u8; 1 << 20];
+    for _ in 0..72 {
+        bomb_enc.write_all(&zero_mb).unwrap();
+    }
+    let gz_bomb = Arc::new(bomb_enc.finish().unwrap());
+
+    let seen_ae = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let seen_ae_s = Arc::clone(&seen_ae);
+    let gz_small_s = Arc::clone(&gz_small);
+    let gz_bomb_s = Arc::clone(&gz_bomb);
+    let server = LocalServer::start(move |req, stream| {
+        if let Some(ae) = req.headers.get("accept-encoding") {
+            seen_ae_s.lock().unwrap().push(ae.clone());
+        }
+        match req.target.as_str() {
+            "/gzsmall" => write_http(
+                stream,
+                "200 OK",
+                &[
+                    ("Content-Type", "text/markdown"),
+                    ("Content-Encoding", "gzip"),
+                ],
+                &gz_small_s,
+            ),
+            "/gzbomb" => write_http(
+                stream,
+                "200 OK",
+                &[("Content-Type", "text/plain"), ("Content-Encoding", "gzip")],
+                &gz_bomb_s,
+            ),
+            _ => write_http(stream, "404 Not Found", &[], b""),
+        }
+    });
+
+    let small_url = format!("{}/gzsmall", server.base());
+    for mode in ["--compat=pandoc-3.14", "--compat=native"] {
+        let out = run(&work.0, &[mode, "-f", "markdown", "-t", "html", &small_url]);
+        assert_eq!(out.code, 0, "mode={mode} stderr={}", out.stderr);
+        assert!(out.stderr.is_empty(), "mode={mode} stderr={}", out.stderr);
+        assert_eq!(out.stdout_str(), "<h1 id=\"gz\">gz</h1>\n");
+    }
+    assert!(
+        seen_ae.lock().unwrap().iter().any(|ae| ae.contains("gzip")),
+        "expected Accept-Encoding: gzip"
+    );
+
+    // Gzip bomb stops at 64 MiB decoded cap in compat, native -f, and native single-URL clipper.
+    let bomb_url = format!("{}/gzbomb", server.base());
+    for args in [
+        vec!["--compat=pandoc-3.14", "-f", "markdown", &bomb_url],
+        vec!["--compat=native", "-f", "markdown", &bomb_url],
+        vec!["--compat=native", &bomb_url],
+    ] {
+        let out = run(&work.0, &args);
+        assert_eq!(out.code, 61, "args={args:?} stderr={}", out.stderr);
+        assert!(
+            out.stderr.contains("exceeds 67108864 bytes"),
+            "args={args:?} stderr={}",
+            out.stderr
+        );
+    }
+}
+
+#[test]
+fn writers_resolve_relative_images_against_source_url() {
+    if !curl_is_available() {
+        return;
+    }
+    let work = Work::new("writers-img");
+    let img_hits = Arc::new(AtomicUsize::new(0));
+    let img_hits_s = Arc::clone(&img_hits);
+    let server = LocalServer::start(move |req, stream| match req.target.as_str() {
+        "/a.md" => write_http(
+            stream,
+            "200 OK",
+            &[("Content-Type", "text/markdown; charset=utf-8")],
+            b"# Doc\n\n![i](img.png)\n",
+        ),
+        "/img.png" => {
+            img_hits_s.fetch_add(1, Ordering::SeqCst);
+            write_http(stream, "200 OK", &[("Content-Type", "image/png")], TINY_PNG);
+        }
+        _ => write_http(stream, "404 Not Found", &[], b""),
+    });
+
+    let url = format!("{}/a.md", server.base());
+
+    // Archive writers in compat mode: docx, odt, epub, pptx.
+    for (fmt, out_file, needle) in [
+        ("docx", "h.docx", b"word/media/".as_slice()),
+        ("odt", "h.odt", b"Pictures/".as_slice()),
+        ("epub", "h.epub", b"media/".as_slice()),
+        ("pptx", "h.pptx", b"ppt/media/".as_slice()),
+    ] {
+        let before = img_hits.load(Ordering::SeqCst);
+        let out_path = work.path(out_file);
+        let out_str = out_path.to_str().unwrap();
+        let out = run(
+            &work.0,
+            &["--compat=pandoc-3.14", &url, "-t", fmt, "-o", out_str],
+        );
+        assert_eq!(out.code, 0, "fmt={fmt} stderr={}", out.stderr);
+        assert!(
+            img_hits.load(Ordering::SeqCst) > before,
+            "fmt={fmt}: server received 0 requests for img.png"
+        );
+        let bytes = fs::read(&out_path).expect("read archive");
+        assert!(
+            bytes.windows(needle.len()).any(|w| w == needle),
+            "fmt={fmt}: archive missing media entry"
+        );
+    }
+
+    // HTML --embed-resources in compat mode.
+    let before = img_hits.load(Ordering::SeqCst);
+    let html_out = run(
+        &work.0,
+        &[
+            "--compat=pandoc-3.14",
+            &url,
+            "-t",
+            "html",
+            "--embed-resources",
+            "--standalone",
+        ],
+    );
+    assert_eq!(html_out.code, 0, "stderr={}", html_out.stderr);
+    assert!(img_hits.load(Ordering::SeqCst) > before);
+    assert!(html_out.stdout_str().contains("data:image/png;base64,"));
+
+    // Embedded PDF in native mode.
+    let before = img_hits.load(Ordering::SeqCst);
+    let pdf_path = work.path("h.pdf");
+    let pdf_out = run(
+        &work.0,
+        &[
+            "--compat=native",
+            "-f",
+            "markdown",
+            &url,
+            "--pdf-engine=embedded",
+            "-o",
+            pdf_path.to_str().unwrap(),
+        ],
+    );
+    assert_eq!(pdf_out.code, 0, "stderr={}", pdf_out.stderr);
+    assert!(img_hits.load(Ordering::SeqCst) > before);
+    let pdf_bytes = fs::read(&pdf_path).expect("read pdf");
+    assert!(pdf_bytes.starts_with(b"%PDF-"));
+    assert!(pdf_bytes.windows(6).any(|w| w == b"/Image"));
+}
+
+#[test]
+fn ipv6_loopback_url_works_in_compat_and_native_mode() {
+    if !curl_is_available() {
+        return;
+    }
+    let Ok(listener) = TcpListener::bind("[::1]:0") else {
+        return;
+    };
+    let port = listener.local_addr().unwrap().port();
+    let stop = Arc::new(AtomicBool::new(false));
+    let stop_s = Arc::clone(&stop);
+    let handle = thread::spawn(move || {
+        for incoming in listener.incoming() {
+            if stop_s.load(Ordering::Acquire) {
+                break;
+            }
+            let Ok(mut stream) = incoming else {
+                break;
+            };
+            if stop_s.load(Ordering::Acquire) {
+                break;
+            }
+            thread::spawn(move || {
+                if read_request(&mut stream).is_some() {
+                    write_http(
+                        &mut stream,
+                        "200 OK",
+                        &[("Content-Type", "text/markdown; charset=utf-8")],
+                        b"ipv6 ok\n",
+                    );
+                }
+            });
+        }
+    });
+
+    let work = Work::new("ipv6");
+    let url = format!("http://[::1]:{port}/hello.md");
+    for mode in ["--compat=pandoc-3.14", "--compat=native"] {
+        let out = run(&work.0, &[mode, "-t", "html", &url]);
+        assert_eq!(out.code, 0, "mode={mode} stderr={}", out.stderr);
+        assert_eq!(out.stdout_str(), "<p>ipv6 ok</p>\n");
+    }
+
+    stop.store(true, Ordering::Release);
+    let _ = TcpStream::connect(format!("[::1]:{port}"));
+    let _ = handle.join();
+}
