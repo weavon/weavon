@@ -485,3 +485,45 @@ fn xmlformats_match_pandoc_on_block_edge_spaces_and_breaks() {
             .contains("<section id=\"h\"><title><p /><p>x</p></title></section>")
     );
 }
+
+#[test]
+fn docbook_writes_a_plain_child_of_a_div_as_a_para() {
+    let plain = |text: &str| Block::Plain(vec![string(text)]);
+    let div = |id: &str, classes: &[&str], blocks: Vec<Block>| {
+        let classes = classes.iter().map(|class| (*class).into()).collect();
+        Block::Div(Box::new((Attr::new(id, classes, vec![]), blocks)))
+    };
+    let options = WriterOptions::default();
+    for (format, anchor) in [
+        ("docbook", "<anchor xml:id=\"x\" />"),
+        ("docbook4", "<anchor id=\"x\" />"),
+        ("docbook5", "<anchor xml:id=\"x\" />"),
+    ] {
+        assert_eq!(
+            write(
+                format,
+                &doc(vec![div("x", &["cell"], vec![plain("a")])]),
+                &options
+            ),
+            format!("{anchor}\n<para>\n  a\n</para>")
+        );
+        assert_eq!(
+            write(
+                format,
+                &doc(vec![div("", &[], vec![plain("a"), plain("b")])]),
+                &options
+            ),
+            "<para>\n  a\n</para>\n<para>\n  b\n</para>"
+        );
+        assert_eq!(
+            write(
+                format,
+                &doc(vec![div("", &["note"], vec![plain("a")])]),
+                &options
+            ),
+            "<note>\n  <para>\n    a\n  </para>\n</note>"
+        );
+        // The rule is for direct children only.
+        assert_eq!(write(format, &doc(vec![plain("a")]), &options), "a");
+    }
+}
