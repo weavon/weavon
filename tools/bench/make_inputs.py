@@ -14,9 +14,23 @@ import pathlib
 import subprocess
 import sys
 
-ROOT = pathlib.Path(__file__).resolve().parents[2]
+BENCH_DIR = pathlib.Path(__file__).resolve().parent
+ROOT = BENCH_DIR.parents[1]
+if str(BENCH_DIR) not in sys.path:
+    sys.path.insert(0, str(BENCH_DIR))
+
+import pdf_engines  # noqa: E402
+
 INPUTS = ROOT / "benchmarks" / "inputs"
 SCALES = (1, 10, 100, 1000, 10000)
+
+SUITE_SCALES = {
+    "md": 830,
+    "html": 340,
+    "json": 125,
+    "tex": 530,
+    "docx": 330,
+}
 
 # {n} makes heading texts, note labels and reference labels unique in each copy.
 SECTION = """\
@@ -69,13 +83,86 @@ def markdown(scale):
     return "".join(SECTION.format(n=n) for n in range(1, scale + 1))
 
 
+def _run_tool(cmd, stdin_bytes, label):
+    done = subprocess.run(cmd, input=stdin_bytes, capture_output=True, check=False)
+    if done.returncode != 0 or done.stderr:
+        sys.stderr.write(done.stderr.decode("utf-8", "replace"))
+        sys.exit(f"make_inputs: {label} failed (exit {done.returncode})")
+    return done.stdout
+
+
+def write_suite_inputs(out: pathlib.Path, oracle: str, weavon: str) -> None:
+    """Write the licence-clean 1 MB / 106 KB suite inputs and PDF fixtures."""
+    out.mkdir(parents=True, exist_ok=True)
+    md_text = markdown(SUITE_SCALES["md"])
+    (out / "suite-1m.md").write_text(md_text, encoding="utf-8")
+    print(f"wrote suite-1m.md ({len(md_text.encode('utf-8'))} B)")
+
+    html_bytes = _run_tool(
+        [weavon, "--compat=pandoc-3.14", "-f", "markdown", "-t", "html"],
+        markdown(SUITE_SCALES["html"]).encode("utf-8"),
+        "suite-1m.html",
+    )
+    (out / "suite-1m.html").write_bytes(html_bytes)
+    print(f"wrote suite-1m.html ({len(html_bytes)} B)")
+
+    json_bytes = _run_tool(
+        [oracle, "-f", "markdown", "-t", "json"],
+        markdown(SUITE_SCALES["json"]).encode("utf-8"),
+        "suite-1m.json",
+    )
+    (out / "suite-1m.json").write_bytes(json_bytes)
+    print(f"wrote suite-1m.json ({len(json_bytes)} B)")
+
+    tex_bytes = _run_tool(
+        [weavon, "--compat=pandoc-3.14", "-f", "markdown", "-t", "latex"],
+        markdown(SUITE_SCALES["tex"]).encode("utf-8"),
+        "suite-1m.tex",
+    )
+    # Standard LaTeX description environments omit Pandoc's \tightlist macro.
+    tex_bytes = tex_bytes.replace(b"\\begin{description}\n\\tightlist\n", b"\\begin{description}\n")
+    (out / "suite-1m.tex").write_bytes(tex_bytes)
+    print(f"wrote suite-1m.tex ({len(tex_bytes)} B)")
+
+    # Generate DOCX with Weavon (not Pandoc) so the file carries only Weavon's
+    # MIT/Apache-2.0 styles and zero GPL reference.docx parts.
+    docx_bytes = _run_tool(
+        [weavon, "--compat=pandoc-3.14", "-f", "markdown", "-t", "docx"],
+        markdown(SUITE_SCALES["docx"]).encode("utf-8"),
+        "suite-106k.docx",
+    )
+    (out / "suite-106k.docx").write_bytes(docx_bytes)
+    print(f"wrote suite-106k.docx ({len(docx_bytes)} B)")
+
+    pdf_dir = out / "pdf"
+    pdf_dir.mkdir(parents=True, exist_ok=True)
+    pdf_files = {
+        "short-note.md": pdf_engines.short_note_markdown(),
+        "short-note.tex": pdf_engines.short_note_latex(),
+        "short-note.typ": pdf_engines.short_note_typst(),
+        "tech-report.md": pdf_engines.tech_report_markdown(),
+        "tech-report.tex": pdf_engines.tech_report_latex(),
+        "tech-report.typ": pdf_engines.tech_report_typst(),
+    }
+    for name, content in pdf_files.items():
+        (pdf_dir / name).write_text(content, encoding="utf-8")
+        print(f"wrote pdf/{name} ({len(content.encode('utf-8'))} B)")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--oracle", required=True, help="path of Pandoc 3.13")
+    parser.add_argument("--oracle", required=True, help="path of Pandoc 3.14")
+    parser.add_argument("--weavon", help="path of Weavon binary (required with --suite)")
+    parser.add_argument("--suite", action="store_true", help="write the suite-1m.*, suite-106k.docx, and pdf/* inputs only")
     parser.add_argument("--out-dir", type=pathlib.Path, default=INPUTS, help="directory for generated inputs")
     args = parser.parse_args()
     out = args.out_dir
     out.mkdir(parents=True, exist_ok=True)
+    if args.suite:
+        if not args.weavon:
+            parser.error("--suite requires --weavon PATH")
+        write_suite_inputs(out, args.oracle, args.weavon)
+        return
     for scale in SCALES:
         text = markdown(scale)
         md_path = out / f"doc-x{scale}.md"

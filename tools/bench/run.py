@@ -178,13 +178,14 @@ def select(benchmarks, text):
     return [b for b in benchmarks if b.name in chosen]
 
 
-def run_once(argv, stdin_path, stdout_path=os.devnull, stderr_path=os.devnull, timeout=None):
+def run_once(argv, stdin_path, stdout_path=os.devnull, stderr_path=os.devnull, timeout=None, env=None):
     """Runs a command one time and returns (exit code, Sample).
 
     The child runs in its own process group. At the time limit, or when the
     wait stops with an exception, the tool kills the group, reaps the child and
     raises the exception (`subprocess.TimeoutExpired` for the time limit).
     """
+    spawn_env = os.environ if env is None else env
     with open(stdin_path, "rb") as fin, open(stdout_path, "wb") as fout, open(
         stderr_path, "wb"
     ) as ferr:
@@ -195,7 +196,7 @@ def run_once(argv, stdin_path, stdout_path=os.devnull, stderr_path=os.devnull, t
         ]
         start = time.perf_counter()
         pid = os.posix_spawn(
-            argv[0], list(argv), os.environ, file_actions=actions, setpgroup=0
+            argv[0], list(argv), spawn_env, file_actions=actions, setpgroup=0
         )
         status, usage, timed_out = _wait(pid, timeout)
         wall = time.perf_counter() - start
@@ -226,14 +227,31 @@ def _wait(pid, timeout):
             try:
                 os.killpg(pid, signal.SIGKILL)
             except ProcessLookupError:
-                # The child moved to another process group.
-                os.kill(pid, signal.SIGKILL)
+                # The child moved to another process group or already exited.
+                try:
+                    os.kill(pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
 
     timer = threading.Timer(timeout, kill) if timeout else None
     if timer:
         timer.start()
+    if hasattr(os, "waitid"):
+        try:
+            os.waitid(os.P_PID, pid, os.WEXITED | os.WNOWAIT)
+        except BaseException:
+            kill()
+            os.wait4(pid, 0)
+            raise
+        finally:
+            with lock:
+                state["exited"] = True
+            if timer:
+                timer.cancel()
+        _, status, usage = os.wait4(pid, 0)
+        return status, usage, timed_out(state["killed"], status)
     try:
-        os.waitid(os.P_PID, pid, os.WEXITED | os.WNOWAIT)
+        _, status, usage = os.wait4(pid, 0)
     except BaseException:
         kill()
         os.wait4(pid, 0)
@@ -243,7 +261,6 @@ def _wait(pid, timeout):
             state["exited"] = True
         if timer:
             timer.cancel()
-    _, status, usage = os.wait4(pid, 0)
     return status, usage, timed_out(state["killed"], status)
 
 

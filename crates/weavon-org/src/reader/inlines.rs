@@ -565,7 +565,10 @@ impl Parser<'_> {
                         .inlines_before(body, Some(']'), depth + 1)
                         .map(|text| vec![Block::Para(text)]),
                     Footnote::Blocks(body) => {
-                        self.blocks(&body.lines().collect::<Vec<_>>(), depth + 1)
+                        let outer = std::mem::replace(&mut self.in_plain_item, false);
+                        let blocks = self.blocks(&body.lines().collect::<Vec<_>>(), depth + 1);
+                        self.in_plain_item = outer;
+                        blocks
                     }
                 };
                 if !label.is_empty() {
