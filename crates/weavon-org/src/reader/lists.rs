@@ -115,7 +115,6 @@ impl Parser<'_> {
                 && !definitions
                 && let Some((mark, text)) = body.split_at_checked(3)
                 && matches!(mark, "[ ]" | "[X]" | "[-]")
-                && (text.is_empty() || text.starts_with(char::is_whitespace))
             {
                 checkbox = Some(if mark == "[X]" { "☒" } else { "☐" });
                 body = text.trim_start();

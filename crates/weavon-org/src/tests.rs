@@ -805,3 +805,38 @@ fn writer_emits_case_insensitive_special_div_blocks() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn checkbox_parses_without_trailing_space() -> Result<()> {
+    for (input, mark, text) in [
+        ("- [ ]a", "\u{2610}", "a"),
+        ("- [X]b", "\u{2612}", "b"),
+        ("- [-]c", "\u{2610}", "c"),
+        ("1. [ ]a", "\u{2610}", "a"),
+    ] {
+        let doc = read(input, &mut Context::pure())?;
+        let items = match doc.blocks.first() {
+            Some(Block::BulletList(items)) => items,
+            Some(Block::OrderedList(list)) => &list.1,
+            other => {
+                return Err(Error::App(
+                    format!("Expected list for {input:?}, got {other:?}").into(),
+                ));
+            }
+        };
+        assert!(
+            matches!(
+                items[0].first(),
+                Some(Block::Plain(inlines) | Block::Para(inlines))
+                    if matches!(
+                        inlines.as_slice(),
+                        [Inline::Str(m), Inline::Space, Inline::Str(t)]
+                            if m.as_str() == mark && t.as_str() == text
+                    )
+            ),
+            "{input:?}: {:?}",
+            doc.blocks
+        );
+    }
+    Ok(())
+}
