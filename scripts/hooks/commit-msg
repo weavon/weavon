@@ -1,17 +1,221 @@
-#!/bin/sh
-# Removes AI attribution lines from the commit message.
-# init.sh installs this hook.
-set -eu
-message_file="$1"
-filtered="$message_file.filtered.$$"
+#!/usr/bin/env python3
+"""Remove AI attribution trailers from the trailer block of a commit message."""
 
-grep -v -E '^[[:space:]]*([Cc][Oo]-[Aa][Uu][Tt][Hh][Oo][Rr][Ee][Dd]-[Bb][Yy]:|[Cc][Ll][Aa][Uu][Dd][Ee]-[Ss][Ee][Ss][Ss][Ii][Oo][Nn]:)|Generated with' "$message_file" > "$filtered" || true
+from __future__ import annotations
 
-# Remove blank lines that the deleted lines leave at the end.
-awk '{ lines[NR] = $0 }
-     END {
-       last = NR
-       while (last > 0 && lines[last] ~ /^[[:space:]]*$/) last--
-       for (i = 1; i <= last; i++) print lines[i]
-     }' "$filtered" > "$message_file"
-rm -f "$filtered"
+import re
+import sys
+from pathlib import Path
+
+SCISSORS_PREFIX = "# ------------------------ >8 ------------------------"
+
+# Standard RFC-822-style git trailer: Key: Value
+GIT_TRAILER_RE = re.compile(r"^[A-Za-z][A-Za-z0-9-]*:[ \t]+\S")
+
+# Git cherry-pick trailer line kept in trailer blocks.
+CHERRY_PICK_RE = re.compile(r"^\(cherry picked from commit [0-9a-f]{7,64}\)$", re.IGNORECASE)
+
+CLAUDE_SESSION_RE = re.compile(r"^[ \t]*Claude-Session:[ \t]*\S", re.IGNORECASE)
+
+CO_AUTHOR_RE = re.compile(r"^[ \t]*Co-Authored-By:[ \t]*(.+?)[ \t]*$", re.IGNORECASE)
+
+# Exact known AI tool email addresses (never whole domains or arbitrary bots).
+AI_EMAIL_RE = re.compile(
+    r"<(?:"
+    r"noreply@anthropic\.com|"
+    r"claude@anthropic\.com|"
+    r"noreply@openai\.com|"
+    r"codex@openai\.com|"
+    r"copilot@github\.com|"
+    r"cursoragent@cursor\.com|"
+    r"aider@aider\.chat|"
+    r"gemini@google\.com|"
+    r"gemini-cli@google\.com|"
+    r"(?:\d+\+)?copilot@users\.noreply\.github\.com|"
+    r"(?:\d+\+)?copilot-swe-agent\[bot\]@users\.noreply\.github\.com|"
+    r"(?:\d+\+)?gemini-code-assist\[bot\]@users\.noreply\.github\.com|"
+    r"(?:\d+\+)?devin-ai-integration\[bot\]@users\.noreply\.github\.com"
+    r")>",
+    re.IGNORECASE,
+)
+
+NOREPLY_EMAIL_RE = re.compile(
+    r"<[^>]*(?:noreply|no-reply)[^>]*>",
+    re.IGNORECASE,
+)
+
+# Full AI tool/model names only (never bare first names like "Claude" or "Devin").
+AI_FULL_TOOL_NAME_RE = re.compile(
+    r"^(?:"
+    r"claude\s+(?:code|opus|sonnet|haiku|fable|\d)(?:[\s.-][\w.-]+)*|"
+    r"gemini\s+(?:cli|code(?:\s+assist)?|pro|flash|neon|\d)(?:[\s.-][\w.-]+)*|"
+    r"(?:openai\s+codex|codex\s+cli)|"
+    r"chatgpt|"
+    r"gpt[- ]\d[\w.-]*|"
+    r"github\s+copilot|"
+    r"copilot-swe-agent(?:\[bot\])?|"
+    r"cursor\s+agent|"
+    r"devin\s+ai|"
+    r"devin-ai-integration(?:\[bot\])?|"
+    r"factory\s+droid|"
+    r"amazon\s+q|"
+    r"augment\s+code|"
+    r"roo\s+code"
+    r")$",
+    re.IGNORECASE,
+)
+
+AI_TOOLS = (
+    r"Claude Code|Claude|Gemini CLI|Gemini Code Assist|Gemini|"
+    r"OpenAI Codex|Codex CLI|Codex|ChatGPT|GitHub Copilot|Copilot|"
+    r"Cursor|Windsurf|Aider|Cline|Roo Code|Devin|Amp|Antigravity|"
+    r"Factory Droid|Amazon Q|Augment Code|Kiro|Junie|OpenCode"
+)
+
+# Optional leading emoji/symbol prefix (never ASCII punctuation like '-' or '>',
+# and never letters or CJK ideographs).
+EMOJI_PREFIX = r"(?:[\U0001F300-\U0001FAFF\u2600-\u27BF]\uFE0F?[ \t]+)?"
+
+TOOL_TARGET = (
+    rf"(?:\[(?:{AI_TOOLS})\]\([^)\s]+\)|"
+    rf"(?:{AI_TOOLS})(?:[ \t]+\(https?://[^)\s]+\))?)"
+)
+
+GENERATED_WITH_RE = re.compile(
+    rf"^[ \t]*[*_`]?{EMOJI_PREFIX}Generated (?:with|by) {TOOL_TARGET}\.?[*_`]?[ \t]*$",
+    re.IGNORECASE,
+)
+
+AI_TRAILER_HEADER_RE = re.compile(
+    rf"^[ \t]*(?:Generated-By|Assisted-By):[ \t]*{TOOL_TARGET}(?:[ \t]+[\w.-]+)?[ \t]*$",
+    re.IGNORECASE,
+)
+
+
+def is_ai_co_author(line: str) -> bool:
+    match = CO_AUTHOR_RE.match(line)
+    if not match:
+        return False
+    value = match.group(1)
+    if AI_EMAIL_RE.search(value):
+        return True
+    if not NOREPLY_EMAIL_RE.search(value):
+        return False
+    name = re.sub(r"\s*<[^>]*>\s*$", "", value).strip()
+    return bool(AI_FULL_TOOL_NAME_RE.match(name))
+
+
+def is_ai_attribution(line: str) -> bool:
+    return bool(
+        CLAUDE_SESSION_RE.match(line)
+        or is_ai_co_author(line)
+        or GENERATED_WITH_RE.match(line)
+        or AI_TRAILER_HEADER_RE.match(line)
+    )
+
+
+def is_trailer_line(line: str) -> bool:
+    return bool(
+        GIT_TRAILER_RE.match(line)
+        or CHERRY_PICK_RE.match(line)
+        or is_ai_attribution(line)
+    )
+
+
+def split_comments(lines: list[str]) -> tuple[list[str], list[str]]:
+    """Separate trailing git comment/scissors lines so only the message is inspected."""
+    for idx, line in enumerate(lines):
+        if line.startswith(SCISSORS_PREFIX):
+            return lines[:idx], lines[idx:]
+    end = len(lines)
+    while end > 0 and (lines[end - 1].startswith("#") or lines[end - 1].strip() == ""):
+        if lines[end - 1].startswith("#"):
+            end -= 1
+            continue
+        probe = end - 1
+        while probe > 0 and lines[probe - 1].strip() == "":
+            probe -= 1
+        if probe > 0 and lines[probe - 1].startswith("#"):
+            end = probe
+            continue
+        break
+    return lines[:end], lines[end:]
+
+
+def split_paragraphs(lines: list[str]) -> list[list[str]]:
+    paragraphs: list[list[str]] = []
+    current: list[str] = []
+    for line in lines:
+        if line.strip() == "":
+            if current:
+                paragraphs.append(current)
+                current = []
+        else:
+            current.append(line)
+    if current:
+        paragraphs.append(current)
+    return paragraphs
+
+
+def filter_message(text: str) -> tuple[str, bool]:
+    """Filter AI attribution trailers. Returns (filtered_text, removed_any)."""
+    had_trailing_newline = text.endswith("\n")
+    lines = text.splitlines()
+    body_lines, comment_lines = split_comments(lines)
+
+    while body_lines and body_lines[-1].strip() == "":
+        body_lines.pop()
+
+    paragraphs = split_paragraphs(body_lines)
+    removed = False
+    if len(paragraphs) > 1:
+        idx = len(paragraphs) - 1
+        while idx >= 1 and all(is_trailer_line(line) for line in paragraphs[idx]):
+            kept = [line for line in paragraphs[idx] if not is_ai_attribution(line)]
+            if len(kept) != len(paragraphs[idx]):
+                removed = True
+            if kept:
+                paragraphs[idx] = kept
+            else:
+                paragraphs.pop(idx)
+            idx -= 1
+
+    if not removed:
+        return text, False
+
+    rebuilt: list[str] = []
+    for i, para in enumerate(paragraphs):
+        if i > 0:
+            rebuilt.append("")
+        rebuilt.extend(para)
+
+    if comment_lines:
+        if rebuilt:
+            rebuilt.append("")
+        rebuilt.extend(comment_lines)
+
+    if not rebuilt:
+        return "", True
+    result = "\n".join(rebuilt)
+    if had_trailing_newline or not comment_lines:
+        result += "\n"
+    return result, True
+
+
+def main(argv: list[str]) -> int:
+    if len(argv) != 2:
+        print("usage: commit-msg MESSAGE_FILE", file=sys.stderr)
+        return 2
+    path = Path(argv[1])
+    raw = path.read_bytes()
+    original = raw.decode("utf-8", errors="surrogateescape")
+    updated, removed = filter_message(original)
+    if not removed:
+        path.write_bytes(raw)
+        return 0
+    path.write_bytes(updated.encode("utf-8", errors="surrogateescape"))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

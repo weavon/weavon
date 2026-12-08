@@ -367,7 +367,7 @@ a [r]{.csl-right-inline} [b]{.csl-block} c [i]{.csl-indent} d
 [l]{.csl-left-margin} x [l]{.csl-left-margin}[r]{.csl-right-inline}
 '''
 
-# Matrix: bibliography forms with each citation method (`tools/matrix.py toml bib`).
+# Matrix: bibliography forms with each citation method (`crates/weavon-latex/tools/matrix.py toml bib`).
 
 [[case]]
 id = "bib-empty-refs-plain"

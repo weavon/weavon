@@ -168,6 +168,7 @@ impl<'a> Render<'a> {
                 self.heading(*level, attr, nodes, next)?
             }
             Block::HorizontalRule => layout::literal("* * * *"),
+            Block::BlockQuote(blocks) if blocks.is_empty() => layout::literal(">"),
             Block::BlockQuote(blocks) => layout::prefixed("> ", self.blocks(blocks, next)?),
             Block::BulletList(items) => self.list(items, None, next)?,
             Block::OrderedList(b) => {
@@ -295,14 +296,22 @@ impl<'a> Render<'a> {
     ) -> Result<Doc> {
         let bullet = self.bullet;
         let mut rendered = Vec::new();
-        let tight = is_tight_list(items, self.limit.saturating_sub(depth));
+        let remaining_depth = self.limit.saturating_sub(depth);
+        let tight = is_tight_list(items, remaining_depth);
+        let bare_when_blank = tight;
         for (i, item) in items.iter().enumerate() {
             let mark = attrs.map_or_else(
                 || bullet.to_string(),
                 |attr| number_marker(attr, attr.start.saturating_add(i as i64)),
             );
-            let start = weavon_data::concat2(&mark, " ");
             let contents = self.blocks(item, depth)?;
+            if item.is_empty()
+                || bare_when_blank && contents.is_empty() && bare_item(item, remaining_depth)
+            {
+                rendered.push(layout::literal(mark));
+                continue;
+            }
+            let start = weavon_data::concat2(&mark, " ");
             rendered.push(layout::hang(start.len(), layout::literal(start), contents));
         }
         Ok(if tight {
@@ -606,6 +615,34 @@ fn is_tight_list(items: &[Vec<Block>], remaining_depth: usize) -> bool {
     })
 }
 
+/// Whether a list item whose blocks write nothing gets a bare marker: it is a
+/// lone list, or plain text followed by blocks other than block quotes
+/// (including block quotes inside wrapper divs).
+fn bare_item(item: &[Block], remaining_depth: usize) -> bool {
+    match item {
+        [Block::BulletList(_) | Block::OrderedList(..)] => true,
+        [Block::Plain(_), rest @ ..] => !rest
+            .iter()
+            .any(|block| unwraps_to_blockquote(block, remaining_depth)),
+        _ => false,
+    }
+}
+
+fn unwraps_to_blockquote(mut block: &Block, mut remaining_depth: usize) -> bool {
+    loop {
+        match block {
+            Block::BlockQuote(_) => return true,
+            Block::Div(b) if b.0.get("wrapper") == Some("1") && b.1.len() == 1 => {
+                if remaining_depth == 0 {
+                    return false;
+                }
+                remaining_depth -= 1;
+                block = &b.1[0];
+            }
+            _ => return false,
+        }
+    }
+}
 fn code_block(text: &str, info: &str) -> Doc {
     let fence = "`".repeat((max_ticks(text) + 1).max(3));
     let trailing = if text.is_empty() || text.ends_with('\n') {

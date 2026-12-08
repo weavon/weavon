@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-# List each member. Do not use a glob: the coordinator adds one line for each new crate.
+# List each member. Do not use a glob. Add one line for each new crate.
 members = [
     "crates/weavon-ast-core",
     "crates/weavon-ast",

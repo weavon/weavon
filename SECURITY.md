@@ -35,8 +35,8 @@ linear-memory ABI boundary (ADR 29).
 ## Multi-tenant hardening
 
 [ADR 30](docs/ADR.md#adr-30-sandboxed-lua-virtual-filesystem-and-multi-tenant-resource-caps)
-and [`docs/VISION.md`](docs/VISION.md) define the multi-tenant security
-boundaries for services, edge workers, and browser WebAssembly tabs.
+defines the multi-tenant security boundaries for services, edge workers, and
+browser WebAssembly tabs.
 
 - Route Lua 5.4 and `lpeg` file, media, and operating system operations
   (`io.open`, `io.lines`, `mediabag`, `os`, `package`) through the `Host`

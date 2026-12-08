@@ -128,6 +128,13 @@ def load_json(relative: str) -> dict:
     return json.loads((ROOT / relative).read_text(encoding="utf-8"))
 
 
+def lua_names() -> dict[str, int]:
+    """Counts the name rows of the generated Lua interface table."""
+    text = (ROOT / "crates/weavon-lua/MODULES.md").read_text(encoding="utf-8")
+    states = re.findall(r"^\| `[^`]+` \| (\w+) \|$", text, re.MULTILINE)
+    return {"equal": states.count("equal"), "total": len(states)}
+
+
 def fmt_int(value: int) -> str:
     return f"{value:,}"
 
@@ -813,6 +820,10 @@ def latest_json() -> dict:
     units = caps["summary"]["units"]
     if (units["passing"], units["total"]) != (D.CONFORMANCE["passing"], D.CONFORMANCE["total"]):
         raise SystemExit("spec/capabilities.json units differ from site_data.CONFORMANCE")
+    if lua_names() != D.LUA:
+        raise SystemExit("crates/weavon-lua/MODULES.md differs from site_data.LUA")
+    if len(load_json("spec/inventory/highlight-languages.json")) != D.HIGHLIGHT_LANGUAGES:
+        raise SystemExit("spec/inventory/highlight-languages.json differs from site_data.HIGHLIGHT_LANGUAGES")
     sections = {
         "inputFormats": entries(caps["input_formats"]),
         "outputFormats": entries(caps["output_formats"]),
@@ -833,7 +844,9 @@ def latest_json() -> dict:
             "spec/baseline.json",
             "spec/corpus.json",
             "spec/pandoc-testsuite.json",
-            "PROGRESS.md",
+            "docs/SERVER.md",
+            "crates/weavon-lua/MODULES.md",
+            "spec/inventory/highlight-languages.json",
         ],
         "summary": {
             "conformance": D.CONFORMANCE,
@@ -1030,8 +1043,8 @@ def facts_json() -> dict:
             {"claim": f"{t['ext_pass']} of {t['ext_total']} extensions and {t['opt_pass']} of {t['opt_total']} options pass.", "source": "spec/capabilities.json"},
             {"claim": "2,228 of 2,231 tests of the Pandoc 3.13 test suite pass, as recorded for v0.2.0. The 3 failures are the GPL shell completion scripts.", "source": "spec/pandoc-testsuite.json"},
             {"claim": "690 of 690 real-document conversions (230 documents, 3 output formats) are equal.", "source": "spec/corpus.json"},
-            {"claim": "25 of 25 server parity groups are equal over HTTP and CGI. The full server matrix has 67,813 of 67,828 equal units, and the 15 other units are deliberate, as recorded for v0.2.0 against Pandoc 3.13.", "source": "PROGRESS.md"},
-            {"claim": "468 of 468 Pandoc Lua API names match.", "source": "PROGRESS.md"},
+            {"claim": "25 of 25 server parity groups are equal over HTTP and CGI. The full server matrix has 67,813 of 67,828 equal units, and the 15 other units are deliberate, as recorded for v0.2.0 against Pandoc 3.13.", "source": "docs/SERVER.md"},
+            {"claim": "468 of 468 Pandoc Lua API names match.", "source": "crates/weavon-lua/MODULES.md"},
             {"claim": f"On quiet Apple M1 medians across 11 workloads (1 MB inputs, 106 KB DOCX) on {D.WALL_METHOD['date']}, Weavon {D.WEAVON_VERSION} is {t['speed_span']} faster than Pandoc {D.PANDOC_VERSION}, uses {t['rss_min']} to {t['rss_max']} times lower peak RSS, and writes byte-identical output in all 11 cases.", "source": "docs/BENCHMARKS.md"},
             {"claim": f"The stripped macOS ARM64 dist binary of Weavon {D.WEAVON_VERSION} is {D.BINARY_BYTES['weavon']:,} bytes ({t['weavon_mb']}, {t['weavon_mib']}), {D.BINARY_BYTES['weavon-0.2.0'] - D.BINARY_BYTES['weavon']:,} bytes ({100 * (D.BINARY_BYTES['weavon-0.2.0'] - D.BINARY_BYTES['weavon']) / D.BINARY_BYTES['weavon-0.2.0']:.1f}%) smaller than v0.2.0, {t['size_ratio']} times smaller than Pandoc {D.PANDOC_VERSION} ({t['pandoc_mb']}), and links only /usr/lib/libSystem.B.dylib on macOS.", "source": "docs/BENCHMARKS.md"},
             {"claim": f"On cold start (--version), Weavon {D.WEAVON_VERSION} takes {t['cold_weavon']} and {D.COLD_START['weavonRssMiB']:g} MiB RSS, and Pandoc {D.PANDOC_VERSION} takes {t['cold_pandoc']} and {D.COLD_START['pandocRssMiB']:g} MiB.", "source": "docs/BENCHMARKS.md"},

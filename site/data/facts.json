@@ -40,11 +40,11 @@
     },
     {
       "claim": "25 of 25 server parity groups are equal over HTTP and CGI. The full server matrix has 67,813 of 67,828 equal units, and the 15 other units are deliberate, as recorded for v0.2.0 against Pandoc 3.13.",
-      "source": "PROGRESS.md"
+      "source": "docs/SERVER.md"
     },
     {
       "claim": "468 of 468 Pandoc Lua API names match.",
-      "source": "PROGRESS.md"
+      "source": "crates/weavon-lua/MODULES.md"
     },
     {
       "claim": "On quiet Apple M1 medians across 11 workloads (1 MB inputs, 106 KB DOCX) on 2026-12-07, Weavon 0.3.0 is 24.0 to 119.0 times faster than Pandoc 3.14, uses 8.3 to 27.1 times lower peak RSS, and writes byte-identical output in all 11 cases.",

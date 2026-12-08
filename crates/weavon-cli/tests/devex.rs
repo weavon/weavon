@@ -501,8 +501,9 @@ fn setup_links_pandoc_and_unlinks_only_its_own_link() {
         linked.stdout,
         format!(
             "Created {}, which runs weavon as pandoc.\n\
-             Drop-in mode is on. The command pandoc now runs Weavon in Pandoc 3.13 mode.\n",
-            pandoc.display()
+             Drop-in mode is on. The command pandoc now runs Weavon in Pandoc {} mode.\n",
+            pandoc.display(),
+            weavon::PANDOC_VERSION
         )
     );
     assert_eq!(
