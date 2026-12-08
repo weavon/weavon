@@ -783,6 +783,132 @@ fn writer_writes_empty_tables_like_pandoc() {
 }
 
 #[test]
+fn writer_writes_raw_djot_inlines_and_blocks_verbatim() {
+    let raw_i = |fmt: &str, text: &str| {
+        Inline::RawInline(Box::new((weavon_ast::Format(fmt.into()), text.into())))
+    };
+    let raw_b = |fmt: &str, text: &str| {
+        Block::RawBlock(Box::new((weavon_ast::Format(fmt.into()), text.into())))
+    };
+    let cell = |nodes: Vec<Inline>| weavon_ast::Cell {
+        content: vec![Block::Plain(nodes)],
+        ..Default::default()
+    };
+    let table = |caption: Vec<Block>, cell_nodes: Vec<Inline>| {
+        Block::Table(Box::new(weavon_ast::Table {
+            caption: weavon_ast::Caption {
+                short: None,
+                long: caption,
+            },
+            col_specs: vec![Default::default()],
+            bodies: vec![weavon_ast::TableBody {
+                body: vec![weavon_ast::Row {
+                    cells: vec![cell(cell_nodes)],
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }],
+            ..Default::default()
+        }))
+    };
+    let cases = [
+        (vec![Block::Para(vec![raw_i("djot", "ri")])], "ri\n"),
+        (
+            vec![Block::Para(vec![
+                plain("a"),
+                raw_i("djot", "*r*"),
+                plain("b"),
+            ])],
+            "a*r*b\n",
+        ),
+        (
+            vec![Block::Para(vec![raw_i("djot", "a\nb\n"), plain("c")])],
+            "a\nb\nc\n",
+        ),
+        (
+            vec![Block::Para(vec![raw_i("DJOT", "ri")])],
+            "`ri`{=DJOT}\n",
+        ),
+        (
+            vec![Block::Para(vec![raw_i("html", "<b>")])],
+            "`<b>`{=html}\n",
+        ),
+        (
+            vec![Block::header(1, Attr::default(), vec![raw_i("djot", "ri")])],
+            "# ri\n",
+        ),
+        (
+            vec![Block::BlockQuote(vec![Block::Para(vec![raw_i(
+                "djot", "a\nb",
+            )])])],
+            "> a\n> b\n",
+        ),
+        (
+            vec![Block::BlockQuote(vec![raw_b("djot", "a\n\nb")])],
+            "> a\n>\n> b\n",
+        ),
+        (
+            vec![Block::BulletList(vec![vec![raw_b("djot", "a\nb")]])],
+            "- a\n  b\n",
+        ),
+        (
+            vec![table(
+                vec![raw_b("djot", "a\nb")],
+                vec![raw_i("djot", "*r*")],
+            )],
+            "| *r* |\n\n^ a\n  b\n",
+        ),
+        (
+            vec![table(
+                vec![Block::Para(vec![plain("x")]), raw_b("djot", "raw")],
+                vec![plain("b")],
+            )],
+            "| b |\n\n^ x\\\n  raw\n",
+        ),
+        (
+            vec![Block::Table(Box::new(weavon_ast::Table {
+                col_specs: vec![
+                    weavon_ast::ColSpec {
+                        align: weavon_ast::Alignment::AlignLeft,
+                        width: weavon_ast::ColWidth::ColWidthDefault,
+                    },
+                    weavon_ast::ColSpec {
+                        align: weavon_ast::Alignment::AlignRight,
+                        width: weavon_ast::ColWidth::ColWidthDefault,
+                    },
+                ],
+                head: weavon_ast::TableHead {
+                    rows: vec![weavon_ast::Row {
+                        cells: vec![cell(vec![plain("h1")]), cell(vec![plain("h2")])],
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                },
+                bodies: vec![weavon_ast::TableBody {
+                    body: vec![weavon_ast::Row {
+                        cells: vec![
+                            cell(vec![raw_i("djot", "ab\nc")]),
+                            cell(vec![raw_i("djot", "x\nyz")]),
+                        ],
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }))],
+            "| h1 | h2 |\n|:---|---:|\n| ab |  x |\n| c  | yz |\n",
+        ),
+    ];
+    for (blocks, expected) in cases {
+        let doc = Pandoc {
+            blocks,
+            ..Pandoc::default()
+        };
+        assert_eq!(write(&doc, &mut Context::pure()).unwrap(), expected);
+    }
+}
+
+#[test]
 fn writer_writes_table_captions_as_inline_text() {
     let text = |text: &str| Block::Plain(vec![plain(text)]);
     let table = |caption: Vec<Block>| {

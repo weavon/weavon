@@ -198,7 +198,7 @@ impl<'a> Render<'a> {
             }
             Block::RawBlock(b) => {
                 let (format, content) = &**b;
-                let raw = if format.0 == "djot" {
+                let raw = if is_raw_djot(format) {
                     layout::literal(content.trim_end_matches('\n'))
                 } else {
                     code_block(content, &weavon_data::concat2("=", &format.0))
@@ -535,7 +535,11 @@ impl<'a> Render<'a> {
             }
             Inline::RawInline(b) => {
                 let (format, text) = &**b;
-                code_inline(text) + layout::literal(weavon_data::concat3("{=", &format.0, "}"))
+                if is_raw_djot(format) {
+                    layout::literal(text.as_str())
+                } else {
+                    code_inline(text) + layout::literal(weavon_data::concat3("{=", &format.0, "}"))
+                }
             }
             Inline::Span(b) => {
                 let (attr, nodes) = &**b;
@@ -743,6 +747,10 @@ fn needs_braced_delims(nodes: &[Inline]) -> bool {
     let trailing_space = matches!(last, Inline::Space | Inline::SoftBreak | Inline::LineBreak)
         || matches!(last, Inline::Str(s) if s.ends_with(char::is_whitespace));
     leading_space || trailing_space
+}
+
+fn is_raw_djot(format: &weavon_ast::Format) -> bool {
+    format.0 == "djot"
 }
 
 fn has_heading_at_most(block: &Block, level: i64) -> bool {
