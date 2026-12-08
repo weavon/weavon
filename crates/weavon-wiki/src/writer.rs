@@ -887,7 +887,7 @@ impl Writer<'_> {
                         body
                     };
                     let normalized = body.replace("\\\\\n", "\\\\ ");
-                    normalized.replace("\n\n", "\\\\ ").replace('\n', "\\\\ ")
+                    normalized.replace('\n', "\\\\ ")
                 } else {
                     body.replace("\n\n", "\n")
                 };

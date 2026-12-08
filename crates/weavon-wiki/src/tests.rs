@@ -981,3 +981,22 @@ fn wiki_writers_match_pandoc_on_block_edge_spaces_and_breaks() {
         "{quote}\n\nx\n{quote}\n"
     );
 }
+
+fn render_dokuwiki_from_mediawiki(text: &str) -> Vec<u8> {
+    let doc = read("mediawiki", text, &mut Context::pure()).expect("read mediawiki");
+    super::writer("dokuwiki")
+        .expect("dokuwiki writer")
+        .write(&doc, &WriterOptions::default(), &mut Context::pure())
+        .expect("write dokuwiki")
+        .into_bytes()
+}
+
+#[test]
+fn dokuwiki_table_cell_gives_two_breaks_between_blocks() {
+    let render = render_dokuwiki_from_mediawiki;
+    assert_eq!(render("{|\n|\na\n\nb\n|}\n"), b"|a\\\\ \\\\ b|\n");
+    assert_eq!(
+        render("{|\n|\na\n\nb\n\nc\n|}\n"),
+        b"|a\\\\ \\\\ b\\\\ \\\\ c|\n"
+    );
+}
