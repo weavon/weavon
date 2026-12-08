@@ -227,14 +227,31 @@ def _wait(pid, timeout):
             try:
                 os.killpg(pid, signal.SIGKILL)
             except ProcessLookupError:
-                # The child moved to another process group.
-                os.kill(pid, signal.SIGKILL)
+                # The child moved to another process group or already exited.
+                try:
+                    os.kill(pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
 
     timer = threading.Timer(timeout, kill) if timeout else None
     if timer:
         timer.start()
+    if hasattr(os, "waitid"):
+        try:
+            os.waitid(os.P_PID, pid, os.WEXITED | os.WNOWAIT)
+        except BaseException:
+            kill()
+            os.wait4(pid, 0)
+            raise
+        finally:
+            with lock:
+                state["exited"] = True
+            if timer:
+                timer.cancel()
+        _, status, usage = os.wait4(pid, 0)
+        return status, usage, timed_out(state["killed"], status)
     try:
-        os.waitid(os.P_PID, pid, os.WEXITED | os.WNOWAIT)
+        _, status, usage = os.wait4(pid, 0)
     except BaseException:
         kill()
         os.wait4(pid, 0)
@@ -244,7 +261,6 @@ def _wait(pid, timeout):
             state["exited"] = True
         if timer:
             timer.cancel()
-    _, status, usage = os.wait4(pid, 0)
     return status, usage, timed_out(state["killed"], status)
 
 
