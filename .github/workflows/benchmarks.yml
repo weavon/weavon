@@ -21,6 +21,7 @@ on:
         default: "20"
   push:
     tags: ['v*']
+    branches: ['bench/result-files']
 
 permissions:
   contents: read
@@ -81,6 +82,11 @@ jobs:
             tectonic_sha256: f61ce51f0b0ade1015b7de7ef368541c5424e9756ecbd0d7af97d6d48030845f
             tectonic_ext: zip
     steps:
+      - name: Preserve LF line endings on Windows checkout
+        if: runner.os == 'Windows'
+        shell: bash
+        run: git config --global core.autocrlf false
+
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           fetch-depth: 0
@@ -121,7 +127,7 @@ jobs:
           BIN_DIR="$TOOLS_DIR/bin"
           mkdir -p "$TOOLS_DIR" "$BIN_DIR"
 
-          PY="$(command -v python3 || command -v python)"
+          if [ "$EXE_EXT" = ".exe" ]; then PY="python"; else PY="python3"; fi
           download_and_verify() {
             local url="$1"
             local expected="$2"
@@ -249,17 +255,23 @@ jobs:
           mkdir -p "$OUT_DIR"
           OUT_FILE="$OUT_DIR/${SHORT_SHA}-${PLATFORM_ID}.json"
 
-          PY="$(command -v python3 || command -v python)"
+          if [ "$EXE_EXT" = ".exe" ]; then PY="python"; else PY="python3"; fi
+          to_native() {
+            if command -v cygpath >/dev/null 2>&1; then
+              cygpath -w "$1"
+            else
+              printf '%s' "$1"
+            fi
+          }
           "$PY" -B tools/bench/suite.py \
             --weavon "target/$TARGET/dist/weavon${EXE_EXT}" \
             --profile dist \
-            --pandoc "$BIN_DIR/pandoc${EXE_EXT}" \
-            --typst "$BIN_DIR/typst${EXE_EXT}" \
-            --tectonic "$BIN_DIR/tectonic${EXE_EXT}" \
-            --node "$(command -v node)" \
-            --wasm-core-dist "$WASM_DIR/core-dist.wasm" \
-            --wasm-core-dist-wasm "$WASM_DIR/core-dist-wasm.wasm" \
-            --wasm-pdf-dist-wasm "$WASM_DIR/pdf-dist-wasm.wasm" \
+            --pandoc "$(to_native "$BIN_DIR/pandoc${EXE_EXT}")" \
+            --typst "$(to_native "$BIN_DIR/typst${EXE_EXT}")" \
+            --tectonic "$(to_native "$BIN_DIR/tectonic${EXE_EXT}")" \
+            --wasm-core-dist "$(to_native "$WASM_DIR/core-dist.wasm")" \
+            --wasm-core-dist-wasm "$(to_native "$WASM_DIR/core-dist-wasm.wasm")" \
+            --wasm-pdf-dist-wasm "$(to_native "$WASM_DIR/pdf-dist-wasm.wasm")" \
             --release-tag "$RELEASE_TAG" \
             --conversion-runs "$CONVERSION_RUNS" \
             --pdf-runs "$PDF_RUNS" \
