@@ -211,16 +211,17 @@ impl Writer<'_> {
                 out.push_str("</WRAP>\n");
                 continue;
             }
-            let mut ended_with_list = false;
+            // A nested list and a raw code block end the item line themselves.
+            let mut item_line_ended = false;
             for child in item {
                 if let Some(list) = WikiList::from_block(child) {
                     if !out.ends_with('\n') {
                         out.push('\n');
                     }
                     out.push_str(&self.list(list, &nested_prefix, depth + 1)?);
-                    ended_with_list = true;
+                    item_line_ended = true;
                 } else {
-                    ended_with_list = false;
+                    item_line_ended = false;
                     let text = self.block(child, depth)?;
                     if !first && self.wiki != Wiki::Doku && !out.ends_with('\n') {
                         out.push('\n');
@@ -230,6 +231,7 @@ impl Writer<'_> {
                             out.push('\n');
                         }
                         out.push_str(&text);
+                        item_line_ended = true;
                     } else if self.wiki == Wiki::Media && !first {
                         weavon_data::push3(
                             &mut out,
@@ -250,7 +252,7 @@ impl Writer<'_> {
             if self.wiki == Wiki::Media && out.len() == start + line_prefix.len() {
                 out.pop();
             }
-            if (!ended_with_list && matches!(self.wiki, Wiki::Doku | Wiki::Jira))
+            if (!item_line_ended && matches!(self.wiki, Wiki::Doku | Wiki::Jira))
                 || !out.ends_with('\n')
             {
                 out.push('\n');

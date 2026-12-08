@@ -1007,3 +1007,31 @@ fn dokuwiki_table_cell_list_has_one_indent_level_less() {
     assert_eq!(render("{|\n|\n* a\n* b\n|}\n"), b"|* a\\\\ * b|\n");
     assert_eq!(render("{|\n|\n* a\n** b\n|}\n"), b"|* a\\\\   * b|\n");
 }
+
+#[test]
+fn dokuwiki_code_block_after_item_text_ends_the_item() {
+    let s = |v: &str| Inline::Str(v.into());
+    let item = |text: &str| {
+        vec![
+            Block::Plain(vec![s(text)]),
+            Block::CodeBlock(Box::new((Attr::default(), "x".into()))),
+        ]
+    };
+    let doc = Pandoc {
+        blocks: vec![
+            Block::BulletList(vec![item("a"), vec![Block::Plain(vec![s("b")])]]),
+            Block::BulletList(vec![item("c")]),
+            Block::Para(vec![s("z")]),
+        ],
+        ..Pandoc::default()
+    };
+    let text = super::writer("dokuwiki")
+        .expect("dokuwiki writer")
+        .write(&doc, &WriterOptions::default(), &mut Context::pure())
+        .expect("write dokuwiki")
+        .into_bytes();
+    assert_eq!(
+        String::from_utf8(text).expect("utf-8"),
+        "  * a<code>\nx\n</code>\n\n  * b\n\n  * c<code>\nx\n</code>\n\n\nz\n"
+    );
+}
