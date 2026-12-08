@@ -694,6 +694,70 @@ fn writer_handles_spaces_and_soft_breaks_around_hard_line_breaks() {
 }
 
 #[test]
+fn writer_braces_inline_delimiters_around_spaces_breaks_and_empty() {
+    let cases = [
+        (vec![Block::Para(vec![Inline::Emph(vec![])])], "{__}\n"),
+        (vec![Block::Para(vec![Inline::Strong(vec![])])], "{**}\n"),
+        (
+            vec![Block::Para(vec![Inline::Emph(vec![
+                plain("p"),
+                Inline::LineBreak,
+            ])])],
+            "{_p\\\n_}\n",
+        ),
+        (
+            vec![Block::Para(vec![Inline::Strong(vec![
+                plain("p"),
+                Inline::LineBreak,
+            ])])],
+            "{*p\\\n*}\n",
+        ),
+        (
+            vec![Block::Para(vec![Inline::Superscript(vec![
+                plain("p"),
+                Inline::LineBreak,
+            ])])],
+            "{^p\\\n^}\n",
+        ),
+        (
+            vec![Block::Para(vec![Inline::Subscript(vec![
+                plain("p"),
+                Inline::LineBreak,
+            ])])],
+            "{~p\\\n~}\n",
+        ),
+        (
+            vec![Block::Para(vec![Inline::Quoted(
+                weavon_ast::QuoteType::DoubleQuote,
+                vec![plain("p"), Inline::LineBreak],
+            )])],
+            "{\"p\\\n\"}\n",
+        ),
+        (
+            vec![Block::Para(vec![Inline::Emph(vec![
+                Inline::Space,
+                plain("p"),
+            ])])],
+            "{_ p_}\n",
+        ),
+        (
+            vec![Block::Para(vec![Inline::Emph(vec![
+                Inline::LineBreak,
+                plain("p"),
+            ])])],
+            "_\\\np_\n",
+        ),
+    ];
+    for (blocks, expected) in cases {
+        let doc = Pandoc {
+            blocks,
+            ..Pandoc::default()
+        };
+        assert_eq!(write(&doc, &mut Context::pure()).unwrap(), expected);
+    }
+}
+
+#[test]
 fn inline_attributes_and_delimiters() {
     let doc = read(
         "word{.w} [_em_]{.span} **strong** {+new+} `x`{=html}",

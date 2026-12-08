@@ -476,17 +476,26 @@ impl<'a> Render<'a> {
         let wrapped = |start: &str, end: &str, text: Doc| {
             layout::literal(start) + text + layout::literal(end)
         };
+        let delimited = |mark: &str, nodes: &'a [Inline], text: Doc| {
+            if needs_braced_delims(nodes) {
+                layout::literal(weavon_data::concat2("{", mark))
+                    + text
+                    + layout::literal(weavon_data::concat2(mark, "}"))
+            } else {
+                wrapped(mark, mark, text)
+            }
+        };
         Ok(match node {
             Inline::Str(text) => layout::literal(escape(text, after_markup, trailing_dollar)),
             Inline::Space => layout::space(),
             Inline::SoftBreak if self.options.wrap_text == WrapOption::WrapPreserve => layout::cr(),
             Inline::SoftBreak => layout::space(),
             Inline::LineBreak => layout::literal("\\") + layout::cr(),
-            Inline::Emph(nodes) => wrapped("_", "_", self.inlines(nodes, next)?),
-            Inline::Strong(nodes) => wrapped("*", "*", self.inlines(nodes, next)?),
+            Inline::Emph(nodes) => delimited("_", nodes, self.inlines(nodes, next)?),
+            Inline::Strong(nodes) => delimited("*", nodes, self.inlines(nodes, next)?),
             Inline::Strikeout(nodes) => wrapped("{-", "-}", self.inlines(nodes, next)?),
-            Inline::Superscript(nodes) => wrapped("^", "^", self.inlines(nodes, next)?),
-            Inline::Subscript(nodes) => wrapped("~", "~", self.inlines(nodes, next)?),
+            Inline::Superscript(nodes) => delimited("^", nodes, self.inlines(nodes, next)?),
+            Inline::Subscript(nodes) => delimited("~", nodes, self.inlines(nodes, next)?),
             Inline::SmallCaps(nodes) => wrapped("[", "]{.smallcaps}", self.inlines(nodes, next)?),
             Inline::Underline(nodes) => wrapped("[", "]{.underline}", self.inlines(nodes, next)?),
             Inline::Quoted(kind, nodes) => {
@@ -495,7 +504,7 @@ impl<'a> Render<'a> {
                 } else {
                     "\""
                 };
-                wrapped(q, q, self.inlines(nodes, next)?)
+                delimited(q, nodes, self.inlines(nodes, next)?)
             }
             Inline::Cite(b) => {
                 let (_, nodes) = &**b;
@@ -710,6 +719,18 @@ fn code_inline(text: &str) -> Doc {
         ""
     };
     layout::literal(weavon_data::concat5(&fence, pad, text, pad, &fence))
+}
+
+fn needs_braced_delims(nodes: &[Inline]) -> bool {
+    let Some((first, rest)) = nodes.split_first() else {
+        return true;
+    };
+    let last = rest.last().unwrap_or(first);
+    let leading_space = matches!(first, Inline::Space)
+        || matches!(first, Inline::Str(s) if s.starts_with(char::is_whitespace));
+    let trailing_space = matches!(last, Inline::Space | Inline::SoftBreak | Inline::LineBreak)
+        || matches!(last, Inline::Str(s) if s.ends_with(char::is_whitespace));
+    leading_space || trailing_space
 }
 
 fn has_heading_at_most(block: &Block, level: i64) -> bool {
