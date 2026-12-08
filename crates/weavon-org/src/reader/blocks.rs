@@ -1048,8 +1048,9 @@ fn result_range(
 }
 
 fn results_marker(line: &str) -> bool {
-    directive(line)
-        .is_some_and(|(key, value)| key.eq_ignore_ascii_case("results") && value.is_empty())
+    !line.starts_with([' ', '\t'])
+        && directive(line)
+            .is_some_and(|(key, value)| key.eq_ignore_ascii_case("results") && value.is_empty())
 }
 
 fn affiliated_lines(lines: &[&str]) -> usize {

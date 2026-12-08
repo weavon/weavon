@@ -840,3 +840,47 @@ fn checkbox_parses_without_trailing_space() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn results_marker_requires_no_leading_indent() -> Result<()> {
+    let unindented = read(
+        "#+begin_src python :exports results\n1\n#+end_src\n#+RESULTS:\n: 1\n",
+        &mut Context::pure(),
+    )?;
+    assert!(
+        matches!(unindented.blocks.as_slice(), [Block::CodeBlock(..)]),
+        "{:?}",
+        unindented.blocks
+    );
+
+    let indented = read(
+        "  #+begin_src python :exports results\n  1\n  #+end_src\n  #+RESULTS:\n  : 1\n",
+        &mut Context::pure(),
+    )?;
+    assert!(
+        matches!(
+            indented.blocks.as_slice(),
+            [Block::RawBlock(raw), Block::CodeBlock(..)] if raw.1 == "#+RESULTS:"
+        ),
+        "{:?}",
+        indented.blocks
+    );
+
+    let in_list = read(
+        "- \n  #+begin_src python :exports results\n  1\n  #+end_src\n  #+RESULTS:\n  res\n",
+        &mut Context::pure(),
+    )?;
+    assert!(
+        matches!(
+            in_list.blocks.as_slice(),
+            [Block::BulletList(items)]
+                if matches!(
+                    items[0].as_slice(),
+                    [Block::RawBlock(raw), Block::Plain(_) | Block::Para(_)] if raw.1 == "#+RESULTS:"
+                )
+        ),
+        "{:?}",
+        in_list.blocks
+    );
+    Ok(())
+}
