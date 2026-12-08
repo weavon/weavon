@@ -5,6 +5,34 @@
 //! looks at the start of the input and at the entry names of a ZIP archive,
 //! within fixed limits.
 
+use crate::{Error, Text};
+
+/// Returns `true` when raw non-UTF-8 input bytes start with a binary document
+/// magic header that a text reader must reject with [`Error::InputNotText`].
+///
+/// The checked headers match Pandoc 3.14:
+/// - ZIP local file header (`PK\x03\x04`, covering DOCX, ODT, EPUB, PPTX, XLSX)
+/// - PDF header (`%PDF-`)
+/// - OLE2 Compound File Binary Format (`\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1`, covering DOC, XLS, PPT)
+/// - DjVu (`AT&TFORM` + 4 bytes + `DJV`)
+pub fn is_binary_input(bytes: &[u8]) -> bool {
+    bytes.starts_with(b"PK\x03\x04")
+        || bytes.starts_with(b"%PDF-")
+        || bytes.starts_with(b"\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1")
+        || (bytes.len() >= 15 && bytes.starts_with(b"AT&TFORM") && &bytes[12..15] == b"DJV")
+}
+
+/// Builds the [`Error::InputNotText`] error for a text reader that received
+/// binary data from `name` (or standard input when `name` is empty).
+pub fn input_not_text_error(name: &str) -> Error {
+    let source: Text = if name.is_empty() {
+        Text::from("stdin")
+    } else {
+        format!("file '{name}'").into()
+    };
+    Error::InputNotText(source)
+}
+
 /// How sure [`sniff_format`] is about its result.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SniffConfidence {
@@ -970,5 +998,55 @@ mod tests {
         );
         check("", "markdown", SniffConfidence::Fallback);
         assert_eq!(format_of(&[0xff, 0xfe, 0x00]), "markdown");
+    }
+
+    #[test]
+    fn binary_input_detection_matches_pandoc_signatures() {
+        for bytes in [
+            b"PK\x03\x04".as_slice(),
+            b"PK\x03\x04\x14\x00\x08\x08\xff".as_slice(),
+            b"%PDF-".as_slice(),
+            b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n".as_slice(),
+            b"\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1".as_slice(),
+            b"\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1\x00\x00".as_slice(),
+            b"AT&TFORM\x00\x00\x00\x10DJVU".as_slice(),
+            b"AT&TFORM1234DJVM".as_slice(),
+            b"AT&TFORM1234DJV".as_slice(),
+        ] {
+            assert!(is_binary_input(bytes), "expected binary: {bytes:?}");
+        }
+
+        for bytes in [
+            b"".as_slice(),
+            b"PK\x03".as_slice(),
+            b"PK\x05\x06\xff".as_slice(),
+            b"PK\x07\x08\xff".as_slice(),
+            b"%PDF".as_slice(),
+            b" %PDF-1.4".as_slice(),
+            b"\xD0\xCF\x11\xE0\xA1\xB1\x1A".as_slice(),
+            b"AT&TFORM1234DJ".as_slice(),
+            b"AT&TFORM1234PM44".as_slice(),
+            b"\xEF\xBB\xBFPK\x03\x04\xff".as_slice(),
+            b"\xEF\xBB\xBF%PDF-\xff".as_slice(),
+            b"\x89PNG\r\n\x1A\n\xff".as_slice(),
+            b"\x1F\x8B\x08\x00\xff".as_slice(),
+            b"hello\x00world".as_slice(),
+            b"caf\xE9\n".as_slice(),
+            b"\xFF\xFEh\x00i\x00".as_slice(),
+            b"\xFE\xFF\x00h\x00i".as_slice(),
+        ] {
+            assert!(!is_binary_input(bytes), "expected non-binary: {bytes:?}");
+        }
+    }
+
+    #[test]
+    fn input_not_text_error_formats_file_and_stdin() {
+        let file_err = input_not_text_error("b.docx");
+        assert_eq!(file_err, Error::InputNotText("file 'b.docx'".into()));
+        assert_eq!(file_err.exit_code(), 95);
+
+        let stdin_err = input_not_text_error("");
+        assert_eq!(stdin_err, Error::InputNotText("stdin".into()));
+        assert_eq!(stdin_err.exit_code(), 95);
     }
 }
