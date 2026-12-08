@@ -178,13 +178,14 @@ def select(benchmarks, text):
     return [b for b in benchmarks if b.name in chosen]
 
 
-def run_once(argv, stdin_path, stdout_path=os.devnull, stderr_path=os.devnull, timeout=None):
+def run_once(argv, stdin_path, stdout_path=os.devnull, stderr_path=os.devnull, timeout=None, env=None):
     """Runs a command one time and returns (exit code, Sample).
 
     The child runs in its own process group. At the time limit, or when the
     wait stops with an exception, the tool kills the group, reaps the child and
     raises the exception (`subprocess.TimeoutExpired` for the time limit).
     """
+    spawn_env = os.environ if env is None else env
     with open(stdin_path, "rb") as fin, open(stdout_path, "wb") as fout, open(
         stderr_path, "wb"
     ) as ferr:
@@ -195,7 +196,7 @@ def run_once(argv, stdin_path, stdout_path=os.devnull, stderr_path=os.devnull, t
         ]
         start = time.perf_counter()
         pid = os.posix_spawn(
-            argv[0], list(argv), os.environ, file_actions=actions, setpgroup=0
+            argv[0], list(argv), spawn_env, file_actions=actions, setpgroup=0
         )
         status, usage, timed_out = _wait(pid, timeout)
         wall = time.perf_counter() - start
