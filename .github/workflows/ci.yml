@@ -79,6 +79,8 @@ jobs:
           cargo build --locked -p weavon-cli --bin weavon
           python3 -B -m unittest tools/measure/test_installers.py
           python3 -B -m unittest tools/measure/test_ecosystem.py
+          python3 -B tools/bench/verify_results.py
+          python3 -B -m unittest discover -s tools/bench -p "test_suite.py" -v
       - name: Test the VS Code extension against the weavon program
         env:
           WEAVON_BIN: ${{ github.workspace }}/target/debug/weavon
