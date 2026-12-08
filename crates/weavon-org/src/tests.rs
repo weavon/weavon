@@ -778,3 +778,30 @@ fn org_table_with_empty_header_row_omits_header_and_rule() -> weavon_core::Resul
     assert_eq!(out, "| 1 | 2 |");
     Ok(())
 }
+
+#[test]
+fn writer_emits_case_insensitive_special_div_blocks() -> Result<()> {
+    use weavon_ast::{Attr, Meta};
+    for (class, expected) in [
+        ("NOTE", "#+begin_NOTE\nd\n#+end_NOTE"),
+        ("Note", "#+begin_Note\nd\n#+end_Note"),
+        ("TIP", "#+begin_TIP\nd\n#+end_TIP"),
+        ("IMPORTANT", "#+begin_IMPORTANT\nd\n#+end_IMPORTANT"),
+        ("CAUTION", "#+begin_CAUTION\nd\n#+end_CAUTION"),
+        ("WARNING", "#+begin_WARNING\nd\n#+end_WARNING"),
+        ("Center", "#+begin_Center\nd\n#+end_Center"),
+        ("Quote", "#+begin_Quote\nd\n#+end_Quote"),
+        ("CUSTOM", "d"),
+    ] {
+        let doc = Pandoc {
+            meta: Meta::default(),
+            blocks: vec![Block::div(
+                Attr::new("", vec![class.into()], vec![]),
+                vec![Block::Para(vec![Inline::Str("d".into())])],
+            )],
+        };
+        let out = crate::writer::write(&doc, &WriterOptions::default(), &mut Context::pure())?;
+        assert_eq!(out, expected, "{class}");
+    }
+    Ok(())
+}
