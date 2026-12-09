@@ -461,16 +461,6 @@ impl<'a, 'c> Parser<'a, 'c> {
             return Err(Stop::TooDeep);
         }
         self.depth += 1;
-        {
-            let marker = 0u8;
-            let here = std::ptr::addr_of!(marker) as usize;
-            if std::env::var_os("PROBE_BT").is_some() {
-                eprintln!("PROBE_DEPTH {} sp={here}", self.depth);
-                if self.depth == 4 {
-                    eprintln!("PROBE_BT_BEGIN\n{}\nPROBE_BT_END", std::backtrace::Backtrace::force_capture());
-                }
-            }
-        }
         let result = run(self);
         self.depth -= 1;
         result
