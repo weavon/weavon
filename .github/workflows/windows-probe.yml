@@ -22,15 +22,3 @@ jobs:
       - uses: Swatinem/rust-cache@401aff9a7a08acb9d27b64936a90db81024cff97 # v2.8.2
       - name: Find the tests that overflow the stack
         run: bash .github/probe/stack_probe.sh
-      - name: Get the v0.3.0 Windows binary
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release download v0.3.0 -R weavon/weavon -p 'weavon-v0.3.0-x86_64-pc-windows-msvc.zip'
-          unzip -q -o weavon-v0.3.0-x86_64-pc-windows-msvc.zip -d v030
-      - name: Build weavon in debug and release
-        run: |
-          cargo build -q -p weavon-cli --bin weavon
-          cargo build -q --release -p weavon-cli --bin weavon
-      - name: Run deep inputs through each weavon binary
-        run: bash .github/probe/cli_probe.sh "$(find v030 -name weavon.exe | head -1)" target/debug/weavon.exe target/release/weavon.exe
