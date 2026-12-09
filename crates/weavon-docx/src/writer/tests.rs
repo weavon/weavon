@@ -870,7 +870,7 @@ fn jpeg(width: u16, height: u16, unit: u8, density: u16) -> Vec<u8> {
 }
 
 /// The images of the size tests. The pixel sizes and resolutions are those
-/// of the files that gave the Pandoc 3.13 measurements.
+/// of the files that gave the <!-- facts:history-start -->Pandoc 3.13<!-- facts:history-end --> measurements.
 fn size_test_images() -> Vec<(&'static str, Vec<u8>)> {
     vec![
         // 3779 dots per meter: Pandoc reads 95 dpi.

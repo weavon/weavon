@@ -15,7 +15,7 @@ These results were measured for Weavon v0.3.0 against Pandoc 3.14 on 2026-12-07,
 - 75 of 77 output formats pass. The partial ones are json, and pdf has no oracle comparison, because PDF needs an external engine.
 - 90 of 90 extensions pass.
 - 99 of 109 options pass. The partial ones are bibliography, epub-cover-image, epub-embed-font, log, output, reference-doc, sandbox, syntax-definition, toc, and the ones that do not apply are bash-completion.
-- 2,214 of 2,217 Pandoc 3.14 test suite tests passed when this was recorded for v0.2.0. The 3 failures are the shell completion tests, because the Pandoc scripts are GPL text.
+- 2,214 of 2,217 Pandoc 3.14 test suite tests pass. The 3 failures are the shell completion tests, because the Pandoc scripts are GPL text.
 - 690 of 690 real-document conversions are equal, over 230 open-licence documents and the 3 output formats html, json, and markdown.
 - These server results were recorded for v0.2.0 against Pandoc 3.13. 120 of 120 server contract cases pass, and 25 of 25 parity groups are equal over HTTP and CGI (50 of 50 checks). The full server matrix has 67,813 of 67,828 equal units, and the 15 other units are deliberate.
   - I-JSON-01 covers 6 units. The oracle crashes in the Haskell library scientific on extreme JSON integer exponents.

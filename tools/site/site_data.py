@@ -614,7 +614,7 @@ def load_repo_facts(root: Path = ROOT) -> dict:
         "failing": int(suite_data["totals"]["fail"]),
         "total": int(suite_data["totals"]["run"]),
         "oracle": suite_oracle.replace("pandoc ", "Pandoc "),
-        "recordedFor": "v0.2.0",
+        "excluded": int(suite_data["totals"]["excluded"]),
     }
 
     release_yml = (root / ".github/workflows/release.yml").read_text(encoding="utf-8")
@@ -722,8 +722,7 @@ SERVER = _REPO["server"]
 CORPUS = _REPO["corpus"]
 PANDOC_TESTSUITE = _REPO["pandocTestSuite"]
 
-# The upstream Pandoc 3.13 test suite run, recorded for v0.2.0 (`spec/pandoc-testsuite.json`).
-TESTSUITE_LABEL = f"{PANDOC_TESTSUITE['oracle']} test suite, recorded for {PANDOC_TESTSUITE['recordedFor']}"
+TESTSUITE_LABEL = f"{PANDOC_TESTSUITE['oracle']} test suite"
 
 LUA = _REPO["lua"]
 HIGHLIGHT_LANGUAGES = _REPO["highlightLanguages"]

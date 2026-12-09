@@ -14,7 +14,8 @@ fn nested_block_quotes(depth: usize) -> String {
 fn convert(input: &str) -> std::io::Result<std::process::Output> {
     let mut child = Command::new(env!("CARGO_BIN_EXE_weavon"))
         .args(["-f", "json", "-t", "json"])
-        // ADR 28: the expected results are the results of Pandoc 3.13.
+        // ADR 28: at the depth limit the output is the output of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->. Over the
+        // limit, Weavon stops and Pandoc does not (`docs/ISSUES.md`, D-002).
         .env("WEAVON_COMPAT", "pandoc-3.14")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

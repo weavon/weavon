@@ -1024,7 +1024,7 @@ fn compat_reader_joins_change_parts_as_pandoc_does() {
     let markdown = writer
         .write(&doc, &writer_options, &mut Context::pure())
         .unwrap();
-    // The oracle output of Pandoc 3.13 for the same document.
+    // The oracle output of <!-- facts:history-start -->Pandoc 3.13<!-- facts:history-end --> for the same document.
     assert_eq!(
         markdown.as_str(),
         concat!(

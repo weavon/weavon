@@ -492,11 +492,6 @@ fn replay(cases: &str, expected_text: &str, minimum: usize, configure: fn(&mut F
                 .filter(|(filter, _)| filter == name)
                 .map(|(_, label)| *label)
                 .collect();
-            // Probes in `system.txt` that directly execute POSIX shell syntax
-            // (`cmd.exe /C` has no `test` builtin or `$VAR` expansion), POSIX
-            // `SIGKILL` wait status, Unix `HOME`, or a Unix `/` temp path regex
-            // cannot produce Unix outputs on Windows; skip only those probes
-            // while still checking the ~120 cross-platform probes in the matrix.
             let skip_on_windows: Vec<&str> = if cfg!(windows) {
                 WINDOWS_POSIX_SYSTEM_PROBES
                     .iter()
@@ -533,10 +528,10 @@ fn replay(cases: &str, expected_text: &str, minimum: usize, configure: fn(&mut F
     );
 }
 
-/// Unix-only probes inside `tests/replay/system.txt` that invoke POSIX shell
-/// commands through `os.execute`/`io.popen` (`cmd.exe` on Windows) or MSYS2
-/// `sh` (which injects `HOME` and prints POSIX `/d/...` paths), check POSIX
-/// `HOME`, check POSIX `-9` signal status, or match a `/` temp path.
+/// LIM-283: the probes of `tests/replay/system.txt` that run POSIX shell text
+/// through `os.execute`, `io.popen` or `sh -c`, read `HOME`, expect the status
+/// of the signal 9, or expect `/` in a temporary path. Windows has none of
+/// these, so the replay skips these probes there.
 const WINDOWS_POSIX_SYSTEM_PROBES: &[(&str, &str)] = &[
     ("system-directories", "with_tmp"),
     ("system-environment", "with_env bad name after"),

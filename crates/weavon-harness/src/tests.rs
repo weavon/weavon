@@ -950,7 +950,7 @@ fn filtered_record_with_new_oracle_version_does_not_relabel_unrecorded_files() {
     let oracle_v1 = make_oracle("oracle-v1", "pandoc 3.13", "v1");
     let oracle_v2 = make_oracle("oracle-v2", "pandoc 3.14", "v2");
 
-    // 1. Record the whole suite with version A (pandoc 3.13).
+    // 1. Record the whole suite with version A (`oracle_v1`).
     assert!(record(fixture.session("record", &[], &oracle_v1, &oracle_v1)).unwrap());
     let f_json_v1 = fs::read_to_string(fixture.root.join("conformance/expected/s/f.json")).unwrap();
     let g_json_v1 = fs::read_to_string(fixture.root.join("conformance/expected/s/g.json")).unwrap();

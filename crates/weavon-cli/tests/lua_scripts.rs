@@ -1,7 +1,8 @@
 //! The Lua entrances of the program: `pandoc.read` and `pandoc.write` in a
 //! filter, a custom reader (`-f FILE.lua`), a custom writer
 //! (`-t FILE.lua`) and the interpreter (`pandoc lua`). Each expected result
-//! is the output of Pandoc 3.13 for the same command line.
+//! was the output of <!-- facts:history-start -->Pandoc 3.13<!-- facts:history-end --> for the same command line. Nobody has
+//! repeated the runs with <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
 
 #![cfg(feature = "lua")]
 #![allow(clippy::expect_used, reason = "a failed program start stops the test")]
@@ -103,7 +104,7 @@ fn run_in(folder: &Path, program: &str, args: &[&str], stdin: &str) -> (i32, Str
         .args(args)
         .current_dir(folder)
         .env_clear()
-        // ADR 28: the expected results are the results of Pandoc 3.13.
+        // ADR 28: the expected results were recorded with <!-- facts:history-start -->Pandoc 3.13<!-- facts:history-end -->.
         .env("WEAVON_COMPAT", "pandoc-3.14")
         .env("PATH", std::env::var("PATH").unwrap_or_default())
         .env("HOME", folder)

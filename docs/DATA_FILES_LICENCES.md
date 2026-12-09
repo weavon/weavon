@@ -3,7 +3,7 @@
 The audit in this document used Pandoc 3.13. Nobody has repeated it for
 <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->, the current oracle.
 
-This document examines the data files that Pandoc 3.13 uses for its output.
+This document examines the data files that <!-- facts:history-start -->Pandoc 3.13<!-- facts:history-end --> uses for its output.
 For each file or group it gives the licence, whether Weavon can include it,
 the necessary attribution and the size. For each file that Weavon cannot
 include, it gives the gap and a legal way to close it.
@@ -131,7 +131,7 @@ its source code.
 
 The count comes from `skylighting-core/xml/*.xml` at commit
 `9a414fca3ac94dee81fb76e0ef4f88c9e6037618` (version 0.15, the version range of
-Pandoc 3.13). The directory has 195 XML files. It also has 5 patch files
+<!-- facts:history-start -->Pandoc 3.13<!-- facts:history-end -->). The directory has 195 XML files. It also has 5 patch files
 (`haskell`, `isocpp`, `latex`, `php`, `raku`): skylighting changes these 5
 definitions from the KDE versions. The oracle lists 194 languages. The
 command was:

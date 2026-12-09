@@ -58,7 +58,6 @@
       "passing": 2214,
       "failing": 3,
       "total": 2217,
-      "recordedFor": "v0.2.0",
       "oracle": "Pandoc 3.14",
       "note": "The 3 failures are the shell completion tests, because the Pandoc scripts are GPL text."
     },

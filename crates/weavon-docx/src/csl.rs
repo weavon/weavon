@@ -818,7 +818,7 @@ mod tests {
     #[test]
     fn integer_ids_stay_exact() {
         let pandoc = |number: &str| number_text(number, Rules::Pandoc).unwrap().into_string();
-        // The values of Pandoc 3.13 (oracle): an integer wraps in a 64-bit
+        // The values that <!-- facts:history-start -->Pandoc 3.13<!-- facts:history-end --> gave (oracle): an integer wraps in a 64-bit
         // `Int`, and another number is a `Double`.
         let cases = [
             ("9007199254740993", "9007199254740993"),

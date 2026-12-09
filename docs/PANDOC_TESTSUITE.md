@@ -228,8 +228,9 @@ tests of `Tests/Readers/Docx.hs`, which the tool runs in part.
 ### Excluded tests
 
 `tools/pandoc-testsuite/exclusions.json` lists the tests that the tool does
-not run, each with a reason. The list is empty: the oracle passes each
-supported test.
+not run, each with a reason. The list has
+<!-- fact:pandoc_testsuite_excluded -->14<!-- /fact --> tests. The oracle,
+<!-- fact:pandoc_testsuite_oracle -->Pandoc 3.14<!-- /fact -->, fails each of them.
 
 ## Limits
 

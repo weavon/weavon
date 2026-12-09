@@ -82,7 +82,8 @@ impl Fixture {
         let mut command = Command::new(program);
         command
             .current_dir(&self.0)
-            // ADR 28: the expected results are the results of Pandoc 3.13.
+            // ADR 28: the expected results were recorded with <!-- facts:history-start -->Pandoc 3.13<!-- facts:history-end -->, not again
+            // with <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
             .env("WEAVON_COMPAT", "pandoc-3.13")
             .env("TMPDIR", &self.0)
             .env("HOME", &self.0)

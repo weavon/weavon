@@ -34,19 +34,19 @@ fn without_ghc_parts(stderr: &str) -> String {
 
 #[test]
 fn resource_reads_follow_the_matrix_of_pandoc() {
-    replay(include_str!("data/resources.json"), "resources");
+    replay(include_str!("data/resources.json"), "resources", 11);
 }
 
 /// Each defaults file and metadata file text of the cases and the matrix
 /// tools (`tools/yaml_texts.py`), read through `weavon-yaml`.
 #[test]
 fn defaults_and_metadata_texts_give_the_result_of_pandoc() {
-    replay(include_str!("data/yaml-texts.json"), "yaml");
+    replay(include_str!("data/yaml-texts.json"), "yaml", 3);
 }
 
 #[test]
 fn utf8_errors_in_include_files_name_the_byte_of_pandoc() {
-    replay(include_str!("data/utf8-offsets.json"), "utf8");
+    replay(include_str!("data/utf8-offsets.json"), "utf8", 0);
 }
 
 /// Runs each recorded case and compares exit code, standard output,
@@ -54,8 +54,9 @@ fn utf8_errors_in_include_files_name_the_byte_of_pandoc() {
 ///
 /// The cases with the same files share one folder: each file is slow on the
 /// exFAT drive of the project. A case writes only the log, and the replay
-/// removes the log after each case.
-fn replay(data: &str, name: &str) {
+/// removes the log after each case. On Windows, the replay skips exactly
+/// `windows_skips` cases that cannot run there.
+fn replay(data: &str, name: &str, windows_skips: usize) {
     let records: Vec<Value> = serde_json::from_str(data).expect("the matrix is JSON");
     let mut by_files: std::collections::BTreeMap<String, Vec<usize>> =
         std::collections::BTreeMap::new();
@@ -81,32 +82,30 @@ fn replay(data: &str, name: &str) {
     // differences, so that a failure does not need the time of a full run.
     let limit = 15;
     let found = std::sync::atomic::AtomicUsize::new(0);
+    let skipped = std::sync::atomic::AtomicUsize::new(0);
     let differences: Vec<String> = std::thread::scope(|scope| {
         let handles: Vec<_> = (0..workers)
             .map(|worker| {
-                let (records, groups, base, home, found) =
-                    (&records, &groups, &base, &home, &found);
+                let (records, groups, base, home, found, skipped) =
+                    (&records, &groups, &base, &home, &found, &skipped);
                 scope.spawn(move || {
                     use std::sync::atomic::Ordering;
                     let mut differences = Vec::new();
                     for group in groups.iter().skip(worker).step_by(workers) {
-                        // On Windows, NTFS forbids `:` in nested path components, so fixtures
-                        // that copy an absolute `{root}` path under `.home/.local/share/pandoc/`
-                        // (48 of 4,749 cases in `resources.json`) cannot be materialized, and
-                        // Unix `/dev/null` fixtures (3 of 2,833 cases in `yaml-texts.json`)
-                        // reference a POSIX device path absent on Windows.
+                        // LIM-282: a defaults file that names the Unix device
+                        // `/dev/null` reads it as an empty file. Windows has no such
+                        // device.
                         if cfg!(windows)
                             && records[group[0]]["files"].as_object().is_some_and(|files| {
-                                files.keys().any(|k| k.contains("{root}"))
-                                    || files.iter().any(|(k, v)| {
-                                        k.ends_with(".yaml")
-                                            && v.as_str().is_some_and(|hex| {
-                                                hex.to_ascii_lowercase()
-                                                    .contains("2f6465762f6e756c6c")
-                                            })
-                                    })
+                                files.iter().any(|(k, v)| {
+                                    k.ends_with(".yaml")
+                                        && v.as_str().is_some_and(|hex| {
+                                            hex.to_ascii_lowercase().contains("2f6465762f6e756c6c")
+                                        })
+                                })
                             })
                         {
+                            skipped.fetch_add(group.len(), Ordering::Relaxed);
                             continue;
                         }
                         let root = base.join(group[0].to_string());
@@ -120,10 +119,10 @@ fn replay(data: &str, name: &str) {
                             if records[index].get("known").is_some() {
                                 continue;
                             }
-                            // On Windows, `CreateProcess` cannot execute POSIX `#!` `.sh`
-                            // filter scripts (`os error 193`), so skip the 11 `-F`/`--filter`
-                            // `.sh` cases in `resources.json` while keeping all other 4,690.
+                            // LIM-281: Windows cannot start a `#!` shell script as a
+                            // filter program (os error 193).
                             if cfg!(windows) && invokes_posix_shell_filter(&records[index]) {
+                                skipped.fetch_add(1, Ordering::Relaxed);
                                 continue;
                             }
                             if let Some(text) = difference(index, &records[index], &root, home) {
@@ -151,6 +150,13 @@ fn replay(data: &str, name: &str) {
         records.len(),
         differences.join("\n")
     );
+    if cfg!(windows) {
+        assert_eq!(
+            skipped.into_inner(),
+            windows_skips,
+            "cases skipped on Windows"
+        );
+    }
 }
 
 /// Returns `true` when `record["args"]` runs a `.sh` executable JSON filter.
@@ -220,6 +226,11 @@ fn make_files(root: &std::path::Path, files: &Value) {
         .expect("a UTF-8 folder name")
         .trim_start_matches('/');
     for (path, bytes) in files.as_object().expect("files") {
+        // On Windows an absolute name starts with a drive such as `C:`, and
+        // NTFS refuses `:` inside a name, so no such copy can exist.
+        if cfg!(windows) && path.contains("{root}") {
+            continue;
+        }
         let full = root.join(path.replace("{root}", inner));
         std::fs::create_dir_all(full.parent().expect("a parent")).expect("a folder");
         // A file `keep` only makes its folder exist. The folder is sufficient.

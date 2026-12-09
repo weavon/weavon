@@ -8,7 +8,7 @@ fn an_argument_that_is_not_utf8_becomes_a_replacement_character() {
     // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> gives the metadata value "a\u{fffd}b" and exit code 0.
     let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_weavon"))
         .args(["-f", "json", "-t", "json", "-M"])
-        // ADR 28: the expected results are the results of Pandoc 3.13.
+        // ADR 28: the expected results are the results of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
         .env("WEAVON_COMPAT", "pandoc-3.14")
         .arg(std::ffi::OsStr::from_bytes(b"t=a\xffb"))
         .stdin(std::process::Stdio::piped())
@@ -35,7 +35,7 @@ fn a_format_name_that_is_not_utf8_is_an_unknown_format() {
     // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->: exit 21 and `Unknown input format '\u{fffd}'`.
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_weavon"))
         .args(["-t", "json", "-f"])
-        // ADR 28: the expected results are the results of Pandoc 3.13.
+        // ADR 28: the expected results are the results of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
         .env("WEAVON_COMPAT", "pandoc-3.14")
         .arg(std::ffi::OsStr::from_bytes(b"\xff"))
         .stdin(std::process::Stdio::null())

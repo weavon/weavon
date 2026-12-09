@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn integers_follow_haskell_read() {
-    // Each value is the result of `--shift-heading-level-by` in Pandoc 3.13.
+    // Each value is the result of `--shift-heading-level-by` in <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
     let cases: [(&str, Option<i64>); 26] = [
         (" 12 ", Some(12)),
         ("-3", Some(-3)),
@@ -59,7 +59,7 @@ fn math_methods_take_an_optional_url() {
         math_method("mathjax:u").ok(),
         Some(HtmlMathMethod::MathJax("u".into()))
     );
-    // Pandoc 3.13 rejects `PLAIN` and `MathML`.
+    // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> rejects `PLAIN` and `MathML`.
     assert!(math_method("MathML").is_err());
     assert!(math_method("PLAIN").is_err());
     assert_eq!(
@@ -384,7 +384,7 @@ fn each_enumerated_value_selects_its_variant() {
     };
     assert_eq!(math_method("plain").ok(), Some(HtmlMathMethod::PlainMath));
     assert_eq!(math_method("gladtex").ok(), Some(HtmlMathMethod::GladTex));
-    // Pandoc 3.13: `--math-method=webtex` uses the codecogs service,
+    // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->: `--math-method=webtex` uses the codecogs service,
     // `--math-method=katex:` the empty URL.
     assert_eq!(
         math_method("webtex").ok(),
@@ -465,7 +465,7 @@ fn each_enumerated_value_selects_its_variant() {
         run(Opt::Mathml, None).1.html_math_method,
         HtmlMathMethod::MathMl
     );
-    // Pandoc 3.13: `--mathjax` gives the default script, `--mathjax=` an empty one.
+    // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->: `--mathjax` gives the default script, `--katex=` an empty one.
     assert_eq!(
         run(Opt::Mathjax, None).1.html_math_method,
         HtmlMathMethod::MathJax("https://cdn.jsdelivr.net/npm/mathjax@4/tex-chtml.js".into())

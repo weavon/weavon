@@ -1276,7 +1276,7 @@ These results were measured for Weavon {D.MEASURED_RELEASE} against Pandoc {P} o
 - [[out_pass]] of [[out_total]] output formats pass. The partial ones are {names("outputFormats", "partial")}, and {names("outputFormats", "not_applicable")} has no oracle comparison, because PDF needs an external engine.
 - [[ext_pass]] of [[ext_total]] extensions pass.
 - [[opt_pass]] of [[opt_total]] options pass. The partial ones are {names("options", "partial")}, and the ones that do not apply are {names("options", "not_applicable")}.
-- [[suite_pass]] of [[suite_total]] {D.PANDOC_TESTSUITE['oracle']} test suite tests passed when this was recorded for {D.PANDOC_TESTSUITE['recordedFor']}. The [[suite_fail]] failures are the shell completion tests, because the Pandoc scripts are GPL text.
+- [[suite_pass]] of [[suite_total]] {D.PANDOC_TESTSUITE['oracle']} test suite tests pass. The [[suite_fail]] failures are the shell completion tests, because the Pandoc scripts are GPL text.
 - [[corpus_pass]] of [[corpus_total]] real-document conversions are equal, over [[corpus_docs]] open-licence documents and the [[corpus_formats]] output formats html, json, and markdown.
 - These server results were recorded for {server["recordedFor"]} against {server["oracle"]}. {server["contractCasesEqual"]} of {server["contractCases"]} server contract cases pass, and {server["parityGroupsEqual"]} of {server["parityGroups"]} parity groups are equal over HTTP and CGI ({server["checksEqual"]} of {server["checks"]} checks). The full server matrix has {server["matrixEqual"]:,} of {server["matrixTotal"]:,} equal units, and the {server["deliberate"]} other units are deliberate.
 {deliberate}

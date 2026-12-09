@@ -144,7 +144,7 @@ impl<'a> Parser<'a> {
         format!("XML parse error at byte {}: {what}", self.pos)
     }
 
-    /// An error in the form of the attoparsec `ParseError` of Pandoc 3.13,
+    /// An error in the form of the attoparsec `ParseError` of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->,
     /// with a final newline: Pandoc prints an empty line after it. The
     /// position is `line:column (offset)` in characters.
     fn parse_error(&self, contexts: &[&str], message: &str, pos: usize) -> String {
@@ -727,7 +727,7 @@ mod tests {
         }
     }
 
-    /// The messages of Pandoc 3.13 for bad definition files.
+    /// The messages of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> for bad definition files.
     #[test]
     fn errors_have_the_messages_of_pandoc() {
         let cases = [
@@ -766,7 +766,7 @@ mod tests {
         }
     }
 
-    /// The end-of-file error of Pandoc 3.13: the tag text as Haskell's
+    /// The end-of-file error of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->: the tag text as Haskell's
     /// `show` gives it, with the namespace that is in scope.
     #[test]
     fn end_element_errors_escape_and_resolve_namespaces() {

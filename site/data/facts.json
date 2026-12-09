@@ -165,7 +165,7 @@
       "source": "spec/capabilities.json"
     },
     {
-      "claim": "2,214 of 2,217 tests of the Pandoc 3.14 test suite pass, as recorded for v0.2.0. The 3 failures are the GPL shell completion scripts.",
+      "claim": "2,214 of 2,217 tests of the Pandoc 3.14 test suite pass. The 3 failures are the GPL shell completion scripts.",
       "source": "spec/pandoc-testsuite.json"
     },
     {

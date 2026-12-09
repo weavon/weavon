@@ -1,7 +1,8 @@
 //! The oracle cases of the Wave 9 parity fixes of this reader (batches MD-B1
 //! and MD-B2), and of the raw TeX that it reads with `weavon-latex-reader`
 //! (batch MD-A). `tests/wave9_cases.json` holds each input with the JSON
-//! output of Pandoc 3.13 (`-t json`, `--strip-comments` when the case says
+//! output of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> (`-t json --preserve-tabs`, `--strip-comments` when
+//! the case says
 //! so) and, for some cases, its warnings in a short form.
 
 use weavon_core::{Context, Extension, FormatSpec, LogMessage, ReaderOptions, default_extensions};

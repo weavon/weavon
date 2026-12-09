@@ -408,7 +408,7 @@ const REVEAL_DEFAULTS: &[(&str, &str)] = &[
 ];
 
 /// The body of the KaTeX loader script element for `--katex`, observed in
-/// Pandoc 3.13 output. Written inside a flush region so template indentation
+/// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> output. Written inside a flush region so template indentation
 /// applies to the `<script>` and `</script>` tags without indenting inner
 /// script lines (I-CLI-51). Fixed output script literals are permitted by
 /// ADR 37 (`docs/ADR.md`, decision D7; `docs/ISSUES.md`, I-HTML-36).

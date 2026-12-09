@@ -559,7 +559,7 @@ class TestSingleSourceFacts(unittest.TestCase):
         finally:
             al_path.write_text(orig_al, encoding="utf-8")
 
-        # 4. Pending entry whose branch IS merged into main fails normal check (real git repo proof)
+        # 4. Pending entry whose branch IS merged into HEAD fails normal check (real git repo proof)
         with tempfile.TemporaryDirectory(prefix="weavon-git-merge-") as td:
             groot = Path(td)
             env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
@@ -572,15 +572,42 @@ class TestSingleSourceFacts(unittest.TestCase):
             subprocess.run(["git", "-C", str(groot), "add", "b.txt"], check=True, capture_output=True)
             subprocess.run(["git", "-C", str(groot), "commit", "-m", "branch"], check=True, capture_output=True, env=env)
             subprocess.run(["git", "-C", str(groot), "checkout", "main"], check=True, capture_output=True)
-            self.assertFalse(check_facts._is_branch_merged_into_main(groot, "fix/demo-merged"))
+            self.assertFalse(check_facts._is_branch_merged_into_head(groot, "fix/demo-merged"))
             subprocess.run(["git", "-C", str(groot), "merge", "--no-ff", "fix/demo-merged", "-m", "merge"], check=True, capture_output=True, env=env)
-            self.assertTrue(check_facts._is_branch_merged_into_main(groot, "fix/demo-merged"))
+            self.assertTrue(check_facts._is_branch_merged_into_head(groot, "fix/demo-merged"))
 
         # And check_repo fails normal check when a pending branch is marked merged
         _, findings = check_facts.check_repo(self.tmp_root, merged_branches={self._DEMO_BRANCH})
         merged_stale = [f for f in findings if f.status == "stale" and f.fact == "allowlist_pending"]
         self.assertTrue(merged_stale, msg="expected allowlist_pending failure for merged branch")
         self.assertIn(self._DEMO_BRANCH, merged_stale[0].found)
+
+    def test_pending_branch_counts_as_merged_when_it_is_an_ancestor_of_head(self) -> None:
+        """A pull request that brings a pending branch fails before the merge, because the check reads HEAD."""
+        with tempfile.TemporaryDirectory(prefix="weavon-git-head-") as td:
+            groot = Path(td)
+            env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
+
+            def git(*args: str) -> None:
+                subprocess.run(["git", "-C", str(groot), *args], check=True, capture_output=True, env=env)
+
+            def commit_on(branch: str, name: str) -> None:
+                git("checkout", "-q", "-b", branch, "main")
+                (groot / name).write_text(name + "\n", encoding="utf-8")
+                git("add", name)
+                git("commit", "-q", "-m", name)
+
+            git("init", "-q", "-b", "main")
+            (groot / "base.txt").write_text("base\n", encoding="utf-8")
+            git("add", "base.txt")
+            git("commit", "-q", "-m", "base")
+            commit_on("fix/brought-by-pr", "brought.txt")
+            commit_on("fix/still-open", "open.txt")
+            git("checkout", "-q", "--detach", "main")
+            git("merge", "-q", "--no-ff", "fix/brought-by-pr", "-m", "pull request merge commit")
+
+            self.assertTrue(check_facts._is_branch_merged_into_head(groot, "fix/brought-by-pr"))
+            self.assertFalse(check_facts._is_branch_merged_into_head(groot, "fix/still-open"))
 
     def test_item5_unified_counts_match_across_cli_modes_and_allowlist_file(self) -> None:
         """--check-facts, --list-facts, --update-facts, and spec/facts-allowlist.json report one consistent set of counts."""
@@ -892,6 +919,7 @@ class TestSingleSourceFacts(unittest.TestCase):
                         rewritten_lines += sum(1 for a, b in zip(old_t.splitlines(), new_t.splitlines()) if a != b)
 
                 repo_new, findings = check_facts.check_repo(root)
+                tokens_new = check_facts.build_fact_tokens(repo_new)
                 stale = [f for f in findings if f.status == "stale"]
                 reported_locs = {(f.path, f.line) for f in stale if f.line > 0}
                 reported_files = {f.path for f in stale if f.line == 0}
@@ -911,8 +939,11 @@ class TestSingleSourceFacts(unittest.TestCase):
                         raw = p.read_text(encoding="utf-8")
                     except (UnicodeDecodeError, OSError):
                         continue
-                    hist_ranges, _ = check_facts._history_ranges(rel, raw, repo_new["weavonVersion"])
-                    masked = check_facts._mask_ranges(raw, hist_ranges, sentinel=" ") if hist_ranges else raw
+                    # A bound span follows its own source, so a value in it is current.
+                    _, span_ranges, _ = check_facts.process_bound_spans(rel, raw, tokens_new, rewrite=False)
+                    masked = check_facts._mask_ranges(raw, span_ranges, sentinel="«FACT»")
+                    hist_ranges, _ = check_facts._history_ranges(rel, masked, repo_new["weavonVersion"])
+                    masked = check_facts._mask_ranges(masked, hist_ranges, sentinel=" ") if hist_ranges else masked
                     raw_lines = raw.splitlines()
                     if rel.endswith(".rs"):
                         cands = [(ln, ct, raw_lines[ln - 1] if 1 <= ln <= len(raw_lines) else "") for ln, ct, _ in check_facts._extract_rust_comments(masked)]

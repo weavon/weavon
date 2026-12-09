@@ -1115,3 +1115,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
+
+#[cfg(test)]
+#[path = "policy_windows_tests.rs"]
+mod windows_tests;
