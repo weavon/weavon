@@ -34,7 +34,7 @@ fn without_ghc_parts(stderr: &str) -> String {
 
 #[test]
 fn resource_reads_follow_the_matrix_of_pandoc() {
-    replay(include_str!("data/resources.json"), "resources", 11);
+    replay(include_str!("data/resources.json"), "resources", 17);
 }
 
 /// Each defaults file and metadata file text of the cases and the matrix
@@ -121,7 +121,7 @@ fn replay(data: &str, name: &str, windows_skips: usize) {
                             }
                             // LIM-281: Windows cannot start a `#!` shell script as a
                             // filter program (os error 193).
-                            if cfg!(windows) && invokes_posix_shell_filter(&records[index]) {
+                            if cfg!(windows) && starts_a_shell_filter(&records[index]) {
                                 skipped.fetch_add(1, Ordering::Relaxed);
                                 continue;
                             }
@@ -159,8 +159,15 @@ fn replay(data: &str, name: &str, windows_skips: usize) {
     }
 }
 
-/// Returns `true` when `record["args"]` runs a `.sh` executable JSON filter.
-fn invokes_posix_shell_filter(record: &Value) -> bool {
+/// Returns `true` when the recorded run started a `.sh` file as a JSON
+/// filter. A run that did not find the file started no script.
+fn starts_a_shell_filter(record: &Value) -> bool {
+    if record["stderr"]
+        .as_str()
+        .is_some_and(|stderr| stderr.contains("Could not find executable"))
+    {
+        return false;
+    }
     let Some(args) = record["args"].as_array() else {
         return false;
     };
