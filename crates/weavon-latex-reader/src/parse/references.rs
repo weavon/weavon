@@ -1,6 +1,7 @@
 use super::*;
 
 impl<'a, 'c> Cold<'_, 'a, 'c> {
+    #[inline(never)]
     pub(super) fn reference_command(
         &mut self,
         name: &str,
@@ -154,6 +155,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         Ok(())
     }
 
+    #[inline(never)]
     pub(super) fn quoted_argument(&mut self, name: &str, out: &mut Inlines) -> R<()> {
         let starred = self.star();
         let language = if matches!(name, "foreignquote" | "hyphenquote") {
