@@ -108,6 +108,15 @@ fn run(dir: &Path, args: &[&str]) -> Output {
     }
 }
 
+/// `text` with the line ends that the default `--eol native` writes.
+fn native_eol(text: impl AsRef<str>) -> String {
+    if cfg!(windows) {
+        text.as_ref().replace('\n', "\r\n")
+    } else {
+        text.as_ref().to_owned()
+    }
+}
+
 fn generate_docx(dir: &Path, text: &str) -> Vec<u8> {
     let out_path = dir.join("gen.docx");
     let mut child = Command::new(WEAVON)
@@ -380,7 +389,7 @@ fn redirects_errors_slow_untrusted_tls_and_oversized_body() {
         ],
     );
     assert_eq!(out.code, 0, "stderr={}", out.stderr);
-    assert_eq!(out.stdout_str(), "<p>redirected ok</p>\n");
+    assert_eq!(out.stdout_str(), native_eol("<p>redirected ok</p>\n"));
 
     // Redirect loop stops with exit 61 and clear message.
     let out = run(
@@ -424,7 +433,7 @@ fn redirects_errors_slow_untrusted_tls_and_oversized_body() {
         ],
     );
     assert_eq!(out.code, 0, "stderr={}", out.stderr);
-    assert_eq!(out.stdout_str(), "<p>slow ok</p>\n");
+    assert_eq!(out.stdout_str(), native_eol("<p>slow ok</p>\n"));
 
     // HTTPS against a non-TLS / untrusted endpoint fails with exit 61.
     let https_url = format!("https://127.0.0.1:{}/target.md", server.port());
@@ -524,7 +533,7 @@ fn content_type_charset_format_deduction_and_query_fragment() {
     );
     assert_eq!(out.code, 0, "stderr={}", out.stderr);
     assert!(out.stderr.is_empty(), "stderr={}", out.stderr);
-    assert_eq!(out.stdout_str(), "<p>café</p>\n");
+    assert_eq!(out.stdout_str(), native_eol("<p>café</p>\n"));
 
     // Explicit charset=utf-8 rejects invalid UTF-8 with exit 92.
     let out = run(
@@ -580,7 +589,7 @@ fn content_type_charset_format_deduction_and_query_fragment() {
         ],
     );
     assert_eq!(out.code, 0);
-    assert_eq!(out.stdout_str(), "<p><em>star</em></p>\n");
+    assert_eq!(out.stdout_str(), native_eol("<p><em>star</em></p>\n"));
 
     let out = run(
         &work.0,
@@ -592,7 +601,10 @@ fn content_type_charset_format_deduction_and_query_fragment() {
         ],
     );
     assert_eq!(out.code, 0);
-    assert_eq!(out.stdout_str(), "<p><strong>bold</strong></p>\n");
+    assert_eq!(
+        out.stdout_str(),
+        native_eol("<p><strong>bold</strong></p>\n")
+    );
 
     // Query stays on the wire; fragment is stripped; .md is deduced.
     let out = run(
@@ -606,7 +618,10 @@ fn content_type_charset_format_deduction_and_query_fragment() {
     );
     assert_eq!(out.code, 0, "stderr={}", out.stderr);
     assert!(out.stderr.is_empty(), "stderr={}", out.stderr);
-    assert_eq!(out.stdout_str(), "<p>wire=/query.md?k=v&amp;x=1</p>\n");
+    assert_eq!(
+        out.stdout_str(),
+        native_eol("<p>wire=/query.md?k=v&amp;x=1</p>\n")
+    );
 }
 
 #[test]
@@ -746,7 +761,10 @@ fn request_headers_and_non_http_schemes() {
     );
     assert_eq!(out.code, 0, "stderr={}", out.stderr);
     let expected_ua = format!("pandoc/{}", weavon::PANDOC_VERSION);
-    assert_eq!(out.stdout_str(), format!("<p>ua={expected_ua} x=abc</p>\n"));
+    assert_eq!(
+        out.stdout_str(),
+        native_eol(format!("<p>ua={expected_ua} x=abc</p>\n"))
+    );
 
     // Custom User-Agent overrides the default.
     let out = run(
@@ -761,7 +779,10 @@ fn request_headers_and_non_http_schemes() {
         ],
     );
     assert_eq!(out.code, 0, "stderr={}", out.stderr);
-    assert_eq!(out.stdout_str(), "<p>ua=CustomAgent/1.0 x=</p>\n");
+    assert_eq!(
+        out.stdout_str(),
+        native_eol("<p>ua=CustomAgent/1.0 x=</p>\n")
+    );
 
     // file: and data: are treated as local file paths, not fetched (exit 1).
     for non_http in [
@@ -1115,7 +1136,7 @@ fn gzip_small_decodes_and_gzip_bomb_stops_at_limit() {
         let out = run(&work.0, &[mode, "-f", "markdown", "-t", "html", &small_url]);
         assert_eq!(out.code, 0, "mode={mode} stderr={}", out.stderr);
         assert!(out.stderr.is_empty(), "mode={mode} stderr={}", out.stderr);
-        assert_eq!(out.stdout_str(), "<h1 id=\"gz\">gz</h1>\n");
+        assert_eq!(out.stdout_str(), native_eol("<h1 id=\"gz\">gz</h1>\n"));
     }
     assert!(
         seen_ae.lock().unwrap().iter().any(|ae| ae.contains("gzip")),
@@ -1268,7 +1289,7 @@ fn ipv6_loopback_url_works_in_compat_and_native_mode() {
     for mode in ["--compat=pandoc-3.14", "--compat=native"] {
         let out = run(&work.0, &[mode, "-t", "html", &url]);
         assert_eq!(out.code, 0, "mode={mode} stderr={}", out.stderr);
-        assert_eq!(out.stdout_str(), "<p>ipv6 ok</p>\n");
+        assert_eq!(out.stdout_str(), native_eol("<p>ipv6 ok</p>\n"));
     }
 
     stop.store(true, Ordering::Release);

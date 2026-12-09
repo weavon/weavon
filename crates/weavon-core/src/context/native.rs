@@ -7,8 +7,8 @@ use crate::error::Result;
 use crate::logging::LogMessage;
 
 use super::files::{
-    canonicalize_real_path, copy_real_file, is_plain_file_name, list_real_directory,
-    map_windows_open_error, read_real_file_limited, real_path_kind, write_real_media_file,
+    copy_real_file, is_plain_file_name, list_real_directory, map_windows_open_error,
+    read_real_file_limited, real_path_kind, write_real_media_file,
 };
 use super::net::{
     NetworkGuard, check_native_url_guard, curl_fetch_once, effective_address_policy,
@@ -360,7 +360,7 @@ impl Host for NativeHost {
     }
 
     fn canonical_path(&mut self, path: &str) -> io::Result<Text> {
-        path_text(&canonicalize_real_path(std::path::Path::new(path))?)
+        path_text(&std::fs::canonicalize(path)?)
     }
 
     fn set_working_directory(&mut self, path: &str) -> io::Result<()> {

@@ -15,10 +15,9 @@ This file records each notable change to Weavon. The version numbers follow
   memory limit (256 MiB in native `--sandbox` mode). Before, a script that
   filled host memory first could then fill the Lua heap to the full limit
   again.
-- On Windows, give plain `C:\...` paths, without the `\\?\` prefix, from
-  `pandoc.system.with_temporary_directory` and from the resolution of
-  symbolic links. Before, a Lua filter that joined such a folder with
-  `/a.txt` got "Invalid argument".
+- On Windows, give a plain `C:\...` path, without the `\\?\` prefix, from
+  `pandoc.system.with_temporary_directory`. Before, a Lua filter that joined
+  that folder with `/a.txt` got "Invalid argument".
 - On Windows, report a file name that Windows refuses, such as a URL with a
   space, as `invalid argument (Invalid argument)`, as <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> on Windows
   does.
