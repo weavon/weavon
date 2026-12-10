@@ -1507,7 +1507,7 @@ class RepositoryPlantedFaultTests(GateTestCase):
         stored = ("crates/weavon-core/src/shared/html_attributes.rs", "crates/weavon-html/src/attributes.rs", "crates/weavon-data/data/srgb_v2.icc")
         with tempfile.TemporaryDirectory(prefix="weavon-generated-") as tmp:
             root = Path(tmp)
-            for rel in (*gate.GENERATOR_CHECKS, *stored):
+            for rel in (*gate.GENERATOR_CHECKS, *stored, *(rel for pair in gate.COPIED_FILES for rel in pair)):
                 (root / rel).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(gate.ROOT / rel, root / rel)
             ctx = gate.GateContext(root=root, profile="ci", log_path=root / "log")
@@ -1516,6 +1516,52 @@ class RepositoryPlantedFaultTests(GateTestCase):
             table.write_text(table.read_text(encoding="utf-8").replace('    "title",\n', ""), encoding="utf-8")
             reason = self.assertFails(gate.CHECKS_BY_NAME["generated-files"].run(ctx))
         self.assertEqual(reason, "a stored file differs from the output of crates/weavon-html/tools/attributes.py")
+
+    @planted_fault("generated-files")
+    def test_planted_fault_old_copy_of_a_source_file(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="weavon-copies-") as tmp:
+            root = Path(tmp)
+            for rel in (rel for pair in gate.COPIED_FILES for rel in pair):
+                (root / rel).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(gate.ROOT / rel, root / rel)
+            self.assertEqual(gate.stale_copies(root), [])
+            source = root / "crates/weavon-wasm/js/weavon.d.ts"
+            source.write_text(source.read_text(encoding="utf-8") + "export type Planted = 1;\n", encoding="utf-8")
+            (root / "bindings/node/core.mjs").unlink()
+            self.assertEqual(
+                gate.stale_copies(root),
+                [
+                    "cp crates/weavon-wasm/js/weavon.mjs bindings/node/core.mjs",
+                    "cp crates/weavon-wasm/js/weavon.d.ts bindings/node/core.d.ts",
+                ],
+            )
+            with mock.patch.object(gate, "run_cmd", return_value=(0, "")):
+                reason = self.assertFails(gate.check_generated_files(gate.GateContext(root=root, profile="ci", log_path=root / "log")))
+        self.assertEqual(
+            reason,
+            "a stored copy differs from its source; run cp crates/weavon-wasm/js/weavon.mjs bindings/node/core.mjs; "
+            "cp crates/weavon-wasm/js/weavon.d.ts bindings/node/core.d.ts",
+        )
+
+    def test_update_spec_writes_the_facts_after_the_baseline(self) -> None:
+        calls: list[list[str]] = []
+        with mock.patch.object(gate, "run_cmd", side_effect=lambda argv, *a, **k: calls.append(argv) or (0, "")):
+            self.assertPasses(gate.update_spec_files(gate.GateContext(root=gate.ROOT, profile="local"), Path("harness")))
+        steps = [argv[1:] if argv[0] == "cargo" else argv[1:3] if argv[0] == "harness" else argv[2:] for argv in calls]
+        self.assertEqual(
+            steps,
+            [
+                ["build", "--locked", "--quiet", "-p", "weavon-harness"],
+                ["run", "--timeout"],
+                ["tools/site/build_site.py"],
+                ["tools/site/build_site.py", "--update-facts"],
+                ["tools/site/build_site.py", "--check"],
+            ],
+        )
+
+    def test_the_tool_tests_run_after_the_spec_update(self) -> None:
+        names = [check.name for check in gate.CHECKS if "local" in check.profiles]
+        self.assertLess(names.index("rust-tests"), names.index("tool-tests"))
 
     @planted_fault("wallclock-tests")
     def test_planted_fault_new_wall_clock_assertion(self) -> None:

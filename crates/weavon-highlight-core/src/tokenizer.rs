@@ -540,18 +540,18 @@ fn fold_ascii_mask(m: u128) -> u128 {
 }
 
 #[derive(Clone, Copy)]
-struct Prefix2 {
-    min_len: u8,
-    nullable: bool,
-    len1_possible: bool,
-    b0_ascii: u128,
-    b0_wide: bool,
-    b1_ascii: u128,
-    b1_wide: bool,
+pub struct Prefix2 {
+    pub min_len: u8,
+    pub nullable: bool,
+    pub len1_possible: bool,
+    pub b0_ascii: u128,
+    pub b0_wide: bool,
+    pub b1_ascii: u128,
+    pub b1_wide: bool,
 }
 
 impl Prefix2 {
-    const EPS: Self = Self {
+    pub const EPS: Self = Self {
         min_len: 0,
         nullable: true,
         len1_possible: false,
@@ -562,7 +562,7 @@ impl Prefix2 {
     };
 
     #[inline(always)]
-    fn single(ascii: u128, wide: bool) -> Self {
+    pub fn single(ascii: u128, wide: bool) -> Self {
         Self {
             min_len: 1,
             nullable: false,
@@ -575,7 +575,7 @@ impl Prefix2 {
     }
 
     #[inline(always)]
-    fn alt(self, other: Self) -> Self {
+    pub fn alt(self, other: Self) -> Self {
         Self {
             min_len: self.min_len.min(other.min_len),
             nullable: self.nullable || other.nullable,
@@ -588,7 +588,7 @@ impl Prefix2 {
     }
 
     #[inline(always)]
-    fn concat(self, other: Self) -> Self {
+    pub fn concat(self, other: Self) -> Self {
         let mut b0_ascii = self.b0_ascii;
         let mut b0_wide = self.b0_wide;
         let mut b1_ascii = self.b1_ascii;

@@ -4,6 +4,7 @@ pub mod arguments;
 pub mod inline_content;
 pub mod known_words;
 pub mod raw_fast;
+pub mod sections;
 pub mod stream;
 
 pub use arguments::{
@@ -13,6 +14,7 @@ pub use arguments::{
 pub use inline_content::{letter_symbol, push_extracting_spaces_from};
 pub use known_words::is_maybe_known_word;
 pub use raw_fast::code_inlines_into;
+pub use sections::{FloatKey, FloatKind, SectionCounter, SectionUnit, Sectioning};
 pub use stream::{Rounds, after_document, match_environments, match_groups};
 
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -396,11 +398,11 @@ pub struct Parser<'a, 'c> {
     pub floats: Vec<Float>,
     pub level_offset: i64,
     pub identifiers: IdentifierSet,
-    pub sections: [u64; 6],
+    pub sections: SectionCounter,
     pub section_numbers: Vec<(Text, Text)>,
     pub has_section_refs: bool,
     pub theorems: Theorems,
-    pub float_counts: [u64; 2],
+    pub float_counts: HashMap<FloatKey, u64>,
     pub note_count: u64,
     pub active_note: Option<u64>,
     pub footnote_marks: HashMap<Text, usize>,
@@ -518,11 +520,11 @@ impl<'a, 'c> Parser<'a, 'c> {
             floats: Vec::new(),
             level_offset,
             identifiers: IdentifierSet::new(),
-            sections: [0; 6],
+            sections: SectionCounter::default(),
             section_numbers: Vec::new(),
             has_section_refs: false,
             theorems: Theorems::default(),
-            float_counts: [0; 2],
+            float_counts: HashMap::new(),
             note_count: 0,
             active_note: None,
             footnote_marks: HashMap::new(),

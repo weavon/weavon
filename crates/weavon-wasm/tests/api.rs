@@ -174,6 +174,27 @@ fn convert_with_log_returns_empty_log_on_clean_input() {
 }
 
 #[test]
+fn convert_with_log_writes_a_node_that_is_not_rendered_as_pandoc_json() {
+    let payload = convert_with_log_json(json!({
+        "input": "a \\foo{x} b\n\n\\begin{tabular}x\\end{tabular}\n",
+        "from": "markdown",
+        "to": "html",
+    }));
+    let log = payload["log"].as_array().unwrap();
+    assert_eq!(log.len(), 2, "unexpected log: {log:?}");
+    assert_eq!(log[0]["type"], "InlineNotRendered");
+    assert_eq!(
+        log[0]["contents"],
+        json!({ "t": "RawInline", "c": ["tex", "\\foo{x}"] })
+    );
+    assert_eq!(log[1]["type"], "BlockNotRendered");
+    assert_eq!(
+        log[1]["contents"],
+        json!({ "t": "RawBlock", "c": ["tex", "\\begin{tabular}x\\end{tabular}"] })
+    );
+}
+
+#[test]
 fn convert_with_log_reports_structured_pandoc_warnings() {
     // 1. Duplicate link reference warning in Markdown
     let dup_link = convert_with_log_json(json!({

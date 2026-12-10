@@ -32,4 +32,3 @@
 pub mod abi;
 pub mod api;
 mod base64;
-mod log;

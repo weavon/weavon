@@ -17,7 +17,7 @@ use weavon_ast::{Attr, Inline, Text};
 
 use super::emoji::replace_emoji_with_aliases;
 use super::tables::PANDOC_ASCII;
-use super::text::{Purpose, identifier_text};
+use super::text::{Purpose, identifier_text, is_html_break};
 use crate::{Extension, Extensions};
 
 /// The class of a character that the identifier rules use.
@@ -146,7 +146,7 @@ fn estimate_capacity(inlines: &[Inline], depth: usize) -> usize {
                 text.len()
             }
             Inline::Space | Inline::SoftBreak | Inline::LineBreak => 1,
-            Inline::RawInline(b) if b.0.0 == "html" && b.1.starts_with("<br") => 1,
+            Inline::RawInline(b) if is_html_break(b) => 1,
             Inline::RawInline(..) | Inline::Note(_) => 0,
             Inline::Span(b) => {
                 let (attr, content) = &**b;
@@ -401,7 +401,7 @@ fn feed_inlines(inlines: &[Inline], purpose: Purpose, sink: &mut dyn IdSink, dep
                 sink.push_str(text);
             }
             Inline::Space | Inline::SoftBreak | Inline::LineBreak => sink.push_space(),
-            Inline::RawInline(b) if b.0.0 == "html" && b.1.starts_with("<br") => {
+            Inline::RawInline(b) if is_html_break(b) => {
                 sink.push_space();
             }
             Inline::RawInline(..) | Inline::Note(_) => {}
@@ -447,7 +447,7 @@ fn feed_inlines_iterative(inlines: &[Inline], purpose: Purpose, sink: &mut dyn I
                 sink.push_str(text);
             }
             Inline::Space | Inline::SoftBreak | Inline::LineBreak => sink.push_space(),
-            Inline::RawInline(b) if b.0.0 == "html" && b.1.starts_with("<br") => {
+            Inline::RawInline(b) if is_html_break(b) => {
                 sink.push_space();
             }
             Inline::RawInline(..) | Inline::Note(_) => {}

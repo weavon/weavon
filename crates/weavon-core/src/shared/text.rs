@@ -22,7 +22,7 @@
 //! [`normalize_line_endings`] and [`parse_a1_range`].
 
 use super::emoji::replace_emoji_with_aliases;
-use weavon_ast::{Attr, Block, Caption, Inline, MetaValue, QuoteType, Row, Text};
+use weavon_ast::{Attr, Block, Caption, Format, Inline, MetaValue, QuoteType, Row, Text};
 
 /// Returns the value of a Roman numeral in one case, or `None` when `s` does
 /// not match `M* CM? D? CD? C* XC? L? XL? X* IX? V? IV? I*` (oracle probes:
@@ -251,7 +251,7 @@ fn push_inline<'a>(
             out.push_str(text)
         }
         Inline::Space | Inline::SoftBreak | Inline::LineBreak => out.push(' '),
-        Inline::RawInline(b) if b.0.0 == "html" && b.1.starts_with("<br") => {
+        Inline::RawInline(b) if is_html_break(b) => {
             out.push(' ');
         }
         Inline::RawInline(..) | Inline::Note(_) => {}
@@ -370,6 +370,11 @@ fn push_meta<'a>(value: &'a MetaValue, out: &mut Text, stack: &mut Vec<Node<'a>>
         MetaValue::MetaInlines(inlines) => push_inlines(inlines, stack),
         MetaValue::MetaBlocks(blocks) => push_blocks(blocks, stack),
     }
+}
+
+#[inline]
+pub(super) fn is_html_break((format, text): &(Format, Text)) -> bool {
+    format.0 == "html" && text.starts_with("<br")
 }
 
 #[cfg(test)]

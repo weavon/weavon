@@ -1,0 +1,123 @@
+# The numbers that \ref gives to a sectioning command, a figure, and a
+# theorem. A section has one more level after the first \chapter or
+# \chapter*. \part sets each counter to 0 and has an empty number. A starred
+# command keeps the counters. A figure or theorem count belongs to the
+# chapter number.
+from = "latex"
+to = []
+
+[[case]]
+id = "after-intro-part-none"
+input = "\\section{Intro}\\label{intro}\n\\part{Title}\\label{x}\n\nSee \\ref{x} and \\ref{intro}.\n"
+
+[[case]]
+id = "after-intro-chapter-none"
+input = "\\section{Intro}\\label{intro}\n\\chapter{Title}\\label{x}\n\nSee \\ref{x} and \\ref{intro}.\n"
+
+[[case]]
+id = "after-intro-part-book"
+input = "\\documentclass{book}\\begin{document}\n\\section{Intro}\\label{intro}\n\\part{Title}\\label{x}\n\nSee \\ref{x} and \\ref{intro}.\n\\end{document}\n"
+
+[[case]]
+id = "after-intro-chapter-book"
+input = "\\documentclass{book}\\begin{document}\n\\section{Intro}\\label{intro}\n\\chapter{Title}\\label{x}\n\nSee \\ref{x} and \\ref{intro}.\n\\end{document}\n"
+
+[[case]]
+id = "after-intro-part-article"
+input = "\\documentclass{article}\\begin{document}\n\\section{Intro}\\label{intro}\n\\part{Title}\\label{x}\n\nSee \\ref{x} and \\ref{intro}.\n\\end{document}\n"
+
+[[case]]
+id = "after-intro-chapter-article"
+input = "\\documentclass{article}\\begin{document}\n\\section{Intro}\\label{intro}\n\\chapter{Title}\\label{x}\n\nSee \\ref{x} and \\ref{intro}.\n\\end{document}\n"
+
+[[case]]
+id = "shift-section-section-chapter"
+input = "\\section{T1}\\label{l1}\n\\section{T2}\\label{l2}\n\\chapter{T3}\\label{l3}\n\nSee \\ref{l1} \\ref{l2} \\ref{l3}.\n"
+
+[[case]]
+id = "shift-section-subsection-chapter-subsection"
+input = "\\section{T1}\\label{l1}\n\\subsection{T2}\\label{l2}\n\\chapter{T3}\\label{l3}\n\\subsection{T4}\\label{l4}\n\nSee \\ref{l1} \\ref{l2} \\ref{l3} \\ref{l4}.\n"
+
+[[case]]
+id = "shift-section-chapter-chapter"
+input = "\\section{T1}\\label{l1}\n\\chapter{T2}\\label{l2}\n\\chapter{T3}\\label{l3}\n\nSee \\ref{l1} \\ref{l2} \\ref{l3}.\n"
+
+[[case]]
+id = "shift-subsection-chapter-section"
+input = "\\subsection{T1}\\label{l1}\n\\chapter{T2}\\label{l2}\n\\section{T3}\\label{l3}\n\nSee \\ref{l1} \\ref{l2} \\ref{l3}.\n"
+
+[[case]]
+id = "zero-subsection-section"
+input = "\\subsection{T1}\\label{l1}\n\\section{T2}\\label{l2}\n\nSee \\ref{l1} \\ref{l2}.\n"
+
+[[case]]
+id = "zero-paragraph-section"
+input = "\\paragraph{T1}\\label{l1}\n\\section{T2}\\label{l2}\n\nSee \\ref{l1} \\ref{l2}.\n"
+
+[[case]]
+id = "zero-section-subparagraph"
+input = "\\section{T1}\\label{l1}\n\\subparagraph{T2}\\label{l2}\n\nSee \\ref{l1} \\ref{l2}.\n"
+
+[[case]]
+id = "part-section-section"
+input = "\\part{T1}\\label{l1}\n\\section{T2}\\label{l2}\n\\section{T3}\\label{l3}\n\nSee \\ref{l1} \\ref{l2} \\ref{l3}.\n"
+
+[[case]]
+id = "part-part-chapter"
+input = "\\part{T1}\\label{l1}\n\\part{T2}\\label{l2}\n\\chapter{T3}\\label{l3}\n\nSee \\ref{l1} \\ref{l2} \\ref{l3}.\n"
+
+[[case]]
+id = "part-chapter-part-chapter-section"
+input = "\\part{T1}\\label{l1}\n\\chapter{T2}\\label{l2}\n\\part{T3}\\label{l3}\n\\chapter{T4}\\label{l4}\n\\section{T5}\\label{l5}\n\nSee \\ref{l1} \\ref{l2} \\ref{l3} \\ref{l4} \\ref{l5}.\n"
+
+[[case]]
+id = "part-between-sections"
+input = "\\section{T1}\\label{l1}\n\\chapter{T2}\\label{l2}\n\\section{T3}\\label{l3}\n\\part{T4}\\label{l4}\n\\section{T5}\\label{l5}\n\nSee \\ref{l1} \\ref{l2} \\ref{l3} \\ref{l4} \\ref{l5}.\n"
+
+[[case]]
+id = "part-subsection"
+input = "\\part{T1}\\label{l1}\n\\subsection{T2}\\label{l2}\n\nSee \\ref{l1} \\ref{l2}.\n"
+
+[[case]]
+id = "part-after-subsection"
+input = "\\chapter{T1}\\label{l1}\n\\section{T2}\\label{l2}\n\\subsection{T3}\\label{l3}\n\\part{T4}\\label{l4}\n\\subsection{T5}\\label{l5}\n\nSee \\ref{l1} \\ref{l2} \\ref{l3} \\ref{l4} \\ref{l5}.\n"
+
+[[case]]
+id = "star-part-between-sections"
+input = "\\section{T1}\\label{l1}\n\\part*{T2}\\label{l2}\n\\section{T3}\\label{l3}\n\nSee \\ref{l1} \\ref{l2} \\ref{l3}.\n"
+
+[[case]]
+id = "star-part-after-chapter"
+input = "\\chapter{T1}\\label{l1}\n\\section{T2}\\label{l2}\n\\part*{T3}\\label{l3}\n\\section{T4}\\label{l4}\n\nSee \\ref{l1} \\ref{l2} \\ref{l3} \\ref{l4}.\n"
+
+[[case]]
+id = "star-chapter-shifts-sections"
+input = "\\chapter*{T1}\\label{l1}\n\\chapter*{T2}\\label{l2}\n\\section{T3}\\label{l3}\n\nSee \\ref{l1} \\ref{l2} \\ref{l3}.\n"
+
+[[case]]
+id = "star-chapter-after-subsection"
+input = "\\section{T1}\\label{l1}\n\\subsection{T2}\\label{l2}\n\\chapter*{T3}\\label{l3}\n\\subsection{T4}\\label{l4}\n\nSee \\ref{l1} \\ref{l2} \\ref{l3} \\ref{l4}.\n"
+
+[[case]]
+id = "star-chapter-keeps-counters"
+input = "\\chapter{T1}\\label{l1}\n\\section{T2}\\label{l2}\n\\chapter*{T3}\\label{l3}\n\\section{T4}\\label{l4}\n\nSee \\ref{l1} \\ref{l2} \\ref{l3} \\ref{l4}.\n"
+
+[[case]]
+id = "float-section-section-chapter"
+input = "\\newtheorem{thm}{Theorem}[chapter]\n\\section{A}\n\\section{B}\n\\chapter{C}\n\\begin{figure}x\\caption{c}\\label{F1}\\end{figure}\n\\begin{thm}t\\label{T1}\\end{thm}\n\\begin{figure}x\\caption{c}\\label{F2}\\end{figure}\n\\begin{thm}t\\label{T2}\\end{thm}\n\nSee \\ref{F1}, \\ref{F2}, \\ref{T1} and \\ref{T2}.\n"
+
+[[case]]
+id = "float-section-chapter-section"
+input = "\\newtheorem{thm}{Theorem}[chapter]\n\\section{A}\n\\begin{figure}x\\caption{c}\\label{F1}\\end{figure}\n\\begin{thm}t\\label{T1}\\end{thm}\n\\chapter{C}\n\\section{D}\n\\begin{figure}x\\caption{c}\\label{F2}\\end{figure}\n\\begin{thm}t\\label{T2}\\end{thm}\n\nSee \\ref{F1}, \\ref{F2}, \\ref{T1} and \\ref{T2}.\n"
+
+[[case]]
+id = "float-chapter-part-chapter"
+input = "\\newtheorem{thm}{Theorem}[chapter]\n\\chapter{A}\n\\begin{figure}x\\caption{c}\\label{F1}\\end{figure}\n\\begin{thm}t\\label{T1}\\end{thm}\n\\part{P}\n\\chapter{B}\n\\begin{figure}x\\caption{c}\\label{F2}\\end{figure}\n\\begin{thm}t\\label{T2}\\end{thm}\n\nSee \\ref{F1}, \\ref{F2}, \\ref{T1} and \\ref{T2}.\n"
+
+[[case]]
+id = "float-chapter-part"
+input = "\\newtheorem{thm}{Theorem}[chapter]\n\\chapter{A}\n\\begin{figure}x\\caption{c}\\label{F1}\\end{figure}\n\\begin{thm}t\\label{T1}\\end{thm}\n\\part{P}\n\\begin{figure}x\\caption{c}\\label{F2}\\end{figure}\n\\begin{thm}t\\label{T2}\\end{thm}\n\nSee \\ref{F1}, \\ref{F2}, \\ref{T1} and \\ref{T2}.\n"
+
+[[case]]
+id = "float-chapter-chapter"
+input = "\\newtheorem{thm}{Theorem}[chapter]\n\\chapter{A}\n\\begin{figure}x\\caption{c}\\label{F1}\\end{figure}\n\\begin{thm}t\\label{T1}\\end{thm}\n\\chapter{B}\n\\begin{figure}x\\caption{c}\\label{F2}\\end{figure}\n\\begin{thm}t\\label{T2}\\end{thm}\n\nSee \\ref{F1}, \\ref{F2}, \\ref{T1} and \\ref{T2}.\n"

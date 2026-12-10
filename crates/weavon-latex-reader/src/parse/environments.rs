@@ -14,7 +14,7 @@ struct Snapshot {
     pub(super) last_origin: Option<Origin>,
     pub(super) recorders: Vec<usize>,
     pub(super) quote_kinds: usize,
-    pub(super) sections: [u64; 6],
+    pub(super) sections: SectionCounter,
     /// The source span key of the `\begin`; `None` for a token of a
     /// macro expansion. Copies of tokens keep the source spans.
     source_position: Option<(u32, u32)>,
@@ -967,7 +967,9 @@ impl<'a, 'c> ColdRef<'_, 'a, 'c> {
                     name_in(rest.take(64), self.input, &self.pool)
                         .is_some_and(|name| !is_inline_environment(&name))
                 } else {
-                    sectioning_level(name).is_some() || is_meta_command(name) || name == "rule"
+                    SectionUnit::from_name(name).is_some()
+                        || is_meta_command(name)
+                        || name == "rule"
                 }
             }),
             _ => false,
