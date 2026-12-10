@@ -70,19 +70,9 @@ function! weavon#output_extensions() abort
   return copy(s:output_extensions)
 endfunction
 
-" Returns the full name of buffer a:buf. Vim keeps a relative name after a
-" :cd, so bufname() alone can point at the wrong folder.
 function! s:buf_file(buf) abort
-  if bufloaded(a:buf)
-    let info = getbufinfo(a:buf)
-    if !empty(info)
-      let name = get(info[0], 'name', '')
-      if name !=# ''
-        return name
-      endif
-    endif
-  endif
-  return bufname(a:buf)
+  let info = getbufinfo(a:buf)
+  return empty(info) ? '' : info[0].name
 endfunction
 
 " Returns the arguments, the standard input and the folder for buffer a:buf.
