@@ -23,7 +23,7 @@ Read [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) before you change code. [`do
 | `scripts/` | `gate.sh` (the workspace gate that CI runs), `fuzz.sh`, and the `commit-msg` hook |
 | `tools/` | Measurement, verification, and site tools for the whole workspace |
 | `bindings/` | The Python package and the Node.js package |
-| `plugins/` | The VS Code extension and the Neovim plugin |
+| `plugins/` | The VS Code extension, the Neovim plugin, and the Vim plugin |
 | `packaging/` | Homebrew, Scoop, and winget manifests |
 | `site/` | The source and the generated pages of weavon.org |
 | `docs/` | Architecture, decision records (`ADR.md`), known differences (`ISSUES.md`), and user guides |
