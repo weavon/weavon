@@ -102,6 +102,14 @@ Add the plugin from `plugins/weavon.nvim` with lazy.nvim. It adds `:WeavonConver
 }
 ```
 
+## Vim
+
+Add the plugin from `plugins/vim-weavon` with vim-plug. It adds the same commands and shows lint findings as signs and in the quickfix list. The [plugin README](../plugins/vim-weavon/README.md) has the details. PDF styling uses `g:weavon_pdf_args`, the same options that `weavon` accepts.
+
+```vim
+Plug 'weavon/weavon', {'rtp': 'plugins/vim-weavon'}
+```
+
 ## Quarto, R Markdown and Make
 
 These tools run a program named `pandoc`. Weavon runs in <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> mode when you start it with that name, so a link is all you need.

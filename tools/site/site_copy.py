@@ -168,6 +168,7 @@ NEOVIM_SPEC = """{
     require("weavon").setup({})
   end,
 }"""
+VIM_SPEC = "Plug 'weavon/weavon', {'rtp': 'plugins/vim-weavon'}"
 
 # The install widget: key, tab label, base command, as-pandoc command, note (or None), and OS auto-select.
 INSTALL_TABS = [
@@ -191,6 +192,7 @@ INSTALL_MORE = [
         ("pre-commit", "commit", "pre-commit", "Runs `weavon` from PATH with no Python or Node setup.", PRE_COMMIT),
         ("vscode", "editor", "VS Code", "Converts files, exports PDF with no TeX, and reports lint findings via `weavon lsp`.", VSCODE_INSTALL),
         ("neovim", "editor", "Neovim", "Adds `:WeavonConvert`, `:WeavonPdf`, `:WeavonLint`, and `:WeavonDiff` via lazy.nvim.", NEOVIM_SPEC),
+        ("vim", "editor", "Vim", "Adds `:WeavonConvert`, `:WeavonPdf`, `:WeavonLint`, and `:WeavonDiff` via vim-plug.", VIM_SPEC),
     ]),
     ("bindings", "Bindings", [
         ("python", "python", "Python", "Installs the `libweavon_c` wheel (`ctypes`) with a `pypandoc` compat module. Optional zero-copy PyO3 bindings build from source.", PYTHON_INSTALL),
@@ -1206,7 +1208,7 @@ LLMS_TXT = f"""# Weavon
 - [Playground]({D.SITE_URL}/playground.html) runs the WebAssembly module in the browser.
 - [Benchmarks]({D.SITE_URL}/benchmarks.html) has all 11 v{V} workloads against Pandoc {P} on macOS, Linux, and Windows, the PDF engine results, SVG plots, and the method.
 - [Compatibility]({D.SITE_URL}/dashboard.html) gives the status of each format, extension, option, and deliberate difference.
-- [Install]({D.SITE_URL}/install.html) covers one-line installers, Homebrew, Scoop, Cargo, GitHub Actions, Docker, pre-commit, Python, Node.js, VS Code, Neovim, and the pandoc link.
+- [Install]({D.SITE_URL}/install.html) covers one-line installers, Homebrew, Scoop, Cargo, GitHub Actions, Docker, pre-commit, Python, Node.js, VS Code, Neovim, Vim, and the pandoc link.
 - [Pandoc in Rust]({D.SITE_URL}/pandoc-rust.html) explains the Rust architecture, provenance, safety, and drop-in migration.
 - [Weavon vs Carta]({D.SITE_URL}/weavon-vs-carta.html) compares the scope of Weavon and Carta 0.0.16.
 - [Weavon vs ferrodoc]({D.SITE_URL}/weavon-vs-ferrodoc.html) compares the scope of Weavon and ferrodoc 1.0.1.

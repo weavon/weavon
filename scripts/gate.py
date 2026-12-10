@@ -1725,6 +1725,30 @@ def check_neovim_plugin(ctx: GateContext) -> Result:
     return PASSED if code == 0 else failed(f"the Neovim plugin tests failed (exit {code})")
 
 
+def check_vim_plugin(ctx: GateContext) -> Result:
+    if shutil.which("vim") is None:
+        return skipped("vim is not on PATH")
+    probe = subprocess.run(["vim", "--version"], capture_output=True, text=True,
+                           errors="replace", check=False)
+    if probe.returncode != 0 or "+job" not in probe.stdout or "+channel" not in probe.stdout:
+        return skipped("vim lacks +job or +channel")
+    with tempfile.TemporaryDirectory() as temp:
+        log = Path(temp) / "vim-weavon.log"
+        code, out = run_cmd(
+            ["vim", "-Nu", "NONE", "-es", "-S", "plugins/vim-weavon/tests/test_weavon.vim"],
+            ctx,
+            env={"WEAVON_VIM_TEST_LOG": str(log)},
+            capture=True,
+        )
+        text = log.read_text(encoding="utf-8", errors="replace") if log.is_file() else ""
+        detail = text
+        if out and out not in text:
+            detail = (detail + "\n" + out).strip()
+    if code != 0 or "not ok" in text or "ok " not in text:
+        return failed(f"the Vim plugin tests failed (exit {code}): {detail or 'no output'}")
+    return PASSED
+
+
 def _target(ctx: GateContext) -> str:
     return ctx.target or _host_triple() or ""
 
@@ -2128,6 +2152,7 @@ CHECKS: list[Check] = [
     Check("wasm-node", check_wasm_node, ("local", "ci"), "WebAssembly modules and the Node binding in Node.js"),
     Check("vscode-extension", check_vscode_extension, ("local", "ci", "publish-vscode"), "VS Code extension tests against the weavon program"),
     Check("neovim-plugin", check_neovim_plugin, ("local", "ci"), "Neovim plugin tests in LuaJIT"),
+    Check("vim-plugin", check_vim_plugin, ("local", "ci"), "Vim plugin tests in Vim"),
     Check("c-abi-rpath", check_c_abi_rpath, ("local", "platform"), "The macOS weavon-c library has the install name @rpath/libweavon_c.dylib", hosts=("macos",)),
     Check("release-binary", check_release_binary, ("release-build",), "Release binary of --target: format, chained fixups, start, Lua error, conversions"),
     Check("c-abi-library", check_c_abi_library, ("release-build",), "Release C ABI library of --target: files, install name, exports, C program", not_for=c_abi_not_built),

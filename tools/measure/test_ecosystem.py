@@ -45,6 +45,7 @@ SCOOP = ROOT / "packaging" / "scoop" / "weavon.json"
 UPDATE_SCRIPT = ROOT / "packaging" / "update_manifests.py"
 VSCODE = ROOT / "plugins" / "vscode"
 NVIM = ROOT / "plugins" / "weavon.nvim"
+VIM = ROOT / "plugins" / "vim-weavon"
 GUIDE = ROOT / "docs" / "INTEGRATIONS.md"
 TAG = "v0.3.0"
 LINUX_TARGET = "x86_64-unknown-linux-gnu"
@@ -585,7 +586,31 @@ class NeovimTest(unittest.TestCase):
         self.assertNotIn("not ok", result.stdout)
 
 
-PROSE_FILES = (GUIDE, VSCODE / "README.md", NVIM / "README.md")
+class VimTest(unittest.TestCase):
+    def test_no_shell(self):
+        source = (VIM / "autoload" / "weavon.vim").read_text(encoding="utf-8")
+        self.assertIn("job_start", source)
+        self.assertNotRegex(source, r"\bsystem\s*\(|\bjobstart\s*\(|\bshellescape\s*\(")
+        for name in ("WeavonConvert", "WeavonPdf", "WeavonLint", "WeavonFmt", "WeavonDiff"):
+            self.assertIn(name, source)
+
+    @unittest.skipUnless(shutil.which("vim"), "needs vim")
+    def test_plugin_runs(self):
+        with tempfile.TemporaryDirectory() as temp:
+            log = Path(temp) / "test.log"
+            env = dict(os.environ)
+            env["WEAVON_VIM_TEST_LOG"] = str(log)
+            result = subprocess.run(
+                ["vim", "-Nu", "NONE", "-es", "-S", str(VIM / "tests" / "test_weavon.vim")],
+                env=env, capture_output=True, text=True, errors="replace",
+            )
+            output = log.read_text(encoding="utf-8") if log.exists() else result.stdout + result.stderr
+            self.assertEqual(result.returncode, 0, output)
+            self.assertNotIn("not ok", output)
+            self.assertIn("ok ", output)
+
+
+PROSE_FILES = (GUIDE, VSCODE / "README.md", NVIM / "README.md", VIM / "README.md")
 _FACT_MARKER_RE = re.compile(r"<!--\s*(?:fact:[A-Za-z0-9_.-]+|/fact)\s*-->")
 
 

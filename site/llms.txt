@@ -27,7 +27,7 @@
 - [Playground](https://weavon.org/playground.html) runs the WebAssembly module in the browser.
 - [Benchmarks](https://weavon.org/benchmarks.html) has all 11 v0.3.0 workloads against Pandoc 3.14 on macOS, Linux, and Windows, the PDF engine results, SVG plots, and the method.
 - [Compatibility](https://weavon.org/dashboard.html) gives the status of each format, extension, option, and deliberate difference.
-- [Install](https://weavon.org/install.html) covers one-line installers, Homebrew, Scoop, Cargo, GitHub Actions, Docker, pre-commit, Python, Node.js, VS Code, Neovim, and the pandoc link.
+- [Install](https://weavon.org/install.html) covers one-line installers, Homebrew, Scoop, Cargo, GitHub Actions, Docker, pre-commit, Python, Node.js, VS Code, Neovim, Vim, and the pandoc link.
 - [Pandoc in Rust](https://weavon.org/pandoc-rust.html) explains the Rust architecture, provenance, safety, and drop-in migration.
 - [Weavon vs Carta](https://weavon.org/weavon-vs-carta.html) compares the scope of Weavon and Carta 0.0.16.
 - [Weavon vs ferrodoc](https://weavon.org/weavon-vs-ferrodoc.html) compares the scope of Weavon and ferrodoc 1.0.1.

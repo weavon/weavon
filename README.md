@@ -405,6 +405,9 @@ one.
   loads with lazy.nvim. It adds `:WeavonConvert`, `:WeavonPdf`,
   `:WeavonLint`, `:WeavonFmt` and `:WeavonDiff`, and it shows lint findings
   as native diagnostics.
+- **Vim.** The plugin in [`plugins/vim-weavon`](plugins/vim-weavon/README.md)
+  needs Vim 8.2 with jobs and channels. It adds the same commands and shows lint
+  findings as signs and quickfix entries.
 - **pre-commit.** The hooks `weavon-lint`, `weavon-fmt` and
   `weavon-fmt-write` run the `weavon` program on your PATH, so pre-commit
   installs no Python or Node environment for them.

@@ -85,6 +85,7 @@ first.
 | --- | --- |
 | [`plugins/vscode/`](../plugins/vscode/README.md) | VS Code extension that converts the open document, exports a PDF with no TeX, shows lint findings in the Problems panel, formats Markdown, and writes a redline |
 | [`plugins/weavon.nvim/`](../plugins/weavon.nvim/README.md) | Neovim plugin that converts the buffer, writes a PDF with no TeX, shows lint findings as native diagnostics, formats Markdown, and writes a redline |
+| [`plugins/vim-weavon/`](../plugins/vim-weavon/README.md) | Vim plugin in traditional Vimscript that converts the buffer, writes a PDF with no TeX, shows lint findings as signs and quickfix entries, formats Markdown, and writes a redline |
 
 ### Packaging
 

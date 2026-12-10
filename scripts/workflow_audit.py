@@ -66,7 +66,7 @@ NON_CHECK_STEPS: dict[tuple[str, str, str], str] = {
     (BENCH, "benchmark", "Build WebAssembly bundles (core dist, core dist-wasm, pdf dist-wasm)"): "build: the measured WebAssembly bundles",
     (BENCH, "benchmark", "Run full benchmark suite"): "build: writes the result file that the bench-results gate step verifies",
     (CI, "check", "Install the Rust toolchain from rust-toolchain.toml and wasm32 target"): _RUST + " and the wasm32 target",
-    (CI, "check", "Install LuaJIT for the Neovim plugin tests"): "setup: installs LuaJIT for the neovim-plugin check",
+    (CI, "check", "Install LuaJIT and Vim for the editor plugin tests"): "setup: installs LuaJIT and Vim for the neovim-plugin and vim-plugin checks",
     (CI, "check", "Install Asciidoctor 2.0.26 with a SHA-256 check"): "setup: installs Asciidoctor for the asciidoc-grid check",
     (CI, "check", "Install open CJK fonts for embedded PDF tests"): "setup: installs Noto CJK fonts for the rust-tests check",
     (CI, "check", "Install the Pandoc 3.14 oracle with a SHA-256 check"): "setup: installs the oracle for the data-file units of the rust-tests check",

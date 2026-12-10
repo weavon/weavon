@@ -1,0 +1,186 @@
+" Tests of vim-weavon. They check the argument lists that the commands give to
+" weavon, the diagnostic items and the buffer replacement.
+"
+"   vim -Nu NONE -es -S plugins/vim-weavon/tests/test_weavon.vim
+"
+" Set WEAVON_VIM_TEST_LOG to a file to keep the output.
+
+let s:root = fnamemodify(expand('<sfile>:p:h'), ':h')
+execute 'set runtimepath^=' . fnameescape(s:root)
+set encoding=utf-8
+runtime plugin/weavon.vim
+
+let s:failures = 0
+
+function! s:log(message) abort
+  if $WEAVON_VIM_TEST_LOG !=# ''
+    call writefile([a:message], $WEAVON_VIM_TEST_LOG, 'a')
+  else
+    echomsg a:message
+  endif
+endfunction
+
+function! s:check(name, ok) abort
+  call s:log((a:ok ? 'ok ' : 'not ok ') . a:name)
+  if !a:ok
+    let s:failures += 1
+  endif
+endfunction
+
+function! s:same(a, b) abort
+  return string(a:a) ==# string(a:b)
+endfunction
+
+function! s:message_text() abort
+  redir => l:text
+  silent messages
+  redir END
+  return l:text
+endfunction
+
+let g:calls = []
+
+function! weavon#run(args, opts, on_exit) abort
+  call add(g:calls, {'args': a:args, 'opts': a:opts, 'on_exit': a:on_exit})
+endfunction
+
+function! s:last() abort
+  return g:calls[-1]
+endfunction
+
+function! s:answer(result) abort
+  call call(s:last().on_exit, [a:result])
+endfunction
+
+let s:folder = fnamemodify(tempname(), ':h') . '/vim-weavon-test'
+call mkdir(s:folder, 'p')
+execute 'file ' . fnameescape(s:folder . '/notes.md')
+let s:name = bufname('%')
+set filetype=markdown
+call setline(1, ['# A', '', 'text'])
+set nomodified
+
+let s:src = weavon#source(bufnr('%'))
+call s:check('source reads a saved buffer by path', s:same(s:src.args, [s:name]))
+call s:check('source uses no standard input for a saved buffer', s:src.stdin is v:null)
+call s:check('source runs in the folder of the file', s:src.cwd ==# fnamemodify(s:name, ':h'))
+call s:check('the plugin installs the save hook', exists('#weavon#BufWritePost'))
+
+set modified
+let s:src = weavon#source(bufnr('%'))
+call s:check('source sends a modified buffer on standard input',
+      \ s:same(s:src.args, ['-f', 'markdown', '-']) && s:src.stdin ==# "# A\n\ntext\n")
+set nomodified
+
+call weavon#convert('pdf', '')
+call s:check('convert writes a PDF with the embedded engine', s:same(s:last().args,
+      \ [s:name, '-t', 'pdf', '-o', weavon#output_path(s:name, 'pdf', ''), '--pdf-engine=embedded']))
+call s:check('convert runs in the folder of the file', s:last().opts.cwd ==# fnamemodify(s:name, ':h'))
+
+let g:weavon_pdf_args = ['-V', 'pdf-css=print.css', '--pdf-preset=report']
+call weavon#convert('pdf', '')
+call s:check('convert passes the PDF style arguments', s:same(s:last().args[-3:],
+      \ ['-V', 'pdf-css=print.css', '--pdf-preset=report']))
+unlet g:weavon_pdf_args
+
+let g:weavon_pdf_args = ['--pdf-engine=weasyprint', '--pdf-engine', 'x', '--pdf-preset=book']
+call weavon#convert('pdf', '')
+call s:check('convert keeps the embedded engine', s:same(s:last().args[-2:],
+      \ ['--pdf-engine=embedded', '--pdf-preset=book']))
+unlet g:weavon_pdf_args
+
+set modified
+call weavon#convert('html', '')
+call s:check('convert sends a modified buffer on standard input', s:same(s:last().args,
+      \ ['-f', 'markdown', '-', '-t', 'html', '-o', weavon#output_path(s:name, 'html', ''), '-s'])
+      \ && s:last().opts.stdin ==# "# A\n\ntext\n")
+set nomodified
+
+set modified
+call weavon#diff('old.md', '', '')
+call s:check('diff gives the format of the unsaved text with --from-new', s:same(s:last().args,
+      \ ['diff', fnamemodify('old.md', ':p'), '--from-new', 'markdown', '-',
+      \  '-t', 'html', '-o', weavon#output_path(s:name, 'html', '.diff'), '-s']))
+set nomodified
+
+call s:check('output_path puts the output next to the source',
+      \ weavon#output_path('notes.md', 'html', '') ==# 'notes.html')
+call s:check('output_path never returns the source file',
+      \ weavon#output_path('notes.md', 'md', '') ==# 'notes.out.md')
+call s:check('completion offers the formats of the first word',
+      \ s:same(weavon#complete_convert('ht', 'WeavonConvert ht', 16), ['html']))
+
+let s:items = weavon#to_quickfix([
+      \ {'code': 'W001', 'severity': 'warning', 'message': 'skip', 'help': 'use H2',
+      \  'location': {'start_line': 3, 'start_col': 5, 'end_line': 3, 'end_col': 6}},
+      \ {'code': 'E1', 'severity': 'error', 'message': 'bad',
+      \  'location': {'start_line': 1, 'start_col': 1}},
+      \ ])
+call s:check('to_quickfix keeps the position', s:items[0].lnum == 3 && s:items[0].col == 5
+      \ && s:items[0].end_lnum == 3 && s:items[0].end_col == 6)
+call s:check('to_quickfix keeps the code and the help', s:items[0].text ==# "skip\nuse H2")
+call s:check('to_quickfix maps the severity', s:items[0].type ==# 'W' && s:items[1].type ==# 'E')
+
+call weavon#lint(0, 0)
+call s:check('lint asks for JSON and never fails', s:same(s:last().args,
+      \ ['lint', '--diagnostics=json', '--fail-on', 'never', s:name]))
+call s:answer({'code': 0, 'stderr': '', 'stdout':
+      \ '[{"code":"W001","severity":"warning","message":"skip","location":{"start_line":3,"start_col":5,"end_line":3,"end_col":6}}]'})
+call s:check('lint places a sign', !empty(sign_getplaced(bufnr('%'), {'group': 'weavon'})[0].signs))
+
+call weavon#lint(0, 1)
+call s:answer({'code': 0, 'stderr': '', 'stdout': '[]'})
+call s:check('lint with no findings opens no quickfix list', empty(getqflist()))
+
+call weavon#lint(0, 1)
+call s:answer({'code': 0, 'stderr': '', 'stdout':
+      \ '[{"code":"E1","severity":"error","message":"bad","location":{"start_line":1,"start_col":1}}]'})
+call s:check('lint with a finding fills the quickfix list',
+      \ len(getqflist()) == 1 && getqflist()[0].lnum == 1)
+cclose
+
+call weavon#lint(0, 0)
+call s:answer({'code': 1, 'stderr': 'bad input', 'stdout': ''})
+call s:check('lint reports a failed run', s:message_text() =~# 'bad input')
+
+call weavon#fmt(0)
+call s:check('fmt sends the buffer on standard input', s:last().opts.stdin ==# "# A\n\ntext\n")
+call s:answer({'code': 0, 'stderr': '', 'stdout': "# A\n\ntext\nmore\n"})
+call s:check('fmt replaces the buffer', s:same(getline(1, '$'), ['# A', '', 'text', 'more']))
+
+call weavon#fmt(0)
+call setline(1, 'changed while running')
+call s:answer({'code': 0, 'stderr': '', 'stdout': "# New\n"})
+call s:check('fmt keeps edits made while it runs', getline(1) ==# 'changed while running')
+
+let s:count = len(g:calls)
+call weavon#convert('nope', '')
+call s:check('convert refuses an unknown format',
+      \ len(g:calls) == s:count && s:message_text() =~# 'nope')
+
+call mkdir(s:folder . '/rel/Inbox', 'p')
+call writefile(['# Rel', '', 'text'], s:folder . '/rel/Inbox/rel.md')
+execute 'cd ' . fnameescape(s:folder . '/rel')
+execute 'edit! ' . fnameescape('Inbox/rel.md')
+let s:relbuf = bufnr('%')
+execute 'cd ' . fnameescape(s:folder)
+let s:relsrc = weavon#source(s:relbuf)
+call s:check('source finds a relative buffer name after :cd',
+      \ filereadable(s:relsrc.args[0]) && isdirectory(s:relsrc.cwd))
+call weavon#fmt(s:relbuf)
+call s:check('fmt runs in the folder of a relative buffer', isdirectory(s:last().opts.cwd))
+bwipeout!
+
+call weavon#setup({'cmd': 'weavon-custom', 'lint_on_save': 0,
+      \ 'pdf_args': ['--pdf-preset=book']})
+call s:check('setup changes the program and removes the save hook',
+      \ g:weavon_cmd ==# 'weavon-custom' && !exists('#weavon#BufWritePost'))
+call s:check('setup sets the PDF style arguments',
+      \ s:same(g:weavon_pdf_args, ['--pdf-preset=book']))
+
+call delete(s:folder, 'rf')
+
+if s:failures > 0
+  cquit 1
+endif
+qall!
