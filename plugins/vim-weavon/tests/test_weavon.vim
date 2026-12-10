@@ -55,7 +55,7 @@ endfunction
 let s:folder = fnamemodify(tempname(), ':h') . '/vim-weavon-test'
 call mkdir(s:folder, 'p')
 execute 'file ' . fnameescape(s:folder . '/notes.md')
-let s:name = bufname('%')
+let s:name = getbufinfo(bufnr('%'))[0].name
 set filetype=markdown
 call setline(1, ['# A', '', 'text'])
 set nomodified
