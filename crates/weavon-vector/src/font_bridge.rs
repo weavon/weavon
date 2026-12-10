@@ -270,7 +270,7 @@ mod tests {
     use weavon_ast::sort::SortCold;
 
     use super::*;
-    use crate::scene::path_bounds;
+    use crate::svg_path::path_bounds;
     use crate::{Color, Fill, SvgLimits, parse_svg, render, svg_to_png_with_outliner};
 
     fn u16s(values: &[u16]) -> Vec<u8> {

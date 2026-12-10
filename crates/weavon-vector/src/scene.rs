@@ -924,6 +924,10 @@ pub struct Scene {
     pub height: f64,
     /// Optional `[min_x, min_y, width, height]` viewBox mapping into `[0..width, 0..height]`.
     pub view_box: Option<[f64; 4]>,
+    /// The `vertical-align` of the root `<svg>` element, in user units, when
+    /// the document sets one. A negative value puts the baseline that far
+    /// above the bottom edge, as MathJax does for a formula.
+    pub baseline: Option<f64>,
     /// Drawable items in painter's (back-to-front) order.
     pub items: Vec<Item>,
 }
@@ -957,41 +961,5 @@ impl Scene {
         let tx = (self.width - vw * s) * 0.5 - vx * s;
         let ty = (self.height - vh * s) * 0.5 - vy * s;
         Transform([s, 0.0, 0.0, s, tx, ty])
-    }
-}
-
-/// Computes the axis-aligned bounding box `[min_x, min_y, max_x, max_y]` of a path.
-pub(crate) fn path_bounds(segs: &[PathSeg]) -> Option<[f64; 4]> {
-    let mut min_x = f64::INFINITY;
-    let mut min_y = f64::INFINITY;
-    let mut max_x = f64::NEG_INFINITY;
-    let mut max_y = f64::NEG_INFINITY;
-    let mut include = |x: f64, y: f64| {
-        if x.is_finite() && y.is_finite() {
-            min_x = min_x.min(x);
-            min_y = min_y.min(y);
-            max_x = max_x.max(x);
-            max_y = max_y.max(y);
-        }
-    };
-    for &seg in segs {
-        match seg {
-            PathSeg::MoveTo(x, y) | PathSeg::LineTo(x, y) => include(x, y),
-            PathSeg::QuadTo(x1, y1, x, y) => {
-                include(x1, y1);
-                include(x, y);
-            }
-            PathSeg::CubicTo(x1, y1, x2, y2, x, y) => {
-                include(x1, y1);
-                include(x2, y2);
-                include(x, y);
-            }
-            PathSeg::Close => {}
-        }
-    }
-    if min_x.is_finite() && min_y.is_finite() {
-        Some([min_x, min_y, max_x, max_y])
-    } else {
-        None
     }
 }

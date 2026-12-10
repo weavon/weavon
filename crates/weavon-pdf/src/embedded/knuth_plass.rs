@@ -138,6 +138,8 @@ enum BoxPayload {
         alt: String,
         style: StyleId,
         align: Option<super::css::VerticalAlign>,
+        /// The baseline that the image states for itself, scaled to `height`.
+        baseline: Option<f64>,
     },
     Math(super::layout::MathPiece),
     Checkbox(Checkbox, StyleId),
@@ -810,6 +812,7 @@ fn build_items(pieces: &[Piece], config: BreakConfig, ts: &mut Typeset) -> Optio
                         alt: image.alt.clone(),
                         style: image.style,
                         align: image.align,
+                        baseline: image.baseline_at(h),
                     },
                 });
                 has_box = true;
@@ -1422,6 +1425,7 @@ fn build_items_cjk(pieces: &[Piece], config: BreakConfig, ts: &mut Typeset) -> O
                         alt: image.alt.clone(),
                         style: image.style,
                         align: image.align,
+                        baseline: image.baseline_at(h),
                     },
                 });
                 prev_side = Some(BoundarySide {
@@ -3216,6 +3220,7 @@ fn payload_to_seg(payload: &BoxPayload, width: f64, ts: &Typeset) -> Seg {
             alt,
             style,
             align,
+            baseline,
         } => Seg {
             text: String::new(),
             style: *style,
@@ -3229,6 +3234,7 @@ fn payload_to_seg(payload: &BoxPayload, width: f64, ts: &Typeset) -> Seg {
                 height: *height,
                 alt: alt.clone(),
                 align: *align,
+                baseline: *baseline,
             })),
             discretionary_hyphen: false,
             prefer_cjk_font: false,
@@ -3314,6 +3320,7 @@ fn push_justified_payload(out: &mut Vec<(Seg, bool)>, payload: &BoxPayload, widt
             alt,
             style,
             align,
+            baseline,
         } => {
             out.push((
                 Seg {
@@ -3329,6 +3336,7 @@ fn push_justified_payload(out: &mut Vec<(Seg, bool)>, payload: &BoxPayload, widt
                         height: *height,
                         alt: alt.clone(),
                         align: *align,
+                        baseline: *baseline,
                     })),
                     discretionary_hyphen: false,
                     prefer_cjk_font: false,

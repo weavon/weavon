@@ -11,10 +11,11 @@ use crate::VectorError;
 use crate::scene::{
     ClipPath, Color, Fill, FillRule, GradientUnits, Item, LineCap, LineJoin, LinearGradient, Paint,
     PathSeg, RadialGradient, Scene, Stroke, TextAnchor, TextChunk, TextItem, Transform,
-    path_bounds, sample_gradient_stops,
+    sample_gradient_stops,
 };
 use crate::stroke_font::{fallback_run_paths, fallback_text_advance, fallback_text_paths};
 use crate::svg_path::KAPPA;
+use crate::svg_path::path_bounds;
 
 /// A PDF graphics-state resource entry referenced by `/GSn gs` operators
 /// emitted by [`emit_pdf_with_gstates`].

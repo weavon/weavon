@@ -396,7 +396,9 @@ fn sizes_images_from_attributes_and_the_page() {
 
 fn first_image_rect(pdf: &[u8]) -> [f64; 4] {
     let body = text(pdf);
-    let at = body.find(" Do Q").expect("an image");
+    // An SVG form XObject draws its own content with `Do` too, so take the
+    // last one: the page content stream comes after the form it shows.
+    let at = body.rfind(" Do Q").expect("an image");
     let line_start = body[..at].rfind('q').expect("a matrix");
     let numbers: Vec<f64> = body[line_start..at]
         .split_whitespace()
@@ -674,4 +676,84 @@ fn keeps_small_images_in_the_text_line() {
     let big = body.find("q 133.33 0 0 100 ").unwrap();
     let more = body.find("(and more text.) Tj").unwrap();
     assert!(after < big && big < more);
+}
+
+/// A 100 by 40 SVG image with the given root attributes.
+fn baseline_svg(root: &str) -> String {
+    format!(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="40" {root}>
+  <rect width="100" height="40" fill="#000"/>
+</svg>"##
+    )
+}
+
+fn svg_image_line(root: &str, style: &str) -> (f64, [f64; 4]) {
+    let svg = baseline_svg(root);
+    let mut line = words("Xx");
+    line.push(Inline::Space);
+    line.push(image(
+        "formula.svg",
+        "formula",
+        &[("height", "8pt"), ("style", style)],
+    ));
+    line.push(Inline::Space);
+    line.extend(words("yy"));
+    let mut context = media_context(&[("formula.svg", svg.as_bytes())]);
+    let pdf = render_with(&doc(&[], vec![Block::Para(line)]), &mut context);
+    (text_positions(&pdf)[0], first_image_rect(&pdf))
+}
+
+#[test]
+fn an_svg_states_the_baseline_of_its_own_content() {
+    let size = 11.0;
+    let (baseline, [_, height, _, plain]) = svg_image_line("", "");
+    assert!((height - 8.0).abs() < 0.01, "{height}");
+    assert!((plain - baseline + 0.2 * size).abs() < 0.01, "{plain}");
+
+    // A MathJax formula states its depth as a negative `vertical-align` in
+    // `ex` units of the root font size, so the baseline sits that far above
+    // the bottom edge. The image is drawn 8 points tall, and the rect starts
+    // at its bottom edge.
+    let (svg_baseline, [_, height, _, bottom]) =
+        svg_image_line(r#"style="vertical-align: -0.432ex""#, "");
+    assert!((height - 8.0).abs() < 0.01, "{height}");
+    assert!((svg_baseline - baseline).abs() < 0.01, "{svg_baseline}");
+    // The baseline is in the user units of the SVG root, scaled to the size
+    // the image is drawn at.
+    let baseline_above_bottom = 3.456 * 8.0 / 30.0;
+    assert!(
+        (bottom - baseline + baseline_above_bottom).abs() < 0.01,
+        "the image bottom is {} from the baseline, not -{baseline_above_bottom}",
+        bottom - baseline
+    );
+    // The baseline belongs to the document, not to the text around it.
+    let (_, [_, _, _, small]) =
+        svg_image_line(r#"style="vertical-align: -0.432ex; font-size: 32px""#, "");
+    assert!((small - bottom).abs() < 0.01, "{small} {bottom}");
+
+    // A `vertical-align` on the image itself still wins.
+    let (_, [_, _, _, y]) = svg_image_line(
+        r#"style="vertical-align: -0.432ex""#,
+        "vertical-align: middle",
+    );
+    let (_, [_, _, _, middle]) = svg_image_line("", "vertical-align: middle");
+    assert!((y - middle).abs() < 0.01, "{y} {middle}");
+}
+
+#[test]
+fn an_svg_with_a_baseline_keeps_its_line_at_any_height() {
+    // The SVG baseline counts as an explicit placement, so the 1.15 em cap
+    // of an inline image does not shrink it.
+    let (_, [_, height, _, _]) = svg_image_line(r#"style="vertical-align: -0.432ex""#, "");
+    assert!((height - 8.0).abs() < 0.01, "{height}");
+    let tall = baseline_svg(r#"style="vertical-align: -0.432ex""#);
+    let line = vec![
+        Inline::Str("Xx".into()),
+        Inline::Space,
+        image("tall.svg", "tall", &[("height", "20pt")]),
+    ];
+    let mut context = media_context(&[("tall.svg", tall.as_bytes())]);
+    let pdf = render_with(&doc(&[], vec![Block::Para(line)]), &mut context);
+    let [_, height, _, _] = first_image_rect(&pdf);
+    assert!((height - 20.0).abs() < 0.01, "{height}");
 }

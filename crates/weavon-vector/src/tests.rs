@@ -822,6 +822,7 @@ fn scene_image_item_blits_into_raster_output() {
         width: 20.0,
         height: 20.0,
         view_box: None,
+        baseline: None,
         items: vec![
             Item::Image {
                 x: 4.0,
@@ -957,6 +958,7 @@ fn zero_length_dash_and_huge_coords_terminate_fast() {
         width: 64.0,
         height: 64.0,
         view_box: None,
+        baseline: None,
         items: vec![Item::Path {
             segs: vec![PathSeg::MoveTo(-1e15, 32.0), PathSeg::LineTo(1e15, 32.0)],
             fill: None,
@@ -1113,6 +1115,7 @@ fn caps_gradient_stops_at_parse_time_and_binary_searches_in_raster() {
         width: 100.0,
         height: 40.0,
         view_box: None,
+        baseline: None,
         items: vec![Item::Path {
             segs: vec![
                 PathSeg::MoveTo(0.0, 0.0),
@@ -1227,6 +1230,7 @@ fn pdf_emitter_union_clip_finite_nums_singular_cm_and_extgstate() {
         width: 100.0,
         height: 100.0,
         view_box: None,
+        baseline: None,
         items: vec![
             Item::Path {
                 segs: vec![
@@ -1607,4 +1611,28 @@ fn pdf_linear_gradient_bands_follow_transformed_gradient_space() {
         overflow_ops.contains("0 0 20 20 re f\n"),
         "expected solid rect fallback for overflowing gradient length, got:\n{overflow_ops}"
     );
+}
+
+#[test]
+fn the_root_vertical_align_becomes_the_scene_baseline() {
+    let limits = SvgLimits::default();
+    let baseline = |root: &str| {
+        let svg = format!(
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="40" {root}>
+  <rect width="100" height="40" fill="#000"/>
+</svg>"##
+        );
+        parse_svg(svg.as_bytes(), &limits).unwrap().0.baseline
+    };
+
+    assert_eq!(baseline(""), None);
+    assert_eq!(baseline(r#"style="vertical-align: -0.432ex""#), Some(3.456));
+    assert_eq!(baseline(r#"style="vertical-align:-3px""#), Some(3.0));
+    assert_eq!(baseline(r#"vertical-align="baseline""#), Some(0.0));
+    // A CSS rule for the root element counts too.
+    let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="40">
+  <style>svg { vertical-align: -2px }</style>
+  <rect width="100" height="40" fill="#000"/>
+</svg>"##;
+    assert_eq!(parse_svg(svg, &limits).unwrap().0.baseline, Some(2.0));
 }

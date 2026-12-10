@@ -20,10 +20,10 @@ const MAX_SCENE_TEXT_BYTES: usize = 4 * 1024 * 1024;
 use crate::scene::{
     ClipPath, Color, Fill, FillRule, GradientStop, GradientUnits, Item, LineCap, LineJoin,
     LinearGradient, Paint, PathSeg, RadialGradient, Scene, SpreadMethod, Stroke, TextAnchor,
-    TextChunk, TextItem, TextSpan, Transform, path_bounds,
+    TextChunk, TextItem, TextSpan, Transform,
 };
 use crate::svg_path::{
-    Cursor, ellipse_path, parse_path_data, parse_points, parse_transform, rect_path,
+    Cursor, ellipse_path, parse_path_data, parse_points, parse_transform, path_bounds, rect_path,
 };
 use crate::{BoxVecErr, SvgLimits, UnsupportedFeature, VecResult, VectorError};
 
@@ -217,6 +217,9 @@ enum PaintSpec {
     Url(String, Option<Color>),
 }
 
+/// The font size that the SVG initial value gives to `em` and `ex` units.
+const ROOT_FONT_SIZE: f64 = 16.0;
+
 impl Default for StyleState {
     fn default() -> Self {
         Self {
@@ -234,7 +237,7 @@ impl Default for StyleState {
             stroke_dashoffset: 0.0,
             opacity: 1.0,
             font_family: "sans-serif".to_owned(),
-            font_size: 16.0,
+            font_size: ROOT_FONT_SIZE,
             bold: false,
             italic: false,
             text_anchor: TextAnchor::Start,
@@ -580,12 +583,30 @@ impl<'a> SvgParser<'a> {
             &mut items,
         )?;
 
+        let baseline = self.root_baseline(svg_id, view_box.map_or(height, |vb| vb[3]));
         Ok(Scene {
             width,
             height,
             view_box,
+            baseline,
             items,
         })
+    }
+
+    /// The root `vertical-align` in user units, measured from the bottom edge
+    /// of the viewport. A negative value puts the baseline above the bottom
+    /// edge, which is how MathJax reports the depth of a formula.
+    fn root_baseline(&self, svg_id: usize, viewport_h: f64) -> Option<f64> {
+        let props = self.collect_properties(svg_id);
+        let raw = props.get("vertical-align")?.trim();
+        let lower = raw.to_ascii_lowercase();
+        let shift = match lower.as_str() {
+            "baseline" => 0.0,
+            "sub" => -0.28 * ROOT_FONT_SIZE,
+            "super" => 0.4 * ROOT_FONT_SIZE,
+            _ => parse_length(&lower, viewport_h, ROOT_FONT_SIZE)?,
+        };
+        shift.is_finite().then_some(-shift)
     }
 
     fn visit_element(
@@ -719,6 +740,7 @@ impl<'a> SvgParser<'a> {
                             width,
                             height,
                             view_box,
+                            baseline: None,
                             items: Vec::new(),
                         };
                         xform = xform.multiply(sub.view_box_transform());
@@ -818,6 +840,7 @@ impl<'a> SvgParser<'a> {
                             width,
                             height,
                             view_box,
+                            baseline: None,
                             items: Vec::new(),
                         };
                         use_xform = use_xform.multiply(viewport.view_box_transform());

@@ -11,9 +11,10 @@ use std::f64::consts::PI;
 use crate::scene::{
     ClipPath, Color, FillRule, GradientUnits, Item, LineCap, LineJoin, LinearGradient, Paint,
     PathSeg, RadialGradient, Scene, Stroke, TextAnchor, TextChunk, TextItem, Transform,
-    path_bounds, sample_gradient_stops,
+    sample_gradient_stops,
 };
 use crate::stroke_font::{fallback_text_advance, fallback_text_paths};
+use crate::svg_path::path_bounds;
 use crate::{SvgLimits, VectorError};
 
 /// Cumulative limit on flattened curve/path points across one [`render`] call.
