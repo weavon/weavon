@@ -300,6 +300,9 @@ endfunction
 " Formats the Markdown buffer a:buf with weavon fmt.
 function! weavon#fmt(buf) abort
   let buf = a:buf <= 0 ? bufnr('%') : a:buf
+  if getbufvar(buf, '&filetype') !=# 'markdown'
+    return s:error(':WeavonFmt formats only Markdown buffers.')
+  endif
   let text = join(getbufline(buf, 1, '$'), "\n") . "\n"
   let file = s:buf_file(buf)
   let cwd = file !=# '' ? fnamemodify(file, ':h') : getcwd()
@@ -347,7 +350,7 @@ function! weavon#convert(to, output) abort
     return s:error(printf('%s is not an output format of :WeavonConvert.', a:to))
   endif
   let src = weavon#source(bufnr('%'))
-  let out = a:output !=# '' ? a:output : weavon#output_path(src.file, ext, '')
+  let out = a:output !=# '' ? fnamemodify(a:output, ':p') : weavon#output_path(src.file, ext, '')
   let args = copy(src.args)
   call extend(args, ['-t', a:to, '-o', out])
   if has_key(s:standalone, a:to)
@@ -376,7 +379,7 @@ function! weavon#diff(other, to, output) abort
     return s:error(printf('%s is not an output format of :WeavonDiff.', to))
   endif
   let src = weavon#source(bufnr('%'))
-  let out = a:output !=# '' ? a:output : weavon#output_path(src.file, ext, '.diff')
+  let out = a:output !=# '' ? fnamemodify(a:output, ':p') : weavon#output_path(src.file, ext, '.diff')
   " -f would set the format of both files, so the new text uses --from-new.
   let new_args = src.args[0] ==# '-f' ? ['--from-new', src.args[1], '-'] : src.args
   let args = ['diff', fnamemodify(a:other, ':p')] + new_args

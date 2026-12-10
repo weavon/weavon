@@ -185,8 +185,11 @@ execute 'cd ' . fnameescape(s:folder)
 let s:relsrc = weavon#source(s:relbuf)
 call s:check('source finds a relative buffer name after :cd',
       \ filereadable(s:relsrc.args[0]) && isdirectory(s:relsrc.cwd))
+call setbufvar(s:relbuf, '&filetype', 'markdown')
+let s:count = len(g:calls)
 call weavon#fmt(s:relbuf)
-call s:check('fmt runs in the folder of a relative buffer', isdirectory(s:last().opts.cwd))
+call s:check('fmt runs in the folder of a relative buffer',
+      \ len(g:calls) == s:count + 1 && isdirectory(s:last().opts.cwd))
 bwipeout!
 
 call weavon#setup({'cmd': 'weavon-custom', 'lint_on_save': 0,

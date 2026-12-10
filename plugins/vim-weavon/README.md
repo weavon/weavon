@@ -41,7 +41,7 @@ Set `encoding` to `utf-8` before you load the plugin, because the plugin refuses
 | `:WeavonFmt` | Rewrites the Markdown buffer in the canonical Weavon form. |
 | `:WeavonDiff {other_file} [format] [output]` | Compares the older file with the buffer and writes an HTML redline. The format can also be `docx`, `pdf` or `criticmarkup`. |
 
-The output goes next to the source file, for example `notes.md` gives `notes.html`. A buffer with unsaved changes works too, because the plugin sends the text of the buffer to `weavon`.
+The output goes next to the source file, for example `notes.md` gives `notes.html`. A relative output name that you give starts at the current folder of Vim, as for `:write`. A buffer with unsaved changes works too, because the plugin sends the text of the buffer to `weavon`.
 
 ## Options
 
