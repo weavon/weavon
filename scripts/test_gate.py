@@ -262,10 +262,10 @@ class WorkflowAuditTests(GateTestCase):
             root = Path(tmp)
             self._seed_workflows(root)
             ci = root / ".github/workflows/ci.yml"
-            ci.write_text(ci.read_text(encoding="utf-8").replace("Install LuaJIT for the Neovim plugin tests", "Install LuaJIT"), encoding="utf-8")
+            ci.write_text(ci.read_text(encoding="utf-8").replace("Install LuaJIT and Vim for the editor plugin tests", "Install LuaJIT"), encoding="utf-8")
             stale = gate.workflow_audit.stale_non_check_steps(root)
             self.assertEqual(len(stale), 1, stale)
-            self.assertIn("'Install LuaJIT for the Neovim plugin tests': NON_CHECK_STEPS names a step that does not exist", stale[0])
+            self.assertIn("'Install LuaJIT and Vim for the editor plugin tests': NON_CHECK_STEPS names a step that does not exist", stale[0])
             self.assertFails(gate.check_workflow_gate_audit(gate.GateContext(root=root, profile="ci")))
 
     def test_each_non_check_step_has_a_reason(self) -> None:
@@ -1337,6 +1337,23 @@ class MockedCommandPlantedFaultTests(GateTestCase):
             self.assertIn("Neovim plugin tests failed", self.assertFails(gate.check_neovim_plugin(gate.GateContext(profile="ci"))))
         with mock.patch.object(shutil, "which", return_value=None):
             self.assertIn("luajit", self.assertSkips(gate.check_neovim_plugin(gate.GateContext(profile="local"))))
+
+    @planted_fault("vim-plugin")
+    def test_planted_fault_vim_test_failure(self) -> None:
+        def version(features: str) -> subprocess.CompletedProcess[str]:
+            return subprocess.CompletedProcess(["vim", "--version"], 0, features, "")
+
+        with mock.patch.object(shutil, "which", return_value="/usr/bin/vim"), \
+                mock.patch.object(gate.subprocess, "run", return_value=version("+channel +job")), \
+                mock.patch.object(gate, "run_cmd", return_value=(1, "not ok source reads a saved buffer by path")):
+            reason = self.assertFails(gate.check_vim_plugin(gate.GateContext(profile="ci")))
+            self.assertIn("Vim plugin tests failed", reason)
+            self.assertIn("not ok source reads a saved buffer by path", reason)
+        with mock.patch.object(shutil, "which", return_value="/usr/bin/vim"), \
+                mock.patch.object(gate.subprocess, "run", return_value=version("-channel -job")):
+            self.assertIn("+job", self.assertSkips(gate.check_vim_plugin(gate.GateContext(profile="local"))))
+        with mock.patch.object(shutil, "which", return_value=None):
+            self.assertIn("vim", self.assertSkips(gate.check_vim_plugin(gate.GateContext(profile="local"))))
 
     @planted_fault("c-abi-rpath")
     def test_planted_fault_absolute_install_name_fails(self) -> None:
