@@ -22,7 +22,7 @@ weavon-latex = { workspace = true, optional = true }
 weavon-markdown-writer = { workspace = true, optional = true }
 weavon-html = { workspace = true, optional = true }
 weavon-markdown = { workspace = true, optional = true }
-weavon-native = { workspace = true, optional = true }
+weavon-native = { workspace = true }
 weavon-citeproc = { workspace = true, optional = true }
 weavon-html-reader = { workspace = true, optional = true }
 weavon-tagsoup = { workspace = true, optional = true }
@@ -93,7 +93,6 @@ format-xml = ["dep:weavon-xmlformats", "dep:weavon-ipynb"]
 format-academic = ["dep:weavon-bibtex", "dep:weavon-typst", "dep:weavon-org", "dep:weavon-rst"]
 format-wiki = ["dep:weavon-wiki"]
 format-markup = [
-    "dep:weavon-native",
     "dep:weavon-roff",
     "dep:weavon-pod",
     "dep:weavon-asciidoc",

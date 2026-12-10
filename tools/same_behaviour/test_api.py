@@ -55,6 +55,30 @@ class ApiReader(unittest.TestCase):
         head = document(entry(1, "f", function(), "crate"), root_items=[1])
         self.assertEqual(len(part_api.compare("demo", self.entries(base), self.entries(head))), 1)
 
+    def test_two_impl_blocks_of_one_type_compare_as_one_impl(self):
+        def doc(*blocks):
+            struct = {"struct": {"kind": "unit", "generics": NO_GENERICS, "impls": [block for block, _ in blocks]}}
+            target = {"resolved_path": {"id": 1, "path": "T", "args": None}}
+            items = [entry(1, "T", struct)]
+            for block, names in blocks:
+                impl = {"impl": {"blanket_impl": None, "trait": None, "for": target, "generics": NO_GENERICS,
+                                 "items": [], "is_unsafe": False, "provided_trait_methods": [], "is_negative": False,
+                                 "is_synthetic": False}}
+                for offset, name in enumerate(names):
+                    items.append(entry(block * 10 + offset, name, function()))
+                    impl["impl"]["items"].append(block * 10 + offset)
+                items.append(entry(block, None, impl))
+            return document(*items, root_items=[1])
+
+        base = doc((2, ["a", "b", "c"]), (3, ["d"]))
+        head = doc((3, ["d"]), (2, ["a", "b", "c"]))
+        self.assertEqual(part_api.compare("demo", self.entries(base), self.entries(head)), [])
+        added = doc((2, ["a", "b", "c"]), (3, ["d", "e"]))
+        self.assertIn(
+            "api: demo: changed impl inherent for demo::T [31e7b4bb]",
+            part_api.compare("demo", self.entries(base), self.entries(added)),
+        )
+
     def test_unknown_format_version_stops_the_part(self):
         doc = document(root_items=[])
         doc["format_version"] = 1

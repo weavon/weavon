@@ -1026,7 +1026,7 @@ impl<'a, 'c> Parser<'a, 'c> {
                     }
                     continue;
                 }
-                if let Some(base) = sectioning_level_fast(&word) {
+                if let Some(unit) = SectionUnit::from_name(&word) {
                     self.bump();
                     self.skip_overlay(true);
                     self.skip_word_spaces();
@@ -1034,8 +1034,8 @@ impl<'a, 'c> Parser<'a, 'c> {
                     self.skip_options()?;
                     let title = self.argument_inlines_untrimmed()?;
                     self.heading_fast(
-                        base + self.level_offset,
-                        (!star).then_some(base),
+                        unit.header_level() + self.level_offset,
+                        Some(Sectioning { unit, star }),
                         title,
                         blocks,
                     )?;
@@ -1614,15 +1614,15 @@ impl<'a, 'c> Parser<'a, 'c> {
     fn heading_fast(
         &mut self,
         level: i64,
-        numbered: Option<i64>,
+        section: Option<Sectioning>,
         title: Vec<Inline>,
         blocks: &mut Vec<Block>,
     ) -> R<()> {
         let mut attr = Attr::default();
-        if numbered.is_none() {
+        if section.is_none_or(|section| section.star) {
             attr.classes.push("unnumbered".into());
         }
-        let number = numbered.and_then(|unit| self.count_section_fast(unit));
+        let number = section.and_then(|section| self.sections.count(section));
         self.skip_blank();
         if self
             .peek_raw()
@@ -1643,26 +1643,6 @@ impl<'a, 'c> Parser<'a, 'c> {
         }
         blocks.push(Block::header(level, attr, title));
         Ok(())
-    }
-
-    fn count_section_fast(&mut self, unit: i64) -> Option<Text> {
-        let unit = usize::try_from(unit).ok()?.min(self.sections.len() - 1);
-        self.sections[unit] = self.sections[unit].saturating_add(1);
-        self.sections[unit + 1..].fill(0);
-        if unit == 0 {
-            self.float_counts = [0; 2];
-        }
-        let first = usize::from(self.sections[0] == 0);
-        let slice = &self.sections[first.min(unit)..=unit];
-        let mut out = Text::with_capacity(slice.len() * 4);
-        use std::fmt::Write;
-        for (i, &val) in slice.iter().enumerate() {
-            if i > 0 {
-                out.push('.');
-            }
-            let _ = write!(out, "{val}");
-        }
-        Some(out)
     }
 
     fn next_group_has_no_backslash(&self) -> bool {
@@ -2769,23 +2749,6 @@ pub fn push_extracting_spaces_from(
     if let Some(space) = trail {
         out.push(space);
     }
-}
-
-#[inline]
-fn sectioning_level_fast(name: &str) -> Option<i64> {
-    if !matches!(name.as_bytes().first(), Some(b'p' | b'c' | b's')) {
-        return None;
-    }
-    Some(match name {
-        "part" => -1,
-        "chapter" => 0,
-        "section" => 1,
-        "subsection" => 2,
-        "subsubsection" => 3,
-        "paragraph" => 4,
-        "subparagraph" => 5,
-        _ => return None,
-    })
 }
 
 pub fn letter_symbol(name: &str) -> Option<&'static str> {

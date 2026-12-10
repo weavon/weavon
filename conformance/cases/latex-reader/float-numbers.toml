@@ -1,0 +1,144 @@
+# The numbers that \ref gives to a float and a theorem. A table environment
+# counts each table in it, and its label gets the last number, so one with no
+# table gives no number. A figure environment counts once. A theorem with a
+# shared counter that names no theorem when it is used is number 1 each
+# time. A shared counter is the counter of that name, not the counter that
+# the named theorem shares.
+from = "latex"
+to = []
+
+[[case]]
+id = "table-no-tabular-book"
+input = "\\documentclass{book}\n\\begin{document}\n\\chapter{G}\n\\begin{table}\n\n\\caption{C}\\label{X}\n\\end{table}\n\\begin{table}\n\\begin{tabular}{l}a\\\\\\end{tabular}\n\\caption{R}\\label{RT}\n\\end{table}\n\\begin{figure}\n\\includegraphics{x.png}\n\\caption{R}\\label{RF}\n\\end{figure}\n\nR: [\\ref{X}] [\\ref{RT}] [\\ref{RF}]\n\\end{document}\n"
+
+[[case]]
+id = "table-no-tabular-article"
+input = "\\documentclass{article}\n\\begin{document}\n\\begin{table}\n\n\\caption{C}\\label{X}\n\\end{table}\n\\begin{table}\n\\begin{tabular}{l}a\\\\\\end{tabular}\n\\caption{R}\\label{RT}\n\\end{table}\n\\begin{figure}\n\\includegraphics{x.png}\n\\caption{R}\\label{RF}\n\\end{figure}\n\nR: [\\ref{X}] [\\ref{RT}] [\\ref{RF}]\n\\end{document}\n"
+
+[[case]]
+id = "table-text-only"
+input = "\\documentclass{book}\n\\begin{document}\n\\chapter{G}\n\\begin{table}\nSome text.\n\\caption{C}\\label{X}\n\\end{table}\n\\begin{table}\n\\begin{tabular}{l}a\\\\\\end{tabular}\n\\caption{R}\\label{RT}\n\\end{table}\n\\begin{figure}\n\\includegraphics{x.png}\n\\caption{R}\\label{RF}\n\\end{figure}\n\nR: [\\ref{X}] [\\ref{RT}] [\\ref{RF}]\n\\end{document}\n"
+
+[[case]]
+id = "table-image-only"
+input = "\\documentclass{book}\n\\begin{document}\n\\chapter{G}\n\\begin{table}\n\\includegraphics{x.png}\n\\caption{C}\\label{X}\n\\end{table}\n\\begin{table}\n\\begin{tabular}{l}a\\\\\\end{tabular}\n\\caption{R}\\label{RT}\n\\end{table}\n\\begin{figure}\n\\includegraphics{x.png}\n\\caption{R}\\label{RF}\n\\end{figure}\n\nR: [\\ref{X}] [\\ref{RT}] [\\ref{RF}]\n\\end{document}\n"
+
+[[case]]
+id = "table-verbatim-only"
+input = "\\documentclass{book}\n\\begin{document}\n\\chapter{G}\n\\begin{table}\n\\begin{verbatim}\ncode\n\\end{verbatim}\n\\caption{C}\\label{X}\n\\end{table}\n\\begin{table}\n\\begin{tabular}{l}a\\\\\\end{tabular}\n\\caption{R}\\label{RT}\n\\end{table}\n\\begin{figure}\n\\includegraphics{x.png}\n\\caption{R}\\label{RF}\n\\end{figure}\n\nR: [\\ref{X}] [\\ref{RT}] [\\ref{RF}]\n\\end{document}\n"
+
+[[case]]
+id = "table-lstlisting-only"
+input = "\\documentclass{article}\n\\begin{document}\n\\begin{table}\n\\begin{lstlisting}\ncode\n\\end{lstlisting}\n\\caption{C}\\label{X}\n\\end{table}\n\\begin{table}\n\\begin{tabular}{l}a\\\\\\end{tabular}\n\\caption{R}\\label{RT}\n\\end{table}\n\\begin{figure}\n\\includegraphics{x.png}\n\\caption{R}\\label{RF}\n\\end{figure}\n\nR: [\\ref{X}] [\\ref{RT}] [\\ref{RF}]\n\\end{document}\n"
+
+[[case]]
+id = "table-two-tabulars-book"
+input = "\\documentclass{book}\n\\begin{document}\n\\chapter{G}\n\\begin{table}\n\\begin{tabular}{l}a\\\\\\end{tabular}\n\\begin{tabular}{l}a\\\\\\end{tabular}\n\\caption{C}\\label{X}\n\\end{table}\n\\begin{table}\n\\begin{tabular}{l}a\\\\\\end{tabular}\n\\caption{R}\\label{RT}\n\\end{table}\n\\begin{figure}\n\\includegraphics{x.png}\n\\caption{R}\\label{RF}\n\\end{figure}\n\nR: [\\ref{X}] [\\ref{RT}] [\\ref{RF}]\n\\end{document}\n"
+
+[[case]]
+id = "table-two-tabulars-article"
+input = "\\documentclass{article}\n\\begin{document}\n\\begin{table}\n\\begin{tabular}{l}a\\\\\\end{tabular}\n\\begin{tabular}{l}a\\\\\\end{tabular}\n\\caption{C}\\label{X}\n\\end{table}\n\\begin{table}\n\\begin{tabular}{l}a\\\\\\end{tabular}\n\\caption{R}\\label{RT}\n\\end{table}\n\\begin{figure}\n\\includegraphics{x.png}\n\\caption{R}\\label{RF}\n\\end{figure}\n\nR: [\\ref{X}] [\\ref{RT}] [\\ref{RF}]\n\\end{document}\n"
+
+[[case]]
+id = "table-caption-between-tabulars"
+input = "\\documentclass{book}\n\\begin{document}\n\\chapter{G}\n\\begin{table}\\begin{tabular}{l}a\\\\\\end{tabular}\\caption{c}\\label{A}\\begin{tabular}{l}a\\\\\\end{tabular}\\end{table}\n\\begin{table}\\begin{tabular}{l}a\\\\\\end{tabular}\\caption{c}\\label{B}\\end{table}\n\nR: [\\ref{A}] [\\ref{B}] [\\ref{C}]\n\\end{document}\n"
+
+[[case]]
+id = "table-label-after-each-tabular"
+input = "\\documentclass{book}\n\\begin{document}\n\\chapter{G}\n\\begin{table}\\begin{tabular}{l}a\\\\\\end{tabular}\\label{A}\\begin{tabular}{l}a\\\\\\end{tabular}\\label{B}\\caption{c}\\end{table}\n\\begin{table}\\begin{tabular}{l}a\\\\\\end{tabular}\\caption{c}\\label{C}\\end{table}\n\nR: [\\ref{A}] [\\ref{B}] [\\ref{C}]\n\\end{document}\n"
+
+[[case]]
+id = "table-two-without-tabular"
+input = "\\documentclass{book}\n\\begin{document}\n\\chapter{G}\n\\begin{table}\\caption{c}\\label{A}\\end{table}\n\\begin{table}\\caption{c}\\label{B}\\end{table}\n\\begin{table}\\begin{tabular}{l}a\\\\\\end{tabular}\\caption{c}\\label{C}\\end{table}\n\nR: [\\ref{A}] [\\ref{B}] [\\ref{C}]\n\\end{document}\n"
+
+[[case]]
+id = "table-without-tabular-in-theorem"
+input = "\\documentclass{book}\n\\begin{document}\n\\chapter{G}\n\\newtheorem{thm}{Theorem}\n\\begin{thm}t\\label{A}\\begin{table}\\caption{c}\\label{B}\\end{table}\\end{thm}\n\\begin{table}\\begin{tabular}{l}a\\\\\\end{tabular}\\caption{c}\\label{C}\\end{table}\n\nR: [\\ref{A}] [\\ref{B}] [\\ref{C}]\n\\end{document}\n"
+
+[[case]]
+id = "table-center-tabular"
+input = "\\documentclass{book}\n\\begin{document}\n\\chapter{G}\n\\begin{table}\n\\begin{center}\\begin{tabular}{l}a\\\\\\end{tabular}\\end{center}\n\\caption{C}\\label{X}\n\\end{table}\n\\begin{table}\n\\begin{tabular}{l}a\\\\\\end{tabular}\n\\caption{R}\\label{RT}\n\\end{table}\n\\begin{figure}\n\\includegraphics{x.png}\n\\caption{R}\\label{RF}\n\\end{figure}\n\nR: [\\ref{X}] [\\ref{RT}] [\\ref{RF}]\n\\end{document}\n"
+
+[[case]]
+id = "table-minipage-tabular"
+input = "\\documentclass{article}\n\\begin{document}\n\\begin{table}\n\\begin{minipage}{1cm}\\begin{tabular}{l}a\\\\\\end{tabular}\\end{minipage}\n\\caption{C}\\label{X}\n\\end{table}\n\\begin{table}\n\\begin{tabular}{l}a\\\\\\end{tabular}\n\\caption{R}\\label{RT}\n\\end{table}\n\\begin{figure}\n\\includegraphics{x.png}\n\\caption{R}\\label{RF}\n\\end{figure}\n\nR: [\\ref{X}] [\\ref{RT}] [\\ref{RF}]\n\\end{document}\n"
+
+[[case]]
+id = "table-star-without-tabular"
+input = "\\documentclass{book}\n\\begin{document}\n\\chapter{G}\n\\begin{table*}\n\n\\caption{C}\\label{X}\n\\end{table*}\n\\begin{table}\n\\begin{tabular}{l}a\\\\\\end{tabular}\n\\caption{R}\\label{RT}\n\\end{table}\n\\begin{figure}\n\\includegraphics{x.png}\n\\caption{R}\\label{RF}\n\\end{figure}\n\nR: [\\ref{X}] [\\ref{RT}] [\\ref{RF}]\n\\end{document}\n"
+
+[[case]]
+id = "table-without-label"
+input = "\\documentclass{book}\n\\begin{document}\n\\chapter{G}\n\\begin{table}\\begin{tabular}{l}a\\\\\\end{tabular}\\caption{c}\\end{table}\n\\begin{table}\\begin{tabular}{l}a\\\\\\end{tabular}\\caption{c}\\label{A}\\end{table}\n\nR: [\\ref{A}] [\\ref{B}] [\\ref{C}]\n\\end{document}\n"
+
+[[case]]
+id = "longtable-in-table"
+input = "\\documentclass{book}\n\\begin{document}\n\\chapter{G}\n\\begin{table}\\begin{longtable}{l}a\\\\\\end{longtable}\\caption{c}\\label{A}\\end{table}\n\\begin{table}\\begin{tabular}{l}a\\\\\\end{tabular}\\caption{c}\\label{B}\\end{table}\n\nR: [\\ref{A}] [\\ref{B}] [\\ref{C}]\n\\end{document}\n"
+
+[[case]]
+id = "figure-without-image"
+input = "\\documentclass{book}\n\\begin{document}\n\\chapter{G}\n\\begin{figure}\n\n\\caption{C}\\label{X}\n\\end{figure}\n\\begin{table}\n\\begin{tabular}{l}a\\\\\\end{tabular}\n\\caption{R}\\label{RT}\n\\end{table}\n\\begin{figure}\n\\includegraphics{x.png}\n\\caption{R}\\label{RF}\n\\end{figure}\n\nR: [\\ref{X}] [\\ref{RT}] [\\ref{RF}]\n\\end{document}\n"
+
+[[case]]
+id = "figure-text-only"
+input = "\\documentclass{article}\n\\begin{document}\n\\begin{figure}\nSome text.\n\\caption{C}\\label{X}\n\\end{figure}\n\\begin{table}\n\\begin{tabular}{l}a\\\\\\end{tabular}\n\\caption{R}\\label{RT}\n\\end{table}\n\\begin{figure}\n\\includegraphics{x.png}\n\\caption{R}\\label{RF}\n\\end{figure}\n\nR: [\\ref{X}] [\\ref{RT}] [\\ref{RF}]\n\\end{document}\n"
+
+[[case]]
+id = "figure-star-tabular"
+input = "\\documentclass{book}\n\\begin{document}\n\\chapter{G}\n\\begin{figure*}\n\\begin{tabular}{l}a\\\\\\end{tabular}\n\\caption{C}\\label{X}\n\\end{figure*}\n\\begin{table}\n\\begin{tabular}{l}a\\\\\\end{tabular}\n\\caption{R}\\label{RT}\n\\end{table}\n\\begin{figure}\n\\includegraphics{x.png}\n\\caption{R}\\label{RF}\n\\end{figure}\n\nR: [\\ref{X}] [\\ref{RT}] [\\ref{RF}]\n\\end{document}\n"
+
+[[case]]
+id = "figure-without-label"
+input = "\\documentclass{book}\n\\begin{document}\n\\chapter{G}\n\\begin{figure}\\includegraphics{x.png}\\caption{c}\\end{figure}\n\\begin{figure}\\includegraphics{x.png}\\caption{c}\\label{A}\\end{figure}\n\nR: [\\ref{A}] [\\ref{B}] [\\ref{C}]\n\\end{document}\n"
+
+[[case]]
+id = "subfigure-labels"
+input = "\\documentclass{book}\n\\begin{document}\n\\chapter{G}\n\\begin{figure}\\begin{subfigure}{1cm}\\includegraphics{x.png}\\caption{s}\\label{A}\\end{subfigure}\\caption{c}\\label{B}\\end{figure}\n\\begin{figure}\\includegraphics{x.png}\\caption{c}\\label{C}\\end{figure}\n\nR: [\\ref{A}] [\\ref{B}] [\\ref{C}]\n\\end{document}\n"
+
+[[case]]
+id = "theorem-shares-table-counter"
+input = "\\documentclass{book}\n\\begin{document}\n\\newtheorem{thm}[table]{Theorem}\n\\chapter{G}\n\\begin{thm}t\\label{A}\\end{thm}\n\\begin{thm}u\\label{B}\\end{thm}\n\\begin{thm}v\\label{C}\\end{thm}\n\nR: [\\ref{A}] [\\ref{B}] [\\ref{C}]\n\\end{document}\n"
+
+[[case]]
+id = "theorem-shares-table-counter-article"
+input = "\\documentclass{article}\n\\begin{document}\n\\newtheorem{thm}[table]{Theorem}\n\\begin{thm}t\\label{A}\\end{thm}\n\\begin{thm}u\\label{B}\\end{thm}\n\nR: [\\ref{A}] [\\ref{B}] [\\ref{C}]\n\\end{document}\n"
+
+[[case]]
+id = "theorem-shares-figure-counter"
+input = "\\documentclass{book}\n\\begin{document}\n\\newtheorem{thm}[figure]{Theorem}\n\\chapter{G}\n\\begin{thm}t\\label{A}\\end{thm}\n\\begin{thm}u\\label{B}\\end{thm}\n\nR: [\\ref{A}] [\\ref{B}] [\\ref{C}]\n\\end{document}\n"
+
+[[case]]
+id = "theorem-shares-section-counter"
+input = "\\documentclass{book}\n\\begin{document}\n\\newtheorem{thm}[section]{Theorem}\n\\chapter{G}\n\\begin{thm}t\\label{A}\\end{thm}\n\\begin{thm}u\\label{B}\\end{thm}\n\nR: [\\ref{A}] [\\ref{B}] [\\ref{C}]\n\\end{document}\n"
+
+[[case]]
+id = "theorem-shares-equation-counter"
+input = "\\documentclass{book}\n\\begin{document}\n\\newtheorem{thm}[equation]{Theorem}\n\\chapter{G}\n\\begin{thm}t\\label{A}\\end{thm}\n\\begin{thm}u\\label{B}\\end{thm}\n\nR: [\\ref{A}] [\\ref{B}] [\\ref{C}]\n\\end{document}\n"
+
+[[case]]
+id = "theorem-shares-undefined-counter"
+input = "\\documentclass{book}\n\\begin{document}\n\\newtheorem{thm}[foo]{Theorem}\n\\chapter{G}\n\\begin{thm}t\\label{A}\\end{thm}\n\\begin{thm}u\\label{B}\\end{thm}\n\nR: [\\ref{A}] [\\ref{B}] [\\ref{C}]\n\\end{document}\n"
+
+[[case]]
+id = "theorem-shares-theorem-counter"
+input = "\\documentclass{book}\n\\begin{document}\n\\newtheorem{lem}{Lemma}\n\\newtheorem{thm}[lem]{Theorem}\n\\chapter{G}\n\\begin{lem}t\\label{A}\\end{lem}\n\\begin{thm}u\\label{B}\\end{thm}\n\\begin{lem}v\\label{C}\\end{lem}\n\nR: [\\ref{A}] [\\ref{B}] [\\ref{C}]\n\\end{document}\n"
+
+[[case]]
+id = "theorem-and-table-share-counter"
+input = "\\documentclass{book}\n\\begin{document}\n\\chapter{G}\n\\newtheorem{thm}[table]{Theorem}\n\\begin{thm}t\\label{A}\\end{thm}\n\\begin{table}\\begin{tabular}{l}a\\\\\\end{tabular}\\caption{c}\\label{B}\\end{table}\n\\begin{thm}u\\label{C}\\end{thm}\n\nR: [\\ref{A}] [\\ref{B}] [\\ref{C}]\n\\end{document}\n"
+
+[[case]]
+id = "theorem-shares-later-theorem"
+input = "\\documentclass{book}\n\\begin{document}\n\\newtheorem{thm}[lem]{Theorem}\n\\newtheorem{lem}{Lemma}\n\\chapter{G}\n\\begin{lem}t\\label{A}\\end{lem}\n\\begin{thm}u\\label{B}\\end{thm}\n\\begin{thm}v\\label{C}\\end{thm}\n\nR: [\\ref{A}] [\\ref{B}] [\\ref{C}]\n\\end{document}\n"
+
+[[case]]
+id = "theorem-starred-shares-counter"
+input = "\\documentclass{book}\n\\begin{document}\n\\newtheorem{lem}{Lemma}\n\\newtheorem*{thm}[lem]{Theorem}\n\\chapter{G}\n\\begin{lem}t\\label{A}\\end{lem}\n\\begin{thm}u\\label{B}\\end{thm}\n\\begin{lem}v\\label{C}\\end{lem}\n\nR: [\\ref{A}] [\\ref{B}] [\\ref{C}]\n\\end{document}\n"
+
+[[case]]
+id = "theorem-shares-a-sharing-theorem"
+input = "\\documentclass{book}\n\\begin{document}\n\\newtheorem{a}{A}\n\\newtheorem{b}[a]{B}\n\\newtheorem{c}[b]{C}\n\\chapter{G}\n\\begin{a}t\\label{A}\\end{a}\n\\begin{b}u\\label{B}\\end{b}\n\\begin{c}v\\label{C}\\end{c}\n\nR: [\\ref{A}] [\\ref{B}] [\\ref{C}]\n\\end{document}\n"
+
+[[case]]
+id = "theorem-shares-chapter-counter"
+input = "\\documentclass{book}\n\\begin{document}\n\\newtheorem{thm}[chapter]{Theorem}\n\\chapter{G}\n\\begin{thm}t\\label{A}\\end{thm}\n\\begin{thm}u\\label{B}\\end{thm}\n\nR: [\\ref{A}] [\\ref{B}] [\\ref{C}]\n\\end{document}\n"

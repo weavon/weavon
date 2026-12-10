@@ -15,7 +15,7 @@
     <link rel="alternate" type="text/html" href="https://weavon.org/"/>
     <updated>2026-12-07T00:00:00Z</updated>
     <published>2026-12-07T00:00:00Z</published>
-    <summary>Weavon 0.3.0 is an independent Pandoc 3.14 compatible converter in Rust. 66,934 of 66,959 conformance units match Pandoc 3.14, the macOS ARM64 binary is 8.98 MB, and medians on a GitHub Actions macOS ARM64 runner run 27 to 115 times faster. Version 0.3.0 adds CSS Paged Media and built-in structural compliance checks to embedded PDF, live Word fields, Notion (-f notion), Confluence (-f confluence), and Google Docs (-f html) import, x_charts, weavon merge, weavon audit, cancellation in the bindings, crates.io packages, and static Linux musl binaries.</summary>
+    <summary>Weavon 0.3.0 is an independent Pandoc 3.14 compatible converter in Rust. 66,997 of 67,022 conformance units match Pandoc 3.14, the macOS ARM64 binary is 8.98 MB, and medians on a GitHub Actions macOS ARM64 runner run 27 to 115 times faster. Version 0.3.0 adds CSS Paged Media and built-in structural compliance checks to embedded PDF, live Word fields, Notion (-f notion), Confluence (-f confluence), and Google Docs (-f html) import, x_charts, weavon merge, weavon audit, cancellation in the bindings, crates.io packages, and static Linux musl binaries.</summary>
   </entry>
   <entry>
     <title>Weavon website refresh for 0.3.0</title>

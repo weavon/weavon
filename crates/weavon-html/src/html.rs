@@ -22,9 +22,9 @@ use crate::{EpubChapter, Version};
 use weavon_html_core::with_text_presentation;
 use weavon_layout::{Doc, Sink, Tape};
 
-use crate::shared::write_words;
-use crate::shared::{Dimension, escape_attribute, escape_attribute_borrowed, escape_text_borrowed};
+use crate::shared::{Dimension, escape_attribute, escape_text_borrowed};
 use weavon_core::shared::{stringify, stringify_blocks};
+use weavon_html_core::{escape_attribute_borrowed, write_words};
 
 mod blocks;
 mod inlines;
@@ -759,7 +759,7 @@ impl Html<'_> {
         }
         let escaped = self.escape_borrowed(text);
         if wraps {
-            weavon_html_core::write_words(&mut self.out, &escaped);
+            write_words(&mut self.out, &escaped);
         } else {
             self.out.text(&escaped);
         }
