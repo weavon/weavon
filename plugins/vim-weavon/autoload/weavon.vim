@@ -1,10 +1,6 @@
-" Weavon for Vim. Each command runs the weavon program with job_start and an
-" argument list, so no shell reads a file name.
-
 let s:save_cpo = &cpo
 set cpo&vim
 
-" The Weavon input format of each Vim file type.
 let s:input_formats = {
       \ 'markdown': 'markdown',
       \ 'rst': 'rst',
@@ -14,7 +10,6 @@ let s:input_formats = {
       \ 'html': 'html',
       \ }
 
-" The file extension of each output format.
 let s:output_extensions = {
       \ 'html': 'html',
       \ 'pdf': 'pdf',
@@ -75,7 +70,6 @@ function! s:buf_file(buf) abort
   return empty(info) ? '' : info[0].name
 endfunction
 
-" Returns the arguments, the standard input and the folder for buffer a:buf.
 function! weavon#source(buf) abort
   let file = s:buf_file(a:buf)
   let from = get(s:input_formats, getbufvar(a:buf, '&filetype'), '')
@@ -100,7 +94,6 @@ function! s:finish(state, code) abort
         \ }])
 endfunction
 
-" Runs weavon with a:args and calls a:on_exit with the result.
 function! weavon#run(args, opts, on_exit) abort
   let cmd = [s:cmd()] + a:args
   let state = {'stdout': [], 'stderr': [], 'on_exit': a:on_exit, 'done': 0}
@@ -140,7 +133,6 @@ function! s:failed(result) abort
   call s:error(text)
 endfunction
 
-" Returns the output path next to the source file, never the source file.
 function! weavon#output_path(file, ext, suffix) abort
   let suffix = type(a:suffix) == type('') ? a:suffix : ''
   let stem = a:file !=# '' ? fnamemodify(a:file, ':r') : getcwd() . '/untitled'
@@ -157,7 +149,6 @@ endfunction
 
 let s:quickfix_types = {'error': 'E', 'warning': 'W', 'info': 'I', 'note': 'I', 'help': 'N'}
 
-" Turns the JSON findings of weavon lint into quickfix items.
 function! weavon#to_quickfix(findings) abort
   let items = []
   for finding in a:findings
@@ -248,8 +239,6 @@ function! s:on_lint(buf, open, result) abort
   endif
 endfunction
 
-" Checks buffer a:buf and shows the findings. a:open also opens the quickfix
-" list.
 function! weavon#lint(buf, open) abort
   let buf = a:buf <= 0 ? bufnr('%') : a:buf
   let src = weavon#source(buf)
@@ -287,7 +276,6 @@ function! s:on_fmt(buf, text, tick, result) abort
   endif
 endfunction
 
-" Formats the Markdown buffer a:buf with weavon fmt.
 function! weavon#fmt(buf) abort
   let buf = a:buf <= 0 ? bufnr('%') : a:buf
   if getbufvar(buf, '&filetype') !=# 'markdown'
@@ -308,9 +296,7 @@ function! s:on_convert(out, result) abort
   call s:wrote(a:out)
 endfunction
 
-" Returns g:weavon_pdf_args without --pdf-engine. The plugin keeps the
-" embedded engine for :WeavonPdf.
-function! s:pdf_args() abort
+function! s:pdf_args_without_engine() abort
   let out = []
   let args = get(g:, 'weavon_pdf_args', [])
   let index = 0
@@ -333,7 +319,6 @@ function! s:pdf_args() abort
   return out
 endfunction
 
-" Converts the current buffer to a:to. a:output is optional.
 function! weavon#convert(to, output) abort
   let ext = get(s:output_extensions, a:to, '')
   if ext ==# ''
@@ -348,7 +333,7 @@ function! weavon#convert(to, output) abort
   endif
   if a:to ==# 'pdf'
     call add(args, '--pdf-engine=embedded')
-    call extend(args, s:pdf_args())
+    call extend(args, s:pdf_args_without_engine())
   endif
   call weavon#run(args, src, function('s:on_convert', [out]))
 endfunction
@@ -360,9 +345,7 @@ function! s:on_diff(out, result) abort
   call s:wrote(a:out)
 endfunction
 
-" Writes a redline that compares a:other (the older file) with the current
-" buffer.
-function! weavon#diff(other, to, output) abort
+function! weavon#diff(old_file, to, output) abort
   let to = a:to ==# '' ? 'html' : a:to
   let ext = get(s:diff_extensions, to, '')
   if ext ==# ''
@@ -370,9 +353,8 @@ function! weavon#diff(other, to, output) abort
   endif
   let src = weavon#source(bufnr('%'))
   let out = a:output !=# '' ? fnamemodify(a:output, ':p') : weavon#output_path(src.file, ext, '.diff')
-  " -f would set the format of both files, so the new text uses --from-new.
   let new_args = src.args[0] ==# '-f' ? ['--from-new', src.args[1], '-'] : src.args
-  let args = ['diff', fnamemodify(a:other, ':p')] + new_args
+  let args = ['diff', fnamemodify(a:old_file, ':p')] + new_args
   call extend(args, ['-t', to, '-o', out])
   if to ==# 'html'
     call add(args, '-s')
@@ -424,7 +406,6 @@ function! weavon#complete_convert(arglead, cmdline, cursorpos) abort
   return filter(weavon#formats(), 'stridx(v:val, a:arglead) == 0')
 endfunction
 
-" Makes the user commands. Calling it again replaces them.
 function! weavon#create_commands() abort
   command! -nargs=* -complete=customlist,weavon#complete_convert
         \ WeavonConvert call s:command_convert(<f-args>)
@@ -447,7 +428,6 @@ function! weavon#create_autocmd() abort
   augroup END
 endfunction
 
-" Sets the options and makes the commands and the save hook.
 function! weavon#setup(opts) abort
   if has_key(a:opts, 'cmd')
     let g:weavon_cmd = a:opts.cmd

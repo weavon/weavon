@@ -1,10 +1,3 @@
-" Tests of vim-weavon. They check the argument lists that the commands give to
-" weavon, the diagnostic items and the buffer replacement.
-"
-"   vim -Nu NONE -es -S plugins/vim-weavon/tests/test_weavon.vim
-"
-" Set WEAVON_VIM_TEST_LOG to a file to keep the output.
-
 let s:root = fnamemodify(expand('<sfile>:p:h'), ':h')
 execute 'set runtimepath^=' . fnameescape(s:root)
 set encoding=utf-8

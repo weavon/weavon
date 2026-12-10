@@ -1,5 +1,3 @@
-" Makes the Weavon commands when Vim loads the plugin. Call weavon#setup() to
-" change the options and to lint on save.
 if exists('g:loaded_weavon_vim')
   finish
 endif
