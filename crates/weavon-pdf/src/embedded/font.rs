@@ -552,8 +552,9 @@ impl Fonts {
         if !context.compat_mode().is_native() {
             return Self::core();
         }
+        let read_limit = FontLimits::default().max_collection_bytes;
         for (role, file) in explicit {
-            match read_faces(context, *role, file, true, false) {
+            match read_faces(context, *role, file, true, false, read_limit) {
                 Ok(faces) => extras.extend(faces),
                 Err(error) if error.bitmap_only => {
                     context.emit_diagnostic(
@@ -658,7 +659,7 @@ impl Fonts {
                 }
                 continue;
             }
-            match read_faces(context, Role::Fallback, &file, false, false) {
+            match read_faces(context, Role::Fallback, &file, false, false, read_limit) {
                 Ok(faces) => extras.extend(faces),
                 Err(error) if error.missing => {}
                 Err(error) => {
@@ -678,12 +679,7 @@ impl Fonts {
             }
         }
 
-        add_css_family_faces(
-            context,
-            css_families,
-            &mut extras,
-            FontLimits::default().max_collection_bytes,
-        );
+        add_css_family_faces(context, css_families, &mut extras, read_limit);
 
         let mut scaled_extras: Vec<(Role, Arc<FaceData>, f64)> = extras
             .into_iter()
@@ -2350,8 +2346,9 @@ fn choose_system_font(
     body_class: FontClass,
 ) -> Option<(FontFile, LoadedFaces)> {
     let mut best: Option<((bool, bool), FontFile, LoadedFaces)> = None;
+    let read_limit = FontLimits::default().max_collection_bytes;
     for file in files {
-        let Ok(faces) = read_faces(context, Role::Fallback, file, false, true) else {
+        let Ok(faces) = read_faces(context, Role::Fallback, file, false, true, read_limit) else {
             continue;
         };
         let Some((_, primary)) = faces.first() else {
@@ -2380,8 +2377,10 @@ fn choose_system_bold_face(
     files: &[FontFile],
     body_class: FontClass,
 ) -> Option<Arc<FaceData>> {
+    let read_limit = FontLimits::default().max_collection_bytes;
     for file in files {
-        let Ok(faces) = read_faces(context, Role::FallbackBold, file, false, true) else {
+        let Ok(faces) = read_faces(context, Role::FallbackBold, file, false, true, read_limit)
+        else {
             continue;
         };
         for (_, face) in faces {
@@ -2543,12 +2542,13 @@ const MAX_CSS_FAMILIES: usize = 16;
 
 /// Adds the installed system font of each CSS `font-family` name that no
 /// loaded face covers. A generic family, a name that no installed family
-/// matches and a file that does not load add nothing.
+/// matches, a file that does not load and a file larger than what is left of
+/// `budget` bytes add nothing.
 fn add_css_family_faces(
     context: &mut Context,
     names: &[String],
     extras: &mut Vec<(Role, Arc<FaceData>)>,
-    _max_bytes: usize,
+    mut budget: usize,
 ) {
     if names.is_empty() || font_index::system_fonts_disabled(context) {
         return;
@@ -2571,12 +2571,7 @@ fn add_css_family_faces(
         if key.is_empty() || covered.contains(&key) {
             continue;
         }
-        if index.is_none() {
-            index = Some(font_index::load_or_build(context).0);
-        }
-        let Some(index) = index.as_ref() else {
-            continue;
-        };
+        let index = index.get_or_insert_with(|| font_index::load_or_build(context).0);
         let Some(file) = index.family_file(name) else {
             continue;
         };
@@ -2586,12 +2581,13 @@ fn add_css_family_faces(
         {
             continue;
         }
-        let Ok(faces) = read_faces(context, Role::Family, &file, false, true) else {
+        let Ok(faces) = read_faces(context, Role::Family, &file, false, true, budget) else {
             continue;
         };
-        if faces.is_empty() {
+        let Some(size) = faces.first().map(|(_, face)| face.bytes().len()) else {
             continue;
-        }
+        };
+        budget = budget.saturating_sub(size);
         for (_, face) in &faces {
             push_face_keys(face, &mut covered);
         }
@@ -3072,11 +3068,10 @@ fn read_faces(
     file: &FontFile,
     explicit: bool,
     quiet: bool,
+    max: usize,
 ) -> std::result::Result<LoadedFaces, FontLoadError> {
-    // A collection can hold many faces, so the read limit is the collection
-    // limit. The parser applies the smaller limit of a single font.
+    // The parser applies the smaller limit of a single font to each face.
     let limits = FontLimits::default();
-    let max = limits.max_collection_bytes;
     let bytes = context
         .host()
         .read_font(&file.path, max)
