@@ -4,7 +4,6 @@
 **/fuzz/corpus/
 **/fuzz/Cargo.lock
 /.local/
-# Isolated checkouts that the agent worktree tool creates stay out of Git.
 /.claude/worktrees/
 mutants.out*/
 *.profraw
