@@ -848,8 +848,7 @@ impl Fonts {
         };
         let stacks = orders.map(&build_stack);
         // A core face never answers a `font-family` name, so a name of a
-        // bundled family keeps the bundled stacks. Each face answers both
-        // its family name and its PostScript name.
+        // bundled family keeps the bundled stacks.
         let mut families: Vec<(String, Vec<usize>)> = Vec::new();
         for (index, face) in faces.iter().enumerate().skip(CORE_FACE_COUNT) {
             let mut keys = Vec::new();

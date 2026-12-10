@@ -3014,8 +3014,6 @@ impl<'d> Layout<'d, '_> {
             link: None,
             emphasis: self.s.text_emphasis,
         };
-        // A paragraph rule overrides the body rule, as the other
-        // paragraph properties do.
         let family = self
             .s
             .sheet

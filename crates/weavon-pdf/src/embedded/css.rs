@@ -3044,8 +3044,9 @@ fn is_mono(family: &str) -> bool {
         .any(|word| family.contains(word))
 }
 
-/// Returns `true` when `name` is a CSS generic family or a CSS-wide
-/// keyword, which never names an installed font file.
+/// Returns `true` when `name` is a CSS generic family, the short alias
+/// `sans` or `mono`, or a CSS-wide keyword. None of these names an
+/// installed font file.
 pub(super) fn is_generic_family(name: &str) -> bool {
     matches!(
         name.trim().to_ascii_lowercase().as_str(),

@@ -212,8 +212,6 @@ fn a_css_font_family_selects_the_face_of_that_family() {
 static TEST_SERIF: &[u8] =
     include_bytes!("../../../../conformance/fixtures/fonts/weavon-test-serif.otf");
 
-/// Returns a native context whose host has `files` in the platform font
-/// folder, so the system font index finds them.
 fn context_with_system_fonts(
     files: &[(&str, &[u8])],
     sandboxed: bool,
