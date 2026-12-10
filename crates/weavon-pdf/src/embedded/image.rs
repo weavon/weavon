@@ -94,8 +94,8 @@ pub(super) struct Image {
     pub(super) natural: (f64, f64),
     /// The vector content of an image that is a form XObject.
     pub(super) form: Option<Form>,
-    /// The baseline of an SVG image in its own user units, measured from the
-    /// bottom edge. `None` when the SVG does not state one.
+    /// The baseline of an SVG image in points above the bottom edge at the
+    /// natural size. `None` when the SVG does not state one.
     pub(super) baseline: Option<f64>,
 }
 
@@ -434,7 +434,7 @@ impl ImageStore {
                 (h * 0.75).clamp(MIN_POINTS, MAX_POINTS),
             );
             self.decoded = self.decoded.saturating_add(cost);
-            let baseline = scene.baseline;
+            let baseline = scene.baseline.map(|b| b * natural.1 / h);
             self.images.push(Image::form(
                 Form::Svg {
                     scene: Box::new(scene),

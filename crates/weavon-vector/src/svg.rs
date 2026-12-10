@@ -583,7 +583,7 @@ impl<'a> SvgParser<'a> {
             &mut items,
         )?;
 
-        let baseline = self.root_baseline(svg_id, view_box.map_or(height, |vb| vb[3]));
+        let baseline = self.root_baseline(svg_id, height);
         Ok(Scene {
             width,
             height,
@@ -593,20 +593,21 @@ impl<'a> SvgParser<'a> {
         })
     }
 
-    /// The root `vertical-align` in user units, measured from the bottom edge
-    /// of the viewport. A negative value puts the baseline above the bottom
-    /// edge, which is how MathJax reports the depth of a formula.
-    fn root_baseline(&self, svg_id: usize, viewport_h: f64) -> Option<f64> {
+    /// The root `vertical-align` in the units of `height`, measured from the
+    /// bottom edge. A negative value puts the baseline above the bottom edge,
+    /// which is how MathJax reports the depth of a formula. A percentage, or
+    /// a shift larger than `height`, gives no baseline.
+    fn root_baseline(&self, svg_id: usize, height: f64) -> Option<f64> {
         let props = self.collect_properties(svg_id);
-        let raw = props.get("vertical-align")?.trim();
-        let lower = raw.to_ascii_lowercase();
+        let lower = props.get("vertical-align")?.trim().to_ascii_lowercase();
         let shift = match lower.as_str() {
             "baseline" => 0.0,
             "sub" => -0.28 * ROOT_FONT_SIZE,
             "super" => 0.4 * ROOT_FONT_SIZE,
-            _ => parse_length(&lower, viewport_h, ROOT_FONT_SIZE)?,
+            _ if lower.ends_with('%') => return None,
+            _ => parse_length(&lower, height, ROOT_FONT_SIZE)?,
         };
-        shift.is_finite().then_some(-shift)
+        (shift.abs() <= height).then_some(-shift)
     }
 
     fn visit_element(

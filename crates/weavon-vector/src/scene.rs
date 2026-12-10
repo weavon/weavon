@@ -924,9 +924,8 @@ pub struct Scene {
     pub height: f64,
     /// Optional `[min_x, min_y, width, height]` viewBox mapping into `[0..width, 0..height]`.
     pub view_box: Option<[f64; 4]>,
-    /// The `vertical-align` of the root `<svg>` element, in user units, when
-    /// the document sets one. A negative value puts the baseline that far
-    /// above the bottom edge, as MathJax does for a formula.
+    /// The baseline that the root `vertical-align` states, in the units of
+    /// `height` above the bottom edge, as MathJax does for a formula.
     pub baseline: Option<f64>,
     /// Drawable items in painter's (back-to-front) order.
     pub items: Vec<Item>,
