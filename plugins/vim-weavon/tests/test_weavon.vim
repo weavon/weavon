@@ -185,6 +185,12 @@ execute 'cd ' . fnameescape(s:folder)
 let s:relsrc = weavon#source(s:relbuf)
 call s:check('source finds a relative buffer name after :cd',
       \ filereadable(s:relsrc.args[0]) && isdirectory(s:relsrc.cwd))
+execute 'bunload ' . s:relbuf
+let s:unloaded = weavon#source(s:relbuf)
+call s:check('source finds an unloaded buffer after :cd',
+      \ filereadable(fnamemodify(s:unloaded.cwd, ':p') . fnamemodify(s:unloaded.args[0], ':t'))
+      \ && s:unloaded.args[0] =~# '^/')
+execute 'buffer ' . s:relbuf
 call setbufvar(s:relbuf, '&filetype', 'markdown')
 let s:count = len(g:calls)
 call weavon#fmt(s:relbuf)
