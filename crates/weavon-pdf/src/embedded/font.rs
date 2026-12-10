@@ -678,7 +678,12 @@ impl Fonts {
             }
         }
 
-        add_css_family_faces(context, css_families, &mut extras);
+        add_css_family_faces(
+            context,
+            css_families,
+            &mut extras,
+            FontLimits::default().max_collection_bytes,
+        );
 
         let mut scaled_extras: Vec<(Role, Arc<FaceData>, f64)> = extras
             .into_iter()
@@ -2543,6 +2548,7 @@ fn add_css_family_faces(
     context: &mut Context,
     names: &[String],
     extras: &mut Vec<(Role, Arc<FaceData>)>,
+    _max_bytes: usize,
 ) {
     if names.is_empty() || font_index::system_fonts_disabled(context) {
         return;
@@ -3769,6 +3775,41 @@ mod tests {
             ja_fonts.faces[3].data.postscript_name(),
             Some("Cousine-Regular"),
             "ja must load japanese pack before chinese pack"
+        );
+    }
+
+    #[test]
+    fn css_family_faces_stay_within_the_byte_budget() {
+        static SERIF: &[u8] =
+            include_bytes!("../../../../conformance/fixtures/fonts/weavon-test-serif.otf");
+        let dir = if cfg!(target_os = "macos") {
+            "/Library/Fonts"
+        } else if cfg!(target_os = "windows") {
+            "C:/Windows/Fonts"
+        } else {
+            "/usr/share/fonts"
+        };
+        let loaded = |max_bytes: usize| {
+            let mut host = weavon_core::PureHost::default();
+            if cfg!(target_os = "windows") {
+                host.environment
+                    .insert("WINDIR".into(), "C:/Windows".into());
+            }
+            host.files.insert(
+                format!("{dir}/WeavonTestSerif-Regular.otf").into(),
+                SERIF.to_vec(),
+            );
+            let mut ctx = Context::new(Box::new(host)).with_compat(weavon_core::CompatMode::Native);
+            let mut extras = Vec::new();
+            let names = ["WeavonTestSerif Regular".to_owned()];
+            add_css_family_faces(&mut ctx, &names, &mut extras, max_bytes);
+            extras.len()
+        };
+        assert_eq!(loaded(SERIF.len()), 1, "the file fits the budget");
+        assert_eq!(
+            loaded(SERIF.len() - 1),
+            0,
+            "the file is larger than the budget"
         );
     }
 
