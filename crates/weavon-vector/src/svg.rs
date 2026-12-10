@@ -604,6 +604,8 @@ impl<'a> SvgParser<'a> {
             "baseline" => 0.0,
             "sub" => -0.28 * ROOT_FONT_SIZE,
             "super" => 0.4 * ROOT_FONT_SIZE,
+            // CSS resolves a percentage against the line height, which an
+            // SVG image does not know.
             _ if lower.ends_with('%') => return None,
             _ => parse_length(&lower, height, ROOT_FONT_SIZE)?,
         };

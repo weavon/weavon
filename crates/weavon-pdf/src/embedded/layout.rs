@@ -666,14 +666,12 @@ pub(super) struct ImagePiece {
     pub(super) size: f64,
     pub(super) align: Option<VerticalAlign>,
     /// The baseline that the image states for itself, in points above its
-    /// bottom edge at the natural size. An SVG image carries one when its
-    /// root element sets `vertical-align`.
+    /// bottom edge at `height`. An SVG image carries one when its root
+    /// element sets `vertical-align`.
     pub(super) baseline: Option<f64>,
 }
 
 impl ImagePiece {
-    /// The baseline that the image states for itself when it is drawn
-    /// `height` tall.
     pub(super) fn baseline_at(&self, height: f64) -> Option<f64> {
         self.baseline
             .map(|baseline| baseline * height / self.height.max(0.01))

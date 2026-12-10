@@ -678,7 +678,6 @@ fn keeps_small_images_in_the_text_line() {
     assert!(after < big && big < more);
 }
 
-/// A 100 by 40 SVG image with the given root attributes.
 fn baseline_svg(root: &str) -> String {
     format!(
         r##"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="40" {root}>
@@ -731,7 +730,6 @@ fn an_svg_states_the_baseline_of_its_own_content() {
         svg_image_line(r#"style="vertical-align: -0.432ex; font-size: 32px""#, "");
     assert!((small - bottom).abs() < 0.01, "{small} {bottom}");
 
-    // A `vertical-align` on the image itself still wins.
     let (_, [_, _, _, y]) = svg_image_line(
         r#"style="vertical-align: -0.432ex""#,
         "vertical-align: middle",
