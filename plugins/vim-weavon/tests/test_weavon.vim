@@ -103,6 +103,24 @@ call s:check('diff gives the format of the unsaved text with --from-new', s:same
       \  '-t', 'html', '-o', weavon#output_path(s:name, 'html', '.diff'), '-s']))
 set nomodified
 
+execute 'cd ' . fnameescape(s:folder)
+call mkdir(s:folder . '/elsewhere', 'p')
+cd elsewhere
+call weavon#convert('html', 'out.html')
+call s:check('convert writes a relative output in the folder of Vim',
+      \ s:last().args[-2] ==# getcwd() . '/out.html')
+call weavon#diff('old.md', '', 'red.html')
+call s:check('diff writes a relative output in the folder of Vim',
+      \ s:last().args[-2] ==# getcwd() . '/red.html')
+execute 'cd ' . fnameescape(s:folder)
+
+set filetype=rst
+let s:count = len(g:calls)
+call weavon#fmt(0)
+call s:check('fmt refuses a buffer that is not Markdown',
+      \ len(g:calls) == s:count && s:message_text() =~# 'Markdown')
+set filetype=markdown
+
 call s:check('output_path puts the output next to the source',
       \ weavon#output_path('notes.md', 'html', '') ==# 'notes.html')
 call s:check('output_path never returns the source file',
