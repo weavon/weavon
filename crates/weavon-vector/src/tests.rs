@@ -1629,6 +1629,12 @@ fn the_root_vertical_align_becomes_the_scene_baseline() {
     assert_eq!(baseline(r#"style="vertical-align: -0.432ex""#), Some(3.456));
     assert_eq!(baseline(r#"style="vertical-align:-3px""#), Some(3.0));
     assert_eq!(baseline(r#"vertical-align="baseline""#), Some(0.0));
+    // CSS resolves a percentage against the line height, which an SVG image
+    // does not know, and a shift beyond the image height is no baseline.
+    assert_eq!(baseline(r#"style="vertical-align: -10%""#), None);
+    assert_eq!(baseline(r#"style="vertical-align: -40px""#), Some(40.0));
+    assert_eq!(baseline(r#"style="vertical-align: -41px""#), None);
+    assert_eq!(baseline(r#"style="vertical-align: 1e300px""#), None);
     // A CSS rule for the root element counts too.
     let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="40">
   <style>svg { vertical-align: -2px }</style>

@@ -718,9 +718,9 @@ fn an_svg_states_the_baseline_of_its_own_content() {
         svg_image_line(r#"style="vertical-align: -0.432ex""#, "");
     assert!((height - 8.0).abs() < 0.01, "{height}");
     assert!((svg_baseline - baseline).abs() < 0.01, "{svg_baseline}");
-    // The baseline is in the user units of the SVG root, scaled to the size
-    // the image is drawn at.
-    let baseline_above_bottom = 3.456 * 8.0 / 30.0;
+    // The baseline is 3.456 px above the bottom of a 40 px tall image, so it
+    // keeps that share of the 8 points the image is drawn at.
+    let baseline_above_bottom = 3.456 * 8.0 / 40.0;
     assert!(
         (bottom - baseline + baseline_above_bottom).abs() < 0.01,
         "the image bottom is {} from the baseline, not -{baseline_above_bottom}",
@@ -738,6 +738,21 @@ fn an_svg_states_the_baseline_of_its_own_content() {
     );
     let (_, [_, _, _, middle]) = svg_image_line("", "vertical-align: middle");
     assert!((y - middle).abs() < 0.01, "{y} {middle}");
+}
+
+#[test]
+fn an_svg_baseline_outside_its_own_height_is_ignored() {
+    let (plain_baseline, [_, _, _, plain]) = svg_image_line("", "");
+    for shift in ["1e300px", "-1e300px", "41px", "-41px"] {
+        let root = format!(r#"style="vertical-align: {shift}""#);
+        let (baseline, [_, height, _, bottom]) = svg_image_line(&root, "");
+        assert!(
+            (baseline - plain_baseline).abs() < 0.01,
+            "{shift}: text at {baseline}"
+        );
+        assert!((height - 8.0).abs() < 0.01, "{shift}: height {height}");
+        assert!((bottom - plain).abs() < 0.01, "{shift}: bottom {bottom}");
+    }
 }
 
 #[test]
