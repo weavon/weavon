@@ -3014,6 +3014,19 @@ impl<'d> Layout<'d, '_> {
             link: None,
             emphasis: self.s.text_emphasis,
         };
+        // A paragraph rule overrides the body rule, as the other
+        // paragraph properties do.
+        let family = self
+            .s
+            .sheet
+            .para
+            .family
+            .as_ref()
+            .or(self.s.sheet.body.family.as_ref());
+        if let Some(family) = family {
+            style.mono = family.mono;
+            style.family = self.ts.fonts_mut().resolve_family(&family.names);
+        }
         for change in &self.mods {
             match change {
                 Mod::Inserted => {

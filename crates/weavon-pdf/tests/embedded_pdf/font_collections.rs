@@ -208,3 +208,124 @@ fn a_css_font_family_selects_the_face_of_that_family() {
         "{words}"
     );
 }
+
+static TEST_SERIF: &[u8] =
+    include_bytes!("../../../../conformance/fixtures/fonts/weavon-test-serif.otf");
+
+/// Returns a native context whose host has `files` in the platform font
+/// folder, so the system font index finds them.
+fn context_with_system_fonts(
+    files: &[(&str, &[u8])],
+    sandboxed: bool,
+    environment: &[(&str, &str)],
+) -> Context {
+    let dir = if cfg!(target_os = "windows") {
+        "C:/Windows/Fonts"
+    } else if cfg!(target_os = "macos") {
+        "/Library/Fonts"
+    } else {
+        "/usr/share/fonts"
+    };
+    let mut host = PureHost {
+        sandboxed,
+        ..PureHost::default()
+    };
+    if cfg!(target_os = "windows") {
+        host.environment
+            .insert("WINDIR".into(), "C:/Windows".into());
+    }
+    for (name, value) in environment {
+        host.environment.insert((*name).into(), (*value).into());
+    }
+    for (name, bytes) in files {
+        host.files
+            .insert(format!("{dir}/{name}").into(), (*bytes).to_vec());
+    }
+    let mut context = Context::new(Box::new(host)).with_compat(CompatMode::Native);
+    context.set_source_date_epoch(Some(1_700_000_000));
+    context
+}
+
+#[test]
+fn a_body_font_family_loads_an_installed_system_font() {
+    let mut context =
+        context_with_system_fonts(&[("WeavonTestSerif-Regular.otf", TEST_SERIF)], false, &[]);
+    let css = "body { font-family: \"WeavonTestSerif Regular\", sans-serif; }";
+    let pdf = write_embedded_pdf(
+        &doc(
+            &[("pdf-css", meta_text(css))],
+            vec![para("Installed family")],
+        ),
+        &EmbeddedPdfOptions::default(),
+        &mut context,
+    )
+    .unwrap();
+    check_structure(&pdf);
+    assert!(context.diagnostics().is_empty(), "{:?}", codes(&context));
+    let file = String::from_utf8_lossy(&pdf);
+    assert!(
+        file.contains("+WeavonTestSerif-Regular"),
+        "the installed face"
+    );
+    assert_eq!(extracted_text(&pdf), "Installed family");
+}
+
+#[test]
+fn an_inline_style_font_family_loads_an_installed_system_font() {
+    let mut context =
+        context_with_system_fonts(&[("WeavonTestSerif-Regular.otf", TEST_SERIF)], false, &[]);
+    let span = Inline::raw_inline(
+        Format::new("html"),
+        "<span style=\"font-family: WeavonTestSerif Regular\">Inline family</span>".into(),
+    );
+    let pdf = write_embedded_pdf(
+        &doc(&[], vec![Block::Para(vec![span])]),
+        &EmbeddedPdfOptions::default(),
+        &mut context,
+    )
+    .unwrap();
+    check_structure(&pdf);
+    assert!(context.diagnostics().is_empty(), "{:?}", codes(&context));
+    let file = String::from_utf8_lossy(&pdf);
+    assert!(
+        file.contains("+WeavonTestSerif-Regular"),
+        "the installed face"
+    );
+    assert_eq!(extracted_text(&pdf), "Inline family");
+}
+
+#[test]
+fn a_sandboxed_conversion_resolves_no_installed_system_font() {
+    let mut context =
+        context_with_system_fonts(&[("WeavonTestSerif-Regular.otf", TEST_SERIF)], true, &[]);
+    let css = "body { font-family: \"WeavonTestSerif Regular\"; }";
+    let pdf = write_embedded_pdf(
+        &doc(&[("pdf-css", meta_text(css))], vec![para("Bundled family")]),
+        &EmbeddedPdfOptions::default(),
+        &mut context,
+    )
+    .unwrap();
+    assert!(context.diagnostics().is_empty(), "{:?}", codes(&context));
+    let file = String::from_utf8_lossy(&pdf);
+    assert!(!file.contains("WeavonTestSerif"));
+    assert_eq!(extracted_text(&pdf), "Bundled family");
+}
+
+#[test]
+fn the_environment_can_disable_font_family_resolution() {
+    let mut context = context_with_system_fonts(
+        &[("WeavonTestSerif-Regular.otf", TEST_SERIF)],
+        false,
+        &[("WEAVON_NO_SYSTEM_FONTS", "1")],
+    );
+    let css = "body { font-family: \"WeavonTestSerif Regular\"; }";
+    let pdf = write_embedded_pdf(
+        &doc(&[("pdf-css", meta_text(css))], vec![para("Bundled family")]),
+        &EmbeddedPdfOptions::default(),
+        &mut context,
+    )
+    .unwrap();
+    assert!(context.diagnostics().is_empty(), "{:?}", codes(&context));
+    let file = String::from_utf8_lossy(&pdf);
+    assert!(!file.contains("WeavonTestSerif"));
+}

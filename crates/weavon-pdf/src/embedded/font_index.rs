@@ -19,7 +19,10 @@ use weavon_font::{
     grapheme_clusters, is_cluster_visible, normalize_nfc,
 };
 
-use super::font::{CjkLang, FontClass, Role, classify_font_name, language_score};
+use super::font::{
+    CjkLang, FontClass, FontFile, Role, classify_font_name, language_score, normalize_font_key,
+    style_distance_regular,
+};
 
 /// Binary cache header magic and format version.
 const CACHE_MAGIC: &[u8; 8] = b"WVNFI001";
@@ -1366,6 +1369,44 @@ impl FontIndex {
             .map(|(_, hit)| hit)
     }
 
+    /// Returns the file and face index of the regular face of the family
+    /// that `name` names, or `None` when no indexed family matches. A name
+    /// matches a face's family name or its PostScript name after
+    /// normalization, and the face closest to the regular style wins.
+    pub(super) fn family_file(&self, name: &str) -> Option<FontFile> {
+        let target = normalize_font_key(name);
+        if target.is_empty() {
+            return None;
+        }
+        self.faces
+            .iter()
+            .filter_map(|face| {
+                let rank = if normalize_font_key(&face.family) == target {
+                    0
+                } else if normalize_font_key(&face.postscript) == target {
+                    1
+                } else {
+                    return None;
+                };
+                let path = self.paths.get(face.path_id as usize)?;
+                Some((
+                    (
+                        rank,
+                        style_distance_regular(face.style),
+                        path.as_str(),
+                        face.face_index,
+                    ),
+                    FontFile {
+                        path: path.clone(),
+                        index: Some(usize::from(face.face_index)),
+                        lang: None,
+                    },
+                ))
+            })
+            .min_by(|a, b| a.0.cmp(&b.0))
+            .map(|(_, file)| file)
+    }
+
     /// Serializes the index into the compact `WVNFI001` binary format.
     pub(super) fn serialize(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(self.faces.len() * 96 + 256);
@@ -1960,5 +2001,28 @@ mod tests {
         let mut env_ctx = Context::new(Box::new(env_host));
         let (env_index, _) = load_or_build_in(&mut env_ctx, &roots, Some("/cache/idx.bin"));
         assert!(env_index.faces.is_empty());
+    }
+
+    #[test]
+    fn a_family_name_finds_the_regular_face_of_an_indexed_font() {
+        static SERIF: &[u8] =
+            include_bytes!("../../../../conformance/fixtures/fonts/weavon-test-serif.otf");
+        let mut host = PureHost::default();
+        host.files
+            .insert("/fonts/renamed.otf".into(), SERIF.to_vec());
+        let mut ctx = Context::new(Box::new(host));
+        let roots = vec![("/fonts".to_owned(), 1)];
+        let (index, _) = load_or_build_in(&mut ctx, &roots, None);
+        let expected = FontFile {
+            path: "/fonts/renamed.otf".into(),
+            index: Some(0),
+            lang: None,
+        };
+        assert_eq!(
+            index.family_file("WeavonTestSerif Regular"),
+            Some(expected.clone())
+        );
+        assert_eq!(index.family_file("weavontestserif-regular"), Some(expected));
+        assert_eq!(index.family_file("No Such Family"), None);
     }
 }

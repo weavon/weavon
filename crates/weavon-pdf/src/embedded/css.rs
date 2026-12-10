@@ -883,6 +883,73 @@ pub(super) struct Sheet {
     pub(super) link_pseudo: Vec<LinkPseudoRule>,
 }
 
+impl Sheet {
+    /// The distinct family names that the `font-family` declarations of the
+    /// sheet name, in first-seen order. A CSS generic family and a CSS-wide
+    /// keyword name no installed font file and stay out.
+    pub(super) fn font_family_names(&self) -> Vec<String> {
+        let mut names = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        for family in [&self.body.family, &self.para.family]
+            .into_iter()
+            .chain(self.headings.iter().map(|rule| &rule.family))
+            .chain(
+                self.class_rules
+                    .iter()
+                    .chain(&self.tag_rules)
+                    .chain(&self.id_rules)
+                    .flat_map(|(_, rules)| rules.iter().map(|rule| &rule.rule.family)),
+            )
+            .flatten()
+        {
+            remember_family(family, &mut names, &mut seen);
+        }
+        for rule in [
+            &self.page.default,
+            &self.page.first,
+            &self.page.left,
+            &self.page.right,
+        ]
+        .into_iter()
+        .chain(
+            self.page
+                .named
+                .iter()
+                .flat_map(|(_, named)| [&named.base, &named.first, &named.left, &named.right]),
+        )
+        .chain(self.page.nth.iter().map(|(_, _, rule)| rule))
+        {
+            for family in rule
+                .boxes
+                .iter()
+                .flatten()
+                .filter_map(|mbox| mbox.family.as_ref())
+            {
+                remember_family(family, &mut names, &mut seen);
+            }
+        }
+        names
+    }
+}
+
+/// Adds the family names of `family` to `names`, once. `seen` holds the
+/// lowercase form of each name that `names` holds.
+fn remember_family(
+    family: &FontFamily,
+    names: &mut Vec<String>,
+    seen: &mut std::collections::HashSet<String>,
+) {
+    for name in &family.names {
+        let key = name.trim().to_ascii_lowercase();
+        if key.is_empty() || is_generic_family(name) {
+            continue;
+        }
+        if seen.insert(key) {
+            names.push(name.clone());
+        }
+    }
+}
+
 fn find_rules<'a>(
     map: &'a [(String, Vec<IndexedBoxRule>)],
     key: &str,
@@ -2977,6 +3044,34 @@ fn is_mono(family: &str) -> bool {
         .any(|word| family.contains(word))
 }
 
+/// Returns `true` when `name` is a CSS generic family or a CSS-wide
+/// keyword, which never names an installed font file.
+pub(super) fn is_generic_family(name: &str) -> bool {
+    matches!(
+        name.trim().to_ascii_lowercase().as_str(),
+        "serif"
+            | "sans-serif"
+            | "sans"
+            | "monospace"
+            | "mono"
+            | "cursive"
+            | "fantasy"
+            | "system-ui"
+            | "ui-serif"
+            | "ui-sans-serif"
+            | "ui-monospace"
+            | "ui-rounded"
+            | "math"
+            | "emoji"
+            | "fangsong"
+            | "inherit"
+            | "initial"
+            | "unset"
+            | "revert"
+            | "revert-layer"
+    )
+}
+
 /// The longest `font-family` list the parser keeps, in names.
 const MAX_FONT_FAMILIES: usize = 16;
 
@@ -4094,5 +4189,23 @@ mod tests {
         let no_border =
             sheet.resolve_box("div", &Attr::new("", vec!["noborder".into()], vec![]), &[]);
         assert_eq!(no_border.resolved_border(default_color), None);
+    }
+
+    #[test]
+    fn collects_the_distinct_font_family_names_of_the_sheet() {
+        let sheet = parse_sheet(
+            "body { font-family: \"Body Face\", serif } \
+             p { font-family: Para Face } \
+             h1 { font-family: BODY FACE } \
+             .note { font-family: Note Face } \
+             @page { @top-left { font-family: Head Face } }",
+        );
+        assert_eq!(
+            sheet.font_family_names(),
+            ["Body Face", "Para Face", "Note Face", "Head Face"]
+        );
+        assert!(is_generic_family("sans-serif"));
+        assert!(is_generic_family("inherit"));
+        assert!(!is_generic_family("Body Face"));
     }
 }

@@ -1352,6 +1352,13 @@ fn render(
         style.break_after = rule.break_after;
         style.string_set = rule.string_set.clone();
     }
+    // Native mode may load the installed font of a CSS family name, so only
+    // native mode collects the names.
+    let css_families = if native {
+        css_family_names(doc, &sheet)
+    } else {
+        Vec::new()
+    };
     settings.sheet = sheet;
     let title = info.title.clone().unwrap_or_default();
     let running = |text: &Option<String>| text.as_ref().map(|text| text.replace("{title}", &title));
@@ -1531,7 +1538,7 @@ fn render(
     } else {
         String::new()
     };
-    let mut fonts = Fonts::load_for_text(context, &explicit, cjk, &doc_text)?;
+    let mut fonts = Fonts::load_for_text(context, &explicit, cjk, &doc_text, &css_families)?;
     fonts.set_cjk_runs(!font::is_cjk_lang_tag(&info.lang));
 
     // A CFF face that the PDF cannot embed leaves the font set, and the
@@ -1765,6 +1772,106 @@ fn collect_document_text(
     }
     query(doc, &mut collector);
     collector.out
+}
+
+/// The most distinct `font-family` names that one document may collect
+/// before resolution.
+const MAX_CSS_FAMILY_NAMES: usize = 64;
+
+/// The CSS `font-family` names of the style sheet and of the inline `style`
+/// attributes in the document, in first-seen order. A generic family and a
+/// CSS-wide keyword stay out.
+fn css_family_names(doc: &Pandoc, sheet: &css::Sheet) -> Vec<String> {
+    use weavon_ast::walk::{Visitor, query};
+
+    struct Collector {
+        names: Vec<String>,
+        seen: std::collections::HashSet<String>,
+    }
+
+    impl Collector {
+        fn attr(&mut self, attr: &weavon_ast::Attr) {
+            let Some(value) = attr.get("style") else {
+                return;
+            };
+            let Some(family) = css::inline_style(value).family else {
+                return;
+            };
+            for name in family.names {
+                let key = name.trim().to_ascii_lowercase();
+                if key.is_empty() || css::is_generic_family(&name) {
+                    continue;
+                }
+                if self.seen.insert(key) {
+                    self.names.push(name);
+                }
+            }
+        }
+
+        fn rows(&mut self, rows: &[weavon_ast::Row]) {
+            for row in rows {
+                self.attr(&row.attr);
+                for cell in &row.cells {
+                    self.attr(&cell.attr);
+                }
+            }
+        }
+
+        fn table(&mut self, table: &weavon_ast::Table) {
+            self.attr(&table.attr);
+            self.attr(&table.head.attr);
+            self.rows(&table.head.rows);
+            for body in &table.bodies {
+                self.attr(&body.attr);
+                self.rows(&body.head);
+                self.rows(&body.body);
+            }
+            self.attr(&table.foot.attr);
+            self.rows(&table.foot.rows);
+        }
+    }
+
+    impl Visitor for Collector {
+        fn inline(&mut self, inline: &Inline) {
+            match inline {
+                Inline::Code(content) => self.attr(&content.0),
+                Inline::Link(content) => self.attr(&content.0),
+                Inline::Image(content) => self.attr(&content.0),
+                Inline::Span(content) => self.attr(&content.0),
+                Inline::RawInline(content) if inline_html::is_html(&content.0.0) => {
+                    for event in inline_html::events(&content.1) {
+                        if let inline_html::Event::Open(_, inline_html::Tag::Span(attr)) = event {
+                            self.attr(&attr);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        fn block(&mut self, block: &Block) {
+            match block {
+                Block::CodeBlock(content) => self.attr(&content.0),
+                Block::Header(content) => self.attr(&content.1),
+                Block::Figure(content) => self.attr(&content.0),
+                Block::Div(content) => self.attr(&content.0),
+                Block::Table(table) => self.table(table),
+                _ => {}
+            }
+        }
+    }
+
+    let names = sheet.font_family_names();
+    let mut collector = Collector {
+        seen: names
+            .iter()
+            .map(|name| name.trim().to_ascii_lowercase())
+            .collect(),
+        names,
+    };
+    query(doc, &mut collector);
+    collector.names.truncate(MAX_CSS_FAMILY_NAMES);
+    collector.names
 }
 
 /// Measures stamp text at size 1 using direction-aware BiDi shaping.
