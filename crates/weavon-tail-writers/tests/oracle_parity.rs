@@ -819,7 +819,7 @@ fn ansi_standalone_title_block_matches_pandoc() {
 
 #[test]
 #[ignore = "requires the Pandoc 3.14 executable and non-Haskell fixtures"]
-fn pandoc_3_13_parity() {
+fn pandoc_parity() {
     let oracle = Oracle::new();
     let mut counts = Counts::default();
     old_cases(&oracle, &mut counts);

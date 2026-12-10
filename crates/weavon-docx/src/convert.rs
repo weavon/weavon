@@ -30,7 +30,7 @@ use self::formatting::{flatten_code_inlines, push_text_tokens, trim_para_edges_i
 use self::parts::{
     CommentsPart, NoteKind, NotesPart, PartRels, choose_alternate_content, is_vml_rule,
     load_comments_part, load_notes_part, load_optional_part, load_optional_part_bytes,
-    load_part_rels, parse_relationships,
+    load_part_rels, main_child_part, parse_relationships,
 };
 use self::runs::{RawInline, RunAtom, make_change_span, parse_change_info};
 use crate::ns::DocxNs;
@@ -58,8 +58,12 @@ pub fn read_docx(bytes: &[u8], options: &ReaderOptions, context: &mut Context) -
         ));
     }
 
-    let mut zip = Archive::open(bytes, ArchiveLimits::from_limits(&context.limits))
-        .map_err(map_open_error)?;
+    let mode = context.compat_mode();
+    let mut zip = Archive::open_in_mode(bytes, ArchiveLimits::from_limits(&context.limits), mode)
+        .map_err(|err| {
+        err.native_refusal("DOCX", mode)
+            .unwrap_or_else(|| map_open_error(err))
+    })?;
     let source = if context.preserve_office_shadow() {
         context.office_shadow = None;
         let mut entries = BTreeMap::new();
@@ -78,7 +82,7 @@ pub fn read_docx(bytes: &[u8], options: &ReaderOptions, context: &mut Context) -
         Some(source) => PartSource::Snapshot(source),
         None => PartSource::Zip(Box::new(zip)),
     };
-    let xml_limits = XmlLimits::from_limits(&context.limits);
+    let xml_limits = XmlLimits::for_document(context);
 
     let root_rels_bytes = archive
         .read("_rels/.rels")
@@ -94,31 +98,31 @@ pub fn read_docx(bytes: &[u8], options: &ReaderOptions, context: &mut Context) -
     let main_part = resolve_target("", main_target).ok_or_else(|| Error::Some(DOC_ERROR.into()))?;
     drop(root_rels_doc);
 
-    let doc_rels = load_part_rels(&mut archive, &main_part, &xml_limits);
-    let styles = load_optional_part(&mut archive, &main_part, &doc_rels, "/styles", &xml_limits)
-        .map(|doc| StyleSheet::parse_with_limits(&doc, xml_limits.max_nodes))
+    // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> takes the relationships of the main part from `word/_rels/`
+    // and resolves their targets against `word/`, wherever the main part is.
+    let native = mode.is_native();
+    let rels_part = if native {
+        main_part.clone()
+    } else {
+        format!(
+            "word/{}",
+            main_part.rsplit('/').next().unwrap_or(&main_part)
+        )
+    };
+    let doc_rels = load_part_rels(&mut archive, &rels_part, &xml_limits)?;
+    let child = |kind| main_child_part(&rels_part, &doc_rels, kind, native);
+    let styles = load_optional_part(&mut archive, child("/styles"), &xml_limits)?
+        .map(|doc| StyleSheet::parse(&doc))
         .unwrap_or_default();
-    let numbering = load_optional_part_bytes(&mut archive, &main_part, &doc_rels, "/numbering")
-        .and_then(|bytes| Numbering::parse_bytes(bytes, &xml_limits))
-        .unwrap_or_default();
+    let numbering = match load_optional_part_bytes(&mut archive, child("/numbering")) {
+        Some(bytes) => optional_part(Numbering::parse_bytes(bytes, &xml_limits))?,
+        None => None,
+    }
+    .unwrap_or_default();
 
-    let footnotes = load_notes_part(
-        &mut archive,
-        &main_part,
-        &doc_rels,
-        "/footnotes",
-        "footnote",
-        &xml_limits,
-    );
-    let endnotes = load_notes_part(
-        &mut archive,
-        &main_part,
-        &doc_rels,
-        "/endnotes",
-        "endnote",
-        &xml_limits,
-    );
-    let comments = load_comments_part(&mut archive, &main_part, &doc_rels, &xml_limits);
+    let footnotes = load_notes_part(&mut archive, child("/footnotes"), "footnote", &xml_limits)?;
+    let endnotes = load_notes_part(&mut archive, child("/endnotes"), "endnote", &xml_limits)?;
+    let comments = load_comments_part(&mut archive, child("/comments"), &xml_limits)?;
 
     let main_bytes = archive
         .read(&main_part)
@@ -173,6 +177,7 @@ pub fn read_docx(bytes: &[u8], options: &ReaderOptions, context: &mut Context) -
         has_tracked_changes: false,
         has_comments: false,
         has_mergeable_para: false,
+        moved_mark_text: Vec::new(),
         has_needs_normalize: false,
         has_meta_divs: false,
         has_headings: false,
@@ -279,17 +284,31 @@ pub fn read_docx(bytes: &[u8], options: &ReaderOptions, context: &mut Context) -
             res
         },
         |child, (main_ns, page_width, conv, raw_items, _, _, raw_xml)| {
+            let empty = raw_xml.is_none()
+                && main_ns.is_w(child, "p")
+                && !child.has_element_children()
+                && conv.drops_empty_paragraph();
+            if empty && raw_items.is_empty() {
+                return Ok(());
+            }
             conv.page_width = *page_width;
             conv.depth = 1;
             let start = raw_items.len();
             let res = conv.parse_body_element(
                 child,
                 main_ns,
-                &main_part,
+                &rels_part,
                 PartRels::Loaded(&doc_rels),
                 raw_items,
             );
             conv.depth = 0;
+            if empty
+                && let [.., before, last] = raw_items.as_slice()
+                && raw_items.len() == start + 1
+                && repeats_empty_paragraph(before, last)
+            {
+                raw_items.pop();
+            }
             if let Some(raw) = raw_xml.as_mut() {
                 if raw_items.len() == start + 1
                     && (main_ns.is_w(child, "p") || main_ns.is_w(child, "tbl"))
@@ -532,20 +551,19 @@ fn extract_page_width_from_sect(sect: ElemRef<'_>, ns: &DocxNs) -> f64 {
 
 fn map_open_error(err: ArchiveError) -> Error {
     match err {
-        ArchiveError::NotEnoughBytes => {
-            Error::Some("couldn't unpack docx container: not enough bytes".into())
-        }
-        ArchiveError::NoCentralDirectory => Error::Some(
-            "couldn't unpack docx container: Did not find end of central directory signature"
-                .into(),
-        ),
         ArchiveError::InputTooLarge { .. }
         | ArchiveError::TooManyEntries { .. }
         | ArchiveError::DuplicateNames
         | ArchiveError::EntryTooLarge { .. }
         | ArchiveError::TotalTooLarge { .. }
         | ArchiveError::CompressionRatioExceeded { .. } => Error::Parse(err.to_string().into()),
-        ArchiveError::Corrupt { .. } | ArchiveError::Write { .. } => {
+        ArchiveError::NotEnoughBytes
+        | ArchiveError::NoCentralDirectory
+        | ArchiveError::Truncated
+        | ArchiveError::CompoundFile(_)
+        | ArchiveError::Corrupt { .. }
+        | ArchiveError::Malformed(_)
+        | ArchiveError::Write { .. } => {
             Error::Some(format!("couldn't unpack docx container: {err}").into())
         }
     }
@@ -561,6 +579,9 @@ fn map_read_error(err: ArchiveError) -> Error {
 }
 
 fn map_xml_error(err: XmlError) -> Error {
+    if let Some(refusal) = err.native_refusal("DOCX") {
+        return refusal;
+    }
     match err {
         XmlError::NotUtf8 { byte, .. } => Error::Fatal(
             format!(
@@ -581,8 +602,21 @@ fn parse_xml_strict(bytes: Vec<u8>, limits: &XmlLimits) -> Result<CompactDoc> {
     CompactDoc::parse_bytes(bytes, limits).map_err(map_xml_error)
 }
 
-fn parse_xml_optional(bytes: Vec<u8>, limits: &XmlLimits) -> Option<CompactDoc> {
-    CompactDoc::parse_bytes(bytes, limits).ok()
+/// Returns the result of parsing an optional part. A syntax error drops the
+/// part, as Pandoc does. A resource limit and, in native mode, an external
+/// entity stop the conversion, so that the output does not lose the part
+/// without a message.
+fn optional_part<T>(parsed: std::result::Result<T, XmlError>) -> Result<Option<T>> {
+    match parsed {
+        Ok(part) => Ok(Some(part)),
+        Err(
+            err @ (XmlError::Depth(_)
+            | XmlError::EntityBudget
+            | XmlError::DomBudget
+            | XmlError::ExternalEntity { .. }),
+        ) => Err(map_xml_error(err)),
+        Err(_) => Ok(None),
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -619,9 +653,17 @@ struct ParsedPara {
     /// with a rule gives only the rule. Headings and metadata paragraphs
     /// do not get the rule.
     rule: bool,
+    /// The paragraph gives only its rule and no paragraph: it has no
+    /// content, or it is a VML rule. At the start of the body Pandoc keeps
+    /// such a rule and drops the rule of an empty paragraph with content.
+    only_rule: bool,
     /// `true` when lifting edge spaces modified the inline list and could have
     /// exposed newly adjacent mergeable inlines (e.g. after dropping an empty wrapper).
     needs_normalize: bool,
+    /// The inlines start with text moved from a paragraph whose mark is
+    /// removed. Pandoc trims the two texts before it joins them, and does
+    /// not trim the result.
+    holds_moved_text: bool,
 }
 
 impl ParsedPara {
@@ -636,7 +678,9 @@ impl ParsedPara {
             is_bibl_start: false,
             is_bibl_end: false,
             rule: true,
+            only_rule: true,
             needs_normalize: false,
+            holds_moved_text: false,
         }
     }
 
@@ -685,6 +729,24 @@ enum BodyItem {
 }
 
 type ListCounters = BTreeMap<i64, HashMap<Text, i64>>;
+
+/// Returns true when `last` is an empty paragraph equal to `before`. The
+/// blocks skip each empty paragraph, so the second one changes no output.
+fn repeats_empty_paragraph(before: &BodyItem, last: &BodyItem) -> bool {
+    let (BodyItem::Para(a), BodyItem::Para(b)) = (before, last) else {
+        return false;
+    };
+    let plain = |p: &ParsedPara| {
+        p.inlines.is_empty()
+            && !p.rule
+            && p.extra.is_none()
+            && matches!(p.mark_change, ParaMarkChange::None)
+            && !p.has_seq_any
+            && !p.is_bibl_start
+            && !p.is_bibl_end
+    };
+    plain(a) && plain(b) && a.props == b.props && a.style_names == b.style_names
+}
 
 #[inline]
 fn reset_deeper_lists(counters: &mut ListCounters, level: i64) {
@@ -745,6 +807,7 @@ struct Converter<'a, 'b> {
     has_comments: bool,
     /// `true` if any paragraph has a drop-cap or mergeable paragraph-mark change.
     has_mergeable_para: bool,
+    moved_mark_text: Vec<Inline>,
     /// `true` if any paragraph set `needs_normalize`.
     has_needs_normalize: bool,
     /// `true` if any `__docx_meta` wrapper div was emitted.
@@ -769,6 +832,16 @@ impl<'a, 'b> Converter<'a, 'b> {
 
     fn empty_paragraphs(&self) -> bool {
         self.shadow.is_some() || self.options.extensions.contains(Extension::EmptyParagraphs)
+    }
+
+    /// Returns true when an empty body paragraph with no buffered body item
+    /// before it changes no output, so the reader can drop it at once.
+    fn drops_empty_paragraph(&self) -> bool {
+        !self.empty_paragraphs()
+            && !self.keep_styles()
+            && !self.has_mergeable_para
+            && !self.has_bibl
+            && self.loose_comments.as_ref().is_none_or(Vec::is_empty)
     }
 
     /// Returns true when the reader keeps the spaces and line breaks at the
@@ -1277,14 +1350,16 @@ impl<'a, 'b> Converter<'a, 'b> {
             }
         }
 
-        // Column alignments come from the first body row (if any), else AlignDefault.
+        // Column alignments come from the first body row, else from the
+        // first row.
         let mut col_specs = Vec::with_capacity(num_cols);
-        let body_cells = if header_count < num_rows {
-            let r = rows[header_count];
-            Some(&cells[r.cell_start as usize..r.cell_end as usize])
-        } else {
-            None
-        };
+        let body_cells = rows
+            .get(if header_count < num_rows {
+                header_count
+            } else {
+                0
+            })
+            .map(|r| &cells[r.cell_start as usize..r.cell_end as usize]);
         if !grid_widths.is_empty() && ft.grid_widths_valid {
             let columns = grid_widths.len();
             let base = (self.page_width - 10.0 * ((columns.saturating_sub(1)) as f64)).max(1.0);
@@ -1350,6 +1425,7 @@ impl<'a, 'b> Converter<'a, 'b> {
         self.context.check_deadline()?;
         if self.context.limits.max_nesting_depth < 1
             || self.loose_comments.as_ref().is_some_and(|l| !l.is_empty())
+            || !self.moved_mark_text.is_empty()
         {
             return Ok(false);
         }
@@ -1551,6 +1627,11 @@ impl<'a, 'b> Converter<'a, 'b> {
                 blocks.push(Block::Para(inlines));
                 return Ok(true);
             }
+            (ParaRoute::DirectPara, false, Some(_))
+                if inlines.is_empty() && out.is_empty() && self.drops_empty_paragraph() =>
+            {
+                return Ok(true);
+            }
             (ParaRoute::DirectPara | ParaRoute::DirectHeader(..), _, _) => {
                 self.styles.resolve_para_by_id(style_id)
             }
@@ -1591,7 +1672,9 @@ impl<'a, 'b> Converter<'a, 'b> {
             is_bibl_start: false,
             is_bibl_end: false,
             rule: false,
+            only_rule: false,
             needs_normalize: false,
+            holds_moved_text: false,
         }));
         Ok(true)
     }
@@ -1630,13 +1713,13 @@ impl<'a, 'b> Converter<'a, 'b> {
             })
             .unwrap_or(ParaMarkChange::None);
 
-        if props.drop_cap
-            || matches!(
-                (&self.options.track_changes, &mark_change),
-                (TrackChanges::RejectChanges, ParaMarkChange::Inserted(_))
-                    | (TrackChanges::AcceptChanges, ParaMarkChange::Deleted(_))
-            )
-        {
+        let mark_removed = matches!(
+            (&self.options.track_changes, &mark_change),
+            (TrackChanges::RejectChanges, ParaMarkChange::Inserted(_))
+                | (TrackChanges::AcceptChanges, ParaMarkChange::Deleted(_))
+        );
+        let native = self.context.compat_mode().is_native();
+        if props.drop_cap || (mark_removed && native) {
             self.has_mergeable_para = true;
         }
 
@@ -1716,11 +1799,22 @@ impl<'a, 'b> Converter<'a, 'b> {
         self.raw_scratch = resolved;
         self.run_atoms.truncate(atom_start);
         self.run_text_buf.truncate(text_start);
-        if label_end.is_some() && self.context.compat_mode().is_native() {
+        if label_end.is_some() && native {
             strip_caption_separator(&mut inlines);
         }
+        let holds_moved_text = !native
+            && !style_names.is_heading()
+            && self.move_removed_mark_text(mark_removed, &mut inlines);
+        let mark_change = if mark_removed && !native {
+            ParaMarkChange::None
+        } else {
+            mark_change
+        };
 
-        if self.options.track_changes == TrackChanges::AllChanges {
+        // Pandoc gives no paragraph mark span on a heading.
+        if self.options.track_changes == TrackChanges::AllChanges
+            && (native || !style_names.is_heading())
+        {
             match &mark_change {
                 ParaMarkChange::Inserted(info) => {
                     self.has_tracked_changes = true;
@@ -1742,6 +1836,7 @@ impl<'a, 'b> Converter<'a, 'b> {
                 caption_blocks,
             }))
         };
+        let vml_rule = p_pr_el.is_none() && is_vml_rule(el, ns);
         Ok(ParsedPara {
             props,
             style_names,
@@ -1751,9 +1846,34 @@ impl<'a, 'b> Converter<'a, 'b> {
             has_seq_any: seq_info.has_any,
             is_bibl_start: seq_info.is_bibl_start,
             is_bibl_end: seq_info.is_bibl_end,
-            rule: p_pr_extras.bottom_border || (p_pr_el.is_none() && is_vml_rule(el, ns)),
+            rule: p_pr_extras.bottom_border || vml_rule,
+            only_rule: vml_rule || el.elements().all(|child| ns.is_w(child, "pPr")),
             needs_normalize,
+            holds_moved_text,
         })
+    }
+
+    /// Pandoc moves the text of a paragraph whose mark is removed to the next
+    /// paragraph that is not a heading, with a space between the two texts.
+    /// The paragraph stays, empty, so a list item stays as an empty item.
+    /// Returns `true` when `inlines` now hold moved text.
+    fn move_removed_mark_text(&mut self, mark_removed: bool, inlines: &mut Vec<Inline>) -> bool {
+        let moved = &mut self.moved_mark_text;
+        if !mark_removed && moved.is_empty() {
+            return false;
+        }
+        trim_para_edges_in_place(inlines);
+        if !moved.is_empty() && !moved.last().is_some_and(formatting::is_space) {
+            moved.push(Inline::Space);
+        }
+        for inline in inlines.drain(..) {
+            formatting::push_normalized_inline(moved, inline);
+        }
+        if mark_removed {
+            return false;
+        }
+        *inlines = std::mem::take(moved);
+        true
     }
 }
 

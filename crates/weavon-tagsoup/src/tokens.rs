@@ -431,16 +431,7 @@ pub fn render_comment(text: &str, out: &mut String) {
 
 /// Escapes text as the `escapeXML` function of upstream does.
 pub fn escape_into(text: &str, out: &mut String) {
-    for c in text.chars() {
-        match c {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            '\'' => out.push_str("&#39;"),
-            _ => out.push(c),
-        }
-    }
+    weavon_core::shared::escape_html_into(text, weavon_core::shared::Quotes::Both, out);
 }
 
 /// Shows a token as the Haskell function `show` does for a `tagsoup` tag.
@@ -589,7 +580,7 @@ mod tests {
         );
     }
 
-    // The expected values come from Pandoc 3.13 with `-f html+raw_html`.
+    // The expected values come from Pandoc with `-f html+raw_html`.
     #[test]
     fn reads_attribute_forms() {
         assert_eq!(

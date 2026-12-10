@@ -9,21 +9,11 @@ mod fetch;
 mod svg;
 
 use weavon_core::{Context, Host, Result, Text};
-use weavon_tagsoup::{RenderOptions, TokenKind, render, tokenize};
+use weavon_tagsoup::{PANDOC, TokenKind, render, tokenize};
 
 use crate::css::Base;
 use crate::data_uri::{data_uri, to_text};
 use crate::fetch::{Fetched, Fetcher, Resource};
-
-const RENDER_OPTIONS: RenderOptions = RenderOptions {
-    minimize: |name| {
-        matches!(
-            name,
-            "br" | "col" | "hr" | "img" | "link" | "meta" | "path" | "rect" | "use"
-        )
-    },
-    raw: |name| matches!(name, "script" | "style"),
-};
 
 /// Embeds supported resource references in HTML and reports unsuccessful fetches.
 pub fn embed_resources(html: &str, context: &mut Context) -> Result<String> {
@@ -97,7 +87,7 @@ fn embed(html: &str, mut fetcher: Fetcher<'_>) -> Result<String> {
     }
     let rewritten = svgs.expand(rewritten, &mut fetcher)?;
     let mut output = String::with_capacity(html.len());
-    render(&rewritten, &RENDER_OPTIONS, &mut output);
+    render(&rewritten, &PANDOC, &mut output);
     Ok(output)
 }
 

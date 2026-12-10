@@ -33,3 +33,82 @@ input = '{"pandoc-api-version":[1,23,1,2],"meta":{},"blocks":[]}'
 id = "unknown-option"
 cmd = ["--nosuch-option"]
 input = ""
+
+[[case]]
+id = "input-extension-doc"
+cmd = ["-t", "plain", "in.doc"]
+files = { "in.doc" = "# Text\n" }
+
+[[case]]
+id = "input-extension-xls"
+cmd = ["-t", "plain", "in.xls"]
+files = { "in.xls" = "# Text\n" }
+
+[[case]]
+id = "input-extension-odp"
+cmd = ["-t", "plain", "in.odp"]
+files = { "in.odp" = "# Text\n" }
+
+[[case]]
+id = "input-extension-ods"
+cmd = ["-t", "plain", "in.ods"]
+files = { "in.ods" = "# Text\n" }
+
+[[case]]
+id = "input-extension-odf"
+cmd = ["-t", "plain", "in.odf"]
+files = { "in.odf" = "# Text\n" }
+
+[[case]]
+id = "input-extension-djvu"
+cmd = ["-t", "plain", "in.djvu"]
+files = { "in.djvu" = "# Text\n" }
+
+[[case]]
+id = "input-extension-lhs"
+cmd = ["-t", "native", "in.lhs"]
+files = { "in.lhs" = "Text\n\n> main = 1\n" }
+
+[[case]]
+id = "input-extension-digit-zero"
+cmd = ["-t", "native", "in.0"]
+files = { "in.0" = ".TH X 1\nText\n" }
+
+[[case]]
+id = "unknown-input-format-doc"
+cmd = ["-f", "doc", "-t", "json"]
+input = "x"
+
+[[case]]
+id = "unknown-output-format-doc"
+cmd = ["-f", "json", "-t", "doc"]
+input = '{"pandoc-api-version":[1,23,1,2],"meta":{},"blocks":[]}'
+
+[[case]]
+id = "output-extension-doc"
+cmd = ["-f", "markdown", "-o", "out.doc"]
+input = "Text\n"
+capture_files = {}
+
+[[case]]
+id = "output-extension-lhs"
+cmd = ["-f", "markdown", "-o", "out.lhs"]
+input = "Text\n\n```haskell\nmain = 1\n```\n"
+capture_files = {}
+
+[[case]]
+id = "output-extension-digit-zero"
+cmd = ["-f", "markdown", "-o", "out.0"]
+input = "Text\n"
+capture_files = {}
+
+[[case]]
+id = "input-extension-zip"
+cmd = ["-t", "plain", "in.zip"]
+files = { "in.zip" = "# Text\n" }
+
+[[case]]
+id = "output-extension-zip"
+cmd = ["-f", "markdown", "-o", "out.zip"]
+input = "Text\n"
+capture_files = {}

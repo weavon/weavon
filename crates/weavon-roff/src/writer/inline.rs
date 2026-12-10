@@ -36,6 +36,37 @@ pub(super) enum LineBreakMode {
 }
 
 impl<'doc> Renderer<'_, 'doc> {
+    pub(super) fn meta_inlines(&mut self, text: &'doc [Inline], level: usize) -> Result<Doc> {
+        let mut parts = Vec::new();
+        let mut text = text;
+        if self.format == Format::Man
+            && let [Inline::Space | Inline::SoftBreak, tail @ ..] = text
+            && tail.iter().any(|next| !renders_empty(next, Format::Man))
+        {
+            parts.extend([after_break("\\"), literal(" ")]);
+            text = tail;
+        }
+        self.inlines_mode(
+            text,
+            Font::ROMAN,
+            level,
+            false,
+            false,
+            LineBreakMode::Normal,
+            &mut parts,
+        )?;
+        Ok(weavon_layout::hcat(parts))
+    }
+
+    pub(super) fn meta_string(&self, text: &str) -> Doc {
+        let escaped = literal(self.escape(text).replace("\n.", "\n\\&."));
+        if text.starts_with('.') {
+            weavon_layout::hcat([after_break("\\&"), escaped])
+        } else {
+            escaped
+        }
+    }
+
     pub(super) fn escape(&self, text: &str) -> String {
         let mut out = String::with_capacity(text.len());
         for ch in text.chars() {

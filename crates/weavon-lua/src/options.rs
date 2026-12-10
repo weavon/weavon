@@ -484,7 +484,7 @@ fn named_string(label: &str, value: &Value) -> Peek<Text> {
 #[inline(never)]
 fn unknown_named(label: &str, text: &str) -> PeekError {
     let mut quoted = String::new();
-    crate::json::write_string(text, &mut quoted);
+    crate::json::write_string(&mut quoted, text);
     PeekError::throw(format!("failed to decode: Unknown {label} {quoted}"))
 }
 

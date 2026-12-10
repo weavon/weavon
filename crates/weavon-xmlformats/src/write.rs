@@ -10,13 +10,14 @@ use std::cell::RefCell;
 
 use weavon_archive::{
     media::mime_from_extension,
-    xml::{XmlLimits, XmlNode, XmlOptions, parse_fragment},
+    xml::{XmlLimits, XmlNode, XmlOptions, escape_xml_text_quot, parse_fragment},
 };
 use weavon_ast::*;
 use weavon_core::{
     Context, Extension, HtmlMathMethod, LogMessage, Result, TextWriter, TopLevelDivision,
     WrapOption, WriterOptions,
     shared::{
+        Quotes, escape_html,
         meta_context::{meta_to_context, normalize_date},
         sections::make_sections,
         stringify, stringify_meta,
@@ -196,19 +197,11 @@ struct Write<'a> {
 }
 
 fn escape(value: &str, fb2: bool) -> String {
-    let mut result = String::new();
-    for ch in value.chars() {
-        match ch {
-            '&' => result.push_str("&amp;"),
-            '<' => result.push_str("&lt;"),
-            '>' => result.push_str("&gt;"),
-            '"' => result.push_str("&quot;"),
-            '\'' if fb2 => result.push_str("&#39;"),
-            '\0'..='\u{8}' | '\u{b}' | '\u{c}' | '\u{e}'..='\u{1f}' | '\u{fffe}' | '\u{ffff}'
-                if !fb2 => {}
-            _ => result.push(ch),
-        }
+    if fb2 {
+        return escape_html(value, Quotes::Both);
     }
+    let mut result = String::new();
+    escape_xml_text_quot(value, &mut result);
     result
 }
 

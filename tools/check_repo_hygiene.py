@@ -20,10 +20,12 @@ if str(TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(TOOLS_DIR))
 
 import check_notices  # noqa: E402
+import hygiene_anchors  # noqa: E402
 import hygiene_paths  # noqa: E402
 import hygiene_weakened  # noqa: E402
 import issues_tidy  # noqa: E402
 import tool_missing  # noqa: E402
+from source_anchor import AnchorMissing  # noqa: E402
 from hygiene_rust import RUST_RULES, Findings, count_by_crate, evaluate_counts, filter_crates, format_counts  # noqa: E402
 import hygiene_rust  # noqa: E402
 
@@ -62,7 +64,6 @@ PANDOC_313_ALIAS_FILES = {
     "crates/weavon-cli/src/subcommands/completions.rs",
     "crates/weavon-cli/cold_texts.txt",
     "crates/weavon-c/include/weavon.h",
-    "crates/weavon-data/data/cold/cli_info_native_options_help.txt",
     "crates/weavon-wasm/js/weavon.d.ts",
     "bindings/node/core.d.ts",
     "bindings/node/index.d.ts",
@@ -95,6 +96,14 @@ OLD_NAME_CHECKER_FILES = SELF_CHECK_FILES | {
 }
 
 PANDOC_313_RE = re.compile(r"\b3\.13\b")
+PANDOC_313_IDENT_RE = re.compile(r"\w*pandoc_?3_?13(?![0-9])\w*", re.IGNORECASE)
+PANDOC_313_ALIAS_IDENTS = {
+    # The C ABI keeps the old name of the compat mode as a public alias of the 3.14 mode.
+    "WEAVON_MODE_COMPAT_PANDOC_3_13",
+    # A branch in review renames this test. Remove the entry when it lands.
+    "container_error_messages_match_pandoc_3_13",
+}
+RUST_STRING_RE = re.compile(r'"(?:[^"\\]|\\.)*"')
 OLD_NAME_RE = re.compile(r"randoc|\bvertir\b", re.IGNORECASE)
 # `/Users/` followed by a quote is a bare prefix literal that a tool uses to find such paths, not a path.
 LOCAL_PATH_RE = re.compile(r"env/env\.sh|env/research|/Volumes/|(?<![A-Za-z]:)/Users/(?!NAME/|[\"'])")
@@ -270,13 +279,18 @@ def facts_history_indexes(lines: list[str]) -> set[int]:
     return indexes
 
 
+def stale_rust_identifiers(line: str) -> set[str]:
+    return set(PANDOC_313_IDENT_RE.findall(RUST_STRING_RE.sub('""', line))) - PANDOC_313_ALIAS_IDENTS
+
+
 def check_pandoc_version(root: Path) -> list[str]:
-    """Check 1: no `3.13` as the current target in tracked files and `//!` comments."""
+    """Check 1: no `3.13` as the current target in tracked files, Rust comments and Rust identifiers."""
     findings: list[str] = []
     for rel in list_tracked_files(root):
         if rel in SELF_CHECK_FILES or rel in PANDOC_313_ALIAS_FILES or rel in FACTS_CHECK_FILES:
             continue
-        if HISTORICAL_BENCH_RE.match(rel):
+        # Each reason in the baseline names the version that it allows.
+        if rel == DEFAULT_BASELINE_REL or HISTORICAL_BENCH_RE.match(rel):
             continue
         lines = read_text_lines(root / rel)
         if lines is None:
@@ -300,10 +314,11 @@ def check_pandoc_version(root: Path) -> list[str]:
             if in_changelog_history or in_issues_closed or in_benchmarks_history or idx in facts_history:
                 continue
 
-            if is_rs:
-                stripped = line.lstrip()
-                if not stripped.startswith("//!"):
-                    continue
+            if is_rs and not line.lstrip().startswith(("//", "/*", "* ")):
+                names = stale_rust_identifiers(line)
+                if names:
+                    findings.append(f"{rel}:{lineno}: stale Pandoc 3.13 identifier: {', '.join(sorted(names))}")
+                continue
 
             if not is_pandoc_313_reference(lines, idx):
                 continue
@@ -725,6 +740,7 @@ CHECKS = {
     "out-dir-env": check_out_dir_env,
     "target-paths": lambda root: hygiene_paths.check_target_paths(root, list_tracked_files(root)),
     "data-folder": lambda root: hygiene_paths.check_data_folder(root, list_tracked_files(root)),
+    "tool-anchors": lambda root: hygiene_anchors.check_tool_anchors(root, list_tracked_files(root)),
 }
 
 
@@ -757,7 +773,7 @@ def evaluate_with_baseline(
     - Any finding falls outside a baselined group.
     - Any group has more findings than its baseline (prints every finding in that group).
     - Any group has fewer findings than its baseline (forces lowering the baseline in the same commit).
-    - Any baseline entry has a non-positive count.
+    - Any baseline entry has a non-positive count or no reason.
     """
     errors: list[str] = []
     checks_cfg: dict[str, dict[str, dict]] = baseline_data.get("checks", {})
@@ -779,6 +795,8 @@ def evaluate_with_baseline(
             errors.append(f"[{check_name}] {item}")
 
         for group, spec in sorted(groups.items()):
+            if not str(spec.get("reason", "")).strip():
+                errors.append(f"[{check_name}] {baseline_label}:1: baseline entry for '{group}' needs a reason")
             expected = spec.get("count")
             if not isinstance(expected, int) or expected <= 0:
                 errors.append(
@@ -848,6 +866,9 @@ def main(argv: list[str] | None = None) -> int:
     except tool_missing.ToolMissing as error:
         print(f"repo-hygiene: {error}", file=sys.stderr)
         return tool_missing.EXIT_TOOL_MISSING
+    except AnchorMissing as error:
+        print(f"repo-hygiene: {error}", file=sys.stderr)
+        return 1
 
 
 def _main(argv: list[str] | None) -> int:

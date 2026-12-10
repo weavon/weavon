@@ -8,8 +8,12 @@ Weavon.
 
 Pandoc and its tests are GPL. The tool reads the test files from a Pandoc
 source tree when it runs. The repository holds no Pandoc test file, no test
-input, no expected output and no table that copies them. The results name the
-tests by identifier only.
+input, no expected output and no table that copies them. The results name
+each test by its identifier only. The identifier is the group and the first
+16 hexadecimal digits of the SHA-256 of the test title, for example
+`old/69eb4a2573833a86`. The tool computes the title from the local tree when
+it runs. `--filter TEXT` selects each test whose identifier or title contains
+`TEXT`.
 
 ## Usage
 
@@ -85,7 +89,7 @@ ID to LaTeX output, and 10 command and golden tests then fail with the oracle.
 The tool has three kinds of test:
 
 1. **Command tests** (group `command`). Each fenced code block of
-   `test/command/*.md` is one test. The identifier is `command/FILE#N`, where
+   `test/command/*.md` is one test. The title is `command/FILE#N`, where
    `N` counts the code blocks of the file from 1. The tool splits the block as
    `Tests/Command.hs` does: the `%` line (with `\` continuation lines) is a
    shell command, the lines up to `^D` are the input, and the lines after
@@ -100,12 +104,12 @@ The tool has three kinds of test:
    (`testGroup`, lists, `$`, `++`, `<.>`, `</>`, `map` with a lambda,
    `mconcat`) and the helper functions of that file (`test'`,
    `writerTests'`, `extWriterTests'`, `lhsWriterTests'`, `lhsReaderTest'`,
-   `s5WriterTest'`, `fb2WriterTest'`). The identifier is the path of group
-   names and the test name, for example `old/markdown/reader/basic`. A
-   repeated name gets `#2`, `#3` and so on. The program must exit with 0, and
-   its standard output, without carriage returns, must be equal to the
-   expected file. The FB2 tests use the normalization of `fb2WriterTest`
-   (`formatXML`, then a filter that also removes empty lines).
+   `s5WriterTest'`, `fb2WriterTest'`). The title of a test is the path of
+   group names and the test name. A repeated name gets `#2`, `#3` and so on.
+   The program must exit with 0, and its standard output, without carriage
+   returns, must be equal to the expected file. The FB2 tests use the
+   normalization of `fb2WriterTest` (`formatXML`, then a filter that also
+   removes empty lines).
 3. **Reader tests for file formats** (groups `readers/...`). The tool reads
    the `testCompare` entries of `Tests/Readers/Docx.hs`, `Pptx.hs` and
    `Xlsx.hs`, the name lists of `Tests/Readers/ODT.hs`, the `fb2Test` entries
@@ -131,34 +135,57 @@ with the <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> oracle (arm64) an
 The oracle fails 14 tests of that tree, so in these tests the tree differs
 from the test suite of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
 [`exclusions.json`](../tools/pandoc-testsuite/exclusions.json) lists them by
-identifier, and the run counts them as skipped.
+identifier. With `--oracle`, these tests compare with the output of the
+oracle (see [Tests that compare with the oracle](#tests-that-compare-with-the-oracle)).
 
-The tree has 2,231 tests that the tool supports and an estimated 1,939 tests
-that it cannot run.
+The Pandoc test tree has <!-- fact:pandoc_testsuite_units -->4,170<!-- /fact --> tests. <!-- fact:pandoc_testsuite_not_applicable -->1,939<!-- /fact --> of them are Haskell unit
+tests inside Pandoc. They are not applicable to a black-box run, and the
+numbers in this section do not count them. The tool counts them from the
+Haskell test modules, so this number is an estimate (see the second table
+below). The other <!-- fact:pandoc_testsuite_total -->2,231<!-- /fact --> tests run as commands.
 
-| Program | Run | Pass | Fail | Skipped |
+Most of these Haskell tests give their input or their expected result as
+Haskell values, or call functions of the Pandoc library. The 139 archive
+writer tests (`hs/Writers/Docx`, `hs/Writers/Powerpoint` and `hs/Writers/ODT`)
+also write a file, but the test tree gives their input files, their writer
+options and the parts of the archive that they compare only as Haskell code,
+with no command line. A black-box runner cannot get a command from them
+without a translation of that Haskell code, and the project rules forbid that
+translation. The conformance harness compares the DOCX, PPTX and ODT writers
+with the oracle instead.
+
+| Program | Run | Pass | Fail | Not applicable to a black-box run |
 | --- | ---: | ---: | ---: | ---: |
 | Oracle | 2,231 | 2,217 | 14 | 1,939 |
-| Weavon | 2,217 | 2,214 | 3 | 1,953 |
+| Weavon | 2,231 | 2,223 | 8 | 1,939 |
 
-The 3 failing tests are the shell completion tests, because Pandoc's completion
-scripts are GPL text that Weavon does not copy. `spec/pandoc-testsuite.json`
-records the totals and the identifiers of the passing, failing and excluded
-tests. `spec/pandoc-testsuite-baseline.json` holds each passing identifier of
-the same run.
+These tests fail in Weavon:
+
+| Test | Cause |
+| --- | --- |
+| `command/4321d7b6b73130a9`, `command/19156be4be225979`, `command/4dbf9efcffd49b53` | Pandoc's completion scripts are GPL text that Weavon does not copy. |
+| `readers/pptx/b1ab7aa030ba8cf2` | The words of a SmartArt list differ from the oracle. |
+| `command/e45fa89827dfdb80` | Weavon keeps a `<handout>` tag as text. The test is in the baseline, so this is a regression. |
+| `command/73038adc0eec2861` | Weavon loses the text after an optional argument. The test is in the baseline, so this is a regression. |
+| `old/69eb4a2573833a86` | Weavon drops a blank line. The test is in the baseline, so this is a regression. |
+| `old/83ecaccd7fb54a1b` | Weavon escapes `+` and writes one more blank line. The test is in the baseline, so this is a regression. |
+
+`spec/pandoc-testsuite.json` records the totals and the identifiers of the
+passing, failing and excluded tests. `spec/pandoc-testsuite-baseline.json`
+holds the passing identifiers that a run must keep.
 
 ### Supported tests and unsupported groups
 
 | Group | Tests | Run | Pass | Excluded |
 |---|---:|---:|---:|---:|
-| `command` | 1884 | 1877 | 1874 | 7 |
-| `old` | 174 | 169 | 169 | 5 |
+| `command` | 1884 | 1884 | 1879 | 0 |
+| `old` | 174 | 174 | 172 | 0 |
 | `readers/docx` | 105 | 105 | 105 | 0 |
 | `readers/fb2` | 6 | 6 | 6 | 0 |
 | `readers/odt` | 44 | 44 | 44 | 0 |
-| `readers/pptx` | 1 | 0 | 0 | 1 |
+| `readers/pptx` | 1 | 1 | 0 | 0 |
 | `readers/rtf` | 16 | 16 | 16 | 0 |
-| `readers/xlsx` | 1 | 0 | 0 | 1 |
+| `readers/xlsx` | 1 | 1 | 1 | 0 |
 
 | Group | Tests | Reason |
 |---|---:|---|
@@ -225,14 +252,20 @@ as the name is in a helper body and does not count. `pptxTests` makes two
 tests. The row `readers/docx` counts the 4 media bag tests and the 4 warning
 tests of `Tests/Readers/Docx.hs`, which the tool runs in part.
 
-### Excluded tests
+### Tests that compare with the oracle
 
-`tools/pandoc-testsuite/exclusions.json` lists the tests that the tool does
-not run, each with a reason and a register id. The list has
+`tools/pandoc-testsuite/exclusions.json` lists the tests where the test tree
+differs from the oracle, each with a reason. The list has
 <!-- fact:pandoc_testsuite_excluded -->14<!-- /fact --> tests. The oracle,
 <!-- fact:pandoc_testsuite_oracle -->Pandoc 3.14<!-- /fact -->, fails each of them.
-Weavon gives the bytes of the oracle in each test except
-`readers/pptx/text extraction`, where the words of a SmartArt list differ.
+With `--oracle`, the tool runs each of these tests against the output of the
+oracle for the same command, not against the expected text of the tree. A
+command test compares the text, a golden test compares the standard output,
+and a reader test compares the JSON of both programs for the same input.
+Without `--oracle`, the run counts these tests as skipped.
+Weavon gives the output of the oracle in each test except
+the PPTX reader test `readers/pptx/b1ab7aa030ba8cf2`, where the words of a
+SmartArt list differ.
 
 ## Limits
 

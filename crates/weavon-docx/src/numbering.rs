@@ -3,14 +3,14 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-use weavon_archive::xml::XmlLimits;
+use weavon_archive::xml::{XmlError, XmlLimits};
 use weavon_ast::{ListNumberDelim, ListNumberStyle, Text};
 
 use crate::ns::DocxNs;
 use crate::symbol::decode_symbol;
 use crate::xml::{
-    CompactDoc, ElemRef, MAX_INDEX, decode_owned_utf8, first_invalid_xml_char, load_u64_slice,
-    prolog_has_doctype,
+    CompactDoc, ElemRef, FULL_PARSE_COST_PER_BYTE, MAX_INDEX, decode_owned_utf8,
+    first_invalid_xml_char, load_u64_slice, prolog_has_doctype,
 };
 
 /// Maximum dense lookup table size for numeric `w:numId` values before falling back to a map.
@@ -353,35 +353,27 @@ impl Numbering {
     /// Parses `word/numbering.xml` directly from UTF-8 XML bytes using a lazy
     /// byte-range index for `<w:num>` entries, falling back to full DOM parsing
     /// for DTDs, entities, tight budgets, or non-standard namespace prefixes.
-    pub fn parse_bytes(bytes: Vec<u8>, limits: &XmlLimits) -> Option<Self> {
-        let (source, start_offset) = decode_owned_utf8(bytes).ok()?;
-        if source.len() > MAX_INDEX {
-            return None;
-        }
+    pub fn parse_bytes(bytes: Vec<u8>, limits: &XmlLimits) -> Result<Self, XmlError> {
+        let (source, start_offset) = decode_owned_utf8(bytes)?;
         let content = &source[start_offset..];
-        if first_invalid_xml_char(content).is_some() {
-            return None;
-        }
-
-        // Conservative mathematical proof that fast-path cannot bypass `max_nodes` or
-        // `max_dom_bytes`: every element is >= 4 bytes and charges at most ~18x its raw size.
-        let within_conservative_budget = !prolog_has_doctype(content)
+        let fast = source.len() <= MAX_INDEX
+            && first_invalid_xml_char(content).is_none()
+            && !prolog_has_doctype(content)
             && content.len() <= limits.max_attr_bytes
-            && content.len() / 4 <= limits.max_nodes
-            && content.len().saturating_mul(18) <= limits.max_dom_bytes;
-
-        if within_conservative_budget {
+            && content.len().saturating_mul(FULL_PARSE_COST_PER_BYTE) <= limits.remaining();
+        let source = if fast {
+            let size = source.len();
             match try_parse_lazy(source, start_offset, limits) {
-                Ok(inner) => return Some(Self { inner }),
-                Err(source) => {
-                    let doc = CompactDoc::parse_owned(source, start_offset, limits).ok()?;
-                    return Some(Self::parse(&doc));
+                Ok(inner) => {
+                    limits.commit(size);
+                    return Ok(Self { inner });
                 }
+                Err(source) => source,
             }
-        }
-
-        let doc = CompactDoc::parse_owned(source, start_offset, limits).ok()?;
-        Some(Self::parse(&doc))
+        } else {
+            source
+        };
+        CompactDoc::parse_owned(source, start_offset, limits).map(|doc| Self::parse(&doc))
     }
 
     /// Parses `numbering.xml` from an already-parsed [`CompactDoc`].
@@ -1964,7 +1956,7 @@ mod tests {
                 "CompactDoc should reject duplicate attributes"
             );
             assert!(
-                Numbering::parse_bytes(xml.as_bytes().to_vec(), &limits).is_none(),
+                Numbering::parse_bytes(xml.as_bytes().to_vec(), &limits).is_err(),
                 "Numbering::parse_bytes should reject duplicate attributes"
             );
         }
@@ -2021,7 +2013,7 @@ mod tests {
         for body in invalid_bodies {
             let xml = make_xml(body);
             assert!(
-                Numbering::parse_bytes(xml.into_bytes(), &limits).is_none(),
+                Numbering::parse_bytes(xml.into_bytes(), &limits).is_err(),
                 "malformed XML should be rejected for body: {body}"
             );
         }

@@ -15,6 +15,7 @@ from functools import cached_property
 from pathlib import Path
 from typing import NamedTuple
 
+from source_anchor import Source
 from tool_missing import EXIT_TOOL_MISSING, ToolMissing, run_rule
 
 RUST_RULES = (
@@ -39,6 +40,7 @@ FLAT_ARM_MAX_LINES = 3
 SHAPE_MIN_BODY_LINES = 5
 SHAPE_MIN_TOKENS = 60
 REPO_CRATE = "(repo)"
+HELPER_COPY_ALLOW_FILE = "tools/repo-hygiene-baseline.json"
 LAYER_CHECK_SCRIPT = "tools/adr/check_crates.py"
 FORMAT_LIST_FILES = (
     "crates/weavon-data/data/cold/cli_info_input_formats.txt",
@@ -91,7 +93,8 @@ _REASON_RE = re.compile(r"\breason\s*=")
 _ASSERT_RE = re.compile(r"\bassert\w*|\bpanic!|\bunwrap(?:_err)?\s*\(|\bexpect(?:_err)?\s*\(|\?|\bmatches!|\bunreachable!")
 _CALLEE_RE = re.compile(r"\b([A-Za-z_]\w*)\s*!?\s*[(\[{]")
 _MACRO_RULES_RE = re.compile(r"macro_rules!\s*(\w+)\s*\{")
-_SHAPE_TOKEN_RE = re.compile(r'"[^"]*"|[A-Za-z_]\w*|\d[\w.]*|::|->|=>|\S')
+_SHAPE_TOKEN_RE = re.compile(r"[A-Za-z_]\w*|\d[\w.]*|::|->|=>|\S")
+_CHAR_LITERAL_RE = re.compile(r"b?'(?:\\(?:x[0-9A-Fa-f]{2}|u\{[0-9A-Fa-f_]+\}|.)|[^\\'\n])'")
 _RUST_KEYWORDS = frozenset(
     "as break const continue else enum false fn for if impl in let loop match mut pub ref return self Self "
     "struct true type use where while Some None Ok Err".split()
@@ -397,7 +400,7 @@ class RustTree:
                 names.update(line.strip() for line in path.read_text(encoding="utf-8").splitlines() if line.strip())
         path = self.root / NATIVE_FORMATS_FILE
         if path.is_file():
-            for array in _FORMAT_ARRAY_RE.finditer(path.read_text(encoding="utf-8")):
+            for array in Source(__file__, path).finditer(_FORMAT_ARRAY_RE):
                 names.update(re.findall(r'"([^"]+)"', array.group("body")))
         return frozenset(names)
 
@@ -521,31 +524,75 @@ def rule_ignore_reason(tree: RustTree) -> list[Hit]:
     ]
 
 
+def _shape_tokens(file: RustFile, start: int, end: int) -> list[tuple[str, bool]]:
+    """Returns each token of `file` from `start` to `end`, and whether the token is a literal."""
+    literal_ends = {literal.start: literal.end for literal in file.literals if start <= literal.start < end}
+    tokens: list[tuple[str, bool]] = []
+    pos = start
+    while pos < end:
+        if pos in literal_ends:
+            tokens.append((file.text[pos : literal_ends[pos]], True))
+            pos = literal_ends[pos]
+        elif file.masked[pos].isspace():
+            char = _CHAR_LITERAL_RE.match(file.text, pos) if file.text[pos] in "'b" else None
+            if char is None:
+                pos += 1
+            else:
+                tokens.append((char.group(), True))
+                pos = char.end()
+        else:
+            token = _SHAPE_TOKEN_RE.match(file.masked, pos)
+            assert token is not None
+            tokens.append((token.group(), token.group()[0].isdigit()))
+            pos = token.end()
+    return tokens
+
+
 def _shape_key(file: RustFile, span: FnSpan) -> tuple[str, ...] | None:
+    """Returns the body tokens with each local name as `ID`, so two bodies match when only their local names differ."""
     if file.line_of(span.close) - file.line_of(span.open) + 1 < SHAPE_MIN_BODY_LINES:
         return None
-    tokens = _SHAPE_TOKEN_RE.findall(file.masked[span.open : span.close + 1])
+    tokens = _shape_tokens(file, span.open, span.close + 1)
     if len(tokens) < SHAPE_MIN_TOKENS:
         return None
-    return tuple(
-        "LIT" if token[0] in "\"0123456789" else "ID" if (token[0].isalpha() or token[0] == "_") and token not in _RUST_KEYWORDS else token
-        for token in tokens
-    )
+    key: list[str] = []
+    for index, (token, literal) in enumerate(tokens):
+        before = tokens[index - 1][0] if index else ""
+        after = tokens[index + 1][0] if index + 1 < len(tokens) else ""
+        local = (
+            not literal
+            and (token[0].islower() or token[0] == "_")
+            and token not in _RUST_KEYWORDS
+            and before not in (".", "::")
+            and after not in ("::", "(", "!")
+        )
+        key.append("ID" if local else token)
+    return tuple(key)
+
+
+def _helper_copy_allow(root: Path) -> dict[tuple[str, str], str]:
+    """Returns the reason of each allowed copy, by path and name, from `allow.helper-copy` of the baseline."""
+    path = root / HELPER_COPY_ALLOW_FILE
+    if not path.is_file():
+        return {}
+    entries = json.loads(path.read_text(encoding="utf-8")).get("allow", {}).get("helper-copy", [])
+    return {(entry["path"], entry["name"]): entry.get("reason", "").strip() for entry in entries}
 
 
 def rule_helper_copy(tree: RustTree) -> list[Hit]:
-    by_name: dict[tuple[str, str], list[tuple[str, str, str]]] = {}
-    by_shape: dict[tuple[str, ...], list[tuple[str, str, str]]] = {}
+    by_name: dict[tuple[str, str], list[tuple[str, str, str, str]]] = {}
+    by_shape: dict[tuple[str, ...], list[tuple[str, str, str, str]]] = {}
     for file in tree.files:
         if file.test_file:
             continue
         for match in _BOX_ERROR_RE.finditer(file.masked):
             if not file.in_test(match.start()):
-                by_name.setdefault(("box-error", "BoxError"), []).append((file.crate, file.rel, f"{file.line_of(match.start())}: BoxError"))
+                line = file.line_of(match.start())
+                by_name.setdefault(("box-error", "BoxError"), []).append((file.crate, file.rel, "BoxError", f"{line}: BoxError"))
         for span in file.functions:
             if file.in_test(span.start):
                 continue
-            where = (file.crate, file.rel, f"{file.line_of(span.start)}: fn {span.name}")
+            where = (file.crate, file.rel, span.name, f"{file.line_of(span.start)}: fn {span.name}")
             family = next((name for name, pattern in _HELPER_FAMILIES if pattern.search(span.name)), None)
             if family is None and _ESCAPE_NAME_RE.search(span.name) and _MARKUP_ENTITY_RE.search(file.text[span.open : span.close]):
                 family = "markup-escape"
@@ -554,12 +601,28 @@ def rule_helper_copy(tree: RustTree) -> list[Hit]:
             key = _shape_key(file, span)
             if key is not None:
                 by_shape.setdefault(key, []).append(where)
+    allow = _helper_copy_allow(tree.root)
+    matched: set[tuple[str, str]] = set()
     found: dict[tuple[str, str], str] = {}
     for kind, groups in (("same name", by_name.values()), ("same body shape", by_shape.values())):
         for group in groups:
-            if len({crate for crate, _, _ in group}) > 1:
-                for crate, rel, detail in group:
+            if len({crate for crate, _, _, _ in group}) < 2:
+                continue
+            kept = []
+            for member in group:
+                if (member[1], member[2]) in allow:
+                    matched.add((member[1], member[2]))
+                else:
+                    kept.append(member)
+            if len({crate for crate, _, _, _ in kept}) > 1:
+                for crate, rel, _, detail in kept:
                     found.setdefault((crate, f"{rel}:{detail} ({kind})"), "")
+    for (rel, name), reason in sorted(allow.items()):
+        entry = f"{HELPER_COPY_ALLOW_FILE}: helper-copy allow entry {rel} {name}"
+        if not reason:
+            found.setdefault((REPO_CRATE, f"{entry} has no reason"), "")
+        if (rel, name) not in matched:
+            found.setdefault((REPO_CRATE, f"{entry} matches no copy"), "")
     return sorted(found)
 
 

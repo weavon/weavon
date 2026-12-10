@@ -16,9 +16,11 @@ An ignore mark whose reason needs the oracle or the Pandoc test folder
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import re
 import subprocess
+import sys
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
@@ -26,13 +28,18 @@ from typing import Callable
 
 import tool_missing
 
+_SUITE = importlib.util.spec_from_file_location("testsuite", Path(__file__).resolve().parent / "pandoc-testsuite" / "suite.py")
+testsuite = importlib.util.module_from_spec(_SUITE)
+sys.modules[_SUITE.name] = testsuite
+_SUITE.loader.exec_module(testsuite)
+
 ID_RE = re.compile(r"\bLIM-\d+\b|\bI-[A-Z][A-Z0-9]*-\d+\b|\bissues?/\d+\b|\b[Ii]ssue #\d+\b")
 ENTRY_LINES = 4
 NEEDS_ORACLE_REASON = re.compile(
     r'\bignore\s*=\s*"(?:requires|needs|uses)\b[^"]*(?:\b(?:oracle|pandoc)\b|WEAVON_ORACLE_PANDOC|WEAVON_PANDOC_SRC)',
     re.IGNORECASE,
 )
-ORACLE_IGNORE_MARK_COUNT = 113
+ORACLE_IGNORE_MARK_COUNT = 114
 
 
 @dataclass(frozen=True)
@@ -98,7 +105,7 @@ def hygiene_baseline_numbers(text: str) -> list[Number]:
 
 
 def exclusion_numbers(text: str) -> list[Number]:
-    return [Number(item["id"], 1, json.dumps(item)) for item in json.loads(text).get("exclusions", [])]
+    return [Number(testsuite.stored_id(item["id"]), 1, json.dumps(item)) for item in json.loads(text).get("exclusions", [])]
 
 
 NUMBER_FILES = (
@@ -201,6 +208,15 @@ def count_oracle_ignore_marks(root: Path) -> int:
     return sum(1 for entries in marks for _, entry in entries if NEEDS_ORACLE_REASON.search(first_line(entry)))
 
 
+def base_key(key: str, before: dict[str, int]) -> str:
+    """The key of the base that held `key`: the key itself, or the longest folder group (`CHECK:DIR/`) above it."""
+    if key in before:
+        return key
+    check, _, path = key.partition(":")
+    folders = [k for k in before if k.endswith("/") and k.startswith(check + ":") and path.startswith(k[len(check) + 1 :])]
+    return max(folders, key=len, default=key)
+
+
 def weakened_numbers(root: Path, base: str) -> list[str]:
     findings: list[str] = []
     for spec in NUMBER_FILES:
@@ -211,13 +227,17 @@ def weakened_numbers(root: Path, base: str) -> list[str]:
         if base_text is None:
             continue
         before = {n.key: n.value for n in spec.read(base_text)}
+        # File groups that split a folder group of the base count together against that group.
+        grouped: dict[str, list[Number]] = {}
         for number in spec.read(head_text):
-            if number.key not in before and not spec.new_key_is_weaker:
+            grouped.setdefault(base_key(number.key, before), []).append(number)
+        for key, numbers in grouped.items():
+            if key not in before and not spec.new_key_is_weaker:
                 continue
-            old = before.get(number.key, 0)
-            if number.value > old and not ID_RE.search(number.entry):
+            old, value = before.get(key, 0), sum(n.value for n in numbers)
+            if value > old and not all(ID_RE.search(n.entry) for n in numbers):
                 findings.append(
-                    f"{spec.path}:1: '{number.key}' got weaker ({old} to {number.value}) "
+                    f"{spec.path}:1: '{key}' got weaker ({old} to {value}) "
                     "with no register or issue id in its line or entry"
                 )
     return findings

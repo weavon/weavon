@@ -35,6 +35,7 @@ input = "{\"cells\": [{\"cell_type\": \"markdown\", \"id\": \"pixel-cell\", \"me
 
 [[case]]
 id = "epub-cover"
+oracle_data = ["epub.css"]
 cmd = ["-f", "json", "-t", "epub3", "--epub-cover-image", "cover.svg", "-o", "covered.epub"]
 input_file = "files/sample-cell.json"
 capture_files = { zip = ["covered.epub"] }

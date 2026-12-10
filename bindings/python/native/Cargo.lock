@@ -303,6 +303,7 @@ dependencies = [
  "weavon-citeproc",
  "weavon-commonmark",
  "weavon-core",
+ "weavon-data",
  "weavon-djot",
  "weavon-docx",
  "weavon-epub",
@@ -490,6 +491,7 @@ dependencies = [
  "weavon-html",
  "weavon-html-reader",
  "weavon-layout",
+ "weavon-tagsoup",
  "weavon-templates",
 ]
 
@@ -507,6 +509,7 @@ name = "weavon-highlight"
 version = "0.3.0"
 dependencies = [
  "weavon-ast",
+ "weavon-core",
  "weavon-highlight-core",
 ]
 
@@ -521,6 +524,7 @@ dependencies = [
 name = "weavon-html"
 version = "0.3.0"
 dependencies = [
+ "weavon-archive",
  "weavon-ast",
  "weavon-core",
  "weavon-data",
@@ -700,7 +704,6 @@ dependencies = [
  "weavon-core",
  "weavon-data",
  "weavon-highlight",
- "weavon-html",
  "weavon-layout",
  "weavon-math",
  "weavon-templates",
@@ -886,7 +889,6 @@ dependencies = [
  "weavon-ast",
  "weavon-core",
  "weavon-data",
- "weavon-html",
  "weavon-layout",
  "weavon-math",
  "weavon-templates",
@@ -900,7 +902,6 @@ dependencies = [
  "weavon-ast",
  "weavon-core",
  "weavon-data",
- "weavon-html",
  "weavon-layout",
  "weavon-math",
  "weavon-templates",

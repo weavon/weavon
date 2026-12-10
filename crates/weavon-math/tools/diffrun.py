@@ -11,7 +11,7 @@ Between the two steps, run the Weavon side:
   WEAVON_MATH_TSV=DIR/oracle.tsv WEAVON_MATH_OUT=DIR/diff.tsv \\
     cargo test -p weavon-math --test replay -- --ignored replay_other_file
 
-The formulas put each command of the symbol table (`src/symbols.rs`) and a
+The formulas put each command of the symbol table (`data/symbols.rs`) and a
 list of constructs in each argument place of `CONTEXTS`, in inline and in
 display math. `probe.py record` records the oracle results in batches.
 The oracle is $WEAVON_ORACLE_PANDOC. Set `GHCRTS` to `-M3g` to limit its heap.
@@ -25,10 +25,14 @@ import random
 import re
 import sys
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import probe  # noqa: E402
-
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.join(HERE, "..", "..", "..", "tools"))
+import probe  # noqa: E402
+from rust_literals import literals  # noqa: E402
+from source_anchor import Source, guarded  # noqa: E402
+
+SYMBOLS_RS = os.path.join(HERE, "..", "data", "symbols.rs")
 
 # Each argument place. X is the place.
 CONTEXTS = [
@@ -106,14 +110,19 @@ PAIR_CLASSES = {
 }
 
 
+def symbol_rows():
+    source = Source(__file__, SYMBOLS_RS)
+    symbol_text = "".join(literals(source.section("pub(crate) const SYMBOL_TEXT", "\n);").text)).encode("utf-8")
+    rows = source.section("pub(crate) static SYMBOLS", "\n];")
+    row = r"\(\s*\((\d+),\s*(\d+)\),\s*Class::(\w+),"
+    return [(symbol_text[int(start):int(end)].decode("utf-8"), cls) for start, end, cls in map(re.Match.groups, rows.finditer(row))]
+
+
 def pair_classes():
     """Each class of the pair run: the classes above and one class for each
     class of the symbol table, with its commands."""
     classes = {name: list(atoms) for name, atoms in PAIR_CLASSES.items()}
-    with open(os.path.join(HERE, "..", "src", "symbols.rs"), encoding="utf-8") as f:
-        text = f.read()
-    body = text.split("pub(crate) static SYMBOLS")[1].split("];")[0]
-    for name, cls in re.findall(r'\(\s*"([^"]+)",\s*Class::(\w+)', body):
+    for name, cls in symbol_rows():
         classes.setdefault("symbol-" + cls, []).append("\\" + name)
     return classes
 
@@ -139,15 +148,8 @@ def pairs():
                                 yield (kind, tex, place, a + "+" + b)
 
 
-def symbol_names():
-    with open(os.path.join(HERE, "..", "src", "symbols.rs"), encoding="utf-8") as f:
-        text = f.read()
-    body = text.split("pub(crate) static SYMBOLS")[1].split("];")[0]
-    return re.findall(r'\(\s*"([^"]+)",', body)
-
-
 def formulas():
-    atoms = ["\\" + name for name in symbol_names()] + CONSTRUCTS
+    atoms = ["\\" + name for name, _ in symbol_rows()] + CONSTRUCTS
     out = []
     seen = set()
     for context in CONTEXTS:
@@ -247,4 +249,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    guarded(main)

@@ -1,22 +1,31 @@
 mod lists;
+mod metadata;
+mod muse;
+mod spans;
 mod tables;
 
 use crate::CrateResult as Result;
-use weavon_ast::{Alignment, Attr, Block, Format as RawFormat, Inline, Meta, MetaValue, Pandoc};
+use weavon_ast::{Alignment, Attr, Block, Format as RawFormat, Inline, Meta, Pandoc};
 use weavon_core::shared::{IdentifierSet, auto_identifier, default_abbreviations};
 use weavon_core::{Extension, Limits, ReaderOptions};
 
 use crate::inline::{Parser, T2tMacros, attributes, muse_literal_open, t2t_macro};
 use crate::{Format, check_depth, expansion_budget};
 use lists::{definition, list_marker};
+use muse::{
+    BlockRegion, MuseRegion, match_regions, muse_indent_mark, region_line, region_open, trim_line,
+    trim_line_start, verse_line,
+};
 use tables::table_start;
 
 pub(crate) fn read(
     format: Format,
     input: &str,
+    names: &[(usize, &str)],
     options: &ReaderOptions,
     limits: &Limits,
     t2t_macros: Option<&T2tMacros>,
+    native: bool,
 ) -> Result<Pandoc> {
     let mut state = State {
         inline: Parser {
@@ -29,22 +38,40 @@ pub(crate) fn read(
             budget: expansion_budget(input.len(), limits.max_input_size),
             decode_entities: true,
             t2t_macros,
+            anchor_depth: None,
+            closed: None,
+            scan: None,
         },
         ids: IdentifierSet::new(),
+        open_lists: 0,
         padding: limits.max_table_cells,
         meta: Meta::default(),
     };
     let mut lines: Vec<_> = input.lines().collect();
-    let start = state.metadata(&lines)?;
+    if format == Format::Muse {
+        lines = spans::join(input, lines, names, options, native)?;
+    }
+    let start = state
+        .metadata(&lines)
+        .map_err(|error| error.into_error(input, names, &lines))?;
     lines.drain(..start);
     if format == Format::T2t {
         strip_t2t_comments(&mut lines);
     }
     let amuse = options.extensions.contains(Extension::Amuse);
+    // A Muse note is defined only outside regions.
+    let mut in_region = vec![false; lines.len()];
+    if format == Format::Muse {
+        for (open, close) in match_regions(&lines).into_iter().enumerate() {
+            if let Some(close) = close {
+                in_region[open..close].fill(true);
+            }
+        }
+    }
     let mut current = 0;
     let mut content = Vec::new();
     while let Some(&line) = lines.get(current) {
-        if let Some((id, body)) = note_definition(format, line) {
+        if let Some((id, body)) = note_definition(format, line).filter(|_| !in_region[current]) {
             let mut end = current + 1;
             while let Some(next) = lines.get(end)
                 && note_definition(format, next).is_none()
@@ -82,77 +109,35 @@ struct State<'a> {
     ids: IdentifierSet,
     padding: usize,
     meta: Meta,
+    /// The count of open lists. A Muse line in a list is not in the first
+    /// column.
+    open_lists: usize,
 }
 
 impl State<'_> {
-    fn metadata(&mut self, lines: &[&str]) -> Result<usize> {
-        let mut start = 0;
-        if self.inline.format == Format::T2t && self.inline.options.standalone {
-            if lines.first().is_some_and(|line| line.is_empty()) {
-                start = 1;
-            } else {
-                for (name, line) in ["title", "author", "date"].into_iter().zip(lines.iter()) {
-                    let inlines = self.inline.parse(line, 0)?;
-                    if !inlines.is_empty() {
-                        let value = MetaValue::MetaInlines(inlines);
-                        self.meta.insert(
-                            name,
-                            if name == "author" {
-                                MetaValue::MetaList(vec![value])
-                            } else {
-                                value
-                            },
-                        );
-                    }
-                    start += 1;
-                }
-            }
-            while let Some(line) = lines.get(start) {
-                if let Some((name, value)) = line
-                    .strip_prefix("%!")
-                    .and_then(|text| text.split_once(':'))
-                {
-                    self.meta.insert(
-                        name.trim(),
-                        MetaValue::MetaString(weavon_core::shared::text_from(value.trim())),
-                    );
-                } else if !line.trim().is_empty() && !t2t_comment(line) {
-                    break;
-                }
-                start += 1;
-            }
-        } else if self.inline.format == Format::Muse {
-            for &line in lines {
-                if let Some((key, value)) = line
-                    .strip_prefix('#')
-                    .and_then(|text| text.split_once(char::is_whitespace))
-                    && key.starts_with(char::is_alphabetic)
-                    && !value.trim().is_empty()
-                {
-                    self.meta.insert(
-                        key,
-                        MetaValue::MetaInlines(self.inline.parse(value.trim(), 0)?),
-                    );
-                } else if !line.trim().is_empty() {
-                    break;
-                }
-                start += 1;
-            }
-        }
-        Ok(start)
-    }
-
     fn blocks(&mut self, lines: &[&str], depth: usize) -> Result<Vec<Block>> {
         check_depth(depth, self.inline.limit)?;
         let format = self.inline.format;
         let mut out = Vec::new();
-        let mut regions = Vec::new();
+        let mut regions: Vec<(usize, BlockRegion, Attr, Vec<Block>)> = Vec::new();
+        let region_close = if format == Format::Muse {
+            match_regions(lines)
+        } else {
+            Vec::new()
+        };
+        let mut boundary = vec![false; region_close.len()];
+        for (open, close) in region_close.iter().enumerate() {
+            if let Some(close) = *close {
+                boundary[open] = true;
+                boundary[close] = true;
+            }
+        }
         let mut last_pre_close = None;
         let last_example_close = (format == Format::Muse)
             .then(|| lines.iter().rposition(|line| line.contains("}}}")))
             .flatten();
         let mut i = 0;
-        while let Some(&line) = lines.get(i) {
+        'lines: while let Some(&line) = lines.get(i) {
             let trim = line.trim();
             let depth = depth.saturating_add(regions.len());
             if trim.is_empty() {
@@ -174,17 +159,22 @@ impl State<'_> {
                 continue;
             }
             if format == Format::Muse {
-                if let Some(close) = muse_region(trim) {
-                    check_depth(depth + 1, self.inline.limit)?;
-                    regions.push((close, std::mem::take(&mut out)));
-                    i += 1;
-                    continue;
-                }
-                if regions.last().is_some_and(|(close, _)| *close == trim)
-                    && let Some((close, mut outer)) = regions.pop()
+                while let Some(&(close, ..)) = regions.last()
+                    && close <= i
+                    && let Some((_, region, attr, mut outer)) = regions.pop()
                 {
-                    close_muse_region(&mut outer, out, close);
+                    region.close(attr, out, &mut outer);
                     out = outer;
+                    if close == i {
+                        i += 1;
+                        continue 'lines;
+                    }
+                }
+                if let Some(close) = region_close[i]
+                    && let Some((region, attr, _)) = region_open(line)
+                {
+                    check_depth(depth + 1, self.inline.limit)?;
+                    regions.push((close, region, attr, std::mem::take(&mut out)));
                     i += 1;
                     continue;
                 }
@@ -201,30 +191,27 @@ impl State<'_> {
                 i += 1;
                 continue;
             }
-            if let Some((level, mut attr, title)) = heading(format, line) {
+            let nested = format == Format::Muse && (!regions.is_empty() || self.open_lists > 0);
+            if let Some((level, mut attr, title)) = heading(format, line).filter(|_| !nested) {
                 let extensions = self.inline.options.extensions;
                 i += 1;
                 let xs = if format == Format::Muse && extensions.contains(Extension::Amuse) {
                     let start = i;
                     while let Some(next) = lines.get(i)
-                        && !next.trim().is_empty()
+                        && !trim_line(format, next).is_empty()
                         && heading(format, next).is_none()
                     {
                         i += 1;
                     }
-                    let text = std::iter::once(title.trim())
-                        .chain(
-                            lines
-                                .get(start..i)
-                                .unwrap_or_default()
-                                .iter()
-                                .map(|line| line.trim()),
-                        )
-                        .collect::<Vec<_>>()
-                        .join("\n");
-                    self.inline.parse(&text, depth)?
+                    // The leading space keeps the title out of the first column.
+                    let mut text = format!(" {}", trim_line(format, title));
+                    for line in lines.get(start..i).unwrap_or_default() {
+                        text.push('\n');
+                        text.push_str(muse_indent_mark(format, line));
+                    }
+                    self.muse_text(&text, depth)?
                 } else {
-                    self.inline.parse(title.trim(), depth)?
+                    self.inline.parse(trim_line(format, title), depth)?
                 };
                 if matches!(format, Format::Muse | Format::Textile) {
                     if attr.id.is_empty() && extensions.contains(Extension::AutoIdentifiers) {
@@ -348,7 +335,7 @@ impl State<'_> {
                         let mut verse = Vec::new();
                         for line in text.lines() {
                             let text = verse_line(line);
-                            verse.push(self.inline.parse(&text, depth + 1)?);
+                            verse.push(self.muse_text(&text, depth + 1)?);
                         }
                         Block::LineBlock(verse)
                     }
@@ -522,30 +509,39 @@ impl State<'_> {
                 continue;
             }
             if definition(format, line).is_some() {
+                self.open_lists += 1;
                 let (end, block) = self.definitions(lines, i, depth)?;
+                self.open_lists -= 1;
                 out.push(block);
                 i = end;
                 continue;
             }
             if list_marker(format, line).is_some() {
+                self.open_lists += 1;
                 let (end, blocks) = self.lists(lines, i, depth)?;
+                self.open_lists -= 1;
                 out.extend(blocks);
                 i = end;
                 continue;
             }
             let quoted = format == Format::Muse
+                && regions.is_empty()
                 && (2..6).contains(&(line.len() - line.trim_start_matches(' ').len()));
             let start = i;
-            i = paragraph_end(format, lines, i + 1);
+            i = if format == Format::Muse {
+                muse_paragraph_end(lines, i + 1, &boundary, nested)
+            } else {
+                paragraph_end(format, lines, i + 1)
+            };
             let text = lines
                 .get(start..i)
                 .unwrap_or_default()
                 .iter()
                 .filter(|line| format != Format::T2t || !t2t_comment(line))
-                .map(|line| line.trim())
+                .map(|line| muse_indent_mark(format, line))
                 .collect::<Vec<_>>()
                 .join("\n");
-            let xs = self.inline.parse(&text, depth)?;
+            let xs = self.muse_text(&text, depth)?;
             if format == Format::Textile {
                 split_textile_html(xs, &mut out);
             } else {
@@ -569,8 +565,8 @@ impl State<'_> {
                 }
             }
         }
-        while let Some((close, mut outer)) = regions.pop() {
-            close_muse_region(&mut outer, out, close);
+        while let Some((_, region, attr, mut outer)) = regions.pop() {
+            region.close(attr, out, &mut outer);
             out = outer;
         }
         Ok(out)
@@ -605,28 +601,6 @@ fn joined(first: &str, other: &[&str]) -> String {
         other.join("\n")
     } else {
         weavon_data::concat3(first, "\n", &(other.join("\n")))
-    }
-}
-
-enum MuseRegion {
-    Example,
-    Verse,
-}
-
-impl MuseRegion {
-    fn from_open_tag(tag: &str) -> Option<Self> {
-        match tag {
-            "<example>" => Some(Self::Example),
-            "<verse>" => Some(Self::Verse),
-            _ => None,
-        }
-    }
-
-    fn close_tag(&self) -> &'static str {
-        match self {
-            Self::Example => "</example>",
-            Self::Verse => "</verse>",
-        }
     }
 }
 
@@ -728,13 +702,14 @@ fn note_definition(format: Format, line: &str) -> Option<(&str, &str)> {
                 ('{', '}')
             };
             let (id, body) = line.strip_prefix(open)?.split_once(close)?;
-            return (!id.is_empty()
-                && id.bytes().all(|c| c.is_ascii_digit())
-                && body.starts_with(char::is_whitespace))
-            .then_some((
-                weavon_core::shared::str_to(line, id.len() + 2),
-                body.trim_start(),
-            ));
+            let text = body.trim_start_matches([' ', '\t']);
+            return (!id.is_empty() && id.bytes().all(|c| c.is_ascii_digit()) && text != body)
+                .then(|| {
+                    (
+                        weavon_core::shared::str_to(line, id.len() + 2),
+                        weavon_core::shared::str_from(body, body.len() - text.len() - 1),
+                    )
+                });
         }
         _ => return None,
     };
@@ -803,17 +778,9 @@ fn heading(format: Format, line: &str) -> Option<(i64, Attr, &str)> {
         Format::Muse | Format::Haddock => {
             let marker = if format == Format::Muse { b'*' } else { b'=' };
             let count = line.bytes().take_while(|&c| c == marker).count();
-            if count == 0
-                || count > 6
-                || !weavon_core::shared::str_from(line, count).starts_with(char::is_whitespace)
-            {
-                return None;
-            }
-            Some((
-                count as i64,
-                Attr::default(),
-                weavon_core::shared::str_from(line, count),
-            ))
+            let title = weavon_core::shared::str_from(line, count);
+            let spaced = trim_line_start(format, title).len() < title.len();
+            ((1..=6).contains(&count) && spaced).then_some((count as i64, Attr::default(), title))
         }
         _ => None,
     }
@@ -924,18 +891,42 @@ fn paragraph_ends(format: Format, line: &str) -> bool {
                 || list_marker(format, line).is_some()
         }
         Format::Muse => {
-            heading(format, line).is_some()
-                || table_start(format, line)
-                || list_marker(format, line).is_some()
-                || line.starts_with("<example>")
-                || line.trim_start().starts_with("{{{")
-                || muse_literal_open(line.trim()).is_some_and(|(_, rest)| rest.is_empty())
-                || muse_region(line.trim()).is_some()
-                || matches!(line.trim(), "</quote>" | "</center>" | "</right>")
-                || line.starts_with("> ")
+            heading(format, line).is_some() || region_line(line) || muse_block_start(line)
         }
         _ => false,
     }
+}
+
+/// Returns `true` when a Muse line starts a block other than a heading or a
+/// region.
+fn muse_block_start(line: &str) -> bool {
+    let format = Format::Muse;
+    table_start(format, line)
+        || list_marker(format, line).is_some()
+        || line.starts_with("<example>")
+        || line.trim_start().starts_with("{{{")
+        || muse_literal_open(line.trim()).is_some_and(|(_, rest)| rest.is_empty())
+        || MuseRegion::from_open_tag(line.trim()).is_some()
+        || line.starts_with("> ")
+        || line.starts_with("; ")
+        || line.trim().starts_with("<comment>")
+}
+
+/// Returns the end of a Muse paragraph from line `i`. Only a region tag
+/// with a match in `boundary` ends it, and a heading line ends it only when
+/// the paragraph is not `nested` in a region or a list.
+fn muse_paragraph_end(lines: &[&str], mut i: usize, boundary: &[bool], nested: bool) -> usize {
+    while let Some(line) = lines.get(i) {
+        if line.trim().is_empty()
+            || boundary.get(i).copied().unwrap_or(false)
+            || muse_block_start(line)
+            || !nested && heading(Format::Muse, line).is_some()
+        {
+            break;
+        }
+        i += 1;
+    }
+    i
 }
 
 fn classed_code(classes: &[&str], text: &str) -> Inline {
@@ -954,26 +945,4 @@ fn classed_code(classes: &[&str], text: &str) -> Inline {
 
 pub(crate) fn is_abbreviation(word: &str, options: &ReaderOptions) -> bool {
     options.abbreviations.contains(word) || default_abbreviations().contains(&word)
-}
-
-fn verse_line(line: &str) -> String {
-    let body = line.trim_start_matches(' ');
-    weavon_data::concat2(&("\u{a0}".repeat(line.len() - body.len())), body)
-}
-
-fn close_muse_region(outer: &mut Vec<Block>, inner: Vec<Block>, close: &str) {
-    if close == "</quote>" {
-        outer.push(Block::BlockQuote(inner));
-    } else {
-        outer.extend(inner);
-    }
-}
-
-fn muse_region(line: &str) -> Option<&'static str> {
-    match line {
-        "<quote>" => Some("</quote>"),
-        "<center>" => Some("</center>"),
-        "<right>" => Some("</right>"),
-        _ => None,
-    }
 }

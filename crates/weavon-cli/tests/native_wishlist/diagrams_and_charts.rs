@@ -152,12 +152,19 @@ fn x_diagrams_embeds_rasterized_png_or_svg_across_docx_pptx_epub_and_latex_witho
         .find(|name| name.starts_with("word/media/") && name.ends_with(".png"))
         .map(str::to_owned)
         .expect("DOCX should embed rasterized diagram PNG");
-    assert!(
-        !docx_zip
-            .entry_names()
-            .iter()
-            .any(|name| name.ends_with(".svg")),
-        "DOCX should rasterize diagram SVG to PNG"
+    // As in <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->, the PNG is the image and the SVG is its `svgBlip` copy.
+    let has_svg = docx_zip
+        .entry_names()
+        .iter()
+        .any(|name| name.ends_with(".svg"));
+    let document = docx_zip
+        .read("word/document.xml")
+        .expect("read document")
+        .expect("document bytes");
+    assert_eq!(
+        String::from_utf8_lossy(&document).contains("<asvg:svgBlip"),
+        has_svg,
+        "an SVG part in a DOCX file is the svgBlip copy of a PNG image"
     );
     let (dims, mime) = image_size_and_mime(
         &docx_zip
@@ -566,7 +573,8 @@ targets:
     let trusted = work.run(
         &[
             "build",
-            "--trust-config",
+            "--config",
+            "weavon.yaml",
             "--target",
             "html,pdf",
             "--output-dir",
@@ -602,7 +610,7 @@ targets:
     );
     assert_ne!(untrusted.code, 0, "{}", untrusted.stderr);
     assert!(
-        untrusted.stderr.contains("--trust-config"),
+        untrusted.stderr.contains("run 'weavon trust'"),
         "{}",
         untrusted.stderr
     );

@@ -78,6 +78,8 @@ impl<'a, 'b> Converter<'a, 'b> {
         let mut idx = 0usize;
 
         let mut previous = (0, 0);
+        let first_block = blocks.len();
+        let mut has_definitions = false;
         while idx < merged.len() {
             for_each_origin(
                 &mut origins,
@@ -220,6 +222,7 @@ impl<'a, 'b> Converter<'a, 'b> {
                 && p.inlines
                     .iter()
                     .all(|i| matches!(i, Inline::Space | Inline::SoftBreak | Inline::LineBreak))
+                && !(allow_lists && self.para_list_info(p).is_some())
                 && !(self.keep_heading_edges()
                     && (heading_info(&p.style_names).is_some()
                         || (allow_meta
@@ -227,11 +230,29 @@ impl<'a, 'b> Converter<'a, 'b> {
                             && blocks.iter().all(is_meta_div))))
             {
                 let rule = p.rule;
+                let only_rule = p.only_rule;
+                let definition = definition_class(&p.style_names);
                 blocks.extend(take_extra(merged, idx));
-                if rule {
-                    blocks.push(Block::HorizontalRule);
-                } else if self.empty_paragraphs() {
-                    blocks.push(Block::Para(Vec::new()));
+                // Pandoc drops the empty paragraphs at the start of the body.
+                let starts_body =
+                    || self.shadow.is_none() && allow_meta && blocks.iter().all(is_meta_div);
+                if starts_body() {
+                    if rule && only_rule {
+                        blocks.push(Block::HorizontalRule);
+                    }
+                } else {
+                    if self.empty_paragraphs() && !(rule && only_rule) {
+                        let para = Block::Para(Vec::new());
+                        if let Some(class) = definition {
+                            blocks.push(definition_div(class, para));
+                            has_definitions = true;
+                        } else {
+                            blocks.push(para);
+                        }
+                    }
+                    if rule {
+                        blocks.push(Block::HorizontalRule);
+                    }
                 }
                 idx += 1;
                 continue;
@@ -280,14 +301,6 @@ impl<'a, 'b> Converter<'a, 'b> {
                 continue;
             }
 
-            if is_def_term_style(&p.style_names) {
-                let (dl, next_idx) = self.consume_definition_list(merged, idx);
-                blocks.push(dl);
-                self.needs_post_trim = true;
-                idx = next_idx;
-                continue;
-            }
-
             if allow_lists && let Some((num_id, ilvl, resolved)) = self.para_list_info(p) {
                 let num_id = Text::from(num_id);
                 let (list_block, next_idx) =
@@ -299,6 +312,7 @@ impl<'a, 'b> Converter<'a, 'b> {
 
             if is_blockquote_para(p) {
                 let style_name = primary_style_name(&p.style_names).map(Text::new);
+                let definition = definition_class(&p.style_names);
                 let explicit = p.props.has_explicit_style;
                 let mut rule = p.rule;
                 let mut quote_paras: Vec<Block> = Vec::new();
@@ -318,9 +332,11 @@ impl<'a, 'b> Converter<'a, 'b> {
                 } else {
                     while let Some(BodyItem::Para(cur_p)) = merged.get(end) {
                         if end > idx
-                            && !(is_blockquote_para(cur_p)
-                                && (is_source_code_style(&cur_p.style_names)
-                                    || !cur_p.inlines.is_empty()))
+                            && (definition.is_some()
+                                || definition_class(&cur_p.style_names).is_some()
+                                || !(is_blockquote_para(cur_p)
+                                    && (is_source_code_style(&cur_p.style_names)
+                                        || !cur_p.inlines.is_empty())))
                         {
                             break;
                         }
@@ -359,7 +375,10 @@ impl<'a, 'b> Converter<'a, 'b> {
                     }
                 }
                 let bq = Block::BlockQuote(quote_paras);
-                if self.keep_styles()
+                if let Some(class) = definition {
+                    blocks.push(definition_div(class, bq));
+                    has_definitions = true;
+                } else if self.keep_styles()
                     && explicit
                     && let Some(sn) = style_name
                     && !is_compact_style_name(&sn)
@@ -380,21 +399,30 @@ impl<'a, 'b> Converter<'a, 'b> {
             }
 
             let is_compact = is_compact_style(&p.style_names);
-            let custom_style = if self.keep_styles() && p.props.has_explicit_style && !is_compact {
+            let definition = definition_class(&p.style_names);
+            let custom_style = if definition.is_some() {
+                None
+            } else if self.keep_styles() && p.props.has_explicit_style && !is_compact {
                 primary_style_name(&p.style_names).map(Text::from)
             } else {
                 None
             };
             let rule = p.rule;
+            let holds_moved_text = p.holds_moved_text;
             blocks.extend(take_extra(merged, idx));
             let mut inlines = take_inlines(merged, idx);
-            trim_para_edges_in_place(&mut inlines);
+            if !holds_moved_text {
+                trim_para_edges_in_place(&mut inlines);
+            }
             let para = if is_compact {
                 Block::Plain(inlines)
             } else {
                 Block::Para(inlines)
             };
-            if let Some(sn) = custom_style {
+            if let Some(class) = definition {
+                blocks.push(definition_div(class, para));
+                has_definitions = true;
+            } else if let Some(sn) = custom_style {
                 blocks.push(Block::div(
                     Attr::new("", vec![], vec![("custom-style".into(), sn)]),
                     vec![para],
@@ -414,6 +442,10 @@ impl<'a, 'b> Converter<'a, 'b> {
             idx,
             blocks.len(),
         );
+        if has_definitions {
+            join_definitions(blocks, first_block, origins);
+            self.needs_post_trim = true;
+        }
         items.clear();
         Ok(())
     }
@@ -581,43 +613,6 @@ impl<'a, 'b> Converter<'a, 'b> {
         Some((num_pr.num_id.as_str(), num_pr.ilvl, resolved))
     }
 
-    fn consume_definition_list(&self, items: &mut [BodyItem], start_idx: usize) -> (Block, usize) {
-        let mut entries: Vec<(Vec<Inline>, Vec<Vec<Block>>)> = Vec::new();
-        let mut idx = start_idx;
-        while idx < items.len() {
-            let BodyItem::Para(p) = &mut items[idx] else {
-                break;
-            };
-            if !is_def_term_style(&p.style_names) {
-                break;
-            }
-            let term = std::mem::take(&mut p.inlines);
-            idx += 1;
-            let mut def_blocks: Vec<Block> = Vec::new();
-            while let Some(BodyItem::Para(dp)) = items.get_mut(idx) {
-                if is_def_body_style(&dp.style_names) {
-                    let inlines = std::mem::take(&mut dp.inlines);
-                    let b = if is_compact_style(&dp.style_names) {
-                        Block::Plain(inlines)
-                    } else {
-                        Block::Para(inlines)
-                    };
-                    def_blocks.push(b);
-                    idx += 1;
-                } else {
-                    break;
-                }
-            }
-            let defs = if def_blocks.is_empty() {
-                Vec::new()
-            } else {
-                vec![def_blocks]
-            };
-            entries.push((term, defs));
-        }
-        (Block::DefinitionList(entries), idx)
-    }
-
     #[allow(clippy::too_many_arguments)]
     fn consume_list<'s>(
         &'s self,
@@ -707,13 +702,21 @@ impl<'a, 'b> Converter<'a, 'b> {
                         prefixed.extend(inlines);
                         inlines = prefixed;
                     }
-                    trim_para_edges_in_place(&mut inlines);
-                    let block = if is_compact_style(&p.style_names) {
-                        Block::Plain(inlines)
-                    } else {
-                        Block::Para(inlines)
-                    };
-                    let mut entry = vec![block];
+                    if !p.holds_moved_text {
+                        trim_para_edges_in_place(&mut inlines);
+                    }
+                    let mut entry = Vec::new();
+                    if !inlines.is_empty() || self.empty_paragraphs() {
+                        let block = if is_compact_style(&p.style_names) {
+                            Block::Plain(inlines)
+                        } else {
+                            Block::Para(inlines)
+                        };
+                        entry.push(match definition_class(&p.style_names) {
+                            Some(class) => definition_div(class, block),
+                            None => block,
+                        });
+                    }
                     if p.rule {
                         entry.push(Block::HorizontalRule);
                     }
@@ -923,6 +926,10 @@ impl<'a, 'b> Converter<'a, 'b> {
                     } else {
                         Block::Para(inlines)
                     };
+                    let cont = match definition_class(&p.style_names) {
+                        Some(class) => definition_div(class, cont),
+                        None => cont,
+                    };
                     let rule = p.rule;
                     let extra = p.take_extra_blocks();
                     if let Some(last) = list_items.last_mut() {
@@ -1040,14 +1047,96 @@ pub(super) fn is_caption_style(names: &StyleNames) -> bool {
     names.is_caption()
 }
 
-#[inline]
-fn is_def_term_style(names: &StyleNames) -> bool {
-    names.is_def_term()
+/// The class of the Div of a `Definition Term` or `Definition` paragraph:
+/// the style name with `-` for each space.
+fn definition_class(names: &StyleNames) -> Option<Text> {
+    if names.is_def_term() || names.is_def_body() {
+        primary_style_name(names).map(|name| name.replace(' ', "-").into())
+    } else {
+        None
+    }
 }
 
-#[inline]
-fn is_def_body_style(names: &StyleNames) -> bool {
-    names.is_def_body()
+fn definition_div(class: Text, block: Block) -> Block {
+    Block::div(Attr::new("", vec![class], vec![]), vec![block])
+}
+
+/// The content of a Div whose only class is `class`.
+fn definition_part<'b>(block: &'b Block, class: &str) -> Option<&'b [Block]> {
+    let Block::Div(div) = block else {
+        return None;
+    };
+    let (attr, content) = &**div;
+    (attr.id.is_empty() && attr.attributes.is_empty() && attr.classes.as_slice() == [class])
+        .then_some(content.as_slice())
+}
+
+/// Joins each `Definition-Term` Div and the `Definition` Divs after it into
+/// a definition list entry, and adjacent entries into one list, from
+/// `blocks[first..]`. A Div without a partner stays. `origins` holds the
+/// source range of each block and changes with it.
+fn join_definitions(
+    blocks: &mut Vec<Block>,
+    first: usize,
+    mut origins: Option<&mut Vec<Option<Range<usize>>>>,
+) {
+    let tail = blocks.split_off(first);
+    let tail_origins = origins
+        .as_mut()
+        .map(|origins| origins.split_off(first.min(origins.len())))
+        .unwrap_or_default();
+    let origin = |index: usize| tail_origins.get(index).cloned().flatten();
+    let mut joined_last = false;
+    let mut index = 0;
+    while index < tail.len() {
+        let end = (index + 1..tail.len())
+            .find(|&next| definition_part(&tail[next], "Definition").is_none())
+            .unwrap_or(tail.len());
+        let Some(term) =
+            definition_part(&tail[index], "Definition-Term").filter(|_| end > index + 1)
+        else {
+            blocks.push(tail[index].clone());
+            if let Some(origins) = origins.as_mut() {
+                origins.push(origin(index));
+            }
+            joined_last = false;
+            index += 1;
+            continue;
+        };
+        let term = match term {
+            [Block::Para(inlines) | Block::Plain(inlines)] => inlines.clone(),
+            _ => Vec::new(),
+        };
+        let definition: Vec<Block> = tail[index + 1..end]
+            .iter()
+            .filter_map(|block| definition_part(block, "Definition"))
+            .flatten()
+            .cloned()
+            .collect();
+        let range = (index..end)
+            .map(origin)
+            .collect::<Option<Vec<_>>>()
+            .and_then(|ranges| Some(ranges.first()?.start..ranges.last()?.end));
+        match blocks.last_mut() {
+            Some(Block::DefinitionList(entries)) if joined_last => {
+                entries.push((term, vec![definition]));
+                if let Some(last) = origins.as_mut().and_then(|origins| origins.last_mut()) {
+                    *last = last
+                        .clone()
+                        .zip(range)
+                        .map(|(before, after)| before.start..after.end);
+                }
+            }
+            _ => {
+                blocks.push(Block::DefinitionList(vec![(term, vec![definition])]));
+                if let Some(origins) = origins.as_mut() {
+                    origins.push(range);
+                }
+            }
+        }
+        joined_last = true;
+        index = end;
+    }
 }
 
 #[inline]

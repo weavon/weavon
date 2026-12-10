@@ -205,7 +205,7 @@ impl Notebook<'_> {
                 let mut blocks =
                     weavon_markdown::read_markdown(&source, "", &options, self.context)?.blocks;
                 let attachments = optional_object(cell, "attachments")?;
-                let mut media = Ok(());
+                let mut media: Result<()> = Ok(());
                 let mut resolved = HashSet::new();
                 walk_inlines_mut(&mut blocks, |inline| {
                     if let Inline::Image(b) = inline

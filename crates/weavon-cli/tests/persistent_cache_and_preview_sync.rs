@@ -289,7 +289,13 @@ fn book_build_caches_chapters_and_invalidates_on_weavon_yaml_change() {
         "title: Book V1\nchapters:\n  - ch1.md\ntargets:\n  - html\n",
     );
 
-    let cold = work.run(&["build", "--trust-config", "--verbose", "--diagnostics=json"]);
+    let cold = work.run(&[
+        "build",
+        "--config",
+        "weavon.yaml",
+        "--verbose",
+        "--diagnostics=json",
+    ]);
     assert_eq!(cold.code, 0, "{}", cold.stderr);
     let cold_json: Value = serde_json::from_str(cold.stdout.trim()).unwrap();
     assert_eq!(cold_json["mode"], "book");
@@ -301,7 +307,13 @@ fn book_build_caches_chapters_and_invalidates_on_weavon_yaml_change() {
     assert!(String::from_utf8_lossy(&cold_html).contains("Book V1"));
 
     // Warm book build hits cache and produces byte-identical HTML.
-    let warm = work.run(&["build", "--trust-config", "--verbose", "--diagnostics=json"]);
+    let warm = work.run(&[
+        "build",
+        "--config",
+        "weavon.yaml",
+        "--verbose",
+        "--diagnostics=json",
+    ]);
     assert_eq!(warm.code, 0, "{}", warm.stderr);
     let warm_json: Value = serde_json::from_str(warm.stdout.trim()).unwrap();
     assert!(warm_json["cache"]["ast"]["hits"].as_u64().unwrap() >= 1);
@@ -315,7 +327,13 @@ fn book_build_caches_chapters_and_invalidates_on_weavon_yaml_change() {
         "weavon.yaml",
         "title: Book V2\nchapters:\n  - ch1.md\ntargets:\n  - html\n",
     );
-    let updated = work.run(&["build", "--trust-config", "--verbose", "--diagnostics=json"]);
+    let updated = work.run(&[
+        "build",
+        "--config",
+        "weavon.yaml",
+        "--verbose",
+        "--diagnostics=json",
+    ]);
     assert_eq!(updated.code, 0, "{}", updated.stderr);
     let updated_json: Value = serde_json::from_str(updated.stdout.trim()).unwrap();
     assert!(updated_json["cache"]["ast"]["misses"].as_u64().unwrap() >= 1);

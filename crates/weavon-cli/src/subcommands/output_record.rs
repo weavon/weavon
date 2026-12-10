@@ -643,7 +643,7 @@ fn lookup_key(path: &str) -> String {
 }
 
 /// Gives the path of `target` from `root`, for example `../docs/a.md`.
-fn relative_from(root: &Path, target: &Path) -> String {
+pub(crate) fn relative_from(root: &Path, target: &Path) -> String {
     let root_parts: Vec<Component<'_>> = root.components().collect();
     let target_parts: Vec<Component<'_>> = target.components().collect();
     let common = root_parts

@@ -160,11 +160,9 @@ impl Reference {
             } else {
                 context.read_file_limited(&path, to_usize(limits.max_input))?
             };
+            let mode = context.compat_mode();
             let mut archive = Archive::open(&bytes, limits).map_err(|error| {
-                let name = explicit.unwrap_or(&path);
-                crate::writer::parse_err_fmt(format_args!(
-                    "Could not parse reference-doc {name:?}: {error}"
-                ))
+                error.reference_doc_error("DOCX", explicit.unwrap_or(&path), mode)
             })?;
             let names = archive
                 .entry_names()
@@ -214,9 +212,10 @@ impl Reference {
             }
             Ok::<_, Error>(bytes)
         };
+        let limits = XmlLimits::for_document(context);
         let mut part = |name: &str, context: &mut Context| {
             read(name, context)?
-                .map(|bytes| parse_part(&bytes, name, context))
+                .map(|bytes| parse_part_with(&bytes, name, &limits))
                 .transpose()
         };
         let root_rel = part("_rels/.rels", context)?;
@@ -268,7 +267,7 @@ impl Reference {
             let path = self.part_path(&doc_path, name, kind);
             if let Some(bytes) = read(&path, context)? {
                 if name.ends_with(".xml") {
-                    let xml = parse_part(&bytes, &path, context)?;
+                    let xml = parse_part_with(&bytes, &path, &limits)?;
                     if name == SETTINGS {
                         self.settings = Some(xml);
                     }
@@ -312,7 +311,7 @@ impl Reference {
             };
             let rels_path = rels_part_for(&path);
             if let Some(rels) = read(&rels_path, context)? {
-                let doc = parse_part(&rels, &rels_path, context)?;
+                let doc = parse_part_with(&rels, &rels_path, &limits)?;
                 for rel in parse_relationships(&doc) {
                     if !rel.external {
                         queue.push_back(checked_target(&path, &rel.target)?);
@@ -550,13 +549,21 @@ fn is_generated(path: &str) -> bool {
 }
 
 fn parse_part(bytes: &[u8], name: &str, context: &Context) -> Result<XmlDoc> {
+    parse_part_with(bytes, name, &XmlLimits::from_limits(&context.limits))
+}
+
+/// Parses an XML part with `limits`. The parts of a reference document use
+/// [`XmlLimits::for_document`], so native mode refuses an external entity.
+fn parse_part_with(bytes: &[u8], name: &str, limits: &XmlLimits) -> Result<XmlDoc> {
     let error = |message| Error::Xml {
         file: weavon_data::concat3("'", &*name, "'").into(),
         message,
     };
     let source = xml::decode_utf8(bytes).map_err(|err| error(err.format_pandoc()))?;
-    let limits = XmlLimits::from_limits(&context.limits);
-    xml::parse(source, &limits, XmlOptions::default()).map_err(|err| error(err.format_pandoc()))
+    xml::parse(source, limits, XmlOptions::default()).map_err(|err| {
+        err.native_refusal("DOCX reference")
+            .unwrap_or_else(|| error(err.format_pandoc()))
+    })
 }
 
 fn zip_error(error: ArchiveError) -> Error {
@@ -629,26 +636,6 @@ fn relationships_dyn<'a>(
     out.into_string()
 }
 
-/// Returns the time of the ZIP entries and of `docProps/core.xml`.
-///
-/// [`Context::source_date_epoch`] comes first, so that two runs with the same
-/// fixed time give the same bytes. Compat mode then reads the variable
-/// `SOURCE_DATE_EPOCH` as Pandoc does. Else the time is the current time.
-pub(super) fn timestamp(context: &mut Context) -> i64 {
-    if let Some(seconds) = context.source_date_epoch() {
-        return seconds;
-    }
-    let variable = if context.compat_mode().is_compat() {
-        context
-            .host()
-            .environment_variable("SOURCE_DATE_EPOCH")
-            .and_then(|value| value.parse().ok())
-    } else {
-        None
-    };
-    variable.unwrap_or_else(|| context.host().current_time().unix_seconds)
-}
-
 fn wrapped(budget: &Budget, tag: &str, prefix: &str, inner: Xml) -> Result<String> {
     let mut out = budget.xml();
     out.raw(DECL);
@@ -699,13 +686,15 @@ impl Renderer<'_> {
             key(a).cmp(&key(b)).then_with(|| a.target.cmp(&b.target))
         });
         let budget = &self.budget;
-        let mut media: Vec<(String, Vec<u8>)> = Vec::with_capacity(self.media.len());
-        for (_, image) in self.media {
+        // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> writes the media parts in the order of their sources.
+        let mut images = self.media;
+        images.sort_cold_by(|a, b| a.0.cmp(&b.0));
+        let mut media: Vec<(String, Vec<u8>)> = Vec::with_capacity(images.len());
+        for (_, image) in images {
             let path = weavon_data::concat2("word/", &(image.target));
             reference.types.insert(path.clone(), image.mime);
             media.push((path, image.bytes));
         }
-        media.sort_cold_by(|a, b| a.0.cmp(&b.0));
         let root_rels = [
             relationship(1, "officeDocument", DOC, false),
             relationship(4, "extended-properties", "docProps/app.xml", false),

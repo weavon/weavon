@@ -84,8 +84,10 @@ pub fn encode_png(image: &Rgba8) -> Result<Vec<u8>, VectorError> {
     Ok(out)
 }
 
+/// Returns the Paeth predictor of PNG filter type 4 for the left byte `a`, the
+/// upper byte `b` and the upper-left byte `c`.
 #[inline]
-fn paeth_predictor(a: u8, b: u8, c: u8) -> u8 {
+pub fn paeth_predictor(a: u8, b: u8, c: u8) -> u8 {
     let a = i32::from(a);
     let b = i32::from(b);
     let c = i32::from(c);

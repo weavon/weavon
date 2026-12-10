@@ -5,7 +5,6 @@ use std::path::{Path, PathBuf};
 
 use weavon::ast::SortCold as _;
 use weavon::ast::json::JsonWriter;
-use weavon::config::discover_config_path;
 use weavon::{NativeHost, Result, WEAVON_VERSION};
 
 use super::args::{Arg, Args};
@@ -178,7 +177,7 @@ fn collect() -> Report {
         data_dir_exists: Path::new(&data_dir).is_dir(),
         data_dir,
         csl_locales,
-        config: discover_config_path(".", &mut NativeHost),
+        config: crate::native::config::discover(".", &mut NativeHost),
         engines,
     }
 }

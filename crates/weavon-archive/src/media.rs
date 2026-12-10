@@ -143,6 +143,9 @@ fn safe_extension(path: &str) -> Option<&str> {
     }
 }
 
+/// The MIME type of bytes with no known type.
+pub const OCTET_STREAM: &str = "application/octet-stream";
+
 /// Guesses the MIME type from a filename or path extension.
 pub fn mime_from_extension(path: &str) -> Option<&'static str> {
     let ext = safe_extension(path)?.to_ascii_lowercase();

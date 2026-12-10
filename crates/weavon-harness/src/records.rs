@@ -5,17 +5,19 @@
 //! version other than the one that `spec/inventory/oracle.json` declares, so
 //! a move to a new Pandoc release cannot keep the records of the old release.
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 
 /// Where a record keeps the version line of its oracle.
 #[derive(Clone, Copy)]
 pub(crate) enum Stamp {
-    /// The top-level string `oracle` of a JSON file.
+    /// The top-level string `oracle` of a JSON file, and each nested `oracle`.
     JsonKey,
-    /// The string `oracle` of the first line of a JSON Lines file.
+    /// The string `oracle` of the first line of a JSON Lines file, and each nested `oracle`.
     JsonLinesKey,
-    /// A line `Oracle: VERSION`, or `# Oracle: VERSION` in a data file.
+    /// Each line `Oracle: VERSION` or `# Oracle: VERSION`. Any other line that
+    /// contains `Oracle:` gives an empty version.
     MarkdownLine,
     /// The column `oracle_version` of each row of a tab-separated file.
     TsvColumn,
@@ -28,6 +30,7 @@ pub(crate) const RECORDS: &[(&str, Stamp)] = &[
     ("spec/commonmark-spec.json", Stamp::JsonKey),
     ("spec/pandoc-testsuite.json", Stamp::JsonKey),
     ("spec/pandoc-testsuite-baseline.json", Stamp::JsonKey),
+    ("spec/server-summary.json", Stamp::JsonKey),
     (
         "crates/weavon-cli/tests/data/math/golden.json",
         Stamp::JsonKey,
@@ -48,6 +51,39 @@ pub(crate) const RECORDS: &[(&str, Stamp)] = &[
     ("crates/weavon-math/tests/oracle.tsv", Stamp::MarkdownLine),
 ];
 
+const UNSTAMPED_SPEC_FILES: &[&str] = &[
+    "spec/baseline.json",
+    "spec/facts-allowlist.json",
+    "spec/inventory/extensions.json",
+    "spec/inventory/highlight-languages.json",
+    "spec/inventory/highlight-styles.json",
+    "spec/inventory/input-formats.json",
+    "spec/inventory/options.json",
+    "spec/inventory/oracle.json",
+    "spec/inventory/output-formats.json",
+    "spec/not-applicable.json",
+    "spec/unstable.json",
+];
+
+fn nested_labels(value: &serde_json::Value, found: &mut Vec<String>) {
+    match value {
+        serde_json::Value::Object(map) => {
+            for (key, child) in map {
+                if key == "oracle" {
+                    found.push(child.as_str().unwrap_or_default().to_owned());
+                }
+                nested_labels(child, found);
+            }
+        }
+        serde_json::Value::Array(items) => {
+            for child in items {
+                nested_labels(child, found);
+            }
+        }
+        _ => {}
+    }
+}
+
 /// Returns the versions that a record names. A record without a stamp gives
 /// one empty version, so that the check reports it.
 fn stamps(text: &str, stamp: Stamp) -> Result<Vec<String>, String> {
@@ -58,14 +94,31 @@ fn stamps(text: &str, stamp: Stamp) -> Result<Vec<String>, String> {
                 _ => text,
             };
             let value: serde_json::Value = serde_json::from_str(json).map_err(|e| e.to_string())?;
-            vec![value["oracle"].as_str().unwrap_or_default().to_owned()]
+            let mut found = Vec::new();
+            if value.get("oracle").is_none() {
+                found.push(String::new());
+            }
+            nested_labels(&value, &mut found);
+            found
         }
-        Stamp::MarkdownLine => vec![
-            text.lines()
-                .find_map(|line| line.trim_start_matches("# ").strip_prefix("Oracle: "))
-                .unwrap_or_default()
-                .to_owned(),
-        ],
+        Stamp::MarkdownLine => {
+            let found: Vec<String> = text
+                .lines()
+                .filter(|line| line.contains("Oracle:"))
+                .map(|line| {
+                    line.strip_prefix("# ")
+                        .unwrap_or(line)
+                        .strip_prefix("Oracle: ")
+                        .unwrap_or_default()
+                        .to_owned()
+                })
+                .collect();
+            if found.is_empty() {
+                vec![String::new()]
+            } else {
+                found
+            }
+        }
         Stamp::TsvColumn => {
             let mut lines = text.lines();
             let header = lines.next().unwrap_or_default();
@@ -102,6 +155,71 @@ pub(crate) fn stale_records(root: &Path, declared: &str) -> Result<Vec<String>, 
     let expected = root.join("conformance/expected");
     for relative in json_files(&expected, "")? {
         check(&format!("conformance/expected/{relative}"), Stamp::JsonKey)?;
+    }
+    for relative in json_files(&root.join("spec"), "spec/")? {
+        if RECORDS.iter().any(|(path, _)| *path == relative) {
+            continue;
+        }
+        if !UNSTAMPED_SPEC_FILES.contains(&relative.as_str()) {
+            stale.push(format!("{relative} (not a listed record or input)"));
+            continue;
+        }
+        let text =
+            fs::read_to_string(root.join(&relative)).map_err(|e| format!("{relative}: {e}"))?;
+        let value: serde_json::Value =
+            serde_json::from_str(&text).map_err(|e| format!("{relative}: {e}"))?;
+        let mut found = Vec::new();
+        nested_labels(&value, &mut found);
+        found.sort();
+        found.dedup();
+        for version in found.into_iter().filter(|version| version != declared) {
+            stale.push(format!("{relative} ({version})"));
+        }
+    }
+    Ok(stale)
+}
+
+pub(crate) fn stale_units(root: &Path) -> Result<Vec<String>, String> {
+    let config = crate::parse_config(&[
+        "run".to_owned(),
+        "--root".to_owned(),
+        root.display().to_string(),
+    ])?;
+    let session = crate::Session::open(config)?;
+    let mut stale = Vec::new();
+    for unit in &session.units {
+        let Some(stored) = session.stored(unit) else {
+            stale.push(format!("{} (no stored result)", unit.id));
+            continue;
+        };
+        match session.stdin(unit) {
+            None => stale.push(format!("{} (the read unit gives no tree)", unit.id)),
+            Some(stdin) if stored.key != unit.fingerprint(&stdin) => stale.push(format!(
+                "{} (the stored fingerprint is not the fingerprint of the case)",
+                unit.id
+            )),
+            Some(_) => {}
+        }
+    }
+    let cased: BTreeSet<(&str, &str)> = session
+        .units
+        .iter()
+        .map(|unit| (unit.file_key.as_str(), unit.local_id.as_str()))
+        .collect();
+    for (file_key, file) in &session.expected {
+        for local_id in file.units.keys() {
+            if !cased.contains(&(file_key.as_str(), local_id.as_str())) {
+                stale.push(format!("{file_key}/{local_id} (no case has this unit)"));
+            }
+        }
+    }
+    for relative in json_files(&root.join("conformance/expected"), "")? {
+        if !session
+            .expected
+            .contains_key(relative.trim_end_matches(".json"))
+        {
+            stale.push(format!("conformance/expected/{relative} (no case file)"));
+        }
     }
     Ok(stale)
 }
@@ -140,12 +258,23 @@ mod tests {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let declared = DeclaredOracle::load(&root).unwrap();
         let stale = stale_records(&root, &declared.version).unwrap();
-        assert!(
-            stale.is_empty(),
+        // No tool writes the server summary yet, and docs/SERVER.md marks its
+        // matrix as an old record. The list stays exact, so the test
+        // fails also when this record names the declared oracle again.
+        let known = ["spec/server-summary.json (Pandoc 3.13)"];
+        assert_eq!(
+            stale,
+            known,
             "These records name an oracle other than the declared {}. Make them again with the declared oracle:\n{}",
             declared.version,
             stale.join("\n")
         );
+    }
+
+    #[test]
+    fn every_stored_unit_has_the_fingerprint_of_its_case() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        assert_eq!(stale_units(&root).unwrap(), Vec::<String>::new());
     }
 
     #[test]
@@ -208,6 +337,100 @@ mod tests {
 
         fs::remove_file(root.join("spec/commonmark-spec.json")).unwrap();
         assert!(stale_records(&root, "pandoc 9.9").is_err());
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_new_record_in_spec_with_an_old_label_is_stale() {
+        let root =
+            std::env::temp_dir().join(format!("weavon-harness-records-new-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let write = |relative: &str, text: &str| {
+            let path = root.join(relative);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text).unwrap();
+        };
+        for (relative, stamp) in RECORDS {
+            let text = match stamp {
+                Stamp::JsonKey | Stamp::JsonLinesKey => r#"{"oracle":"pandoc 9.9"}"#,
+                Stamp::MarkdownLine => "Oracle: pandoc 9.9\n",
+                Stamp::TsvColumn => "id\toracle_version\na\tpandoc 9.9\n",
+            };
+            write(relative, text);
+        }
+        write(
+            "conformance/expected/s/f.json",
+            r#"{"oracle":"pandoc 9.9","units":{}}"#,
+        );
+        write("spec/baseline.json", r#"{"passing":[]}"#);
+        write(
+            "spec/new-summary.json",
+            r#"{"schema":1,"oracle":"Pandoc 3.13"}"#,
+        );
+        assert_eq!(
+            stale_records(&root, "pandoc 9.9").unwrap(),
+            ["spec/new-summary.json (not a listed record or input)"]
+        );
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn an_unlisted_file_a_nested_label_or_a_hidden_label_line_is_stale() {
+        let root = std::env::temp_dir().join(format!(
+            "weavon-harness-records-planted-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        let write = |relative: &str, text: &str| {
+            let path = root.join(relative);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text).unwrap();
+        };
+        for (relative, stamp) in RECORDS {
+            let text = match stamp {
+                Stamp::JsonKey | Stamp::JsonLinesKey => r#"{"oracle":"pandoc 9.9"}"#,
+                Stamp::MarkdownLine => "Oracle: pandoc 9.9\n",
+                Stamp::TsvColumn => "id\toracle_version\na\tpandoc 9.9\n",
+            };
+            write(relative, text);
+        }
+        write(
+            "conformance/expected/s/f.json",
+            r#"{"oracle":"pandoc 9.9","units":{}}"#,
+        );
+        write("spec/unstable.json", "{}");
+        assert_eq!(
+            stale_records(&root, "pandoc 9.9").unwrap(),
+            Vec::<String>::new()
+        );
+
+        write(
+            "crates/weavon-lua/MODULES.md",
+            "# Oracle: pandoc 9.9\n\nActual run:\nOracle: pandoc 3.13\n",
+        );
+        write(
+            "docs/csl/author-date-behaviour.md",
+            "<!-- Oracle: pandoc 9.9 -->\n",
+        );
+        write(
+            "spec/corpus.json",
+            r#"{"oracle":"pandoc 9.9","runs":[{"oracle":"pandoc 3.13"}]}"#,
+        );
+        write("spec/unstable.json", r#"{"meta":{"oracle":"pandoc 3.13"}}"#);
+        write(
+            "spec/unlabelled-record.json",
+            r#"{"pandoc_version":"3.13","passing":65000}"#,
+        );
+        assert_eq!(
+            stale_records(&root, "pandoc 9.9").unwrap(),
+            [
+                "spec/corpus.json (pandoc 3.13)",
+                "crates/weavon-lua/MODULES.md (pandoc 3.13)",
+                "docs/csl/author-date-behaviour.md ()",
+                "spec/unlabelled-record.json (not a listed record or input)",
+                "spec/unstable.json (pandoc 3.13)",
+            ]
+        );
         fs::remove_dir_all(&root).unwrap();
     }
 }

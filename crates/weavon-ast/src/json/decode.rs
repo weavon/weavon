@@ -867,7 +867,7 @@ mod tests {
             .within(PathItem::Key("_x".into()))
             .within(PathItem::Key("".into()));
         assert_eq!(error.render(), r"Error in $['']['_x'].é1[3]['a\'b\\']: m");
-        // Each expected form is from Pandoc 3.13.
+        // Each expected form is from Pandoc.
         let forms = [
             ("\u{2163}", false),
             ("a\u{2163}", true),

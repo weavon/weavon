@@ -64,7 +64,7 @@ impl Abbreviations {
             .map(|idx| &self.0[idx].1)?;
         let text = match value {
             Val::Text(t) => t.clone(),
-            Val::Fancy(x) => output::stringify(x),
+            Val::Fancy(x) => output::stringify(x).into_string(),
             Val::Num(n) => n.to_string(),
             Val::Names(_) | Val::Date(_) => return None,
         };

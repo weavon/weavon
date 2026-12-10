@@ -46,41 +46,9 @@ fn limit(kind: &str) -> Error {
     )))
 }
 
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) struct BoxError(pub(crate) Box<weavon_core::Error>);
+pub(crate) use weavon_core::error::BoxError;
 
 pub(crate) type CrateResult<T> = std::result::Result<T, BoxError>;
-
-impl std::ops::Deref for BoxError {
-    type Target = weavon_core::Error;
-    fn deref(&self) -> &Self::Target {
-        &self.0
-    }
-}
-
-impl std::fmt::Display for BoxError {
-    #[cold]
-    #[inline(never)]
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        self.0.fmt(f)
-    }
-}
-
-impl From<weavon_core::Error> for BoxError {
-    #[cold]
-    #[inline(never)]
-    fn from(err: weavon_core::Error) -> Self {
-        Self(Box::new(err))
-    }
-}
-
-impl From<BoxError> for weavon_core::Error {
-    #[cold]
-    #[inline(never)]
-    fn from(err: BoxError) -> Self {
-        *err.0
-    }
-}
 
 #[cfg(test)]
 mod tests;

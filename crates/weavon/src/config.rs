@@ -3,10 +3,9 @@
 //! Native mode finds `weavon.yaml` (or `.weavon.yaml`) in the input folder
 //! or in a parent folder, up to the folder that holds `.git` or the home
 //! folder. A relative path in the file starts at the folder of the file.
-//! The keys of [`UNSAFE_KEYS`] run programs or read and write files, so the
-//! command line applies them only from a trusted file. The file uses
-//! the keys of a Pandoc defaults file and some native keys. A `profiles`
-//! map holds named sets of settings, which `--profile NAME` selects:
+//! The file uses the keys of a Pandoc defaults file and some native keys.
+//! A `profiles` map holds named sets of settings, which `--profile NAME`
+//! selects:
 //!
 //! ```yaml
 //! from: markdown
@@ -19,6 +18,12 @@
 //!     output-file: book.pdf
 //! ```
 //!
+//! [`ResolvedConfig::split`] divides the settings into [`DataConfig`], the
+//! values that a file that the user did not trust can set, and
+//! [`TrustedConfig`], the values that need trust. The division is about
+//! values. For example, `to: html` is data, and `to: custom.lua` runs a
+//! Lua script.
+//!
 //! [`format_resolved_config`] writes the settings with the origin of each
 //! value, for `--print-config`.
 
@@ -30,6 +35,15 @@ use crate::{BoxError, WeavonResult as Result};
 use weavon_yaml::{Kind, Node, Value};
 
 use crate::util::{is_absolute_path, join_path, parent_dir};
+use weavon_core::shared::is_scheme_url as is_url;
+
+mod trust;
+
+pub use trust::{
+    BuiltInFormat, DATA_METADATA_KEYS, DataConfig, DataTarget, EmbeddedFallback, FormatValue,
+    LocalScript, PdfEngine, PdfFallback, ScriptKind, TrustedConfig, TrustedTarget,
+    is_plain_metadata,
+};
 
 /// The file names of a project file, in search order.
 pub const CONFIG_FILE_NAMES: &[&str] = &["weavon.yaml", ".weavon.yaml"];
@@ -37,39 +51,56 @@ pub const CONFIG_FILE_NAMES: &[&str] = &["weavon.yaml", ".weavon.yaml"];
 /// The largest size of a project file, in bytes.
 const MAX_CONFIG_BYTES: usize = 4 << 20;
 
-/// The keys that run a program, read a file or write a file. The command
-/// line applies them only from a trusted project file (`--config PATH` or
-/// `--trust-config`), see [`ResolvedConfig::unsafe_keys_present`].
-pub const UNSAFE_KEYS: &[&str] = &[
-    "filters",
-    "lua-filters",
-    "output-file",
-    "output-dir",
-    "reference-doc",
-    "csl",
-    "bibliography",
-    "template",
-    "css",
-    "include-in-header",
-    "syntax-definitions",
-];
+/// A project file, read one time. The program parses these bytes and no
+/// other copy of the file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectFile {
+    /// The path of the file.
+    pub path: String,
+    /// The bytes of the file.
+    pub bytes: Vec<u8>,
+}
 
-/// The template variables that put raw text in the output, for example a
-/// `<script>` element in the HTML head. The command line applies them from
-/// `variables` only from a trusted project file. A `metadata` value is
-/// text, which the writer escapes, so it stays.
-pub const RAW_TEMPLATE_KEYS: &[&str] = &["header-includes", "include-before", "include-after"];
+impl ProjectFile {
+    /// Reads a project file. The file must be a regular file, so a FIFO or
+    /// a device gives an error.
+    ///
+    /// # Errors
+    ///
+    /// A file that cannot be read, that is not a regular file, or that is
+    /// over the size limit, gives [`Error::Option`].
+    pub fn read(path: &str, host: &mut dyn Host) -> weavon_core::Result<ProjectFile> {
+        let bytes = host
+            .read_regular_file(path, Some(MAX_CONFIG_BYTES))
+            .map_err(|error| {
+                let text = error.to_string();
+                let reason = text.strip_prefix(&format!("{path}: ")).unwrap_or(&text);
+                Error::Option(format!("{path}: {reason}").into())
+            })?;
+        Ok(ProjectFile {
+            path: path.to_owned(),
+            bytes,
+        })
+    }
 
-/// The `variables.NAME` key of each name of [`RAW_TEMPLATE_KEYS`].
-const RAW_VARIABLE_KEYS: &[&str] = &[
-    "variables.header-includes",
-    "variables.include-before",
-    "variables.include-after",
-];
-
-/// The PDF engine that runs no program. A project file that is not trusted
-/// can select only this engine.
-pub const EMBEDDED_PDF_ENGINE: &str = "embedded";
+    /// Parses the bytes of the file and applies a profile, as
+    /// [`load_project_config`] does. `host` tells if a script with no folder
+    /// part is next to the file.
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`load_project_config`], except the read error.
+    pub fn parse(
+        &self,
+        profile: Option<&str>,
+        host: &mut dyn Host,
+    ) -> weavon_core::Result<ResolvedConfig> {
+        let path = self.path.as_str();
+        let mut config = parse_project_text(path, &self.bytes, profile)?;
+        resolve_paths(&mut config, &parent_dir(path), host);
+        Ok(config)
+    }
+}
 
 /// The top-level keys of a project file for the "did you mean?" warning.
 /// The list has the native keys and the keys of a Pandoc defaults file.
@@ -139,9 +170,9 @@ pub struct TargetConfig {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ResolvedConfig {
     /// The input format (`from` or `reader`).
-    pub from: Option<String>,
+    pub from: Option<FormatValue>,
     /// The output format (`to` or `writer`).
-    pub to: Option<String>,
+    pub to: Option<FormatValue>,
     /// Standalone output (`standalone`).
     pub standalone: Option<bool>,
     /// The output file (`output-file`).
@@ -165,7 +196,18 @@ pub struct ResolvedConfig {
     /// Enables numbered sections (`number-sections`).
     pub number_sections: Option<bool>,
     /// The PDF engine (`pdf-engine`).
-    pub pdf_engine: Option<String>,
+    pub pdf_engine: Option<PdfEngine>,
+    /// The layout preset of the embedded PDF engine (`pdf-preset`), as the
+    /// file gives it.
+    pub pdf_preset: Option<String>,
+    /// The standards of the embedded PDF engine (`pdf-standard`), joined
+    /// with `,`.
+    pub pdf_standard: Option<String>,
+    /// What the embedded PDF engine does with raw LaTeX (`pdf-fallback`).
+    pub pdf_fallback: Option<PdfFallback>,
+    /// Live citation and cross-reference fields in DOCX output
+    /// (`docx-live-fields`).
+    pub docx_live_fields: Option<bool>,
     /// The files to put in the document head (`include-in-header`).
     pub include_in_header: Vec<String>,
     /// Project-level style sheets (`css`).
@@ -207,10 +249,11 @@ pub struct ResolvedConfig {
     pub reference_doc: Option<String>,
     /// The bibliography files (`bibliography`).
     pub bibliography: Vec<String>,
-    /// The JSON filters (`filters` entries that are not Lua).
+    /// The JSON filters. These are each `filters` entry with `type: json` or
+    /// another type, and each entry with no type that does not end with `.lua`.
     pub filters: Vec<String>,
-    /// The Lua filters (`filters` entries that end with `.lua`, and
-    /// `lua-filters`).
+    /// The Lua filters. These are each `filters` entry with `type: lua`, each
+    /// entry with no type that ends with `.lua`, and `lua-filters`.
     pub lua_filters: Vec<String>,
     /// The metadata values (`metadata`).
     pub metadata: BTreeMap<String, String>,
@@ -233,105 +276,6 @@ impl ResolvedConfig {
     /// multi-target build settings (`chapters` or `targets`).
     pub fn is_multi_target(&self) -> bool {
         !self.chapters.is_empty() || !self.targets.is_empty()
-    }
-
-    /// Returns each key with a value that the command line applies only
-    /// from a trusted file. These are the keys of [`UNSAFE_KEYS`], and
-    /// `from (x_include)` when `from` turns on the `x_include` extension.
-    pub fn unsafe_keys_present(&self) -> Vec<&'static str> {
-        let mut keys = Vec::new();
-        let has_filters = !self.filters.is_empty()
-            || (!self.lua_filters.is_empty() && self.origins.contains_key("filters"));
-        let has_lua_filters = !self.lua_filters.is_empty()
-            && (self.origins.contains_key("lua-filters") || !self.origins.contains_key("filters"));
-        let present = [
-            ("filters", has_filters),
-            ("lua-filters", has_lua_filters),
-            (
-                "output-file",
-                self.output_file.is_some()
-                    || self
-                        .targets
-                        .iter()
-                        .any(|target| target.output_file.is_some()),
-            ),
-            ("output-dir", self.output_dir.is_some()),
-            (
-                "reference-doc",
-                self.reference_doc.is_some()
-                    || self
-                        .targets
-                        .iter()
-                        .any(|target| target.reference_doc.is_some()),
-            ),
-            ("csl", self.csl.is_some()),
-            ("bibliography", !self.bibliography.is_empty()),
-            (
-                "template",
-                self.template.is_some()
-                    || self.targets.iter().any(|target| target.template.is_some()),
-            ),
-            (
-                "css",
-                !self.css.is_empty() || self.targets.iter().any(|target| !target.css.is_empty()),
-            ),
-            ("include-in-header", !self.include_in_header.is_empty()),
-            (
-                "syntax-definitions",
-                !self.syntax_definitions.is_empty()
-                    || self
-                        .targets
-                        .iter()
-                        .any(|target| !target.syntax_definitions.is_empty()),
-            ),
-            (
-                "pdf-engine",
-                self.pdf_engine
-                    .as_deref()
-                    .is_some_and(|engine| engine != EMBEDDED_PDF_ENGINE),
-            ),
-            (
-                "from (x_include)",
-                self.from.as_deref().is_some_and(enables_include),
-            ),
-            (
-                "from (x_charts)",
-                self.from.as_deref().is_some_and(enables_charts),
-            ),
-        ];
-        for (key, is_present) in present {
-            if is_present {
-                keys.push(key);
-            }
-        }
-        for (name, key) in RAW_TEMPLATE_KEYS.iter().zip(RAW_VARIABLE_KEYS) {
-            if self.variables.contains_key(*name) {
-                keys.push(*key);
-            }
-        }
-        keys
-    }
-
-    /// Removes untrusted book/target file and style settings (`template`, `css`,
-    /// and per-target `output-file`, `css`, `template`, `reference-doc`).
-    pub fn restrict_book_targets(&mut self) {
-        self.template = None;
-        self.css.clear();
-        self.syntax_definitions.clear();
-        let mut origins = BTreeMap::new();
-        for (k, v) in std::mem::take(&mut self.origins) {
-            if k != "template" && k != "css" && k != "syntax-definitions" {
-                origins.insert(k, v);
-            }
-        }
-        self.origins = origins;
-        for target in &mut self.targets {
-            target.output_file = None;
-            target.css.clear();
-            target.template = None;
-            target.reference_doc = None;
-            target.syntax_definitions.clear();
-        }
     }
 }
 
@@ -392,16 +336,26 @@ fn extension_changes(spec: &str) -> impl Iterator<Item = (bool, &str)> {
     })
 }
 
+/// The result of the search for a project file.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Discovery {
+    /// The project file, or `None` when the search found none.
+    pub path: Option<String>,
+    /// Each project file name on the way that is not a regular file, such
+    /// as a FIFO or a link to a FIFO. The search skipped it.
+    pub skipped: Vec<String>,
+}
+
 /// Finds the project file for a folder.
 ///
 /// The function checks `weavon.yaml` and then `.weavon.yaml` in
 /// `start_dir` and in each parent folder. It stops after the folder that
 /// holds `.git`, after the home folder (`HOME` or `USERPROFILE`), or at the
 /// root. A relative `start_dir` starts at the working folder of the host
-/// when the host knows it. Each check goes through [`Host::path_kind`], so
-/// the sandbox applies. The caller checks the owner and the permissions of
-/// the file that it gets.
-pub fn discover_config_path(start_dir: &str, host: &mut dyn Host) -> Option<String> {
+/// when the host knows it. Each check goes through the host, so the
+/// sandbox applies. A file that is not a regular file, such as a FIFO, does
+/// not count, and the result names it in [`Discovery::skipped`].
+pub fn discover_config_path(start_dir: &str, host: &mut dyn Host) -> Discovery {
     let mut dir = if is_absolute_path(start_dir) {
         start_dir.to_owned()
     } else {
@@ -416,35 +370,49 @@ pub fn discover_config_path(start_dir: &str, host: &mut dyn Host) -> Option<Stri
         .find(|value| !value.is_empty())
         .map(|value| join_path("", &value))
         .filter(|value| value != "/");
-    loop {
+    let mut skipped = Vec::new();
+    let path = loop {
+        let mut found = None;
         for name in CONFIG_FILE_NAMES {
             let path = join_path(&dir, name);
-            if matches!(host.path_kind(&path, true), Ok(PathKind::File)) {
-                return Some(path);
+            let kind = host.path_kind(&path, false);
+            let regular = match kind {
+                Ok(PathKind::SymbolicLink) => host
+                    .canonical_path(&path)
+                    .is_ok_and(|target| matches!(host.is_regular_file(&target), Ok(true))),
+                _ => matches!(host.is_regular_file(&path), Ok(true)),
+            };
+            if regular {
+                found = Some(path);
+                break;
             }
+            if matches!(kind, Ok(PathKind::File | PathKind::SymbolicLink)) {
+                skipped.push(path);
+            }
+        }
+        if found.is_some() {
+            break found;
         }
         let git = join_path(&dir, ".git");
         if matches!(
             host.path_kind(&git, false),
             Ok(PathKind::Directory | PathKind::File | PathKind::SymbolicLink)
-        ) {
-            return None;
-        }
-        if home.as_deref() == Some(join_path("", &dir).as_str()) {
-            return None;
-        }
-        if matches!(dir.as_str(), "/" | "" | "." | "..") || dir.ends_with("/..") {
-            return None;
+        ) || home.as_deref() == Some(join_path("", &dir).as_str())
+            || matches!(dir.as_str(), "/" | "" | "." | "..")
+            || dir.ends_with("/..")
+        {
+            break None;
         }
         let parent = match parent_dir(&dir) {
             parent if parent.is_empty() => ".".to_owned(),
             parent => parent,
         };
         if parent == dir {
-            return None;
+            break None;
         }
         dir = parent;
-    }
+    };
+    Discovery { path, skipped }
 }
 
 /// Reads a project file and applies a profile.
@@ -459,22 +427,41 @@ pub fn discover_config_path(start_dir: &str, host: &mut dyn Host) -> Option<Stri
 /// profile name gets a "did you mean?" hint. An unknown key gives a warning
 /// in [`ResolvedConfig::unknown_key_warnings`].
 ///
-/// A relative path of `filters`, `lua-filters`, `csl`, `reference-doc`,
-/// `bibliography`, `include-in-header`, `output-file` and `output-dir`
-/// starts at the folder of the project file. A JSON filter with no folder part (for example
-/// `pandoc-crossref`) stays as it is, so the program search path finds it.
+/// A relative path of `csl`, `reference-doc`, `bibliography`,
+/// `include-in-header`, `template`, `css`, `syntax-definitions`,
+/// `chapters`, `output-file` and `output-dir` starts at the folder of the
+/// project file. So does each `lua-filters` path, and a script path with a
+/// folder part in `from`, `to`, `filters` and `pdf-engine`. A script name
+/// with no folder part in `from`, `to` and `filters` (for example
+/// `pandoc-crossref` or `custom.lua`) starts at that folder when a file of
+/// that name is there. Else it stays as it is, so the search of the
+/// converter finds it in the data folder or on the program search path.
 pub fn load_project_config(
     path: &str,
     profile: Option<&str>,
     host: &mut dyn Host,
 ) -> weavon_core::Result<ResolvedConfig> {
-    let bytes = host
-        .read_file_limited(path, MAX_CONFIG_BYTES)
-        .map_err(|error| Error::Option(format!("{path}: {error}").into()))?;
-    let text = String::from_utf8(bytes)
+    ProjectFile::read(path, host)?.parse(profile, host)
+}
+
+fn parse_project_text(
+    path: &str,
+    bytes: &[u8],
+    profile: Option<&str>,
+) -> weavon_core::Result<ResolvedConfig> {
+    let text = std::str::from_utf8(bytes)
         .map_err(|_| Error::Option(format!("{path}: the file is not valid UTF-8").into()))?;
-    let root = weavon_yaml::parse_single(&text, weavon_yaml::Limits::default())
+    let root = weavon_yaml::parse_single(text, weavon_yaml::Limits::default())
         .map_err(|error| Error::Option(format!("{path}: {error}").into()))?;
+    if let Some((line, control)) = control_character(&root, false) {
+        return Err(Error::Option(
+            format!(
+                "{path}: line {line}: the file has the control character U+{:04X}",
+                u32::from(control)
+            )
+            .into(),
+        ));
+    }
     let mut config = ResolvedConfig {
         config_path: Some(path.to_owned()),
         ..ResolvedConfig::default()
@@ -549,17 +536,41 @@ pub fn load_project_config(
             }
         }
     }
-    resolve_paths(&mut config, &parent_dir(path));
     Ok(config)
 }
 
 /// Makes each relative path of the file start at the folder of the file.
-fn resolve_paths(config: &mut ResolvedConfig, dir: &str) {
+fn resolve_paths(config: &mut ResolvedConfig, dir: &str, host: &mut dyn Host) {
     let resolve = |value: &mut String| {
         if !value.is_empty() && value != "-" && !is_absolute_path(value) && !is_url(value) {
             *value = join_path(dir, value);
         }
     };
+    let mut script = |value: &mut String| {
+        if value.contains(['/', '\\']) {
+            resolve(value);
+            if !value.contains(['/', '\\']) {
+                *value = format!("./{value}");
+            }
+        } else if !value.is_empty() && host.file_exists(&join_path(dir, value)) {
+            *value = join_path(dir, value);
+        }
+    };
+    for format in [&mut config.from, &mut config.to].into_iter().flatten() {
+        if let FormatValue::Script(spec) = format {
+            let name_len = trust::script_name(spec).len();
+            let (name, changes) = spec.split_at(name_len);
+            let mut name = name.to_owned();
+            script(&mut name);
+            *spec = format!("{name}{changes}");
+        }
+    }
+    if let Some(PdfEngine::Program(program)) = &mut config.pdf_engine
+        && program.contains(['/', '\\'])
+    {
+        script(program);
+    }
+    config.filters.iter_mut().for_each(&mut script);
     let resolve_css = |value: &mut String| {
         if !value.contains('{') {
             resolve(value);
@@ -596,25 +607,34 @@ fn resolve_paths(config: &mut ResolvedConfig, dir: &str) {
         target.css.iter_mut().for_each(resolve_css);
         target.syntax_definitions.iter_mut().for_each(resolve);
     }
-    config
-        .filters
-        .iter_mut()
-        .filter(|filter| filter.contains(['/', '\\']))
-        .for_each(resolve);
-}
-
-/// Returns `true` for a URL with a scheme, for example `https://x.test/a.csl`.
-fn is_url(value: &str) -> bool {
-    value.split_once("://").is_some_and(|(scheme, _)| {
-        scheme.len() > 1
-            && scheme
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
-    })
 }
 
 #[cold]
 #[inline(never)]
+/// Finds the line of the first key, value, or tag with a control
+/// character, which a message would send to the terminal. A value can hold a
+/// tab and a line feed.
+fn control_character(node: &Node, is_key: bool) -> Option<(usize, char)> {
+    let allowed = |c: char| !is_key && matches!(c, '\t' | '\n');
+    let found = node
+        .tag
+        .as_deref()
+        .into_iter()
+        .chain(node.scalar_text())
+        .flat_map(str::chars)
+        .find(|&c| c.is_control() && !allowed(c));
+    if let Some(c) = found {
+        return Some((node.mark.line, c));
+    }
+    match &node.kind {
+        Kind::Scalar { .. } => None,
+        Kind::Sequence(items) => items.iter().find_map(|item| control_character(item, false)),
+        Kind::Mapping(entries) => entries.iter().find_map(|(key, value)| {
+            control_character(key, true).or_else(|| control_character(value, false))
+        }),
+    }
+}
+
 fn type_error(path: &str, key: &str, node: &Node, expected: &str) -> BoxError {
     BoxError(Box::new(Error::Option(
         format!(
@@ -857,11 +877,11 @@ fn apply(
 ) -> Result<()> {
     let name = match key {
         "from" | "reader" => {
-            config.from = Some(text(path, key, node)?);
+            config.from = Some(FormatValue::parse(&text(path, key, node)?));
             "from"
         }
         "to" | "writer" => {
-            config.to = Some(text(path, key, node)?);
+            config.to = Some(FormatValue::parse(&text(path, key, node)?));
             "to"
         }
         "standalone" => {
@@ -909,7 +929,32 @@ fn apply(
             key
         }
         "pdf-engine" => {
-            config.pdf_engine = Some(text(path, key, node)?);
+            config.pdf_engine = Some(PdfEngine::parse(&text(path, key, node)?));
+            key
+        }
+        "pdf-preset" => {
+            config.pdf_preset = Some(text(path, key, node)?);
+            key
+        }
+        "pdf-standard" => {
+            config.pdf_standard = Some(texts(path, key, node)?.join(","));
+            key
+        }
+        "pdf-fallback" => {
+            let value = text(path, key, node)?;
+            config.pdf_fallback = Some(PdfFallback::parse(&value).ok_or_else(|| {
+                BoxError(Box::new(Error::Option(
+                    format!(
+                        "{path}: line {}: unknown `pdf-fallback` value '{value}'. The values are off, fragment and document.",
+                        node.mark.line
+                    )
+                    .into(),
+                )))
+            })?);
+            key
+        }
+        "docx-live-fields" => {
+            config.docx_live_fields = Some(flag(path, key, node)?);
             key
         }
         "include-in-header" => {
@@ -1096,8 +1141,9 @@ pub fn format_resolved_config(cfg: &ResolvedConfig) -> String {
     };
     let flag = |value: Option<bool>| value.map(|v| v.to_string());
     let number = |value: Option<usize>| value.map(|v| v.to_string());
-    scalar(&mut out, "from", cfg.from.clone(), false);
-    scalar(&mut out, "to", cfg.to.clone(), false);
+    let format = |value: &Option<FormatValue>| value.as_ref().map(|f| f.as_str().to_owned());
+    scalar(&mut out, "from", format(&cfg.from), false);
+    scalar(&mut out, "to", format(&cfg.to), false);
     scalar(&mut out, "standalone", flag(cfg.standalone), true);
     scalar(&mut out, "output-file", cfg.output_file.clone(), false);
     scalar(&mut out, "output-dir", cfg.output_dir.clone(), false);
@@ -1105,7 +1151,29 @@ pub fn format_resolved_config(cfg: &ResolvedConfig) -> String {
     scalar(&mut out, "search", flag(cfg.search), true);
     scalar(&mut out, "toc", flag(cfg.toc), true);
     scalar(&mut out, "number-sections", flag(cfg.number_sections), true);
-    scalar(&mut out, "pdf-engine", cfg.pdf_engine.clone(), false);
+    scalar(
+        &mut out,
+        "pdf-engine",
+        cfg.pdf_engine
+            .as_ref()
+            .map(|engine| engine.as_str().to_owned()),
+        false,
+    );
+    scalar(&mut out, "pdf-preset", cfg.pdf_preset.clone(), false);
+    scalar(&mut out, "pdf-standard", cfg.pdf_standard.clone(), false);
+    scalar(
+        &mut out,
+        "pdf-fallback",
+        cfg.pdf_fallback
+            .map(|fallback| fallback.as_str().to_owned()),
+        false,
+    );
+    scalar(
+        &mut out,
+        "docx-live-fields",
+        flag(cfg.docx_live_fields),
+        true,
+    );
     scalar(&mut out, "columns", number(cfg.columns), true);
     scalar(&mut out, "wrap", cfg.wrap.clone(), false);
     scalar(&mut out, "clean", flag(cfg.clean), true);

@@ -1,13 +1,17 @@
 //! `weavon diff`: a semantic diff of two documents (ADR 34 item 7).
 
+use std::collections::HashMap;
 use std::io::IsTerminal;
 
-use weavon::ast::Pandoc;
+use weavon::ast::Text;
 use weavon::ast::diff::{DiffOptions, DiffStats, diff_documents, render_criticmarkup_diff};
+use weavon::ast::walk::{VisitorMut, walk_mut};
+use weavon::ast::{Inline, Pandoc};
 use weavon::{
-    CompatMode, Context, Error, Extension, Output, Result, WriterOptions, default_extensions,
-    formats,
+    CompatMode, Context, Error, Extension, MediaBag, Output, Result, WriterOptions,
+    default_extensions, formats,
 };
+use weavon_archive::media::{hashed_media_path, sha1_hex};
 
 use super::args::{Arg, Args};
 use super::document::{LoadOptions, load, native_context, note, write_output};
@@ -107,13 +111,6 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
             "weavon diff: give two inputs, OLD and NEW.\nTry weavon diff --help for more information.",
         ));
     };
-    let read = |path: &str, format: Option<String>| -> Result<Pandoc> {
-        let options = LoadOptions {
-            from: format,
-            ..LoadOptions::default()
-        };
-        Ok(load(Some(path), &options, &mut native_context())?.doc)
-    };
     // A binary output to a terminal fails before any read or render.
     let format = to.unwrap_or_else(|| DiffFormat::for_output(output.as_deref()));
     let binary = match format {
@@ -129,13 +126,30 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
             "Cannot write {name} output to terminal.\nSpecify an output file using the -o option."
         )));
     }
+    let mut media = MediaNames::new(binary.is_some());
+    let mut read = |path: &str, format: Option<String>| -> Result<Pandoc> {
+        let options = LoadOptions {
+            from: format,
+            ..LoadOptions::default()
+        };
+        let mut context = native_context();
+        let mut doc = load(Some(path), &options, &mut context)?.doc;
+        walk_mut(
+            &mut doc,
+            &mut NameMedia {
+                from: &context.media,
+                names: &mut media,
+            },
+        );
+        Ok(doc)
+    };
     let old = read(old_path, from_old.or_else(|| from.clone()))?;
     let new = read(new_path, from_new.or(from))?;
     let result = diff_documents(&old, &new, &options);
     if stats {
         note(&stats_line(&result.stats));
     }
-    let bytes = render(&result.document, format, standalone)?;
+    let bytes = render(&result.document, format, standalone, media.bag)?;
     write_output(output.as_deref(), &bytes)?;
     let differs = old.meta != new.meta
         || result.stats.blocks_added > 0
@@ -144,6 +158,59 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         || result.stats.words_added > 0
         || result.stats.words_removed > 0;
     Ok(if exit_code && differs { 1 } else { 0 })
+}
+
+/// The output name of each image of the two inputs, and the media of the
+/// output. Equal bytes get one name, so an image that only moved or got a new
+/// name is no change. A package output names each image by its content hash.
+/// A text output keeps the input path, and a path that the other input uses
+/// for different bytes becomes the hash name.
+struct MediaNames {
+    hashed: bool,
+    by_digest: HashMap<String, Text>,
+    bag: MediaBag,
+}
+
+impl MediaNames {
+    fn new(hashed: bool) -> Self {
+        Self {
+            hashed,
+            by_digest: HashMap::new(),
+            bag: MediaBag::default(),
+        }
+    }
+
+    fn name(&mut self, url: &str, item: &weavon::MediaItem) -> Text {
+        let digest = sha1_hex(&item.contents);
+        if let Some(name) = self.by_digest.get(&digest) {
+            return name.clone();
+        }
+        let name: Text = if self.hashed || self.bag.get(url).is_some() {
+            hashed_media_path(url, &item.contents)
+        } else {
+            url.into()
+        };
+        self.bag.insert(name.clone(), item.clone());
+        self.by_digest.insert(digest, name.clone());
+        name
+    }
+}
+
+struct NameMedia<'a> {
+    from: &'a MediaBag,
+    names: &'a mut MediaNames,
+}
+
+impl VisitorMut for NameMedia<'_> {
+    fn inline(&mut self, inline: &mut Inline) {
+        let Inline::Image(image) = inline else {
+            return;
+        };
+        let target = &mut image.2;
+        if let Some(item) = self.from.get(&target.url) {
+            target.url = self.names.name(&target.url, item);
+        }
+    }
 }
 
 fn stats_line(stats: &DiffStats) -> String {
@@ -158,7 +225,9 @@ fn stats_line(stats: &DiffStats) -> String {
     )
 }
 
-fn render(doc: &Pandoc, format: DiffFormat, standalone: bool) -> Result<Vec<u8>> {
+fn render(doc: &Pandoc, format: DiffFormat, standalone: bool, media: MediaBag) -> Result<Vec<u8>> {
+    let mut context = native_context();
+    context.media = media;
     let (writer, extra) = match format {
         DiffFormat::CriticMarkup => {
             let mut text = render_criticmarkup_diff(doc);
@@ -176,14 +245,9 @@ fn render(doc: &Pandoc, format: DiffFormat, standalone: bool) -> Result<Vec<u8>>
         DiffFormat::Pdf => {
             let mut options = WriterOptions::default();
             options.native_features = true;
-            return weavon_pdf::write_embedded_pdf_from_writer_options(
-                doc,
-                &options,
-                &mut native_context(),
-            );
+            return weavon_pdf::write_embedded_pdf_from_writer_options(doc, &options, &mut context);
         }
     };
-    let mut context = native_context();
     let mut options = WriterOptions::default();
     options.extensions = default_extensions(writer);
     options.native_features = true;
@@ -251,8 +315,13 @@ mod tests {
             blocks: vec![para("Kept."), para("Added."), para("Extra.")],
         };
         let diff = diff_documents(&old, &new, &DiffOptions::default());
-        let html =
-            String::from_utf8(render(&diff.document, DiffFormat::Html, true).unwrap()).unwrap();
+        let rendered = render(
+            &diff.document,
+            DiffFormat::Html,
+            true,
+            weavon::MediaBag::default(),
+        );
+        let html = String::from_utf8(rendered.unwrap()).unwrap();
         assert!(html.contains("<div class=\"insertion\">"), "{html}");
         assert!(html.contains("<div class=\"deletion\">"), "{html}");
         assert!(html.contains(".insertion"), "{html}");

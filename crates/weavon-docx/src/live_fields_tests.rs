@@ -409,7 +409,7 @@ fn native_reader_takes_zotero_and_mendeley_fields_split_over_runs() {
 }
 
 #[test]
-fn compat_reader_applies_the_pandoc_3_13_citation_rules() {
+fn compat_reader_applies_the_pandoc_citation_rules() {
     let body = [
         field("lower", &["addin ZOTERO_ITEM CSL_CITATION {\"citationItems\":[{\"id\":\"a\"}]}"], "(X)"),
         field(

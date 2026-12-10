@@ -48,16 +48,17 @@
 //! assert_eq!(render_criticmarkup_diff(&result.document), "a {~~red~>blue~~} door");
 //! ```
 
-use std::collections::HashSet;
-use std::collections::hash_map::DefaultHasher;
 use std::fmt::{self, Write as _};
-use std::hash::{Hash, Hasher};
 use std::mem::discriminant;
 
-use crate::walk::{Visitor, Walkable};
+use crate::align::{
+    Budget, Edit, MIN_SIMILARITY_PERCENT, NoteBodies, SearchLimits, SpacelessTokens,
+    StructuralHash, contains_spaceless_script, dice_percent, key, myers, word_bag, word_count,
+};
+use crate::walk::Walkable;
 use crate::{
-    Alignment, Attr, Block, Caption, Cell, Citation, ColSpec, ColWidth, Format, Inline, Pandoc,
-    QuoteType, Row, Table, TableBody, TableFoot, TableHead, Text,
+    Alignment, Attr, Block, Caption, Cell, Inline, Pandoc, QuoteType, Row, Table, TableBody,
+    TableFoot, TableHead, Text,
 };
 
 /// The class of an inserted `Span` or `Div`.
@@ -169,15 +170,9 @@ fn run(
         words_added: 0,
         words_removed: 0,
         changes: 0,
-        budget: Budget {
-            left: TOTAL_WORK,
-            since_check: 0,
-            check,
-            stopped: false,
-        },
+        budget: Budget::new(TOTAL_WORK, check),
     };
-    differ.budget.stopped = !(differ.budget.check)();
-    let (blocks, counts) = if differ.budget.stopped {
+    let (blocks, counts) = if differ.budget.stopped() {
         (Vec::new(), Counts::default())
     } else {
         differ.blocks(&old.blocks, &new.blocks)
@@ -196,158 +191,19 @@ fn run(
             words_removed: differ.words_removed,
         },
     };
-    (result, differ.budget.stopped)
+    (result, differ.budget.stopped())
 }
 
 // ---------------------------------------------------------------------------
 // Alignment
 
-/// The maximum edit distance that the Myers search finds. The trace of the
-/// search holds at most this number squared entries (4 MiB).
-const MAX_EDIT_DISTANCE: usize = 1024;
-/// The maximum number of comparisons and diagonal steps of one search.
-const MAX_WORK: usize = 20_000_000;
-/// The maximum number of steps of all searches of one diff. Each search has
-/// its own limit of [`MAX_WORK`], so this limit stops a diff with many large
-/// searches.
+const SEARCH: SearchLimits = SearchLimits {
+    max_edit_distance: 1024,
+    max_work: 20_000_000,
+};
 const TOTAL_WORK: usize = 200_000_000;
-/// The number of steps between two calls of the check.
-const CHECK_INTERVAL: usize = 1 << 16;
-
-/// The work budget of one diff, shared by all its searches.
-struct Budget<'c> {
-    /// The steps left for all searches.
-    left: usize,
-    /// The steps since the last call of `check`.
-    since_check: usize,
-    check: &'c mut dyn FnMut() -> bool,
-    /// `true` after `check` returned `false`.
-    stopped: bool,
-}
-
-impl Budget<'_> {
-    /// Spends `steps`. Returns `false` when the budget is empty or when the
-    /// check stops the diff.
-    fn spend(&mut self, steps: usize) -> bool {
-        if self.stopped {
-            return false;
-        }
-        self.since_check += steps;
-        if self.since_check >= CHECK_INTERVAL {
-            self.since_check = 0;
-            if !(self.check)() {
-                self.stopped = true;
-                return false;
-            }
-        }
-        match self.left.checked_sub(steps) {
-            Some(left) => {
-                self.left = left;
-                true
-            }
-            None => {
-                self.left = 0;
-                false
-            }
-        }
-    }
-}
 /// The number of new items that the pairing examines for each old item.
 const PAIR_WINDOW: usize = 4;
-/// The minimum word similarity (Dice coefficient) of a pair, in percent.
-const MIN_SIMILARITY_PERCENT: usize = 40;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Edit {
-    Same,
-    Old,
-    New,
-}
-
-/// Finds a shortest edit script from `n` old items to `m` new items with the
-/// Myers algorithm. Returns `None` when the search exceeds its budget or the
-/// shared budget of the diff.
-fn myers(
-    n: usize,
-    m: usize,
-    budget: &mut Budget<'_>,
-    mut eq: impl FnMut(usize, usize) -> bool,
-) -> Option<Vec<Edit>> {
-    let max_d = (n + m).min(MAX_EDIT_DISTANCE);
-    // Row `d` of the trace starts at `d * d` and holds the furthest `x` of
-    // each diagonal `k` in `-d..=d`, at index `k + d`.
-    let mut trace: Vec<u32> = Vec::new();
-    let mut work = 0usize;
-    let row = |trace: &[u32], d: usize, k: isize| -> usize {
-        let index = d * d + usize::try_from(k + d as isize).unwrap_or(0);
-        trace[index] as usize
-    };
-    let mut end = None;
-    'search: for d in 0..=max_d {
-        let di = d as isize;
-        trace.resize(trace.len() + 2 * d + 1, 0);
-        let mut k = -di;
-        while k <= di {
-            let mut x = if d == 0 {
-                0
-            } else if k == -di || (k != di && row(&trace, d - 1, k - 1) < row(&trace, d - 1, k + 1))
-            {
-                row(&trace, d - 1, k + 1)
-            } else {
-                row(&trace, d - 1, k - 1) + 1
-            };
-            let mut y = usize::try_from(x as isize - k).unwrap_or(0);
-            while x < n && y < m && eq(x, y) {
-                x += 1;
-                y += 1;
-                work += 1;
-                if !budget.spend(1) {
-                    return None;
-                }
-            }
-            work += 1;
-            if work > MAX_WORK || !budget.spend(1) {
-                return None;
-            }
-            trace[d * d + (k + di) as usize] = u32::try_from(x).ok()?;
-            if x >= n && y >= m {
-                end = Some(d);
-                break 'search;
-            }
-            k += 2;
-        }
-    }
-    let total = end?;
-    let mut edits = Vec::with_capacity(n + m);
-    let (mut x, mut y) = (n, m);
-    for d in (1..=total).rev() {
-        let di = d as isize;
-        let k = x as isize - y as isize;
-        let prev_k =
-            if k == -di || (k != di && row(&trace, d - 1, k - 1) < row(&trace, d - 1, k + 1)) {
-                k + 1
-            } else {
-                k - 1
-            };
-        let prev_x = row(&trace, d - 1, prev_k);
-        let prev_y = usize::try_from(prev_x as isize - prev_k).unwrap_or(0);
-        while x > prev_x && y > prev_y {
-            edits.push(Edit::Same);
-            x -= 1;
-            y -= 1;
-        }
-        if x == prev_x {
-            edits.push(Edit::New);
-        } else {
-            edits.push(Edit::Old);
-        }
-        x = prev_x;
-        y = prev_y;
-    }
-    edits.extend(std::iter::repeat_n(Edit::Same, x));
-    edits.reverse();
-    Some(edits)
-}
 
 /// One step of an alignment.
 enum Step<'a, T> {
@@ -372,7 +228,7 @@ impl<T> Copy for Step<'_, T> {}
 /// Aligns two lists. `pair` tells if an old item and a new item between two
 /// matches are one changed item. Its last argument is `true` when the gap has
 /// exactly one old item and one new item.
-fn align<'a, T: PartialEq + DiffHash>(
+fn align<'a, T: PartialEq + StructuralHash>(
     old: &'a [T],
     new: &'a [T],
     pair: &mut dyn FnMut(&T, &T, bool) -> bool,
@@ -385,7 +241,7 @@ fn align<'a, T: PartialEq + DiffHash>(
         .count();
     let (n, m) = (old.len() - prefix - suffix, new.len() - prefix - suffix);
     budget.spend(old.len() + new.len());
-    if budget.stopped {
+    if budget.stopped() {
         return Vec::new();
     }
     if n == 0 && m == 0 {
@@ -398,11 +254,17 @@ fn align<'a, T: PartialEq + DiffHash>(
     } else if m == 0 {
         vec![Edit::Old; n]
     } else {
-        let old_keys: Vec<u64> = old_mid.iter().map(key).collect();
-        let new_keys: Vec<u64> = new_mid.iter().map(key).collect();
+        let old_keys: Vec<u64> = old_mid
+            .iter()
+            .map(|item| key(item, NoteBodies::Hash))
+            .collect();
+        let new_keys: Vec<u64> = new_mid
+            .iter()
+            .map(|item| key(item, NoteBodies::Hash))
+            .collect();
         let same = |i: usize, j: usize| old_keys[i] == new_keys[j] && old_mid[i] == new_mid[j];
-        let edits = myers(n, m, budget, same);
-        if budget.stopped {
+        let edits = myers(n, m, SEARCH, budget, same);
+        if budget.stopped() {
             return Vec::new();
         }
         edits.unwrap_or_else(|| {
@@ -465,361 +327,6 @@ fn pair_gap<'a, T>(
     steps.extend(new[next..].iter().map(Step::New));
 }
 
-/// Structural fingerprint consistent with `PartialEq` (including case-insensitive
-/// [`Format`] comparison and signed-zero [`ColWidth`] equality).
-trait DiffHash {
-    fn diff_hash<H: Hasher>(&self, state: &mut H);
-}
-
-impl DiffHash for Format {
-    fn diff_hash<H: Hasher>(&self, state: &mut H) {
-        weavon_ast_core::case_fold::hash_case_fold(self.as_str(), state);
-    }
-}
-
-impl DiffHash for ColWidth {
-    fn diff_hash<H: Hasher>(&self, state: &mut H) {
-        match *self {
-            ColWidth::ColWidth(w) => {
-                0u8.hash(state);
-                let bits = if w == 0.0 {
-                    0.0f64.to_bits()
-                } else {
-                    w.to_bits()
-                };
-                bits.hash(state);
-            }
-            ColWidth::ColWidthDefault => 1u8.hash(state),
-        }
-    }
-}
-
-impl DiffHash for ColSpec {
-    fn diff_hash<H: Hasher>(&self, state: &mut H) {
-        self.align.hash(state);
-        self.width.diff_hash(state);
-    }
-}
-
-impl<T: DiffHash> DiffHash for [T] {
-    fn diff_hash<H: Hasher>(&self, state: &mut H) {
-        self.len().hash(state);
-        for item in self {
-            item.diff_hash(state);
-        }
-    }
-}
-
-impl<T: DiffHash> DiffHash for Vec<T> {
-    fn diff_hash<H: Hasher>(&self, state: &mut H) {
-        self.as_slice().diff_hash(state);
-    }
-}
-
-impl<T: DiffHash> DiffHash for Option<T> {
-    fn diff_hash<H: Hasher>(&self, state: &mut H) {
-        match self {
-            None => 0u8.hash(state),
-            Some(value) => {
-                1u8.hash(state);
-                value.diff_hash(state);
-            }
-        }
-    }
-}
-
-impl DiffHash for Citation {
-    fn diff_hash<H: Hasher>(&self, state: &mut H) {
-        self.id.hash(state);
-        self.prefix.diff_hash(state);
-        self.suffix.diff_hash(state);
-        self.mode.hash(state);
-        self.note_num.hash(state);
-        self.hash.hash(state);
-    }
-}
-
-impl DiffHash for Caption {
-    fn diff_hash<H: Hasher>(&self, state: &mut H) {
-        self.short.diff_hash(state);
-        self.long.diff_hash(state);
-    }
-}
-
-impl DiffHash for Cell {
-    fn diff_hash<H: Hasher>(&self, state: &mut H) {
-        self.attr.hash(state);
-        self.align.hash(state);
-        self.row_span.hash(state);
-        self.col_span.hash(state);
-        self.content.diff_hash(state);
-    }
-}
-
-impl DiffHash for Row {
-    fn diff_hash<H: Hasher>(&self, state: &mut H) {
-        self.attr.hash(state);
-        self.cells.diff_hash(state);
-    }
-}
-
-impl DiffHash for TableHead {
-    fn diff_hash<H: Hasher>(&self, state: &mut H) {
-        self.attr.hash(state);
-        self.rows.diff_hash(state);
-    }
-}
-
-impl DiffHash for TableBody {
-    fn diff_hash<H: Hasher>(&self, state: &mut H) {
-        self.attr.hash(state);
-        self.row_head_columns.hash(state);
-        self.head.diff_hash(state);
-        self.body.diff_hash(state);
-    }
-}
-
-impl DiffHash for TableFoot {
-    fn diff_hash<H: Hasher>(&self, state: &mut H) {
-        self.attr.hash(state);
-        self.rows.diff_hash(state);
-    }
-}
-
-impl DiffHash for Table {
-    fn diff_hash<H: Hasher>(&self, state: &mut H) {
-        self.attr.hash(state);
-        self.caption.diff_hash(state);
-        self.col_specs.diff_hash(state);
-        self.head.diff_hash(state);
-        self.bodies.diff_hash(state);
-        self.foot.diff_hash(state);
-    }
-}
-
-impl DiffHash for Inline {
-    fn diff_hash<H: Hasher>(&self, state: &mut H) {
-        discriminant(self).hash(state);
-        match self {
-            Inline::Str(text) => text.hash(state),
-            Inline::Emph(inlines)
-            | Inline::Underline(inlines)
-            | Inline::Strong(inlines)
-            | Inline::Strikeout(inlines)
-            | Inline::Superscript(inlines)
-            | Inline::Subscript(inlines)
-            | Inline::SmallCaps(inlines) => inlines.diff_hash(state),
-            Inline::Quoted(quote, inlines) => {
-                quote.hash(state);
-                inlines.diff_hash(state);
-            }
-            Inline::Cite(b) => {
-                b.0.diff_hash(state);
-                b.1.diff_hash(state);
-            }
-            Inline::Code(b) => {
-                b.0.hash(state);
-                b.1.hash(state);
-            }
-            Inline::Space | Inline::SoftBreak | Inline::LineBreak => {}
-            Inline::Math(math_type, text) => {
-                math_type.hash(state);
-                text.hash(state);
-            }
-            Inline::RawInline(b) => {
-                b.0.diff_hash(state);
-                b.1.hash(state);
-            }
-            Inline::Link(b) | Inline::Image(b) => {
-                b.0.hash(state);
-                b.1.diff_hash(state);
-                b.2.hash(state);
-            }
-            Inline::Note(blocks) => blocks.diff_hash(state),
-            Inline::Span(b) => {
-                b.0.hash(state);
-                b.1.diff_hash(state);
-            }
-        }
-    }
-}
-
-impl DiffHash for Block {
-    fn diff_hash<H: Hasher>(&self, state: &mut H) {
-        discriminant(self).hash(state);
-        match self {
-            Block::Plain(inlines) | Block::Para(inlines) => inlines.diff_hash(state),
-            Block::LineBlock(lines) => lines.diff_hash(state),
-            Block::CodeBlock(b) => {
-                b.0.hash(state);
-                b.1.hash(state);
-            }
-            Block::RawBlock(b) => {
-                b.0.diff_hash(state);
-                b.1.hash(state);
-            }
-            Block::BlockQuote(blocks) => blocks.diff_hash(state),
-            Block::OrderedList(b) => {
-                b.0.hash(state);
-                b.1.diff_hash(state);
-            }
-            Block::BulletList(items) => items.diff_hash(state),
-            Block::DefinitionList(items) => {
-                items.len().hash(state);
-                for (term, defs) in items {
-                    term.diff_hash(state);
-                    defs.diff_hash(state);
-                }
-            }
-            Block::Header(b) => {
-                b.0.hash(state);
-                b.1.hash(state);
-                b.2.diff_hash(state);
-            }
-            Block::HorizontalRule => {}
-            Block::Table(table) => table.diff_hash(state),
-            Block::Figure(b) => {
-                b.0.hash(state);
-                b.1.diff_hash(state);
-                b.2.diff_hash(state);
-            }
-            Block::Div(b) => {
-                b.0.hash(state);
-                b.1.diff_hash(state);
-            }
-        }
-    }
-}
-
-/// A hash of the structure of a value. Equal values have equal keys.
-fn key<T: DiffHash>(value: &T) -> u64 {
-    let mut hasher = DefaultHasher::new();
-    value.diff_hash(&mut hasher);
-    hasher.finish()
-}
-
-// ---------------------------------------------------------------------------
-// Spaceless script tokenization (CJK & Southeast Asian scripts)
-
-fn is_spaceless_script_char(ch: char) -> bool {
-    let cp = ch as u32;
-    if cp < 0x0E00 {
-        return false;
-    }
-    matches!(
-        cp,
-        // Thai, Lao
-        0x0E00..=0x0EFF
-            // Myanmar
-            | 0x1000..=0x109F
-            // Khmer
-            | 0x1780..=0x17FF
-            // CJK Symbols & Punctuation, Hiragana, Katakana, Bopomofo, Kanbun, CJK Ext A, CJK Unified
-            | 0x3000..=0x312F
-            | 0x3190..=0x9FFF
-            // CJK Compatibility Ideographs
-            | 0xF900..=0xFAFF
-            // Fullwidth Forms
-            | 0xFF00..=0xFFEF
-            // CJK Extensions B..F & Compatibility Supplement
-            | 0x20000..=0x2FA1F
-    )
-}
-
-fn is_spaceless_combining(ch: char) -> bool {
-    let cp = ch as u32;
-    if cp < 0x0300 {
-        return false;
-    }
-    matches!(
-        cp,
-        0x0300..=0x036F
-            | 0x0E31
-            | 0x0E33..=0x0E3A
-            | 0x0E47..=0x0E4E
-            | 0x0EB1
-            | 0x0EB3..=0x0EBC
-            | 0x0EC8..=0x0ECE
-            | 0x102B..=0x103E
-            | 0x1056..=0x1059
-            | 0x105E..=0x1060
-            | 0x1062..=0x1064
-            | 0x1067..=0x106D
-            | 0x1071..=0x1074
-            | 0x1082..=0x108D
-            | 0x108F
-            | 0x109A..=0x109D
-            | 0x17B4..=0x17D3
-            | 0x17DD
-            | 0x200C..=0x200D
-            | 0x302A..=0x302F
-            | 0x3099..=0x309A
-            | 0xFE00..=0xFE0F
-            | 0xE0100..=0xE01EF
-    )
-}
-
-fn is_spaceless_virama(ch: char) -> bool {
-    matches!(ch, '\u{1039}' | '\u{17D2}')
-}
-
-fn is_spaceless_virama_consonant(ch: char) -> bool {
-    matches!(ch as u32, 0x1000..=0x1021 | 0x1780..=0x17A2)
-}
-
-fn contains_spaceless_script(text: &str) -> bool {
-    !text.is_ascii() && text.chars().any(is_spaceless_script_char)
-}
-
-struct SpacelessTokens<'a> {
-    text: &'a str,
-    pos: usize,
-}
-
-impl<'a> SpacelessTokens<'a> {
-    fn new(text: &'a str) -> Self {
-        Self { text, pos: 0 }
-    }
-}
-
-impl<'a> Iterator for SpacelessTokens<'a> {
-    type Item = &'a str;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        let rest = self.text.get(self.pos..)?;
-        let first = rest.chars().next()?;
-        let start = self.pos;
-        let mut end = start + first.len_utf8();
-        if is_spaceless_script_char(first) {
-            let mut after_virama = is_spaceless_virama(first);
-            for next in self.text.get(end..).unwrap_or("").chars() {
-                if is_spaceless_combining(next) {
-                    end += next.len_utf8();
-                    if is_spaceless_virama(next) {
-                        after_virama = true;
-                    }
-                    continue;
-                }
-                if after_virama && is_spaceless_virama_consonant(next) {
-                    end += next.len_utf8();
-                    after_virama = false;
-                    continue;
-                }
-                break;
-            }
-        } else {
-            for next in self.text.get(end..).unwrap_or("").chars() {
-                if is_spaceless_script_char(next) {
-                    break;
-                }
-                end += next.len_utf8();
-            }
-        }
-        self.pos = end;
-        self.text.get(start..end)
-    }
-}
-
 fn has_spaceless_str(inlines: &[Inline]) -> bool {
     inlines
         .iter()
@@ -880,104 +387,10 @@ fn merge_adjacent_strs(inlines: &mut Vec<Inline>) {
     *inlines = out;
 }
 
-// ---------------------------------------------------------------------------
-// Words
-
-/// Counts the words, and optionally collects their hashes.
-#[derive(Default)]
-struct Words {
-    count: usize,
-    bag: Option<HashSet<u64>>,
-}
-
-impl Words {
-    fn add(&mut self, text: &str) {
-        for word in text.split_whitespace() {
-            if !contains_spaceless_script(word) {
-                self.count += 1;
-                if let Some(bag) = &mut self.bag {
-                    let mut hasher = DefaultHasher::new();
-                    hasher.write(word.as_bytes());
-                    bag.insert(hasher.finish());
-                }
-                continue;
-            }
-            let mut prev: Option<&str> = None;
-            let mut token_count = 0usize;
-            for token in SpacelessTokens::new(word) {
-                self.count += 1;
-                token_count += 1;
-                if let Some(bag) = &mut self.bag {
-                    if let Some(prev_tok) = prev {
-                        let mut hasher = DefaultHasher::new();
-                        hasher.write(prev_tok.as_bytes());
-                        hasher.write_u8(0);
-                        hasher.write(token.as_bytes());
-                        bag.insert(hasher.finish());
-                    }
-                    if !contains_spaceless_script(token) {
-                        let mut hasher = DefaultHasher::new();
-                        hasher.write(token.as_bytes());
-                        bag.insert(hasher.finish());
-                    }
-                }
-                prev = Some(token);
-            }
-            if token_count == 1
-                && let (Some(bag), Some(single)) = (&mut self.bag, prev)
-            {
-                let mut hasher = DefaultHasher::new();
-                hasher.write(single.as_bytes());
-                bag.insert(hasher.finish());
-            }
-        }
-    }
-}
-
-impl Visitor for Words {
-    fn inline(&mut self, inline: &Inline) {
-        match inline {
-            Inline::Str(text) | Inline::Math(_, text) => self.add(text),
-            Inline::Code(b) => self.add(&b.1),
-            Inline::RawInline(b) => self.add(&b.1),
-            _ => {}
-        }
-    }
-
-    fn block(&mut self, block: &Block) {
-        match block {
-            Block::CodeBlock(b) => self.add(&b.1),
-            Block::RawBlock(b) => self.add(&b.1),
-            _ => {}
-        }
-    }
-}
-
-fn word_count<T: Walkable>(nodes: &[T]) -> usize {
-    let mut words = Words::default();
-    nodes.iter().for_each(|node| node.query(&mut words));
-    words.count
-}
-
-fn word_bag<T: Walkable>(nodes: &[T]) -> HashSet<u64> {
-    let mut words = Words {
-        count: 0,
-        bag: Some(HashSet::new()),
-    };
-    nodes.iter().for_each(|node| node.query(&mut words));
-    words.bag.unwrap_or_default()
-}
-
 /// Returns `true` when the word sets of `a` and `b` have a Dice coefficient
 /// of at least [`MIN_SIMILARITY_PERCENT`].
 fn similar<T: Walkable>(a: &[T], b: &[T]) -> bool {
-    let (a, b) = (word_bag(a), word_bag(b));
-    let total = a.len() + b.len();
-    if total == 0 {
-        return true;
-    }
-    let common = a.intersection(&b).count();
-    200 * common >= MIN_SIMILARITY_PERCENT * total
+    dice_percent(&word_bag(a), &word_bag(b)) >= MIN_SIMILARITY_PERCENT
 }
 
 // ---------------------------------------------------------------------------
@@ -1032,7 +445,7 @@ impl Differ<'_, '_> {
         let mut out = Vec::with_capacity(new.len());
         let mut counts = Counts::default();
         for step in align(old, new, &mut pair, &mut self.budget) {
-            if !self.budget.spend(1) && self.budget.stopped {
+            if !self.budget.spend(1) && self.budget.stopped() {
                 break;
             }
             match step {
@@ -1206,7 +619,7 @@ impl Differ<'_, '_> {
         let mut deleted: Vec<Inline> = Vec::new();
         let mut inserted: Vec<Inline> = Vec::new();
         for step in steps {
-            if !self.budget.spend(1) && self.budget.stopped {
+            if !self.budget.spend(1) && self.budget.stopped() {
                 break;
             }
             match step {

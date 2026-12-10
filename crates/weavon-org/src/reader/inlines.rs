@@ -5,6 +5,7 @@ use crate::CrateResult as Result;
 use weavon_ast::{
     Attr, Block, Citation, CitationMode, Format, Inline, MathType, QuoteType, Target, Text,
 };
+use weavon_core::shared::words_to_inlines as plain_words;
 use weavon_core::{Error, Extension};
 
 use self::index::{Index, citation_key_char, pre_char};
@@ -386,7 +387,7 @@ impl Parser<'_> {
             let mut expanded = String::with_capacity(size);
             expanded.push_str(before);
             if encode {
-                percent_encode(tag, &mut expanded);
+                weavon_core::shared::percent_encode(tag, b"-._~", &mut expanded);
             } else {
                 expanded.push_str(tag);
             }
@@ -1086,17 +1087,6 @@ fn flush(plain: &mut Text, output: &mut Vec<Inline>) {
     }
 }
 
-fn plain_words(text: &str) -> Vec<Inline> {
-    let mut output = Vec::new();
-    for word in text.split_whitespace() {
-        if !output.is_empty() {
-            output.push(Inline::Space);
-        }
-        output.push(Inline::Str(weavon_core::shared::text_from(word)));
-    }
-    output
-}
-
 fn scheme_candidate(url: &str) -> bool {
     url.as_bytes()
         .iter()
@@ -1171,17 +1161,6 @@ fn drive_path(url: &str) -> bool {
 
 fn uri_unreserved(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || b"-._~".contains(&byte)
-}
-
-fn percent_encode(text: &str, output: &mut String) {
-    for b in text.bytes() {
-        if uri_unreserved(b) {
-            output.push(char::from(b));
-        } else {
-            output.push('%');
-            weavon_data::push_hex(output, u64::from(b), 2, true);
-        }
-    }
 }
 
 fn east_asian(c: char) -> bool {

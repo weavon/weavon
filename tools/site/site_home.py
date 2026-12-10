@@ -255,7 +255,7 @@ def delta_rows(rows: list[tuple[str, float, float, str]], compact: bool = False)
 def v03_section(facts: dict, cases: dict[str, dict]) -> str:
     """The v0.3.0 release spread: one sentence, a ledger of deltas, the speed jump, and the change index."""
     ledger = [
-        (facts["units_pct"], f'Pandoc {D.PANDOC_VERSION} parity, 0 regressions'),
+        (facts["units_pct"], f'Pandoc {D.PANDOC_VERSION} parity, {D.CONFORMANCE_REGRESSIONS} regressions'),
         (f"{D.ratio_num(D.HEADLINE_SUMMARY['speedGeomean'])}<i>×</i>", f"Faster than Pandoc {D.PANDOC_VERSION}, geometric mean on {D.WALL_METHOD['platform']}"),
         (f'{facts["speed_min"]} to {facts["speed_max"]}<i>×</i>', f"Range of the {len(D.WALL_ROWS)} workloads"),
         (f'{D.BINARY_BYTES["weavon"] / 1e6:.2f}<i>MB</i>', "macOS ARM64 release binary"),

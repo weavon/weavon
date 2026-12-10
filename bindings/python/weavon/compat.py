@@ -21,6 +21,7 @@ from __future__ import annotations
 import base64
 import mimetypes
 import os
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable, List, Optional, Sequence, Tuple, Union
@@ -74,47 +75,82 @@ _IMAGE_MIME_TYPES = {
 }
 
 # The input format of each file extension, for convert_file with no format.
-# Pandoc reads a file with another extension as Markdown.
+# It is `EXTENSION_FORMATS` in crates/weavon/src/formats.rs, and a test checks
+# that the two tables are equal.
 _EXTENSION_FORMATS = {
-    ".md": "markdown",
-    ".markdown": "markdown",
-    ".mdown": "markdown",
-    ".mkd": "markdown",
-    ".mkdn": "markdown",
-    ".rst": "rst",
-    ".org": "org",
-    ".html": "html",
-    ".htm": "html",
-    ".xhtml": "html",
-    ".tex": "latex",
-    ".latex": "latex",
-    ".ltx": "latex",
-    ".docx": "docx",
-    ".odt": "odt",
-    ".epub": "epub",
-    ".pptx": "pptx",
-    ".ipynb": "ipynb",
-    ".typ": "typst",
-    ".textile": "textile",
-    ".muse": "muse",
-    ".t2t": "t2t",
-    ".dj": "djot",
-    ".djot": "djot",
-    ".wiki": "mediawiki",
-    ".dbk": "docbook",
-    ".json": "json",
-    ".csv": "csv",
-    ".tsv": "tsv",
-    ".rtf": "rtf",
-    ".opml": "opml",
-    ".fb2": "fb2",
-    ".xlsx": "xlsx",
     ".adoc": "asciidoc",
     ".asciidoc": "asciidoc",
     ".bib": "biblatex",
+    ".context": "context",
+    ".csv": "csv",
+    ".ctx": "context",
+    ".db": "docbook",
+    ".dj": "djot",
+    ".djvu": "djvu",
+    ".doc": "doc",
+    ".docx": "docx",
+    ".dokuwiki": "dokuwiki",
+    ".epub": "epub",
+    ".fb2": "fb2",
+    ".fodt": "fodt",
+    ".htm": "html",
+    ".html": "html",
+    ".icml": "icml",
+    ".ipynb": "ipynb",
+    ".json": "json",
+    ".latex": "latex",
+    ".lhs": "markdown+lhs",
+    ".ltx": "latex",
+    ".markdown": "markdown",
+    ".markua": "markua",
+    ".md": "markdown",
+    ".mdown": "markdown",
+    ".mdwn": "markdown",
+    ".mkd": "markdown",
+    ".mkdn": "markdown",
+    ".ms": "ms",
+    ".muse": "muse",
+    ".native": "native",
+    ".odf": "odf",
+    ".odp": "odp",
+    ".ods": "ods",
+    ".odt": "odt",
+    ".opml": "opml",
+    ".org": "org",
+    ".pdf": "pdf",
+    ".pod": "pod",
+    ".pptx": "pptx",
+    ".ris": "ris",
+    ".roff": "ms",
+    ".rst": "rst",
+    ".rtf": "rtf",
+    ".s5": "s5",
+    ".t2t": "t2t",
+    ".tei": "tei",
+    ".tex": "latex",
+    ".texi": "texinfo",
+    ".texinfo": "texinfo",
+    ".text": "markdown",
+    ".textile": "textile",
+    ".tsv": "tsv",
+    ".txt": "markdown",
+    ".typ": "typst",
+    ".wiki": "mediawiki",
+    ".xhtml": "html",
+    ".xls": "xls",
+    ".xlsx": "xlsx",
+    ".xml": "xml",
+    ".zip": "zip",
 }
 
 PathArg = Union[str, "os.PathLike[str]"]
+
+
+def _input_format(path: Path) -> str:
+    suffix = path.suffix.lower()
+    if re.fullmatch(r"\.[1-9]", suffix):
+        return "man"
+    return _EXTENSION_FORMATS.get(suffix, "markdown")
 
 
 class CompatError(WeavonError, RuntimeError):
@@ -408,7 +444,11 @@ def convert_text(
 
 
 def _read_inputs(paths: List[Path], format: str, encoding: str) -> Union[str, bytes]:
-    if _base_format(_normalize(format)) in _BINARY_INPUTS:
+    base = _base_format(_normalize(format))
+    if base not in get_pandoc_formats()[0]:
+        # The library gives its own refusal for a format that has no reader.
+        return ""
+    if base in _BINARY_INPUTS:
         if len(paths) != 1:
             raise CompatError(f"weavon.compat reads one {format} file at a time.")
         return paths[0].read_bytes()
@@ -443,7 +483,7 @@ def convert_file(
     if missing:
         raise CompatError("weavon.compat could not find the file " + ", ".join(missing) + ".")
     if format is None:
-        guessed = {_EXTENSION_FORMATS.get(p.suffix.lower(), "markdown") for p in paths}
+        guessed = {_input_format(p) for p in paths}
         if len(guessed) > 1:
             raise CompatError("The input files have different formats. Give the format argument.")
         format = guessed.pop()

@@ -704,7 +704,7 @@ Copyright 2026 Footer Noise\n\
     stop_server(&base_url, server);
 }
 
-/// Oracle (Pandoc 3.13): white space inside the delimiters names the same
+/// Oracle: white space inside the delimiters names the same
 /// variable, so `$ pagetitle $` and `${ pagetitle }` get the fallback title
 /// `-` of standard input, as `$pagetitle$` does.
 #[test]

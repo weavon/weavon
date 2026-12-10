@@ -316,6 +316,7 @@ fn push_grouped_commands(text: &mut String) {
             "Project and setup",
             &[
                 (S::Init.name(), S::Init.summary()),
+                (S::Trust.name(), S::Trust.summary()),
                 (S::Doctor.name(), S::Doctor.summary()),
                 (S::Setup.name(), S::Setup.summary()),
                 (S::Completions.name(), S::Completions.summary()),
@@ -338,7 +339,6 @@ fn push_grouped_commands(text: &mut String) {
     text.push('\n');
 }
 
-/// Returns the concise `weavon --help` front door (~44 lines).
 pub(crate) fn native_help() -> String {
     let mut text = String::from(crate::cold_text::local(
         crate::cold_text::LOCAL_NATIVE_HELP_START,
@@ -563,7 +563,7 @@ mod tests {
         assert_eq!(compat, crate::opts::help_text());
         assert!(native.starts_with("Weavon converts documents"), "{native}");
         assert!(
-            native.lines().count() <= 45,
+            native.lines().count() <= 46,
             "concise native --help should stay compact, got {} lines:\n{native}",
             native.lines().count()
         );
@@ -593,7 +593,6 @@ mod tests {
             assert!(!compat.contains(word), "{word}");
         }
         for word in [
-            "--trust-config",
             "--preserve-yaml-types",
             "--resolve-citations",
             "--citations-lockfile",

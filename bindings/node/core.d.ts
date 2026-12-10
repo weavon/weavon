@@ -135,8 +135,11 @@ export interface LogEntry {
   pretty: string;
   /** Variant-specific detail message, when present. */
   message?: string;
-  /** Variant-specific content text, when present. */
-  contents?: string;
+  /**
+   * Variant-specific content text, when present. For `InlineNotRendered` and
+   * `BlockNotRendered`, the node in Pandoc JSON.
+   */
+  contents?: string | { t: string; c?: unknown };
   /** File or resource path, when present. */
   path?: string;
   /** Input source name, when present. */

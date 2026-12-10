@@ -56,6 +56,7 @@ impl Work {
             .env_clear()
             .env("PATH", std::env::var("PATH").unwrap_or_default())
             .env("HOME", self.0.join(".home"))
+            .env("LOCALAPPDATA", self.0.join(".home"))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());

@@ -73,7 +73,7 @@ fn open_worksheet<'a>(
     load_styles: bool,
     context: &Context,
 ) -> Result<Option<OpenedWorksheet<'a>>> {
-    let mut package = Package::open(bytes, &context.limits, "XLSX")?;
+    let mut package = Package::open(bytes, context, "XLSX")?;
     let root = package.relationships("")?;
     let workbook = match root.iter().find(|rel| rel_kind(rel, "officeDocument")) {
         Some(rel) => target(&package, "", rel)?,
@@ -721,7 +721,7 @@ impl BinaryReader for XlsxReader {
 }
 
 fn read_xlsx_inner(bytes: &[u8], context: &mut Context) -> Result<Pandoc> {
-    let mut package = Package::open(bytes, &context.limits, "XLSX")?;
+    let mut package = Package::open(bytes, context, "XLSX")?;
     let root = package.relationships("")?;
     let workbook = match root.iter().find(|rel| rel_kind(rel, "officeDocument")) {
         Some(rel) => target(&package, "", rel)?,

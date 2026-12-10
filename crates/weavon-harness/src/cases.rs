@@ -39,6 +39,8 @@ struct CaseDef {
     reader_error: Option<bool>,
     #[serde(default)]
     covers: Vec<String>,
+    #[serde(default)]
+    oracle_data: Vec<String>,
 }
 
 /// What a unit checks.
@@ -94,6 +96,9 @@ pub struct Unit {
     /// The case says that the reader rejects the input. Such a case has no
     /// write units, and its read unit fails when the oracle accepts the input.
     pub reader_error: bool,
+    /// The data files of the oracle that Weavon gets with `--data-dir`.
+    /// They are not part of the input, so they do not change the fingerprint.
+    pub(crate) oracle_data: Vec<String>,
 }
 
 impl Unit {
@@ -298,6 +303,13 @@ fn expand_case(
             }
         }
     }
+    if let Some(name) = case
+        .oracle_data
+        .iter()
+        .find(|name| !is_plain_file_name(name))
+    {
+        return Err(format!("oracle_data '{name}' is not a file name"));
+    }
 
     let make = |unit: &str,
                 kind: UnitKind,
@@ -331,6 +343,7 @@ fn expand_case(
             to: to.map(base_format),
             covers,
             reader_error,
+            oracle_data: case.oracle_data.clone(),
         }
     };
 
@@ -390,6 +403,13 @@ fn expand_case(
         ));
     }
     Ok(())
+}
+
+fn is_plain_file_name(name: &str) -> bool {
+    let mut parts = Path::new(name).components();
+    matches!(parts.next(), Some(std::path::Component::Normal(_)))
+        && parts.next().is_none()
+        && !name.contains('\\')
 }
 
 /// The 64-bit FNV-1a hash. It finds changed test input. It is not for security.
@@ -791,6 +811,7 @@ cmd = ["--version"]
             to: None,
             covers: Vec::new(),
             reader_error: false,
+            oracle_data: Vec::new(),
         }
     }
 
@@ -813,6 +834,7 @@ cmd = ["--version"]
             to: None,
             covers: Vec::new(),
             reader_error: false,
+            oracle_data: Vec::new(),
         };
         let base = unit(&["-f", "json"], &[("a", "1")]).fingerprint(b"in");
         assert_eq!(base.len(), 16);

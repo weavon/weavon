@@ -113,6 +113,7 @@ cmd = ["-f", "json", "-t", "docbook5", "-o", "result.out"]
 
 [[case]]
 id = "docx"
+oracle_data = ["reference.docx"]
 input_file = "files/sample-cell.json"
 cmd = ["-f", "json", "-t", "docx", "-o", "result.docx"]
 capture_files = { zip = ["result.docx"] }
@@ -129,18 +130,21 @@ cmd = ["-f", "json", "-t", "dzslides", "-o", "result.out"]
 
 [[case]]
 id = "epub"
+oracle_data = ["epub.css"]
 input_file = "files/sample-cell.json"
 cmd = ["-f", "json", "-t", "epub", "-o", "result.epub"]
 capture_files = { zip = ["result.epub"] }
 
 [[case]]
 id = "epub2"
+oracle_data = ["epub.css"]
 input_file = "files/sample-cell.json"
 cmd = ["-f", "json", "-t", "epub2", "-o", "result.epub"]
 capture_files = { zip = ["result.epub"] }
 
 [[case]]
 id = "epub3"
+oracle_data = ["epub.css"]
 input_file = "files/sample-cell.json"
 cmd = ["-f", "json", "-t", "epub3", "-o", "result.epub"]
 capture_files = { zip = ["result.epub"] }
@@ -152,6 +156,7 @@ cmd = ["-f", "json", "-t", "fb2", "-o", "result.out"]
 
 [[case]]
 id = "fodt"
+oracle_data = ["reference.odt"]
 input_file = "files/sample-cell.json"
 cmd = ["-f", "json", "-t", "fodt", "-o", "result.out"]
 
@@ -282,6 +287,7 @@ cmd = ["-f", "json", "-t", "native", "-o", "result.out"]
 
 [[case]]
 id = "odt"
+oracle_data = ["reference.odt"]
 input_file = "files/sample-cell.json"
 cmd = ["-f", "json", "-t", "odt", "-o", "result.odt"]
 capture_files = { zip = ["result.odt"] }
@@ -308,6 +314,7 @@ cmd = ["-f", "json", "-t", "plain", "-o", "result.out"]
 
 [[case]]
 id = "pptx"
+oracle_data = ["reference.pptx"]
 input_file = "files/sample-cell.json"
 cmd = ["-f", "json", "-t", "pptx", "-o", "result.pptx"]
 capture_files = { zip = ["result.pptx"] }

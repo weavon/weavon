@@ -36,6 +36,7 @@ pub enum ReadDigest {
 struct LogState {
     paths: Vec<String>,
     read_digests: BTreeMap<String, ReadDigest>,
+    untrackable: bool,
 }
 
 /// The paths and content digests that a [`RecordingHost`] recorded. Each clone
@@ -92,6 +93,17 @@ impl DependencyLog {
         }
     }
 
+    fn mark_untrackable(&self) {
+        self.lock().untrackable = true;
+    }
+
+    /// Returns `true` when the step used an input that no path and digest
+    /// describe: the network, the clock, random bytes, an environment
+    /// variable, a directory list or a program.
+    pub fn untrackable(&self) -> bool {
+        self.lock().untrackable
+    }
+
     /// Returns each recorded path once, in sorted order.
     pub fn paths(&self) -> Vec<String> {
         self.lock().paths.clone()
@@ -108,11 +120,14 @@ impl DependencyLog {
         let mut state = self.lock();
         state.paths.clear();
         state.read_digests.clear();
+        state.untrackable = false;
     }
 }
 
 /// A host that forwards each call to an inner host without a change and
 /// records each path that a read, a file query or a directory list uses.
+/// It also records when the step uses an input that no path describes
+/// (see [`DependencyLog::untrackable`]).
 ///
 /// The log has the path as the caller gave it, also when the call fails:
 /// a missing file is a dependency too, because it can appear later.
@@ -204,6 +219,7 @@ impl<H: Host> Host for RecordingHost<H> {
         url: &str,
         headers: &[(Text, Text)],
     ) -> Result<(Vec<u8>, Option<Text>)> {
+        self.log.mark_untrackable();
         self.inner.fetch_url(url, headers)
     }
 
@@ -212,18 +228,22 @@ impl<H: Host> Host for RecordingHost<H> {
     }
 
     fn fetch(&mut self, request: &FetchRequest<'_>) -> Result<FetchResponse> {
+        self.log.mark_untrackable();
         self.inner.fetch(request)
     }
 
     fn current_time(&mut self) -> Timestamp {
+        self.log.mark_untrackable();
         self.inner.current_time()
     }
 
     fn random_bytes(&mut self, count: usize) -> Vec<u8> {
+        self.log.mark_untrackable();
         self.inner.random_bytes(count)
     }
 
     fn environment_variable(&mut self, name: &str) -> Option<Text> {
+        self.log.mark_untrackable();
         self.inner.environment_variable(name)
     }
 
@@ -231,8 +251,13 @@ impl<H: Host> Host for RecordingHost<H> {
         self.inner.show_log_message(message);
     }
 
+    fn show_process_stderr(&mut self, bytes: &[u8]) {
+        self.inner.show_process_stderr(bytes);
+    }
+
     fn list_directory(&mut self, path: &str) -> io::Result<Vec<Text>> {
         self.log.record(path);
+        self.log.mark_untrackable();
         self.inner.list_directory(path)
     }
 
@@ -298,10 +323,12 @@ impl<H: Host> Host for RecordingHost<H> {
         arguments: &[Text],
         input: &[u8],
     ) -> io::Result<ProcessOutput> {
+        self.log.mark_untrackable();
         self.inner.run_process(program, arguments, input)
     }
 
     fn run_process_with(&mut self, request: &ProcessRequest<'_>) -> io::Result<ProcessOutput> {
+        self.log.mark_untrackable();
         self.inner.run_process_with(request)
     }
 
@@ -311,6 +338,7 @@ impl<H: Host> Host for RecordingHost<H> {
         deadline: Option<std::time::Instant>,
         cancel: Option<&crate::CancelToken>,
     ) -> io::Result<ProcessOutput> {
+        self.log.mark_untrackable();
         self.inner.run_process_until(request, deadline, cancel)
     }
 
@@ -335,6 +363,19 @@ mod tests {
         host.environment.insert("LANG".into(), "C".into());
         host.time.unix_seconds = 7;
         host
+    }
+
+    #[test]
+    fn an_input_that_no_path_describes_marks_the_log_untrackable() {
+        let (mut host, log) = RecordingHost::new(pure());
+        assert_eq!(host.read_file("b.md").unwrap(), b"b");
+        assert!(!log.untrackable());
+        assert_eq!(host.environment_variable("LANG").as_deref(), Some("C"));
+        assert!(log.untrackable());
+        log.clear();
+        assert!(!log.untrackable());
+        let _ = host.current_time();
+        assert!(log.untrackable());
     }
 
     #[test]

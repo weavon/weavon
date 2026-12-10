@@ -18,6 +18,12 @@ LEDGER = """TARGET_BASELINES: dict[str, int] = {{
 """
 
 
+class LoadTest(unittest.TestCase):
+    def test_the_test_suite_module_is_registered_under_its_name(self) -> None:
+        suite = hygiene_weakened.testsuite
+        self.assertIs(sys.modules.get(suite.__name__), suite)
+
+
 class WeakenedChecksTest(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
@@ -138,15 +144,45 @@ class WeakenedChecksTest(unittest.TestCase):
                    LEDGER.format(size="95", tail='\n    "aarch64-apple-darwin": 90,'))
         self.assertEqual(self.findings(), [])
 
-    def test_a_new_exclusion_needs_an_id_in_its_entry(self) -> None:
-        self.write("tools/pandoc-testsuite/exclusions.json",
-                   '{"exclusions": [{"id": "a#1", "reason": "oracle fails"},'
-                   ' {"id": "b#1", "reason": "oracle fails, LIM-283"}]}\n')
+    def test_a_folder_group_split_into_file_groups_is_weaker_only_when_the_sum_grows(self) -> None:
+        base = '{"checks": {"pandoc-version": {"site/": {"count": 3, "reason": "r"}}}}\n'
+        self.write("tools/repo-hygiene-baseline.json", base)
+        self.commit("hygiene baseline")
+        self.git("checkout", "-q", "-b", "split")
+        split = ('{"checks": {"pandoc-version": {"site/a.html": {"count": 2, "reason": "r"}, '
+                 '"site/b.html": {"count": %d, "reason": "r"}}}}\n')
+        self.write("tools/repo-hygiene-baseline.json", split % 1)
+        self.commit("split")
+        self.assertEqual(hygiene_weakened.check_weakened(self.root, "topic"), [])
+        self.write("tools/repo-hygiene-baseline.json", split % 2)
         self.assertEqual(
-            self.findings(),
-            ["tools/pandoc-testsuite/exclusions.json:1: 'a#1' got weaker (0 to 1) "
+            hygiene_weakened.check_weakened(self.root, "topic"),
+            ["tools/repo-hygiene-baseline.json:1: 'pandoc-version:site/' got weaker (3 to 4) "
              "with no register or issue id in its line or entry"],
         )
+
+    def test_a_new_exclusion_needs_an_id_in_its_entry(self) -> None:
+        self.write("tools/pandoc-testsuite/exclusions.json",
+                   '{"exclusions": [{"id": "command/00000000000000a1", "reason": "oracle fails"},'
+                   ' {"id": "command/00000000000000b1", "reason": "oracle fails, LIM-283"}]}\n')
+        self.assertEqual(
+            self.findings(),
+            ["tools/pandoc-testsuite/exclusions.json:1: 'command/00000000000000a1' got weaker (0 to 1) "
+             "with no register or issue id in its line or entry"],
+        )
+
+    def test_an_exclusion_that_moves_from_its_title_to_its_hash_is_the_same_exclusion(self) -> None:
+        self.git("checkout", "-q", "main")
+        self.write("tools/pandoc-testsuite/exclusions.json",
+                   '{"exclusions": [{"id": "old/fmt/writer/basic", "reason": "oracle fails"}]}\n')
+        self.commit("title id")
+        self.git("checkout", "-q", "topic")
+        self.git("merge", "-q", "main")
+        stored = hygiene_weakened.testsuite.stored_id("old/fmt/writer/basic")
+        self.assertRegex(stored, r"^old/[0-9a-f]{16}$")
+        self.write("tools/pandoc-testsuite/exclusions.json",
+                   '{"exclusions": [{"id": "%s", "reason": "oracle fails"}]}\n' % stored)
+        self.assertEqual(self.findings(), [])
 
     def test_on_the_base_branch_the_last_commit_is_checked(self) -> None:
         self.git("checkout", "-q", "main")

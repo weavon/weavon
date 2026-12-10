@@ -5,9 +5,11 @@ Each entry gives the difference from <!-- fact:pandoc_version -->Pandoc 3.14<!--
 Give a new row the next free number of its area. Then `tools/issues_tidy.py` sorts the row after the last row of that area.
 Change only the rows that your change is about. Do not sort or rewrap the other rows by hand.
 
-## Complete accounting of the <!-- fact:conformance_deliberate -->46<!-- /fact --> non-passing baseline units
+## Complete accounting of the <!-- fact:conformance_deliberate -->25<!-- /fact --> non-passing baseline units
 
-Of the <!-- fact:conformance_total -->66,872<!-- /fact --> non-skipped units in `conformance/expected/`, `spec/baseline.json` records <!-- fact:conformance_passing -->66,826<!-- /fact --> passing units (<!-- fact:conformance_pct -->99.93%<!-- /fact -->). Every one of the remaining <!-- fact:conformance_deliberate -->46<!-- /fact --> units is an intentional difference in one of four categories.
+Of the <!-- fact:conformance_total -->67,022<!-- /fact --> non-skipped units in `conformance/expected/`, `spec/baseline.json` records <!-- fact:conformance_passing -->66,997<!-- /fact --> passing units (<!-- fact:conformance_pct -->99.96%<!-- /fact -->). Every one of the remaining <!-- fact:conformance_deliberate -->25<!-- /fact --> units is an intentional difference in one of three categories.
+
+Weavon does not bundle the GPL data files of Pandoc (`reference.docx`, `reference.odt`, `reference.pptx` and `epub.css`, see `I-DATA-01`, `I-DATA-02`, `I-DOCX-W01`, `I-EPUB-02` and `I-ODT-01`). 21 units write a file with these defaults. Their cases name the files in `oracle_data`. The harness gets each file from the oracle at run time and gives it to Weavon with `--data-dir`, so these units pass. Without the oracle, `weavon-harness run` skips these units, names the cause and fails.
 
 ### 1. Omitted GHC `HasCallStack` backtraces (15 units, `I-CLI-06`)
 
@@ -29,16 +31,7 @@ Weavon prints the same error line and exits with the same status code, omitting 
 - `cli/sandbox/reference-doc-missing#cmd`
 - `cli/writer-options/syntax-definition-missing#cmd`
 
-### 2. Omitted GPL-licensed reference documents and default EPUB stylesheet (21 units, `I-DATA-01`, `I-DATA-02`, `I-DOCX-W01`, `I-EPUB-02`, `I-ODT-01`)
-
-Weavon does not bundle Pandoc's GPL-licensed `reference.docx`, `reference.odt`, `reference.pptx`, or `epub.css`, so default archive hashes differ until a user passes `--reference-doc` or `--css`.
-
-- DOCX default package SHA-256 (5 units): `cli/io/guess-output-docx#cmd`, `files/writers/docx#cmd`, `templates/defaults/docx-empty#cmd`, `templates/defaults/docx-many#cmd`, `templates/defaults/docx-title#cmd`
-- EPUB default stylesheet and random UUID (10 units): `files/paths/epub-cover#cmd`, `files/writers/epub#cmd`, `files/writers/epub2#cmd`, `files/writers/epub3#cmd`, `templates/defaults/epub-empty#cmd`, `templates/defaults/epub-title#cmd`, `templates/defaults/epub2-empty#cmd`, `templates/defaults/epub2-title#cmd`, `templates/defaults/epub3-empty#cmd`, `templates/defaults/epub3-title#cmd`
-- ODT and FODT default styles and manifest (5 units): `files/writers/fodt#cmd`, `files/writers/odt#cmd`, `templates/defaults/odt-empty#cmd`, `templates/defaults/odt-many#cmd`, `templates/defaults/odt-title#cmd`
-- PPTX default package SHA-256 (1 unit): `files/writers/pptx#cmd`
-
-### 3. Upstream Haskell `scientific` crash on extreme JSON integer exponents (6 units, `I-JSON-01`)
+### 2. Upstream Haskell `scientific` crash on extreme JSON integer exponents (6 units, `I-JSON-01`)
 
 Pandoc crashes inside Haskell's `scientific` library (`magnitude: with negative argument`, exit 1); Weavon rejects the out-of-range integer cleanly with exit 64.
 
@@ -46,7 +39,7 @@ Pandoc crashes inside Haskell's `scientific` library (`magnitude: with negative 
 - `json/numbers/int-42#read`, `json/numbers/int-42#e2e:json`
 - `json/numbers/int-43#read`, `json/numbers/int-43#e2e:json`
 
-### 4. Upstream Pandoc `mdoc` internal parser error at EOF (4 units, `I-ROFF-01`)
+### 3. Upstream Pandoc `mdoc` internal parser error at EOF (4 units, `I-ROFF-01`)
 
 Pandoc exits with an internal parser error when a trailing `SYNOPSIS` section ends at EOF; Weavon returns the parsed document cleanly.
 
@@ -251,6 +244,7 @@ tests. Raw LaTeX support and font coverage have limits. See [ADR 31](ADR.md#adr-
 | I-ORG-03 | Org writer | In command case `6367.md`, Pandoc writes `#+begin_src jupyter-python` for a Python code cell from a Jupyter notebook. The Weavon Org writer omits the `jupyter-` prefix. | Open. |
 | I-PDF-01 | PDF engine driver and CLI | PDF engine diagnostics, repeated `wkhtmltopdf` variables, and the Lua type of `pdf-engine` can differ. | Partial. The reported case with a non-executable PDF engine now matches Pandoc. |
 | I-POD-01 | POD reader | Pandoc reports a parse error for an unescaped space in a URI link, for example `L<https://example.org/a b>`. Weavon reads it as a manual reference. | Open. |
+| I-ROFF-03 | man and ms writers | A metadata value with blocks, for example a YAML literal block scalar, gives its paragraphs with no paragraph macro. <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> writes `.PP`. For ms, it also writes `.LP` before an author or a date, and the first body paragraph then starts with `.PP`, where Weavon writes `.LP`. A value with inlines, such as `title: "one\\\n.so two"`, gives the same bytes. | Open. |
 | I-RST-01 | RST reader | A code span can end beyond its paragraph in Pandoc. Weavon stops at the paragraph boundary. This can change the interpretation of adjacent backticks and namespaced directives in the Sphinx Python domain and cross-reference documentation. | Open. |
 | I-RST-02 | RST writer | Weavon and Pandoc can differ in the placement of empty comments between block quotes. Grid table widths and character escapes can also differ in the Sphinx corpus. | Open. |
 | I-RST-03 | RST date substitutions | Weavon supports year, month, and day formats with `%Y`, `%m`, and `%d`. Pandoc also supports other date format specifiers. | Open. |
@@ -299,7 +293,6 @@ tests. Raw LaTeX support and font coverage have limits. See [ADR 31](ADR.md#adr-
 
 | ID | Area | Finding | Source |
 | --- | --- | --- | --- |
-| I-CLI-42 | Tools | `crates/weavon-cli/tools/cli_diff.py` decodes standard output with replacement characters. Bytes FF and FE compare equal. The tool reads only the first 65,536 bytes of an output file. The finding remains open. | Codex CLI review, round 8 (cli-R8-13) |
 | L-001 | `tools/bench/run.py` | In a very small time window, the timer of the time limit can send a kill signal to the process group after the measured program ended. The run result stays correct. | Codex review of bench, round 4 (R2-3) |
 | L-002 | `tools/bench/run.py` | The fallback that stops a child which left its process group has no test. | Opus review of bench, final check (R4-1) |
 | L-004 | `docs/DATA_FILES_LICENCES.md` | The notice rule for `julia.xml` omits the author that the file header names (Timothy E. Holy). Keep that credit when Weavon ships the file. | Codex review of research, round 2 (R2-001) |
@@ -341,6 +334,7 @@ tests. Raw LaTeX support and font coverage have limits. See [ADR 31](ADR.md#adr-
 | I-CLI-39 | Program | A defaults file starting with a UTF-8 BOM followed by `{` bypassed YAML duplicate-key rejection. | Closed in v0.2.0. BOM-prefixed JSON defaults files parse via YAML and reject duplicate keys with exit 64. |
 | I-CLI-40 | Program | `-C --citation-abbreviations=z` omitted the `.json` extension in the missing-file error. | Closed in v0.2.0. Matches Pandoc 3.13 (`z.json`). |
 | I-CLI-41 | Program | Circular defaults file error printed the resolved path instead of the written reference (`sub/../d`). | Closed in v0.2.0. Matches Pandoc 3.13. |
+| I-CLI-42 | Tools | `crates/weavon-cli/tools/cli_diff.py` decoded standard output with replacement characters, so bytes FF and FE compared equal, and it read only the first 65,536 bytes of an output file. | Closed. The tool compares each output file by the SHA-256 of all its bytes and keeps each byte of standard output and standard error apart. `crates/weavon-cli/tools/test_cli_diff.py` tests both. |
 | I-CLI-43 | Program, Markdown reader | `east_asian_line_breaks` preserves a leading U+3000 in the reported Markdown case. The program applies the extension after the reader. | Closed. |
 | I-CLI-44 | Program | Low (Opus cli-R8-04). The caret line of a YAML error in a defaults file or a metadata file had a space where the source line had a tab before the error column. | Closed by the migration to `weavon-yaml` (`crates/weavon-yaml/src/error.rs` preserves tabs in caret lines; verified by `crates/weavon-yaml/tests/replay.rs` with `crates/weavon-yaml/tests/changed.json`). |
 | I-CLI-47 | Program | JSON defaults files used `serde_json` error messages. The CLI now uses Weavon's JSON parser with Pandoc-style syntax errors. | Closed for the reported JSON defaults error. See `defaults::tests` and I-CLI-14 for the remaining nesting limit. |
@@ -407,7 +401,7 @@ tests. Raw LaTeX support and font coverage have limits. See [ADR 31](ADR.md#adr-
 | I-LTXR-01 | LaTeX reader | In 15 fixed probe contexts, each with one fixed argument list (usually `{word}`): all 351 ranked commands and environments in `crates/weavon-latex-reader/COMMANDS.md`, `siunitx` v3 units and uncertainties, `longtable` headers and rules, `booktabs`, `listings` language classes and dialects, `minted`, `subfigure`/`subtable`, `\cites`, `\bibitem`, `\hyperref`/`\hypertarget`, `\char`/`\symbol`, `\multirow`, and `\input`/`\include` match Pandoc 3.14. | Closed. Verified across 5,265 ranked probe cases (351 commands and environments in 15 fixed contexts with one argument list each; other arguments and contexts are not in this count), 24 package cases, and `tests/pandoc_314_parity.rs`. |
 | I-LTXR-02 | LaTeX reader | A group that holds a paragraph break, a block environment or a sectioning command at any depth: Pandoc reads the group as blocks and ends the paragraph before it (`a {\begin{quote}x\end{quote}} b` gives `Para [a]`, `BlockQuote`, `Para [b]`). | Closed. Units: `latex-reader/rules/group-*`. |
 | I-LTXR-03 | LaTeX reader | `lstlisting` with `language=X`: Pandoc maps the language to a class of its highlighter (`C` gives `objectivec`); Weavon gives the language in lower case. | Closed in LaTeX reader Round 2. Unit: `latex-reader/structure/structure-044#read`. |
-| I-LTXR-04 | LaTeX reader, core contract | The warning for a second `\newcommand` of one name: Pandoc prints `Macro '\a' already defined, ignoring at line 1 column 19`. | Closed: `LogMessage::MacroAlreadyDefined` has the text of Pandoc 3.13 (maintainer decision). Test: `weavon-core` `logging::tests::macro_already_defined_matches_pandoc_3_13`; unit `latex-reader/macros/macros-006#read`. |
+| I-LTXR-04 | LaTeX reader, core contract | The warning for a second `\newcommand` of one name: Pandoc prints `Macro '\a' already defined, ignoring at line 1 column 19`. | Closed: `LogMessage::MacroAlreadyDefined` has the text of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> (maintainer decision). Test: `weavon-core` `logging::tests::macro_already_defined_matches_pandoc`; unit `latex-reader/macros/macros-006#read`. |
 | I-LTXR-06 | LaTeX reader | A stray `}` gives the parse error of Pandoc (exit code 64) only at the top level of the document. Inside an environment Weavon skips it. | Closed in LaTeX reader Round 2. A stray brace in a quote gives the Pandoc parse error. |
 | I-LTXR-07 | LaTeX reader | A block environment inside the argument of an inline command (`\emph{\begin{quote}x\end{quote}}`): Pandoc stops with the parse error `unexpected \begin` (exit code 64); Weavon gives `Emph []` and drops the text of the environment. A paragraph break in such an argument (also from a conditional, `\emph{\iftrue a\n\nb\fi}`) gives the same error in Pandoc; Weavon gives a `SoftBreak`. | Closed in LaTeX reader Round 2. Both the block environment and the conditional paragraph break give the Pandoc parse error. |
 | I-LTXR-08 | LaTeX reader | A block environment in a table cell (`\begin{quote}x\end{quote} & y`): Pandoc keeps the blocks in the cell; Weavon gave an empty cell. | Closed: a cell is read alone as blocks; in a table where a cell holds more than one paragraph or another block, each paragraph stays `Para`. Cases `errors/cell-*`. |

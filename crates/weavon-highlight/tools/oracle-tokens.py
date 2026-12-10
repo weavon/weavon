@@ -4,10 +4,11 @@
 Usage (from the root of the worktree, with `WEAVON_ORACLE_PANDOC` set and `GHCRTS` set to `-M3g`):
 
     python3 -I crates/weavon-highlight/tools/oracle-tokens.py \
-        crates/weavon-highlight/tests/clean_languages.rs
+        crates/weavon-highlight/tests/clean_languages/unit_a_1.rs
 
-The file has a `CASES` table of (name, classes, inline, code, dump), as
-`tests/clean_languages.rs` describes. For each case the tool gives the code
+The file is one unit file of `tests/clean_languages/`. It has a `CASES` table
+of (name, classes, inline, code, dump), as `tests/clean_languages.rs`
+describes. For each case the tool gives the code
 to the oracle ($WEAVON_ORACLE_PANDOC) as a JSON code block (or inline code
 when the inline flag is set) with the classes, reads the token spans of the
 HTML output, makes the dump in the same form, and compares it with the dump
@@ -27,6 +28,7 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "tools"))
 from oracle import checked_oracle  # noqa: E402
 from rust_literals import value  # noqa: E402
+from source_anchor import Source, guarded  # noqa: E402
 
 API = [1, 23, 1, 2]
 LINE = re.compile(
@@ -39,9 +41,9 @@ TOKEN = re.compile(r'<span class="(\w+)">([^<]*)</span>|([^<]+)')
 
 
 def cases(path):
-    text = Path(path).read_text(encoding="utf-8")
-    start = text.index("const CASES")
-    body = text[text.index("= &[", start) + 2:text.index("\n];", start) + 2]
+    source = Source(__file__, path)
+    start = source.index("const CASES")
+    body = source.text[source.index("= &[", start) + 2:source.index("\n];", start) + 2]
     return value(body)
 
 
@@ -119,4 +121,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    guarded(main)

@@ -3,6 +3,9 @@
 //! Both formats are registered exclusively in [`weavon_core::CompatMode::Native`]
 //! and are completely absent in `--compat=pandoc`.
 
+pub(crate) use weavon_core::shared::is_non_local_url as is_external_or_special_url;
+pub(crate) use weavon_core::shared::words_to_inlines;
+
 #[cfg(feature = "format-html")]
 pub mod confluence;
 #[cfg(all(feature = "format-markdown", feature = "format-html"))]
@@ -20,8 +23,8 @@ use weavon_archive::zip::{Archive, ArchiveLimits};
 use weavon_ast::Attr;
 #[cfg(feature = "format-markdown")]
 use weavon_ast::callout::{Callout, CalloutCollapse, CalloutKind};
-use weavon_ast::{Block, Inline, MetaValue, Pandoc, Text};
-use weavon_core::shared::sha256_hex;
+use weavon_ast::{Block, MetaValue, Pandoc, Text};
+use weavon_core::shared::{Quotes, escape_html, sha256_hex};
 use weavon_core::{
     Context, Diagnostic, Error, Extension, MediaItem, Reader, ReaderOptions, Result, Sources,
     default_extensions,
@@ -248,20 +251,6 @@ pub(crate) fn resolve_virtual_path(base_dir: &str, rel: &str) -> Option<String> 
     Some(parts.join("/"))
 }
 
-/// Returns `true` if `url` has an explicit external or special scheme (`http:`, `mailto:`, etc.).
-pub(crate) fn is_external_or_special_url(url: &str) -> bool {
-    let trimmed = url.trim();
-    if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with("//") {
-        return true;
-    }
-    trimmed.split_once(':').is_some_and(|(scheme, _)| {
-        scheme.len() > 1
-            && scheme
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
-    })
-}
-
 /// Emits a structured warning when a ZIP archive image URL escapes the archive root.
 pub(crate) fn warn_escaping_archive_image(context: &mut Context, raw_url: &str) {
     context.emit_diagnostic(Diagnostic::warning(
@@ -381,18 +370,6 @@ pub(crate) fn read_html_fragment(
     reader.read(&Sources::from_text(html), &opts, context)
 }
 
-/// Converts a plain string into inline `Str`/`Space` nodes.
-pub(crate) fn words_to_inlines(text: &str) -> Vec<Inline> {
-    let mut inlines = Vec::new();
-    for word in text.split_whitespace() {
-        if !inlines.is_empty() {
-            inlines.push(Inline::Space);
-        }
-        inlines.push(Inline::Str(weavon_core::shared::text_from(word)));
-    }
-    inlines
-}
-
 /// Converts a plain string into inline `Str`/`Space` nodes for metadata values.
 pub(crate) fn meta_inlines(text: &str) -> MetaValue {
     MetaValue::MetaInlines(words_to_inlines(text))
@@ -477,26 +454,12 @@ pub(crate) fn is_html_void(lower: &str) -> bool {
     )
 }
 
-fn escape_html(text: &str, quote: bool) -> String {
-    let mut out = String::with_capacity(text.len());
-    for ch in text.chars() {
-        match ch {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' if quote => out.push_str("&quot;"),
-            _ => out.push(ch),
-        }
-    }
-    out
-}
-
 /// Escapes HTML text content.
 pub(crate) fn escape_html_text(text: &str) -> String {
-    escape_html(text, false)
+    escape_html(text, Quotes::None)
 }
 
 /// Escapes an HTML double-quoted attribute value.
 pub(crate) fn escape_html_attr(text: &str) -> String {
-    escape_html(text, true)
+    escape_html(text, Quotes::Double)
 }

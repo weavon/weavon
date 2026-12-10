@@ -24,6 +24,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::Instant;
 use weavon::ast::SortCold as _;
 
+use crate::native::trust::Refusal;
 use weavon::ast::json::JsonWriter;
 use weavon::ast::{Block, Inline, MetaValue, Pandoc};
 use weavon::cache::{
@@ -48,6 +49,8 @@ use super::assets::{self, AssetOptimizer, AssetReadPolicy};
 use super::document::{native_context, note};
 use super::output_record::{Existing, OutputRecord, Prune, recover_interrupted_build};
 use crate::settings::Settings;
+use weavon::shared::is_scheme_url as is_url_like;
+use weavon::shared::{Quotes, escape_html};
 
 /// The largest default number of threads.
 const MAX_DEFAULT_JOBS: usize = 8;
@@ -137,7 +140,6 @@ struct BookCli {
     jobs: Option<usize>,
     keep_going: bool,
     no_config: bool,
-    trust_config: bool,
     clean: bool,
     clean_output: bool,
     clean_markup: bool,
@@ -232,7 +234,12 @@ fn scan_build_args(arguments: &[String]) -> Result<BookCli> {
                 }
                 "keep-going" => cli.keep_going = true,
                 "no-config" => cli.no_config = true,
-                "trust-config" => cli.trust_config = true,
+                "trust-config" => {
+                    return Err(crate::opt_err_fmt(format_args!(
+                        "weavon build: {}",
+                        crate::native::hints::TRUST_CONFIG_REMOVED
+                    )));
+                }
                 "clean" => cli.clean = true,
                 "clean-output" => cli.clean_output = true,
                 "clean-markup" => {
@@ -413,29 +420,14 @@ fn scan_build_args(arguments: &[String]) -> Result<BookCli> {
 fn load_raw_book_config(
     cli: &BookCli,
     host: &mut dyn weavon::Host,
-) -> Result<Option<(ResolvedConfig, bool)>> {
+) -> Result<Option<crate::native::config::Loaded>> {
     let native = crate::native::NativeSettings {
         config: cli.config.clone(),
         profile: cli.profile.clone(),
         no_config: cli.no_config,
-        trust_config: cli.trust_config,
         ..Default::default()
     };
-    crate::native::config::load(&native, cli.sandbox, &cli.positionals, host)
-}
-
-/// Unconditionally removes `pdf-css` from both `metadata` and `variables`
-/// (and their origin records), returning `true` when either map contained it.
-fn strip_untrusted_book_pdf_css(config: &mut ResolvedConfig) -> bool {
-    let removed_meta = config.metadata.remove("pdf-css").is_some();
-    let removed_var = config.variables.remove("pdf-css").is_some();
-    if removed_meta || removed_var {
-        config.origins.remove("metadata.pdf-css");
-        config.origins.remove("variables.pdf-css");
-        true
-    } else {
-        false
-    }
+    crate::native::config::load(&native, cli.sandbox, &cli.positionals, None, host)
 }
 
 fn parse_inline_bool(flag: &str, inline: Option<&str>) -> Result<bool> {
@@ -472,49 +464,111 @@ fn resolve_book_pdf_css_paths(config: &mut ResolvedConfig) {
     }
 }
 
-fn apply_book_trust_policy(config: ResolvedConfig, trusted: bool) -> Result<ResolvedConfig> {
-    if trusted {
-        return Ok(config);
+fn apply_book_trust_policy(loaded: crate::native::config::Loaded) -> Result<ResolvedConfig> {
+    let name = loaded.name().to_owned();
+    let applied = loaded.apply_trust();
+    match applied.refusal {
+        Some(Refusal::Changed(what)) if !applied.skipped.is_empty() => Err(crate::opt_err_fmt(
+            format_args!("weavon build: {what}, so the build stops."),
+        )),
+        Some(_) if !applied.skipped.is_empty() => Err(crate::opt_err_fmt(format_args!(
+            "weavon build: refused to build with skipped settings from {name} (which would produce incomplete output).\nhint: run 'weavon trust' to trust {name} and its scripts, or pass '--config {name}' to trust it for one build"
+        ))),
+        _ => Ok(applied.config),
     }
-    let name = config
-        .config_path
+}
+
+fn check_book_settings(config: &ResolvedConfig) -> Result<()> {
+    let ResolvedConfig {
+        from: _,
+        chapters: _,
+        targets: _,
+        title: _,
+        author: _,
+        output_file: _,
+        output_dir: _,
+        search: _,
+        citeproc: _,
+        toc: _,
+        number_sections: _,
+        css: _,
+        template: _,
+        syntax_definitions: _,
+        csl: _,
+        reference_doc: _,
+        bibliography: _,
+        metadata: _,
+        variables: _,
+        optimize_assets: _,
+        max_image_width: _,
+        jobs: _,
+        keep_going: _,
+        config_path,
+        origins: _,
+        available_profiles: _,
+        unknown_key_warnings: _,
+        compat: _,
+        to,
+        standalone,
+        pdf_engine,
+        pdf_preset,
+        pdf_standard,
+        pdf_fallback,
+        docx_live_fields,
+        include_in_header,
+        columns,
+        wrap,
+        clean,
+        main_content,
+        base_url,
+        diagnostics,
+        filter_api,
+        emit_llms_txt,
+        filters,
+        lua_filters,
+    } = config;
+    let name = config_path
         .as_deref()
         .and_then(|path| path.rsplit(['/', '\\']).next())
-        .unwrap_or("weavon.yaml")
-        .to_owned();
-    let had_skipped = !config.unsafe_keys_present().is_empty()
-        || config.variables.contains_key("pdf-max-pages")
-        || config
-            .metadata
-            .get("pdf-fallback")
-            .is_some_and(|v| v.eq_ignore_ascii_case("fragment"))
-        || config.targets.iter().any(|t| {
-            t.template.is_some()
-                || t.reference_doc.is_some()
-                || !t.css.is_empty()
-                || !t.syntax_definitions.is_empty()
-                || t.output_file.is_some()
-        });
-    let mut restricted = crate::native::config::restrict(config);
-    restricted.restrict_book_targets();
-    let skipped_pdf_css = strip_untrusted_book_pdf_css(&mut restricted);
-    if skipped_pdf_css {
-        let _ = writeln!(
-            std::io::stderr(),
-            "[WARNING] {name}: 'pdf-css' needs --trust-config and was skipped"
-        );
-    }
-    if had_skipped || skipped_pdf_css {
+        .unwrap_or("weavon.yaml");
+    if !filters.is_empty() || !lua_filters.is_empty() {
         return Err(crate::opt_err_fmt(format_args!(
-            "weavon build: refused to build with skipped settings from {name} (which would produce incomplete output).\nhint: rerun with 'weavon build --trust-config' to apply settings from {name}"
+            "weavon build: a book with 'targets' does not run 'filters' or 'lua-filters' of {name}, so the build stops.\nhint: remove the filters from {name}, or convert the chapters with 'weavon build' without 'targets'"
         )));
     }
-    Ok(restricted)
+    let unused: Vec<&str> = [
+        ("to", to.is_some()),
+        ("standalone", standalone.is_some()),
+        ("pdf-engine", pdf_engine.is_some()),
+        ("pdf-preset", pdf_preset.is_some()),
+        ("pdf-standard", pdf_standard.is_some()),
+        ("pdf-fallback", pdf_fallback.is_some()),
+        ("docx-live-fields", docx_live_fields.is_some()),
+        ("include-in-header", !include_in_header.is_empty()),
+        ("columns", columns.is_some()),
+        ("wrap", wrap.is_some()),
+        ("clean", clean.is_some()),
+        ("main-content", main_content.is_some()),
+        ("base-url", base_url.is_some()),
+        ("diagnostics", diagnostics.is_some()),
+        ("filter-api", filter_api.is_some()),
+        ("emit-llms-txt", emit_llms_txt.is_some()),
+    ]
+    .into_iter()
+    .filter_map(|(key, set)| set.then_some(key))
+    .collect();
+    if !unused.is_empty() {
+        note(&format!(
+            "[WARNING] {name}: a book with 'targets' does not use '{}'",
+            unused.join("', '")
+        ));
+    }
+    Ok(())
 }
 
 fn apply_book_cli_overrides(config: &mut ResolvedConfig, cli: &BookCli) {
     if let Some(from) = &cli.from {
-        config.from = Some(from.clone());
+        config.from = Some(weavon::config::FormatValue::parse(from));
     }
     for (k, v) in &cli.metadata {
         if k == "title" {
@@ -574,6 +628,7 @@ fn apply_book_cli_overrides(config: &mut ResolvedConfig, cli: &BookCli) {
 pub(super) fn run(arguments: &[String]) -> Result<i32> {
     let _pool = crate::lua::enable_thread_pool();
     let cli = scan_build_args(arguments)?;
+    let loaded = load_raw_book_config(&cli, &mut weavon::NativeHost)?;
     let wants_target = !cli.targets.is_empty();
     if wants_target {
         if let Some(unknown) = &cli.unknown_option {
@@ -586,43 +641,21 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
                 "weavon build: option {unsupported} cannot be used with --target.\nTry omitting --target for batch conversion, or set the option in weavon.yaml."
             )));
         }
-        return run_project_build(&cli);
+        return run_project_build(&cli, loaded);
     }
-    if cli.positionals.is_empty() && !cli.no_config && !cli.sandbox && !cli.has_legacy_flags {
-        let mut host = weavon::NativeHost;
-        if let Some((cfg, trusted)) = load_raw_book_config(&cli, &mut host)?
-            && cfg.is_multi_target()
-        {
-            let mut cfg = apply_book_trust_policy(cfg, trusted)?;
-            resolve_book_pdf_css_paths(&mut cfg);
-            apply_book_cli_overrides(&mut cfg, &cli);
-            return run_multi_target_book(&cli, cfg, trusted);
-        }
+    if cli.positionals.is_empty()
+        && !cli.has_legacy_flags
+        && loaded
+            .as_ref()
+            .is_some_and(|loaded| loaded.config.is_multi_target())
+    {
+        return run_project_build(&cli, loaded);
     }
-    if !cli.no_config && !cli.sandbox && !cli.trust_config && cli.config.is_none() {
-        let mut host = weavon::NativeHost;
-        if let Some((cfg, false)) = load_raw_book_config(&cli, &mut host)?
-            && !cfg.is_multi_target()
-        {
-            let had_skipped = !cfg.unsafe_keys_present().is_empty()
-                || cfg.variables.contains_key("pdf-max-pages")
-                || cfg
-                    .metadata
-                    .get("pdf-fallback")
-                    .is_some_and(|v| v.eq_ignore_ascii_case("fragment"));
-            if had_skipped {
-                let name = cfg
-                    .config_path
-                    .as_deref()
-                    .and_then(|path| path.rsplit(['/', '\\']).next())
-                    .unwrap_or("weavon.yaml")
-                    .to_owned();
-                let _ = crate::native::config::restrict(cfg);
-                return Err(crate::opt_err_fmt(format_args!(
-                    "weavon build: refused to build with skipped settings from {name} (which would produce incomplete output).\nhint: rerun with 'weavon build --trust-config' to apply settings from {name}"
-                )));
-            }
-        }
+    if let Some(loaded) = &loaded
+        && !loaded.trust.is_trusted()
+        && !loaded.config.is_multi_target()
+    {
+        apply_book_trust_policy(loaded.clone())?;
     }
     let output_file_arg = arguments.iter().take_while(|arg| *arg != "--").find(|arg| {
         *arg == "-o"
@@ -651,7 +684,12 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         }
         out
     };
-    match crate::native_settings("weavon", &forwarded_args, &mut weavon::NativeHost)? {
+    let project_dir = loaded
+        .as_ref()
+        .map(|loaded| crate::native::config::parent_folder(&loaded.file.path))
+        .unwrap_or_else(|| ".".to_owned());
+    let project = crate::native::config::ProjectConfig::Loaded(loaded.map(Box::new));
+    match crate::native_settings("weavon", &forwarded_args, project, &mut weavon::NativeHost)? {
         crate::NativeRun::Exit(code) => Ok(code),
         crate::NativeRun::Convert(mut settings, positional) => {
             if settings.native.output_dir.is_none() {
@@ -659,11 +697,6 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
             }
             let output_dir = settings.native.output_dir.as_deref().unwrap_or("dist");
             if cli.output_dir.is_none() {
-                let mut host = weavon::NativeHost;
-                let project_dir = load_raw_book_config(&cli, &mut host)?
-                    .and_then(|(cfg, _)| cfg.config_path)
-                    .map(|path| crate::native::config::parent_folder(&path))
-                    .unwrap_or_else(|| ".".to_owned());
                 let canonical_project_root =
                     resolve_real_path(Path::new(&project_dir)).map_err(|error| {
                         weavon::error::io_error(&project_dir, "canonicalize", &error)
@@ -685,11 +718,11 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     }
 }
 
-fn run_project_build(cli: &BookCli) -> Result<i32> {
-    let mut host = weavon::NativeHost;
-    let (mut config, trusted) = match load_raw_book_config(cli, &mut host)? {
-        Some((cfg, trusted)) => {
-            let mut cfg = apply_book_trust_policy(cfg, trusted)?;
+fn run_project_build(cli: &BookCli, loaded: Option<crate::native::config::Loaded>) -> Result<i32> {
+    let (mut config, trusted) = match loaded {
+        Some(loaded) => {
+            let trusted = loaded.trust.is_trusted();
+            let mut cfg = apply_book_trust_policy(loaded)?;
             resolve_book_pdf_css_paths(&mut cfg);
             (cfg, trusted)
         }
@@ -702,6 +735,7 @@ fn run_project_build(cli: &BookCli) -> Result<i32> {
             (ResolvedConfig::default(), true)
         }
     };
+    check_book_settings(&config)?;
     apply_book_cli_overrides(&mut config, cli);
     run_multi_target_book(cli, config, trusted)
 }
@@ -1029,7 +1063,7 @@ fn build_dep_hash_for_book(
     let mut builder = CacheKeyBuilder::new("book-deps")
         .field_bool("trusted", trusted)
         .field_str("profile", cli.profile.as_deref().unwrap_or(""))
-        .field_str("from", config.from.as_deref().unwrap_or(""))
+        .field_str("from", config.from.as_ref().map_or("", |f| f.as_str()))
         .field_str("title", config.title.as_deref().unwrap_or(""))
         .field_bool("number_sections", config.number_sections.unwrap_or(false))
         .field_bool("toc", config.toc.unwrap_or(false))
@@ -1260,7 +1294,10 @@ fn resolve_targets(cli: &BookCli, config: &ResolvedConfig) -> Result<Vec<TargetC
 
     if requested.is_empty() {
         if config.targets.is_empty() {
-            let fallback = config.to.clone().unwrap_or_else(|| "html".to_owned());
+            let fallback = config
+                .to
+                .as_ref()
+                .map_or_else(|| "html".to_owned(), |f| f.as_str().to_owned());
             selected.push(normalize_target(TargetConfig {
                 format: fallback,
                 ..TargetConfig::default()
@@ -1276,7 +1313,10 @@ fn resolve_targets(cli: &BookCli, config: &ResolvedConfig) -> Result<Vec<TargetC
         for req in requested {
             if req == "all" {
                 if config.targets.is_empty() {
-                    let fallback = config.to.clone().unwrap_or_else(|| "html".to_owned());
+                    let fallback = config
+                        .to
+                        .as_ref()
+                        .map_or_else(|| "html".to_owned(), |f| f.as_str().to_owned());
                     if seen_cli_ad_hoc.insert(fallback.to_ascii_lowercase()) {
                         selected.push(normalize_target(TargetConfig {
                             format: fallback,
@@ -1435,15 +1475,6 @@ pub(super) fn ensure_within_root(
         )));
     }
     Ok(resolved)
-}
-
-fn is_url_like(value: &str) -> bool {
-    value.split_once("://").is_some_and(|(scheme, _)| {
-        scheme.len() > 1
-            && scheme
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
-    })
 }
 
 /// Validates canonical project-root containment on all book inputs and resource
@@ -2085,13 +2116,12 @@ fn assemble_book(
     let default_from = if trusted {
         "markdown+x_include+x_crossref+x_diagrams+x_charts"
     } else {
-        "markdown+x_crossref+x_diagrams"
+        "markdown+x_include+x_crossref+x_diagrams"
     };
-    let from_spec_str = config.from.as_deref().unwrap_or(default_from);
+    let from_spec_str = config.from.as_ref().map_or(default_from, |f| f.as_str());
     let from_spec = formats::format_spec_with_mode(from_spec_str, CompatMode::Native);
     let mut extensions = from_spec.extensions_with_mode(CompatMode::Native)?;
     // Enable native book extensions unless explicitly disabled in `from:`.
-    // Never auto-enable `x_include` or `x_charts` when `weavon.yaml` is untrusted.
     let explicitly_disabled = |ext: Extension| {
         from_spec
             .changes
@@ -2100,17 +2130,19 @@ fn assemble_book(
             .find(|(_, name)| Extension::from_name_with_mode(name, CompatMode::Native) == Some(ext))
             .is_some_and(|(enable, _)| !*enable)
     };
-    for ext in [Extension::XCrossref, Extension::XDiagrams] {
+    for ext in [
+        Extension::XCrossref,
+        Extension::XDiagrams,
+        Extension::XInclude,
+    ] {
         if !explicitly_disabled(ext) {
             extensions.enable(ext);
         }
     }
-    for ext in [Extension::XInclude, Extension::XCharts] {
-        if trusted && !explicitly_disabled(ext) {
-            extensions.enable(ext);
-        } else if !trusted {
-            extensions.disable(ext);
-        }
+    if trusted && !explicitly_disabled(Extension::XCharts) {
+        extensions.enable(Extension::XCharts);
+    } else if !trusted {
+        extensions.disable(Extension::XCharts);
     }
 
     let mut assembled = Pandoc::default();
@@ -2127,7 +2159,7 @@ fn assemble_book(
         let fmt = if config.from.is_some() {
             from_spec.name.to_string()
         } else {
-            crate::convert::format_from_extension(chapter_path)
+            formats::native_extension_format(chapter_path)
                 .unwrap_or("markdown")
                 .to_owned()
         };
@@ -2787,8 +2819,8 @@ fn render_html_book(
             let _ = writeln!(
                 html,
                 "  <li class=\"lvl-{level}\"><a href=\"#{}\">{}</a></li>",
-                escape_html(id),
-                escape_html(text)
+                escape_html(id, Quotes::Double),
+                escape_html(text, Quotes::Double)
             );
         }
         html.push_str("</ul>");
@@ -2850,14 +2882,15 @@ fn render_html_book(
         (*arc).clone()
     };
 
+    let escaped = |value: &str| weavon_templates::Val::text(escape_html(value, Quotes::Double));
     let mut vars = weavon_templates::Context::new();
-    vars.insert("title", weavon_templates::Val::text(escape_html(&title)));
+    vars.insert("title", escaped(&title));
     if !author.is_empty() {
-        vars.insert("author", weavon_templates::Val::text(escape_html(&author)));
+        vars.insert("author", escaped(&author));
     }
-    vars.insert("lang", weavon_templates::Val::text(escape_html(&lang)));
+    vars.insert("lang", escaped(&lang));
     if let Some(dir) = dir {
-        vars.insert("dir", weavon_templates::Val::text(escape_html(&dir)));
+        vars.insert("dir", escaped(&dir));
     }
     if let Some(toc) = toc_html {
         vars.insert("toc", weavon_templates::Val::text(toc));
@@ -3235,20 +3268,6 @@ fn slugify(text: &str) -> String {
     } else {
         trimmed.to_owned()
     }
-}
-
-fn escape_html(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for ch in text.chars() {
-        match ch {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            _ => out.push(ch),
-        }
-    }
-    out
 }
 
 /// Writes `bytes` atomically via a unique sibling temp file and rename so a
@@ -4587,44 +4606,31 @@ mod tests {
     }
 
     #[test]
-    fn strip_untrusted_book_pdf_css_covers_all_four_combinations() {
-        let make = |has_meta: bool, has_var: bool| {
-            let mut cfg = ResolvedConfig::default();
-            if has_meta {
-                cfg.metadata.insert("pdf-css".into(), "evil.css".into());
-                cfg.origins.insert(
-                    "metadata.pdf-css".into(),
-                    weavon::config::ConfigOrigin::ProjectFile("weavon.yaml".into()),
-                );
-            }
-            if has_var {
-                cfg.variables.insert("pdf-css".into(), "evil2.css".into());
-                cfg.origins.insert(
-                    "variables.pdf-css".into(),
-                    weavon::config::ConfigOrigin::ProjectFile("weavon.yaml".into()),
-                );
-            }
-            cfg
-        };
-        for (has_meta, has_var, expect_removed) in [
-            (false, false, false),
-            (true, false, true),
-            (false, true, true),
-            (true, true, true),
-        ] {
-            let mut cfg = make(has_meta, has_var);
-            let removed = strip_untrusted_book_pdf_css(&mut cfg);
-            assert_eq!(removed, expect_removed, "case ({has_meta}, {has_var})");
+    fn an_untrusted_book_config_with_pdf_css_stops_the_build() {
+        use crate::native::config::{Loaded, Trust};
+        for in_variables in [false, true] {
+            let mut config = ResolvedConfig::default();
+            let map = if in_variables {
+                &mut config.variables
+            } else {
+                &mut config.metadata
+            };
+            map.insert("pdf-css".into(), "evil.css".into());
+            let loaded = |trust| Loaded {
+                file: weavon::config::ProjectFile {
+                    path: "weavon.yaml".into(),
+                    bytes: Vec::new(),
+                },
+                config: config.clone(),
+                trust,
+            };
+            let refused =
+                apply_book_trust_policy(loaded(Trust::Untrusted(Refusal::NoRecord))).map(|_| ());
             assert!(
-                !cfg.metadata.contains_key("pdf-css"),
-                "metadata retained for ({has_meta}, {has_var})"
+                refused.is_err_and(|err| err.to_string().contains("refused to build")),
+                "variables: {in_variables}"
             );
-            assert!(
-                !cfg.variables.contains_key("pdf-css"),
-                "variables retained for ({has_meta}, {has_var})"
-            );
-            assert!(!cfg.origins.contains_key("metadata.pdf-css"));
-            assert!(!cfg.origins.contains_key("variables.pdf-css"));
+            assert!(apply_book_trust_policy(loaded(Trust::NamedFile)).is_ok());
         }
     }
 
@@ -4797,7 +4803,7 @@ mod tests {
         apply_book_cli_overrides(&mut cfg, &cli);
         assert_eq!(cfg.title.as_deref(), Some("Draft"));
         assert_eq!(cfg.metadata.get("title").map(String::as_str), Some("Draft"));
-        assert_eq!(cfg.from.as_deref(), Some("gfm"));
+        assert_eq!(cfg.from.as_ref().map(|f| f.as_str()), Some("gfm"));
         assert_eq!(cfg.template.as_deref(), Some("custom.html"));
 
         // Unsupported option with --target must produce a diagnostic naming the option

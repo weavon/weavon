@@ -91,6 +91,7 @@ This table has one row for each crate, and the check reads it. In each table tha
 | `weavon-latex-core` | 2a |  |
 | `weavon-latex-reader` | 2a |  |
 | `weavon-latex-reader-core` | 2a |  |
+| `weavon-odt` | 2a |  |
 | `weavon-org` | 2a |  |
 | `weavon-pod` | 2a |  |
 | `weavon-roff` | 2a |  |
@@ -98,6 +99,8 @@ This table has one row for each crate, and the check reads it. In each table tha
 | `weavon-rtf` | 2a |  |
 | `weavon-tabular` | 2a |  |
 | `weavon-typst` | 2a |  |
+| `weavon-wiki` | 2a |  |
+| `weavon-xmlformats` | 2a |  |
 | `weavon-asciidoc` | 2b | `weavon-html-reader` |
 | `weavon-bibtex` | 2b | `weavon-latex`, `weavon-latex-reader` |
 | `weavon-epub` | 2b | `weavon-html`, `weavon-html-reader` |
@@ -106,12 +109,9 @@ This table has one row for each crate, and the check reads it. In each table tha
 | `weavon-markdown` | 2b | `weavon-latex-reader` |
 | `weavon-markdown-core` | 2b | none |
 | `weavon-markdown-writer` | 2b | `weavon-html` |
-| `weavon-odt` | 2b | `weavon-html` |
 | `weavon-office` | 2b | `weavon-docx` |
 | `weavon-pdf` | 2b | none |
 | `weavon-tail-writers` | 2b | `weavon-html` |
-| `weavon-wiki` | 2b | `weavon-html` |
-| `weavon-xmlformats` | 2b | `weavon-html` |
 | `weavon-lua` | 3 |  |
 | `weavon-wasm-filter` | 3 |  |
 | `weavon` | 4 |  |

@@ -17,6 +17,7 @@ weavon-data = { workspace = true }
 weavon-html = { workspace = true }
 weavon-html-reader = { workspace = true }
 weavon-layout = { workspace = true }
+weavon-tagsoup = { workspace = true }
 weavon-templates = { workspace = true }
 
 [dev-dependencies]

@@ -1,0 +1,311 @@
+[[case]]
+id = "ms-title-line-break-dot"
+cmd = ["-f", "markdown", "-t", "ms", "-s", "--template=t.ms", "-M", "title=Line1\n.so x"]
+files = { "t.ms" = ".TL\n$title$\n$for(author)$\n.AU\n$author$\n$endfor$\n.ND\n$date$\n.LP\n$body$\n" }
+input = "body\n"
+covers = ["opt:metadata"]
+
+[[case]]
+id = "ms-title-line-break-apostrophe"
+cmd = ["-f", "markdown", "-t", "ms", "-s", "--template=t.ms", "-M", "title=a\n'so x"]
+files = { "t.ms" = ".TL\n$title$\n$for(author)$\n.AU\n$author$\n$endfor$\n.ND\n$date$\n.LP\n$body$\n" }
+input = "body\n"
+covers = ["opt:metadata"]
+
+[[case]]
+id = "ms-title-blank-line-dot"
+cmd = ["-f", "markdown", "-t", "ms", "-s", "--template=t.ms", "-M", "title=a\n\n.b"]
+files = { "t.ms" = ".TL\n$title$\n$for(author)$\n.AU\n$author$\n$endfor$\n.ND\n$date$\n.LP\n$body$\n" }
+input = "body\n"
+covers = ["opt:metadata"]
+
+[[case]]
+id = "ms-title-carriage-return-dot"
+cmd = ["-f", "markdown", "-t", "ms", "-s", "--template=t.ms", "-M", "title=a\r\n.b"]
+files = { "t.ms" = ".TL\n$title$\n$for(author)$\n.AU\n$author$\n$endfor$\n.ND\n$date$\n.LP\n$body$\n" }
+input = "body\n"
+covers = ["opt:metadata"]
+
+[[case]]
+id = "ms-title-space-run"
+cmd = ["-f", "markdown", "-t", "ms", "-s", "--template=t.ms", "-M", "title=a  b"]
+files = { "t.ms" = ".TL\n$title$\n$for(author)$\n.AU\n$author$\n$endfor$\n.ND\n$date$\n.LP\n$body$\n" }
+input = "body\n"
+covers = ["opt:metadata"]
+
+[[case]]
+id = "ms-title-tab"
+cmd = ["-f", "markdown", "-t", "ms", "-s", "--template=t.ms", "-M", "title=a\tb"]
+files = { "t.ms" = ".TL\n$title$\n$for(author)$\n.AU\n$author$\n$endfor$\n.ND\n$date$\n.LP\n$body$\n" }
+input = "body\n"
+covers = ["opt:metadata"]
+
+[[case]]
+id = "ms-title-leading-spaces-dot"
+cmd = ["-f", "markdown", "-t", "ms", "-s", "--template=t.ms", "-M", "title=  .x"]
+files = { "t.ms" = ".TL\n$title$\n$for(author)$\n.AU\n$author$\n$endfor$\n.ND\n$date$\n.LP\n$body$\n" }
+input = "body\n"
+covers = ["opt:metadata"]
+
+[[case]]
+id = "ms-title-no-break-space"
+cmd = ["-f", "markdown", "-t", "ms", "-s", "--template=t.ms", "-M", "title=a b"]
+files = { "t.ms" = ".TL\n$title$\n$for(author)$\n.AU\n$author$\n$endfor$\n.ND\n$date$\n.LP\n$body$\n" }
+input = "body\n"
+covers = ["opt:metadata"]
+
+[[case]]
+id = "ms-author-line-break-dot"
+cmd = ["-f", "markdown", "-t", "ms", "-s", "--template=t.ms", "-M", "author=Line1\n.so x"]
+files = { "t.ms" = ".TL\n$title$\n$for(author)$\n.AU\n$author$\n$endfor$\n.ND\n$date$\n.LP\n$body$\n" }
+input = "body\n"
+covers = ["opt:metadata"]
+
+[[case]]
+id = "ms-author-line-break-apostrophe"
+cmd = ["-f", "markdown", "-t", "ms", "-s", "--template=t.ms", "-M", "author=a\n'so x"]
+files = { "t.ms" = ".TL\n$title$\n$for(author)$\n.AU\n$author$\n$endfor$\n.ND\n$date$\n.LP\n$body$\n" }
+input = "body\n"
+covers = ["opt:metadata"]
+
+[[case]]
+id = "ms-author-blank-line-dot"
+cmd = ["-f", "markdown", "-t", "ms", "-s", "--template=t.ms", "-M", "author=a\n\n.b"]
+files = { "t.ms" = ".TL\n$title$\n$for(author)$\n.AU\n$author$\n$endfor$\n.ND\n$date$\n.LP\n$body$\n" }
+input = "body\n"
+covers = ["opt:metadata"]
+
+[[case]]
+id = "ms-author-carriage-return-dot"
+cmd = ["-f", "markdown", "-t", "ms", "-s", "--template=t.ms", "-M", "author=a\r\n.b"]
+files = { "t.ms" = ".TL\n$title$\n$for(author)$\n.AU\n$author$\n$endfor$\n.ND\n$date$\n.LP\n$body$\n" }
+input = "body\n"
+covers = ["opt:metadata"]
+
+[[case]]
+id = "ms-author-space-run"
+cmd = ["-f", "markdown", "-t", "ms", "-s", "--template=t.ms", "-M", "author=a  b"]
+files = { "t.ms" = ".TL\n$title$\n$for(author)$\n.AU\n$author$\n$endfor$\n.ND\n$date$\n.LP\n$body$\n" }
+input = "body\n"
+covers = ["opt:metadata"]
+
+[[case]]
+id = "ms-author-tab"
+cmd = ["-f", "markdown", "-t", "ms", "-s", "--template=t.ms", "-M", "author=a\tb"]
+files = { "t.ms" = ".TL\n$title$\n$for(author)$\n.AU\n$author$\n$endfor$\n.ND\n$date$\n.LP\n$body$\n" }
+input = "body\n"
+covers = ["opt:metadata"]
+
+[[case]]
+id = "ms-author-leading-spaces-dot"
+cmd = ["-f", "markdown", "-t", "ms", "-s", "--template=t.ms", "-M", "author=  .x"]
+files = { "t.ms" = ".TL\n$title$\n$for(author)$\n.AU\n$author$\n$endfor$\n.ND\n$date$\n.LP\n$body$\n" }
+input = "body\n"
+covers = ["opt:metadata"]
+
+[[case]]
+id = "ms-author-no-break-space"
+cmd = ["-f", "markdown", "-t", "ms", "-s", "--template=t.ms", "-M", "author=a b"]
+files = { "t.ms" = ".TL\n$title$\n$for(author)$\n.AU\n$author$\n$endfor$\n.ND\n$date$\n.LP\n$body$\n" }
+input = "body\n"
+covers = ["opt:metadata"]
+
+[[case]]
+id = "ms-date-line-break-dot"
+cmd = ["-f", "markdown", "-t", "ms", "-s", "--template=t.ms", "-M", "date=Line1\n.so x"]
+files = { "t.ms" = ".TL\n$title$\n$for(author)$\n.AU\n$author$\n$endfor$\n.ND\n$date$\n.LP\n$body$\n" }
+input = "body\n"
+covers = ["opt:metadata"]
+
+[[case]]
+id = "ms-date-line-break-apostrophe"
+cmd = ["-f", "markdown", "-t", "ms", "-s", "--template=t.ms", "-M", "date=a\n'so x"]
+files = { "t.ms" = ".TL\n$title$\n$for(author)$\n.AU\n$author$\n$endfor$\n.ND\n$date$\n.LP\n$body$\n" }
+input = "body\n"
+covers = ["opt:metadata"]
+
+[[case]]
+id = "ms-date-blank-line-dot"
+cmd = ["-f", "markdown", "-t", "ms", "-s", "--template=t.ms", "-M", "date=a\n\n.b"]
+files = { "t.ms" = ".TL\n$title$\n$for(author)$\n.AU\n$author$\n$endfor$\n.ND\n$date$\n.LP\n$body$\n" }
+input = "body\n"
+covers = ["opt:metadata"]
+
+[[case]]
+id = "ms-date-carriage-return-dot"
+cmd = ["-f", "markdown", "-t", "ms", "-s", "--template=t.ms", "-M", "date=a\r\n.b"]
+files = { "t.ms" = ".TL\n$title$\n$for(author)$\n.AU\n$author$\n$endfor$\n.ND\n$date$\n.LP\n$body$\n" }
+input = "body\n"
+covers = ["opt:metadata"]
+
+[[case]]
+id = "ms-date-space-run"
+cmd = ["-f", "markdown", "-t", "ms", "-s", "--template=t.ms", "-M", "date=a  b"]
+files = { "t.ms" = ".TL\n$title$\n$for(author)$\n.AU\n$author$\n$endfor$\n.ND\n$date$\n.LP\n$body$\n" }
+input = "body\n"
+covers = ["opt:metadata"]
+
+[[case]]
+id = "ms-date-tab"
+cmd = ["-f", "markdown", "-t", "ms", "-s", "--template=t.ms", "-M", "date=a\tb"]
+files = { "t.ms" = ".TL\n$title$\n$for(author)$\n.AU\n$author$\n$endfor$\n.ND\n$date$\n.LP\n$body$\n" }
+input = "body\n"
+covers = ["opt:metadata"]
+
+[[case]]
+id = "ms-date-leading-spaces-dot"
+cmd = ["-f", "markdown", "-t", "ms", "-s", "--template=t.ms", "-M", "date=  .x"]
+files = { "t.ms" = ".TL\n$title$\n$for(author)$\n.AU\n$author$\n$endfor$\n.ND\n$date$\n.LP\n$body$\n" }
+input = "body\n"
+covers = ["opt:metadata"]
+
+[[case]]
+id = "ms-date-no-break-space"
+cmd = ["-f", "markdown", "-t", "ms", "-s", "--template=t.ms", "-M", "date=a b"]
+files = { "t.ms" = ".TL\n$title$\n$for(author)$\n.AU\n$author$\n$endfor$\n.ND\n$date$\n.LP\n$body$\n" }
+input = "body\n"
+covers = ["opt:metadata"]
+
+[[case]]
+id = "man-title-line-break-dot"
+cmd = ["-f", "markdown", "-t", "man", "-s", "-M", "title=Line1\n.so x"]
+input = "body\n"
+covers = ["opt:metadata"]
+
+[[case]]
+id = "man-title-line-break-apostrophe"
+cmd = ["-f", "markdown", "-t", "man", "-s", "-M", "title=a\n'so x"]
+input = "body\n"
+covers = ["opt:metadata"]
+
+[[case]]
+id = "man-title-blank-line-dot"
+cmd = ["-f", "markdown", "-t", "man", "-s", "-M", "title=a\n\n.b"]
+input = "body\n"
+covers = ["opt:metadata"]
+
+[[case]]
+id = "man-title-carriage-return-dot"
+cmd = ["-f", "markdown", "-t", "man", "-s", "-M", "title=a\r\n.b"]
+input = "body\n"
+covers = ["opt:metadata"]
+
+[[case]]
+id = "man-title-space-run"
+cmd = ["-f", "markdown", "-t", "man", "-s", "-M", "title=a  b"]
+input = "body\n"
+covers = ["opt:metadata"]
+
+[[case]]
+id = "man-title-tab"
+cmd = ["-f", "markdown", "-t", "man", "-s", "-M", "title=a\tb"]
+input = "body\n"
+covers = ["opt:metadata"]
+
+[[case]]
+id = "man-title-leading-spaces-dot"
+cmd = ["-f", "markdown", "-t", "man", "-s", "-M", "title=  .x"]
+input = "body\n"
+covers = ["opt:metadata"]
+
+[[case]]
+id = "man-title-no-break-space"
+cmd = ["-f", "markdown", "-t", "man", "-s", "-M", "title=a b"]
+input = "body\n"
+covers = ["opt:metadata"]
+
+[[case]]
+id = "man-author-line-break-dot"
+cmd = ["-f", "markdown", "-t", "man", "-s", "-M", "author=Line1\n.so x"]
+input = "body\n"
+covers = ["opt:metadata"]
+
+[[case]]
+id = "man-author-line-break-apostrophe"
+cmd = ["-f", "markdown", "-t", "man", "-s", "-M", "author=a\n'so x"]
+input = "body\n"
+covers = ["opt:metadata"]
+
+[[case]]
+id = "man-author-blank-line-dot"
+cmd = ["-f", "markdown", "-t", "man", "-s", "-M", "author=a\n\n.b"]
+input = "body\n"
+covers = ["opt:metadata"]
+
+[[case]]
+id = "man-author-carriage-return-dot"
+cmd = ["-f", "markdown", "-t", "man", "-s", "-M", "author=a\r\n.b"]
+input = "body\n"
+covers = ["opt:metadata"]
+
+[[case]]
+id = "man-author-space-run"
+cmd = ["-f", "markdown", "-t", "man", "-s", "-M", "author=a  b"]
+input = "body\n"
+covers = ["opt:metadata"]
+
+[[case]]
+id = "man-author-tab"
+cmd = ["-f", "markdown", "-t", "man", "-s", "-M", "author=a\tb"]
+input = "body\n"
+covers = ["opt:metadata"]
+
+[[case]]
+id = "man-author-leading-spaces-dot"
+cmd = ["-f", "markdown", "-t", "man", "-s", "-M", "author=  .x"]
+input = "body\n"
+covers = ["opt:metadata"]
+
+[[case]]
+id = "man-author-no-break-space"
+cmd = ["-f", "markdown", "-t", "man", "-s", "-M", "author=a b"]
+input = "body\n"
+covers = ["opt:metadata"]
+
+[[case]]
+id = "man-date-line-break-dot"
+cmd = ["-f", "markdown", "-t", "man", "-s", "-M", "date=Line1\n.so x"]
+input = "body\n"
+covers = ["opt:metadata"]
+
+[[case]]
+id = "man-date-line-break-apostrophe"
+cmd = ["-f", "markdown", "-t", "man", "-s", "-M", "date=a\n'so x"]
+input = "body\n"
+covers = ["opt:metadata"]
+
+[[case]]
+id = "man-date-blank-line-dot"
+cmd = ["-f", "markdown", "-t", "man", "-s", "-M", "date=a\n\n.b"]
+input = "body\n"
+covers = ["opt:metadata"]
+
+[[case]]
+id = "man-date-carriage-return-dot"
+cmd = ["-f", "markdown", "-t", "man", "-s", "-M", "date=a\r\n.b"]
+input = "body\n"
+covers = ["opt:metadata"]
+
+[[case]]
+id = "man-date-space-run"
+cmd = ["-f", "markdown", "-t", "man", "-s", "-M", "date=a  b"]
+input = "body\n"
+covers = ["opt:metadata"]
+
+[[case]]
+id = "man-date-tab"
+cmd = ["-f", "markdown", "-t", "man", "-s", "-M", "date=a\tb"]
+input = "body\n"
+covers = ["opt:metadata"]
+
+[[case]]
+id = "man-date-leading-spaces-dot"
+cmd = ["-f", "markdown", "-t", "man", "-s", "-M", "date=  .x"]
+input = "body\n"
+covers = ["opt:metadata"]
+
+[[case]]
+id = "man-date-no-break-space"
+cmd = ["-f", "markdown", "-t", "man", "-s", "-M", "date=a b"]
+input = "body\n"
+covers = ["opt:metadata"]

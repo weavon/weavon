@@ -22,20 +22,17 @@ impl<'a, 'b> Converter<'a, 'b> {
         // The cell keeps its own item counts.
         let mut list_level = None;
         let tbl_pr = ns.w_child(tbl, "tblPr");
-        let tbl_look_first_row = tbl_pr
-            .and_then(|p| ns.w_child(p, "tblLook"))
-            .map(|look| {
-                if let Some(fr) = ns.w_attr(look, "firstRow") {
-                    fr == "1" || fr.eq_ignore_ascii_case("true")
-                } else if let Some(hex) = ns.w_attr(look, "val") {
-                    u32::from_str_radix(hex, 16)
-                        .map(|bits| (bits & 0x0020) != 0)
-                        .unwrap_or(false)
-                } else {
-                    false
-                }
-            })
-            .unwrap_or(false);
+        let native = self.context.compat_mode().is_native();
+        let tbl_look_first_row =
+            tbl_pr
+                .and_then(|p| ns.w_child(p, "tblLook"))
+                .is_some_and(|look| {
+                    crate::xml::look_first_row(
+                        ns.w_attr(look, "firstRow"),
+                        ns.w_attr(look, "val"),
+                        native,
+                    )
+                });
 
         // A grid column width that is not an integer makes all the widths
         // default; a zero width makes only its column default.
@@ -169,9 +166,8 @@ impl<'a, 'b> Converter<'a, 'b> {
             });
         }
 
-        let any_explicit_header = raw_rows.iter().any(|r| r.is_header);
-        if !any_explicit_header && tbl_look_first_row && !raw_rows.is_empty() {
-            raw_rows[0].is_header = true;
+        if tbl_look_first_row && let Some(first) = raw_rows.first_mut() {
+            first.is_header = true;
         }
         // Pandoc puts in the head the rows before the first header row, then
         // each header row. The body keeps the other rows, in order.
@@ -309,13 +305,18 @@ impl<'a, 'b> Converter<'a, 'b> {
             }
         }
 
-        // Column alignments come from the first body row (if any), else AlignDefault;
-        // each Cell preserves its own alignment.
+        // Column alignments come from the first body row, else from the
+        // first row; each Cell keeps its own alignment.
         let mut col_aligns = vec![Alignment::AlignDefault; max_cols];
-        if header_count < num_rows {
+        let align_row = if header_count < num_rows {
+            header_count
+        } else {
+            0
+        };
+        if align_row < num_rows {
             for (c_pos, slot) in col_aligns.iter_mut().enumerate() {
-                if let Some(c_idx) = grid_map[header_count][c_pos] {
-                    *slot = raw_rows[header_count].cells[c_idx].align;
+                if let Some(c_idx) = grid_map[align_row][c_pos] {
+                    *slot = raw_rows[align_row].cells[c_idx].align;
                 }
             }
         }
@@ -458,19 +459,11 @@ fn collect_table_children<'a>(parent: ElemRef<'a>, ns: &DocxNs, local: &str) -> 
     out
 }
 
+/// The alignment of a cell: the direct `w:jc` of its first paragraph. A
+/// cell that starts with a table has the default alignment.
 fn infer_cell_alignment(items: &[BodyItem]) -> Alignment {
-    let mut align: Option<Alignment> = None;
-    for item in items {
-        if let BodyItem::Para(p) = item
-            && let Some(a) = p.props.direct_jc
-            && a != Alignment::AlignDefault
-        {
-            match align {
-                None => align = Some(a),
-                Some(prev) if prev == a => {}
-                Some(_) => return Alignment::AlignDefault,
-            }
-        }
+    match items.first() {
+        Some(BodyItem::Para(p)) => p.props.direct_jc.unwrap_or(Alignment::AlignDefault),
+        _ => Alignment::AlignDefault,
     }
-    align.unwrap_or(Alignment::AlignDefault)
 }

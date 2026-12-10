@@ -56,7 +56,9 @@ curl -s http://localhost:3030/metrics
 
 ## Limits and cancellation
 
-Each request runs with a cooperative `CancelToken` tied to the `--timeout` deadline and server shutdown. Default byte limits cap incoming request bodies at 16 MiB and outgoing response bodies at 32 MiB. Readers enforce nesting depth, input size, table size, and archive expansion limits so hostile uploads return an error instead of exhausting memory.
+Each request runs with a cooperative `CancelToken` tied to the `--timeout` deadline and server shutdown. Default byte limits cap incoming request bodies at 16 MiB and outgoing response bodies at 32 MiB. Readers enforce nesting depth, input size, table size, and archive expansion limits so hostile uploads return an error instead of exhausting memory. The XML trees of one document can use 16 MiB of memory, summed over all parts of a package.
+
+`weavon mcp` serves the files of one user on the same computer, so it uses a different limit profile. The largest input document is 64 MiB, for a file path and for inline input, and `--max-input MIB` changes it. A message can be 6 times the input limit and 1 MiB, so it holds an inline document of the largest size. A larger message gets an error reply, and the session goes on. A response can be 12 times the input limit and 1 MiB, so it holds an output of the largest size. The output can be 2 times as large as the input limit, and a package such as a DOCX file can unpack to 4 times as large. Its XML trees can also use 4 times the input limit in memory. A package that unpacks past its limit is refused before Weavon inflates it.
 
 ## Production deployment and panic profiles
 

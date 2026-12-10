@@ -29,6 +29,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 from oracle import checked_oracle  # noqa: E402
 from paths import cargo_binary  # noqa: E402
 from rust_literals import literals, string  # noqa: E402
+from source_anchor import Source, guarded  # noqa: E402
 
 TESTS = ROOT / "crates/weavon-lua/src/tests/classic.rs"
 FILTER = (
@@ -41,17 +42,16 @@ NATIVE = (
 )
 
 
-def function_body(text, name):
-    start = text.index(f"fn {name}(")
-    end = text.find("\n#[test]", start)
-    return text[start:end if end > 0 else len(text)]
+def function_body(source, name):
+    rest = source.section(f"fn {name}(")
+    return Source(rest.tool, rest.path, rest.text.partition("\n#[test]")[0])
 
 
 def cases():
-    text = TESTS.read_text(encoding="utf-8")
+    source = Source(__file__, TESTS)
     consts = {
         m.group(1): string(m.group(2))
-        for m in re.finditer(r'const (\w+): &str = (r#*".*?"#*);\n', text, re.S)
+        for m in source.finditer(r'const (\w+): &str = (r#*".*?"#*);\n', re.S)
     }
     out = [
         (name, "filter", "classic.lua", code, consts[f"{name}_ORACLE"])
@@ -62,14 +62,14 @@ def cases():
         "write_classic_works_in_restricted_mode",
         "write_classic_calls_captioned_image_for_single_image_para",
     ):
-        code, expected = literals(function_body(text, name))[:2]
+        code, expected = literals(function_body(source, name).text)[:2]
         out.append((name, "filter", "classic.lua", code, expected))
-    body = function_body(text, "custom_script_detects_and_runs_classic_writer")
-    found = literals(body)
-    text_output = re.search(r'Output::Text\(\s*(".*?")\.into', body, re.S).group(1)
+    body = function_body(source, "custom_script_detects_and_runs_classic_writer")
+    found = literals(body.text)
+    text_output = body.search(r'Output::Text\(\s*(".*?")\.into', re.S).group(1)
     out.append(("custom_script/classic", "writer", "classic.lua", found[0], string(text_output)))
-    bad = found.index("bad.lua")
-    out.append(("custom_script/bad", "writer", "bad.lua", found[bad + 1], f"exit 4: {found[-1]}"))
+    after_bad = literals(body.section('"bad.lua"').text)[1:]
+    out.append(("custom_script/bad", "writer", "bad.lua", after_bad[0], f"exit 4: {found[-1]}"))
     return out
 
 
@@ -117,4 +117,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    guarded(main)

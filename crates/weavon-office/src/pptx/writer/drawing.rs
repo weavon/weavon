@@ -1,7 +1,8 @@
 use weavon_archive::opc::Relationship;
+use weavon_archive::xml::XmlLimits;
 
 use crate::CrateResult as Result;
-use crate::package::{PartXml, xml_limits};
+use crate::package::PartXml;
 use weavon_ast::{
     Alignment, Attr, Block, Caption, ColWidth, Format, Inline, ListAttributes, ListNumberDelim,
     ListNumberStyle, MathType, QuoteType, Table, Target, Text,
@@ -1498,7 +1499,7 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
     }
 
     fn raw(&self, raw: &str) -> Result<()> {
-        let limits = xml_limits(&self.state.context.limits);
+        let limits = XmlLimits::from_limits(&self.state.context.limits);
         if raw.len() as u64 > super::output_limit(self.state.context) {
             return Err(crate::BoxError::from(crate::app_err(
                 "PPTX exceeds the output limit",

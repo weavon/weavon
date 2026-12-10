@@ -259,6 +259,25 @@ fn doctype_end(bytes: &[u8]) -> Option<usize> {
     }
 }
 
+/// Returns the range of the internal subset, from `[` to `]`, of the
+/// `<!DOCTYPE` declaration at the start of `bytes`. The keyword matches
+/// without case, as in HTML. Returns `None` when the declaration has no
+/// internal subset or does not end.
+pub fn doctype_subset(bytes: &[u8]) -> Option<std::ops::Range<usize>> {
+    const KEYWORD: &[u8] = b"<!DOCTYPE";
+    if !bytes.get(..KEYWORD.len())?.eq_ignore_ascii_case(KEYWORD) {
+        return None;
+    }
+    let body = &bytes[KEYWORD.len()..];
+    let open = unquoted_end(body, true).ok()?;
+    if body.get(open) != Some(&b'[') {
+        return None;
+    }
+    let end = doctype_end(body)?;
+    let close = body[..end].iter().rposition(|&b| b == b']')?;
+    Some(KEYWORD.len() + open..KEYWORD.len() + close + 1)
+}
+
 /// Returns the byte length of a declaration, comment, or instruction in a DTD subset.
 pub fn dtd_markup_len(bytes: &[u8]) -> Option<usize> {
     if let Some(body) = bytes.strip_prefix(b"<!--") {

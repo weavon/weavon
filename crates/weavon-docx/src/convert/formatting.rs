@@ -1018,6 +1018,7 @@ mod tests {
             has_tracked_changes: false,
             has_comments: false,
             has_mergeable_para: false,
+            moved_mark_text: Vec::new(),
             has_bibl: false,
             has_needs_normalize: false,
             has_meta_divs: false,

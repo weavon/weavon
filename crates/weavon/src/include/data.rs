@@ -12,6 +12,10 @@ use weavon_core::{Context, Error};
 use crate::WeavonResult as Result;
 
 use super::fail;
+
+#[cfg(feature = "format-office")]
+use weavon_core::shared::parse_a1_range;
+
 #[cfg(feature = "format-office")]
 use crate::util::stringify_blocks;
 
@@ -839,36 +843,6 @@ pub(crate) fn format_json_cell(value: JsonValue<'_>) -> String {
         JsonKind::String(s) => s.to_owned(),
         JsonKind::Array | JsonKind::Object => value.to_compact_json(),
     }
-}
-
-/// Parses an Excel A1 cell range (`"A1:D20"` or `"B2"`) into 1-based inclusive
-/// `(start_row, start_col, end_row, end_col)`.
-#[cfg(feature = "format-office")]
-pub(crate) fn parse_a1_range(range: &str) -> Option<(usize, usize, usize, usize)> {
-    let trimmed = range.trim();
-    let (start_str, end_str) = match trimmed.split_once(':') {
-        Some((a, b)) => (a.trim(), b.trim()),
-        None => (trimmed, trimmed),
-    };
-    let (r1, c1) = parse_a1_cell(start_str)?;
-    let (r2, c2) = parse_a1_cell(end_str)?;
-    (r1 <= r2 && c1 <= c2).then_some((r1, c1, r2, c2))
-}
-
-#[cfg(feature = "format-office")]
-fn parse_a1_cell(cell: &str) -> Option<(usize, usize)> {
-    let split = cell.bytes().position(|b| !b.is_ascii_alphabetic())?;
-    let (letters, digits) = cell.split_at(split);
-    if letters.is_empty() || digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
-        return None;
-    }
-    let col = letters.bytes().try_fold(0usize, |acc, byte| {
-        let upper = byte.to_ascii_uppercase();
-        acc.checked_mul(26)?
-            .checked_add(usize::from(upper - b'A' + 1))
-    })?;
-    let row = digits.parse::<usize>().ok()?;
-    (row > 0 && col > 0).then_some((row, col))
 }
 
 fn select_column_indices_raw(

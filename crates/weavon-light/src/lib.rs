@@ -95,8 +95,17 @@ pub fn reader(name: &str) -> Option<Reader> {
                         mtime,
                     }
                 });
-                (read::read(format, &input, options, &context.limits, macros.as_ref()))
-                    .map_err(Into::into)
+                let names = source_starts(sources);
+                (read::read(
+                    format,
+                    &input,
+                    &names,
+                    options,
+                    &context.limits,
+                    macros.as_ref(),
+                    context.compat_mode().is_native(),
+                ))
+                .map_err(Into::into)
             }
         },
     )))
@@ -128,7 +137,7 @@ fn check_depth(depth: usize, limit: usize) -> Result<()> {
     Ok(())
 }
 
-fn expansion_budget(size: usize, limit: u64) -> usize {
+pub(crate) fn expansion_budget(size: usize, limit: u64) -> usize {
     size.max(1024)
         .saturating_mul(64)
         .min(usize::try_from(limit).unwrap_or(usize::MAX))
@@ -342,39 +351,23 @@ pub(crate) fn document_budget(doc: &Pandoc, context: &Context) -> Result<usize> 
     Ok(expansion_budget(size, context.limits.max_input_size))
 }
 
-#[cold]
-#[inline(never)]
-pub(crate) fn app_err(msg: &str) -> weavon_core::Error {
-    weavon_core::Error::App(weavon_core::shared::text_from(msg))
+/// Returns the byte offset of each source in [`Sources::concat`], and its
+/// name.
+fn source_starts(sources: &Sources) -> Vec<(usize, &str)> {
+    let mut starts = Vec::with_capacity(sources.0.len());
+    let mut offset = 0;
+    for (index, source) in sources.0.iter().enumerate() {
+        offset += usize::from(index > 0);
+        starts.push((offset, source.name.as_str()));
+        offset += source.text.len()
+            + usize::from(!source.text.is_empty() && !source.text.ends_with('\n'));
+    }
+    starts
 }
 
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) struct BoxError(pub(crate) Box<weavon_core::Error>);
+pub(crate) use weavon_core::error::{BoxError, app_err};
 
 pub(crate) type CrateResult<T> = std::result::Result<T, BoxError>;
-
-impl std::ops::Deref for BoxError {
-    type Target = weavon_core::Error;
-    fn deref(&self) -> &Self::Target {
-        &self.0
-    }
-}
-
-impl From<weavon_core::Error> for BoxError {
-    #[cold]
-    #[inline(never)]
-    fn from(err: weavon_core::Error) -> Self {
-        Self(Box::new(err))
-    }
-}
-
-impl From<BoxError> for weavon_core::Error {
-    #[cold]
-    #[inline(never)]
-    fn from(err: BoxError) -> Self {
-        *err.0
-    }
-}
 
 #[cfg(test)]
 mod tests;

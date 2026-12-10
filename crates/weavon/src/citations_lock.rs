@@ -26,6 +26,7 @@ use weavon_ast::SortCold as _;
 use weavon_ast::json::{JsonKind, JsonValue, parse_value};
 use weavon_ast::walk::{Visitor, query};
 use weavon_ast::{Inline, MetaValue, Pandoc};
+use weavon_core::shared::percent_encode;
 use weavon_core::{ByteSpan, Context, Diagnostic, Error, FetchRequest, FileId, Result};
 
 /// The default path of the lockfile.
@@ -621,37 +622,23 @@ fn fetch_url(scheme: &str, id: &str) -> String {
     match scheme {
         "doi" => {
             let (prefix, suffix) = id.split_once('/').unwrap_or((id, ""));
-            format!(
-                "https://api.crossref.org/works/{}/{}",
-                percent_encode(prefix, b"-._~"),
-                percent_encode(suffix, b"-._~:;()")
-            )
+            let mut url = String::from("https://api.crossref.org/works/");
+            percent_encode(prefix, b"-._~", &mut url);
+            url.push('/');
+            percent_encode(suffix, b"-._~:;()", &mut url);
+            url
         }
-        "arxiv" => format!(
-            "https://export.arxiv.org/api/query?id_list={}",
-            percent_encode(id, b"-._~")
-        ),
+        "arxiv" => {
+            let mut url = String::from("https://export.arxiv.org/api/query?id_list=");
+            percent_encode(id, b"-._~", &mut url);
+            url
+        }
         "pmid" => format!(
             "https://api.ncbi.nlm.nih.gov/lit/ctxp/v1/pubmed/?format=csl&id={}",
             id
         ),
         _ => format!("https://openlibrary.org/isbn/{}.json", id),
     }
-}
-
-/// Percent-encodes each byte of `text` except an ASCII letter, an ASCII
-/// digit and the bytes of `keep`. A `/` is encoded, so the text stays one
-/// part of a URL path.
-fn percent_encode(text: &str, keep: &[u8]) -> String {
-    let mut out = String::new();
-    for byte in text.bytes() {
-        if byte.is_ascii_alphanumeric() || keep.contains(&byte) {
-            out.push(char::from(byte));
-        } else {
-            crate::util::push_pct_hex(&mut out, byte);
-        }
-    }
-    out
 }
 
 /// Returns the largest reply that the resolver reads: 8 MiB or less when

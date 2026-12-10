@@ -9,6 +9,7 @@ use weavon::{Context, Error, LogMessage, ReaderOptions, Result, Text, TrackChang
 
 use crate::convert::data_file;
 use crate::native::FilterApiVersion;
+use weavon::config::ScriptKind;
 
 /// The legacy Pandoc version exposed in `PANDOC_VERSION` when `--filter-api=1.22`
 /// is active in native mode.
@@ -86,16 +87,46 @@ pub(crate) fn candidates_with_extra(
     extra_data_dirs: &[String],
     path_variable: &str,
 ) -> Vec<String> {
-    let mut out = vec![path.to_owned(), data_file(data_dir, "filters", path)];
-    for dir in extra_data_dirs {
-        out.push(data_file(dir, "filters", path));
-    }
+    let mut out = script_candidates(ScriptKind::JsonFilter, path, data_dir, extra_data_dirs);
     if !path.contains(['/', '\\']) {
         out.extend(
             path_folders(path_variable, Platform::current()).map(|dir| format!("{dir}/{path}")),
         );
     }
     out
+}
+
+pub(crate) fn script_candidates(
+    kind: ScriptKind,
+    path: &str,
+    data_dir: &str,
+    extra_data_dirs: &[String],
+) -> Vec<String> {
+    let sub = match kind {
+        ScriptKind::Custom => "custom",
+        ScriptKind::LuaFilter | ScriptKind::JsonFilter => "filters",
+        ScriptKind::Program if path.contains(['/', '\\']) => return vec![path.to_owned()],
+        ScriptKind::Program => return Vec::new(),
+    };
+    std::iter::once(path.to_owned())
+        .chain(
+            std::iter::once(data_dir)
+                .chain(extra_data_dirs.iter().map(String::as_str))
+                .map(|dir| data_file(dir, sub, path)),
+        )
+        .collect()
+}
+
+pub(crate) fn locate_script(
+    kind: ScriptKind,
+    path: &str,
+    data_dir: &str,
+    extra_data_dirs: &[String],
+    host: &mut dyn weavon::Host,
+) -> Option<String> {
+    script_candidates(kind, path, data_dir, extra_data_dirs)
+        .into_iter()
+        .find(|candidate| host.file_exists(candidate))
 }
 
 /// The folders of a `PATH` value. A drive letter on Windows has a colon, so
@@ -158,16 +189,21 @@ fn find(path: &str, data_dir: &str, context: &mut Context) -> Option<Found> {
     })
 }
 
+pub(crate) fn find_on_path(name: &str, host: &mut dyn weavon::Host) -> Option<String> {
+    let path_variable = host.environment_variable("PATH").unwrap_or_default();
+    path_folders(&path_variable, Platform::current()).find_map(|dir| {
+        let file = format!("{dir}/{name}");
+        if host.file_exists(&file) {
+            return Some(file);
+        }
+        let exe = format!("{file}.exe");
+        (cfg!(windows) && host.file_exists(&exe)).then_some(exe)
+    })
+}
+
 /// Returns true when a program `name` is in a folder of the `PATH`.
 fn on_path(name: &str, context: &mut Context) -> bool {
-    let path_variable = context
-        .host()
-        .environment_variable("PATH")
-        .unwrap_or_default();
-    path_folders(&path_variable, Platform::current()).any(|dir| {
-        context.host().file_exists(&format!("{dir}/{name}"))
-            || (cfg!(windows) && context.host().file_exists(&format!("{dir}/{name}.exe")))
-    })
+    find_on_path(name, context.host()).is_some()
 }
 
 /// The error status of a filter: the error of the system for a program that
@@ -175,6 +211,10 @@ fn on_path(name: &str, context: &mut Context) -> bool {
 const NOT_EXECUTABLE_FORMAT: i32 = 8;
 
 /// Runs the JSON filter `path` on the document with the given arguments.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a filter run takes the document, its arguments, the search folder, reader options, API version, trust record, and context"
+)]
 pub fn run(
     path: &str,
     doc: &Pandoc,
@@ -182,6 +222,7 @@ pub fn run(
     data_dir: &str,
     reader_options: &ReaderOptions,
     filter_api: FilterApiVersion,
+    trusted: Option<&crate::native::trust::TrustedScripts>,
     context: &mut Context,
 ) -> Result<Pandoc> {
     let Some(found) = find(path, data_dir, context) else {
@@ -220,6 +261,11 @@ pub fn run(
             weavon::ast::json::show_version(&weavon::ast::API_VERSION)
         };
         variables.push(("PANDOC_API_VERSION", api_version));
+    }
+    if let Some(trusted) = trusted {
+        trusted
+            .check_start(path, &found.file, context.host())
+            .map_err(|message| failure(label, message))?;
     }
     // Native mode runs a WebAssembly filter in the sandboxed interpreter.
     // Compat mode starts it as a program, as <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> does.

@@ -595,10 +595,11 @@ fn jats_table_bodies_and_clamped_spans() {
 }
 
 #[test]
-fn restricted_xml_node_limit() {
+fn restricted_xml_memory_limit() {
     let mut context = Context::pure();
     context.limits = weavon_core::Limits::restricted();
-    let input = "<p/>".repeat(context.limits.max_table_cells * 5 + 1);
+    let elements = usize::try_from(context.limits.max_xml_memory / 64).unwrap();
+    let input = "<p/>".repeat(elements);
     assert!(
         matches!(read("jats", &input, &mut context), Err(Error::Xml { message, .. }) if message == "XML DOM allocation exceeded limit")
     );

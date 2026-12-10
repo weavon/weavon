@@ -4,31 +4,12 @@
 use crate::Version;
 use crate::html::{Attrs, Html};
 use weavon_ast::{Attr, Text};
-use weavon_core::{Context, Error, LogMessage, Result, WriterOptions};
+use weavon_core::{Context, Error, LogMessage, Result};
 use weavon_highlight::{
     FormatOptions, HighlightError, HtmlVersion, MAX_THEME_BYTES, Registry, SliceSession,
     SourceLine, Style, Syntax, html_block, html_inline,
 };
 use weavon_html_core::stream_html_fast;
-
-/// Adds the syntax definition files of the options to the embedded
-/// definitions. The result is `None` when the embedded definitions are
-/// enough.
-pub(crate) fn load_registry(options: &WriterOptions) -> Result<Option<Registry>> {
-    if options.highlight_style.is_none() || options.syntax_definitions.is_empty() {
-        return Ok(None);
-    }
-    let mut registry = Registry::embedded().clone();
-    registry
-        .add_definitions(
-            options
-                .syntax_definitions
-                .iter()
-                .map(|file| (file.path.as_str(), &*file.bytes)),
-        )
-        .map_err(|e| Error::SyntaxMap(e.into()))?;
-    Ok(Some(registry))
-}
 
 /// Reads the highlight style of the options: a built-in style name or a
 /// KDE theme file, reusing pre-loaded bytes when provided or reading through

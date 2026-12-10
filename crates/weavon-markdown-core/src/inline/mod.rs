@@ -18,8 +18,6 @@ use text::{SPECIAL_BYTE, drain_merged, join_in_place};
 use crate::block::SPACE;
 use std::borrow::Cow;
 use std::cell::RefCell;
-use std::collections::HashMap;
-use std::hash::{BuildHasherDefault, Hasher};
 use std::ops::Range;
 use std::rc::Rc;
 use weavon_ast::{
@@ -29,64 +27,7 @@ use weavon_core::Extension;
 
 use crate::block::{Parser, escape_uri_cow};
 
-/// Fast deterministic hasher for short-lived inline parser memo and lookup
-/// tables, avoiding per-paragraph `RandomState` initialization and SipHash.
-#[derive(Default)]
-pub struct FxHasher(u64);
-
-impl FxHasher {
-    const K: u64 = 0x517c_c1b7_2722_0a95;
-
-    #[inline]
-    fn add(&mut self, word: u64) {
-        self.0 = (self.0.rotate_left(5) ^ word).wrapping_mul(Self::K);
-    }
-}
-
-impl Hasher for FxHasher {
-    #[inline]
-    fn write(&mut self, mut bytes: &[u8]) {
-        while let Some((chunk, rest)) = bytes.split_first_chunk::<8>() {
-            self.add(u64::from_ne_bytes(*chunk));
-            bytes = rest;
-        }
-        if let Some((chunk, rest)) = bytes.split_first_chunk::<4>() {
-            self.add(u64::from(u32::from_ne_bytes(*chunk)));
-            bytes = rest;
-        }
-        for &b in bytes {
-            self.add(u64::from(b));
-        }
-    }
-
-    #[inline]
-    fn write_u8(&mut self, i: u8) {
-        self.add(u64::from(i));
-    }
-
-    #[inline]
-    fn write_u32(&mut self, i: u32) {
-        self.add(u64::from(i));
-    }
-
-    #[inline]
-    fn write_u64(&mut self, i: u64) {
-        self.add(i);
-    }
-
-    #[inline]
-    fn write_usize(&mut self, i: usize) {
-        self.add(i as u64);
-    }
-
-    #[inline]
-    fn finish(&self) -> u64 {
-        self.0
-    }
-}
-
-pub type FastHashMap<K, V> = HashMap<K, V, BuildHasherDefault<FxHasher>>;
-pub type FastHashSet<K> = std::collections::HashSet<K, BuildHasherDefault<FxHasher>>;
+pub use weavon_core::shared::{FastHashMap, FastHashSet, FxHasher};
 pub type MemoMap = FastHashMap<MemoKey, usize>;
 
 /// The format of a marker inline that the parser removes after merging.

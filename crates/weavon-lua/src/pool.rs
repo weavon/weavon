@@ -386,6 +386,7 @@ struct PoolKey {
     limits: RuntimeLimits,
     max_depth: usize,
     sandbox: bool,
+    loader_guard: Option<[u8; 32]>,
 }
 
 impl PoolKey {
@@ -405,6 +406,10 @@ impl PoolKey {
             limits,
             max_depth: context.limits.max_nesting_depth,
             sandbox: environment.sandbox,
+            loader_guard: environment
+                .loader_guard
+                .as_ref()
+                .map(crate::guard::LoaderGuard::identity),
         }
     }
 }
@@ -575,6 +580,7 @@ fn create_pooled_state(
         .map_err(|error| PeekError::throw(error.to_string()))?;
     let lua = runtime.lua();
     module::install(lua, key.max_depth)?;
+    filter::install_guard(lua, environment)?;
     // Set globals once before snapshotting so ReaderOptions / WriterOptions
     // userdata metatables exist and can be snapshotted directly.
     filter::set_globals(lua, globals, environment, key.max_depth)?;

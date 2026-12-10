@@ -687,7 +687,7 @@ type FrameCase = (
 
 #[test]
 fn image_frame_sizes_match_pandoc() -> Result<()> {
-    // Each expected value is the output of Pandoc 3.13 for the same input.
+    // Each expected value is the output of Pandoc for the same input.
     let cases: &[FrameCase] = &[
         ("a.png", &[], r#"svg:width="100.0pt" svg:height="50.0pt""#),
         (
@@ -856,7 +856,7 @@ fn context_with_reference(layout: &str) -> Result<Context> {
 
 #[test]
 fn percentages_use_the_text_width_of_the_reference() -> Result<()> {
-    // Each expected value is the output of Pandoc 3.13 for the same input.
+    // Each expected value is the output of Pandoc for the same input.
     let mut options = WriterOptions::default();
     options.reference_doc = Some("reference.odt".into());
     let cases: &[(&str, &[(&str, &str)])] = &[("a.png", &[("width", "50%"), ("height", "1in")])];

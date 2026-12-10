@@ -156,10 +156,10 @@ fn read_document(
         )
     };
     if let Some(argv) = ocr {
-        let format = load.from.as_deref().unwrap_or_else(|| {
-            crate::convert::format_from_extension(&name)
-                .unwrap_or_else(|| weavon::sniff_format(&bytes).format)
-        });
+        let format = match load.from.as_deref() {
+            Some(format) => format,
+            None => formats::native_input_format(&name, &bytes)?,
+        };
         let spec = formats::format_spec_with_mode(format, CompatMode::Native);
         if spec.name != "pdf" {
             return Err(crate::opt_err("Use --ocr with PDF input."));

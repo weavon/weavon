@@ -43,6 +43,7 @@
 
 #![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
+pub mod align;
 pub mod callout;
 pub mod diff;
 mod drop;

@@ -77,6 +77,10 @@ fn run_in(dir: &Path, args: &[&str]) -> RunOutput {
     run_in_with(dir, args, None, |_| {})
 }
 
+fn trust_state() -> PathBuf {
+    std::env::temp_dir().join(format!("weavon-trust-state-{}", std::process::id()))
+}
+
 fn run_in_with(
     dir: &Path,
     args: &[&str],
@@ -87,6 +91,8 @@ fn run_in_with(
     cmd.current_dir(dir)
         .args(args)
         .env_remove("WEAVON_COMPAT")
+        .env("XDG_STATE_HOME", trust_state())
+        .env("LOCALAPPDATA", trust_state())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     if stdin_data.is_some() {
@@ -186,7 +192,7 @@ targets:
     );
     assert_eq!(oneoff.code, 0, "{}", oneoff.stderr);
     assert!(
-        !oneoff.stderr.contains("--trust-config"),
+        !oneoff.stderr.contains("weavon trust"),
         "parent book weavon.yaml must not spam trust warnings: {}",
         oneoff.stderr
     );
@@ -198,24 +204,27 @@ targets:
 }
 
 #[test]
-fn starter_templates_are_clean_consistent_and_fail_honestly_when_untrusted() {
+fn starter_templates_are_clean_consistent_and_build_without_trust() {
     let work = Work::new("starter-templates");
 
-    // Resume: builds without --trust-config and renders "Jordan Taylor" once.
     let resume_dir = work.path("resume");
-    assert_eq!(
-        run_in(
-            &work.0,
-            &[
-                "init",
-                "--template",
-                "resume",
-                "--dir",
-                resume_dir.to_str().unwrap()
-            ]
-        )
-        .code,
-        0
+    let resume_init = run_in(
+        &work.0,
+        &[
+            "init",
+            "--template",
+            "resume",
+            "--dir",
+            resume_dir.to_str().unwrap(),
+        ],
+    );
+    assert_eq!(resume_init.code, 0, "{}", resume_init.stderr);
+    assert!(
+        resume_init
+            .stdout
+            .ends_with("Build with:\n  weavon build\n"),
+        "{}",
+        resume_init.stdout
     );
     let resume_build = run_in(&resume_dir, &["build"]);
     assert_eq!(resume_build.code, 0, "{}", resume_build.stderr);
@@ -231,7 +240,6 @@ fn starter_templates_are_clean_consistent_and_fail_honestly_when_untrusted() {
         resume_text.stdout
     );
 
-    // Report: builds cleanly without --trust-config.
     let report_dir = work.path("report");
     assert_eq!(
         run_in(
@@ -250,8 +258,6 @@ fn starter_templates_are_clean_consistent_and_fail_honestly_when_untrusted() {
     let report_build = run_in(&report_dir, &["build"]);
     assert_eq!(report_build.code, 0, "{}", report_build.stderr);
 
-    // Invoice: untrusted build fails non-zero with --trust-config hint;
-    // trusted build shows no duplicate title/sender and reflects edited CSV total.
     let invoice_dir = work.path("invoice");
     assert_eq!(
         run_in(
@@ -267,18 +273,13 @@ fn starter_templates_are_clean_consistent_and_fail_honestly_when_untrusted() {
         .code,
         0
     );
-    let untrusted_invoice = run_in(&invoice_dir, &["build"]);
-    assert_ne!(
-        untrusted_invoice.code, 0,
-        "untrusted invoice build must not exit 0 with empty table"
-    );
+    let invoice_build = run_in(&invoice_dir, &["build"]);
+    assert_eq!(invoice_build.code, 0, "{}", invoice_build.stderr);
     assert!(
-        untrusted_invoice.stderr.contains("--trust-config"),
+        !invoice_build.stderr.contains("WARNING"),
         "{}",
-        untrusted_invoice.stderr
+        invoice_build.stderr
     );
-    let trusted_invoice = run_in(&invoice_dir, &["build", "--trust-config"]);
-    assert_eq!(trusted_invoice.code, 0, "{}", trusted_invoice.stderr);
     let inv_text = run_in(
         &invoice_dir,
         &["-s", "-f", "pdf", "-t", "plain", "dist/invoice.pdf"],
@@ -301,7 +302,7 @@ fn starter_templates_are_clean_consistent_and_fail_honestly_when_untrusted() {
         "Item,Hours,Rate,Amount\nConsulting,10,$200,$2000\nTotal Due,10,-,$2000\n",
     )
     .unwrap();
-    let rebuilt = run_in(&invoice_dir, &["build", "--trust-config", "--no-cache"]);
+    let rebuilt = run_in(&invoice_dir, &["build", "--no-cache"]);
     assert_eq!(rebuilt.code, 0, "{}", rebuilt.stderr);
     let inv_text2 = run_in(
         &invoice_dir,
@@ -326,7 +327,7 @@ fn starter_templates_are_clean_consistent_and_fail_honestly_when_untrusted() {
         .code,
         0
     );
-    let slides_build = run_in(&slides_dir, &["build", "--trust-config"]);
+    let slides_build = run_in(&slides_dir, &["build"]);
     assert_eq!(slides_build.code, 0, "{}", slides_build.stderr);
     let slides_text = run_in(
         &slides_dir,
@@ -462,7 +463,8 @@ targets:
         &book_dir,
         &[
             "build",
-            "--trust-config",
+            "--config",
+            "weavon.yaml",
             "--toc=false",
             "--number-sections=false",
             "-M",
@@ -1141,7 +1143,7 @@ targets:
         "part2/intro.md",
         "# Overview\n\n## Details\n\nBack to [Part 1](part1/intro.md#details).\n",
     );
-    let res = run_in(&work.0, &["build", "--trust-config"]);
+    let res = run_in(&work.0, &["build", "--config", "weavon.yaml"]);
     assert_eq!(res.code, 0, "{}", res.stderr);
     let html = fs::read_to_string(work.path("dist/index.html")).expect("book html");
     assert!(
@@ -1537,7 +1539,7 @@ targets:
         "ch2.md",
         "# Two\n\n## Upper {#Intro}\n\n## Lower {#intro}\n",
     );
-    let res = run_in(&work.0, &["build", "--trust-config"]);
+    let res = run_in(&work.0, &["build", "--config", "weavon.yaml"]);
     assert_eq!(res.code, 0, "{}", res.stderr);
     let html = fs::read_to_string(work.path("dist/index.html")).expect("book html");
     assert!(

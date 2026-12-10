@@ -17,6 +17,7 @@ use crate::peek::{
 };
 use crate::push;
 use crate::runtime;
+pub(crate) use weavon_core::shared::meta_context::write_string;
 
 /// A JSON value with the keys of each object in order.
 enum Json {
@@ -332,7 +333,7 @@ fn write_inner(cx: &Cx, json: &Json, out: &mut String, checks: &mut usize) -> Pe
         Json::Number(number) => out.push_str(&number_text(*number)),
         Json::String(text) => {
             crate::tree::check_can_alloc_peek(cx, out.len().saturating_add(text.len()))?;
-            write_string(text, out);
+            write_string(out, text);
         }
         Json::Raw(text) => {
             crate::tree::check_can_alloc_peek(cx, out.len().saturating_add(text.len()))?;
@@ -354,7 +355,7 @@ fn write_inner(cx: &Cx, json: &Json, out: &mut String, checks: &mut usize) -> Pe
                 if index > 0 {
                     out.push(',');
                 }
-                write_string(key, out);
+                write_string(out, key);
                 out.push(':');
                 write_inner(cx, item, out, checks)?;
             }
@@ -362,22 +363,6 @@ fn write_inner(cx: &Cx, json: &Json, out: &mut String, checks: &mut usize) -> Pe
         }
     }
     Ok(())
-}
-
-pub(crate) fn write_string(text: &str, out: &mut String) {
-    out.push('"');
-    for c in text.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            c if u32::from(c) < 0x20 => out.push_str(&format!("\\u{:04x}", u32::from(c))),
-            c => out.push(c),
-        }
-    }
-    out.push('"');
 }
 
 /// The decimal digits of a finite positive number and its exponent `e`,

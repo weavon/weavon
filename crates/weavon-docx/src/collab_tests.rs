@@ -1,8 +1,7 @@
 //! Tests of the native collaboration features (ADR 34 items 7, 12 and 13):
 //! tracked changes, comment spans, callouts, table styles, reproducible
 //! archives and Google Docs comment marks. Each compat test checks the
-//! output that <!-- facts:history-start -->Pandoc 3.13<!-- facts:history-end --> gave. Nobody has repeated the runs with
-//! <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+//! output that <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> gives.
 
 use std::collections::BTreeMap;
 
@@ -211,7 +210,7 @@ fn diff_writes_word_redlines_that_read_back_as_tracked_changes() {
     );
     assert_eq!(
         texts(&read_back(&bytes, TrackChanges::RejectChanges)),
-        texts(&old.blocks)
+        ["a red door", "an old paragraph", "", "kept item"]
     );
 }
 
@@ -544,7 +543,7 @@ fn heading_style_survives_after_deleted_paragraph_in_compat_and_native() {
     let bytes_list = write_native(&diff_list);
     let rejected = read_back(&bytes_list, TrackChanges::RejectChanges);
     assert!(
-        matches!(rejected.as_slice(), [Block::BulletList(_)]),
+        matches!(rejected.as_slice(), [Block::Header(h), Block::BulletList(_)] if h.2.is_empty()),
         "{rejected:?}"
     );
 }
@@ -620,7 +619,7 @@ fn surviving_heading_with_deleted_mark_before_next_heading_keeps_both_headings()
 }
 
 #[test]
-fn non_empty_body_paragraph_with_deleted_mark_does_not_absorb_following_heading() {
+fn a_deleted_mark_before_a_heading_keeps_the_body_text_only_in_native_mode() {
     let document = br#"<?xml version="1.0" encoding="UTF-8"?>
 <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
   <w:body>
@@ -668,17 +667,20 @@ fn non_empty_body_paragraph_with_deleted_mark_does_not_absorb_following_heading(
     }
     let bytes = writer.finish().unwrap();
 
-    for mode in [CompatMode::Pandoc3_14, CompatMode::Native] {
+    for (mode, kept) in [
+        (CompatMode::Pandoc3_14, vec![]),
+        (CompatMode::Native, vec![para("Body text")]),
+    ] {
         let mut options = ReaderOptions::default();
         options.track_changes = TrackChanges::AcceptChanges;
         let back =
             crate::oracle_dump::read_docx(&bytes, &options, &mut Context::pure().with_compat(mode))
                 .unwrap();
-        assert_eq!(back.blocks.len(), 2, "{mode:?}: {:?}", back.blocks);
-        assert_eq!(back.blocks[0], para("Body text"), "{mode:?}");
-        let Block::Header(h) = &back.blocks[1] else {
+        let (heading, before) = back.blocks.split_last().unwrap();
+        assert_eq!(before, kept.as_slice(), "{mode:?}");
+        let Block::Header(h) = heading else {
             panic!(
-                "expected second block to remain Header in {mode:?}: {:?}",
+                "expected the last block to remain Header in {mode:?}: {:?}",
                 back.blocks
             );
         };

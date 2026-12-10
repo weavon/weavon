@@ -31,7 +31,9 @@
 //! An included file must be in the root folder ([`IncludeOptions::root`],
 //! by default the folder of the root document). An absolute path, a path
 //! that leaves the root with `..`, and a symbolic link that points out of
-//! the root give `E_INCLUDE_OUTSIDE_ROOT`. The number of expansions and the
+//! the root give `E_INCLUDE_OUTSIDE_ROOT`. The reader of an included
+//! document, for example the `.. include::` of reStructuredText, also reads
+//! only files in the root. The number of expansions and the
 //! total size of the included text have a budget (`E_INCLUDE_BUDGET`), and
 //! each file selection is read and parsed one time only.
 
@@ -39,8 +41,8 @@ pub(crate) mod data;
 
 use weavon_ast::{Attr, Block, Inline, Meta, Pandoc};
 use weavon_core::{
-    CompatMode, Context, Diagnostic, Error, ProgressEvent, ReaderOptions, Source, Sources, Stage,
-    default_extensions,
+    CapabilityPolicy, CompatMode, Context, Diagnostic, Error, Host, PolicyHost, ProgressEvent,
+    ReaderOptions, Source, Sources, Stage, default_extensions,
 };
 
 use crate::{BoxError, WeavonResult as Result};
@@ -167,7 +169,23 @@ pub fn expand_includes(
         included: Vec::new(),
     };
     let mut blocks = std::mem::take(&mut doc.blocks);
-    let result = state.expand_list(&mut blocks, &base_dir, &mut doc.meta, context);
+    let confine_to = match (&state.canonical_root, options.allow_outside_root) {
+        (Some(root), false) => Some(root.clone()),
+        _ => None,
+    };
+    let mut expand =
+        |context: &mut Context| state.expand_list(&mut blocks, &base_dir, &mut doc.meta, context);
+    let result = match confine_to {
+        Some(root) => context.with_host_layer(
+            |lent| {
+                let mut policy = CapabilityPolicy::deny_all().allow_read_root(&root);
+                policy.sandboxed = lent.is_sandboxed();
+                Box::new(PolicyHost::new(lent, policy))
+            },
+            expand,
+        ),
+        None => expand(context),
+    };
     doc.blocks = blocks;
     result?;
     Ok(state.included)

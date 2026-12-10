@@ -85,10 +85,16 @@ pub fn io_error_for_mode(
     }
 }
 
+/// The message for the removed option `--trust-config`.
+pub const TRUST_CONFIG_REMOVED: &str = "--trust-config was removed. Run 'weavon trust' to trust weavon.yaml and its scripts, or pass '--config PATH' to trust one file for one run.";
+
 /// Returns the hint line for an unknown option as the user typed it, for
 /// example `Did you mean '--embed-resources'?` for `--embed-resourcez`.
 pub fn option_hint(typed: &str) -> Option<String> {
     let name = typed.strip_prefix("--")?;
+    if name.split('=').next() == Some("trust-config") {
+        return Some(TRUST_CONFIG_REMOVED.to_owned());
+    }
     let known = OPTIONS
         .iter()
         .flat_map(crate::opts::OptDef::long_names)

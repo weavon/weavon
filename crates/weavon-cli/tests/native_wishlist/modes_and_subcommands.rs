@@ -769,9 +769,10 @@ fn native_help_and_lists_show_the_native_features() {
     }
     let native_all = work.run(&["--help-all"], "");
     assert_eq!(native_all.code, 0);
-    for word in ["--trust-config", "--include-root"] {
+    for word in ["--config=PATH", "--include-root"] {
         assert!(native_all.stdout.contains(word), "{word}");
     }
+    assert!(!native_all.stdout.contains("--trust-config"));
     let inputs = work.run(&["--list-input-formats"], "");
     assert!(inputs.stdout.lines().any(|line| line == "obsidian"));
     let outputs = work.run(&["--list-output-formats"], "");

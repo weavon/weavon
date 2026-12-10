@@ -164,6 +164,35 @@ fn reports_archive_and_xml_errors() {
 }
 
 #[test]
+fn native_mode_refuses_a_chapter_that_uses_an_external_entity() {
+    use weavon_core::CompatMode;
+    let chapter = r#"<?xml version="1.0"?><!DOCTYPE html [<!ENTITY xxe SYSTEM "file:///etc/hosts">]><html xmlns="http://www.w3.org/1999/xhtml"><body><p>&xxe;</p></body></html>"#;
+    let bytes = fixture(OPF, chapter, "");
+
+    let mut native = Context::pure();
+    native.set_compat_mode(CompatMode::Native);
+    let error = read(&bytes, &mut native).unwrap_err();
+    assert_eq!(error.exit_code(), 64);
+    let message = error.to_string();
+    for part in [
+        "The EPUB file uses the external entity &xxe;",
+        "file:///etc/hosts",
+    ] {
+        assert!(message.contains(part), "{message}");
+    }
+
+    let mut compat = Context::pure();
+    compat.set_compat_mode(CompatMode::Pandoc3_14);
+    let doc = read(&bytes, &mut compat).unwrap();
+    assert!(
+        doc.blocks
+            .contains(&Block::Para(vec![Inline::Str("&xxe;".into())])),
+        "{:?}",
+        doc.blocks
+    );
+}
+
+#[test]
 fn charges_archive_and_table_budgets_across_chapters() {
     let table = "<table><tr><td colspan='3'>x</td></tr></table>";
     let bytes = fixture(OPF, table, table);

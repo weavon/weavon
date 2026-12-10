@@ -304,6 +304,11 @@ impl Host for NativeHost {
         let _ = io::stderr().write_all(message.render().as_bytes());
     }
 
+    fn show_process_stderr(&mut self, bytes: &[u8]) {
+        use std::io::Write;
+        let _ = io::stderr().write_all(bytes);
+    }
+
     fn list_directory(&mut self, path: &str) -> io::Result<Vec<Text>> {
         list_real_directory(path)
     }
@@ -797,6 +802,10 @@ impl Host for ConfiguredNativeHost {
 
     fn show_log_message(&mut self, message: &LogMessage) {
         NativeHost.show_log_message(message);
+    }
+
+    fn show_process_stderr(&mut self, bytes: &[u8]) {
+        NativeHost.show_process_stderr(bytes);
     }
 
     native_methods! {

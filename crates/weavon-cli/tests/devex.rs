@@ -48,7 +48,8 @@ fn run(work: &Work, args: &[&str], setup: impl FnOnce(&mut Command)) -> Run {
         .current_dir(&work.0)
         .env_clear()
         .env("PATH", std::env::var("PATH").unwrap_or_default())
-        .env("HOME", work.path(".home"));
+        .env("HOME", work.path(".home"))
+        .env("LOCALAPPDATA", work.path(".home"));
     setup(&mut command);
     let output = command.output().expect("weavon runs");
     Run {
@@ -314,7 +315,7 @@ fn native_help_leads_with_the_quick_start_and_compat_help_is_unchanged() {
     let quick = native.stdout.find("Quick start:").expect("a quick start");
     let commands = native.stdout.find("Commands:").expect("a command list");
     assert!(quick < commands);
-    assert!(native.stdout.lines().count() <= 45, "{}", native.stdout);
+    assert!(native.stdout.lines().count() <= 46, "{}", native.stdout);
     let native_stdout = native.stdout.replace("\r\n", "\n");
     for line in [
         "  weavon notes.md -s -o notes.html",
@@ -407,7 +408,7 @@ fn init_writes_a_starter_file_that_the_profiles_use() {
     let web = run(&work, &["page.html", "--profile", "web"], |_| {});
     assert_eq!(web.code, 0, "{}", web.stderr);
     assert!(web.stdout.starts_with("<!DOCTYPE html>"), "{}", web.stdout);
-    assert!(web.stdout.contains("lang=\"en\""), "{}", web.stdout);
+    assert!(!web.stderr.contains("weavon trust"), "{}", web.stderr);
     let config = run(
         &work,
         &["page.html", "--profile", "pdf", "--print-config"],
@@ -1046,30 +1047,28 @@ fn ux_recheck_fixes_prevent_output_nesting_and_book_cli_edge_cases() {
     std::fs::write(book_dir.join("ch1.md"), "# Chapter One\n\nBody.\n").unwrap();
     std::fs::write(book_dir.join("skin.css"), "@page { size: a5; }\n").unwrap();
 
+    let trust = run(&work, &["trust", "book/weavon.yaml"], |_| {});
+    assert_eq!(trust.code, 0, "{}", trust.stderr);
+    let in_book = |command: &mut Command| {
+        command.current_dir(&book_dir);
+    };
+
     // Extra positional argument with chapters configured must fail instead of being silently ignored.
-    let extra_pos = Command::new(WEAVON)
-        .current_dir(&book_dir)
-        .args(["build", "--trust-config", "--target", "html", "missing.md"])
-        .output()
-        .unwrap();
-    assert!(!extra_pos.status.success());
-    let extra_err = String::from_utf8_lossy(&extra_pos.stderr);
+    let extra_pos = run(&work, &["build", "--target", "html", "missing.md"], in_book);
+    assert_ne!(extra_pos.code, 0);
+    let extra_err = &extra_pos.stderr;
     assert!(
         extra_err.contains("unexpected input 'missing.md'"),
         "{extra_err}"
     );
 
     // `--toc=false` disables TOC in book mode.
-    let no_toc = Command::new(WEAVON)
-        .current_dir(&book_dir)
-        .args(["build", "--trust-config", "--target", "html", "--toc=false"])
-        .output()
-        .unwrap();
-    assert!(
-        no_toc.status.success(),
-        "{}",
-        String::from_utf8_lossy(&no_toc.stderr)
+    let no_toc = run(
+        &work,
+        &["build", "--target", "html", "--toc=false"],
+        in_book,
     );
+    assert_eq!(no_toc.code, 0, "{}", no_toc.stderr);
     let html = std::fs::read_to_string(book_dir.join("dist/index.html")).unwrap();
     assert!(
         !html.contains("id=\"TOC\""),
@@ -1077,21 +1076,15 @@ fn ux_recheck_fixes_prevent_output_nesting_and_book_cli_edge_cases() {
     );
 
     // Running from a subdirectory resolves `metadata.pdf-css: skin.css` relative to project root (A5: ~419.53 x 595.28 pt).
-    let sub_pdf = Command::new(WEAVON)
-        .current_dir(&sub_dir)
-        .args(["build", "--trust-config", "--target", "pdf"])
-        .output()
-        .unwrap();
-    assert!(
-        sub_pdf.status.success(),
-        "{}",
-        String::from_utf8_lossy(&sub_pdf.stderr)
-    );
+    let sub_pdf = run(&work, &["build", "--target", "pdf"], |command| {
+        command.current_dir(&sub_dir);
+    });
+    assert_eq!(sub_pdf.code, 0, "{}", sub_pdf.stderr);
     let pdf_bytes = std::fs::read(book_dir.join("dist/ch1.pdf")).unwrap();
     let pdf_text = String::from_utf8_lossy(&pdf_bytes);
     assert!(
         pdf_text.contains("/MediaBox [0 0 419.") || pdf_text.contains("/MediaBox [0 0 420"),
         "expected A5 MediaBox from skin.css when run from subdirectory, stderr: {}",
-        String::from_utf8_lossy(&sub_pdf.stderr)
+        sub_pdf.stderr
     );
 }

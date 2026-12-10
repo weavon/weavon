@@ -241,7 +241,8 @@ end
 -- The global `print` writes the results and the error messages. A runtime
 -- error has a traceback, as the standalone Lua interpreter gives it. A
 -- table `env` gets each global and is the environment of the input. The
--- function returns the results of the last input at the end of the input.
+-- function returns the results of the last input at the end of the input,
+-- or one nil when it ran no line.
 --
 -- The REPL reads `io.stdin`, so restricted mode, which has no `io`, has no
 -- REPL. A blocking read is not a Lua instruction, so the deadline and the
@@ -343,7 +344,7 @@ function cli.repl(...)
     end
     return io_lib.stdin:read('l')
   end
-  local results = pack()
+  local results = pack(nil)
   while true do
     local line = read('> ')
     if line == nil or line == '' then break end

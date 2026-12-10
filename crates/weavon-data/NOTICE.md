@@ -5,8 +5,8 @@ material, its source and its licence. The full licence texts follow.
 
 | Material | Source | Licence |
 | --- | --- | --- |
-| The default templates and partials in `data/templates` | Pandoc 3.13, `data/templates` (dual-licensed GPL or BSD-3-Clause; Weavon uses the BSD-3-Clause option) | BSD-3-Clause |
-| The dzslides template in `data/dzslides` | Pandoc 3.13, `data/dzslides/template.html`, from https://github.com/paulrouget/dzslides | WTFPL |
+| The default templates and partials in `data/templates` | Pandoc 3.14, `data/templates`, each file equal to `pandoc --print-default-data-file templates/NAME` (dual-licensed GPL or BSD-3-Clause; Weavon uses the BSD-3-Clause option) | BSD-3-Clause |
+| The dzslides template in `data/dzslides` | Pandoc 3.14, `data/dzslides/template.html`, equal to `pandoc --print-default-data-file dzslides/template.html`, from https://github.com/paulrouget/dzslides | WTFPL |
 | The font subsets `data/fonts/arimo-regular.ttf` and `data/fonts/arimo-bold.ttf` | Croscore Arimo, version 1.23, Google Fonts `google/fonts@5e49edbd1875f214e0decae1e24b200066780fa8`, `apache/arimo` | Apache-2.0 |
 | The font subset `data/fonts/cousine-regular.ttf` | Croscore Cousine, version 1.21, Google Fonts `google/fonts@cd5d13b13143e7bced4f6b358a6f910b585d33bb`, `apache/cousine` | Apache-2.0 |
 | The sRGB profile `data/srgb_v2.icc` | Weavon, `tools/icc_gen.py` | MIT |
@@ -86,8 +86,9 @@ SOFTWARE.
 ```text
 Copyright (c) 2014--2024, John MacFarlane
 
-These files come from the data/templates directory of Pandoc 3.13. COPYRIGHT of Pandoc
-says that they are dual-licensed as GPL (v2 or higher) or, at the option of the
+These files are equal to the files of the data/templates directory of Pandoc 3.14.
+Weavon copied them from Pandoc 3.13, and COPYRIGHT of Pandoc 3.13 says that
+they are dual-licensed as GPL (v2 or higher) or, at the option of the
 recipient, the BSD 3-clause license. Weavon uses the BSD 3-clause option.
 
 All rights reserved.
@@ -124,11 +125,13 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ```text
 The dzslides template of Pandoc contains JavaScript and CSS from Paul Rouget's
-dzslides template (https://github.com/paulrouget/dzslides).
+dzslides template (https://github.com/paulrouget/dzslides). The template is
+equal to the file data/dzslides/template.html of Pandoc 3.14.
 
-COPYRIGHT of Pandoc 3.13 says: "Released under the Do What the Fuck You Want
-To Public License." It does not name a version. The text below is the WTFPL
-version 2 text (http://www.wtfpl.net/).
+Weavon copied it from Pandoc 3.13, and COPYRIGHT of Pandoc 3.13 says:
+"Released under the Do What the Fuck You Want To Public License." It does not
+name a version. The text below is the WTFPL version 2 text
+(http://www.wtfpl.net/).
 
             DO WHAT THE FUCK YOU WANT TO PUBLIC LICENSE
                     Version 2, December 2004

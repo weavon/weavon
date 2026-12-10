@@ -575,7 +575,7 @@ impl Drop for CitationAbbrevGuard<'_> {
 }
 
 fn report_citeproc_style(doc: &Pandoc, settings: &Settings, context: &mut Context) {
-    let Some(mut name) = doc
+    let Some(name) = doc
         .meta
         .get("csl")
         .or_else(|| doc.meta.get("citation-style"))
@@ -586,13 +586,7 @@ fn report_citeproc_style(doc: &Pandoc, settings: &Settings, context: &mut Contex
     if name.contains("://") || name.starts_with("file:") {
         return;
     }
-    if !name
-        .rsplit('/')
-        .next()
-        .is_some_and(|file| file.contains('.'))
-    {
-        name.push_str(".csl");
-    }
+    let name = Text::from(weavon_citeproc::style_file_name(&name));
     let found = find_resource(&name, settings, context).or_else(|| {
         let dirs: Vec<String> = context
             .state

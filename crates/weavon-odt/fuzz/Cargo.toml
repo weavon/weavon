@@ -1,0 +1,30 @@
+[package]
+name = "weavon-odt-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+weavon-core = { path = "../../weavon-core" }
+weavon-odt = { path = ".." }
+
+[[bin]]
+name = "odt_read"
+path = "fuzz_targets/odt_read.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fodt_read"
+path = "fuzz_targets/fodt_read.rs"
+test = false
+doc = false
+bench = false
+
+# The fuzz crate is not a member of the main workspace.
+[workspace]

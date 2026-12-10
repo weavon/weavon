@@ -15,6 +15,7 @@ use std::sync::Arc;
 
 use weavon_ast::{Citation, CitationMode, Inline, Meta, MetaValue, Pandoc, Text};
 use weavon_citeproc::filter::BibFormat;
+use weavon_core::shared::ascii_words_to_inlines as words;
 use weavon_core::{
     Context, Error, Limits, Reader, ReaderOptions, Result, Sources, TemplateWriter, Writer,
     WriterOptions,
@@ -167,17 +168,6 @@ fn parse_field(text: &str, options: FieldOptions, limits: &Limits) -> Result<Opt
     }
 }
 
-fn words(text: &str) -> Vec<Inline> {
-    let mut out = Vec::new();
-    for word in text.split_ascii_whitespace() {
-        if !out.is_empty() {
-            out.push(Inline::Space);
-        }
-        out.push(Inline::Str(weavon_core::shared::text_from(word)));
-    }
-    out
-}
-
 fn string(map: &mut Fields, key: &str, value: impl Into<Text>) {
     string_inner(map, key, value.into());
 }
@@ -281,47 +271,9 @@ enum EndOfInput {
     Ris,
 }
 
-#[cold]
-#[inline(never)]
-pub(crate) fn app_err(msg: &str) -> weavon_core::Error {
-    weavon_core::Error::App(weavon_core::shared::text_from(msg))
-}
-
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) struct BoxError(pub(crate) Box<weavon_core::Error>);
+pub(crate) use weavon_core::error::{BoxError, app_err};
 
 pub(crate) type CrateResult<T> = std::result::Result<T, BoxError>;
-
-impl std::ops::Deref for BoxError {
-    type Target = weavon_core::Error;
-    fn deref(&self) -> &Self::Target {
-        &self.0
-    }
-}
-
-impl std::fmt::Display for BoxError {
-    #[cold]
-    #[inline(never)]
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        self.0.fmt(f)
-    }
-}
-
-impl From<weavon_core::Error> for BoxError {
-    #[cold]
-    #[inline(never)]
-    fn from(err: weavon_core::Error) -> Self {
-        Self(Box::new(err))
-    }
-}
-
-impl From<BoxError> for weavon_core::Error {
-    #[cold]
-    #[inline(never)]
-    fn from(err: BoxError) -> Self {
-        *err.0
-    }
-}
 
 #[cfg(test)]
 mod tests {

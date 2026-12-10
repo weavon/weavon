@@ -1,6 +1,36 @@
 {
   "entries": [
     {
+      "path": "CHANGELOG.md",
+      "text": "- `weavon mcp` sends a response that is larger than 16 MiB. The response limit is now 12 times `--max-input` and 1 MiB, so a response holds an output of the largest size.",
+      "class": "not-a-fact",
+      "reason": "the old fixed response limit and the new rule of weavon mcp, code constants (FRAME_BYTES_PER_INPUT_BYTE, FRAME_ROOM)"
+    },
+    {
+      "path": "tools/check_ooxml_package.py",
+      "text": "The tool reads no entry above 64 MiB and no entry above 1 MiB with a",
+      "class": "not-a-fact",
+      "reason": "limit constant of the package check tool"
+    },
+    {
+      "path": "tools/test_check_ooxml_package.py",
+      "text": "        self.assertTrue(any(f.startswith(\"word/big.xml: 8388608 bytes, above\") for f in faults), faults)",
+      "class": "not-a-fact",
+      "reason": "test input size"
+    },
+    {
+      "path": "crates/weavon-docx/src/writer/media_type_tests.rs",
+      "text": "/// A placeable WMF header: 1440 by 720 units at 1440 units for each inch.",
+      "class": "not-a-fact",
+      "reason": "test fixture dimensions"
+    },
+    {
+      "path": "crates/weavon-docx/src/xml.rs",
+      "text": "/// byte. The shortest element, `<a/>`, is 4 bytes and charges",
+      "class": "not-a-fact",
+      "reason": "length of a literal XML element in a code comment"
+    },
+    {
       "path": ".claude/skills/verify/SKILL.md",
       "text": "`cleanup` sends `SIGTERM` (then `SIGKILL` after 3 seconds) strictly to PIDs recorded under `<work-dir>/services/*.json`. It never kills processes by name. It deletes `--work-dir` and never deletes `--evidence-dir`, so proof artifacts survive teardown. Running `cleanup` more than once is safe.",
       "class": "not-a-fact",
@@ -218,19 +248,13 @@
     },
     {
       "path": "README.md",
-      "text": "**Weavon does not report 100% on the Pandoc conformance suites because it refuses",
+      "text": "**Weavon does not report 100% in the conformance harness because it refuses",
       "class": "not-a-fact",
       "reason": "deliberate conformance difference category breakdown"
     },
     {
       "path": "README.md",
       "text": "- **15 units print GHC stack traces on OS file errors.** When a file path is",
-      "class": "not-a-fact",
-      "reason": "deliberate conformance difference category breakdown"
-    },
-    {
-      "path": "README.md",
-      "text": "- **21 units use GPL-excluded default Office and EPUB assets.** Pandoc's",
       "class": "not-a-fact",
       "reason": "deliberate conformance difference category breakdown"
     },
@@ -278,20 +302,8 @@
     },
     {
       "path": "THIRD_PARTY_NOTICES.md",
-      "text": "| Default templates and partials (62 files from `data/templates`; `COPYRIGHT` gives the BSD-3-Clause option; copyright notice in `crates/weavon-data/data/templates/LICENSE`) | Pandoc 3.13 `data/templates` | BSD-3-Clause | `crates/weavon-data/data/templates` | [`third_party/licences/pandoc-templates.txt`](third_party/licences/pandoc-templates.txt) |",
-      "class": "record",
-      "reason": "third-party licence attribution or upstream provenance record"
-    },
-    {
-      "path": "THIRD_PARTY_NOTICES.md",
       "text": "| Liang/Knuth hyphenation patterns and exceptions for 11 languages (`en-us`, `en-gb`, `de-1996`, `fr`, `es`, `it`, `pt`, `nl`, `pl`, `da`, `la`), front-coded and zlib-compressed by `crates/weavon-pdf/tools/build_hyphen_patterns.py` | `hyphenation/tex-hyphen` (`https://github.com/hyphenation/tex-hyphen`, commit `5684c0f51c0b81133db2efbe60a408b4155a3ff5`) | All-permissive Kuiken/Knuth notice (`en-us`), MIT (`en-gb`, `de`, `fr`, `es`, `it`, `nl`, `pl`, `da`, `la`), BSD-3-Clause (`pt`); dual-licensed files used under MIT | `crates/weavon-pdf/src/embedded/hyphen_data/patterns.bin` | [`third_party/licences/tex-hyphen.txt`](third_party/licences/tex-hyphen.txt), [`weavon-pdf` notice](crates/weavon-pdf/NOTICE.md) |",
       "class": "not-a-fact",
-      "reason": "third-party licence attribution or upstream provenance record"
-    },
-    {
-      "path": "THIRD_PARTY_NOTICES.md",
-      "text": "| MediaWiki syntax-highlight language names (`mediawiki-highlight-languages.txt`: 542 accepted language names observed from black-box Pandoc 3.13 output; candidate names come from `pandoc --list-highlight-languages`, a fixed seed list, and optionally Pygments lexer alias names only; no Pygments code is copied) | Weavon contributors (oracle output); optional candidate names from Pygments (BSD-2-Clause) | MIT OR Apache-2.0 | `crates/weavon-wiki/src/mediawiki-highlight-languages.txt`, `crates/weavon-wiki/tools/probe_mediawiki_languages.py` | Not applicable: names observed from oracle output |",
-      "class": "record",
       "reason": "third-party licence attribution or upstream provenance record"
     },
     {
@@ -310,12 +322,6 @@
       "path": "THIRD_PARTY_NOTICES.md",
       "text": "| Typst symbol and emoji mappings (2,457 entries) | `typst/codex` v0.1.1 | Apache-2.0 | `crates/weavon-typst/src/reader/symbols.rs` | [Upstream licence](https://github.com/typst/codex/blob/v0.1.1/LICENSE), [local licence](third_party/licences/typst-codex.txt), [`weavon-typst` notice](crates/weavon-typst/NOTICE.md) |",
       "class": "not-a-fact",
-      "reason": "third-party licence attribution or upstream provenance record"
-    },
-    {
-      "path": "THIRD_PARTY_NOTICES.md",
-      "text": "| dzslides template (JavaScript and CSS of Paul Rouget) | Pandoc 3.13 `data/dzslides/template.html`; https://github.com/paulrouget/dzslides | WTFPL | `crates/weavon-data/data/dzslides` | [`third_party/licences/dzslides.txt`](third_party/licences/dzslides.txt) |",
-      "class": "record",
       "reason": "third-party licence attribution or upstream provenance record"
     },
     {
@@ -457,12 +463,6 @@
       "reason": "binding or editor plugin API example, limit, or dependency version"
     },
     {
-      "path": "crates/weavon-archive/src/mime.rs",
-      "text": "//! MIME types observed with Pandoc 3.13 `--embed-resources`.",
-      "class": "record",
-      "reason": "recorded Pandoc 3.13 oracle provenance or compatibility note in Rust comment"
-    },
-    {
       "path": "crates/weavon-archive/src/xml.rs",
       "text": "// Without interning, 501 elements * 4 KiB > 2 MiB; with interning, well under 128 KiB.",
       "class": "not-a-fact",
@@ -477,12 +477,6 @@
     {
       "path": "crates/weavon-archive/src/xml.rs",
       "text": "/// Default maximum size of a single attribute value in bytes (16 MiB).",
-      "class": "not-a-fact",
-      "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
-    },
-    {
-      "path": "crates/weavon-archive/src/xml.rs",
-      "text": "/// Default maximum total allocated DOM string bytes in one document (64 MiB).",
       "class": "not-a-fact",
       "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
     },
@@ -625,12 +619,6 @@
       "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
     },
     {
-      "path": "crates/weavon-ast-core/src/json/haskell.rs",
-      "text": "// Each expected string is from `pandoc -f json -t json` (Pandoc 3.13).",
-      "class": "record",
-      "reason": "recorded Pandoc 3.13 oracle provenance or compatibility note in Rust comment"
-    },
-    {
       "path": "crates/weavon-ast-core/src/json/mod.rs",
       "text": "/// The encoder writes pieces of about 64 KiB, so the JSON text of a large",
       "class": "not-a-fact",
@@ -739,34 +727,10 @@
       "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
     },
     {
-      "path": "crates/weavon-ast/src/diff.rs",
-      "text": "/// search holds at most this number squared entries (4 MiB).",
-      "class": "not-a-fact",
-      "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
-    },
-    {
       "path": "crates/weavon-ast/src/json.rs",
       "text": "// 2 MB is the stack of a test thread. 1.25 MB asks for a margin of 1.6:",
       "class": "not-a-fact",
       "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
-    },
-    {
-      "path": "crates/weavon-ast/src/json.rs",
-      "text": "// Each expected value is from Pandoc 3.13.",
-      "class": "record",
-      "reason": "recorded Pandoc 3.13 oracle provenance or compatibility note in Rust comment"
-    },
-    {
-      "path": "crates/weavon-ast/src/json.rs",
-      "text": "// Issue I-001. Each expected text is from Pandoc 3.13, after \"JSON parse error: \".",
-      "class": "record",
-      "reason": "recorded Pandoc 3.13 oracle provenance or compatibility note in Rust comment"
-    },
-    {
-      "path": "crates/weavon-ast/src/json.rs",
-      "text": "// The expected string is from `pandoc -f json -t json` (Pandoc 3.13).",
-      "class": "record",
-      "reason": "recorded Pandoc 3.13 oracle provenance or compatibility note in Rust comment"
     },
     {
       "path": "crates/weavon-ast/src/json/api.rs",
@@ -797,18 +761,6 @@
       "text": "/// Version 1.22, which [`from_json_compat`] reads. The list is the",
       "class": "not-a-fact",
       "reason": "Pandoc JSON AST API protocol version (1.22/1.23), not Weavon or Pandoc CLI version"
-    },
-    {
-      "path": "crates/weavon-ast/src/json/decode.rs",
-      "text": "// Each expected form is from Pandoc 3.13.",
-      "class": "record",
-      "reason": "recorded Pandoc 3.13 oracle provenance or compatibility note in Rust comment"
-    },
-    {
-      "path": "crates/weavon-ast/src/json/parse.rs",
-      "text": "// Each expected text is from Pandoc 3.13, after \"JSON parse error: \".",
-      "class": "record",
-      "reason": "recorded Pandoc 3.13 oracle provenance or compatibility note in Rust comment"
     },
     {
       "path": "crates/weavon-ast/src/json/parse.rs",
@@ -949,12 +901,6 @@
       "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
     },
     {
-      "path": "crates/weavon-citeproc/src/filter.rs",
-      "text": "//! manual and from black-box probes of Pandoc 3.13 only.",
-      "class": "record",
-      "reason": "recorded Pandoc 3.13 oracle provenance or compatibility note in Rust comment"
-    },
-    {
       "path": "crates/weavon-citeproc/src/loader.rs",
       "text": "/// `context.limits.max_nesting_depth`. A debug build uses about 5 KB of",
       "class": "not-a-fact",
@@ -1001,12 +947,6 @@
       "text": "/// recurse, in the blocks and in the metadata, on a thread with a 2 MiB",
       "class": "not-a-fact",
       "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
-    },
-    {
-      "path": "crates/weavon-citeproc/tests/loader.rs",
-      "text": "//! The expected exit codes and texts come from Pandoc 3.13 (`pandoc",
-      "class": "record",
-      "reason": "recorded Pandoc 3.13 oracle provenance or compatibility note in Rust comment"
     },
     {
       "path": "crates/weavon-citeproc/tests/replay.rs",
@@ -1119,8 +1059,8 @@
     {
       "path": "crates/weavon-cli/cold_texts.txt",
       "text": "| Embedded PDF | 99.90% | 99.96% | Met |",
-      "class": "not-a-fact",
-      "reason": "embedded weavon init starter template sample prose or layout percentage"
+      "class": "record",
+      "reason": "fixed sample SLA table in the weavon init report template, not a Weavon measurement"
     },
     {
       "path": "crates/weavon-cli/src/convert.rs",
@@ -1453,12 +1393,6 @@
       "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
     },
     {
-      "path": "crates/weavon-core/src/shared/schemes.rs",
-      "text": "//! The 268 schemes come from black-box autolink probes of Pandoc 3.13.",
-      "class": "record",
-      "reason": "recorded Pandoc 3.13 oracle provenance or compatibility note in Rust comment"
-    },
-    {
       "path": "crates/weavon-core/src/sniff.rs",
       "text": "// A central directory header has 46 bytes before its name.",
       "class": "not-a-fact",
@@ -1514,32 +1448,8 @@
     },
     {
       "path": "crates/weavon-data/NOTICE.md",
-      "text": "COPYRIGHT of Pandoc 3.13 says: \"Released under the Do What the Fuck You Want",
-      "class": "record",
-      "reason": "third-party licence attribution or upstream provenance record"
-    },
-    {
-      "path": "crates/weavon-data/NOTICE.md",
-      "text": "These files come from the data/templates directory of Pandoc 3.13. COPYRIGHT of Pandoc",
-      "class": "record",
-      "reason": "third-party licence attribution or upstream provenance record"
-    },
-    {
-      "path": "crates/weavon-data/NOTICE.md",
       "text": "otherwise, or (ii) ownership of fifty percent (50%) or more of the",
       "class": "not-a-fact",
-      "reason": "third-party licence attribution or upstream provenance record"
-    },
-    {
-      "path": "crates/weavon-data/NOTICE.md",
-      "text": "| The default templates and partials in `data/templates` | Pandoc 3.13, `data/templates` (dual-licensed GPL or BSD-3-Clause; Weavon uses the BSD-3-Clause option) | BSD-3-Clause |",
-      "class": "record",
-      "reason": "third-party licence attribution or upstream provenance record"
-    },
-    {
-      "path": "crates/weavon-data/NOTICE.md",
-      "text": "| The dzslides template in `data/dzslides` | Pandoc 3.13, `data/dzslides/template.html`, from https://github.com/paulrouget/dzslides | WTFPL |",
-      "class": "record",
       "reason": "third-party licence attribution or upstream provenance record"
     },
     {
@@ -1577,54 +1487,6 @@
       "text": "table{border-collapse:collapse;width:100%;margin:1.25rem 0;font-size:.94rem}",
       "class": "not-a-fact",
       "reason": "embedded weavon book HTML CSS layout width percentage"
-    },
-    {
-      "path": "crates/weavon-data/data/cold/cli_init_invoice_1.txt",
-      "text": "**Subtotal:** $6,150.00 | **Tax (0%):** $0.00 | **Total Due:** **$6,150.00**",
-      "class": "not-a-fact",
-      "reason": "embedded weavon init invoice template sample tax percentage"
-    },
-    {
-      "path": "crates/weavon-data/data/cold/cli_init_report_1.txt",
-      "text": "Core document services maintained 99.98% availability across all regions.",
-      "class": "not-a-fact",
-      "reason": "embedded weavon init report template sample SLA percentages"
-    },
-    {
-      "path": "crates/weavon-data/data/cold/cli_init_report_1.txt",
-      "text": "| Batch Builder | 99.50% | 99.91% | Met |",
-      "class": "not-a-fact",
-      "reason": "embedded weavon init report template sample SLA percentages"
-    },
-    {
-      "path": "crates/weavon-data/data/cold/cli_init_report_1.txt",
-      "text": "| Conversion API | 99.90% | 99.98% | Met |",
-      "class": "not-a-fact",
-      "reason": "embedded weavon init report template sample SLA percentages"
-    },
-    {
-      "path": "crates/weavon-data/data/cold/cli_init_report_1.txt",
-      "text": "| Embedded PDF | 99.90% | 99.96% | Met |",
-      "class": "not-a-fact",
-      "reason": "embedded weavon init report template sample SLA percentages"
-    },
-    {
-      "path": "crates/weavon-data/data/cold/cli_init_resume_1.txt",
-      "text": "- Reduced CI artifact sizes by 45% through size-focused profiling.",
-      "class": "not-a-fact",
-      "reason": "embedded weavon init resume template sample bullet percentage"
-    },
-    {
-      "path": "crates/weavon-data/data/cold/cli_init_slides_1.txt",
-      "text": "::: {.column width=\"50%\"}",
-      "class": "not-a-fact",
-      "reason": "embedded weavon init slides template sample timing or column width"
-    },
-    {
-      "path": "crates/weavon-data/data/cold/cli_init_slides_1.txt",
-      "text": "Welcome everyone. Keep this intro slide to one minute.",
-      "class": "not-a-fact",
-      "reason": "embedded weavon init slides template sample timing or column width"
     },
     {
       "path": "crates/weavon-data/data/cold/srv_preview_page.txt",
@@ -1665,12 +1527,6 @@
     {
       "path": "crates/weavon-docx/src/numbering.rs",
       "text": "// Fast path for `<w:num w:numId=\"...\">` (99%+ of top-level children in large numbering.xml).",
-      "class": "not-a-fact",
-      "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
-    },
-    {
-      "path": "crates/weavon-docx/src/numbering.rs",
-      "text": "// `max_dom_bytes`: every element is >= 4 bytes and charges at most ~18x its raw size.",
       "class": "not-a-fact",
       "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
     },
@@ -1951,18 +1807,6 @@
       "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
     },
     {
-      "path": "crates/weavon-highlight/src/regex.rs",
-      "text": "/// Summary of the first two bytes of a pattern, used to derive a fast 2nd-byte",
-      "class": "not-a-fact",
-      "reason": "Rust code comment describing algorithm, limit, offset, or unit test (two bytes)"
-    },
-    {
-      "path": "crates/weavon-highlight/src/regex.rs",
-      "text": "/// filter for patterns that always match >= 2 bytes starting with an ASCII byte.",
-      "class": "not-a-fact",
-      "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
-    },
-    {
       "path": "crates/weavon-highlight/src/regex/match_set.rs",
       "text": "/// 2 MiB thread stack, also in a debug build with larger frames.",
       "class": "not-a-fact",
@@ -2095,25 +1939,13 @@
       "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
     },
     {
-      "path": "crates/weavon-html/src/parity_tests.rs",
-      "text": "//! Wave 9 parity cases with expected texts from Pandoc 3.13: raw TeX math",
-      "class": "record",
-      "reason": "recorded Pandoc 3.13 oracle provenance or compatibility note in Rust comment"
-    },
-    {
-      "path": "crates/weavon-html/src/shared.rs",
-      "text": "// Each expected value comes from Pandoc 3.13 (`width=...` on an image).",
-      "class": "record",
-      "reason": "recorded Pandoc 3.13 oracle provenance or compatibility note in Rust comment"
-    },
-    {
-      "path": "crates/weavon-html/src/shared.rs",
+      "path": "crates/weavon-core/src/shared/dimension.rs",
       "text": "/// A length from an image attribute such as `width=\"50%\"`.",
       "class": "not-a-fact",
       "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
     },
     {
-      "path": "crates/weavon-html/src/shared.rs",
+      "path": "crates/weavon-core/src/shared/dimension.rs",
       "text": "/// Returns the CSS form of the length, for example `50.0%` or `2.5in`.",
       "class": "not-a-fact",
       "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
@@ -2131,12 +1963,6 @@
       "reason": "source code, header, or tool constant, limit, or example"
     },
     {
-      "path": "crates/weavon-html/tools/attributes.py",
-      "text": "text = f\"\"\"// Generated by `tools/attributes.py` from the output of Pandoc 3.14. Do not edit.",
-      "class": "record",
-      "reason": "source code, header, or tool constant, limit, or example"
-    },
-    {
       "path": "crates/weavon-html/tools/classes.py",
       "text": "\"width-style\": [div([\"\", [w], [[\"style\", \"color:red\"], [\"width\", \"50%\"], [\"k\", \"v\"]]], [PARA])],",
       "class": "not-a-fact",
@@ -2146,12 +1972,6 @@
       "path": "crates/weavon-html/tools/classes.py",
       "text": "\"width-twice\": [div([\"\", [w], [[\"width\", \"50%\"], [\"width\", \"20%\"]]], [PARA])],",
       "class": "not-a-fact",
-      "reason": "source code, header, or tool constant, limit, or example"
-    },
-    {
-      "path": "crates/weavon-html/tools/classes.py",
-      "text": "# The result of `screen` on Pandoc 3.13: each name whose oracle output differs",
-      "class": "record",
       "reason": "source code, header, or tool constant, limit, or example"
     },
     {
@@ -2279,12 +2099,6 @@
       "text": "/// Parses a dimension such as `50%`, `3cm` or `300`.",
       "class": "not-a-fact",
       "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
-    },
-    {
-      "path": "crates/weavon-latex/src/standalone.rs",
-      "text": "//! Pandoc 3.13 gave the rules:",
-      "class": "record",
-      "reason": "recorded Pandoc 3.13 oracle provenance or compatibility note in Rust comment"
     },
     {
       "path": "crates/weavon-latex/tests/depth.rs",
@@ -2453,12 +2267,6 @@
       "text": "/// [`TemplateContext`] (16 MiB).",
       "class": "not-a-fact",
       "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
-    },
-    {
-      "path": "crates/weavon-lua/src/tests/classic.rs",
-      "text": "//! `pandoc.cli.repl`. Each expected text comes from Pandoc 3.13: the output",
-      "class": "record",
-      "reason": "recorded Pandoc 3.13 oracle provenance or compatibility note in Rust comment"
     },
     {
       "path": "crates/weavon-lua/src/tests/document_limits.rs",
@@ -2696,24 +2504,6 @@
     },
     {
       "path": "crates/weavon-native/src/lib.rs",
-      "text": "// Each expected string is from Pandoc 3.13.",
-      "class": "record",
-      "reason": "recorded Pandoc 3.13 oracle provenance or compatibility note in Rust comment"
-    },
-    {
-      "path": "crates/weavon-native/src/lib.rs",
-      "text": "// Each expected string is from `pandoc -f native -t native` (Pandoc 3.13).",
-      "class": "record",
-      "reason": "recorded Pandoc 3.13 oracle provenance or compatibility note in Rust comment"
-    },
-    {
-      "path": "crates/weavon-native/src/lib.rs",
-      "text": "// From Pandoc 3.13.",
-      "class": "record",
-      "reason": "recorded Pandoc 3.13 oracle provenance or compatibility note in Rust comment"
-    },
-    {
-      "path": "crates/weavon-native/src/lib.rs",
       "text": "/// 0.027 s for 64 KB and 0.33 s for 256 KB of named escapes (12.4 times),",
       "class": "not-a-fact",
       "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
@@ -2765,18 +2555,6 @@
       "text": "/// Whether `fo:margin-left` was a percentage value (treated as blockquote when > 0%).",
       "class": "not-a-fact",
       "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
-    },
-    {
-      "path": "crates/weavon-odt/src/writer/package_tests.rs",
-      "text": "// Each expected value is the output of Pandoc 3.13 for the same input.",
-      "class": "record",
-      "reason": "recorded Pandoc 3.13 oracle provenance or compatibility note in Rust comment"
-    },
-    {
-      "path": "crates/weavon-org/src/oracle_cases.rs",
-      "text": "// Generated from Pandoc 3.13 output for the inputs below. Do not edit by hand.",
-      "class": "record",
-      "reason": "recorded Pandoc 3.13 oracle provenance or compatibility note in Rust comment"
     },
     {
       "path": "crates/weavon-pdf/NOTICE.md",
@@ -2929,18 +2707,6 @@
       "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
     },
     {
-      "path": "crates/weavon-pdf/src/lib.rs",
-      "text": "/// (niche-optimized) instead of 56 bytes (`weavon_core::Error`).",
-      "class": "not-a-fact",
-      "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
-    },
-    {
-      "path": "crates/weavon-pdf/src/lib.rs",
-      "text": "/// Compact boxed error for internal PDF functions so `PdfResult<()>` is 8 bytes",
-      "class": "not-a-fact",
-      "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
-    },
-    {
       "path": "crates/weavon-pdf/src/reader.rs",
       "text": "/// Returns `true` when `run` sits inside the top or bottom 12 percent margin band.",
       "class": "not-a-fact",
@@ -3073,6 +2839,12 @@
       "reason": "source code, header, or tool constant, limit, or example"
     },
     {
+      "path": "crates/weavon-scene/src/units.rs",
+      "text": "/// 1,828,800 units. The largest length is 27,273,042,316,900 EMU",
+      "class": "not-a-fact",
+      "reason": "unit definition of Length: half EMU per inch"
+    },
+    {
       "path": "crates/weavon-server/src/http.rs",
       "text": "/// Review Neon 1.3.1: a client that pauses for more than one second",
       "class": "not-a-fact",
@@ -3161,12 +2933,6 @@
       "text": "/// or whose length exceeds `MAX_COMPACT_LEN`. Empty for all inputs `< 2 GiB`.",
       "class": "not-a-fact",
       "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
-    },
-    {
-      "path": "crates/weavon-tagsoup/src/tokens.rs",
-      "text": "// The expected values come from Pandoc 3.13 with `-f html+raw_html`.",
-      "class": "record",
-      "reason": "recorded Pandoc 3.13 oracle provenance or compatibility note in Rust comment"
     },
     {
       "path": "crates/weavon-tagsoup/src/tokens.rs",
@@ -3579,24 +3345,6 @@
     {
       "path": "crates/weavon/src/diagrams/mermaid.rs",
       "text": "// A code is at most 10 bytes, so the scan for `;` stops there and",
-      "class": "not-a-fact",
-      "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
-    },
-    {
-      "path": "crates/weavon/src/json_format.rs",
-      "text": "// Review finding opus F-08. The expected result is from Pandoc 3.13.",
-      "class": "record",
-      "reason": "recorded Pandoc 3.13 oracle provenance or compatibility note in Rust comment"
-    },
-    {
-      "path": "crates/weavon/src/lib.rs",
-      "text": "/// (niche-optimized) instead of 56 bytes (`weavon_core::Error`).",
-      "class": "not-a-fact",
-      "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
-    },
-    {
-      "path": "crates/weavon/src/lib.rs",
-      "text": "/// Compact boxed error for internal functions so `WeavonResult<()>` is 8 bytes",
       "class": "not-a-fact",
       "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
     },
@@ -4028,12 +3776,6 @@
     },
     {
       "path": "docs/CORPUS.md",
-      "text": "In the recorded Pandoc 3.13 run, Pandoc rejected 15 documents. They stay in the corpus, because Weavon",
-      "class": "record",
-      "reason": "documentation example, parser/resource limit, or specification note"
-    },
-    {
-      "path": "docs/CORPUS.md",
       "text": "These two documents test error handling for missing resources. They do not",
       "class": "not-a-fact",
       "reason": "descriptive prose or specification count (two documents test), not a tracked single-source fact"
@@ -4262,18 +4004,6 @@
     },
     {
       "path": "docs/DATA_FILES_LICENCES.md",
-      "text": "- The oracle `pandoc 3.13` gave the observable facts (194 highlight languages,",
-      "class": "record",
-      "reason": "third-party licence attribution or upstream provenance record"
-    },
-    {
-      "path": "docs/DATA_FILES_LICENCES.md",
-      "text": "The audit in this document used Pandoc 3.13. Nobody has repeated it for",
-      "class": "record",
-      "reason": "third-party licence attribution or upstream provenance record"
-    },
-    {
-      "path": "docs/DATA_FILES_LICENCES.md",
       "text": "`9a414fca3ac94dee81fb76e0ef4f88c9e6037618` (version 0.15, the version range of",
       "class": "not-a-fact",
       "reason": "third-party upstream version or prose (version 0.15)"
@@ -4318,12 +4048,6 @@
       "path": "docs/DATA_FILES_LICENCES.md",
       "text": "| Bash completion script (`pandoc --completion=bash`, 12 569 bytes) | Pandoc source module `Text.Pandoc.App.Completion` (`pandoc.cabal` line 739) | GPL-2.0-or-later | `COPYRIGHT` default rule | **No** | Not applicable |",
       "class": "not-a-fact",
-      "reason": "third-party licence attribution or upstream provenance record"
-    },
-    {
-      "path": "docs/DATA_FILES_LICENCES.md",
-      "text": "| Default templates | Pandoc 3.13 `data/templates` | BSD-3-Clause (option of the dual licence in `COPYRIGHT`) | \"Copyright (c) 2014--2024, John MacFarlane\" and the BSD-3-Clause text |",
-      "class": "record",
       "reason": "third-party licence attribution or upstream provenance record"
     },
     {
@@ -4411,12 +4135,6 @@
       "reason": "descriptive prose or protocol detail (46 832), not a tracked single-source fact"
     },
     {
-      "path": "docs/DATA_FILES_LICENCES.md",
-      "text": "| dzslides template | Pandoc 3.13 `data/dzslides/template.html`, from Paul Rouget's dzslides | WTFPL | Credit to Paul Rouget |",
-      "class": "record",
-      "reason": "third-party licence attribution or upstream provenance record"
-    },
-    {
       "path": "docs/INTEGRATIONS.md",
       "text": "For interactive scrolling or multi-file browsing where even a few milliseconds of subprocess startup matter, link the `weavon` Rust crate directly (enabling only the format feature flags you need, such as `format-markdown` and `format-office`) or call the `weavon-c` C ABI in process. Every `weavon-c` call runs sandboxed in memory with a 64 MiB buffer limit and spawns no child processes.",
       "class": "not-a-fact",
@@ -4430,43 +4148,13 @@
     },
     {
       "path": "docs/ISSUES.md",
-      "text": "### 2. Omitted GPL-licensed reference documents and default EPUB stylesheet (21 units, `I-DATA-01`, `I-DATA-02`, `I-DOCX-W01`, `I-EPUB-02`, `I-ODT-01`)",
+      "text": "### 2. Upstream Haskell `scientific` crash on extreme JSON integer exponents (6 units, `I-JSON-01`)",
       "class": "not-a-fact",
       "reason": "known-issue specification, parser limit, or deliberate difference breakdown"
     },
     {
       "path": "docs/ISSUES.md",
-      "text": "### 3. Upstream Haskell `scientific` crash on extreme JSON integer exponents (6 units, `I-JSON-01`)",
-      "class": "not-a-fact",
-      "reason": "known-issue specification, parser limit, or deliberate difference breakdown"
-    },
-    {
-      "path": "docs/ISSUES.md",
-      "text": "### 4. Upstream Pandoc `mdoc` internal parser error at EOF (4 units, `I-ROFF-01`)",
-      "class": "not-a-fact",
-      "reason": "known-issue specification, parser limit, or deliberate difference breakdown"
-    },
-    {
-      "path": "docs/ISSUES.md",
-      "text": "- DOCX default package SHA-256 (5 units): `cli/io/guess-output-docx#cmd`, `files/writers/docx#cmd`, `templates/defaults/docx-empty#cmd`, `templates/defaults/docx-many#cmd`, `templates/defaults/docx-title#cmd`",
-      "class": "not-a-fact",
-      "reason": "known-issue specification, parser limit, or deliberate difference breakdown"
-    },
-    {
-      "path": "docs/ISSUES.md",
-      "text": "- EPUB default stylesheet and random UUID (10 units): `files/paths/epub-cover#cmd`, `files/writers/epub#cmd`, `files/writers/epub2#cmd`, `files/writers/epub3#cmd`, `templates/defaults/epub-empty#cmd`, `templates/defaults/epub-title#cmd`, `templates/defaults/epub2-empty#cmd`, `templates/defaults/epub2-title#cmd`, `templates/defaults/epub3-empty#cmd`, `templates/defaults/epub3-title#cmd`",
-      "class": "not-a-fact",
-      "reason": "known-issue specification, parser limit, or deliberate difference breakdown"
-    },
-    {
-      "path": "docs/ISSUES.md",
-      "text": "- ODT and FODT default styles and manifest (5 units): `files/writers/fodt#cmd`, `files/writers/odt#cmd`, `templates/defaults/odt-empty#cmd`, `templates/defaults/odt-many#cmd`, `templates/defaults/odt-title#cmd`",
-      "class": "not-a-fact",
-      "reason": "known-issue specification, parser limit, or deliberate difference breakdown"
-    },
-    {
-      "path": "docs/ISSUES.md",
-      "text": "- PPTX default package SHA-256 (1 unit): `files/writers/pptx#cmd`",
+      "text": "### 3. Upstream Pandoc `mdoc` internal parser error at EOF (4 units, `I-ROFF-01`)",
       "class": "not-a-fact",
       "reason": "known-issue specification, parser limit, or deliberate difference breakdown"
     },
@@ -4533,12 +4221,6 @@
     {
       "path": "docs/ISSUES.md",
       "text": "| I-CLI-36 | Program | Scope gap. A writer says through `Writer::renders_template()` that it renders `WriterOptions::template` (its registration is wrapped in `weavon_core::TemplateWriter`). For a standalone request (`-s`, `--template`, an include option or `--self-contained`) to a writer that does not render the template, for a format with a default template, the program stops with `Weavon does not support templates and standalone output yet.` and exit code 4. So no template text and no title are lost without a message. Each registered writer with a default template renders it: HTML, Markdown (`markdown` and its variants, `commonmark`, `commonmark_x`, `gfm`, `plain`, `markua`), `latex` and `beamer`. `json`, `native` and `csljson` have no default template and keep the result of Pandoc. | Open for writers that are added later. The matrix `crates/weavon-cli/tests/data/writer-capabilities.json` (`crates/weavon-cli/tools/writer_capabilities.py`) covers 76 writers, 4 requests, and 2 documents per writer. The OpenDocument cases compare the document body. The DOCX cases compare body paragraph text. The Jupyter notebook cases replace generated cell identifiers. With a custom template and a titled document, the three AsciiDoc variants, Org, RST, MediaWiki, and Typst omit the final newline that Pandoc writes. ConTeXt, Haddock, and Muse also omit it for titled documents. Djot and Vim help omit it for both titled and empty documents. Texinfo omits it for empty documents. Standalone XML omits it for all requests that enable standalone output. The replay checks these differences. |",
-      "class": "not-a-fact",
-      "reason": "known-issue specification, parser limit, or deliberate difference breakdown"
-    },
-    {
-      "path": "docs/ISSUES.md",
-      "text": "| I-CLI-42 | Tools | `crates/weavon-cli/tools/cli_diff.py` decodes standard output with replacement characters. Bytes FF and FE compare equal. The tool reads only the first 65,536 bytes of an output file. The finding remains open. | Codex CLI review, round 8 (cli-R8-13) |",
       "class": "not-a-fact",
       "reason": "known-issue specification, parser limit, or deliberate difference breakdown"
     },
@@ -4688,18 +4370,6 @@
     },
     {
       "path": "docs/PANDOC_TESTSUITE.md",
-      "text": "The 3 failing tests are the shell completion tests, because Pandoc's completion",
-      "class": "not-a-fact",
-      "reason": "documentation example, parser/resource limit, or specification note"
-    },
-    {
-      "path": "docs/PANDOC_TESTSUITE.md",
-      "text": "The tree has 2,231 tests that the tool supports and an estimated 1,939 tests",
-      "class": "not-a-fact",
-      "reason": "documentation example, parser/resource limit, or specification note"
-    },
-    {
-      "path": "docs/PANDOC_TESTSUITE.md",
       "text": "The tool exits with 1 when a test of the baseline does not pass, and with 0",
       "class": "not-a-fact",
       "reason": "documentation example, parser/resource limit, or specification note"
@@ -4718,9 +4388,9 @@
     },
     {
       "path": "docs/PANDOC_TESTSUITE.md",
-      "text": "| `command` | 1884 | 1877 | 1874 | 7 |",
+      "text": "| `command` | 1884 | 1884 | 1879 | 0 |",
       "class": "record",
-      "reason": "upstream Pandoc 3.13 Haskell-only test group count in Pandoc testsuite breakdown"
+      "reason": "upstream Pandoc 3.14 Haskell-only test group count in Pandoc testsuite breakdown"
     },
     {
       "path": "docs/PANDOC_TESTSUITE.md",
@@ -5042,9 +4712,9 @@
     },
     {
       "path": "docs/PANDOC_TESTSUITE.md",
-      "text": "| `old` | 174 | 169 | 169 | 5 |",
+      "text": "| `old` | 174 | 174 | 172 | 0 |",
       "class": "record",
-      "reason": "upstream Pandoc 3.13 Haskell-only test group count in Pandoc testsuite breakdown"
+      "reason": "upstream Pandoc 3.14 Haskell-only test group count in Pandoc testsuite breakdown"
     },
     {
       "path": "docs/PANDOC_TESTSUITE.md",
@@ -5072,9 +4742,9 @@
     },
     {
       "path": "docs/PANDOC_TESTSUITE.md",
-      "text": "| `readers/pptx` | 1 | 0 | 0 | 1 |",
+      "text": "| `readers/pptx` | 1 | 1 | 0 | 0 |",
       "class": "record",
-      "reason": "upstream Pandoc 3.13 Haskell-only test group count in Pandoc testsuite breakdown"
+      "reason": "upstream Pandoc 3.14 Haskell-only test group count in Pandoc testsuite breakdown"
     },
     {
       "path": "docs/PANDOC_TESTSUITE.md",
@@ -5084,9 +4754,9 @@
     },
     {
       "path": "docs/PANDOC_TESTSUITE.md",
-      "text": "| `readers/xlsx` | 1 | 0 | 0 | 1 |",
+      "text": "| `readers/xlsx` | 1 | 1 | 1 | 0 |",
       "class": "record",
-      "reason": "upstream Pandoc 3.13 Haskell-only test group count in Pandoc testsuite breakdown"
+      "reason": "upstream Pandoc 3.14 Haskell-only test group count in Pandoc testsuite breakdown"
     },
     {
       "path": "docs/PRIOR_ART.md",
@@ -5191,14 +4861,8 @@
       "reason": "third-party licence attribution or upstream provenance record"
     },
     {
-      "path": "docs/README.md",
-      "text": "| [`DATA_FILES_LICENCES.md`](DATA_FILES_LICENCES.md) | Licence audit of every Pandoc 3.13 data file (decisions D1 to D4) |",
-      "class": "record",
-      "reason": "documentation example, parser/resource limit, or specification note"
-    },
-    {
       "path": "docs/SERVER.md",
-      "text": "Each request runs with a cooperative `CancelToken` tied to the `--timeout` deadline and server shutdown. Default byte limits cap incoming request bodies at 16 MiB and outgoing response bodies at 32 MiB. Readers enforce nesting depth, input size, table size, and archive expansion limits so hostile uploads return an error instead of exhausting memory.",
+      "text": "Each request runs with a cooperative `CancelToken` tied to the `--timeout` deadline and server shutdown. Default byte limits cap incoming request bodies at 16 MiB and outgoing response bodies at 32 MiB. Readers enforce nesting depth, input size, table size, and archive expansion limits so hostile uploads return an error instead of exhausting memory. The XML trees of one document can use 16 MiB of memory, summed over all parts of a package.",
       "class": "not-a-fact",
       "reason": "documentation example, parser/resource limit, or specification note"
     },
@@ -5522,12 +5186,6 @@
     },
     {
       "path": "tools/corpus/test_corpus.py",
-      "text": "self.assertIn(\"In the recorded Pandoc 3.13 run, Pandoc rejected 15 documents\", text)",
-      "class": "not-a-fact",
-      "reason": "repository tool script constant, timeout, limit, or test fixture"
-    },
-    {
-      "path": "tools/corpus/test_corpus.py",
       "text": "self.assertIn(\"b: over the total limit: 3 bytes, 2 left\", out.getvalue())",
       "class": "not-a-fact",
       "reason": "repository tool script constant, timeout, limit, or test fixture"
@@ -5762,12 +5420,6 @@
     },
     {
       "path": "tools/measure/test_site_seo.py",
-      "text": "for caveat in (\"weavon setup --fonts\", \"46 units differ on purpose\", \"15 other units are deliberate\",",
-      "class": "not-a-fact",
-      "reason": "site or measurement test assertion or fixture"
-    },
-    {
-      "path": "tools/measure/test_site_seo.py",
       "text": "self.assertNotIn(\"100% drop-in\", raw.lower())",
       "class": "not-a-fact",
       "reason": "site or measurement test assertion or fixture"
@@ -5866,12 +5518,6 @@
       "path": "tools/site/build_site.py",
       "text": "{table(\"bench-v02-v03-changes\", f\"Side-by-side feature, parity, fix, and platform changes between Weavon v0.2.0 and v{D.WEAVON_VERSION}.\", [(\"Area\", False), (\"Weavon 0.2.0\", False), (f\"Weavon {D.WEAVON_VERSION}\", False)], v02_v03_change_rows)}",
       "class": "history",
-      "reason": "site generator template or historical benchmark copy"
-    },
-    {
-      "path": "tools/site/site_copy.py",
-      "text": "\"answer\": f\"Weavon passes [[units_pass]] of [[units_total]] conformance units against Pandoc {P} ([[units_pct]]). 46 units differ on purpose, and 0 units regress.\",",
-      "class": "not-a-fact",
       "reason": "site generator template or historical benchmark copy"
     },
     {
@@ -5977,12 +5623,6 @@
       "reason": "recorded v0.3.0 benchmark result-file comment"
     },
     {
-      "path": "tools/site/site_data.py",
-      "text": "suite_oracle = str(suite_data.get(\"oracle\", \"pandoc 3.13\")).strip()",
-      "class": "record",
-      "reason": "site generator template or historical benchmark copy"
-    },
-    {
       "path": "tools/site/site_home.py",
       "text": "\"\"\"The v0.3.0 release spread: one sentence, a ledger of deltas, the speed jump, and the change index.\"\"\"",
       "class": "history",
@@ -6041,6 +5681,12 @@
       "text": "by v0.3.0 (marked with `.weavon-output` and holding no source files) are",
       "class": "history",
       "reason": "earlier release behaviour or provenance"
+    },
+    {
+      "path": "CHANGELOG.md",
+      "text": "  all 61 workspace crates, WebAssembly, and Python and Node.js native",
+      "class": "history",
+      "reason": "crate count of the released v0.3.0 workspace"
     },
     {
       "path": "crates/weavon-asciidoc/tests/table_gaps.rs",
@@ -6571,18 +6217,6 @@
       "reason": "Pandoc oracle provenance, compatibility note, or test fixture that names the oracle version"
     },
     {
-      "path": "tools/pandoc-testsuite/exclusions.json",
-      "text": "\"reason\": \"Pandoc 3.14, the declared oracle, fails this test, so the test tree differs from Pandoc 3.14 here (LIM-287).\"",
-      "class": "record",
-      "reason": "Pandoc oracle provenance, compatibility note, or test fixture that names the oracle version"
-    },
-    {
-      "path": "tools/pandoc-testsuite/exclusions.json",
-      "text": "\"reason\": \"Pandoc 3.14, the declared oracle, fails this test, so the test tree differs from Pandoc 3.14 here (LIM-287); Weavon still differs from the oracle in SmartArt words (LIM-288).\"",
-      "class": "record",
-      "reason": "Pandoc oracle provenance, compatibility note, or test fixture that names the oracle version"
-    },
-    {
       "path": "tools/pandoc-testsuite/test_suite.py",
       "text": "report = run.summarize(found, results, {\"command/3.md#1\": \"a reason\"}, \"weavon\", \"\", \"pandoc 9.9\")",
       "class": "not-a-fact",
@@ -6727,6 +6361,12 @@
       "reason": "Pandoc oracle provenance, compatibility note, or test fixture that names the oracle version"
     },
     {
+      "path": "scripts/workflow_audit.py",
+      "text": "(CI, \"check\", \"Install the Pandoc 3.14 oracle with a SHA-256 check\"): \"setup: installs the oracle for the data-file units of the rust-tests check\",",
+      "class": "record",
+      "reason": "Pandoc oracle provenance, compatibility note, or test fixture that names the oracle"
+    },
+    {
       "path": "crates/weavon-pdf/tests/pdf_reader/limits.rs",
       "text": "// One /Pages node with a 20 KB inline /Resources and 50,000 kids that",
       "class": "not-a-fact",
@@ -6859,6 +6499,54 @@
       "reason": "planted output or time limit in a same-behaviour kit test"
     },
     {
+      "path": "docs/SERVER.md",
+      "text": "`weavon mcp` serves the files of one user on the same computer, so it uses a different limit profile. The largest input document is 64 MiB, for a file path and for inline input, and `--max-input MIB` changes it. A message can be 6 times the input limit and 1 MiB, so it holds an inline document of the largest size. A larger message gets an error reply, and the session goes on. A response can be 12 times the input limit and 1 MiB, so it holds an output of the largest size. The output can be 2 times as large as the input limit, and a package such as a DOCX file can unpack to 4 times as large. Its XML trees can also use 4 times the input limit in memory. A package that unpacks past its limit is refused before Weavon inflates it.",
+      "class": "not-a-fact",
+      "reason": "default input limit of weavon mcp, a code constant (LOCAL_SERVER_INPUT)"
+    },
+    {
+      "path": "tools/test_check_ooxml_package.py",
+      "text": "self.assertEqual(lines[-1], \"check_ooxml_package: 1 of 2 packages pass\")",
+      "class": "not-a-fact",
+      "reason": "expected output of a unit test"
+    },
+    {
+      "path": "CHANGELOG.md",
+      "text": "- `weavon mcp` converts a long DOCX file that it refused before with \"DOCX XML DOM allocation exceeded limit\". The XML limit is now a memory budget for each document, `Limits::max_xml_memory`, and not a node count for each part. A reader charges each XML element, attribute and text node at its size in memory, and all parts of one document share the budget. The budget is 1 GiB on the command line, 16 MiB in `weavon server` and 4 times `--max-input` in `weavon mcp`.",
+      "class": "not-a-fact",
+      "reason": "XML memory budgets of the three limit profiles, code constants (Limits::max_xml_memory)"
+    },
+    {
+      "path": "crates/weavon-server/src/mcp.rs",
+      "text": "/// JSON escape, and 1 MiB for the other members.",
+      "class": "not-a-fact",
+      "reason": "frame room of weavon mcp, a code constant (FRAME_ROOM)"
+    },
+    {
+      "path": "CHANGELOG.md",
+      "text": "- `weavon mcp --max-input MIB` sets the largest input document in mebibytes, for a file path and for inline input. The default value is 64. The output limit is 2 times this value, and a package can unpack to 4 times this value. A message can be 6 times this value and 1 MiB, and a larger message gets an error reply. The library gives this profile as `Limits::local_server`.",
+      "class": "not-a-fact",
+      "reason": "frame room of weavon mcp, a code constant (FRAME_ROOM)"
+    },
+    {
+      "path": "docs/ISSUES.md",
+      "class": "not-a-fact",
+      "reason": "known-issue specification, parser limit, or deliberate difference breakdown",
+      "text": "Weavon does not bundle the GPL data files of Pandoc (`reference.docx`, `reference.odt`, `reference.pptx` and `epub.css`, see `I-DATA-01`, `I-DATA-02`, `I-DOCX-W01`, `I-EPUB-02` and `I-ODT-01`). 21 units write a file with these defaults. Their cases name the files in `oracle_data`. The harness gets each file from the oracle at run time and gives it to Weavon with `--data-dir`, so these units pass. Without the oracle, `weavon-harness run` skips these units, names the cause and fails."
+    },
+    {
+      "path": "tools/measure/test_site_seo.py",
+      "text": "for caveat in (\"weavon setup --fonts\", deliberate, \"15 other units are deliberate\",",
+      "class": "not-a-fact",
+      "reason": "site or measurement test assertion or fixture"
+    },
+    {
+      "path": "tools/site/site_copy.py",
+      "text": "\"answer\": f\"Weavon passes [[units_pass]] of [[units_total]] conformance units against Pandoc {P} ([[units_pct]]). [[deliberate_units]] units differ on purpose, and 0 units regress.\",",
+      "class": "not-a-fact",
+      "reason": "site generator template or historical benchmark copy"
+    },
+    {
       "path": "tools/fonts/README.md",
       "text": "- **Characters.** Each code point that both `cmap` tables map. `sfnt.py` reads the advance width from `hmtx`, and the tool scales it to 1,000 units per em. On the 803 faces of this Mac that `sfnt.py` can read, it gives the same widths as fontTools 4.60.1. A width is equal when the difference is less than 0.5 units. `exact` counts the widths with no difference.",
       "class": "not-a-fact",
@@ -6905,6 +6593,168 @@
       "text": "    \"$4,750,000, which is 6.5% more than the budget of 2025. Most of the increase pays for two new \"",
       "class": "not-a-fact",
       "reason": "invented sample text of the line error in tools/fonts/metric_widths.py"
+    },
+    {
+      "path": "crates/weavon-align/src/lib.rs",
+      "text": "//!    mark of a join. A split part has 80 % of its weight in one source,",
+      "class": "not-a-fact",
+      "reason": "constant of the split rule (rule 5), stated only in the crate documents"
+    },
+    {
+      "path": "crates/weavon-align/src/lib.rs",
+      "text": "//! | Dice | 0.40 | 0.0 %, 0.0 %, 0.0 % | 1.4 %, 1.9 %, 100.0 % |",
+      "class": "not-a-fact",
+      "reason": "calibration result of the similarity rule from tools/calibrate.py, stated only in the crate documents"
+    },
+    {
+      "path": "crates/weavon-align/src/lib.rs",
+      "text": "//! | Dice weighted by rarity | 0.40 | 0.0 %, 0.0 %, 0.0 % | 0.5 %, 0.6 %, 49.5 % |",
+      "class": "not-a-fact",
+      "reason": "calibration result of the similarity rule from tools/calibrate.py, stated only in the crate documents"
+    },
+    {
+      "path": "crates/weavon-align/src/lib.rs",
+      "text": "//! | Dice weighted by rarity | 0.45 | 0.0 %, 0.0 %, 0.3 % | 0.5 %, 0.0 %, 24.0 % |",
+      "class": "not-a-fact",
+      "reason": "calibration result of the similarity rule from tools/calibrate.py, stated only in the crate documents"
+    },
+    {
+      "path": "crates/weavon-align/src/lib.rs",
+      "text": "//! | Weighted, no function words | **0.40** | 0.0 %, 0.0 %, 1.1 % | 0.7 %, 0.6 %, 0.0 % |",
+      "class": "not-a-fact",
+      "reason": "calibration result of the similarity rule from tools/calibrate.py, stated only in the crate documents"
+    },
+    {
+      "path": "crates/weavon-align/src/lib.rs",
+      "text": "//! | Weighted, no function words | 0.45 | 0.0 %, 0.0 %, 2.5 % | 0.5 %, 0.0 %, 0.0 % |",
+      "class": "not-a-fact",
+      "reason": "calibration result of the similarity rule from tools/calibrate.py, stated only in the crate documents"
+    },
+    {
+      "path": "crates/weavon-align/src/lib.rs",
+      "text": "//! | 80 % of the part in the source | 0.0 % | 4.5 % | 100.0 % |",
+      "class": "not-a-fact",
+      "reason": "calibration result of the similarity rule from tools/calibrate.py, stated only in the crate documents"
+    },
+    {
+      "path": "crates/weavon-align/src/lib.rs",
+      "text": "//! | 80 %, and the parts hold 50 % of the source | 0.0 % | 4.5 % | 0.0 % |",
+      "class": "not-a-fact",
+      "reason": "calibration result of the similarity rule from tools/calibrate.py, stated only in the crate documents"
+    },
+    {
+      "path": "crates/weavon-align/src/lib.rs",
+      "text": "//! | The same, weighted, no function words | 0.1 % | 1.9 % | 0.3 % |",
+      "class": "not-a-fact",
+      "reason": "calibration result of the similarity rule from tools/calibrate.py, stated only in the crate documents"
+    },
+    {
+      "path": ".github/workflows/ci.yml",
+      "text": "- name: Install the Pandoc 3.14 oracle with a SHA-256 check",
+      "class": "record",
+      "reason": "the pinned Pandoc 3.14 oracle that the check job installs and checks by SHA-256"
+    },
+    {
+      "path": ".github/workflows/ci.yml",
+      "text": "PANDOC_URL: https://github.com/jgm/pandoc/releases/download/3.14/pandoc-3.14-linux-amd64.tar.gz",
+      "class": "record",
+      "reason": "the pinned Pandoc 3.14 oracle that the check job installs and checks by SHA-256"
+    },
+    {
+      "path": ".github/workflows/ci.yml",
+      "text": "echo \"WEAVON_ORACLE_PANDOC=$RUNNER_TEMP/pandoc-3.14/bin/pandoc\" >> \"$GITHUB_ENV\"",
+      "class": "record",
+      "reason": "the pinned Pandoc 3.14 oracle that the check job installs and checks by SHA-256"
+    },
+    {
+      "path": "THIRD_PARTY_NOTICES.md",
+      "text": "| Default templates and partials (62 files from `data/templates`; `COPYRIGHT` gives the BSD-3-Clause option; copyright notice in `crates/weavon-data/data/templates/LICENSE`) | Pandoc 3.14 `data/templates` (each file is equal to `pandoc --print-default-data-file templates/NAME`) | BSD-3-Clause | `crates/weavon-data/data/templates` | [`third_party/licences/pandoc-templates.txt`](third_party/licences/pandoc-templates.txt) |",
+      "class": "record",
+      "reason": "the Pandoc version that the oracle proof of the data covers; it stays fixed when the oracle changes"
+    },
+    {
+      "path": "THIRD_PARTY_NOTICES.md",
+      "text": "| dzslides template (JavaScript and CSS of Paul Rouget) | Pandoc 3.14 `data/dzslides/template.html` (equal to `pandoc --print-default-data-file dzslides/template.html`); https://github.com/paulrouget/dzslides | WTFPL | `crates/weavon-data/data/dzslides` | [`third_party/licences/dzslides.txt`](third_party/licences/dzslides.txt) |",
+      "class": "record",
+      "reason": "the Pandoc version that the oracle proof of the data covers; it stays fixed when the oracle changes"
+    },
+    {
+      "path": "THIRD_PARTY_NOTICES.md",
+      "text": "| MediaWiki syntax-highlight language names (`wiki_highlight_languages.txt`: 542 accepted language names observed from black-box Pandoc 3.14 output; candidate names come from `pandoc --list-highlight-languages`, a fixed seed list, and optionally Pygments lexer alias names only; no Pygments code is copied) | Weavon contributors (oracle output); optional candidate names from Pygments (BSD-2-Clause) | MIT OR Apache-2.0 | `crates/weavon-data/data/cold/wiki_highlight_languages.txt`, `crates/weavon-wiki/tools/probe_mediawiki_languages.py` | Not applicable: names observed from oracle output |",
+      "class": "record",
+      "reason": "the Pandoc version that the oracle proof of the data covers; it stays fixed when the oracle changes"
+    },
+    {
+      "path": "crates/weavon-data/NOTICE.md",
+      "text": "| The default templates and partials in `data/templates` | Pandoc 3.14, `data/templates`, each file equal to `pandoc --print-default-data-file templates/NAME` (dual-licensed GPL or BSD-3-Clause; Weavon uses the BSD-3-Clause option) | BSD-3-Clause |",
+      "class": "record",
+      "reason": "the Pandoc version that the oracle proof of the data covers; it stays fixed when the oracle changes"
+    },
+    {
+      "path": "crates/weavon-data/NOTICE.md",
+      "text": "| The dzslides template in `data/dzslides` | Pandoc 3.14, `data/dzslides/template.html`, equal to `pandoc --print-default-data-file dzslides/template.html`, from https://github.com/paulrouget/dzslides | WTFPL |",
+      "class": "record",
+      "reason": "the Pandoc version that the oracle proof of the data covers; it stays fixed when the oracle changes"
+    },
+    {
+      "path": "crates/weavon-data/NOTICE.md",
+      "text": "These files are equal to the files of the data/templates directory of Pandoc 3.14.",
+      "class": "record",
+      "reason": "the Pandoc version that the oracle proof of the data covers; it stays fixed when the oracle changes"
+    },
+    {
+      "path": "crates/weavon-data/NOTICE.md",
+      "text": "Weavon copied them from Pandoc 3.13, and COPYRIGHT of Pandoc 3.13 says that",
+      "class": "history",
+      "reason": "licence quotation of COPYRIGHT of Pandoc 3.13, the release that the data was copied from"
+    },
+    {
+      "path": "crates/weavon-data/NOTICE.md",
+      "text": "equal to the file data/dzslides/template.html of Pandoc 3.14.",
+      "class": "record",
+      "reason": "the Pandoc version that the oracle proof of the data covers; it stays fixed when the oracle changes"
+    },
+    {
+      "path": "crates/weavon-data/NOTICE.md",
+      "text": "Weavon copied it from Pandoc 3.13, and COPYRIGHT of Pandoc 3.13 says:",
+      "class": "history",
+      "reason": "licence quotation of COPYRIGHT of Pandoc 3.13, the release that the data was copied from"
+    },
+    {
+      "path": "docs/DATA_FILES_LICENCES.md",
+      "text": "The audit in this document used Pandoc 3.13. <!-- history --> Nobody has repeated it for",
+      "class": "history",
+      "reason": "the licence audit of this document ran with Pandoc 3.13"
+    },
+    {
+      "path": "docs/DATA_FILES_LICENCES.md",
+      "text": "- The oracle `pandoc 3.13` gave the observable facts (194 highlight languages, <!-- history -->",
+      "class": "history",
+      "reason": "the licence audit of this document ran with Pandoc 3.13"
+    },
+    {
+      "path": "docs/DATA_FILES_LICENCES.md",
+      "text": "| Default templates | Pandoc 3.14 `data/templates` | BSD-3-Clause (option of the dual licence in `COPYRIGHT`) | \"Copyright (c) 2014--2024, John MacFarlane\" and the BSD-3-Clause text |",
+      "class": "record",
+      "reason": "the Pandoc version that the oracle proof of the data covers; it stays fixed when the oracle changes"
+    },
+    {
+      "path": "docs/DATA_FILES_LICENCES.md",
+      "text": "| dzslides template | Pandoc 3.14 `data/dzslides/template.html`, from Paul Rouget's dzslides | WTFPL | Credit to Paul Rouget |",
+      "class": "record",
+      "reason": "the Pandoc version that the oracle proof of the data covers; it stays fixed when the oracle changes"
+    },
+    {
+      "path": "docs/CORPUS.md",
+      "text": "Pandoc 3.14 rejects 15 documents. They stay in the corpus, because Weavon",
+      "class": "record",
+      "reason": "result of the Pandoc 3.14 oracle on each corpus document, recorded in the branch notes"
+    },
+    {
+      "path": "tools/corpus/test_corpus.py",
+      "text": "self.assertIn(\"Pandoc 3.14 rejects 15 documents\", text)",
+      "class": "record",
+      "reason": "result of the Pandoc 3.14 oracle on each corpus document, recorded in the branch notes"
     }
   ],
   "classes": [

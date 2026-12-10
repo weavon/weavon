@@ -1,9 +1,0 @@
-# Benchmarks and Metrics {#sec:metrics}
-
-Building on @sec:foundations, this chapter pulls live tabular data directly
-from CSV so figures never drift from source measurements.
-
-::: {#tbl:metrics .include file="data/metrics.csv" caption="Multi-target build timings"}
-:::
-
-All targets listed in @tbl:metrics are produced in a single parallel pass.

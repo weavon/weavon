@@ -15,8 +15,12 @@ use std::io::{self, Write};
 use flate2::write::DeflateEncoder;
 use flate2::{Compression, Decompress, FlushDecompress, Status};
 use weavon_ast::Text;
-use weavon_core::Limits;
 use weavon_core::shared::civil_date;
+use weavon_core::{CompatMode, Error, Limits};
+
+use weavon_core::cfb::{self, CompoundFile};
+
+mod sequential;
 
 /// Threshold above which compression-ratio protection is checked (1 MiB).
 const RATIO_CHECK_MIN_BYTES: u64 = 1 << 20;
@@ -111,6 +115,12 @@ pub enum ArchiveError {
     NotEnoughBytes,
     /// Input is not a valid ZIP archive (`Did not find end of central directory signature`).
     NoCentralDirectory,
+    /// The archive is cut off. It starts with a ZIP local file header and has
+    /// no end-of-central-directory record (`not enough bytes` in Pandoc).
+    Truncated,
+    /// Input is an OLE compound file, not a ZIP archive (`Did not find end of
+    /// central directory signature` in Pandoc).
+    CompoundFile(CompoundFile),
     /// Archive contained more entries than `max_entries`.
     TooManyEntries {
         /// Entry count in the archive.
@@ -148,11 +158,54 @@ pub enum ArchiveError {
         /// Error detail.
         detail: Text,
     },
+    /// The archive breaks a rule of the layout that <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> reads. Only
+    /// [`Archive::open_in_mode`] in compat mode returns it.
+    Malformed(Malformed),
     /// Error while writing a ZIP archive.
     Write {
         /// Error detail.
         detail: Text,
     },
+}
+
+/// A fault in the layout that <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> reads. Each display text is the
+/// text of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Malformed {
+    /// A header names a compression method other than stored or deflated.
+    UnknownMethod(u16),
+    /// A local header holds the ZIP64 compressed size.
+    Zip64,
+    /// A central entry points to an offset with no local entry.
+    NoDataAtOffset(u64),
+    /// Stored data with a data descriptor and no descriptor signature after it.
+    NoDescriptorSignature,
+    /// The data descriptor names a compressed size that differs from the data.
+    DescriptorSize {
+        /// The size in the data descriptor.
+        expected: u32,
+        /// The length of the data.
+        got: u64,
+    },
+}
+
+impl fmt::Display for Malformed {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Malformed::UnknownMethod(method) => write!(f, "Unknown compression method {method}"),
+            Malformed::Zip64 => f.write_str("Can't read ZIP64 archive."),
+            Malformed::NoDataAtOffset(offset) => {
+                write!(f, "Unable to find data at offset {offset}")
+            }
+            Malformed::NoDescriptorSignature => {
+                f.write_str("getCompressedData can't find data descriptor signature")
+            }
+            Malformed::DescriptorSize { expected, got } => write!(
+                f,
+                "Content size mismatch in data descriptor record: expected {expected}, got {got} bytes"
+            ),
+        }
+    }
 }
 
 impl fmt::Display for ArchiveError {
@@ -161,8 +214,10 @@ impl fmt::Display for ArchiveError {
             ArchiveError::InputTooLarge { size, limit } => {
                 write!(f, "archive size {size} exceeds limit of {limit} bytes")
             }
-            ArchiveError::NotEnoughBytes => f.write_str("not enough bytes"),
-            ArchiveError::NoCentralDirectory => {
+            ArchiveError::NotEnoughBytes | ArchiveError::Truncated => {
+                f.write_str("not enough bytes")
+            }
+            ArchiveError::NoCentralDirectory | ArchiveError::CompoundFile(_) => {
                 f.write_str("Did not find end of central directory signature")
             }
             ArchiveError::TooManyEntries { count, limit } => {
@@ -190,12 +245,61 @@ impl fmt::Display for ArchiveError {
             ArchiveError::Corrupt { name, detail } => {
                 write!(f, "corrupt archive entry '{name}': {detail}")
             }
+            ArchiveError::Malformed(fault) => fault.fmt(f),
             ArchiveError::Write { detail } => write!(f, "failed to write archive: {detail}"),
         }
     }
 }
 
 impl std::error::Error for ArchiveError {}
+
+impl ArchiveError {
+    /// Returns the native-mode refusal that names why a `format` file (for
+    /// example `DOCX`) is not a readable archive and says what the user can
+    /// do. Returns `None` in compat mode and for an error with no named
+    /// cause.
+    pub fn native_refusal(&self, format: &str, mode: CompatMode) -> Option<Error> {
+        if !mode.is_native() {
+            return None;
+        }
+        let message = match self {
+            ArchiveError::Truncated => format!(
+                "The {format} file is cut off. Its ZIP archive has no end-of-central-directory record, so the archive is incomplete and invalid. Get a complete copy of the file and convert it again."
+            ),
+            ArchiveError::CompoundFile(CompoundFile::Encrypted) => format!(
+                "The {format} file is encrypted with a password. It is an encrypted OLE compound file, not a ZIP archive, so Weavon cannot read it. Open it in {} and save it with no password.",
+                office_program(format)
+            ),
+            ArchiveError::CompoundFile(CompoundFile::Binary) => format!(
+                "The {format} file is a legacy binary Office file (an OLE compound file), not a ZIP archive. Open it in {} and save it in the {format} format.",
+                office_program(format)
+            ),
+            _ => return None,
+        };
+        Some(Error::Parse(message.into()))
+    }
+
+    /// Returns the error for a reference document `name` whose archive does
+    /// not open. The message starts with `Could not parse reference-doc
+    /// "NAME": `, as in Pandoc. In native mode the [`ArchiveError::native_refusal`]
+    /// of a `format` file follows, when the error has a named cause.
+    pub fn reference_doc_error(&self, format: &str, name: &str, mode: CompatMode) -> Error {
+        let cause = match self.native_refusal(format, mode) {
+            Some(Error::Parse(refusal)) => refusal.to_string(),
+            _ => self.to_string(),
+        };
+        Error::Parse(format!("Could not parse reference-doc {name:?}: {cause}").into())
+    }
+}
+
+fn office_program(format: &str) -> &'static str {
+    match format {
+        "DOCX" => "Microsoft Word",
+        "PPTX" => "Microsoft PowerPoint",
+        "XLSX" => "Microsoft Excel",
+        _ => "the program that made it",
+    }
+}
 
 fn corrupt(name: &str, detail: impl AsRef<str>) -> ArchiveError {
     corrupt_str(name, detail.as_ref())
@@ -504,6 +608,25 @@ fn unicode_path_overrides(raw: &[u8], extra: &[u8]) -> bool {
     }
 }
 
+/// Returns `true` when the comment of the end record at `eocd` ends the file.
+/// A cut-off archive can still hold the signature in its entry data.
+fn ends_file(bytes: &[u8], eocd: usize) -> bool {
+    le_u16(bytes, eocd + 20).is_some_and(|len| eocd + EOCD_LEN + usize::from(len) == bytes.len())
+}
+
+/// Returns `true` when a directory with no entries follows a local header, so
+/// the directory cannot belong to the archive.
+fn orphans_data(bytes: &[u8], dir: &Directory<'_>) -> bool {
+    dir.entries.is_empty() && le_u32(bytes, 0) == Some(LOCAL_SIG)
+}
+
+fn missing_directory(bytes: &[u8], saw_eocd: bool) -> ArchiveError {
+    if !saw_eocd && le_u32(bytes, 0) == Some(LOCAL_SIG) {
+        return ArchiveError::Truncated;
+    }
+    ArchiveError::NoCentralDirectory
+}
+
 /// Sets each entry end to the next local header start or to the directory
 /// start. Entries that share a local header get no data, so overlapping
 /// entries cannot reuse compressed bytes.
@@ -527,10 +650,22 @@ fn set_entry_ends(entries: &mut [Entry<'_>], directory_start: u64) {
 // Reader
 // ---------------------------------------------------------------------------
 
+/// How an [`Archive`] found its entries.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Layout {
+    /// The central directory from the end record names each entry. A read
+    /// checks the local header, the size and the CRC-32 of the entry.
+    Directory,
+    /// The layout that <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> reads. The data range of each entry is
+    /// known at open, and a read checks only the limits.
+    Sequential,
+}
+
 /// A bounded, read-only ZIP archive backed by an in-memory byte slice.
 pub struct Archive<'a> {
     bytes: &'a [u8],
     limits: ArchiveLimits,
+    layout: Layout,
     entries: Vec<Entry<'a>>,
     index: HashMap<&'a str, usize>,
     used: u64,
@@ -539,7 +674,19 @@ pub struct Archive<'a> {
 impl<'a> Archive<'a> {
     /// Opens a ZIP archive from `bytes`, validating input size, entry count,
     /// duplicate entry names, and UTF-8 addressability.
-    pub fn open(bytes: &'a [u8], mut limits: ArchiveLimits) -> Result<Self, ArchiveError> {
+    pub fn open(bytes: &'a [u8], limits: ArchiveLimits) -> Result<Self, ArchiveError> {
+        Self::open_in_mode(bytes, limits, CompatMode::Native)
+    }
+
+    /// Opens a ZIP archive from `bytes` as `mode` reads it. In compat mode
+    /// the reader accepts and refuses the archives that <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> accepts
+    /// and refuses, with the same messages, and a later entry with the name
+    /// of an earlier entry stays hidden. The limits apply in each mode.
+    pub fn open_in_mode(
+        bytes: &'a [u8],
+        mut limits: ArchiveLimits,
+        mode: CompatMode,
+    ) -> Result<Self, ArchiveError> {
         let size = bytes.len() as u64;
         if size > limits.max_input {
             return Err(ArchiveError::InputTooLarge {
@@ -550,24 +697,50 @@ impl<'a> Archive<'a> {
         if bytes.len() < 4 {
             return Err(ArchiveError::NotEnoughBytes);
         }
+        // A compound file is not an archive, also when a ZIP archive follows
+        // it. <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> does not read such a file either.
+        if let Some(file) = cfb::sniff(bytes) {
+            return Err(ArchiveError::CompoundFile(file));
+        }
         if let Some(ratio) = limits.max_ratio {
             limits.max_total = limits
                 .max_total
                 .min(size.saturating_mul(ratio).max(RATIO_CHECK_MIN_BYTES));
         }
+        if !mode.is_native() {
+            let entries = sequential::entries(bytes, &limits)?;
+            let mut index = HashMap::with_capacity(entries.len());
+            for (idx, entry) in entries.iter().enumerate() {
+                if let Some(name) = entry.name {
+                    index.entry(name).or_insert(idx);
+                }
+            }
+            return Ok(Self {
+                bytes,
+                limits,
+                layout: Layout::Sequential,
+                entries,
+                index,
+                used: 0,
+            });
+        }
         precheck_eocd_entry_count(bytes, limits.max_entries)?;
         let (mut cursor, first) = eocd_start(bytes);
         let mut directory = None;
+        let mut saw_eocd = false;
         for _ in 0..MAX_EOCD_ATTEMPTS {
             let Some(eocd) = next_eocd(bytes, &mut cursor, first) else {
                 break;
             };
-            if let Some(dir) = parse_directory(bytes, eocd) {
+            saw_eocd |= ends_file(bytes, eocd);
+            if let Some(dir) = parse_directory(bytes, eocd).filter(|dir| !orphans_data(bytes, dir))
+            {
                 directory = Some(dir);
                 break;
             }
         }
-        let Directory { mut entries, start } = directory.ok_or(ArchiveError::NoCentralDirectory)?;
+        let Directory { mut entries, start } =
+            directory.ok_or_else(|| missing_directory(bytes, saw_eocd))?;
         let count = entries.len();
         if count > limits.max_entries {
             return Err(ArchiveError::TooManyEntries {
@@ -588,6 +761,7 @@ impl<'a> Archive<'a> {
         Ok(Self {
             bytes,
             limits,
+            layout: Layout::Directory,
             entries,
             index,
             used: 0,
@@ -651,10 +825,21 @@ impl<'a> Archive<'a> {
             .get(idx)
             .ok_or_else(|| corrupt("", format!("no entry at index {idx}")))?;
         let name = entry.name.unwrap_or("");
-        if entry.flags & FLAG_ENCRYPTED != 0 {
-            return Err(corrupt(name, "encrypted entries are not supported"));
-        }
-        let data = entry_data(self.bytes, &entry).map_err(|detail| corrupt(name, detail))?;
+        // The size and the CRC-32 that the data must have, when known.
+        let (data, expected) = match self.layout {
+            Layout::Directory => {
+                if entry.flags & FLAG_ENCRYPTED != 0 {
+                    return Err(corrupt(name, "encrypted entries are not supported"));
+                }
+                let data =
+                    entry_data(self.bytes, &entry).map_err(|detail| corrupt(name, detail))?;
+                (data, Some((entry.uncompressed, entry.crc)))
+            }
+            Layout::Sequential => (
+                &self.bytes[entry.header_start as usize..entry.end as usize],
+                None,
+            ),
+        };
         if !matches!(entry.method, STORED | DEFLATED) {
             return Err(corrupt(
                 name,
@@ -662,7 +847,11 @@ impl<'a> Archive<'a> {
             ));
         }
         let compressed = data.len() as u64;
-        let declared = entry.uncompressed;
+        let declared = match expected {
+            Some((size, _)) => size,
+            None if entry.method == STORED => compressed,
+            None => 0,
+        };
         let remaining_total = self.limits.max_total.saturating_sub(self.used);
         // Reject a declared size over a limit before any byte inflates.
         if let Some(max_ratio) = self.limits.max_ratio
@@ -691,7 +880,9 @@ impl<'a> Archive<'a> {
 
         if entry.method == STORED && compressed == declared {
             self.used = self.used.saturating_add(declared);
-            if crc32_bytes(data) != entry.crc {
+            if let Some((_, crc)) = expected
+                && crc32_bytes(data) != crc
+            {
                 return Err(corrupt(name, "CRC-32 does not match the central directory"));
             }
             return Ok(data.to_vec());
@@ -744,7 +935,8 @@ impl<'a> Archive<'a> {
         });
         // Maximum valid output bytes that can satisfy declared, entry/total,
         // and compression-ratio limits before a 1-byte overflow probe.
-        let safe_target = declared.min(read_cap).min(ratio_cap);
+        let target = expected.map_or(u64::MAX, |(size, _)| size);
+        let safe_target = target.min(read_cap).min(ratio_cap);
         let initial_cap = usize::try_from(safe_target.min(MAX_PREALLOC_BYTES)).unwrap_or(0);
         let mut buf = Vec::with_capacity(initial_cap);
         let mut actual: u64 = 0;
@@ -850,13 +1042,16 @@ impl<'a> Archive<'a> {
             }
         }
 
-        if actual != declared {
+        let Some((size, expected_crc)) = expected else {
+            return Ok(buf);
+        };
+        if actual != size {
             return Err(corrupt(
                 name,
                 "entry size does not match the declared uncompressed size",
             ));
         }
-        if crc.sum() != entry.crc {
+        if crc.sum() != expected_crc {
             return Err(corrupt(name, "CRC-32 does not match the central directory"));
         }
         Ok(buf)
@@ -1593,6 +1788,106 @@ mod tests {
     }
 
     #[test]
+    fn compat_mode_keeps_each_limit() {
+        let compat = |bytes, limits| Archive::open_in_mode(bytes, limits, CompatMode::Pandoc3_14);
+        let zeros = vec![0u8; 4 * 1024 * 1024];
+        let bomb = make_zip(&[("bomb.bin", &zeros, false)]);
+        let small_entry = ArchiveLimits {
+            max_entry: 1024 * 1024,
+            max_ratio: None,
+            ..ArchiveLimits::default()
+        };
+        let mut arc = compat(&bomb, small_entry).unwrap();
+        assert!(matches!(
+            arc.read("bomb.bin"),
+            Err(ArchiveError::EntryTooLarge { .. })
+        ));
+        let low_ratio = ArchiveLimits {
+            max_entry: 10 * 1024 * 1024,
+            max_total: 10 * 1024 * 1024,
+            max_ratio: Some(100),
+            ..ArchiveLimits::default()
+        };
+        let mut arc = compat(&bomb, low_ratio).unwrap();
+        assert!(matches!(
+            arc.read("bomb.bin"),
+            Err(ArchiveError::CompressionRatioExceeded { .. })
+        ));
+        let small_input = ArchiveLimits {
+            max_input: bomb.len() as u64 - 1,
+            ..ArchiveLimits::default()
+        };
+        assert!(matches!(
+            compat(&bomb, small_input),
+            Err(ArchiveError::InputTooLarge { .. })
+        ));
+
+        // The open finds the end of a deflate stream before its data
+        // descriptor, so the entry limit applies at open.
+        let descriptor = build_raw(&[Raw {
+            flags: FLAG_DESCRIPTOR,
+            method: DEFLATED,
+            ..Raw::new(b"bomb.bin", &zeros)
+        }]);
+        assert!(matches!(
+            compat(&descriptor, small_entry),
+            Err(ArchiveError::EntryTooLarge { .. })
+        ));
+        let text = build_raw(&[Raw {
+            flags: FLAG_DESCRIPTOR,
+            method: DEFLATED,
+            ..Raw::new(b"a.txt", b"hello hello hello")
+        }]);
+        assert_eq!(
+            compat(&text, ArchiveLimits::default())
+                .unwrap()
+                .read("a.txt")
+                .unwrap()
+                .as_deref(),
+            Some(&b"hello hello hello"[..])
+        );
+
+        let mut w = ArchiveWriter::new();
+        for i in 0..10 {
+            w.write_stored(&format!("f{i}.txt"), b"x").unwrap();
+        }
+        let ten = w.finish().unwrap();
+        let nine = ArchiveLimits {
+            max_entries: 9,
+            ..ArchiveLimits::default()
+        };
+        assert!(matches!(
+            compat(&ten, nine),
+            Err(ArchiveError::TooManyEntries { limit: 9, .. })
+        ));
+        let small_total = ArchiveLimits {
+            max_total: 9,
+            ..ArchiveLimits::default()
+        };
+        let mut arc = compat(&ten, small_total).unwrap();
+        for i in 0..9 {
+            arc.read(&format!("f{i}.txt")).unwrap();
+        }
+        assert!(matches!(
+            arc.read("f9.txt"),
+            Err(ArchiveError::TotalTooLarge { .. })
+        ));
+    }
+
+    #[test]
+    fn compat_mode_reads_the_first_of_two_entries_with_one_name() {
+        let twice = build_raw(&[Raw::new(b"a.txt", b"first"), Raw::new(b"a.txt", b"second")]);
+        assert_eq!(
+            Archive::open(&twice, ArchiveLimits::default()).err(),
+            Some(ArchiveError::DuplicateNames)
+        );
+        let mut arc =
+            Archive::open_in_mode(&twice, ArchiveLimits::default(), CompatMode::Pandoc3_14)
+                .unwrap();
+        assert_eq!(arc.read("a.txt").unwrap().as_deref(), Some(&b"first"[..]));
+    }
+
+    #[test]
     fn deterministic_timestamps() {
         let mut w1 = ArchiveWriter::new();
         w1.write_deflated_with_time("a.txt", b"hi", Some(1_700_000_000))
@@ -1951,7 +2246,74 @@ mod tests {
         long_name[central + 28..central + 30].copy_from_slice(&u16::MAX.to_le_bytes());
         no_directory(&long_name);
 
-        no_directory(&bytes[..eocd]);
+        assert_eq!(
+            Archive::open(&bytes[..eocd], ArchiveLimits::default()).err(),
+            Some(ArchiveError::Truncated)
+        );
+    }
+
+    #[test]
+    fn a_cut_off_archive_and_a_compound_file_name_their_cause() {
+        let bytes = make_zip(&[("a.txt", b"one", true), ("b.txt", b"two", false)]);
+        for cut in [1, EOCD_LEN, 64, bytes.len() - 4] {
+            let input = &bytes[..bytes.len() - cut];
+            assert_eq!(
+                Archive::open(input, ArchiveLimits::default()).err(),
+                Some(ArchiveError::Truncated),
+                "cut {cut}"
+            );
+        }
+        let mut prefixed = b"stub".to_vec();
+        prefixed.extend(&bytes[..bytes.len() - 1]);
+        assert_eq!(
+            Archive::open(&prefixed, ArchiveLimits::default()).err(),
+            Some(ArchiveError::NoCentralDirectory)
+        );
+        let mut compound = b"\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1".to_vec();
+        compound.resize(1024, 0);
+        assert_eq!(
+            Archive::open(&compound, ArchiveLimits::default()).err(),
+            Some(ArchiveError::CompoundFile(CompoundFile::Binary))
+        );
+    }
+
+    #[test]
+    fn a_cut_off_archive_with_an_end_record_signature_in_its_data_is_cut_off() {
+        let zero_fields = [b"PK\x05\x06".as_slice(), &[0; 18]].concat();
+        let mut bogus_fields = b"PK\x05\x06".to_vec();
+        bogus_fields.extend([1, 0, 1, 0, 9, 0, 9, 0, 0xff, 0, 0, 0, 7, 0, 0, 0, 0, 0]);
+        for data in [zero_fields, bogus_fields] {
+            let bytes = make_zip(&[("word/document.xml", &data, true)]);
+            assert_eq!(
+                Archive::open(&bytes[..bytes.len() - EOCD_LEN], ArchiveLimits::default()).err(),
+                Some(ArchiveError::Truncated),
+                "{data:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_native_refusal_exists_only_in_native_mode_and_for_a_named_cause() {
+        let encrypted = ArchiveError::CompoundFile(CompoundFile::Encrypted);
+        assert_eq!(
+            encrypted.native_refusal("DOCX", CompatMode::Pandoc3_14),
+            None
+        );
+        let Some(Error::Parse(message)) = encrypted.native_refusal("DOCX", CompatMode::Native)
+        else {
+            panic!("an encrypted file has a native refusal");
+        };
+        assert!(message.contains("encrypted with a password"), "{message}");
+        assert!(message.contains("Microsoft Word"), "{message}");
+        assert_eq!(
+            encrypted.to_string(),
+            "Did not find end of central directory signature"
+        );
+        assert_eq!(ArchiveError::Truncated.to_string(), "not enough bytes");
+        assert_eq!(
+            ArchiveError::NoCentralDirectory.native_refusal("DOCX", CompatMode::Native),
+            None
+        );
     }
 
     #[test]

@@ -19,7 +19,6 @@ on:
       - "spec/inventory/**"
       - "spec/capabilities.json"
       - "spec/baseline.json"
-      - "spec/conformance-summary.json"
       - "spec/server-summary.json"
       - "spec/corpus.json"
       - "spec/pandoc-testsuite.json"

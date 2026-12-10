@@ -4,13 +4,14 @@ use std::path::Path;
 use crate::CrateResult as Result;
 use weavon_archive::image::{ImageType, image_size, image_type};
 use weavon_archive::media::{
-    base64_encode, decode_data_uri, extension_for_mime, image_size_and_mime,
+    OCTET_STREAM, base64_encode, decode_data_uri, extension_for_mime, image_size_and_mime,
 };
+use weavon_archive::mime;
 use weavon_archive::xml::{self, XmlLimits, XmlOptions};
 use weavon_ast::json::show_double;
 use weavon_ast::{Attr, Inline, MathType, Target};
+use weavon_core::shared::{Dimension, Unit, show_fixed};
 use weavon_core::{Context, LogMessage};
-use weavon_html::shared::{Dimension, Unit, show_fixed};
 use weavon_layout::{Doc, text};
 
 use super::document_parts::{OOO, XLINK, XML};
@@ -144,10 +145,19 @@ impl Renderer<'_> {
                         })
                     };
                     let size = size.filter(|&(w, h)| w > 0 && h > 0);
-                    let mime = detected
+                    let native = self.context.compat_mode().is_native();
+                    // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> takes the stored type, or the extension of
+                    // a local file, and never the bytes.
+                    let mime = if native { detected } else { None }
                         .map(str::to_owned)
                         .or_else(|| mime.map(weavon_ast::Text::into_string))
-                        .unwrap_or_else(|| "application/octet-stream".into());
+                        .or_else(|| {
+                            (!native)
+                                .then(|| mime::by_path(&target.url))
+                                .flatten()
+                                .map(str::to_owned)
+                        })
+                        .unwrap_or_else(|| OCTET_STREAM.into());
                     if let Some((w, h)) = size {
                         // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> measures an SVG image at `--dpi`.
                         let (x_dpi, y_dpi) = if svg {
@@ -195,7 +205,12 @@ impl Renderer<'_> {
                             "</office:binary-data></draw:image>",
                         ));
                     } else if !self.options.link_images {
-                        let extension = extension_for_mime(&mime).unwrap_or("bin");
+                        let preferred = (!native)
+                            .then(|| mime::preferred_extension(&mime))
+                            .flatten();
+                        let extension = preferred
+                            .or_else(|| extension_for_mime(&mime))
+                            .unwrap_or("bin");
                         loop {
                             let index = self.resources.next_index;
                             self.resources.next_index += 1;

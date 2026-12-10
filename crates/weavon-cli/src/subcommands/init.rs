@@ -32,10 +32,6 @@ pub(super) fn starter() -> &'static str {
     crate::cold_text::local(crate::cold_text::LOCAL_INIT_STARTER)
 }
 
-fn template_needs_trust(name: &str) -> bool {
-    matches!(name, "paper" | "book" | "slides" | "invoice")
-}
-
 fn template_files(name: &str) -> Result<(&'static str, Vec<TemplateFile>)> {
     use crate::cold_text as ct;
     let lower = name.trim().to_ascii_lowercase();
@@ -95,15 +91,10 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         let base = dir.unwrap_or_else(|| PathBuf::from("."));
         write_template_files(&base, &files, force)?;
         let listed: Vec<String> = files.iter().map(|f| display_path(&base, f.path)).collect();
-        let build_cmd = if template_needs_trust(canonical) {
-            "weavon build --trust-config"
-        } else {
-            "weavon build"
-        };
         crate::write_stdout(
             format!(
                 "Created '{canonical}' project ({} files):\n  {}\n\n\
-                 Build with:\n  {build_cmd}\n",
+                 Build with:\n  weavon build\n",
                 files.len(),
                 listed.join("\n  ")
             )
@@ -395,20 +386,23 @@ fn write_file_checked(path: &Path, contents: &[u8], force: bool) -> Result<()> {
 mod tests {
     use super::*;
 
+    fn parse_starter(profile: Option<&str>) -> weavon::config::ResolvedConfig {
+        let file = weavon::config::ProjectFile {
+            path: FILE_NAME.to_owned(),
+            bytes: starter().as_bytes().to_vec(),
+        };
+        file.parse(profile, &mut weavon::NativeHost)
+            .unwrap_or_default()
+    }
+
     #[test]
     fn the_starter_parses_and_has_the_three_profiles() {
-        let mut host = weavon::NativeHost;
-        let dir = std::env::temp_dir().join(format!("weavon-init-unit-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap_or_default();
-        let path = dir.join(FILE_NAME);
-        std::fs::write(&path, starter()).unwrap_or_default();
-        let config =
-            weavon::config::load_project_config(&path.to_string_lossy(), Some("llm"), &mut host);
-        let _ = std::fs::remove_dir_all(&dir);
-        let config = config.unwrap_or_default();
+        let config = parse_starter(Some("llm"));
         assert_eq!(config.available_profiles, ["llm", "pdf", "web"]);
-        assert_eq!(config.to.as_deref(), Some("llm-markdown"));
-        assert_eq!(config.clean, Some(true));
+        assert_eq!(
+            config.to,
+            Some(weavon::config::FormatValue::parse("llm-markdown"))
+        );
         assert_eq!(config.standalone, Some(false));
         assert!(
             config.unknown_key_warnings.is_empty(),
@@ -419,26 +413,16 @@ mod tests {
 
     #[test]
     fn the_starter_pdf_profile_selects_the_embedded_engine_without_trust() {
-        let mut host = weavon::NativeHost;
-        let dir = std::env::temp_dir().join(format!("weavon-init-pdf-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap_or_default();
-        let path = dir.join(FILE_NAME);
-        std::fs::write(&path, starter()).unwrap_or_default();
-        let config =
-            weavon::config::load_project_config(&path.to_string_lossy(), Some("pdf"), &mut host);
-        let _ = std::fs::remove_dir_all(&dir);
-        let config = config.unwrap_or_default();
-        assert_eq!(config.pdf_engine.as_deref(), Some("embedded"));
-        assert!(config.unsafe_keys_present().is_empty());
+        let config = parse_starter(Some("pdf"));
+        assert_eq!(config.pdf_engine, Some(weavon::config::PdfEngine::Embedded));
     }
 
     #[test]
-    fn the_starter_uses_no_key_that_needs_trust() {
-        for key in weavon::config::UNSAFE_KEYS {
-            assert!(
-                !starter().contains(&format!("{key}:")),
-                "{key} needs --trust-config"
-            );
+    fn the_starter_sets_the_language_and_each_profile_is_data_only() {
+        for profile in [None, Some("web"), Some("pdf"), Some("llm")] {
+            let config = parse_starter(profile);
+            assert_eq!(config.metadata.get("lang").map(String::as_str), Some("en"));
+            assert!(config.split().1.skipped_keys().is_empty(), "{profile:?}");
         }
     }
 

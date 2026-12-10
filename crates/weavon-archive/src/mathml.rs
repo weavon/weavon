@@ -683,7 +683,9 @@ fn over_accent_cmd(s: &str) -> Option<&'static str> {
     }
 }
 
-fn tex_delim(d: &str) -> &str {
+/// Returns the TeX name of a fence character, for example `\langle` for `⟨`.
+/// An empty fence gives `.`, and any other character gives itself.
+pub fn tex_delim(d: &str) -> &str {
     match d {
         "" => ".",
         "[" => "\\lbrack",
@@ -702,7 +704,8 @@ fn tex_delim(d: &str) -> &str {
     }
 }
 
-fn is_known_func(s: &str) -> bool {
+/// Returns `true` if `s` is the name of a TeX operator such as `sin` or `log`.
+pub fn is_known_func(s: &str) -> bool {
     matches!(
         s,
         "arccos"
@@ -871,7 +874,7 @@ mod tests {
                     source,
                     &XmlLimits {
                         max_depth: 2,
-                        ..limits
+                        ..limits.clone()
                     },
                     false
                 ),

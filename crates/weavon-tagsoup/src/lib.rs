@@ -14,24 +14,26 @@ pub use tokens::{
     tokenize_borrowed_with_canonical_hint, tokenize_compact,
 };
 
+/// The options with which Pandoc writes parsed HTML again: the tags that it
+/// writes in the short empty form, and the tags whose text it does not escape.
+pub const PANDOC: RenderOptions = RenderOptions {
+    minimize: |name| {
+        matches!(
+            name,
+            "br" | "col" | "hr" | "img" | "link" | "meta" | "path" | "rect" | "use"
+        )
+    },
+    raw: |name| matches!(name, "script" | "style"),
+};
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    const OPTIONS: RenderOptions = RenderOptions {
-        minimize: |name| {
-            matches!(
-                name,
-                "br" | "col" | "hr" | "img" | "link" | "meta" | "path" | "rect" | "use"
-            )
-        },
-        raw: |name| matches!(name, "script" | "style"),
-    };
-
     fn render_html(html: &str) -> String {
         let tokens: Vec<_> = tokenize(html).into_iter().map(|token| token.kind).collect();
         let mut output = String::new();
-        render(&tokens, &OPTIONS, &mut output);
+        render(&tokens, &PANDOC, &mut output);
         output
     }
 
@@ -73,7 +75,7 @@ mod tests {
             "<?xml version=\"1.0\" ?><img alt title=\"©=2\" />\u{a0}&lt;&gt;&quot;&#39;&amp;",
         );
         let mut output = String::new();
-        render(&[TokenKind::Comment("x-->y".into())], &OPTIONS, &mut output);
+        render(&[TokenKind::Comment("x-->y".into())], &PANDOC, &mut output);
         assert_eq!(output, "<!--x-- >y-->");
     }
 }

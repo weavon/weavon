@@ -6,11 +6,11 @@ use std::fmt::Write as _;
 use weavon::ast::json::JsonWriter;
 use weavon::ast::walk::{Visitor, query};
 use weavon::ast::{Block, Inline, Pandoc};
-use weavon::config::discover_config_path;
 use weavon::{CompatMode, NativeHost, Result, SniffConfidence, shared::stringify};
 
 use super::args::{Arg, Args};
 use super::document::{LoadOptions, Loaded, load, native_context, write_output};
+use weavon::shared::block_kind_name as block_kind;
 
 const KNOWN: &str = "from extensions meta ast json help";
 
@@ -91,7 +91,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         .map(|parent| parent.to_string_lossy().into_owned())
         .filter(|parent| !parent.is_empty())
         .unwrap_or_else(|| ".".to_owned());
-    let config = discover_config_path(&start, &mut NativeHost);
+    let config = crate::native::config::discover(&start, &mut NativeHost);
     let sections = Sections {
         summary: !(extensions || meta),
         extensions: extensions || !meta,
@@ -279,26 +279,6 @@ fn headings(doc: &Pandoc) -> Vec<(i64, String)> {
     let mut found = Headings(Vec::new());
     query(doc, &mut found);
     found.0
-}
-
-/// Returns the name of the kind of a block.
-fn block_kind(block: &Block) -> &'static str {
-    match block {
-        Block::Plain(_) => "Plain",
-        Block::Para(_) => "Para",
-        Block::LineBlock(_) => "LineBlock",
-        Block::CodeBlock(_) => "CodeBlock",
-        Block::RawBlock(_) => "RawBlock",
-        Block::BlockQuote(_) => "BlockQuote",
-        Block::OrderedList(_) => "OrderedList",
-        Block::BulletList(_) => "BulletList",
-        Block::DefinitionList(_) => "DefinitionList",
-        Block::Header(_) => "Header",
-        Block::HorizontalRule => "HorizontalRule",
-        Block::Table(_) => "Table",
-        Block::Figure(_) => "Figure",
-        Block::Div(_) => "Div",
-    }
 }
 
 /// Returns the blocks inside a block.

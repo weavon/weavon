@@ -401,7 +401,12 @@ fn prepare(
     rest: &[String],
     host: &mut RecordingHost<ConfiguredNativeHost>,
 ) -> Result<std::result::Result<Prepared, i32>> {
-    let (settings, positional) = match crate::native_settings("weavon", rest, host)? {
+    let (settings, positional) = match crate::native_settings(
+        "weavon",
+        rest,
+        crate::native::config::ProjectConfig::Find,
+        host,
+    )? {
         NativeRun::Exit(code) => return Ok(Err(code)),
         NativeRun::Convert(settings, positional) => (*settings, positional),
     };

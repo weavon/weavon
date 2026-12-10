@@ -22,7 +22,7 @@
 use weavon_ast::{Pandoc, drop_deep};
 use weavon_core::{
     CompatMode, Context, Error, Extension, FormatSpec, Output, ProgressEvent, Reader,
-    ReaderOptions, Result, Source, SourceMap, Sources, Stage, WriterOptions, sniff_format,
+    ReaderOptions, Result, Source, SourceMap, Sources, Stage, WriterOptions,
 };
 
 use crate::charts::{ChartOptions, expand_charts};
@@ -31,6 +31,7 @@ use crate::diagrams::{DiagramOptions, DiagramOutput, expand_diagrams};
 use crate::formats;
 use crate::include::{IncludeOptions, expand_includes};
 use crate::rag::{clean_ast_for_llm, resolve_relative_urls};
+use weavon_core::shared::normalize_line_endings;
 
 /// The settings of [`convert_bytes`].
 #[derive(Debug, Clone)]
@@ -38,8 +39,8 @@ pub struct PipelineOptions {
     /// The conversion mode.
     pub compat: CompatMode,
     /// The input format with its extension changes, for example
-    /// `markdown+smart`. `None` sniffs the bytes in native mode and uses
-    /// `markdown` in compat mode.
+    /// `markdown+smart`. `None` uses [`formats::native_input_format`] in
+    /// native mode and `markdown` in compat mode.
     pub from: Option<String>,
     /// The output format with its extension changes.
     pub to: String,
@@ -143,7 +144,9 @@ pub fn convert_bytes(
     context.set_compat_mode(mode);
     let from_text = match &options.from {
         Some(from) => from.clone(),
-        None if mode.is_native() => sniff_format(bytes).format.to_owned(),
+        None if mode.is_native() => {
+            formats::native_input_format(source_name.unwrap_or_default(), bytes)?.to_owned()
+        }
         None => "markdown".to_owned(),
     };
     let from_spec = formats::format_spec_with_mode(&from_text, mode);
@@ -297,10 +300,11 @@ pub struct ReadDocument {
 /// Reads input bytes in native mode, as the subcommands `diff`, `chunk`
 /// and `lint` do.
 ///
-/// The steps are: select the format (`from`, else content sniffing), read
-/// (HTML with `main_content` keeps the main article), number
-/// cross-references when the format has `x_crossref`, and clean the tree
-/// for a language model when `clean` is set. The function does not run
+/// The function selects the format from `from`, else from the file
+/// extension, else from the content. It reads the input, and HTML with
+/// `main_content` keeps the main article. It numbers cross-references when
+/// the format has `x_crossref`, and it cleans the tree for a language model
+/// when `clean` is set. The function does not run
 /// `x_include` or `x_diagrams`. `source_name` names the input in messages
 /// and in the source map of `context`.
 ///
@@ -317,7 +321,10 @@ pub fn read_bytes(
     context: &mut Context,
 ) -> Result<ReadDocument> {
     let mode = CompatMode::Native;
-    let spec = from.unwrap_or_else(|| sniff_format(bytes).format);
+    let spec = match from {
+        Some(from) => from,
+        None => formats::native_input_format(source_name, bytes)?,
+    };
     let spec = formats::format_spec_with_mode(spec, mode);
     let reader = formats::reader_with_mode(&spec.name, mode)
         .ok_or_else(|| Error::UnknownReader(spec.name.clone()))?;
@@ -374,25 +381,6 @@ fn decode(bytes: &[u8], name: &str) -> Result<String> {
             })
         }
     }
-}
-
-fn normalize_line_endings(text: &str) -> String {
-    if !text.contains('\r') {
-        return text.to_owned();
-    }
-    let mut out = String::with_capacity(text.len());
-    let mut chars = text.chars().peekable();
-    while let Some(ch) = chars.next() {
-        if ch == '\r' {
-            if chars.peek() == Some(&'\n') {
-                chars.next();
-            }
-            out.push('\n');
-        } else {
-            out.push(ch);
-        }
-    }
-    out
 }
 
 #[cfg(all(test, feature = "format-office", feature = "format-markdown"))]

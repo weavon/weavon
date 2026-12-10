@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 
 use crate::style::{Color, Style, TokenStyle, is_haskell_space};
 use crate::token::{SourceLine, TokenType};
+use weavon_core::shared::{Quotes, escape_html_into};
 
 /// Options for the HTML and LaTeX formatters, as skylighting's
 /// `FormatOptions` without the ANSI field.
@@ -389,7 +390,7 @@ fn line_to_html(
 ) {
     use std::fmt::Write as _;
     let id = |out: &mut String| {
-        escape_html_into(out, &opts.line_id_prefix);
+        escape_html_into(&opts.line_id_prefix, Quotes::Both, out);
         // A number has no character to escape.
         let _ = write!(out, "{number}");
     };
@@ -416,7 +417,7 @@ fn line_to_html(
 fn tokens_to_html(out: &mut String, opts: &FormatOptions, line: &SourceLine) {
     for (token_type, text) in line {
         if *token_type == TokenType::Normal {
-            escape_html_into(out, text);
+            escape_html_into(text, Quotes::Both, out);
             continue;
         }
         out.push_str("<span class=\"");
@@ -428,7 +429,7 @@ fn tokens_to_html(out: &mut String, opts: &FormatOptions, line: &SourceLine) {
             out.push_str("Tok\"");
         }
         out.push('>');
-        escape_html_into(out, text);
+        escape_html_into(text, Quotes::Both, out);
         out.push_str("</span>");
     }
 }
@@ -444,30 +445,9 @@ fn render_attributes_into(out: &mut String, attributes: &[(String, String)]) {
         out.push(' ');
         out.push_str(key);
         out.push_str("=\"");
-        escape_html_into(out, value);
+        escape_html_into(value, Quotes::Both, out);
         out.push('"');
     }
-}
-
-/// Escapes text for HTML content and attribute values, as blaze-html does.
-fn escape_html_into(out: &mut String, text: &str) {
-    let mut plain = 0;
-    for (i, b) in text.bytes().enumerate() {
-        let escaped = match b {
-            b'&' => "&amp;",
-            b'<' => "&lt;",
-            b'>' => "&gt;",
-            b'"' => "&quot;",
-            b'\'' => "&#39;",
-            _ => continue,
-        };
-        // The escaped characters are ASCII, so `i` is a character
-        // boundary.
-        out.push_str(text.get(plain..i).unwrap_or(""));
-        out.push_str(escaped);
-        plain = i + 1;
-    }
-    out.push_str(text.get(plain..).unwrap_or(""));
 }
 
 /// The CSS of a style, equal to the `highlighting-css` template variable of

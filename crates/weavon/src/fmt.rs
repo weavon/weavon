@@ -16,6 +16,7 @@ use weavon_ast::callout::{Callout, CalloutCollapse};
 use weavon_ast::source::NodePath;
 use weavon_ast::walk::{self, VisitorMut, walk_blocks_mut, walk_inlines_mut};
 use weavon_ast::{Block, ColWidth, Format, Inline, ListNumberStyle, Meta, Pandoc, Table};
+use weavon_core::shared::block_kind_name;
 use weavon_core::{
     ByteSpan, Context, Diagnostic, Error, Extension, FileId, ReaderOptions, ReferenceLocation,
     Result, WrapOption, WriterOptions, default_extensions,
@@ -1010,25 +1011,6 @@ fn describe_ast_mismatch(
             expected.blocks.len(),
             actual.blocks.len()
         ),
-    }
-}
-
-fn block_kind_name(block: &Block) -> &'static str {
-    match block {
-        Block::Plain(_) => "Plain",
-        Block::Para(_) => "Para",
-        Block::LineBlock(_) => "LineBlock",
-        Block::CodeBlock(_) => "CodeBlock",
-        Block::RawBlock(_) => "RawBlock",
-        Block::BlockQuote(_) => "BlockQuote",
-        Block::OrderedList(_) => "OrderedList",
-        Block::BulletList(_) => "BulletList",
-        Block::DefinitionList(_) => "DefinitionList",
-        Block::Header(_) => "Header",
-        Block::HorizontalRule => "HorizontalRule",
-        Block::Table(_) => "Table",
-        Block::Figure(_) => "Figure",
-        Block::Div(_) => "Div",
     }
 }
 

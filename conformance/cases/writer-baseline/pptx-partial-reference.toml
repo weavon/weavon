@@ -1,0 +1,31 @@
+from = "native"
+to = ["pptx"]
+
+[[case]]
+id = "relationships-only"
+oracle_data = ["reference.pptx"]
+args = ["--reference-doc=conformance/fixtures/writer-baseline/reference-relationships-only.pptx"]
+input = '''
+[ Header 1 ("arrival", [], []) [Str "Arrival"]
+, Para [Str "Check", Space, Str "the", Space, Str "seal."]
+]
+'''
+
+[[case]]
+id = "theme-only"
+oracle_data = ["reference.pptx"]
+args = ["--reference-doc=conformance/fixtures/writer-baseline/reference-theme-only.pptx"]
+input = '''
+[ Header 1 ("arrival", [], []) [Str "Arrival"]
+, BulletList [[Plain [Str "Inspect"]], [Plain [Str "Close"]]]
+]
+'''
+
+[[case]]
+id = "empty"
+oracle_data = ["reference.pptx"]
+args = ["--reference-doc=conformance/fixtures/writer-baseline/reference-empty.pptx"]
+input = '''
+[ Header 1 ("arrival", [], []) [Str "Arrival"]
+]
+'''

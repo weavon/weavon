@@ -34,6 +34,7 @@ use super::image::{Filter, Form, Image, deflate};
 use super::layout::{Action, Outline, Rendered};
 use super::page_import::{ImportedDocument, ImportedPage};
 use super::tags::AnnotRef;
+pub(crate) use weavon_data::push_u64;
 
 /// External PDF documents to prepend before and append after the body pages.
 #[derive(Default)]
@@ -144,24 +145,6 @@ fn uri_string(uri: &str) -> String {
     let mut out = String::new();
     push_literal(&mut out, &ascii);
     out
-}
-
-/// Formats a `u64` in decimal into `out` without `core::fmt`.
-#[inline(never)]
-pub(crate) fn push_u64(out: &mut String, mut v: u64) {
-    let mut buf = [0u8; 20];
-    let mut i = buf.len();
-    loop {
-        i -= 1;
-        buf[i] = b'0' + (v % 10) as u8;
-        v /= 10;
-        if v == 0 {
-            break;
-        }
-    }
-    if let Ok(s) = std::str::from_utf8(&buf[i..]) {
-        out.push_str(s);
-    }
 }
 
 /// Formats an `i64` in decimal into `out` without `core::fmt`.

@@ -15,6 +15,7 @@ use weavon_yaml::{
 };
 
 use crate::node::NodeExt;
+use weavon::shared::parse_a1_range;
 
 /// Maximum number of merge records accepted from a single dataset.
 pub(super) const MAX_MERGE_ROWS: usize = 50_000;
@@ -831,34 +832,6 @@ fn load_xlsx_with_max_rows(
         rows.push(row);
     }
     Ok(rows)
-}
-
-/// Parses an Excel A1 cell range (`"A1:D20"` or `"B2"`) into 1-based inclusive
-/// `(start_row, start_col, end_row, end_col)`.
-pub(super) fn parse_a1_range(range: &str) -> Option<(usize, usize, usize, usize)> {
-    let trimmed = range.trim();
-    let (start_str, end_str) = match trimmed.split_once(':') {
-        Some((a, b)) => (a.trim(), b.trim()),
-        None => (trimmed, trimmed),
-    };
-    let (r1, c1) = parse_a1_cell(start_str)?;
-    let (r2, c2) = parse_a1_cell(end_str)?;
-    (r1 <= r2 && c1 <= c2).then_some((r1, c1, r2, c2))
-}
-
-fn parse_a1_cell(cell: &str) -> Option<(usize, usize)> {
-    let split = cell.bytes().position(|b| !b.is_ascii_alphabetic())?;
-    let (letters, digits) = cell.split_at(split);
-    if letters.is_empty() || digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
-        return None;
-    }
-    let col = letters.bytes().try_fold(0usize, |acc, byte| {
-        let upper = byte.to_ascii_uppercase();
-        acc.checked_mul(26)?
-            .checked_add(usize::from(upper - b'A' + 1))
-    })?;
-    let row = digits.parse::<usize>().ok()?;
-    (row > 0 && col > 0).then_some((row, col))
 }
 
 #[cfg(test)]

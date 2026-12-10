@@ -430,7 +430,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn macro_already_defined_matches_pandoc_3_13() {
+    fn macro_already_defined_matches_pandoc() {
         // Standard error of: printf '\\newcommand{\\a}{x}\\newcommand{\\a}{y}\\a\n' | pandoc -f latex
         let message = LogMessage::MacroAlreadyDefined("\\a".into(), SourcePos::new("", 1, 19));
         assert_eq!(
@@ -440,7 +440,7 @@ mod tests {
     }
 
     #[test]
-    fn duplicate_link_reference_matches_pandoc_3_13() {
+    fn duplicate_link_reference_matches_pandoc() {
         // Standard error of: printf '[x]: a\n[x]: b\n' | pandoc -f markdown -t html
         let message = LogMessage::DuplicateLinkReference("[x]".into(), SourcePos::new("", 2, 1));
         assert_eq!(
@@ -470,7 +470,7 @@ mod tests {
     }
 
     #[test]
-    fn no_title_element_matches_pandoc_3_13() {
+    fn no_title_element_matches_pandoc() {
         // The `pretty` field of: printf 'hi\n' | pandoc -s -t html --log=/dev/stdout -o /dev/null
         let message = LogMessage::NoTitleElement("-".into());
         assert_eq!(

@@ -1,5 +1,4 @@
 use super::*;
-use crate::attributes::is_html5_attribute_name;
 
 fn render(blocks: Vec<Block>, options: &WriterOptions) -> Result<Text> {
     let doc = Pandoc {
@@ -755,9 +754,9 @@ fn obfuscation_uses_hex_for_odd_and_decimal_for_even_code_points() {
 
 #[test]
 fn attribute_lists_are_checked() {
-    assert!(is_html5_attribute_name("href"));
-    assert!(is_html5_attribute_name("onclick"));
-    assert!(!is_html5_attribute_name("not-an-attr"));
+    assert!(is_html5_attribute("href"));
+    assert!(is_html5_attribute("onclick"));
+    assert!(!is_html5_attribute("not-an-attr"));
     assert!(is_html4_heading_attribute("align"));
     assert!(!is_html4_heading_attribute("href"));
 }

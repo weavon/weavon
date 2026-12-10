@@ -125,7 +125,7 @@ mod tests {
 
     #[test]
     fn each_source_is_a_separate_document() {
-        // Review finding opus F-08. The expected result is from Pandoc 3.13.
+        // The expected result is from Pandoc.
         use weavon_ast::MetaValue;
         use weavon_core::Source;
         let one = r#"{"pandoc-api-version":[1,23,1,2],"meta":{"a":{"t":"MetaString","c":"1"},"k":{"t":"MetaString","c":"1"}},"blocks":[{"t":"HorizontalRule"}]}"#;

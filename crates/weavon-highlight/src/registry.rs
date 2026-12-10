@@ -1400,6 +1400,31 @@ fn parse_bytes(path: &str, bytes: &[u8]) -> Result<Syntax, String> {
     parse_definition(path, text)
 }
 
+/// Returns the embedded definitions with the syntax definition files of
+/// `options` added. The result is `None` when `options` has no highlight
+/// style or no syntax definition file.
+///
+/// # Errors
+///
+/// Gives `Error::SyntaxMap` when a definition file is not valid.
+pub fn load_registry(
+    options: &weavon_core::WriterOptions,
+) -> weavon_core::Result<Option<Registry>> {
+    if options.highlight_style.is_none() || options.syntax_definitions.is_empty() {
+        return Ok(None);
+    }
+    let mut registry = Registry::embedded().clone();
+    registry
+        .add_definitions(
+            options
+                .syntax_definitions
+                .iter()
+                .map(|file| (file.path.as_str(), &*file.bytes)),
+        )
+        .map_err(|e| weavon_core::Error::SyntaxMap(e.into()))?;
+    Ok(Some(registry))
+}
+
 /// The message of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> for a definition file that is not UTF-8.
 ///
 /// ```text

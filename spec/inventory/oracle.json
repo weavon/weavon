@@ -1,4 +1,10 @@
 {
- "version": "pandoc 3.14",
- "sha256": "42ee145b4b12d449c6aa13cb3d7f8be31d6f3cc1637ef45d06fc68fa86b7fd98"
+  "version": "pandoc 3.14",
+  "sha256": "42ee145b4b12d449c6aa13cb3d7f8be31d6f3cc1637ef45d06fc68fa86b7fd98",
+  "data_files": {
+    "epub.css": "932ab19ee3371838c3dd65eb770a6515e2730fc1c4bdd5a533984f2e355c8b24",
+    "reference.docx": "53d4369b37fc6e221da18acd3ad8fbc34b6c043864a7cf8d9e7e4f83096a2ea1",
+    "reference.odt": "008bebbf11f63bbf2fb6cd8c9e70dce4768f3ab1c7f9a3de10a459c7aae8b4d5",
+    "reference.pptx": "bab4c3861b8cbdc90aa86a6f636472d0e00fe38e7ef41c2c3bc175fa0b891d48"
+  }
 }

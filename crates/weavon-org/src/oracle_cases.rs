@@ -1,4 +1,4 @@
-// Generated from Pandoc 3.13 output for the inputs below. Do not edit by hand.
+// Each expected value is the output of Pandoc for the input in the same entry.
 
 pub(super) const READER: &[(&str, &str, &str)] = &[
     (

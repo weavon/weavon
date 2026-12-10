@@ -34,6 +34,15 @@ pub(crate) fn write(
     ctx: &mut Context,
 ) -> Result<String> {
     let pdf = format == Format::Ms && options.variables.get("pdf-engine").is_some();
+    let meta: Vec<(&str, MetaValue)> = doc
+        .meta
+        .0
+        .iter()
+        .map(|(key, value)| match value {
+            MetaValue::MetaString(_) if key.as_str() == "title" => (key.as_str(), value.clone()),
+            value => (key.as_str(), words_in_strings(value)),
+        })
+        .collect();
     let mut renderer = Renderer {
         format,
         options,
@@ -66,7 +75,7 @@ pub(crate) fn write(
         }
     }
     if let Some(template) = &options.template {
-        let vars = renderer.variables(doc, out.trim_end_matches('\n'))?;
+        let vars = renderer.variables(doc, &meta, out.trim_end_matches('\n'))?;
         let max = usize::try_from(renderer.ctx.limits.max_input_size).unwrap_or(usize::MAX);
         (template
             .render_limited(&vars, max.saturating_mul(4), max)
@@ -522,12 +531,25 @@ impl<'a, 'doc> Renderer<'a, 'doc> {
             .then(|| usize::try_from(self.options.columns).unwrap_or(0))
     }
 
-    fn variables(&mut self, doc: &'doc Pandoc, body: &str) -> Result<Vars> {
+    fn variables(
+        &mut self,
+        doc: &'doc Pandoc,
+        meta: &'doc [(&str, MetaValue)],
+        body: &str,
+    ) -> Result<Vars> {
         let mut vars = Vars::new();
-        for (key, value) in &doc.meta.0 {
-            vars.insert(key.as_str(), self.meta(value, 0)?);
+        for (key, value) in meta {
+            vars.insert(*key, self.meta(value, 0)?);
         }
         if self.format == Format::Man {
+            let title = match doc.meta.get("title") {
+                Some(MetaValue::MetaString(value)) => Some(self.meta_string(value)),
+                Some(MetaValue::MetaInlines(value)) => Some(self.meta_inlines(value, 0)?),
+                _ => None,
+            };
+            if let Some(title) = title {
+                vars.insert("title", Val::text(title.render(None)));
+            }
             self.man_title(doc, &mut vars);
             vars.insert("has-tables", Val::Bool(self.table));
         } else {
@@ -567,10 +589,8 @@ impl<'a, 'doc> Renderer<'a, 'doc> {
         self.check_depth(level)?;
         Ok(match value {
             MetaValue::MetaBool(value) => Val::Bool(*value),
-            MetaValue::MetaString(value) => Val::text(self.escape(value)),
-            MetaValue::MetaInlines(value) => {
-                Val::text(self.render_inlines(value, inline::Font::ROMAN, level, false)?)
-            }
+            MetaValue::MetaString(value) => Val::Simple(self.meta_string(value)),
+            MetaValue::MetaInlines(value) => Val::Simple(self.meta_inlines(value, level)?),
             MetaValue::MetaBlocks(value) => {
                 let mut text = String::new();
                 self.blocks(value, &mut text, Lead::Bare, level + 1)?;
@@ -615,6 +635,38 @@ impl<'a, 'doc> Renderer<'a, 'doc> {
                 .entry("header".into())
                 .or_insert_with(|| Val::text(self.escape(header.trim())));
         }
+    }
+}
+
+fn words_in_strings(value: &MetaValue) -> MetaValue {
+    match value {
+        MetaValue::MetaString(text) => {
+            let is_space = |ch: char| matches!(ch, ' ' | '\t' | '\n' | '\r');
+            let mut words = Vec::new();
+            let mut rest = text.as_str();
+            while let Some(first) = rest.chars().next() {
+                let space = is_space(first);
+                let end = rest.find(|ch| is_space(ch) != space).unwrap_or(rest.len());
+                let (run, tail) = rest.split_at(end);
+                words.push(match (space, run.contains('\n')) {
+                    (false, _) => Inline::Str(run.into()),
+                    (true, true) => Inline::SoftBreak,
+                    (true, false) => Inline::Space,
+                });
+                rest = tail;
+            }
+            MetaValue::MetaInlines(words)
+        }
+        MetaValue::MetaList(items) => {
+            MetaValue::MetaList(items.iter().map(words_in_strings).collect())
+        }
+        MetaValue::MetaMap(items) => MetaValue::MetaMap(
+            items
+                .iter()
+                .map(|(key, item)| (key.clone(), words_in_strings(item)))
+                .collect(),
+        ),
+        other => other.clone(),
     }
 }
 

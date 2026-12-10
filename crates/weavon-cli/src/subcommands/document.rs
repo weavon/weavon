@@ -12,10 +12,10 @@ use weavon::include::{IncludeOptions, expand_includes};
 use weavon::rag::{clean_ast_for_llm, resolve_relative_urls};
 use weavon::{
     CompatMode, Context, Error, Extension, Extensions, FormatSpec, Reader, ReaderOptions, Result,
-    SniffedFormat, Source, SourceMap, Sources, formats, sniff_format,
+    SniffedFormat, Source, SourceMap, Sources, formats,
 };
 
-use crate::convert::{decode, format_from_extension};
+use crate::convert::decode;
 
 /// How to read a document.
 #[derive(Debug, Clone, Default)]
@@ -99,13 +99,10 @@ pub(super) fn load_bytes(
     let mut sniffed = None;
     let spec = match &options.from {
         Some(spec) => spec.clone(),
-        None => match (!name.is_empty())
-            .then(|| format_from_extension(name))
-            .flatten()
-        {
+        None => match formats::native_extension_format(name) {
             Some(format) => format.to_owned(),
             None => {
-                let found = sniff_format(bytes);
+                let found = formats::native_content_format(name, bytes)?;
                 sniffed = Some(found);
                 found.format.to_owned()
             }

@@ -20,6 +20,7 @@ use crate::types::{
     Term, TextCase, TextDecoration, VerticalAlign,
 };
 use crate::unicode_class::{is_letter, is_lower};
+pub use weavon_core::shared::stringify;
 
 /// A part of evaluated output (`Output`).
 #[derive(Debug, Clone, PartialEq)]
@@ -1070,50 +1071,6 @@ fn ends_with_punctuation(inlines: &[Inline]) -> bool {
         None => true,
         Some(c) => ".,;:!?".contains(c),
     }
-}
-
-/// `stringify` of `Citeproc.Pandoc`: the text of inlines, with the quotes of
-/// `Quoted` and no notes.
-pub fn stringify(inlines: &[Inline]) -> String {
-    let mut out = String::new();
-    let mut pending: Vec<Piece<'_>> = inlines.iter().rev().map(Piece::Inline).collect();
-    while let Some(piece) = pending.pop() {
-        let inline = match piece {
-            Piece::Text(text) => {
-                out.push_str(text);
-                continue;
-            }
-            Piece::Inline(inline) => inline,
-        };
-        match inline {
-            Inline::Space | Inline::SoftBreak | Inline::LineBreak => out.push(' '),
-            Inline::Str(text) | Inline::Math(_, text) => {
-                out.push_str(text);
-            }
-            Inline::Code(b) => {
-                let (_, text) = &**b;
-                out.push_str(text);
-            }
-            Inline::RawInline(b) if b.0.0 == "html" && b.1.starts_with("<br") => {
-                out.push(' ');
-            }
-            Inline::Quoted(kind, parts) => {
-                let (open, close) = match kind {
-                    QuoteType::SingleQuote => ("\u{2018}", "\u{2019}"),
-                    QuoteType::DoubleQuote => ("\u{201C}", "\u{201D}"),
-                };
-                pending.push(Piece::Text(close));
-                pending.extend(parts.iter().rev().map(Piece::Inline));
-                pending.push(Piece::Text(open));
-            }
-            other => {
-                if let Some(parts) = children(other) {
-                    pending.extend(parts.iter().rev().map(Piece::Inline));
-                }
-            }
-        }
-    }
-    out
 }
 
 enum Piece<'a> {

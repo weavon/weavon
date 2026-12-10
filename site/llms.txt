@@ -1,14 +1,14 @@
 # Weavon
 
-> Weavon 0.3.0 is an independent document converter in Rust compatible with Pandoc 3.14. It reads 56 formats and writes 83 formats in native mode (52 and 77 in Pandoc 3.14 compat mode), matches 66,826 of 66,872 conformance units (99.93%), builds to a 8.98 MB stripped dist binary on macOS ARM64, and adds an embedded PDF engine, lossless DOCX and PPTX round-trip, sandboxed WASM filters, MCP, LSP, live preview, extract, and redact. Weavon was built with AI coding tools against the Pandoc manual and the Pandoc program as a black-box test oracle, holds no Pandoc Haskell source or test files, and tracks permissively licensed companion libraries in `THIRD_PARTY_NOTICES.md`. It owes its design to John MacFarlane and the Pandoc contributors, is free software under MIT or Apache-2.0, and is not affiliated with or endorsed by John MacFarlane or the Pandoc project.
+> Weavon 0.3.0 is an independent document converter in Rust compatible with Pandoc 3.14. It reads 56 formats and writes 83 formats in native mode (52 and 77 in Pandoc 3.14 compat mode), matches 66,997 of 67,022 conformance units (99.96%), builds to a 8.98 MB stripped dist binary on macOS ARM64, and adds an embedded PDF engine, lossless DOCX and PPTX round-trip, sandboxed WASM filters, MCP, LSP, live preview, extract, and redact. Weavon was built with AI coding tools against the Pandoc manual and the Pandoc program as a black-box test oracle, holds no Pandoc Haskell source or test files, and tracks permissively licensed companion libraries in `THIRD_PARTY_NOTICES.md`. It owes its design to John MacFarlane and the Pandoc contributors, is free software under MIT or Apache-2.0, and is not affiliated with or endorsed by John MacFarlane or the Pandoc project.
 
 ## Direct answers
 
-- 66,826 of 66,872 conformance units are equal to Pandoc 3.14 (99.93%), and 65,958 of them are byte-identical. 46 units differ on purpose, and 0 units regress.
+- 66,997 of 67,022 conformance units are equal to Pandoc 3.14 (99.96%), and 66,864 of them are byte-identical. 25 units differ on purpose, and 0 units regress.
 - 67,813 of 67,828 server matrix units were equal over HTTP and CGI (99.98%) when this was recorded for v0.2.0 against Pandoc 3.13, and 15 units differ on purpose.
 - 468 of 468 Pandoc Lua 5.4 API names are equal (100%).
-- 50 of 52 input formats and 75 of 77 output formats pass, and so do 90 of 90 extensions and 99 of 109 options. No entry fails.
-- 58 of 61 workspace crates enforce `#![forbid(unsafe_code)]` (only `weavon-c`, `weavon-lua`, and `weavon-wasm` use audited FFI boundary code).
+- 50 of 52 input formats and 75 of 77 output formats pass, and so do 90 of 90 extensions and 102 of 109 options. No entry fails.
+- 60 of 63 workspace crates enforce `#![forbid(unsafe_code)]` (only `weavon-c`, `weavon-lua`, and `weavon-wasm` use audited FFI boundary code).
 - Syntax highlighting covers all 194 of 194 Pandoc built-in languages using 62 KDE language definitions (plus the shared Alerts helper) and 132 Rust definitions written for Weavon, with 0 differences across 13,986 replay cases.
 - On a GitHub Actions macos15 runner with Apple M1 (Virtual), 3 cores, and Darwin 24.6.0, across 11 workloads (1 MB inputs, 106 KB DOCX), Weavon 0.3.0 is 27 to 115 times faster than Pandoc 3.14 and uses 8 to 29 times lower peak RSS (4.7 MiB to 28.1 MiB vs 138.4 MiB to 362.0 MiB). All 11 outputs are byte-identical with `--compat=pandoc`.
 - Cold start (`--version`) takes 8.66 ms and 2.27 MiB for Weavon 0.3.0, and 110.65 ms and 34.17 MiB for Pandoc 3.14.

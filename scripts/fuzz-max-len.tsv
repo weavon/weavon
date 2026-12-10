@@ -1,0 +1,9 @@
+pdf_read	4096
+docx_read	16384
+zip_read	4096
+xml_parse	4096
+xlsx_read	16384
+pptx_read	8192
+odt_read	16384
+fodt_read	8192
+epub_read	8192

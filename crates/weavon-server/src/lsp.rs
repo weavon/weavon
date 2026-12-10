@@ -628,7 +628,7 @@ pub fn serve_lsp(
         };
         let mut notices = Vec::new();
         let mut exit = false;
-        let reply = rpc::dispatch(&frame, None, &mut |call| {
+        let reply = rpc::dispatch(&frame, None, rpc::MAX_BATCH_RESPONSE_BYTES, &mut |call| {
             if call.method == "exit" {
                 exit = true;
                 return None;

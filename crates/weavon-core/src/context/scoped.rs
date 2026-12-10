@@ -148,6 +148,10 @@ impl Host for ScopedNativeHost {
         NativeHost.show_log_message(message);
     }
 
+    fn show_process_stderr(&mut self, bytes: &[u8]) {
+        NativeHost.show_process_stderr(bytes);
+    }
+
     fn list_directory(&mut self, path: &str) -> io::Result<Vec<Text>> {
         NativeHost.list_directory(&self.resolve(path))
     }

@@ -854,3 +854,97 @@ fn ms_figure_center_count_ignores_caption_wrapping() {
         "\\\" .IMAGE \"a.png\"\n.ce 3\naaaa bbbb cccc dddd\neeee\n.br\nx\n.sp 1"
     );
 }
+
+#[test]
+fn a_leading_dot_of_metadata_is_escaped_where_it_starts_an_output_line() {
+    use weavon_ast::{Meta, MetaValue};
+    let inlines = |text: &str| MetaValue::MetaInlines(vec![Inline::Str(text.into())]);
+    let mut meta = Meta::default();
+    meta.insert("title", MetaValue::MetaString(".so x".into()));
+    meta.insert("date", inlines(".DA"));
+    meta.insert(
+        "author",
+        MetaValue::MetaList(vec![inlines("A"), inlines(".B")]),
+    );
+    let doc = Pandoc {
+        meta,
+        blocks: vec![Block::Para(vec![Inline::Str("Body.".into())])],
+    };
+    for (format, expected) in [
+        (
+            "man",
+            &[".TH \"\\&.so x\" \"\" \".DA\" \"\"\n", "\nA; .B.\n"][..],
+        ),
+        ("ms", &[".TL\n\\&.so x\n.AU\nA\n.AU\n\\&.B\n", "\n\\&.DA\n"]),
+    ] {
+        let mut options = WriterOptions::default();
+        options.template = Some(
+            Template::compile::<()>(
+                format,
+                weavon_data::default_template(format).unwrap(),
+                64,
+                &mut |_| Err(()),
+            )
+            .unwrap(),
+        );
+        let text = render(format, &doc, &options, &mut Context::pure()).unwrap();
+        for line in expected {
+            assert!(text.contains(line), "{format}: {line:?} not in {text}");
+        }
+    }
+}
+
+#[test]
+fn each_line_of_a_metadata_string_stays_a_text_line_in_the_default_ms_template() {
+    use weavon_ast::{Meta, MetaValue};
+    // Each value and its lines come from the units of
+    // conformance/cases/writer-baseline/roff-metadata.toml, which use a
+    // small template. These lines are the same in the default template.
+    let template = Template::compile::<()>(
+        "ms",
+        weavon_data::default_template("ms").unwrap(),
+        64,
+        &mut |_| Err(()),
+    )
+    .unwrap();
+    for (key, value, lines) in [
+        ("title", "Line1\n.so x", "Line1\n\\&.so x"),
+        ("title", "a\n'so x", "a\n\\(aqso x"),
+        ("title", "a\n\n.b", "a\n\n\\&.b"),
+        ("title", "a\r\n.b", "a\r\n\\&.b"),
+        ("title", "a  b", "a  b"),
+        ("title", "a\tb", "a\tb"),
+        ("title", "  .x", "  .x"),
+        ("title", "a b", "a\\ b"),
+        ("author", "Line1\n.so x", "Line1 .so x"),
+        ("author", "a\n'so x", "a \\(aqso x"),
+        ("author", "a\n\n.b", "a .b"),
+        ("author", "a\r\n.b", "a .b"),
+        ("author", "a  b", "a b"),
+        ("author", "a\tb", "a b"),
+        ("author", "  .x", "\\&.x"),
+        ("author", "a b", "a\\ b"),
+        ("date", "Line1\n.so x", "Line1 .so x"),
+        ("date", "a\n'so x", "a \\(aqso x"),
+        ("date", "a\n\n.b", "a .b"),
+        ("date", "a\r\n.b", "a .b"),
+        ("date", "a  b", "a b"),
+        ("date", "a\tb", "a b"),
+        ("date", "  .x", "\\&.x"),
+        ("date", "a b", "a\\ b"),
+    ] {
+        let mut meta = Meta::default();
+        meta.insert(key, MetaValue::MetaString(value.into()));
+        let doc = Pandoc {
+            meta,
+            blocks: vec![Block::Para(vec![Inline::Str("body".into())])],
+        };
+        let mut options = WriterOptions::default();
+        options.template = Some(template.clone());
+        let text = render("ms", &doc, &options, &mut Context::pure()).unwrap();
+        assert!(
+            text.contains(&format!("\n{lines}\n")),
+            "{key}={value:?}: {lines:?} not in {text}"
+        );
+    }
+}

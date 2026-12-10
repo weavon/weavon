@@ -10,7 +10,7 @@ pub mod references;
 
 pub use code::fence_open;
 pub use containers::{closes_fence, container_content, div_fence};
-pub use headings::{FastIdentifierSet, is_setext_underline};
+pub use headings::is_setext_underline;
 pub use html_tags::{
     BLOCK_TAGS, MATH_ENVIRONMENTS, MID_LINE_INLINE_TAGS, NON_INTERRUPTING_TAGS, VOID_TAGS,
     html_comment_or_pi_len, html_tag_name, is_block_tag_name, is_mid_line_block_tag_name,
@@ -133,7 +133,9 @@ use weavon_core::{Error, Extension, Extensions, LogMessage, ReaderOptions, Resul
 
 use crate::inline::FastHashMap;
 use crate::tokens::{BracketRegion, TokenIndex, TokenRules, View};
-use weavon_core::shared::{auto_identifier, parse_roman_numeral};
+use weavon_core::shared::{
+    FastIdentifierSet, ascii_auto_identifier_into, auto_identifier, parse_roman_numeral,
+};
 
 /// The format name of a placeholder inline that indexes `Parser::pending_inlines`.
 pub const PLACEHOLDER: &str = "\u{0}markdown";

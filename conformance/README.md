@@ -33,6 +33,7 @@ Fields of a case:
 | `capture_files` | Capture work-folder changes. Use `{}` for byte comparison or `{ zip = ["result.docx"] }` to compare the entries of named ZIP outputs. A file can set this field as a default for its cases. |
 | `covers` | More capability tags, for example `["ext:smart", "opt:toc"]`. |
 | `reader_error` | `true` when the reader rejects the input. The case then has no write units, because the oracle gives no document tree. A file can set this field as a default for its cases. |
+| `oracle_data` | Data files that Pandoc has built in and Weavon does not ship, for example `["reference.docx"]`. `run` and `show` get each file from the declared oracle (`pandoc --print-default-data-file NAME`) into a temporary folder and give that folder to Weavon with `--data-dir`. Without the oracle, the unit is skipped and the run fails. The conformance test lists such a unit apart, because `cargo test` runs without Pandoc. |
 
 ## Units
 

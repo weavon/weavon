@@ -4,7 +4,7 @@
 //! `meta-json` (`weavon_core::shared::meta_context`). The writer then sets
 //! each field below only when the context has no value of that name, so a
 //! metadata field or a variable of the same name wins. Black-box probes of
-//! Pandoc 3.13 gave the rules:
+//! Pandoc gave the rules:
 //!
 //! - The flags `tables`, `multirow`, `graphics`, `svg`, `subfigure`,
 //!   `strikeout`, `url`, `verbatim-in-note`, `csl-refs`, `lhs`, `cancel`,
@@ -33,6 +33,7 @@ use weavon_templates::{Context as TemplateContext, Val};
 
 use crate::LatexWriter;
 use crate::escape::StringContext;
+pub(crate) use weavon_core::shared::meta_context::check_variable_depth;
 
 /// The features that the output uses. Each one sets the template variable
 /// that loads the LaTeX packages of the feature.
@@ -691,24 +692,6 @@ fn load_style(
         .ok()
         .and_then(|text| Style::from_json(text).ok())
         .ok_or_else(|| Error::Option(format!("Could not read highlighting theme {name}").into()))
-}
-
-/// Fails when the template variables are nested deeper than `max_depth`.
-pub(crate) fn check_variable_depth(variables: &TemplateContext, max_depth: usize) -> Result<()> {
-    let mut pending: Vec<(&Val, usize)> = variables.0.values().map(|v| (v, 1)).collect();
-    while let Some((value, depth)) = pending.pop() {
-        if depth > max_depth {
-            return Err(Error::App(
-                "The template variables are nested too deeply.".into(),
-            ));
-        }
-        match value {
-            Val::List(items) => pending.extend(items.iter().map(|v| (v, depth + 1))),
-            Val::Map(map) => pending.extend(map.0.values().map(|v| (v, depth + 1))),
-            Val::Simple(_) | Val::Bool(_) | Val::Null => {}
-        }
-    }
-    Ok(())
 }
 
 #[cfg(test)]

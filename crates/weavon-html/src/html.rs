@@ -22,9 +22,9 @@ use crate::{EpubChapter, Version};
 use weavon_html_core::with_text_presentation;
 use weavon_layout::{Doc, Sink, Tape};
 
-use crate::shared::write_words;
-use crate::shared::{Dimension, escape_attribute, escape_attribute_borrowed, escape_text_borrowed};
+use crate::shared::{Dimension, escape_attribute, escape_text_borrowed};
 use weavon_core::shared::{stringify, stringify_blocks};
+use weavon_html_core::{escape_attribute_borrowed, write_words};
 
 mod blocks;
 mod inlines;
@@ -72,7 +72,7 @@ pub(crate) fn write_with_slides(
             .unwrap_or_else(|| weavon_core::shared::sections::slide_level(&doc.blocks)),
     });
     writer.slides = slides;
-    writer.registry = crate::highlight::load_registry(options)?;
+    writer.registry = weavon_highlight::load_registry(options)?;
     let mut template_context = match options.template {
         Some(_) => Some(writer.meta_context(&doc.meta)?),
         None => None,
@@ -223,7 +223,7 @@ fn render_fragment(
             1
         },
     );
-    writer.registry = crate::highlight::load_registry(options)?;
+    writer.registry = weavon_highlight::load_registry(options)?;
     let width = match options.wrap_text {
         WrapOption::WrapAuto if !writer.epub() => usize::try_from(options.columns).ok(),
         _ => None,
@@ -759,7 +759,7 @@ impl Html<'_> {
         }
         let escaped = self.escape_borrowed(text);
         if wraps {
-            weavon_html_core::write_words(&mut self.out, &escaped);
+            write_words(&mut self.out, &escaped);
         } else {
             self.out.text(&escaped);
         }
@@ -873,6 +873,8 @@ fn tag_start_escaped(out: &mut Sink, name: &str, attrs: &[(String, String)]) {
     }
 }
 
+#[cfg(test)]
+mod media_element_tests;
 #[cfg(test)]
 mod tests;
 

@@ -9,6 +9,7 @@
 
 pub mod config;
 pub mod hints;
+pub mod trust;
 
 use weavon::citations_lock::ResolveCitationsMode;
 use weavon::{CompatMode, DiagnosticFormat, Result};
@@ -110,9 +111,9 @@ pub struct NativeSettings {
     pub emit_llms_txt: bool,
     /// `--config=PATH` names a project file, which the user trusts.
     pub config: Option<String>,
-    /// `--trust-config` lets the found project file set the keys that run
-    /// programs or read and write files.
-    pub trust_config: bool,
+    /// The Lua scripts of a project file that the trust record holds, with
+    /// the bytes that the check hashed.
+    pub trusted: Option<std::sync::Arc<trust::TrustedScripts>>,
     /// `--include-root=DIR` names the folder that `x_include` files must be in.
     pub include_root: Option<String>,
     /// `--allow-include-outside` lets `x_include` read each file.
@@ -361,7 +362,6 @@ pub fn apply(native: &mut NativeSettings, action: &NativeAction) -> Result<()> {
         "keep-going" => native.keep_going = true,
         "emit-llms-txt" => native.emit_llms_txt = true,
         "config" => native.config = Some(value),
-        "trust-config" => native.trust_config = true,
         "include-root" => native.include_root = Some(value),
         "allow-include-outside" => native.allow_include_outside = true,
         "preserve-yaml-types" => native.preserve_yaml_types = true,

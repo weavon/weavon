@@ -9,33 +9,9 @@ mod table;
 mod validate;
 mod write;
 
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) struct BoxError(pub(crate) Box<weavon_core::Error>);
+pub(crate) use weavon_core::error::BoxError;
 
 pub(crate) type CrateResult<T> = std::result::Result<T, BoxError>;
-
-impl std::ops::Deref for BoxError {
-    type Target = weavon_core::Error;
-    fn deref(&self) -> &Self::Target {
-        &self.0
-    }
-}
-
-impl From<weavon_core::Error> for BoxError {
-    #[cold]
-    #[inline(never)]
-    fn from(err: weavon_core::Error) -> Self {
-        Self(Box::new(err))
-    }
-}
-
-impl From<BoxError> for weavon_core::Error {
-    #[cold]
-    #[inline(never)]
-    fn from(err: BoxError) -> Self {
-        *err.0
-    }
-}
 
 #[cfg(test)]
 mod wave9_tests;
@@ -59,6 +35,15 @@ enum Dialect {
 impl Dialect {
     fn docbook(self) -> bool {
         matches!(self, Self::DocBook4 | Self::DocBook5)
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::DocBook4 | Self::DocBook5 => "DocBook",
+            Self::Archiving | Self::Publishing | Self::ArticleAuthoring => "JATS",
+            Self::Fb2 => "FB2",
+            Self::Tei => "TEI",
+        }
     }
 
     fn jats(self) -> bool {

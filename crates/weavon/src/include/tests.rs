@@ -832,3 +832,30 @@ fn an_included_file_does_not_replace_the_spans_of_the_parent() {
     assert_eq!(context.span_table(), &parent);
     assert!(context.track_source_spans());
 }
+
+#[test]
+fn the_reader_of_an_included_document_reads_no_real_file_outside_the_root() {
+    let dir = std::env::temp_dir().join(format!("weavon-include-nested-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("root")).expect("the folder is made");
+    std::fs::write(dir.join("secret.txt"), "SECRET-TEXT\n").expect("the file is written");
+    std::fs::write(
+        dir.join("root/part.rst"),
+        "PART-TEXT\n\n.. include:: ../secret.txt\n",
+    )
+    .expect("the file is written");
+    let root = dir.join("root").to_string_lossy().into_owned();
+    let mut context =
+        Context::new(Box::new(weavon_core::NativeHost)).with_compat(CompatMode::Native);
+    let mut doc = read("::: {.include file=\"part.rst\"}\n:::\n", &mut context);
+    let options = IncludeOptions {
+        source_file: Some(format!("{root}/doc.md")),
+        root: Some(root),
+        ..IncludeOptions::default()
+    };
+    let _ = expand_includes(&mut doc, &options, &mut context);
+    let text = stringify_blocks(&doc.blocks);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(text.contains("PART-TEXT"), "{text}");
+    assert!(!text.contains("SECRET-TEXT"), "{text}");
+}

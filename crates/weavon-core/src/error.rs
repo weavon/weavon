@@ -233,7 +233,13 @@ impl fmt::Display for Error {
             Error::UnknownReader(format) if format == "pdf" => f.write_str(
                 "Unknown input format 'pdf'\nPandoc can convert to PDF, but not from PDF.",
             ),
+            Error::UnknownReader(format) if format == "doc" => f.write_str(
+                "Unknown input format 'doc'\nPandoc can convert from DOCX, but not from DOC.\nTry using Word to save your DOC file as DOCX, and convert that with pandoc.",
+            ),
             Error::UnknownReader(format) => write!(f, "Unknown input format '{format}'"),
+            Error::UnknownWriter(format) if format == "doc" => f.write_str(
+                "Unknown output format 'doc'\nPandoc can convert to DOCX, but not to DOC.",
+            ),
             Error::UnknownWriter(format) => write!(f, "Unknown output format '{format}'"),
             Error::UnsupportedExtension { extension, format } => write!(
                 f,
@@ -301,13 +307,65 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
+/// Returns an [`Error::App`] with the message `msg`.
+#[cold]
+#[inline(never)]
+pub fn app_err(msg: &str) -> Error {
+    Error::App(Text::from(msg))
+}
+
+/// Returns an [`Error::App`] with a formatted message.
+#[cold]
+#[inline(never)]
+pub fn app_err_fmt(args: fmt::Arguments<'_>) -> Error {
+    Error::App(Text::from(args.to_string()))
+}
+
+/// An [`Error`] in a box, for the internal functions of a crate.
+///
+/// A `Result<(), BoxError>` has the size of one pointer, and a `Result<(), Error>`
+/// is several times larger.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BoxError(pub Box<Error>);
+
+impl std::ops::Deref for BoxError {
+    type Target = Error;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl fmt::Display for BoxError {
+    #[cold]
+    #[inline(never)]
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+impl From<Error> for BoxError {
+    #[cold]
+    #[inline(never)]
+    fn from(err: Error) -> Self {
+        Self(Box::new(err))
+    }
+}
+
+impl From<BoxError> for Error {
+    #[cold]
+    #[inline(never)]
+    fn from(err: BoxError) -> Self {
+        *err.0
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn messages_match_pandoc_3_13() {
-        // Each expected string is the standard error output of Pandoc 3.13.
+    fn messages_match_pandoc() {
+        // Each expected string is the standard error output of Pandoc.
         assert_eq!(
             Error::NoTemplate("w.lua".into()).to_string(),
             "No template defined in 'w.lua'"
@@ -387,7 +445,7 @@ mod tests {
 
     #[test]
     fn a_utf8_error_pads_the_byte_with_a_space() {
-        // Each byte text is the standard error output of Pandoc 3.13 for an
+        // Each byte text is the standard error output of Pandoc for an
         // include file with that byte after a lead byte.
         for (byte, text) in [
             (0x00, "( 0)"),

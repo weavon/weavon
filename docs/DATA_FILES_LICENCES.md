@@ -1,6 +1,6 @@
 # Licences of the Pandoc data files
 
-The audit in this document used Pandoc 3.13. Nobody has repeated it for
+The audit in this document used Pandoc 3.13. <!-- history --> Nobody has repeated it for
 <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->, the current oracle.
 
 This document examines the data files that <!-- facts:history-start -->Pandoc 3.13<!-- facts:history-end --> uses for its output.
@@ -67,7 +67,7 @@ contributor adds data files to the repository.
   and the licence files of the libraries named below.
 - Sizes: the byte count of each file (`stat -f %z`), not the disk use. The
   drive uses exFAT, so `du` shows 2 MB or more for each file.
-- The oracle `pandoc 3.13` gave the observable facts (194 highlight languages,
+- The oracle `pandoc 3.13` gave the observable facts (194 highlight languages, <!-- history -->
   8 highlight styles, the bash completion script).
 - The Haskell source files in `src/` were not opened. The location of the
   bash completion script comes from the module list in `pandoc.cabal`
@@ -294,8 +294,8 @@ A change that adds one of the "Yes" files also adds a row to
 
 | Material | Source | Licence | Notice to keep |
 | --- | --- | --- | --- |
-| Default templates | Pandoc 3.13 `data/templates` | BSD-3-Clause (option of the dual licence in `COPYRIGHT`) | "Copyright (c) 2014--2024, John MacFarlane" and the BSD-3-Clause text |
-| dzslides template | Pandoc 3.13 `data/dzslides/template.html`, from Paul Rouget's dzslides | WTFPL | Credit to Paul Rouget |
+| Default templates | Pandoc 3.14 `data/templates` | BSD-3-Clause (option of the dual licence in `COPYRIGHT`) | "Copyright (c) 2014--2024, John MacFarlane" and the BSD-3-Clause text |
+| dzslides template | Pandoc 3.14 `data/dzslides/template.html`, from Paul Rouget's dzslides | WTFPL | Credit to Paul Rouget |
 | 63 syntax definitions | `skylighting-core` 0.15 `xml/` | MIT, BSD-3-Clause, WTFPL, NCSA (per file) | The full licence texts and the copyright notices in a notice file (section "Licence texts for the 63 syntax definitions"), and the header of each file |
 | Highlight styles | `skylighting-core` 0.15 | BSD-3-Clause | "Copyright (c) 2016-2018, John MacFarlane" and the BSD-3-Clause text |
 | Emoji table | `emojis` 0.1.5, `gemoji` | BSD-3-Clause, MIT, Unicode-3.0 | The three licence texts with their copyright notices |

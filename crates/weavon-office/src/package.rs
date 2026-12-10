@@ -25,32 +25,61 @@ enum PackageSource<'a> {
 }
 
 impl<'a> Package<'a> {
-    pub fn open(bytes: &'a [u8], limits: &Limits, format: &'static str) -> Result<Self> {
-        Self::open_with_error(bytes, limits, format, |error| {
-            crate::parse_err_fmt(format_args!("Failed to parse {format}: {error}"))
+    pub fn open(bytes: &'a [u8], context: &Context, format: &'static str) -> Result<Self> {
+        let mode = context.compat_mode();
+        Self::open_with_error(bytes, &context.limits, context, format, |error| {
+            error.native_refusal(format, mode).unwrap_or_else(|| {
+                crate::parse_err_fmt(format_args!("Failed to unpack {format} archive: {error}"))
+            })
         })
     }
 
+    /// Opens a ZIP package with the archive limits `limits` and the XML
+    /// memory of `context`.
     pub fn open_with_error(
         bytes: &'a [u8],
         limits: &Limits,
+        context: &Context,
         format: &'static str,
         on_error: impl FnOnce(weavon_archive::zip::ArchiveError) -> Error,
     ) -> Result<Self> {
-        let archive = Archive::open(bytes, ArchiveLimits::from_limits(limits)).map_err(on_error)?;
+        let archive = Archive::open_in_mode(
+            bytes,
+            ArchiveLimits::from_limits(limits),
+            context.compat_mode(),
+        )
+        .map_err(on_error)?;
         Ok(Self {
             source: PackageSource::Zip(Box::new(archive)),
-            xml_limits: xml_limits(limits),
+            xml_limits: XmlLimits::for_document(context),
             format,
         })
     }
 
-    pub(crate) fn from_shadow(source: &'a SourcePackage, limits: &Limits) -> Self {
+    pub(crate) fn from_shadow(source: &'a SourcePackage, context: &Context) -> Self {
+        Self::from_entries(source, context, "PPTX")
+    }
+
+    /// Opens the entries of `source` as a package of `format`.
+    pub(crate) fn from_entries(
+        source: &'a SourcePackage,
+        context: &Context,
+        format: &'static str,
+    ) -> Self {
         Self {
             source: PackageSource::Shadow(source),
-            xml_limits: xml_limits(limits),
-            format: "PPTX",
+            xml_limits: XmlLimits::for_document(context),
+            format,
         }
+    }
+
+    /// Reads each entry of the package.
+    pub(crate) fn entries(&mut self) -> Result<std::collections::BTreeMap<String, Vec<u8>>> {
+        let names: Vec<String> = self.entry_names().into_iter().map(str::to_owned).collect();
+        names
+            .into_iter()
+            .map(|name| self.read(&name).map(|bytes| (name, bytes)))
+            .collect()
     }
 
     pub(crate) fn entry_names(&self) -> Vec<&str> {
@@ -60,7 +89,7 @@ impl<'a> Package<'a> {
         }
     }
 
-    fn contains(&self, name: &str) -> bool {
+    pub(crate) fn contains(&self, name: &str) -> bool {
         match &self.source {
             PackageSource::Zip(archive) => archive.contains(name),
             PackageSource::Shadow(package) => package.entries.contains_key(name),
@@ -88,8 +117,11 @@ impl<'a> Package<'a> {
 
     pub fn xml(&mut self, name: &str) -> Result<PartXml> {
         let bytes = self.read(name)?;
-        (PartXml::from_bytes(&bytes, &self.xml_limits)
-            .map_err(|error| self.error(error.format_pandoc())))
+        (PartXml::from_bytes(&bytes, &self.xml_limits).map_err(|error| {
+            error
+                .native_refusal(self.format)
+                .unwrap_or_else(|| self.error(error.format_pandoc()))
+        }))
         .map_err(Into::into)
     }
 
@@ -100,14 +132,6 @@ impl<'a> Package<'a> {
         }
         let document = self.xml(&path)?;
         Ok(opc::parse_relationships(&document))
-    }
-}
-
-pub(crate) fn xml_limits(limits: &Limits) -> XmlLimits {
-    // The cell limit applies to padding. The XML parser has its own node limit.
-    XmlLimits {
-        max_nodes: xml::DEFAULT_MAX_DOM_NODES,
-        ..XmlLimits::from_limits(limits)
     }
 }
 

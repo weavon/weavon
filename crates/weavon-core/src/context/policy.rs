@@ -592,6 +592,10 @@ impl<H: Host> Host for PolicyHost<H> {
         self.inner.show_log_message(message);
     }
 
+    fn show_process_stderr(&mut self, bytes: &[u8]) {
+        self.inner.show_process_stderr(bytes);
+    }
+
     fn list_directory(&mut self, path: &str) -> io::Result<Vec<Text>> {
         self.check(path, Access::Read)?;
         self.inner.list_directory(path)

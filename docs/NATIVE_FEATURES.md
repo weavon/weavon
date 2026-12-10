@@ -125,7 +125,7 @@ weavon -f markdown+x_include book.md -o book.pdf
 
 ### Include safety limits
 
-Every relative include path starts from the folder of the file that holds the directive. By default, included files must stay inside the root document folder, and absolute paths, `..` escapes, or symlinks leaving the root fail with `E_INCLUDE_OUTSIDE_ROOT`. Pass `--include-root DIR` to set a wider project root or `--allow-include-outside` to disable root containment.
+Every relative include path starts from the folder of the file that holds the directive. By default, included files must stay inside the root document folder, and absolute paths, `..` escapes, or symlinks leaving the root fail with `E_INCLUDE_OUTSIDE_ROOT`. The reader of an included file, for example the `.. include::` directive of reStructuredText, also reads only files in the root. A `weavon.yaml` that you trusted with `weavon trust` or named with `--config` sets the root to its folder. Pass `--include-root DIR` to set a wider project root or `--allow-include-outside` to disable root containment.
 
 Include expansion stops at cycles (`E_INCLUDE_CYCLE`), nesting depth 16 (`E_INCLUDE_DEPTH`), 1,000 total expansions, and the configured input size budget (`E_INCLUDE_BUDGET`).
 
@@ -168,7 +168,7 @@ In native mode, writing a `.pdf` output file uses Weavon's built-in PDF 1.7 engi
 
 ### Styling with `--css` and `-V pdf-css`
 
-Style the embedded PDF with CSS Paged Media rules. You can pass a `.css` file or inline CSS with `-V pdf-css`, pass `--css` on the command line or in `weavon build` and `weavon merge`, put `pdf-css` in YAML front matter, or include a raw HTML `<style>` block. Under `--sandbox`, external `.css` file paths in `pdf-css` cannot be read and `weavon.yaml` is ignored. In an auto-discovered `weavon.yaml` without `--trust-config`, the `css` key is skipped in single-file conversions, and untrusted `css` or `pdf-css` settings in book mode cause `weavon build` to stop with an error until you pass `--trust-config`. Ordinary single-file conversions do not strip `metadata.pdf-css` or `variables.pdf-css` from an auto-discovered `weavon.yaml`, so pass `--sandbox` or `--no-config` when converting untrusted folders.
+Style the embedded PDF with CSS Paged Media rules. You can pass a `.css` file or inline CSS with `-V pdf-css`, pass `--css` on the command line or in `weavon build` and `weavon merge`, put `pdf-css` in YAML front matter, or include a raw HTML `<style>` block. Under `--sandbox`, external `.css` file paths in `pdf-css` cannot be read and `weavon.yaml` is ignored. A `weavon.yaml` that you did not trust with `weavon trust` cannot set `css`, `variables`, or a `metadata` key other than the plain keys in [Trust boundary and `weavon trust`](#trust-boundary-and-weavon-trust), so it cannot set `pdf-css`. A single conversion skips these keys with a warning, and `weavon build` stops with an error until you run `weavon trust`.
 
 Create `print.css`.
 
@@ -321,7 +321,7 @@ weavon -f html google-doc-export.html -t markdown -o clean.md
 
 ## Project configuration with `weavon.yaml`
 
-In native mode, Weavon searches for `weavon.yaml` and then `.weavon.yaml` starting in the input folder and walking up parent folders until it reaches `.git`, your home folder, or the filesystem root. Pass `--no-config` to ignore project files, `--config PATH` to load one explicit file, or `--print-config` to print each effective setting and where it came from.
+In native mode, Weavon searches for `weavon.yaml` and then `.weavon.yaml` starting in the input folder and walking up parent folders until it reaches `.git`, your home folder, or the filesystem root. The search skips a file that is not a regular file, such as a FIFO. Pass `--no-config` to ignore project files, `--config PATH` to load one explicit file, or `--print-config` to print each effective setting and where it came from.
 
 Create a starter file with `weavon init`.
 
@@ -343,8 +343,7 @@ profiles:
     to: pdf
     pdf-engine: embedded
     output-file: dist/guide.pdf
-    variables:
-      pdf-preset: report
+    pdf-preset: report
   llm:
     to: llm-markdown
     clean: true
@@ -355,7 +354,8 @@ profiles:
 Select a profile with `--profile NAME`. Profile keys override top-level keys, while `metadata` and `variables` merge entry by entry.
 
 ```sh
-weavon build docs/ --profile web --trust-config
+weavon trust
+weavon build docs/ --profile web
 weavon --print-config --profile pdf
 ```
 
@@ -368,16 +368,88 @@ weavon --print-config --profile pdf
 
 The `compat` key is rejected in `weavon.yaml` because Weavon chooses native or compatibility mode before reading configuration files. Use `--compat` or `WEAVON_COMPAT` instead.
 
-### Trust boundary and `--trust-config`
+### Trust boundary and `weavon trust`
 
-Auto-discovered `weavon.yaml` files do not run programs or read and write external paths unless you pass `--trust-config` (or load the file explicitly with `--config PATH`). Without trust, Weavon skips these settings.
+Weavon does not trust a found `weavon.yaml` file until you record your trust with `weavon trust`. Without trust, it applies only the pure data settings of the file. A pure data value cannot do these things:
 
-- Filters and engines (`filters`, `lua-filters`, and any `pdf-engine` other than `embedded`).
-- File and output paths (`output-file`, `output-dir`, `reference-doc`, `csl`, `bibliography`, `template`, `css`, and `include-in-header`).
-- Reader extensions and raw injection (`x_include` and `x_charts` in `from`, plus `variables.header-includes`, `variables.include-before`, and `variables.include-after`).
-- Book and PDF limits (`pdf-css` in book builds, `variables.pdf-max-pages`, and `pdf-fallback` set to `fragment`).
+- Run a program or a script.
+- Read a file outside the folder of `weavon.yaml`, or write a file other than the output.
+- Put a script, raw markup, or a remote resource into the output.
+- Change where a link goes.
+- Remove text that the author of the document wrote.
 
-In ordinary single-file conversions, `metadata.pdf-css` and `variables.pdf-css` are not stripped from an auto-discovered `weavon.yaml`, so pass `--sandbox` or `--no-config` when converting untrusted folders.
+These settings are pure data:
+
+- `from` and `to` (or `reader` and `writer`) with a built-in format. With the `x_include` extension, the include root stays the folder of the document, as in a run without the file. The `x_charts` extension needs trust.
+- `standalone`, `toc` (or `table-of-contents`), `number-sections`, `citeproc`, `columns`, `wrap`, `diagnostics`, `filter-api`, `jobs`, and `keep-going`.
+- `pdf-engine: embedded`, `pdf-preset`, `pdf-standard`, `pdf-fallback` set to `off` or `document`, and `docx-live-fields`.
+- `chapters`. A book build stops when a chapter is outside the project folder, for example through `..`, an absolute path, or a symbolic link.
+- `targets`, with the format names and the `preset`, `standard`, `search`, `toc`, and `number-sections` of each target.
+- The book `title` and `author` as plain text, and `search`.
+- The `metadata` keys `lang`, `title`, `author`, `date`, `subtitle`, and `keywords` with a plain value. Plain text is one line. A plain value is plain text, with no `"` for `keywords`, and for `lang` a language tag such as `en-GB`. Each default template puts these values in as escaped text. A value replaces the value of the same key in the document, as `-M` does.
+
+Each other setting needs trust. Examples are a Lua script in `from` or `to` (for example `to: custom.lua`), `filters`, `lua-filters`, a `pdf-engine` program, `pdf-fallback: fragment`, each setting that names a file or a folder, each other `metadata` key or value (for example `header-includes`, `css`, or a value with a line break), `variables`, `base-url`, `clean`, `main-content`, `emit-llms-txt`, `optimize-assets`, and `max-image-width`.
+
+Without trust, Weavon skips these settings and writes one warning for each top-level key.
+
+```text
+[WARNING] weavon.yaml: 'variables' needs trust and was skipped
+[WARNING] weavon.yaml: run 'weavon trust' to trust the file and its scripts
+```
+
+A single conversion continues and exits with code 0. `weavon build` stops with an error, because the output would be incomplete.
+
+#### Record your trust
+
+Run `weavon trust` in the project folder. It records the `weavon.yaml` that a conversion in this folder finds, or the file that you name, and prints the file, each script, and each setting that now applies.
+
+```sh
+weavon trust
+weavon trust docs/weavon.yaml
+weavon trust --list
+weavon trust --remove
+```
+
+```text
+Trusted weavon.yaml
+Script: upper.lua
+Settings that now apply: filters
+```
+
+The record holds the path of the file and the SHA-256 of these files:
+
+- The bytes of the file.
+- Each local script that the file or a profile names. These are Lua and JSON filters, Lua readers and writers, and a `pdf-engine` program with a folder in its path.
+- When the file names a Lua script, each Lua file in the folder of the file and in the folder of each Lua script, with their subfolders. The search does not follow a symbolic link to a folder.
+
+Each path in `weavon.yaml` starts at the folder of the file. This applies to `from`, `to`, `pdf-engine`, and each filter. A filter name without a folder names the file next to `weavon.yaml` when that file exists, else a program on the `PATH`. So `weavon trust` in a parent folder and a conversion in a subfolder find the same scripts.
+
+Weavon keeps one record file for each `weavon.yaml` in `$XDG_STATE_HOME/weavon/trust`, else in `~/.local/state/weavon/trust`, or in `%LOCALAPPDATA%\weavon\trust` on Windows. On Unix, the record folder has mode 0700 and each record has mode 0600, also when the umask is 0000. Weavon ignores a record or a record folder that another user owns or that other users can write, with one warning. On Windows, Weavon does not check the owner or the permissions, and the folder `%LOCALAPPDATA%` gives write access only to the user, the administrators, and the system by default. `weavon trust --list` marks a record `(changed)` when the file, a script, or a Lua file changed, and `(missing)` when the file is gone. `weavon init` writes a file with only data settings, so the file needs no record. `--config PATH` trusts the named file for one run and writes no record.
+
+When the file or one of its scripts changes, the record no longer matches. Only the data settings apply, and the warning names the changed file.
+
+```text
+[WARNING] weavon.yaml: upper.lua changed after 'weavon trust'
+[WARNING] weavon.yaml: 'filters' needs trust and was skipped
+[WARNING] weavon.yaml: run 'weavon trust' to trust the file and its scripts
+```
+
+Check the change, then run `weavon trust` again. A record holds one path. A copy of the file in another folder needs its own record. A symbolic link has the path of its own folder and name, so it never gets the trust of the file that it points to. A damaged record file counts as no record, with one warning.
+
+#### Lua code that a trusted script loads
+
+The converter runs the bytes of each Lua script that the trust check hashed. In the folder of the file and in the folder of each Lua script, `require`, `dofile`, `loadfile`, and `package.loadlib` load a Lua file only when the record holds it with an equal hash. They never load a native library from these folders. A Lua file outside these folders loads as usual. The check uses the file that the system opens. For example, in `link/../helper.lua`, the `..` goes to the parent of the target of `link`.
+
+The record cannot control each thing that a trusted script does. A script can still do these things:
+
+- Read a file with `io.open` and run the text with `load`.
+- Run a program with `os.execute` or `io.popen`.
+- Load a module from the working folder when the working folder is outside the project.
+- Change `package.searchers` or use the `debug` library to go around the checks of the code loaders.
+
+JSON filters and `pdf-engine` programs of the project run from their path. Weavon checks their hash before the conversion starts, and again directly before each start of the program. The system starts the program from its path, so a change in the short time between that last check and the start can still run. Trust a script only when you trust what it does.
+
+A filter or a `pdf-engine` without a folder in its name, for example `pandoc-crossref` or `xelatex`, is a program on the `PATH` when no file of the project has that name. `weavon trust` trusts this program by its name and does not record its hash. So an update of the program with a package manager needs no new `weavon trust`. When the `PATH` finds the program in the folder of `weavon.yaml`, Weavon records and checks its hash as for a script of the project.
 
 ## Legacy JSON filter compatibility with `--filter-api`
 

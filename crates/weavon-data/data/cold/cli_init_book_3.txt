@@ -1,5 +1,0 @@
-Target,Format,BuildMs,Status
-Print,PDF 1.7,18,Ready
-Reader,EPUB 3,12,Ready
-Office,DOCX,14,Ready
-Web,HTML5,9,Ready

@@ -5,14 +5,10 @@
 //! [`PolicyHost`] limits reads (and writes, with `allow_write`) to the root.
 //! Without a root (sandbox mode), the host has no files and no network.
 
-use std::io::{self, BufRead, Write};
-use std::net::{TcpListener, TcpStream};
+use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicBool;
-use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use weavon::Host as _;
 use weavon::ast::diff::{DiffOptions, diff_documents_with_check, render_criticmarkup_diff};
 use weavon::ast::json::JsonValue;
 use weavon::ast::walk::query_inlines;
@@ -25,19 +21,19 @@ use weavon::lint::{LintOptions, lint_document};
 use weavon::pipeline::{PipelineOptions, convert_bytes, read_bytes};
 use weavon::rag::{ChunkOptions, chunk_document, chunks_to_jsonl};
 use weavon::{
-    CapabilityPolicy, CompatMode, ConfiguredNativeHost, Context, HtmlMathMethod, NetworkPolicy,
-    Output, PolicyHost, Reader, Result as WResult, WrapOption, WriterOptions, formats, render_json,
-    sniff_format,
+    CapabilityPolicy, CompatMode, ConfiguredNativeHost, Context, HtmlMathMethod,
+    LOCAL_SERVER_INPUT, Limits, NetworkPolicy, Output, PolicyHost, Reader, Result as WResult,
+    WrapOption, WriterOptions, formats, render_json,
 };
 use weavon_archive::media::{base64_decode, base64_encode};
 
-use crate::http::{Deadline, RequestReader};
-use crate::rpc::{self, Call, FrameReader, Framing, INVALID_PARAMS, METHOD_NOT_FOUND, quote as q};
-use crate::sse::{self, ServeHandle};
+use crate::rpc::{self, Call, INVALID_PARAMS, METHOD_NOT_FOUND, quote as q};
+mod transport;
+
+pub use transport::{bind_mcp_http, run_mcp_stdio, serve_stream};
 
 /// The MCP protocol version of the server.
 pub const PROTOCOL_VERSION: &str = "2025-03-26";
-const MAX_INPUT: usize = 16 << 20;
 const MAX_SESSIONS: usize = 256;
 /// A session that gets no request for this time ends.
 const SESSION_IDLE: Duration = Duration::from_secs(30 * 60);
@@ -62,6 +58,104 @@ pub struct McpConfig {
     pub token: Option<String>,
     /// The time limit of one tool call.
     pub timeout: Duration,
+    /// The largest input file in bytes. [`Limits::local_server`] sets the
+    /// other limits of a call from this value.
+    pub max_input: u64,
+}
+
+const MIB: u64 = 1 << 20;
+/// The frame bytes of one input byte in the worst case. `\u001f` is the
+/// longest JSON escape.
+const FRAME_BYTES_PER_INPUT_BYTE: u64 = 6;
+/// The frame bytes for the other members of a tool call.
+const FRAME_ROOM: u64 = MIB;
+
+/// The largest value of `weavon mcp --max-input`, in mebibytes. With a
+/// larger value, the frame limit does not fit in a `usize`.
+#[allow(
+    clippy::cast_possible_truncation,
+    reason = "a usize has 64 bits or less, so it fits in a u64"
+)]
+pub const MAX_INPUT_MIB: u64 = (usize::MAX as u64 - FRAME_ROOM) / FRAME_BYTES_PER_INPUT_BYTE / MIB;
+
+impl McpConfig {
+    /// Returns the largest message, in bytes. It holds one inline document
+    /// of [`McpConfig::max_input`] bytes in which each byte has the longest
+    /// JSON escape, and 1 MiB for the other members.
+    pub fn max_frame(&self) -> usize {
+        let bytes = self
+            .max_input
+            .saturating_mul(FRAME_BYTES_PER_INPUT_BYTE)
+            .saturating_add(FRAME_ROOM);
+        usize::try_from(bytes).unwrap_or(usize::MAX)
+    }
+
+    /// Returns the largest response, in bytes. It holds one output of the
+    /// output limit of [`Limits::local_server`] in which each byte has the longest
+    /// JSON escape, and 1 MiB for the other members.
+    pub fn max_response(&self) -> usize {
+        let bytes = Limits::local_server(self.max_input)
+            .max_output_size
+            .saturating_mul(FRAME_BYTES_PER_INPUT_BYTE)
+            .saturating_add(FRAME_ROOM);
+        usize::try_from(bytes).unwrap_or(usize::MAX)
+    }
+}
+
+/// Returns the refusal of a `what` that is larger than `limit` bytes, for a
+/// server with the input limit `max_input`.
+fn too_large(what: &str, limit: u64, max_input: u64) -> String {
+    if max_input.is_multiple_of(MIB) {
+        format!(
+            "the {what} is larger than {limit} bytes, the limit that --max-input {} sets",
+            max_input / MIB
+        )
+    } else {
+        format!("the {what} is larger than {limit} bytes")
+    }
+}
+
+/// The string arguments of the tools that hold a document as text, each
+/// with the noun of its refusal. Each one gets the input limit before the
+/// tool runs.
+const DOCUMENT_ARGUMENTS: &[(&str, &str)] = &[
+    ("input", "document"),
+    ("old", "document"),
+    ("new", "document"),
+    ("bibliography", "bibliography"),
+];
+
+/// The other string arguments of the tools: paths, format names and modes.
+#[cfg(test)]
+const SHORT_ARGUMENTS: &[&str] = &["path", "from", "to", "math", "format", "mode"];
+
+/// Returns `true` when `input` is Base64 because `from` names a binary
+/// format.
+fn binary_input(a: Args<'_>) -> bool {
+    a.str("from")
+        .and_then(|from| formats::reader_with_mode(from, CompatMode::Native))
+        .is_some_and(|reader| matches!(reader, Reader::Binary(_)))
+}
+
+/// Refuses each document argument over the input limit. The size of a
+/// Base64 `input` is the size of its decoded bytes.
+fn check_documents(a: Args<'_>, cx: &Context) -> Result<(), String> {
+    let max_input = cx.limits.max_input_size;
+    for &(key, what) in DOCUMENT_ARGUMENTS {
+        let Some(value) = a.str(key) else {
+            continue;
+        };
+        let size = if key == "input" && binary_input(a) {
+            let padding = value.bytes().rev().take_while(|&byte| byte == b'=').count();
+            (value.len() / 4 * 3 + value.len() % 4 * 3 / 4).saturating_sub(padding)
+        } else {
+            value.len()
+        };
+        if u64::try_from(size).unwrap_or(u64::MAX) > max_input {
+            return Err(too_large(what, max_input, max_input));
+        }
+    }
+    Ok(())
 }
 
 impl Default for McpConfig {
@@ -72,6 +166,7 @@ impl Default for McpConfig {
             allow_network: false,
             token: None,
             timeout: Duration::from_secs(30),
+            max_input: LOCAL_SERVER_INPUT,
         }
     }
 }
@@ -168,7 +263,7 @@ impl McpServer {
     fn respond(&self, bytes: &[u8]) -> (Option<String>, bool) {
         let deadline = Instant::now().checked_add(self.config.timeout);
         let mut initialized = false;
-        let reply = rpc::dispatch(bytes, deadline, &mut |call| {
+        let reply = rpc::dispatch(bytes, deadline, self.config.max_response(), &mut |call| {
             let result = match call.method {
                 "initialize" => Ok(initialize(call)),
                 "ping" => Ok("{}".to_owned()),
@@ -210,7 +305,7 @@ impl McpServer {
             }
         };
         context.set_compat_mode(CompatMode::Native);
-        context.limits = crate::convert::conversion_limits(MAX_INPUT, 2 * MAX_INPUT);
+        context.limits = Limits::local_server(self.config.max_input);
         context.set_deadline(deadline);
         context
     }
@@ -233,7 +328,7 @@ impl McpServer {
         let a = Args(raw_args);
         let mut cx = self.context(deadline);
         let cx = &mut cx;
-        let out = match name {
+        let out = check_documents(a, cx).and_then(|()| match name {
             "convert" => self.convert(a, cx),
             "extract" => self.extract(a, cx),
             "chunk" => self.chunk(a, cx),
@@ -242,8 +337,8 @@ impl McpServer {
             "inspect" => self.inspect(a, cx),
             "fmt" => fmt(a, cx),
             "resolve_citations" => self.citations(a, cx),
-            _ => return Err((INVALID_PARAMS, weavon_data::concat2("unknown tool: ", name))),
-        };
+            _ => Err(weavon_data::concat2("unknown tool: ", name)),
+        });
         Ok(tool_result(out))
     }
 
@@ -256,16 +351,12 @@ impl McpServer {
         let Some(input) = a.str("input") else {
             return Err("missing required argument: provide `input` or `path`".to_owned());
         };
-        let binary = a
-            .str("from")
-            .and_then(|from| formats::reader_with_mode(from, CompatMode::Native))
-            .is_some_and(|reader| matches!(reader, Reader::Binary(_)));
-        if binary {
-            return base64_decode(input)
-                .map(|bytes| (bytes, None))
-                .ok_or_else(|| "`input` of a binary format must be Base64".to_owned());
-        }
-        Ok((input.as_bytes().to_vec(), None))
+        let bytes = if binary_input(a) {
+            base64_decode(input).ok_or("`input` of a binary format must be Base64")?
+        } else {
+            input.as_bytes().to_vec()
+        };
+        Ok((bytes, None))
     }
 
     /// Reads a file in the root through the policy host.
@@ -275,16 +366,22 @@ impl McpServer {
             .as_deref()
             .ok_or("file paths are off in sandbox mode; give `input`")?;
         let full = Path::new(root).join(path).to_string_lossy().into_owned();
+        let limit = cx.limits.max_input_size;
+        let max_input = usize::try_from(limit).unwrap_or(usize::MAX);
         let bytes = cx
             .host()
-            .read_file_limited(&full, MAX_INPUT)
-            .map_err(|error| format!("{path}: {error}"))?;
+            .read_file_limited(&full, max_input)
+            .map_err(|error| match error.kind() {
+                io::ErrorKind::FileTooLarge => {
+                    format!("{path}: {}", too_large("document", limit, limit))
+                }
+                _ => format!("{path}: {error}"),
+            })?;
         Ok((bytes, full))
     }
 
     fn options(&self, a: Args<'_>, to: &str) -> PipelineOptions {
         let mut options = PipelineOptions::new(CompatMode::Native, to);
-        options.from = a.str("from").map(str::to_owned);
         options.clean = a.flag("clean");
         options.base_dir.clone_from(&self.root);
         options.include_root.clone_from(&self.root);
@@ -299,11 +396,11 @@ impl McpServer {
         cx: &mut Context,
     ) -> Result<(Pandoc, Option<String>, String), String> {
         let (bytes, name) = self.source(a, cx)?;
-        let from = a.str("from").unwrap_or_else(|| sniff_format(&bytes).format);
+        let from = input_format(a, &bytes, name.as_deref())?;
         let name = name.as_deref().unwrap_or_default();
         let read =
-            read_bytes(&bytes, name, Some(from), false, a.flag("clean"), cx).map_err(text)?;
-        Ok((read.document, read.text, from.to_owned()))
+            read_bytes(&bytes, name, Some(&from), false, a.flag("clean"), cx).map_err(text)?;
+        Ok((read.document, read.text, from))
     }
 
     fn convert(&self, a: Args<'_>, cx: &mut Context) -> Result<Out, String> {
@@ -317,6 +414,7 @@ impl McpServer {
             options.writer_options.html_math_method = math_method(math)?;
         }
         let (bytes, name) = self.source(a, cx)?;
+        options.from = Some(input_format(a, &bytes, name.as_deref())?);
         if to == "pdf" {
             return pdf(&bytes, name.as_deref().unwrap_or_default(), &options, cx)
                 .map(|(pdf, _)| Out::Blob(pdf, "application/pdf"))
@@ -342,8 +440,9 @@ impl McpServer {
             other => return Err(weavon_data::concat3("unknown extract format `", other, "`")),
         };
         let (bytes, name) = self.source(a, cx)?;
-        let result =
-            convert_bytes(&bytes, name.as_deref(), &self.options(a, to), cx).map_err(text)?;
+        let mut options = self.options(a, to);
+        options.from = Some(input_format(a, &bytes, name.as_deref())?);
+        let result = convert_bytes(&bytes, name.as_deref(), &options, cx).map_err(text)?;
         Ok(output(result.output, to))
     }
 
@@ -482,6 +581,17 @@ impl McpServer {
     }
 }
 
+/// Returns the input format as the command line picks it: `from` first, then
+/// the extension of `path`, then the content.
+fn input_format(a: Args<'_>, bytes: &[u8], path: Option<&str>) -> Result<String, String> {
+    if let Some(from) = a.str("from") {
+        return Ok(from.to_owned());
+    }
+    formats::native_input_format(path.unwrap_or_default(), bytes)
+        .map(str::to_owned)
+        .map_err(text)
+}
+
 fn text(error: weavon::Error) -> String {
     error.to_string()
 }
@@ -585,7 +695,8 @@ fn fmt(a: Args<'_>, cx: &mut Context) -> Result<Out, String> {
         },
         verify_ast: true,
     };
-    let result = format_markdown(a.need("input")?, &options, cx).map_err(text)?;
+    let input = a.need("input")?;
+    let result = format_markdown(input, &options, cx).map_err(text)?;
     Ok(Out::Text(result.formatted))
 }
 
@@ -777,181 +888,6 @@ fn tools_list() -> String {
     format!(r#"{{"tools":[{}]}}"#, tools.join(","))
 }
 
-/// Serves MCP over a byte stream until its end. The framing comes from the
-/// first byte; each response uses the same framing.
-///
-/// # Errors
-///
-/// A read or write error of the streams, or a frame over the size limit.
-pub fn serve_stream(
-    server: &McpServer,
-    input: &mut dyn BufRead,
-    out: &mut dyn Write,
-) -> io::Result<()> {
-    let mut reader = FrameReader::new(input, None);
-    while let Some(frame) = reader.read_frame()? {
-        if let Some(reply) = server.handle(&frame) {
-            rpc::write_frame(out, reader.framing().unwrap_or(Framing::Lines), &reply)?;
-        }
-    }
-    Ok(())
-}
-
-/// Serves MCP on standard input and standard output. Messages for people
-/// go to standard error only.
-///
-/// # Errors
-///
-/// See [`serve_stream`].
-pub fn run_mcp_stdio(server: &McpServer) -> io::Result<()> {
-    serve_stream(server, &mut io::stdin().lock(), &mut io::stdout().lock())
-}
-
-struct HttpState {
-    server: McpServer,
-    /// Each session id with the time of its last request.
-    sessions: Mutex<Vec<(String, Instant)>>,
-}
-
-/// Starts the Streamable HTTP transport on `addr` and serves `/mcp`.
-///
-/// # Errors
-///
-/// The bind error of the address.
-pub fn bind_mcp_http(server: McpServer, addr: &str) -> io::Result<ServeHandle> {
-    let listener = TcpListener::bind(addr)?;
-    let state = Arc::new(HttpState {
-        server,
-        sessions: Mutex::new(Vec::new()),
-    });
-    sse::serve(
-        listener,
-        Arc::new(AtomicBool::new(false)),
-        Arc::new(move |stream| serve_http(&state, &stream)),
-    )
-}
-
-impl HttpState {
-    fn sessions(&self) -> std::sync::MutexGuard<'_, Vec<(String, Instant)>> {
-        let mut sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
-        sessions.retain(|(_, last)| last.elapsed() < SESSION_IDLE);
-        sessions
-    }
-
-    /// Returns `true` for a live session, and records the request.
-    fn has_session(&self, id: Option<&str>) -> bool {
-        let mut sessions = self.sessions();
-        let found = id.and_then(|id| {
-            sessions
-                .iter_mut()
-                .find(|(s, _)| sse::constant_time_eq(s.as_bytes(), id.as_bytes()))
-        });
-        found.map(|(_, last)| *last = Instant::now()).is_some()
-    }
-
-    /// Starts a session, or returns `None` when the server has the largest
-    /// number of live sessions. The id comes from the system random source
-    /// (`/dev/urandom` on Unix; elsewhere the standard library hash keys,
-    /// which come from the random source of the operating system).
-    fn new_session(&self) -> Option<String> {
-        let mut sessions = self.sessions();
-        if sessions.len() >= MAX_SESSIONS {
-            return None;
-        }
-        let id = loop {
-            let id: String = weavon::NativeHost
-                .random_bytes(16)
-                .iter()
-                .map(|b| format!("{b:02x}"))
-                .collect();
-            if !sessions.iter().any(|(s, _)| *s == id) {
-                break id;
-            }
-        };
-        sessions.push((id.clone(), Instant::now()));
-        Some(id)
-    }
-}
-
-fn serve_http(state: &HttpState, stream: &TcpStream) {
-    let mut reader = RequestReader::new(stream, Deadline::new(Duration::from_secs(30)));
-    let Ok(request) = reader.head(false) else {
-        return;
-    };
-    let mut out = stream;
-    let mut reply = |status: u16, headers: &[(&str, &str)], body: &[u8]| {
-        let _ = sse::write_response(&mut out, status, headers, body);
-    };
-    if request.target.split('?').next() != Some("/mcp") {
-        return reply(404, &[], b"");
-    }
-    if !sse::local_request(request.header("host"), request.headers("origin")) {
-        return reply(403, &[], b"forbidden origin");
-    }
-    if let Some(token) = &state.server.config.token
-        && !sse::bearer_matches(request.header("authorization"), token)
-    {
-        return reply(401, &[("WWW-Authenticate", "Bearer")], b"");
-    }
-    let session = request.header("mcp-session-id");
-    match request.method.as_str() {
-        "POST" => {
-            let Ok(body) = reader.body(&request, rpc::MAX_FRAME_BYTES) else {
-                return reply(413, &[], b"");
-            };
-            // An `initialize` request is one message, never a batch.
-            let init = rpc::parse(&body).is_ok_and(|tape| {
-                let root = tape.root();
-                root.is_object()
-                    && root.lookup("method").and_then(|m| m.as_str()) == Some("initialize")
-            });
-            if !init && session.is_none() {
-                return reply(400, &[], b"missing Mcp-Session-Id");
-            }
-            if !init && !state.has_session(session) {
-                return reply(404, &[], b"unknown session");
-            }
-            if init && state.sessions().len() >= MAX_SESSIONS {
-                return reply(503, &[("Retry-After", "60")], b"too many sessions");
-            }
-            let (Some(json), initialized) = state.server.respond(&body) else {
-                return reply(202, &[], b"");
-            };
-            let id = if init && initialized {
-                match state.new_session() {
-                    Some(id) => Some(id),
-                    None => return reply(503, &[("Retry-After", "60")], b"too many sessions"),
-                }
-            } else {
-                None
-            };
-            let mut headers = vec![("Content-Type", "application/json")];
-            if let Some(id) = &id {
-                headers.push(("Mcp-Session-Id", id));
-            }
-            let accept = request.header("accept").unwrap_or("application/json");
-            if accept.contains(sse::EVENT_STREAM) && !accept.contains("application/json") {
-                headers[0].1 = sse::EVENT_STREAM;
-                return reply(
-                    200,
-                    &headers,
-                    sse::event(Some("message"), None, &json).as_bytes(),
-                );
-            }
-            reply(200, &headers, json.as_bytes());
-        }
-        "DELETE" if state.has_session(session) => {
-            state
-                .sessions()
-                .retain(|(s, _)| Some(s.as_str()) != session);
-            reply(200, &[], b"");
-        }
-        "DELETE" => reply(404, &[], b"unknown session"),
-        // The server sends no requests of its own, so it has no GET stream.
-        _ => reply(405, &[("Allow", "POST, DELETE")], b""),
-    }
-}
-
 #[cfg(test)]
 mod tests {
 
@@ -962,6 +898,50 @@ mod tests {
             r#"{{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{{"name":"{tool}","arguments":{args}}}}}"#
         );
         server.handle(message.as_bytes()).unwrap()
+    }
+
+    #[test]
+    fn each_document_argument_of_each_tool_gets_the_input_limit() {
+        let documents: Vec<&str> = DOCUMENT_ARGUMENTS.iter().map(|&(key, _)| key).collect();
+        let server = McpServer::new(McpConfig {
+            max_input: MIB,
+            ..McpConfig::default()
+        })
+        .unwrap();
+        let big = "a".repeat(usize::try_from(MIB).unwrap() + 1);
+        for (tool, _, props, _) in mcp_tool_rows() {
+            let strings: Vec<&str> = props
+                .split(',')
+                .filter_map(|prop| prop.strip_suffix(":string"))
+                .collect();
+            for key in &strings {
+                assert!(
+                    documents.contains(key) != SHORT_ARGUMENTS.contains(key),
+                    "{tool}: put `{key}` in DOCUMENT_ARGUMENTS or SHORT_ARGUMENTS"
+                );
+            }
+            for key in strings.iter().filter(|key| documents.contains(key)) {
+                let args: Vec<String> = strings
+                    .iter()
+                    .filter(|other| documents.contains(other))
+                    .map(|other| {
+                        let value = if other == key { big.as_str() } else { "a" };
+                        format!("{}:{}", q(other), q(value))
+                    })
+                    .collect();
+                let reply = call(&server, tool, &format!("{{{}}}", args.join(",")));
+                assert!(
+                    reply.contains(
+                        "is larger than 1048576 bytes, the limit that --max-input 1 sets"
+                    ),
+                    "{tool} {key}: {reply:.300}"
+                );
+            }
+        }
+        let at_limit = base64_encode(&vec![0; usize::try_from(MIB).unwrap()]);
+        let args = format!(r#"{{"input":{},"from":"docx"}}"#, q(&at_limit));
+        let reply = call(&server, "convert", &args);
+        assert!(!reply.contains("is larger than"), "{reply:.300}");
     }
 
     #[test]
@@ -1108,25 +1088,6 @@ mod tests {
         );
         assert!(reply.contains(r#""mimeType":"application/pdf""#), "{reply}");
         std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
-    fn sessions_expire_and_a_full_table_refuses_new_ones() {
-        let state = HttpState {
-            server: McpServer::new(McpConfig::default()).unwrap(),
-            sessions: Mutex::new(Vec::new()),
-        };
-        let ids: Vec<String> = (0..MAX_SESSIONS)
-            .map(|_| state.new_session().unwrap())
-            .collect();
-        assert!(state.new_session().is_none());
-        assert!(state.has_session(Some(&ids[0])));
-        assert!(!state.has_session(Some("0")));
-        if let Some(old) = Instant::now().checked_sub(SESSION_IDLE) {
-            state.sessions.lock().unwrap()[1].1 = old;
-            assert!(!state.has_session(Some(&ids[1])));
-            assert!(state.new_session().is_some());
-        }
     }
 
     #[test]

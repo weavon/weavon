@@ -1,6 +1,12 @@
 {
   "oracle": "pandoc 3.14",
   "units": {
+    "external-entity#read": {
+      "key": "cd9bef0c2c89ef1d",
+      "exit": 0,
+      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{\"title\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"T\"}]}},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Span\",\"c\":[[\"ch1.xhtml\",[],[]],[]]}]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"]>\"}]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"&xxe;\"}]}]}\n",
+      "stderr": ""
+    },
     "footnote#read": {
       "key": "b310ab73604128fe",
       "exit": 0,

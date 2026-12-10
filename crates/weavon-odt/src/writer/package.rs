@@ -6,11 +6,10 @@ use weavon_archive::media::{decode_percent_bytes, is_safe_media_path, mime_from_
 use weavon_archive::xml::{self, XmlDoc, XmlLimits, XmlOptions};
 use weavon_archive::zip::{Archive, ArchiveError, ArchiveLimits, ArchiveWriter};
 use weavon_ast::{Pandoc, SortCold as _};
+use weavon_core::shared::archive_timestamp;
 use weavon_core::{Context, Error, WriterOptions};
 
-use super::document_parts::{
-    XML, document_language, flat_document, meta_xml, styles_xml, timestamp,
-};
+use super::document_parts::{XML, document_language, flat_document, meta_xml, styles_xml};
 use super::resources::valid_uri_component;
 use super::{Format, escaped, render};
 use crate::ns::{self, OFFICE, is_el};
@@ -102,7 +101,7 @@ pub(super) fn write_odt(
 ) -> Result<Vec<u8>> {
     let (reference, resources) = reference(options, context, true)?;
     let (content, mut resources) = render(doc, options, context, Format::Odt, resources)?;
-    let stamp = timestamp(context);
+    let stamp = archive_timestamp(context);
     let meta = meta_xml(&doc.meta, stamp);
     let lang = document_language(&doc.meta, context);
     let styles = styles_xml(reference, options, lang.as_ref(), context)?;
@@ -172,7 +171,7 @@ pub(super) fn write_fodt(
             ),
         )));
     }
-    let meta = meta_xml(&doc.meta, timestamp(context));
+    let meta = meta_xml(&doc.meta, archive_timestamp(context));
     let meta = parse_xml(&meta, "meta.xml", context)?.root;
     let styles = parse_xml(&styles, "styles.xml", context)?.root;
     Ok(weavon_core::shared::text_owned(flat_document(
@@ -185,14 +184,23 @@ pub(super) fn zip_error(error: ArchiveError) -> Error {
 }
 
 pub(super) fn parse_xml(value: &str, name: &str, context: &Context) -> Result<XmlDoc> {
-    (xml::parse(
-        value,
-        &XmlLimits::from_limits(&context.limits),
-        XmlOptions::default(),
-    )
-    .map_err(|error| Error::Xml {
-        file: weavon_core::shared::text_owned(weavon_data::concat3("'", &*name, "'")),
-        message: error.format_pandoc(),
+    parse_xml_with(value, name, &XmlLimits::from_limits(&context.limits))
+}
+
+/// Parses an XML part of the reference document. It uses the XML memory of
+/// the conversion, and native mode refuses an external entity.
+pub(super) fn parse_reference_xml(value: &str, name: &str, context: &Context) -> Result<XmlDoc> {
+    parse_xml_with(value, name, &XmlLimits::for_document(context))
+}
+
+fn parse_xml_with(value: &str, name: &str, limits: &XmlLimits) -> Result<XmlDoc> {
+    (xml::parse(value, limits, XmlOptions::default()).map_err(|error| {
+        error
+            .native_refusal("ODT reference")
+            .unwrap_or_else(|| Error::Xml {
+                file: weavon_core::shared::text_owned(weavon_data::concat3("'", &*name, "'")),
+                message: error.format_pandoc(),
+            })
     }))
     .map_err(Into::into)
 }
@@ -222,11 +230,9 @@ fn reference(
         let input = context.read_file_limited(&path, limit)?;
         let mut limits = ArchiveLimits::from_limits(&context.limits);
         limits.max_input = context.limits.max_resource_size;
-        let mut archive = Archive::open(&input, limits).map_err(|error| {
-            crate::parse_err_fmt(format_args!(
-                "Could not parse reference-doc {path:?}: {error}"
-            ))
-        })?;
+        let mode = context.compat_mode();
+        let mut archive = Archive::open(&input, limits)
+            .map_err(|error| error.reference_doc_error("ODT", &path, mode))?;
         let styles = archive.read("styles.xml").map_err(zip_error)?;
         resources.text_width = styles
             .as_deref()

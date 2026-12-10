@@ -7,126 +7,10 @@ use weavon::{
     formats,
 };
 
+use super::format_from_extension;
 use super::resources::percent_decode;
 use crate::lua::ScriptKind;
 use crate::settings::Settings;
-
-/// Returns the format for a file extension, as Pandoc guesses it.
-///
-/// For `http://` and `https://` URLs, strips any `?query` and `#fragment`
-/// before checking the extension, and treats a root URL (`http://host` or
-/// `http://host/`) as `html`.
-pub fn format_from_extension(path: &str) -> Option<&'static str> {
-    let path = if super::clipper::is_http_url(path) {
-        let without_frag = path.split('#').next().unwrap_or(path);
-        let without_query = without_frag.split('?').next().unwrap_or(without_frag);
-        let after_scheme = without_query.split_once("://").map_or("", |(_, rest)| rest);
-        match after_scheme.find('/') {
-            None => return Some("html"),
-            Some(slash) => {
-                let url_path = &after_scheme[slash..];
-                if url_path == "/" {
-                    return Some("html");
-                }
-                url_path
-            }
-        }
-    } else {
-        path
-    };
-    let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
-    let extension = name.rsplit_once('.')?.1.to_ascii_lowercase();
-    if extension.len() == 1 && extension.bytes().all(|b| b.is_ascii_digit()) {
-        return Some("man");
-    }
-    EXTENSION_FORMATS
-        .iter()
-        .find(|&&(ext, _)| extension_format_text(ext) == extension)
-        .map(|&(_, format)| extension_format_text(format))
-}
-
-/// The file extensions that <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> knows and their formats. Each entry
-/// is checked with the oracle; a digit extension (`.1` to `.9`) is `man`.
-/// A string of `EXTENSION_FORMAT_TEXT`: its start and end byte offsets.
-type Span = (u16, u16);
-
-fn extension_format_text((start, end): Span) -> &'static str {
-    EXTENSION_FORMAT_TEXT
-        .get(usize::from(start)..usize::from(end))
-        .unwrap_or_default()
-}
-
-#[cfg(test)]
-pub(super) fn extension_formats() -> impl Iterator<Item = (&'static str, &'static str)> {
-    EXTENSION_FORMATS
-        .iter()
-        .map(|&(ext, format)| (extension_format_text(ext), extension_format_text(format)))
-}
-
-/// The text of `EXTENSION_FORMATS`.
-const EXTENSION_FORMAT_TEXT: &str = concat!(
-    "mediawikiasciidocbiblatexdokuwikimarkdowncontextdocbooktexinfotextilemarkuanativeipynbmd",
-    "owntypstxhtmladocdjotdocxepubfodticmljsonmdwnmkdnmuseopmlpptxroffxlsxcsvctxfb2ltxorgpdfp",
-    "odrisrstrtft2tteitsvtxtxmldbmss5",
-);
-
-static EXTENSION_FORMATS: [(Span, Span); 55] = [
-    ((101, 105), (9, 17)),
-    ((9, 17), (9, 17)),
-    ((17, 20), (17, 25)),
-    ((41, 48), (41, 48)),
-    ((160, 163), (41, 48)),
-    ((157, 160), (157, 160)),
-    ((202, 204), (48, 55)),
-    ((105, 107), (105, 109)),
-    ((109, 113), (109, 113)),
-    ((25, 33), (25, 33)),
-    ((113, 117), (113, 117)),
-    ((163, 166), (163, 166)),
-    ((117, 121), (117, 121)),
-    ((97, 100), (97, 101)),
-    ((97, 101), (97, 101)),
-    ((96, 101), (97, 101)),
-    ((121, 125), (121, 125)),
-    ((81, 86), (81, 86)),
-    ((125, 129), (125, 129)),
-    ((20, 25), (20, 25)),
-    ((166, 169), (20, 25)),
-    ((22, 25), (20, 25)),
-    ((33, 41), (33, 41)),
-    ((86, 88), (33, 41)),
-    ((133, 136), (33, 41)),
-    ((133, 137), (33, 41)),
-    ((129, 133), (33, 41)),
-    ((86, 91), (33, 41)),
-    ((44, 48), (33, 41)),
-    ((196, 199), (33, 41)),
-    ((69, 75), (69, 75)),
-    ((204, 206), (204, 206)),
-    ((149, 153), (204, 206)),
-    ((137, 141), (137, 141)),
-    ((75, 81), (75, 81)),
-    ((118, 121), (118, 121)),
-    ((141, 145), (141, 145)),
-    ((169, 172), (169, 172)),
-    ((172, 175), (172, 175)),
-    ((175, 178), (175, 178)),
-    ((145, 149), (145, 149)),
-    ((178, 181), (178, 181)),
-    ((181, 184), (181, 184)),
-    ((184, 187), (184, 187)),
-    ((206, 208), (206, 208)),
-    ((187, 190), (187, 190)),
-    ((190, 193), (190, 193)),
-    ((55, 59), (55, 62)),
-    ((55, 62), (55, 62)),
-    ((62, 69), (62, 69)),
-    ((193, 196), (193, 196)),
-    ((91, 94), (91, 96)),
-    ((5, 9), (0, 9)),
-    ((153, 157), (153, 157)),
-    ((199, 202), (199, 202)),
-];
 
 pub(super) fn extension_of(path: &str) -> String {
     let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
@@ -141,10 +25,18 @@ pub(super) fn guess_format(inputs: &[String], default: &str, context: &mut Conte
     if inputs.is_empty() || inputs == ["-"] {
         return default.to_owned();
     }
-    if let Some(format) = inputs.iter().find_map(|path| format_from_extension(path)) {
+    let native = context.compat_mode().is_native();
+    let by_extension = inputs.iter().find_map(|path| {
+        if native {
+            weavon::formats::native_extension_format(path)
+        } else {
+            format_from_extension(path)
+        }
+    });
+    if let Some(format) = by_extension {
         return format.to_owned();
     }
-    if context.compat_mode().is_native()
+    if native
         && inputs
             .iter()
             .all(|path| path != "-" && !std::path::Path::new(path).exists())
@@ -487,7 +379,7 @@ pub(super) fn read_inputs(
                 bytes,
                 content_type: None,
             });
-        } else if super::clipper::is_http_url(&path) {
+        } else if super::is_http_url(&path) {
             let (bytes, content_type) = fetch_input_url(&path, context)?;
             out.push(RawInput {
                 name: path,
@@ -725,7 +617,7 @@ impl InputReader {
         data_dir: &str,
         context: &mut Context,
     ) -> Result<(Self, weavon::Extensions)> {
-        Ok(if crate::lua::is_script(&from_spec.name) {
+        Ok(if formats::is_lua_script(&from_spec.name) {
             let defaults = (ReaderOptions::default(), weavon::WriterOptions::default());
             let script_options = crate::lua::Options {
                 reader: &defaults.0,

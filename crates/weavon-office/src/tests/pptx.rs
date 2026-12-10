@@ -362,6 +362,232 @@ fn pptx_reference_lookup_prefers_explicit_resource() {
     assert_eq!(result.blocks.len(), 1);
 }
 
+/// The order in which Pandoc reports layouts that a reference lacks.
+const PANDOC_LAYOUT_ORDER: [&str; 7] = [
+    "Title Slide",
+    "Section Header",
+    "Title and Content",
+    "Two Content",
+    "Comparison",
+    "Content with Caption",
+    "Blank",
+];
+
+fn missing_layouts(warnings: &[String]) -> Vec<&str> {
+    warnings
+        .iter()
+        .filter_map(|text| text.strip_prefix("Couldn't find layout named \""))
+        .filter_map(|text| text.split_once('"').map(|(name, _)| name))
+        .collect()
+}
+
+#[test]
+fn pptx_reports_missing_layouts_in_the_order_of_pandoc() {
+    let mut doc = Pandoc::default();
+    doc.meta
+        .insert("title", MetaValue::MetaString("Title".into()));
+    let options = WriterOptions::default();
+    let deck = write(&doc, &options, &mut Context::pure()).unwrap();
+    let mut archive = Archive::open(&deck, ArchiveLimits::from_limits(&Limits::default())).unwrap();
+    let mut renamed = ArchiveWriter::new();
+    let names: Vec<String> = archive
+        .entry_names()
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    for name in names {
+        let bytes = archive.read(&name).unwrap().unwrap();
+        let text = String::from_utf8_lossy(&bytes)
+            .replace("name=\"Title and Content\"", "name=\"Other 1\"")
+            .replace("name=\"Section Header\"", "name=\"Other 2\"");
+        renamed.write_deflated(&name, text.as_bytes()).unwrap();
+    }
+    let mut context = Context::new(Box::new(PureHost {
+        files: BTreeMap::from([("ref.pptx".into(), renamed.finish().unwrap())]),
+        ..PureHost::default()
+    }));
+    let mut options = options.clone();
+    options.reference_doc = Some("ref.pptx".into());
+    write(&doc, &options, &mut context).unwrap();
+    let warnings: Vec<String> = context
+        .log()
+        .iter()
+        .filter_map(|message| match message {
+            LogMessage::PowerpointTemplateWarning(text) => Some(text.to_string()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        missing_layouts(&warnings),
+        ["Section Header", "Title and Content"]
+    );
+}
+
+#[test]
+fn pptx_reference_keeps_the_entries_and_types_that_pandoc_keeps() {
+    let doc = Pandoc::default();
+    let options = WriterOptions::default();
+    let deck = write(&doc, &options, &mut Context::pure()).unwrap();
+    let mut archive = Archive::open(&deck, ArchiveLimits::from_limits(&Limits::default())).unwrap();
+    let mut reference = ArchiveWriter::new();
+    let names: Vec<String> = archive
+        .entry_names()
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    let theme = archive.read("ppt/theme/theme1.xml").unwrap().unwrap();
+    for name in names {
+        let mut bytes = archive.read(&name).unwrap().unwrap();
+        if name == "_rels/.rels" {
+            bytes = String::from_utf8(bytes)
+                .unwrap()
+                .replace(
+                    "</Relationships>",
+                    "<Relationship Id=\"rId9\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/custom-properties\" Target=\"docProps/missing.xml\"/></Relationships>",
+                )
+                .into_bytes();
+        }
+        reference.write_deflated(&name, &bytes).unwrap();
+    }
+    for (name, bytes) in [
+        ("ppt/theme/theme9.xml", theme.as_slice()),
+        ("ppt/media/image1.png", b"png"),
+        ("ppt/fonts/font1.fntdata", b"font"),
+        ("ppt/foo.xml", b"<a/>"),
+        ("x.txt", b"x"),
+    ] {
+        reference.write_deflated(name, bytes).unwrap();
+    }
+    let mut context = Context::new(Box::new(PureHost {
+        files: BTreeMap::from([("ref.pptx".into(), reference.finish().unwrap())]),
+        ..PureHost::default()
+    }));
+    let mut options = options.clone();
+    options.reference_doc = Some("ref.pptx".into());
+    let bytes = write(&doc, &options, &mut context).unwrap();
+    let mut output = Archive::open(&bytes, ArchiveLimits::from_limits(&Limits::default())).unwrap();
+    let names = output.entry_names().join(" ");
+    for kept in [
+        "ppt/theme/theme9.xml",
+        "ppt/media/image1.png",
+        "ppt/fonts/font1.fntdata",
+    ] {
+        assert!(names.contains(kept), "{kept} missing from {names}");
+    }
+    for dropped in ["ppt/foo.xml", "x.txt", "docProps/missing.xml"] {
+        assert!(!names.contains(dropped), "{dropped} kept in {names}");
+    }
+    let types = String::from_utf8(output.read("[Content_Types].xml").unwrap().unwrap()).unwrap();
+    let defaults: Vec<&str> = types
+        .split("<Default Extension=\"")
+        .skip(1)
+        .filter_map(|rest| rest.split_once('"').map(|(extension, _)| extension))
+        .collect();
+    assert_eq!(defaults, ["xml", "rels", "png", "fntdata"]);
+    assert!(types.contains(
+        "<Override PartName=\"/ppt/theme/theme9.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.theme+xml\" />"
+    ));
+}
+
+#[test]
+fn pptx_reference_without_a_presentation_is_joined_with_the_default_deck() {
+    fn entries(bytes: &[u8]) -> BTreeMap<String, Vec<u8>> {
+        let mut archive =
+            Archive::open(bytes, ArchiveLimits::from_limits(&Limits::default())).unwrap();
+        let names: Vec<String> = archive
+            .entry_names()
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        names
+            .into_iter()
+            .filter(|name| name != "docProps/core.xml")
+            .map(|name| {
+                let bytes = archive.read(&name).unwrap().unwrap();
+                (name, bytes)
+            })
+            .collect()
+    }
+    let mut doc = Pandoc::default();
+    doc.meta
+        .insert("title", MetaValue::MetaString("Title".into()));
+    doc.blocks.push(Block::header(
+        1,
+        Attr::default(),
+        vec![Inline::Str("One".into())],
+    ));
+    let options = WriterOptions::default();
+    let deck = write(&doc, &options, &mut Context::pure()).unwrap();
+    let root_rels = format!(
+        r#"<Relationships xmlns="{RELS}"><Relationship Id="rId1" Type="{R}/officeDocument" Target="ppt/presentation.xml" /></Relationships>"#
+    );
+    let theme =
+        format!(r#"<a:theme xmlns:a="{A}" name="Reference Theme"><a:themeElements /></a:theme>"#);
+    let references = [
+        ("rels.pptx", zipped(&[("_rels/.rels", &root_rels)])),
+        (
+            "theme.pptx",
+            zipped(&[
+                ("_rels/.rels", &root_rels),
+                ("ppt/theme/theme1.xml", &theme),
+            ]),
+        ),
+        ("empty.pptx", zipped(&[])),
+    ];
+    let mut files = BTreeMap::from([("data/reference.pptx".into(), deck)]);
+    files.extend(
+        references
+            .iter()
+            .map(|(name, bytes)| ((*name).into(), bytes.clone())),
+    );
+    let mut context = Context::new(Box::new(PureHost {
+        files,
+        ..PureHost::default()
+    }));
+    context.state.user_data_dir = Some("data".into());
+    let expected = entries(&write(&doc, &options, &mut context).unwrap());
+    for (name, _) in &references {
+        let mut options = options.clone();
+        options.reference_doc = Some((*name).into());
+        let before = context.log().len();
+        let bytes =
+            write(&doc, &options, &mut context).unwrap_or_else(|error| panic!("{name}: {error}"));
+        let warnings: Vec<_> = context.log()[before..]
+            .iter()
+            .filter_map(|message| match message {
+                LogMessage::PowerpointTemplateWarning(text) => Some(text.to_string()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(missing_layouts(&warnings), PANDOC_LAYOUT_ORDER, "{name}");
+        let mut output = entries(&bytes);
+        if *name == "theme.pptx" {
+            assert_eq!(
+                output.remove("ppt/theme/theme1.xml").unwrap(),
+                theme.as_bytes(),
+                "{name}"
+            );
+            let mut expected = expected.clone();
+            expected.remove("ppt/theme/theme1.xml");
+            assert_eq!(output, expected, "{name}");
+        } else {
+            assert_eq!(output, expected, "{name}");
+        }
+    }
+
+    let mut context = Context::new(Box::new(PureHost {
+        files: references
+            .iter()
+            .map(|(name, bytes)| ((*name).into(), bytes.clone()))
+            .collect(),
+        ..PureHost::default()
+    }));
+    let mut options = options.clone();
+    options.reference_doc = Some("theme.pptx".into());
+    let bytes = write(&doc, &options, &mut context).unwrap();
+    assert_eq!(entries(&bytes)["ppt/theme/theme1.xml"], theme.as_bytes());
+}
+
 #[test]
 fn pptx_reference_skips_unsafe_zip_entries() {
     let mut doc = Pandoc::default();
@@ -389,7 +615,9 @@ fn pptx_reference_skips_unsafe_zip_entries() {
     for name in unsafe_names {
         reference.write_stored(name, b"unsafe").unwrap();
     }
-    reference.write_stored("custom/safe.txt", b"safe").unwrap();
+    reference
+        .write_stored("ppt/media/image9.txt", b"safe")
+        .unwrap();
     let host = PureHost {
         files: BTreeMap::from([("reference.pptx".into(), reference.finish().unwrap())]),
         ..PureHost::default()
@@ -398,7 +626,10 @@ fn pptx_reference_skips_unsafe_zip_entries() {
     options.reference_doc = Some("reference.pptx".into());
     let output = write(&doc, &options, &mut context).unwrap();
     let mut result = Archive::open(&output, limits).unwrap();
-    assert_eq!(result.read("custom/safe.txt").unwrap().unwrap(), b"safe");
+    assert_eq!(
+        result.read("ppt/media/image9.txt").unwrap().unwrap(),
+        b"safe"
+    );
     for name in unsafe_names {
         assert!(!result.contains(name), "{name}");
     }

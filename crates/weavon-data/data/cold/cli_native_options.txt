@@ -13,7 +13,6 @@ jobs	j	N	0
 keep-going			0
 emit-llms-txt			0
 config		PATH	0
-trust-config			0
 include-root		DIR	0
 allow-include-outside			0
 preserve-yaml-types			0

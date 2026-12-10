@@ -8,6 +8,8 @@ mod collab_tests;
 mod convert;
 mod csl;
 #[cfg(test)]
+mod definition_tests;
+#[cfg(test)]
 mod live_fields_tests;
 mod ns;
 mod numbering;
@@ -15,10 +17,16 @@ mod omml;
 #[cfg(test)]
 mod oracle_dump;
 #[cfg(test)]
+mod paragraph_mark_tests;
+#[cfg(test)]
 mod reader_tests;
+#[cfg(test)]
+mod rule_tests;
 mod shadow;
 mod styles;
 mod symbol;
+#[cfg(test)]
+mod table_look_tests;
 mod xml;
 
 /// DOCX writer implementation.
@@ -78,7 +86,7 @@ mod tests {
 </Relationships>"#;
 
     #[test]
-    fn container_error_messages_match_pandoc_3_13() {
+    fn container_error_messages_match_pandoc() {
         let mut ctx = Context::pure();
         let opts = ReaderOptions::default();
         for len in 0..4 {
@@ -521,3 +529,6 @@ mod tests {
 
 #[cfg(test)]
 mod shadow_tests;
+
+#[cfg(test)]
+mod part_paths_tests;

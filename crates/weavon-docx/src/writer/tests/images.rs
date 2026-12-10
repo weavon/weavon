@@ -53,7 +53,7 @@ fn reports_each_local_image_once_as_a_loaded_resource() {
 }
 
 #[test]
-fn native_mode_rasterizes_svg_to_2x_png_and_compat_mode_keeps_svg() {
+fn native_mode_keeps_svg_with_a_2x_png_copy_and_compat_mode_needs_rsvg_convert() {
     use weavon_archive::media::image_size_and_mime;
     use weavon_archive::zip::{Archive, ArchiveLimits};
     use weavon_ast::{Attr, Block, Inline, Target};
@@ -74,7 +74,6 @@ fn native_mode_rasterizes_svg_to_2x_png_and_compat_mode_keeps_svg() {
         ..Pandoc::default()
     };
 
-    // Native mode rasterizes SVG to 2x PNG (240x120) and warns on unsupported <filter>.
     let mut native_ctx = Context::pure();
     native_ctx.set_compat_mode(CompatMode::Native);
     native_ctx.media.insert(
@@ -94,13 +93,15 @@ fn native_mode_rasterizes_svg_to_2x_png_and_compat_mode_keeps_svg() {
         .find(|name| name.starts_with("word/media/") && name.ends_with(".png"))
         .map(str::to_owned)
         .unwrap();
-    assert!(
-        !archive
-            .entry_names()
-            .iter()
-            .any(|name| name.ends_with(".svg")),
-        "native DOCX should embed PNG instead of raw SVG"
-    );
+    let native_svg = archive
+        .entry_names()
+        .into_iter()
+        .find(|name| name.starts_with("word/media/") && name.ends_with(".svg"))
+        .map(str::to_owned)
+        .unwrap();
+    assert_eq!(archive.read(&native_svg).unwrap().unwrap(), svg);
+    let document = String::from_utf8(archive.read("word/document.xml").unwrap().unwrap()).unwrap();
+    assert!(document.contains("<asvg:svgBlip"), "{document}");
     let png_bytes = archive.read(&png_name).unwrap().unwrap();
     let (dims, mime) = image_size_and_mime(&png_bytes, None);
     assert_eq!(mime, Some("image/png"));
@@ -121,7 +122,8 @@ fn native_mode_rasterizes_svg_to_2x_png_and_compat_mode_keeps_svg() {
         native_ctx.diagnostics()
     );
 
-    // Compat mode keeps the original SVG untouched without rasterizing.
+    // The pure host runs no `rsvg-convert`. <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> then writes no PNG
+    // copy and gives a warning.
     let mut compat_ctx = Context::pure();
     compat_ctx.set_compat_mode(CompatMode::Pandoc3_14);
     compat_ctx.media.insert(
@@ -142,7 +144,21 @@ fn native_mode_rasterizes_svg_to_2x_png_and_compat_mode_keeps_svg() {
         .map(str::to_owned)
         .unwrap();
     assert_eq!(compat_archive.read(&svg_name).unwrap().unwrap(), svg);
+    assert!(
+        !compat_archive
+            .entry_names()
+            .iter()
+            .any(|name| name.ends_with(".png"))
+    );
     assert!(compat_ctx.diagnostics().is_empty());
+    assert!(
+        matches!(
+            compat_ctx.log(),
+            [weavon_core::LogMessage::CouldNotConvertImage(source, _)] if source == "media/diagram-1.svg"
+        ),
+        "{:?}",
+        compat_ctx.log()
+    );
 }
 
 /// Each case gives an image, its attributes and the `cx` and `cy` values of

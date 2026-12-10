@@ -8,6 +8,7 @@ mod inlines;
 use std::sync::Arc;
 
 use weavon_ast::{Attr, Block, Format, Inline, ListAttributes, Pandoc};
+use weavon_core::shared::show_char as quoted_character;
 use weavon_core::{Context, Error, Extensions, Reader, ReaderOptions, Result, Sources, Writer};
 
 const HORIZONTAL_SPACE: [char; 2] = [' ', '\t'];
@@ -594,21 +595,6 @@ fn common_prefix_length(left: &str, right: &str) -> usize {
         .zip(right.bytes())
         .take_while(|(a, b)| a == b)
         .count()
-}
-
-fn quoted_character(ch: char) -> String {
-    const CONTROL_NAMES: [&str; 32] = [
-        "NUL", "SOH", "STX", "ETX", "EOT", "ENQ", "ACK", "a", "b", "t", "n", "v", "f", "r", "SO",
-        "SI", "DLE", "DC1", "DC2", "DC3", "DC4", "NAK", "SYN", "ETB", "CAN", "EM", "SUB", "ESC",
-        "FS", "GS", "RS", "US",
-    ];
-    match ch {
-        '\0'..='\u{1f}' => format!("'\\{}'", CONTROL_NAMES[ch as usize]),
-        '\u{7f}' => "'\\DEL'".into(),
-        '\\' | '\'' => format!("'\\{ch}'"),
-        ch if !ch.is_ascii() => format!("'\\{}'", u32::from(ch)),
-        ch => format!("'{ch}'"),
-    }
 }
 
 fn blank(line: &str) -> bool {

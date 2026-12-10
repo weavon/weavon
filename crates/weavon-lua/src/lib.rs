@@ -36,6 +36,7 @@ mod convert;
 mod encodings;
 mod filter;
 mod formats;
+mod guard;
 mod host;
 mod image;
 mod json;
@@ -83,6 +84,7 @@ pub use convert::{ReaderLookup, WriterLookup};
 pub use filter::{
     FilterEnvironment, JsonFilter, LuaFilter, References, apply_filter, apply_filter_files,
 };
+pub use guard::{LoadCheck, LoadDecision, LoadKind, LoaderGuard};
 pub use peek::{AST_BYTE_LIMIT_MESSAGE, AST_NODE_LIMIT_MESSAGE};
 pub use pool::{PoolStats, ThreadPoolGuard, enable_thread_pool, pool_stats, reset_pool_stats};
 pub use runtime::{

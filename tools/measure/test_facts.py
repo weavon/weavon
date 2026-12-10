@@ -54,10 +54,11 @@ def _build_minimal_repo_copy(dst_root: Path) -> None:
         "install.ps1",
         "spec/capabilities.json",
         "spec/baseline.json",
-        "spec/conformance-summary.json",
         "spec/server-summary.json",
         "spec/corpus.json",
         "spec/pandoc-testsuite.json",
+        "spec/pandoc-testsuite-baseline.json",
+        "tools/pandoc-testsuite/exclusions.json",
         *D.BENCH_RESULT_FILES.values(),
         "spec/inventory/oracle.json",
         "spec/inventory/input-formats.json",
@@ -203,6 +204,23 @@ class TestSingleSourceFacts(unittest.TestCase):
         skipped = [f for f in findings if f.status == "stale" and f.fact == "site_generated"]
         self.assertTrue(skipped, msg="the byte compare of the generated site files skipped in silence")
         self.assertIn("rustToolchain", skipped[0].found)
+
+    def test_each_place_with_the_test_suite_result_states_the_tree_count(self) -> None:
+        tokens = check_facts.build_fact_tokens(D._REPO)
+        result = tokens["pandoc_testsuite_of"].value
+        tree = tokens["pandoc_testsuite_units"].value
+
+        def unscoped() -> list[str]:
+            _, findings = check_facts.check_repo(self.tmp_root)
+            return sorted(f.path for f in findings if f.status == "stale" and f.kind == "scope")
+
+        self.assertEqual(unscoped(), [])
+        for shown in (result, result.replace(" of ", " / ")):
+            with self.subTest(shown=shown):
+                self._mutate_file("docs/SCOPE.md", lambda _: f"{shown} tests pass.\n")
+                self.assertEqual(unscoped(), ["docs/SCOPE.md"])
+                self._mutate_file("docs/SCOPE.md", lambda _: f"{shown} of the {tree} tests pass.\n")
+                self.assertEqual(unscoped(), [])
 
     def test_first_quantity_finds_the_match_of_the_whole_pattern(self) -> None:
         lines = [text for _, text in check_facts.generate_grammar_test_cases(D._REPO)]
@@ -1063,13 +1081,11 @@ class TestSingleSourceFacts(unittest.TestCase):
         ):
             self.assertIsNone(check_facts._skip_category(rel, gen_paths), msg=f"must not exclude {rel}")
 
-        # Present version (3.14): rewrite_repo leaves all 6 help files byte-identical.
         before = {rel: (self.tmp_root / rel).read_bytes() for rel in check_facts._USER_HELP_PANDOC_FILES}
         check_facts.rewrite_repo(self.tmp_root)
         after_same = {rel: (self.tmp_root / rel).read_bytes() for rel in check_facts._USER_HELP_PANDOC_FILES}
         self.assertEqual(before, after_same)
 
-        # Bump oracle.json 3.14 -> 3.15: without rewrite, all 8 help lines are reported stale.
         oracle_path = self.tmp_root / "spec/inventory/oracle.json"
         orig_oracle = oracle_path.read_text(encoding="utf-8")
         try:
@@ -1081,18 +1097,13 @@ class TestSingleSourceFacts(unittest.TestCase):
             self.assertEqual(
                 stale_lines,
                 [
-                    ("crates/weavon-cli/cold_texts.txt", 93),
-                    ("crates/weavon-cli/cold_texts.txt", 105),
-                    ("crates/weavon-cli/cold_texts.txt", 114),
-                    ("crates/weavon-data/data/cold/cli_info_native_help_start.txt", 1),
-                    ("crates/weavon-data/data/cold/cli_info_native_help_start.txt", 13),
-                    ("crates/weavon-data/data/cold/cli_info_native_options_help.txt", 2),
-                    ("crates/weavon-data/data/cold/cli_lib_convert_help.txt", 14),
+                    ("crates/weavon-cli/cold_texts.txt", 92),
+                    ("crates/weavon-cli/cold_texts.txt", 104),
+                    ("crates/weavon-cli/cold_texts.txt", 113),
                     ("crates/weavon-data/data/cold/cli_usage_setup.txt", 5),
                 ],
             )
 
-            # With rewrite, all 8 lines update to 3.15 and pass check_repo.
             check_facts.rewrite_repo(self.tmp_root)
             _, findings_after = check_facts.check_repo(self.tmp_root)
             stale_help_after = [f for f in findings_after if f.status == "stale" and f.path in help_set]
@@ -1212,10 +1223,9 @@ class TestSingleSourceFacts(unittest.TestCase):
         proc = self._run_cli("--check-facts", "--require-recorded", "--root", str(self.tmp_root))
         self.assertNotEqual(proc.returncode, 0, msg=proc.stdout + proc.stderr)
         self.assertIn("unrecorded run, replace", proc.stderr)
-        for key in ("conformance_summary", "server_summary"):
-            self.assertIn(key, proc.stderr)
+        self.assertIn("server_summary", proc.stderr)
 
-        for rel in ("spec/conformance-summary.json", "spec/server-summary.json"):
+        for rel in ("spec/server-summary.json",):
             self._mutate_file(
                 rel,
                 lambda text: json.dumps({**json.loads(text), "measured_by": "weavon-harness recorded run 2026-12-08"}, indent=2) + "\n",
@@ -1231,6 +1241,19 @@ class TestSingleSourceFacts(unittest.TestCase):
         self.assertEqual(loaded["coldStart"]["pandocMs"], cold["pandoc"]["median_ms"])
         target = next(t for t in doc["release_assets"]["targets"] if t["target"] == D.HEADLINE_TARGET)
         self.assertEqual(loaded["headlineBinaryBytes"], target["binary_bytes"])
+
+    def test_release_gate_needs_the_harness_stamp_on_the_conformance_numbers(self) -> None:
+        self.assertEqual(D.load_repo_facts(self.tmp_root)["measuredBy"]["conformance"], "weavon-harness run --matrix")
+        for stamp in (None, D.UNRECORDED_RUN_STATE):
+            def restamp(text: str, stamp: str | None = stamp) -> str:
+                caps = {key: value for key, value in json.loads(text).items() if key != "generated_by"}
+                if stamp is not None:
+                    caps["generated_by"] = stamp
+                return json.dumps(caps, indent=2) + "\n"
+
+            self._mutate_file("spec/capabilities.json", restamp)
+            loaded = D.load_repo_facts(self.tmp_root)
+            self.assertIn(("conformance", "spec/capabilities.json"), D.unrecorded_result_sources(loaded), stamp)
 
     # -------------------------------------------------------------------------
     # Point 6: Live site verifier covers all site/ files

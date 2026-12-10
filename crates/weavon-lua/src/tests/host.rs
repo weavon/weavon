@@ -279,7 +279,7 @@ fn restricted_mode_refuses_each_system_function() {
 }
 
 /// Verifies `--lua-filter` execution against expected outputs from
-/// `pandoc -f json -t json --lua-filter FILE ... d.json` of Pandoc 3.13.
+/// `pandoc -f json -t json --lua-filter FILE ... d.json`.
 #[test]
 fn filter_files_give_the_results_and_errors_of_pandoc() {
     let folder = scratch_folder("entrance");

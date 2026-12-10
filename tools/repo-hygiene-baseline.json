@@ -2,38 +2,109 @@
   "description": "Exact-count ratchet baseline for repository hygiene findings. Counts may only go down; lower the matching entry (or remove it when it reaches 0) in the same commit that removes hits.",
   "checks": {
     "pandoc-version": {
-      "THIRD_PARTY_NOTICES.md": {
-        "count": 3
+      "conformance/cases/html-reader/roundtrip.toml": {
+        "count": 1,
+        "reason": "test input: an HTML document whose generator meta tag names pandoc 3.13"
       },
-      "conformance/": {
-        "count": 2
+      "conformance/expected/html-reader/roundtrip.json": {
+        "count": 1,
+        "reason": "Pandoc 3.14 record of that HTML input; the text is part of the input"
       },
-      "crates/": {
-        "count": 14
+      "crates/weavon-data/NOTICE.md": {
+        "count": 2,
+        "reason": "licence quotation: COPYRIGHT of Pandoc 3.13, the release that the data was copied from"
       },
-      "docs/CORPUS.md": {
-        "count": 1
+      "crates/weavon-data/data/templates/LICENSE": {
+        "count": 1,
+        "reason": "licence quotation: COPYRIGHT of Pandoc 3.13, the release that the data was copied from"
       },
-      "docs/DATA_FILES_LICENCES.md": {
-        "count": 4
+      "crates/weavon-harness/src/tests.rs": {
+        "count": 1,
+        "reason": "harness test: a record of an older oracle keeps its pandoc 3.13 label"
       },
-      "docs/README.md": {
-        "count": 1
+      "site/benchmarks.html": {
+        "count": 1,
+        "reason": "stored result of an old release, labelled with that release (0.1.0, 0.2.0 or 0.3.0)"
       },
-      "site/": {
-        "count": 13
+      "site/data/benchmarks-0.3.0.json": {
+        "count": 1,
+        "reason": "stored result of an old release, labelled with that release (0.1.0, 0.2.0 or 0.3.0)"
+      },
+      "site/data/facts.json": {
+        "count": 1,
+        "reason": "server matrix of v0.2.0, recorded against Pandoc 3.13; open until a Pandoc 3.14 server matrix run renews spec/server-summary.json"
+      },
+      "site/data/latest.json": {
+        "count": 1,
+        "reason": "server matrix of v0.2.0, recorded against Pandoc 3.13; open until a Pandoc 3.14 server matrix run renews spec/server-summary.json"
+      },
+      "site/faster-pandoc.html": {
+        "count": 1,
+        "reason": "stored result of an old release, labelled with that release (0.1.0, 0.2.0 or 0.3.0)"
+      },
+      "site/feed.xml": {
+        "count": 1,
+        "reason": "stored result of an old release, labelled with that release (0.1.0, 0.2.0 or 0.3.0)"
+      },
+      "site/llms-full.txt": {
+        "count": 1,
+        "reason": "server matrix of v0.2.0, recorded against Pandoc 3.13; open until a Pandoc 3.14 server matrix run renews spec/server-summary.json"
+      },
+      "site/llms.txt": {
+        "count": 1,
+        "reason": "server matrix of v0.2.0, recorded against Pandoc 3.13; open until a Pandoc 3.14 server matrix run renews spec/server-summary.json"
+      },
+      "site/pandoc-lua-filters-rust.html": {
+        "count": 3,
+        "reason": "stored result of an old release, labelled with that release (0.1.0, 0.2.0 or 0.3.0)"
+      },
+      "site/pandoc-server-rust.html": {
+        "count": 2,
+        "reason": "server matrix of v0.2.0, recorded against Pandoc 3.13; open until a Pandoc 3.14 server matrix run renews spec/server-summary.json"
       },
       "spec/server-summary.json": {
-        "count": 1
+        "count": 1,
+        "reason": "server matrix of v0.2.0, recorded against Pandoc 3.13; open until a Pandoc 3.14 server matrix run renews spec/server-summary.json"
       },
-      "third_party/": {
-        "count": 2
+      "third_party/licences/dzslides.txt": {
+        "count": 1,
+        "reason": "licence quotation: COPYRIGHT of Pandoc 3.13, the release that the data was copied from"
       },
-      "tools/": {
-        "count": 17
+      "third_party/licences/pandoc-templates.txt": {
+        "count": 1,
+        "reason": "licence quotation: COPYRIGHT of Pandoc 3.13, the release that the data was copied from"
       },
-      "tools/site/": {
-        "count": 6
+      "tools/bench/test_pdf_engines.py": {
+        "count": 3,
+        "reason": "unit test input: the version output of a fake program"
+      },
+      "tools/bench/test_run.py": {
+        "count": 4,
+        "reason": "unit test input: the version output of a fake program"
+      },
+      "tools/corpus/test_corpus.py": {
+        "count": 3,
+        "reason": "unit test input: the version output of a fake program"
+      },
+      "tools/measure/suites/lua_probe.lua": {
+        "count": 1,
+        "reason": "probe input: a version value for pandoc.types.Version"
+      },
+      "tools/measure/test_ecosystem.py": {
+        "count": 1,
+        "reason": "test of the `pandoc-3.13` alias"
+      },
+      "tools/measure/test_installers.py": {
+        "count": 1,
+        "reason": "unit test input: the version output of a fake program"
+      },
+      "tools/site/check_facts.py": {
+        "count": 1,
+        "reason": "facts check grammar: example forms of an unbound Pandoc version"
+      },
+      "tools/site/site_copy.py": {
+        "count": 4,
+        "reason": "stored result of an old release, labelled with that release (0.1.0, 0.2.0 or 0.3.0)"
       }
     },
     "local-paths": {}
@@ -92,7 +163,7 @@
       "weavon-ast-core": 3,
       "weavon-bibtex": 1,
       "weavon-citeproc": 1,
-      "weavon-cli": 12,
+      "weavon-cli": 11,
       "weavon-commonmark": 2,
       "weavon-data": 3,
       "weavon-djot": 1,
@@ -109,7 +180,7 @@
       "weavon-light": 4,
       "weavon-lua": 6,
       "weavon-markdown": 3,
-      "weavon-markdown-core": 9,
+      "weavon-markdown-core": 8,
       "weavon-markdown-writer": 1,
       "weavon-office": 4,
       "weavon-org": 4,
@@ -121,7 +192,7 @@
       "weavon-tail-writers": 2,
       "weavon-typst": 3,
       "weavon-vector": 3,
-      "weavon-wasm": 2,
+      "weavon-wasm": 1,
       "weavon-wasm-filter": 1,
       "weavon-wiki": 4,
       "weavon-xmlformats": 1
@@ -132,52 +203,8 @@
     },
     "ignore-reason": {},
     "helper-copy": {
-      "weavon": 15,
-      "weavon-archive": 5,
-      "weavon-asciidoc": 3,
-      "weavon-bibtex": 4,
-      "weavon-buildutil": 1,
-      "weavon-c": 1,
-      "weavon-citeproc": 2,
-      "weavon-cli": 13,
-      "weavon-commonmark": 1,
-      "weavon-core": 4,
-      "weavon-data": 3,
-      "weavon-djot": 2,
-      "weavon-docx": 7,
-      "weavon-epub": 2,
-      "weavon-font": 1,
-      "weavon-highlight": 3,
-      "weavon-highlight-core": 3,
-      "weavon-html": 6,
-      "weavon-html-core": 4,
-      "weavon-html-reader": 5,
-      "weavon-html-reader-cold": 1,
-      "weavon-latex": 2,
-      "weavon-latex-reader": 3,
-      "weavon-latex-reader-core": 3,
-      "weavon-light": 4,
-      "weavon-lua": 1,
-      "weavon-markdown-core": 4,
-      "weavon-markdown-writer": 3,
-      "weavon-math": 3,
-      "weavon-odt": 6,
-      "weavon-office": 6,
-      "weavon-org": 5,
-      "weavon-pdf": 3,
-      "weavon-pod": 1,
-      "weavon-roff": 3,
-      "weavon-rst": 2,
-      "weavon-rtf": 4,
-      "weavon-server": 4,
-      "weavon-tabular": 1,
-      "weavon-tagsoup": 1,
-      "weavon-tail-writers": 3,
-      "weavon-typst": 3,
-      "weavon-vector": 1,
-      "weavon-wasm": 3,
-      "weavon-wiki": 2,
-      "weavon-xmlformats": 2
+      "weavon-archive": 2,
+      "weavon-docx": 2
     },
     "test-assert": {},
     "format-string": {
@@ -186,24 +213,24 @@
       "weavon-asciidoc": 6,
       "weavon-bibtex": 6,
       "weavon-c": 12,
-      "weavon-citeproc": 8,
+      "weavon-citeproc": 7,
       "weavon-cli": 187,
       "weavon-commonmark": 1,
-      "weavon-core": 10,
+      "weavon-core": 7,
       "weavon-djot": 3,
       "weavon-docx": 3,
       "weavon-epub": 4,
       "weavon-harness": 1,
       "weavon-highlight": 1,
       "weavon-html": 17,
-      "weavon-html-reader": 4,
+      "weavon-html-reader": 3,
       "weavon-ipynb": 7,
       "weavon-latex": 5,
       "weavon-latex-reader": 2,
       "weavon-light": 13,
       "weavon-lua": 27,
       "weavon-markdown": 4,
-      "weavon-markdown-core": 3,
+      "weavon-markdown-core": 2,
       "weavon-markdown-writer": 24,
       "weavon-math": 2,
       "weavon-native": 2,
@@ -227,6 +254,51 @@
     "unused-dep": {
       "weavon-lua": 1
     },
-    "host-call": {}
+    "host-call": {},
+    "layer-link": {}
+  },
+  "allow": {
+    "helper-copy": [
+      {
+        "path": "crates/weavon/src/util.rs",
+        "name": "stringify",
+        "reason": "Other output: a Quoted inline gives ASCII quotes, and `weavon_core::shared::stringify` gives U+2018 and U+201C quotes."
+      },
+      {
+        "path": "crates/weavon/src/util.rs",
+        "name": "stringify_blocks",
+        "reason": "Other output: blocks join with one space, so [Para a, Para b] gives `a b`, and `weavon_core::shared::stringify_blocks` gives `ab`."
+      },
+      {
+        "path": "crates/weavon/src/importers/mod.rs",
+        "name": "slugify",
+        "reason": "Other output: `e` and U+0301 give `e`, and the slugify of weavon-cli batch gives `\u00e9` (NFC first, combining marks stay)."
+      },
+      {
+        "path": "crates/weavon-html/examples/runner.rs",
+        "name": "main",
+        "reason": "The oracle runner of weavon-html. The runner of weavon-markdown-writer has the same loop, and one shared loop needs a dev link between the two crates that 0006-crates.md does not have."
+      },
+      {
+        "path": "crates/weavon-markdown-writer/examples/markdown_runner.rs",
+        "name": "main",
+        "reason": "The oracle runner of weavon-markdown-writer. The runner of weavon-html has the same loop, and one shared loop needs a dev link between the two crates that 0006-crates.md does not have."
+      },
+      {
+        "path": "crates/weavon-data/src/csl.rs",
+        "name": "escape",
+        "reason": "Other output: `'` gives `&apos;`. weavon-data is layer 0 and cannot use weavon-core."
+      },
+      {
+        "path": "crates/weavon-light/src/write/inlines.rs",
+        "name": "escape",
+        "reason": "Format rules of Textile, Vimdoc, Haddock and Muse, for example `*` gives `&#42;` in Textile."
+      },
+      {
+        "path": "crates/weavon-math/src/svg/boxes.rs",
+        "name": "escape",
+        "reason": "Other output: a control character gives U+FFFD, and in an attribute a tab gives `&#9;`."
+      }
+    ]
   }
 }

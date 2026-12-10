@@ -380,7 +380,7 @@ impl<'a> LatexWriter<'a> {
             next_note_id: 0,
             emphasis_seen: HashSet::new(),
             emphasis_split: HashSet::new(),
-            registry: highlight::load_registry(options)?,
+            registry: weavon_highlight::load_registry(options)?,
             highlight_session: None,
             usage: standalone::Usage::default(),
             warnings: Vec::new(),

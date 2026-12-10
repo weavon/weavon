@@ -952,7 +952,7 @@ mod tests {
         let mut out: Vec<String> = result
             .citations
             .iter()
-            .map(|c| output::stringify(c))
+            .map(|c| output::stringify(c).into_string())
             .collect();
         out.extend(
             result

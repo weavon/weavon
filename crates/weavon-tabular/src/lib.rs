@@ -8,6 +8,7 @@ use std::ops::ControlFlow;
 use std::sync::Arc;
 
 use weavon_ast::{Block, Cell, ColSpec, Inline, Pandoc, Row, Table, TableBody, TableHead};
+use weavon_core::shared::show_char as quoted_character;
 use weavon_core::{Context, Error, Limits, Reader, ReaderOptions, Result, Sources, Writer};
 
 /// The syntax of delimited text.
@@ -494,21 +495,6 @@ impl<'a> Scanner<'a> {
             message.push_str(expected);
         }
         Error::Parse(message.into())
-    }
-}
-
-fn quoted_character(ch: char) -> String {
-    const CONTROL_NAMES: [&str; 32] = [
-        "NUL", "SOH", "STX", "ETX", "EOT", "ENQ", "ACK", "a", "b", "t", "n", "v", "f", "r", "SO",
-        "SI", "DLE", "DC1", "DC2", "DC3", "DC4", "NAK", "SYN", "ETB", "CAN", "EM", "SUB", "ESC",
-        "FS", "GS", "RS", "US",
-    ];
-    match ch {
-        '\0'..='\u{1f}' => format!("'\\{}'", CONTROL_NAMES[ch as usize]),
-        '\u{7f}' => "'\\DEL'".into(),
-        '\\' | '\'' => format!("'\\{ch}'"),
-        ch if !ch.is_ascii() => format!("'\\{}'", u32::from(ch)),
-        ch => format!("'{ch}'"),
     }
 }
 

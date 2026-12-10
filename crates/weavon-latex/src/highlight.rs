@@ -1,31 +1,14 @@
 //! Syntax highlighting for LaTeX code.
 
 use weavon_ast::Attr;
-use weavon_core::{Error, LogMessage, Result, WriterOptions};
+use weavon_core::LogMessage;
+#[cfg(test)]
+use weavon_core::WriterOptions;
 use weavon_highlight::{FormatOptions, Registry, SliceSession, format_latex_block};
 pub(super) use weavon_latex_core::highlight::highlight_escape;
 use weavon_latex_core::highlight::stream_latex_highlight_ascii;
 
 use crate::{LatexWriter, blocks::has_number_lines};
-
-/// Adds the syntax definition files of the options to the embedded
-/// definitions. The result is `None` when the embedded definitions are
-/// enough.
-pub(super) fn load_registry(options: &WriterOptions) -> Result<Option<Registry>> {
-    if options.highlight_style.is_none() || options.syntax_definitions.is_empty() {
-        return Ok(None);
-    }
-    let mut registry = Registry::embedded().clone();
-    registry
-        .add_definitions(
-            options
-                .syntax_definitions
-                .iter()
-                .map(|file| (file.path.as_str(), &*file.bytes)),
-        )
-        .map_err(|e| Error::SyntaxMap(e.into()))?;
-    Ok(Some(registry))
-}
 
 /// The outcome of attempting to highlight code into `LatexWriter::highlight_buf`.
 #[derive(Clone, Copy, PartialEq, Eq)]

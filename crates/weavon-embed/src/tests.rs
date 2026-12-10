@@ -703,3 +703,17 @@ fn relative_urls_resolve_against_source_url() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn a_type_hint_names_only_an_extension_that_pandoc_does_not_know() -> Result<()> {
+    let mut ctx = files(&[("a.yaml", b"x"), ("a.so", b"x"), ("a.pem", b"x")]);
+    let input =
+        r#"<img src="a.yaml" type="image/png"><img src="a.so" type="image/png"><img src="a.pem">"#;
+    let expected = concat!(
+        r#"<img src="data:image/png;base64,eA==" type="image/png">"#,
+        r#"<img src="data:application/octet-stream;base64,eA==" type="image/png">"#,
+        r#"<img src="data:application/x-x509-ca-cert;base64,eA==">"#,
+    );
+    assert_eq!(embed_resources(input, &mut ctx)?, expected);
+    Ok(())
+}

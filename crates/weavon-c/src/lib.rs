@@ -36,8 +36,7 @@ use weavon_ast::drop_deep;
 use weavon_core::{
     CancelToken, CompatMode, Context, DiagnosticFormat, Error, Extension, FORMAT_EXTENSIONS,
     HtmlMathMethod, Limits, Output, PANDOC_VERSION, PureHost, WriterOptions,
-    compile_default_template, default_extensions, render_human, render_json, render_sarif,
-    templates::Val,
+    compile_default_template, render_human, render_json, render_sarif, templates::Val,
 };
 
 /// The call succeeded.
@@ -1241,7 +1240,9 @@ fn diff(
         Some("pdf") => write_pdf(&document, false, &mut context)
             .map(Output::Binary)
             .map_err(Failure::from),
-        Some(name) => write_native(&document, name, extra, &mut context),
+        Some(name) => {
+            formats::write_native(&document, name, extra, &mut context).map_err(Failure::from)
+        }
     };
     drop_deep(document);
     Ok(match output? {
@@ -1253,24 +1254,6 @@ fn diff(
             text.into_string().into_bytes()
         }
     })
-}
-
-/// Writes a document with a native writer and its default extensions.
-fn write_native(
-    doc: &Pandoc,
-    name: &str,
-    extra: Option<Extension>,
-    context: &mut Context,
-) -> Result<Output, Failure> {
-    let writer = formats::writer_with_mode(name, CompatMode::Native)
-        .ok_or_else(|| Error::UnknownWriter(name.into()))?;
-    let mut options = WriterOptions::default();
-    options.extensions = default_extensions(name);
-    options.native_features = true;
-    if let Some(extension) = extra {
-        options.extensions.enable(extension);
-    }
-    Ok(writer.write(doc, &options, context)?)
 }
 
 fn chunk(

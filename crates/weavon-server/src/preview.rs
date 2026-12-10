@@ -40,6 +40,7 @@ use weavon::ast::source::{LineIndex, NodePath, SourceSpan};
 use weavon::ast::{Block, Inline, Pandoc};
 use weavon::pipeline::{PipelineOptions, convert_bytes};
 use weavon::{CompatMode, ConfiguredNativeHost, Context, NetworkPolicy, Output, SpanTable};
+use weavon_core::shared::{Quotes, escape_html};
 
 use crate::http::{Deadline, RequestReader};
 use crate::sse::{self, ServeHandle};
@@ -1016,15 +1017,12 @@ fn json_error(message: &str) -> String {
     writer.into_string()
 }
 
-fn escape(text: &str) -> String {
-    text.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-}
-
 fn error_page(message: &str) -> Page {
     Page {
-        body: format!("<pre class=\"wv-error\">{}</pre>", escape(message)),
+        body: format!(
+            "<pre class=\"wv-error\">{}</pre>",
+            escape_html(message, Quotes::None)
+        ),
         ..Page::default()
     }
 }

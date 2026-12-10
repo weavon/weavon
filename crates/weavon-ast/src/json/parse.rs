@@ -671,7 +671,7 @@ mod tests {
 
     #[test]
     fn messages_match_the_oracle() {
-        // Each expected text is from Pandoc 3.13, after "JSON parse error: ".
+        // Each expected text is from Pandoc, after "JSON parse error: ".
         let cases = [
             (
                 "hello\n\n",

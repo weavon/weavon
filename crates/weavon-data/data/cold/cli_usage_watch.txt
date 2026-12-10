@@ -20,7 +20,6 @@ Options:
       --main-content       Keep only the main article of HTML input.
       --base-url URL       Resolve relative links and images against URL.
       --profile NAME       Use a profile of weavon.yaml.
-      --trust-config       Trust the paths and filters of weavon.yaml.
       --diagnostics=human|json|sarif
                            The form of the diagnostics.
   -h, --help               Show this text.

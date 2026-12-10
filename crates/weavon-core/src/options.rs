@@ -563,7 +563,7 @@ mod tests {
     }
 
     #[test]
-    fn the_default_math_method_is_mathml_as_in_pandoc_3_13() {
+    fn the_default_math_method_is_mathml_as_in_pandoc() {
         // `pandoc lua` prints `mathml` for `pandoc.WriterOptions({}).html_math_method`.
         assert_eq!(
             WriterOptions::default().html_math_method,

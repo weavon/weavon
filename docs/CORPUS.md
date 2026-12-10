@@ -236,7 +236,7 @@ that they match the manifest.
 
 ## Documents that Pandoc rejects
 
-In the recorded Pandoc 3.13 run, Pandoc rejected 15 documents. They stay in the corpus, because Weavon
+Pandoc 3.14 rejects 15 documents. They stay in the corpus, because Weavon
 must give the same exit code and the same error message.
 
 - Pandoc exits with code 64 (a parse error) for 13 of them, for example

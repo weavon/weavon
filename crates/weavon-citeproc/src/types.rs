@@ -4,6 +4,7 @@
 
 use crate::lang::Lang;
 use std::cmp::Ordering;
+pub use weavon_core::shared::read_as_int;
 
 /// A CSL variable name. Names compare without regard to case, as the
 /// upstream `CI Text` does.
@@ -895,26 +896,6 @@ impl Locale {
         }
         self
     }
-}
-
-/// Reads an integer as `readAsInt` of the upstream code: an optional `-`,
-/// then ASCII digits only. The value wraps at 64 bits as a Haskell `Int`.
-pub fn read_as_int(text: &str) -> Option<i64> {
-    let (negative, digits) = match text.strip_prefix('-') {
-        Some(rest) => (true, rest),
-        None => (false, text),
-    };
-    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
-        return None;
-    }
-    let value = digits.bytes().fold(0i64, |acc, b| {
-        acc.wrapping_mul(10).wrapping_add(i64::from(b - b'0'))
-    });
-    Some(if negative {
-        value.wrapping_neg()
-    } else {
-        value
-    })
 }
 
 #[cfg(test)]

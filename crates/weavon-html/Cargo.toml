@@ -12,6 +12,7 @@ authors.workspace = true
 exclude = ["src/*.jsonl", "src/digests.json"]
 
 [dependencies]
+weavon-archive = { workspace = true }
 weavon-ast = { workspace = true }
 weavon-core = { workspace = true }
 weavon-data = { workspace = true }

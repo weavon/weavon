@@ -3,10 +3,11 @@ use std::io::ErrorKind;
 
 use crate::CrateResult as Result;
 use weavon_archive::media::{
-    decode_data_uri, extension_for_mime, image_size_and_mime, mime_from_extension,
+    OCTET_STREAM, decode_data_uri, extension_for_mime, image_size_and_mime, mime_from_extension,
 };
+use weavon_archive::mime;
 use weavon_core::error::io_error;
-use weavon_core::{Context, Error, LogMessage, MediaItem};
+use weavon_core::{CompatMode, Context, Error, LogMessage};
 use weavon_templates::Val;
 
 use crate::path;
@@ -22,14 +23,16 @@ pub(super) struct Resources {
     pub media: Vec<Resource>,
     mapped: HashMap<String, String>,
     remaining: u64,
+    mode: CompatMode,
 }
 
 impl Resources {
-    pub fn new(limit: u64) -> Self {
+    pub fn new(limit: u64, mode: CompatMode) -> Self {
         Self {
             media: Vec::new(),
             mapped: HashMap::new(),
             remaining: limit,
+            mode,
         }
     }
 
@@ -38,8 +41,8 @@ impl Resources {
             return Ok(value.clone());
         }
         let url = match fetch(source, context) {
-            Ok(item) => {
-                self.add_media(source, item)?;
+            Ok(fetched) => {
+                self.add_media(source, fetched)?;
                 weavon_data::concat2("../", self.media.last().map_or("", |file| &file.href))
             }
             Err(error) if matches!(*error.0, Error::ResourceNotFound(_) | Error::Http { .. }) => {
@@ -48,6 +51,9 @@ impl Resources {
                         let mut out = weavon_data::wrap_debug_str("PandocHttpError ", &url, " ");
                         weavon_data::push_debug_str(&mut out, &message);
                         out
+                    }
+                    Error::ResourceNotFound(path) => {
+                        weavon_data::prefix_debug_str("PandocResourceNotFound ", &path)
                     }
                     _ => weavon_data::prefix_debug_str("PandocResourceNotFound ", source),
                 };
@@ -63,9 +69,17 @@ impl Resources {
         Ok(url)
     }
 
-    pub fn add_media(&mut self, source: &str, item: MediaItem) -> Result<()> {
-        self.charge(item.contents.len())?;
-        let extension = extension_for_mime(&item.mime_type).or_else(|| {
+    pub fn add_media(&mut self, source: &str, fetched: Fetched) -> Result<()> {
+        self.charge(fetched.contents.len())?;
+        // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> names the file from the type alone, for example
+        // `file0.so` for `application/octet-stream`, and from the source
+        // when the fetch found no type.
+        let extension = match &fetched.mime {
+            Some(mime) if self.mode.is_native() => extension_for_mime(mime),
+            Some(mime) => mime::preferred_extension(mime),
+            None => None,
+        }
+        .or_else(|| {
             let (_, ext) = path::basename(source).rsplit_once('.')?;
             ext.bytes()
                 .all(|c| c.is_ascii_alphanumeric())
@@ -85,8 +99,8 @@ impl Resources {
         self.media.push(Resource {
             id,
             href,
-            mime: item.mime_type.into_string(),
-            bytes: item.contents,
+            mime: fetched.mime.unwrap_or_else(|| OCTET_STREAM.to_owned()),
+            bytes: fetched.contents,
         });
         Ok(())
     }
@@ -100,11 +114,20 @@ impl Resources {
     }
 }
 
-pub(super) fn fetch(source: &str, context: &mut Context) -> Result<MediaItem> {
+/// The bytes of a resource and the media type that the fetch found.
+pub(super) struct Fetched {
+    pub contents: Vec<u8>,
+    pub mime: Option<String>,
+}
+
+pub(super) fn fetch(source: &str, context: &mut Context) -> Result<Fetched> {
     let limit = context.limits.max_resource_size;
     if let Some(item) = context.media.get(source) {
         check_size(source, item.contents.len(), limit)?;
-        return Ok(item.clone());
+        return Ok(Fetched {
+            contents: item.contents.clone(),
+            mime: Some(item.mime_type.to_string()),
+        });
     }
     let (contents, mime) = if source.starts_with("data:") {
         let (mime, contents) = decode_data_uri(source, limit)
@@ -143,19 +166,24 @@ pub(super) fn fetch(source: &str, context: &mut Context) -> Result<MediaItem> {
         (local(&decoded, context)?, None)
     };
     check_size(source, contents.len(), limit)?;
-    let mime_type = mime
-        .map(|mime| mime.split(';').next().unwrap_or_default().trim().to_owned())
-        .or_else(|| {
-            image_size_and_mime(&contents, Some(source))
-                .1
-                .map(str::to_owned)
+    let declared = mime.map(|mime| mime.split(';').next().unwrap_or_default().trim().to_owned());
+    let mime = if context.compat_mode().is_native() {
+        declared
+            .or_else(|| {
+                image_size_and_mime(&contents, Some(source))
+                    .1
+                    .map(str::to_owned)
+            })
+            .or_else(|| mime_from_extension(source).map(str::to_owned))
+            .or_else(|| Some(OCTET_STREAM.to_owned()))
+    } else {
+        // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> names the type of a local file from its extension.
+        declared.or_else(|| {
+            let (_, ext) = path::basename(source).rsplit_once('.')?;
+            mime::by_extension(ext).map(str::to_owned)
         })
-        .or_else(|| mime_from_extension(source).map(str::to_owned))
-        .unwrap_or_else(|| "application/octet-stream".into());
-    Ok(MediaItem {
-        mime_type: weavon_core::shared::text_owned(mime_type),
-        contents,
-    })
+    };
+    Ok(Fetched { contents, mime })
 }
 
 fn check_size(source: &str, size: usize, limit: u64) -> Result<()> {
@@ -316,7 +344,7 @@ pub(super) fn font(source: &str, context: &mut Context) -> Result<Resource> {
         Some("otf") => "font/otf",
         Some("woff") => "font/woff",
         Some("woff2") => "font/woff2",
-        _ => &item.mime_type,
+        _ => item.mime.as_deref().unwrap_or(OCTET_STREAM),
     };
     Ok(Resource {
         id,

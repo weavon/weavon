@@ -24,8 +24,13 @@ from __future__ import annotations
 import json
 import math
 import re
+import sys
 import tomllib
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from source_anchor import Source  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -57,7 +62,7 @@ HEADLINE_PLATFORM = "macos-arm64"
 HEADLINE_TARGET = "aarch64-apple-darwin"
 
 RESULT_FILES = {
-    "conformance_summary": "spec/conformance-summary.json",
+    "conformance": "spec/capabilities.json",
     "server_summary": "spec/server-summary.json",
 }
 
@@ -447,12 +452,15 @@ def parse_server_record(path: Path, summary_path: Path | None = None) -> dict:
     }
 
 
-def _parse_rust_string_slice(text: str, const_name: str, path: Path) -> list[str]:
-    match = re.search(rf"const\s+{const_name}\s*:\s*&\[&str\]\s*=\s*&\[(.*?)\];", text, re.S)
-    if not match:
-        raise ValueError(f"{path}: missing const {const_name}")
+def _parse_rust_string_slice(source: Source, const_name: str) -> list[str]:
+    match = source.search(rf"const\s+{const_name}\s*:\s*&\[&str\]\s*=\s*&\[(.*?)\];", re.S)
     body = re.sub(r"#\[[^\]]*\]", "", match.group(1))
     return re.findall(r'"([^"]+)"', body)
+
+
+def native_formats(root: Path) -> tuple[list[str], list[str]]:
+    source = Source(__file__, root / "crates/weavon/src/formats.rs")
+    return _parse_rust_string_slice(source, "NATIVE_READERS"), _parse_rust_string_slice(source, "NATIVE_WRITERS")
 
 
 UNSAFE_OVERRIDE = re.compile(r"#!?\[(?:allow|deny|expect)\(\s*unsafe_code\b")
@@ -548,10 +556,7 @@ def load_repo_facts(root: Path = ROOT) -> dict:
     if len(caps["options"]) != len(opt_entries):
         raise ValueError("spec/capabilities.json options count differs from spec/inventory/options.json")
 
-    formats_rs_path = root / "crates/weavon/src/formats.rs"
-    formats_rs = formats_rs_path.read_text(encoding="utf-8")
-    native_readers = _parse_rust_string_slice(formats_rs, "NATIVE_READERS", formats_rs_path)
-    native_writers = _parse_rust_string_slice(formats_rs, "NATIVE_WRITERS", formats_rs_path)
+    native_readers, native_writers = native_formats(root)
 
     terms_lines = (root / "crates/weavon-data/data/terms.tsv").read_text(encoding="utf-8").splitlines()[1:]
     translated_tags = len({line.split("\t", 1)[0] for line in terms_lines if line.strip()})
@@ -572,11 +577,9 @@ def load_repo_facts(root: Path = ROOT) -> dict:
     lua = parse_lua_modules(root / "crates/weavon-lua/MODULES.md")
     server = parse_server_record(root / "docs/SERVER.md", root / RESULT_FILES["server_summary"])
 
-    conf_summary = load_result_json(root / RESULT_FILES["conformance_summary"], "conformance_summary")
-    byte_identical = int(units.get("byte_identical", conf_summary["byteIdentical"]))
-    skipped_units = int(units.get("skipped", conf_summary["skipped"]))
-    conf_regressions = int(conf_summary["regressions"])
-    conf_note = str(conf_summary["note"])
+    byte_identical = int(units["byte_identical"])
+    skipped_units = int(units["skipped"])
+    regressed_units = int(units["regressions"])
 
     bench_files = bench_result_files(root)
     bench = {platform: parse_bench_result(root, rel) for platform, rel in bench_files.items()}
@@ -614,13 +617,17 @@ def load_repo_facts(root: Path = ROOT) -> dict:
     }
 
     suite_data = json.loads((root / "spec/pandoc-testsuite.json").read_text(encoding="utf-8"))
-    suite_oracle = str(suite_data.get("oracle", "pandoc 3.13")).strip()
+    suite_oracle = str(suite_data["oracle"]).strip()
+    suite_baseline = json.loads((root / "spec/pandoc-testsuite-baseline.json").read_text(encoding="utf-8"))
     suite = {
         "passing": int(suite_data["totals"]["pass"]),
         "failing": int(suite_data["totals"]["fail"]),
         "total": int(suite_data["totals"]["run"]),
         "oracle": suite_oracle.replace("pandoc ", "Pandoc "),
-        "excluded": int(suite_data["totals"]["excluded"]),
+        "excluded": len(json.loads((root / "tools/pandoc-testsuite/exclusions.json").read_text(encoding="utf-8"))["exclusions"]),
+        "units": int(suite_data["totals"]["units"]),
+        "notApplicable": int(suite_data["totals"]["unsupported"]),
+        "regressions": len(set(suite_baseline["passing"]) - set(suite_data["passing"])),
     }
 
     release_yml = (root / ".github/workflows/release.yml").read_text(encoding="utf-8")
@@ -646,8 +653,7 @@ def load_repo_facts(root: Path = ROOT) -> dict:
             "byteIdentical": byte_identical,
             "skipped": skipped_units,
             "deliberate": total_units - passing_units,
-            "regressions": conf_regressions,
-            "note": conf_note,
+            "regressions": regressed_units,
         },
         "inputFormats": {
             "passing": int(caps["summary"]["input_formats"]["passing"]),
@@ -699,11 +705,7 @@ def load_repo_facts(root: Path = ROOT) -> dict:
         "resultFiles": {**RESULT_FILES, **bench_source_keys(bench_files)},
         "measuredBy": {
             **{f"bench.{platform}": b["measuredBy"] for platform, b in bench.items()},
-            "conformance_summary": (
-                str(caps.get("generated_by", "weavon-harness"))
-                if "byte_identical" in units and "skipped" in units
-                else conf_summary["measured_by"]
-            ),
+            "conformance": str(caps.get("generated_by") or UNRECORDED_RUN_STATE),
             "server_summary": server["measured_by"],
         },
     }
@@ -760,7 +762,6 @@ WASM_SPEED = _REPO["wasmSpeed"]
 CONFORMANCE_BYTE_IDENTICAL = CONFORMANCE["byteIdentical"]
 CONFORMANCE_SKIPPED = CONFORMANCE["skipped"]
 CONFORMANCE_REGRESSIONS = CONFORMANCE["regressions"]
-CONFORMANCE_NOTE = CONFORMANCE["note"]
 SERVER_CHECKS = SERVER["checks"]
 SERVER_DELIBERATE_GROUPS = SERVER["deliberateGroups"]
 
@@ -849,7 +850,7 @@ V02_VS_V03_ROWS = [
 # Lead with substantial improvements, additions, and bug fixes; finish with speed and binary size.
 # Tuple: (icon, title, summary).
 V03_HIGHLIGHTS = [
-    ("equal-ok", f"Pandoc {PANDOC_VERSION} parity at {_CONF_PCT}", f"Matches {CONFORMANCE['passing']:,} of {CONFORMANCE['total']:,} test units with {CONFORMANCE['regressions']} regressions. Every remaining difference is an intentional GPL exclusion or an upstream Haskell crash."),
+    ("equal-ok", f"Pandoc {PANDOC_VERSION} parity at {_CONF_PCT}", f"Matches {CONFORMANCE['passing']:,} of {CONFORMANCE['total']:,} test units with {CONFORMANCE['regressions']} regressions. Every remaining difference is a clean result where Pandoc crashes or prints a Haskell stack trace."),
     ("pdf", "Print-grade embedded PDF and reading", "Adds CSS Paged Media, Knuth-Plass line breaking, colored code highlighting, SVG `<text>` hardening, `.ttc` font collections, CJK and RTL fixes, PDF merge, watermarks, Bates numbers, PDF/A and PDF/UA checks, and academic multi-column PDF reading."),
     ("layers", "Books, mail merge, charts, and audits", "Adds persistent incremental builds, book `syntax-definitions` and flexbox columns, cross-chapter `weavon lint`, `weavon fmt` grid-table code blocks, `weavon merge`, live Word citation fields, CriticMarkup, Notion, Confluence, and Google Docs import, `x_charts`, expanded Mermaid diagrams, `weavon audit`, and verified PDF redaction."),
     ("filter", f"Legacy 1.22 filters, WASM logs, and Rust {MSRV}", f"Adds bidirectional 1.22 JSON filters, WASM `convertWithLog` and Pandoc options, exact LSP and lint spans, `manylinux_2_28` PyPI wheels, Rust {MSRV} support, crates.io installs, C, Python, and Node.js timeouts, and static musl binaries."),

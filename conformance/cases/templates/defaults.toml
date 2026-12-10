@@ -317,16 +317,19 @@ input = "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[]}"
 
 [[case]]
 id = "docx-empty"
+oracle_data = ["reference.docx"]
 cmd = ["-f", "json", "-t", "docx", "-s"]
 input = "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[]}"
 
 [[case]]
 id = "docx-title"
+oracle_data = ["reference.docx"]
 cmd = ["-f", "json", "-t", "docx", "-s", "-M", "title=A Title", "-M", "author=Ann Author", "-M", "author=Bob Writer", "-M", "date=2024-01-02"]
 input = "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[]}"
 
 [[case]]
 id = "docx-many"
+oracle_data = ["reference.docx"]
 cmd = ["-f", "json", "-t", "docx", "-s", "-M", "title=A Title", "-M", "subtitle=Sub", "-M", "author=Ann Author", "-M", "date=2024-01-02", "-M", "abstract=The abstract.", "-M", "keywords=k1", "-M", "keywords=k2", "-M", "lang=en-US", "--toc", "-V", "header-includes=<!-- h1 -->", "-V", "include-before=Before.", "-V", "include-after=After.", "-V", "css=a.css", "-M", "institute=Inst", "-N", "-V", "fontsize=11pt", "-V", "geometry=margin=1in", "-V", "classoption=twocolumn", "-V", "mainfont=Serif", "-V", "linkcolor=blue", "-V", "papersize=a4", "-M", "subject=Subj", "-M", "description=Desc"]
 input = "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[]}"
 
@@ -362,11 +365,13 @@ input = "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[]}"
 
 [[case]]
 id = "epub-empty"
+oracle_data = ["epub.css"]
 cmd = ["-f", "json", "-t", "epub", "-s", "-M", "identifier=urn:uuid:7f6b2c1e-3a5d-4e8f-9b0a-1c2d3e4f5a6b"]
 input = "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[]}"
 
 [[case]]
 id = "epub-title"
+oracle_data = ["epub.css"]
 cmd = ["-f", "json", "-t", "epub", "-s", "-M", "title=A Title", "-M", "author=Ann Author", "-M", "author=Bob Writer", "-M", "date=2024-01-02", "-M", "identifier=urn:uuid:7f6b2c1e-3a5d-4e8f-9b0a-1c2d3e4f5a6b"]
 input = "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[]}"
 
@@ -377,11 +382,13 @@ input = "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[]}"
 
 [[case]]
 id = "epub2-empty"
+oracle_data = ["epub.css"]
 cmd = ["-f", "json", "-t", "epub2", "-s", "-M", "identifier=urn:uuid:7f6b2c1e-3a5d-4e8f-9b0a-1c2d3e4f5a6b"]
 input = "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[]}"
 
 [[case]]
 id = "epub2-title"
+oracle_data = ["epub.css"]
 cmd = ["-f", "json", "-t", "epub2", "-s", "-M", "title=A Title", "-M", "author=Ann Author", "-M", "author=Bob Writer", "-M", "date=2024-01-02", "-M", "identifier=urn:uuid:7f6b2c1e-3a5d-4e8f-9b0a-1c2d3e4f5a6b"]
 input = "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[]}"
 
@@ -392,11 +399,13 @@ input = "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[]}"
 
 [[case]]
 id = "epub3-empty"
+oracle_data = ["epub.css"]
 cmd = ["-f", "json", "-t", "epub3", "-s", "-M", "identifier=urn:uuid:7f6b2c1e-3a5d-4e8f-9b0a-1c2d3e4f5a6b"]
 input = "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[]}"
 
 [[case]]
 id = "epub3-title"
+oracle_data = ["epub.css"]
 cmd = ["-f", "json", "-t", "epub3", "-s", "-M", "title=A Title", "-M", "author=Ann Author", "-M", "author=Bob Writer", "-M", "date=2024-01-02", "-M", "identifier=urn:uuid:7f6b2c1e-3a5d-4e8f-9b0a-1c2d3e4f5a6b"]
 input = "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[]}"
 
@@ -737,16 +746,19 @@ input = "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[]}"
 
 [[case]]
 id = "odt-empty"
+oracle_data = ["reference.odt"]
 cmd = ["-f", "json", "-t", "odt", "-s"]
 input = "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[]}"
 
 [[case]]
 id = "odt-title"
+oracle_data = ["reference.odt"]
 cmd = ["-f", "json", "-t", "odt", "-s", "-M", "title=A Title", "-M", "author=Ann Author", "-M", "author=Bob Writer", "-M", "date=2024-01-02"]
 input = "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[]}"
 
 [[case]]
 id = "odt-many"
+oracle_data = ["reference.odt"]
 cmd = ["-f", "json", "-t", "odt", "-s", "-M", "title=A Title", "-M", "subtitle=Sub", "-M", "author=Ann Author", "-M", "date=2024-01-02", "-M", "abstract=The abstract.", "-M", "keywords=k1", "-M", "keywords=k2", "-M", "lang=en-US", "--toc", "-V", "header-includes=<!-- h1 -->", "-V", "include-before=Before.", "-V", "include-after=After.", "-V", "css=a.css", "-M", "institute=Inst", "-N", "-V", "fontsize=11pt", "-V", "geometry=margin=1in", "-V", "classoption=twocolumn", "-V", "mainfont=Serif", "-V", "linkcolor=blue", "-V", "papersize=a4", "-M", "subject=Subj", "-M", "description=Desc"]
 input = "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[]}"
 

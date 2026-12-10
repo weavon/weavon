@@ -6,7 +6,7 @@ Usage:
     python3 tools/site/build_site.py --check          exit 1 when a generated file or repo fact is stale
     python3 tools/site/build_site.py --check-facts    check repository facts only
     python3 tools/site/build_site.py --list-facts     list every place that states each fact
-    python3 tools/site/build_site.py --png            render site/assets/og-card.png
+    python3 tools/site/build_site.py --png            render site/assets/og-card.png again
 
 The script writes each HTML page, CNAME, data files, crawler files, and SVG
 assets of the site. `styles.css` and the `*.js` files are hand-written. The
@@ -17,13 +17,16 @@ so visible FAQ text and JSON-LD cannot drift apart.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
+import zlib
 from html import escape
 from pathlib import Path
 
@@ -238,6 +241,9 @@ def facts_tokens(repo: dict | None = None) -> dict[str, str]:
         "suite_pass": fmt_int(suite["passing"]),
         "suite_total": fmt_int(suite["total"]),
         "suite_fail": str(suite["failing"]),
+        "suite_regressions": str(suite["regressions"]),
+        "suite_units": fmt_int(suite["units"]),
+        "suite_not_applicable": fmt_int(suite["notApplicable"]),
         "highlight_langs": str(repo["highlightLanguages"]),
         "highlight_kde": str(repo["highlightKdeDefs"]),
         "highlight_rust": str(repo["highlightRustDefs"]),
@@ -565,7 +571,12 @@ def latest_json(repo: dict | None = None) -> dict:
                 "failing": suite["failing"],
                 "total": suite["total"],
                 "oracle": suite["oracle"],
-                "note": f"The {suite['failing']} failures are the shell completion tests, because the Pandoc scripts are GPL text.",
+                "regressions": suite["regressions"],
+                "note": (
+                    f"Of the {suite['failing']} failures, {suite['regressions']} are regressions against the test suite baseline. "
+                    f"The Pandoc test tree has {fmt_int(suite['units'])} tests. {fmt_int(suite['notApplicable'])} of them are Haskell unit tests "
+                    "inside Pandoc, which are not applicable to a black-box run, so these numbers do not count them."
+                ),
             },
             "corpus": {
                 "passing": repo["corpus"]["passing"],
@@ -745,10 +756,10 @@ def facts_json(repo: dict | None = None) -> dict:
         },
         "facts": [
             {"claim": f"{t['units_pass']} of {t['units_total']} conformance units give the same output, warnings, and exit code as Pandoc {pandoc_ver} ({t['units_pct']}), and {t['byte_identical']} of them are byte-identical.", "source": "spec/baseline.json"},
-            {"claim": f"{t['deliberate_units']} conformance units differ on purpose, and {repo['conformance']['regressions']} units regress. Each deliberate unit has a GPL data part or an oracle crash.", "source": "README.md"},
+            {"claim": f"{t['deliberate_units']} conformance units differ on purpose, and {repo['conformance']['regressions']} units regress. Each deliberate unit is an oracle crash or a Haskell stack trace.", "source": "README.md"},
             {"claim": f"{t['in_pass']} of {t['in_total']} input formats and {t['out_pass']} of {t['out_total']} output formats pass. No format fails.", "source": "spec/capabilities.json"},
             {"claim": f"{t['ext_pass']} of {t['ext_total']} extensions and {t['opt_pass']} of {t['opt_total']} options pass.", "source": "spec/capabilities.json"},
-            {"claim": f"{t['suite_pass']} of {t['suite_total']} tests of the {suite['oracle']} test suite pass. The {t['suite_fail']} failures are the GPL shell completion scripts.", "source": "spec/pandoc-testsuite.json"},
+            {"claim": f"{t['suite_pass']} of {t['suite_total']} tests of the {suite['oracle']} test suite pass. {t['suite_regressions']} of the {t['suite_fail']} failures are regressions against the test suite baseline, and docs/PANDOC_TESTSUITE.md gives the cause of each failure. {t['suite_not_applicable']} of the {t['suite_units']} tests of the tree are Haskell unit tests inside Pandoc, not applicable to a black-box run, and are not counted.", "source": "spec/pandoc-testsuite.json"},
             {"claim": f"{t['corpus_pass']} of {t['corpus_total']} real-document conversions ({t['corpus_docs']} documents, {t['corpus_formats']} output formats) are equal.", "source": "spec/corpus.json"},
             {"claim": f"{t['server_groups_equal']} of {t['server_groups']} server parity groups are equal over HTTP and CGI. The full server matrix has {t['server_equal']} of {t['server_total']} equal units, and the {t['server_deliberate']} other units are deliberate, as recorded for {srv['recordedFor']} against {srv['oracle']}.", "source": "docs/SERVER.md"},
             {"claim": f"{t['lua_equal']} of {t['lua_total']} Pandoc Lua API names match.", "source": "crates/weavon-lua/MODULES.md"},
@@ -1670,6 +1681,7 @@ def dashboard_lead(latest: dict) -> str:
 <h2 class="sr-only" id="summary-title">Summary</h2>
 <!--rings-->
 <dl class="summary-figures">{figures}</dl>
+<p class="summary-note">{escape(s["pandocTestSuite"]["note"])}</p>
 </div>
 </section>"""
 
@@ -2222,6 +2234,9 @@ def repo_outputs() -> dict[str, str]:
     }
 
 
+SVG_STAMP = b"weavon-svg-sha256"
+
+
 def render_png(svg: Path, out: Path, width: int, height: int) -> None:
     if not Path(CHROME).exists():
         raise SystemExit(f"Chrome is not at {CHROME}")
@@ -2240,7 +2255,23 @@ def render_png(svg: Path, out: Path, width: int, height: int) -> None:
         )
         if not shot.is_file():
             raise SystemExit(f"Chrome did not render {svg}")
-        shutil.copyfile(shot, out)
+        data = shot.read_bytes()
+    text = SVG_STAMP + b"\0" + hashlib.sha256(svg.read_bytes()).hexdigest().encode("ascii")
+    chunk = struct.pack(">I", len(text)) + b"tEXt" + text + struct.pack(">I", zlib.crc32(b"tEXt" + text))
+    out.write_bytes(data[:33] + chunk + data[33:])
+
+
+def png_stamp(path: Path) -> str | None:
+    """Returns the SHA-256 of the SVG that `render_png` made the PNG from."""
+    data = path.read_bytes() if path.is_file() else b""
+    position = 8
+    while position + 8 <= len(data):
+        length, kind = struct.unpack(">I4s", data[position:position + 8])
+        key, _, value = data[position + 8:position + 8 + length].partition(b"\0")
+        if kind == b"tEXt" and key == SVG_STAMP:
+            return value.decode("ascii")
+        position += 12 + length
+    return None
 
 
 def render_pngs() -> None:
@@ -2270,7 +2301,8 @@ def main() -> int:
             cli_args.append("--require-recorded")
         return check_facts.main(cli_args)
     stale = []
-    targets = [(SITE, relative, content) for relative, content in outputs().items()]
+    site_files = outputs()
+    targets = [(SITE, relative, content) for relative, content in site_files.items()]
     targets += [(ASSETS, relative, content) for relative, content in repo_outputs().items()]
     for base, relative, content in sorted(targets, key=lambda item: (str(item[0]), item[1])):
         path = base / relative
@@ -2282,6 +2314,12 @@ def main() -> int:
             continue
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(data)
+    card = SITE / "assets/og-card.png"
+    if png_stamp(card) != hashlib.sha256(site_files["assets/og-card.svg"].encode("utf-8")).hexdigest():
+        if args.check:
+            stale.append(f"{card.relative_to(ROOT)} (it needs Chrome)")
+        else:
+            args.png = True
     if stale:
         print("These files differ from the generator. Run tools/site/build_site.py:", *stale, sep="\n  ")
         return 1

@@ -62,7 +62,7 @@ pub use filter::{PageLabel, biblatex_page_label};
 pub use lang::{Lang, parse_lang, render_lang};
 pub use loader::{
     DEFAULT_STYLE_FILE, LOCALES_FOLDER, locale_path, parse_style, read_default_style, read_locale,
-    read_style, style_locale,
+    read_style, style_file_name, style_locale,
 };
 pub use locale::{get_locale, merge_locales, parse_locale, primary_dialect};
 pub use types::{Locale, Style};

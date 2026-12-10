@@ -5,17 +5,18 @@ use std::cell::RefCell;
 
 use crate::CrateResult as Result;
 use weavon_ast::{Alignment, Attr, Block, Inline, Pandoc, Row, Table, Text};
+use weavon_core::shared::is_html5_attribute;
 use weavon_core::shared::meta_context::meta_to_context;
 use weavon_core::shared::stringify;
 use weavon_core::{Context, Extension, LogMessage, WriterOptions};
-use weavon_html::shared::is_html5_attribute;
 use weavon_layout::literal;
 use weavon_templates::Val;
 
 use crate::inline::url_start;
 use crate::{Wiki, cell_error, depth_error};
-use inlines::{escape_doku, escape_html, jira_args};
+use inlines::{escape_doku, jira_args};
 use lists::{WikiList, ends_with_display_math};
+use weavon_core::shared::{Quotes, escape_html};
 
 pub(crate) fn write(
     wiki: Wiki,
@@ -305,7 +306,7 @@ impl Writer<'_> {
                         } else {
                             weavon_data::concat3(
                                 "<span id=\"",
-                                &(escape_html(&attr.id)),
+                                &(escape_html(&attr.id, Quotes::Double)),
                                 "\"></span>\n",
                             )
                         };
@@ -495,11 +496,15 @@ impl Writer<'_> {
                         ""
                     };
                     let start = attr.get("startFrom").map_or_else(String::new, |start| {
-                        weavon_data::concat3(" start=\"", &(escape_html(start)), "\"")
+                        weavon_data::concat3(
+                            " start=\"",
+                            &(escape_html(start, Quotes::Double)),
+                            "\"",
+                        )
                     });
                     weavon_data::concat_slices(&[
                         "<syntaxhighlight lang=\"",
-                        &escape_html(lang),
+                        &escape_html(lang, Quotes::Double),
                         "\"",
                         line,
                         &start,
@@ -513,11 +518,17 @@ impl Writer<'_> {
                     } else {
                         weavon_data::concat3(
                             " class=\"",
-                            &(escape_html(&attr.classes.join(" "))),
+                            &(escape_html(&attr.classes.join(" "), Quotes::Double)),
                             "\"",
                         )
                     };
-                    weavon_data::concat5("<pre", &class, ">", &(escape_html(code)), "</pre>\n")
+                    weavon_data::concat5(
+                        "<pre",
+                        &class,
+                        ">",
+                        &(escape_html(code, Quotes::Double)),
+                        "</pre>\n",
+                    )
                 }
             }
             Wiki::Doku => {
@@ -1010,13 +1021,18 @@ fn alignment_name(align: Alignment) -> Option<&'static str> {
 fn html_attr(attr: &Attr) -> String {
     let mut out = String::new();
     if !attr.id.is_empty() {
-        weavon_data::push3(&mut out, " id=\"", &escape_html(&attr.id), "\"");
+        weavon_data::push3(
+            &mut out,
+            " id=\"",
+            &escape_html(&attr.id, Quotes::Double),
+            "\"",
+        );
     }
     if !attr.classes.is_empty() {
         weavon_data::push3(
             &mut out,
             " class=\"",
-            &(escape_html(&attr.classes.join(" "))),
+            &(escape_html(&attr.classes.join(" "), Quotes::Double)),
             "\"",
         );
     }
@@ -1028,9 +1044,9 @@ fn html_attr(attr: &Attr) -> String {
             &[
                 " ",
                 prefix,
-                &escape_html(key),
+                &escape_html(key, Quotes::Double),
                 "=\"",
-                &escape_html(value),
+                &escape_html(value, Quotes::Double),
                 "\"",
             ],
         );

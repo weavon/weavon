@@ -1,0 +1,1893 @@
+# OMML fragments for omml_diff.py, one equation on each line.
+# Text runs
+<m:r><m:t>x</m:t></m:r>
+<m:r><m:t>xy</m:t></m:r>
+<m:r><m:t>x+y=2</m:t></m:r>
+<m:r><m:t>12.5</m:t></m:r>
+<m:r><m:t>sin</m:t></m:r>
+<m:r><m:t>a b</m:t></m:r>
+<m:r><m:t>% non-concentrated fvnl</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>x</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>max</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>a b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="b"/></m:rPr><m:t>x</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="bi"/></m:rPr><m:t>x</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="i"/></m:rPr><m:t>x</m:t></m:r>
+<m:r><m:rPr><m:scr m:val="double-struck"/></m:rPr><m:t>R</m:t></m:r>
+<m:r><m:rPr><m:scr m:val="script"/></m:rPr><m:t>L</m:t></m:r>
+<m:r><m:rPr><m:scr m:val="fraktur"/></m:rPr><m:t>g</m:t></m:r>
+<m:r><m:rPr><m:scr m:val="sans-serif"/></m:rPr><m:t>x</m:t></m:r>
+<m:r><m:rPr><m:scr m:val="monospace"/></m:rPr><m:t>x</m:t></m:r>
+<m:r><m:rPr><m:nor/></m:rPr><m:t>if x</m:t></m:r>
+<m:r><m:rPr><m:lit/></m:rPr><m:t>x</m:t></m:r>
+<m:r><m:t>α+β</m:t></m:r>
+<m:r><m:t>∑∫∞≤≥≠±×÷→</m:t></m:r>
+<m:r><m:t>a,b;c:d</m:t></m:r>
+<m:r><m:t>{x}</m:t></m:r>
+<m:r><m:t>#&amp;$_^~\</m:t></m:r>
+<m:r><m:t>x</m:t></m:r><m:r><m:t>y</m:t></m:r>
+<m:r><m:t>2</m:t></m:r><m:r><m:t>x</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>d</m:t></m:r><m:r><m:t>x</m:t></m:r>
+<m:r><m:t>f(x)</m:t></m:r>
+<m:r><m:t>'</m:t></m:r>
+<m:r><m:t>x′</m:t></m:r>
+<m:r><m:t>-x</m:t></m:r>
+<m:r><m:t>a−b</m:t></m:r>
+# Fractions
+<m:f><m:num><m:r><m:t>a</m:t></m:r></m:num><m:den><m:r><m:t>b</m:t></m:r></m:den></m:f>
+<m:f><m:fPr><m:type m:val="lin"/></m:fPr><m:num><m:r><m:t>a</m:t></m:r></m:num><m:den><m:r><m:t>b</m:t></m:r></m:den></m:f>
+<m:f><m:fPr><m:type m:val="skw"/></m:fPr><m:num><m:r><m:t>a</m:t></m:r></m:num><m:den><m:r><m:t>b</m:t></m:r></m:den></m:f>
+<m:f><m:fPr><m:type m:val="noBar"/></m:fPr><m:num><m:r><m:t>a</m:t></m:r></m:num><m:den><m:r><m:t>b</m:t></m:r></m:den></m:f>
+<m:f><m:num><m:r><m:t>a+b</m:t></m:r></m:num><m:den><m:r><m:t>2c</m:t></m:r></m:den></m:f>
+# Scripts
+<m:sSup><m:e><m:r><m:t>x</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup>
+<m:sSub><m:e><m:r><m:t>x</m:t></m:r></m:e><m:sub><m:r><m:t>i</m:t></m:r></m:sub></m:sSub>
+<m:sSubSup><m:e><m:r><m:t>x</m:t></m:r></m:e><m:sub><m:r><m:t>i</m:t></m:r></m:sub><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSubSup>
+<m:sSup><m:e><m:r><m:t>ab</m:t></m:r></m:e><m:sup><m:r><m:t>n+1</m:t></m:r></m:sup></m:sSup>
+<m:sPre><m:sub><m:r><m:t>1</m:t></m:r></m:sub><m:sup><m:r><m:t>2</m:t></m:r></m:sup><m:e><m:r><m:t>X</m:t></m:r></m:e></m:sPre>
+<m:sSup><m:e><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>e</m:t></m:r></m:e><m:sup><m:r><m:t>x</m:t></m:r></m:sup></m:sSup>
+# Radicals
+<m:rad><m:radPr><m:degHide m:val="1"/></m:radPr><m:deg/><m:e><m:r><m:t>x</m:t></m:r></m:e></m:rad>
+<m:rad><m:deg><m:r><m:t>3</m:t></m:r></m:deg><m:e><m:r><m:t>x</m:t></m:r></m:e></m:rad>
+<m:rad><m:deg/><m:e><m:r><m:t>x+1</m:t></m:r></m:e></m:rad>
+# Delimiters
+<m:d><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="["/><m:endChr m:val="]"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="{"/><m:endChr m:val="}"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="|"/><m:endChr m:val="|"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="⟨"/><m:endChr m:val="⟩"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="{"/><m:endChr m:val=""/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d>
+<m:d><m:e><m:r><m:t>a</m:t></m:r></m:e><m:e><m:r><m:t>b</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:sepChr m:val=";"/></m:dPr><m:e><m:r><m:t>a</m:t></m:r></m:e><m:e><m:r><m:t>b</m:t></m:r></m:e></m:d>
+<m:d><m:e><m:f><m:num><m:r><m:t>a</m:t></m:r></m:num><m:den><m:r><m:t>b</m:t></m:r></m:den></m:f></m:e></m:d>
+# N-ary operators
+<m:nary><m:naryPr><m:chr m:val="∑"/></m:naryPr><m:sub><m:r><m:t>i=1</m:t></m:r></m:sub><m:sup><m:r><m:t>n</m:t></m:r></m:sup><m:e><m:r><m:t>i</m:t></m:r></m:e></m:nary>
+<m:nary><m:sub><m:r><m:t>0</m:t></m:r></m:sub><m:sup><m:r><m:t>1</m:t></m:r></m:sup><m:e><m:r><m:t>f</m:t></m:r></m:e></m:nary>
+<m:nary><m:naryPr><m:limLoc m:val="subSup"/></m:naryPr><m:sub><m:r><m:t>0</m:t></m:r></m:sub><m:sup><m:r><m:t>1</m:t></m:r></m:sup><m:e><m:r><m:t>x</m:t></m:r></m:e></m:nary>
+<m:nary><m:naryPr><m:chr m:val="∏"/><m:limLoc m:val="undOvr"/></m:naryPr><m:sub><m:r><m:t>k</m:t></m:r></m:sub><m:sup><m:r><m:t>n</m:t></m:r></m:sup><m:e><m:r><m:t>k</m:t></m:r></m:e></m:nary>
+<m:nary><m:naryPr><m:chr m:val="∮"/><m:subHide m:val="1"/><m:supHide m:val="1"/></m:naryPr><m:sub/><m:sup/><m:e><m:r><m:t>F</m:t></m:r></m:e></m:nary>
+<m:nary><m:naryPr><m:chr m:val="⋃"/></m:naryPr><m:sub><m:r><m:t>i</m:t></m:r></m:sub><m:sup/><m:e><m:r><m:t>A</m:t></m:r></m:e></m:nary>
+# Functions and limits
+<m:func><m:fName><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>sin</m:t></m:r></m:fName><m:e><m:r><m:t>x</m:t></m:r></m:e></m:func>
+<m:func><m:fName><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>log</m:t></m:r></m:fName><m:e><m:d><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d></m:e></m:func>
+<m:func><m:fName><m:limLow><m:e><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>lim</m:t></m:r></m:e><m:lim><m:r><m:t>x→0</m:t></m:r></m:lim></m:limLow></m:fName><m:e><m:r><m:t>f</m:t></m:r></m:e></m:func>
+<m:func><m:fName><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>foo</m:t></m:r></m:fName><m:e><m:r><m:t>x</m:t></m:r></m:e></m:func>
+<m:limUpp><m:e><m:r><m:t>x</m:t></m:r></m:e><m:lim><m:r><m:t>y</m:t></m:r></m:lim></m:limUpp>
+<m:limLow><m:e><m:r><m:t>x</m:t></m:r></m:e><m:lim><m:r><m:t>y</m:t></m:r></m:lim></m:limLow>
+# Accents and bars
+<m:acc><m:e><m:r><m:t>x</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="&#x303;"/></m:accPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="&#x305;"/></m:accPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="&#x20D7;"/></m:accPr><m:e><m:r><m:t>v</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="&#x307;"/></m:accPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:acc>
+<m:bar><m:e><m:r><m:t>x</m:t></m:r></m:e></m:bar>
+<m:bar><m:barPr><m:pos m:val="bot"/></m:barPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:bar>
+<m:groupChr><m:e><m:r><m:t>a+b</m:t></m:r></m:e></m:groupChr>
+<m:groupChr><m:groupChrPr><m:chr m:val="⏞"/><m:pos m:val="top"/></m:groupChrPr><m:e><m:r><m:t>a+b</m:t></m:r></m:e></m:groupChr>
+<m:borderBox><m:e><m:r><m:t>x</m:t></m:r></m:e></m:borderBox>
+<m:box><m:e><m:r><m:t>x</m:t></m:r></m:e></m:box>
+# Arrays and matrices
+<m:eqArr><m:e><m:r><m:t>a=1</m:t></m:r></m:e><m:e><m:r><m:t>b=2</m:t></m:r></m:e></m:eqArr>
+<m:eqArr><m:e><m:r><m:t>a</m:t></m:r><m:r><m:t>&amp;=1</m:t></m:r></m:e><m:e><m:r><m:t>b</m:t></m:r><m:r><m:t>&amp;=2</m:t></m:r></m:e></m:eqArr>
+<m:m><m:mr><m:e><m:r><m:t>1</m:t></m:r></m:e><m:e><m:r><m:t>0</m:t></m:r></m:e></m:mr><m:mr><m:e><m:r><m:t>0</m:t></m:r></m:e><m:e><m:r><m:t>1</m:t></m:r></m:e></m:mr></m:m>
+<m:d><m:e><m:m><m:mr><m:e><m:r><m:t>a</m:t></m:r></m:e><m:e><m:r><m:t>b</m:t></m:r></m:e></m:mr></m:m></m:e></m:d>
+# Display
+display <m:r><m:t>E=m</m:t></m:r><m:sSup><m:e><m:r><m:t>c</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup>
+display <m:f><m:num><m:r><m:t>1</m:t></m:r></m:num><m:den><m:r><m:t>2</m:t></m:r></m:den></m:f>
+# Function names and runs
+<m:r><m:t>sinx</m:t></m:r>
+<m:r><m:t>cos x</m:t></m:r>
+<m:r><m:t>log</m:t></m:r>
+<m:r><m:t>lim</m:t></m:r>
+<m:r><m:t>max</m:t></m:r>
+<m:r><m:t>exp</m:t></m:r>
+<m:r><m:t>det</m:t></m:r>
+<m:r><m:t>foo</m:t></m:r>
+<m:r><m:t>ab</m:t></m:r>
+<m:r><m:t>abc d</m:t></m:r>
+<m:r><m:t>x  y</m:t></m:r>
+<m:r><m:t xml:space="preserve"> x</m:t></m:r>
+<m:r><m:t xml:space="preserve">x </m:t></m:r>
+<m:r><m:t>2x</m:t></m:r>
+<m:r><m:t>3.14</m:t></m:r>
+<m:r><m:t>1,000</m:t></m:r>
+<m:r><m:t>1.2.3</m:t></m:r>
+<m:r><m:t>x.y</m:t></m:r>
+<m:r><m:t>a'</m:t></m:r>
+<m:r><m:t>a''</m:t></m:r>
+<m:r><m:t>f'(x)</m:t></m:r>
+<m:r><m:t>→</m:t></m:r>
+<m:r><m:t>∞</m:t></m:r>
+<m:r><m:t>∂f</m:t></m:r>
+<m:r><m:t>∇</m:t></m:r>
+<m:r><m:t>…</m:t></m:r>
+<m:r><m:t>⋯</m:t></m:r>
+<m:r><m:t>°</m:t></m:r>
+<m:r><m:t>∠</m:t></m:r>
+<m:r><m:t>△</m:t></m:r>
+<m:r><m:t>ℏ</m:t></m:r>
+<m:r><m:t>ℓ</m:t></m:r>
+<m:r><m:t>∅</m:t></m:r>
+<m:r><m:t>∀x∃y</m:t></m:r>
+<m:r><m:t>¬p</m:t></m:r>
+<m:r><m:t>x∈A</m:t></m:r>
+<m:r><m:t>A⊂B</m:t></m:r>
+<m:r><m:t>A∪B</m:t></m:r>
+<m:r><m:t>a·b</m:t></m:r>
+<m:r><m:t>a∗b</m:t></m:r>
+<m:r><m:t>a×b</m:t></m:r>
+<m:r><m:t>a/b</m:t></m:r>
+<m:r><m:t>a|b</m:t></m:r>
+<m:r><m:t>a‖b</m:t></m:r>
+<m:r><m:t>!</m:t></m:r>
+<m:r><m:t>?</m:t></m:r>
+<m:r><m:t>"</m:t></m:r>
+<m:r><m:t>@</m:t></m:r>
+<m:r><m:t>&lt;</m:t></m:r>
+<m:r><m:t>&gt;</m:t></m:r>
+<m:r><m:t>≤</m:t></m:r>
+<m:r><m:t>≪</m:t></m:r>
+<m:r><m:t>≫</m:t></m:r>
+<m:r><m:t>∼</m:t></m:r>
+<m:r><m:t>≈</m:t></m:r>
+<m:r><m:t>≅</m:t></m:r>
+<m:r><m:t>≡</m:t></m:r>
+<m:r><m:t>∝</m:t></m:r>
+<m:r><m:t>⊥</m:t></m:r>
+<m:r><m:t>∥</m:t></m:r>
+<m:r><m:t>+-</m:t></m:r>
+<m:r><m:t>=-</m:t></m:r>
+<m:r><m:t>(-1)</m:t></m:r>
+<m:r><m:t>-(x)</m:t></m:r>
+<m:r><m:t>x=-1</m:t></m:r>
+<m:r><m:t>[a,b)</m:t></m:r>
+<m:r><m:t>⟨x⟩</m:t></m:r>
+<m:r><m:t>⌊x⌋</m:t></m:r>
+<m:r><m:t>⌈x⌉</m:t></m:r>
+<m:r><m:t>‰</m:t></m:r>
+<m:r><m:t>Å</m:t></m:r>
+<m:r><m:t>é</m:t></m:r>
+<m:r><m:t>中</m:t></m:r>
+<m:r><m:t>😀</m:t></m:r>
+<m:r><m:t>€</m:t></m:r>
+<m:r><m:t>ab12cd</m:t></m:r>
+<m:r><m:t>x_1</m:t></m:r>
+<m:r><m:t>α_1</m:t></m:r>
+<m:r><m:t>Δx</m:t></m:r>
+<m:r><m:t>dx</m:t></m:r>
+<m:r><m:t>αβ</m:t></m:r>
+<m:r><m:t>ℝ</m:t></m:r>
+<m:r><m:t>𝑥</m:t></m:r>
+<m:r><m:t>𝐱</m:t></m:r>
+<m:r><m:t>𝔤</m:t></m:r>
+<m:r><m:t>ⅆ</m:t></m:r>
+<m:r><m:t>ⅇ</m:t></m:r>
+<m:r><m:t>ⅈ</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>sin</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="b"/></m:rPr><m:t>sin</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="bi"/></m:rPr><m:t>sin</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="i"/></m:rPr><m:t>sin</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>ab</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="b"/></m:rPr><m:t>ab</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="bi"/></m:rPr><m:t>ab</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="i"/></m:rPr><m:t>ab</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>2</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="b"/></m:rPr><m:t>2</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="bi"/></m:rPr><m:t>2</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="i"/></m:rPr><m:t>2</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>α</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="b"/></m:rPr><m:t>α</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="bi"/></m:rPr><m:t>α</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="i"/></m:rPr><m:t>α</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>+</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="b"/></m:rPr><m:t>+</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="bi"/></m:rPr><m:t>+</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="i"/></m:rPr><m:t>+</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>(</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="b"/></m:rPr><m:t>(</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="bi"/></m:rPr><m:t>(</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="i"/></m:rPr><m:t>(</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>sin x</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="b"/></m:rPr><m:t>sin x</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="bi"/></m:rPr><m:t>sin x</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="i"/></m:rPr><m:t>sin x</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>dx</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="b"/></m:rPr><m:t>dx</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="bi"/></m:rPr><m:t>dx</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="i"/></m:rPr><m:t>dx</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>Δ</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="b"/></m:rPr><m:t>Δ</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="bi"/></m:rPr><m:t>Δ</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="i"/></m:rPr><m:t>Δ</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>ℝ</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="b"/></m:rPr><m:t>ℝ</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="bi"/></m:rPr><m:t>ℝ</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="i"/></m:rPr><m:t>ℝ</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>1.5</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="b"/></m:rPr><m:t>1.5</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="bi"/></m:rPr><m:t>1.5</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="i"/></m:rPr><m:t>1.5</m:t></m:r>
+<m:r><m:rPr><m:scr m:val="double-struck"/></m:rPr><m:t>ab</m:t></m:r>
+<m:r><m:rPr><m:scr m:val="double-struck"/></m:rPr><m:t>2</m:t></m:r>
+<m:r><m:rPr><m:scr m:val="double-struck"/></m:rPr><m:t>α</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="double-struck"/></m:rPr><m:t>x</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="double-struck"/></m:rPr><m:t>x</m:t></m:r>
+<m:r><m:rPr><m:scr m:val="script"/></m:rPr><m:t>R</m:t></m:r>
+<m:r><m:rPr><m:scr m:val="script"/></m:rPr><m:t>ab</m:t></m:r>
+<m:r><m:rPr><m:scr m:val="script"/></m:rPr><m:t>2</m:t></m:r>
+<m:r><m:rPr><m:scr m:val="script"/></m:rPr><m:t>α</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="script"/></m:rPr><m:t>x</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="script"/></m:rPr><m:t>x</m:t></m:r>
+<m:r><m:rPr><m:scr m:val="fraktur"/></m:rPr><m:t>R</m:t></m:r>
+<m:r><m:rPr><m:scr m:val="fraktur"/></m:rPr><m:t>ab</m:t></m:r>
+<m:r><m:rPr><m:scr m:val="fraktur"/></m:rPr><m:t>2</m:t></m:r>
+<m:r><m:rPr><m:scr m:val="fraktur"/></m:rPr><m:t>α</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="fraktur"/></m:rPr><m:t>x</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="fraktur"/></m:rPr><m:t>x</m:t></m:r>
+<m:r><m:rPr><m:scr m:val="sans-serif"/></m:rPr><m:t>R</m:t></m:r>
+<m:r><m:rPr><m:scr m:val="sans-serif"/></m:rPr><m:t>ab</m:t></m:r>
+<m:r><m:rPr><m:scr m:val="sans-serif"/></m:rPr><m:t>2</m:t></m:r>
+<m:r><m:rPr><m:scr m:val="sans-serif"/></m:rPr><m:t>α</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="sans-serif"/></m:rPr><m:t>x</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="sans-serif"/></m:rPr><m:t>x</m:t></m:r>
+<m:r><m:rPr><m:scr m:val="monospace"/></m:rPr><m:t>R</m:t></m:r>
+<m:r><m:rPr><m:scr m:val="monospace"/></m:rPr><m:t>ab</m:t></m:r>
+<m:r><m:rPr><m:scr m:val="monospace"/></m:rPr><m:t>2</m:t></m:r>
+<m:r><m:rPr><m:scr m:val="monospace"/></m:rPr><m:t>α</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="monospace"/></m:rPr><m:t>x</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="monospace"/></m:rPr><m:t>x</m:t></m:r>
+<m:r><m:rPr><m:scr m:val="roman"/></m:rPr><m:t>R</m:t></m:r>
+<m:r><m:rPr><m:scr m:val="roman"/></m:rPr><m:t>ab</m:t></m:r>
+<m:r><m:rPr><m:scr m:val="roman"/></m:rPr><m:t>2</m:t></m:r>
+<m:r><m:rPr><m:scr m:val="roman"/></m:rPr><m:t>α</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="roman"/></m:rPr><m:t>x</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="roman"/></m:rPr><m:t>x</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="p"/><m:nor/></m:rPr><m:t>if x</m:t></m:r>
+<m:r><m:rPr><m:lit/></m:rPr><m:t>if x</m:t></m:r>
+<m:r><m:rPr><m:nor/></m:rPr><m:t>a b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="p"/><m:nor/></m:rPr><m:t>a b</m:t></m:r>
+<m:r><m:rPr><m:lit/></m:rPr><m:t>a b</m:t></m:r>
+<m:r><m:rPr><m:nor/></m:rPr><m:t>x_1</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="p"/><m:nor/></m:rPr><m:t>x_1</m:t></m:r>
+<m:r><m:rPr><m:lit/></m:rPr><m:t>x_1</m:t></m:r>
+<m:r><m:rPr><m:nor/></m:rPr><m:t>{}</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="p"/><m:nor/></m:rPr><m:t>{}</m:t></m:r>
+<m:r><m:rPr><m:lit/></m:rPr><m:t>{}</m:t></m:r>
+<m:r><m:rPr><m:nor/></m:rPr><m:t>%</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="p"/><m:nor/></m:rPr><m:t>%</m:t></m:r>
+<m:r><m:rPr><m:lit/></m:rPr><m:t>%</m:t></m:r>
+<m:r><m:rPr><m:nor/></m:rPr><m:t>\</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="p"/><m:nor/></m:rPr><m:t>\</m:t></m:r>
+<m:r><m:rPr><m:lit/></m:rPr><m:t>\</m:t></m:r>
+<m:r><m:rPr><m:nor/></m:rPr><m:t>sin</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="p"/><m:nor/></m:rPr><m:t>sin</m:t></m:r>
+<m:r><m:rPr><m:lit/></m:rPr><m:t>sin</m:t></m:r>
+<m:r><m:rPr><m:nor/></m:rPr><m:t>2</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="p"/><m:nor/></m:rPr><m:t>2</m:t></m:r>
+<m:r><m:rPr><m:lit/></m:rPr><m:t>2</m:t></m:r>
+<m:r><m:rPr><m:nor m:val="0"/></m:rPr><m:t>x</m:t></m:r>
+<m:r><m:rPr><m:nor m:val="off"/></m:rPr><m:t>x</m:t></m:r>
+# Runs with styles
+<m:r><m:rPr><m:sty m:val="b"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="b"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:t>sin</m:t></m:r><m:r><m:t>x</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>sin</m:t></m:r><m:r><m:t>x</m:t></m:r>
+<m:r><m:t>1</m:t></m:r><m:r><m:t>2</m:t></m:r>
+<m:r><m:t>x</m:t></m:r><m:r><m:t>+</m:t></m:r><m:r><m:t>1</m:t></m:r>
+<m:r><m:t>a</m:t></m:r><m:r><m:t xml:space="preserve"> </m:t></m:r><m:r><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="i"/></m:rPr><m:t>x</m:t></m:r><m:r><m:rPr><m:sty m:val="i"/></m:rPr><m:t>y</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>lim</m:t></m:r><m:r><m:t>x</m:t></m:r>
+<m:r><m:t>+</m:t></m:r><m:r><m:t>-</m:t></m:r>
+<m:r><m:t>x</m:t></m:r><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>=</m:t></m:r><m:r><m:t>1</m:t></m:r>
+<m:d><m:dPr><m:begChr m:val="("/><m:endChr m:val=")"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="("/><m:endChr m:val=")"/></m:dPr><m:e><m:f><m:num><m:r><m:t>a</m:t></m:r></m:num><m:den><m:r><m:t>b</m:t></m:r></m:den></m:f></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="["/><m:endChr m:val="]"/></m:dPr><m:e><m:f><m:num><m:r><m:t>a</m:t></m:r></m:num><m:den><m:r><m:t>b</m:t></m:r></m:den></m:f></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="{"/><m:endChr m:val="}"/></m:dPr><m:e><m:f><m:num><m:r><m:t>a</m:t></m:r></m:num><m:den><m:r><m:t>b</m:t></m:r></m:den></m:f></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="|"/><m:endChr m:val="|"/></m:dPr><m:e><m:f><m:num><m:r><m:t>a</m:t></m:r></m:num><m:den><m:r><m:t>b</m:t></m:r></m:den></m:f></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="‖"/><m:endChr m:val="‖"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="‖"/><m:endChr m:val="‖"/></m:dPr><m:e><m:f><m:num><m:r><m:t>a</m:t></m:r></m:num><m:den><m:r><m:t>b</m:t></m:r></m:den></m:f></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="⟨"/><m:endChr m:val="⟩"/></m:dPr><m:e><m:f><m:num><m:r><m:t>a</m:t></m:r></m:num><m:den><m:r><m:t>b</m:t></m:r></m:den></m:f></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="⌊"/><m:endChr m:val="⌋"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="⌊"/><m:endChr m:val="⌋"/></m:dPr><m:e><m:f><m:num><m:r><m:t>a</m:t></m:r></m:num><m:den><m:r><m:t>b</m:t></m:r></m:den></m:f></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="⌈"/><m:endChr m:val="⌉"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="⌈"/><m:endChr m:val="⌉"/></m:dPr><m:e><m:f><m:num><m:r><m:t>a</m:t></m:r></m:num><m:den><m:r><m:t>b</m:t></m:r></m:den></m:f></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="["/><m:endChr m:val="["/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="["/><m:endChr m:val="["/></m:dPr><m:e><m:f><m:num><m:r><m:t>a</m:t></m:r></m:num><m:den><m:r><m:t>b</m:t></m:r></m:den></m:f></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="]"/><m:endChr m:val="["/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="]"/><m:endChr m:val="["/></m:dPr><m:e><m:f><m:num><m:r><m:t>a</m:t></m:r></m:num><m:den><m:r><m:t>b</m:t></m:r></m:den></m:f></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="("/><m:endChr m:val="]"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="("/><m:endChr m:val="]"/></m:dPr><m:e><m:f><m:num><m:r><m:t>a</m:t></m:r></m:num><m:den><m:r><m:t>b</m:t></m:r></m:den></m:f></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val=""/><m:endChr m:val="|"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val=""/><m:endChr m:val="|"/></m:dPr><m:e><m:f><m:num><m:r><m:t>a</m:t></m:r></m:num><m:den><m:r><m:t>b</m:t></m:r></m:den></m:f></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="|"/><m:endChr m:val=""/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="|"/><m:endChr m:val=""/></m:dPr><m:e><m:f><m:num><m:r><m:t>a</m:t></m:r></m:num><m:den><m:r><m:t>b</m:t></m:r></m:den></m:f></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val=""/><m:endChr m:val=""/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val=""/><m:endChr m:val=""/></m:dPr><m:e><m:f><m:num><m:r><m:t>a</m:t></m:r></m:num><m:den><m:r><m:t>b</m:t></m:r></m:den></m:f></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="/"/><m:endChr m:val="\"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="/"/><m:endChr m:val="\"/></m:dPr><m:e><m:f><m:num><m:r><m:t>a</m:t></m:r></m:num><m:den><m:r><m:t>b</m:t></m:r></m:den></m:f></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="↑"/><m:endChr m:val="↓"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="↑"/><m:endChr m:val="↓"/></m:dPr><m:e><m:f><m:num><m:r><m:t>a</m:t></m:r></m:num><m:den><m:r><m:t>b</m:t></m:r></m:den></m:f></m:e></m:d>
+<m:d><m:e><m:r><m:t>x</m:t></m:r><m:r><m:t>+</m:t></m:r><m:r><m:t>1</m:t></m:r></m:e></m:d>
+<m:d><m:e><m:sSup><m:e><m:r><m:t>x</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup></m:e></m:d>
+<m:d><m:e><m:sSub><m:e><m:r><m:t>x</m:t></m:r></m:e><m:sub><m:r><m:t>i</m:t></m:r></m:sub></m:sSub></m:e></m:d>
+<m:d><m:e><m:r><m:t>2</m:t></m:r></m:e><m:e><m:f><m:num><m:r><m:t>a</m:t></m:r></m:num><m:den><m:r><m:t>b</m:t></m:r></m:den></m:f></m:e></m:d>
+<m:d><m:e><m:r><m:t>sin</m:t></m:r></m:e></m:d>
+<m:d><m:e><m:d><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d></m:e></m:d>
+<m:d><m:e><m:d><m:e><m:f><m:num><m:r><m:t>a</m:t></m:r></m:num><m:den><m:r><m:t>b</m:t></m:r></m:den></m:f></m:e></m:d></m:e></m:d>
+<m:d><m:e><m:r><m:t>1</m:t></m:r></m:e></m:d>
+<m:d><m:e><m:r><m:t>α</m:t></m:r></m:e></m:d>
+<m:d><m:e><m:r><m:t>x y</m:t></m:r></m:e></m:d>
+<m:d><m:e><m:r><m:t>x</m:t></m:r></m:e><m:e><m:r><m:t>a</m:t></m:r></m:e></m:d>
+<m:d><m:e><m:r><m:t>x</m:t></m:r></m:e><m:e><m:r><m:t>a</m:t></m:r></m:e><m:e><m:r><m:t>b</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:sepChr m:val=","/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e><m:e><m:r><m:t>a</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:sepChr m:val=""/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e><m:e><m:r><m:t>a</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:sepChr m:val="‖"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e><m:e><m:r><m:t>a</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:sepChr m:val="∣"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e><m:e><m:r><m:t>a</m:t></m:r></m:e></m:d>
+<m:d><m:e><m:f><m:num><m:r><m:t>a</m:t></m:r></m:num><m:den><m:r><m:t>b</m:t></m:r></m:den></m:f></m:e><m:e><m:r><m:t>a</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="("/><m:endChr m:val=")"/><m:grow m:val="0"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d>
+<m:d><m:e></m:e></m:d>
+<m:d><m:e><m:r><m:t>x</m:t></m:r></m:e><m:e><m:r><m:t></m:t></m:r></m:e></m:d>
+<m:f><m:num><m:r><m:t>a+b</m:t></m:r></m:num><m:den><m:r><m:t>2</m:t></m:r></m:den></m:f>
+<m:f><m:num><m:f><m:num><m:r><m:t>a</m:t></m:r></m:num><m:den><m:r><m:t>b</m:t></m:r></m:den></m:f></m:num><m:den><m:r><m:t>b</m:t></m:r></m:den></m:f>
+<m:f><m:fPr><m:type m:val="bar"/></m:fPr><m:num><m:r><m:t>a</m:t></m:r></m:num><m:den><m:r><m:t>b</m:t></m:r></m:den></m:f>
+<m:f><m:fPr><m:type m:val="bar"/></m:fPr><m:num><m:r><m:t>a+b</m:t></m:r></m:num><m:den><m:r><m:t>2</m:t></m:r></m:den></m:f>
+<m:f><m:fPr><m:type m:val="bar"/></m:fPr><m:num><m:f><m:num><m:r><m:t>a</m:t></m:r></m:num><m:den><m:r><m:t>b</m:t></m:r></m:den></m:f></m:num><m:den><m:r><m:t>b</m:t></m:r></m:den></m:f>
+<m:f><m:fPr><m:type m:val="lin"/></m:fPr><m:num><m:r><m:t>a+b</m:t></m:r></m:num><m:den><m:r><m:t>2</m:t></m:r></m:den></m:f>
+<m:f><m:fPr><m:type m:val="lin"/></m:fPr><m:num><m:f><m:num><m:r><m:t>a</m:t></m:r></m:num><m:den><m:r><m:t>b</m:t></m:r></m:den></m:f></m:num><m:den><m:r><m:t>b</m:t></m:r></m:den></m:f>
+<m:f><m:fPr><m:type m:val="skw"/></m:fPr><m:num><m:r><m:t>a+b</m:t></m:r></m:num><m:den><m:r><m:t>2</m:t></m:r></m:den></m:f>
+<m:f><m:fPr><m:type m:val="skw"/></m:fPr><m:num><m:f><m:num><m:r><m:t>a</m:t></m:r></m:num><m:den><m:r><m:t>b</m:t></m:r></m:den></m:f></m:num><m:den><m:r><m:t>b</m:t></m:r></m:den></m:f>
+<m:f><m:fPr><m:type m:val="noBar"/></m:fPr><m:num><m:r><m:t>a+b</m:t></m:r></m:num><m:den><m:r><m:t>2</m:t></m:r></m:den></m:f>
+<m:f><m:fPr><m:type m:val="noBar"/></m:fPr><m:num><m:f><m:num><m:r><m:t>a</m:t></m:r></m:num><m:den><m:r><m:t>b</m:t></m:r></m:den></m:f></m:num><m:den><m:r><m:t>b</m:t></m:r></m:den></m:f>
+<m:d><m:e><m:f><m:fPr><m:type m:val="noBar"/></m:fPr><m:num><m:r><m:t>a</m:t></m:r></m:num><m:den><m:r><m:t>b</m:t></m:r></m:den></m:f></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="["/><m:endChr m:val="]"/></m:dPr><m:e><m:f><m:fPr><m:type m:val="noBar"/></m:fPr><m:num><m:r><m:t>a</m:t></m:r></m:num><m:den><m:r><m:t>b</m:t></m:r></m:den></m:f></m:e></m:d>
+<m:r><m:t>2</m:t></m:r><m:f><m:num><m:r><m:t>a</m:t></m:r></m:num><m:den><m:r><m:t>b</m:t></m:r></m:den></m:f>
+<m:sSup><m:e><m:r><m:t>ab</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup>
+<m:sSup><m:e><m:r><m:t>x+1</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup>
+<m:sSup><m:e><m:d><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup>
+<m:sSup><m:e><m:f><m:num><m:r><m:t>a</m:t></m:r></m:num><m:den><m:r><m:t>b</m:t></m:r></m:den></m:f></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup>
+<m:sSup><m:e><m:r><m:t>sin</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup>
+<m:sSup><m:e><m:r><m:t>2</m:t></m:r></m:e><m:sup><m:r><m:t>x</m:t></m:r></m:sup></m:sSup>
+<m:sSup><m:e><m:r><m:t>α</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup>
+<m:sSup><m:e><m:r><m:t>12</m:t></m:r></m:e><m:sup><m:r><m:t>3</m:t></m:r></m:sup></m:sSup>
+<m:sSup><m:e><m:r><m:t>x</m:t></m:r></m:e><m:sup><m:r><m:t>′</m:t></m:r></m:sup></m:sSup>
+<m:sSup><m:e><m:r><m:t>x</m:t></m:r></m:e><m:sup><m:r><m:t>*</m:t></m:r></m:sup></m:sSup>
+<m:sSup><m:e><m:r><m:t></m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup>
+<m:sSup><m:e><m:r><m:t>x</m:t></m:r></m:e><m:sup><m:r><m:t></m:t></m:r></m:sup></m:sSup>
+<m:sSup><m:e><m:sSup><m:e><m:r><m:t>x</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup></m:e><m:sup><m:r><m:t>3</m:t></m:r></m:sup></m:sSup>
+<m:sSub><m:e><m:sSub><m:e><m:r><m:t>x</m:t></m:r></m:e><m:sub><m:r><m:t>i</m:t></m:r></m:sub></m:sSub></m:e><m:sub><m:r><m:t>j</m:t></m:r></m:sub></m:sSub>
+<m:sSup><m:e><m:sSub><m:e><m:r><m:t>x</m:t></m:r></m:e><m:sub><m:r><m:t>i</m:t></m:r></m:sub></m:sSub></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup>
+<m:sSup><m:e><m:r><m:t>x</m:t></m:r></m:e><m:sup><m:r><m:t>a b</m:t></m:r></m:sup></m:sSup>
+<m:sSup><m:e><m:r><m:rPr><m:sty m:val="b"/></m:rPr><m:t>x</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup>
+<m:sSubSup><m:e><m:r><m:t>ab</m:t></m:r></m:e><m:sub><m:r><m:t>i</m:t></m:r></m:sub><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSubSup>
+<m:sSubSup><m:e><m:r><m:t>x</m:t></m:r></m:e><m:sub><m:r><m:t></m:t></m:r></m:sub><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSubSup>
+<m:sSup><m:e><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>x</m:t></m:r><m:r><m:t>y</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup>
+<m:sSup><m:e><m:r><m:t>x</m:t></m:r><m:r><m:t>y</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup>
+<m:sSup><m:e><m:r><m:t>A</m:t></m:r></m:e><m:sup><m:r><m:t>T</m:t></m:r></m:sup></m:sSup>
+<m:sSub><m:e><m:r><m:t>x</m:t></m:r></m:e><m:sub><m:r><m:t>1,2</m:t></m:r></m:sub></m:sSub>
+<m:sPre><m:sub><m:r><m:t></m:t></m:r></m:sub><m:sup><m:r><m:t>2</m:t></m:r></m:sup><m:e><m:r><m:t>X</m:t></m:r></m:e></m:sPre>
+<m:sPre><m:sub><m:r><m:t>1</m:t></m:r></m:sub><m:sup><m:r><m:t></m:t></m:r></m:sup><m:e><m:r><m:t>XY</m:t></m:r></m:e></m:sPre>
+<m:r><m:t>a</m:t></m:r><m:sPre><m:sub><m:r><m:t>1</m:t></m:r></m:sub><m:sup><m:r><m:t>2</m:t></m:r></m:sup><m:e><m:r><m:t>X</m:t></m:r></m:e></m:sPre>
+<m:r><m:rPr><m:scr m:val="roman"/></m:rPr><m:t>x</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="roman"/></m:rPr><m:t>x</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="roman"/></m:rPr><m:t>x</m:t></m:r>
+<m:r><m:rPr><m:scr m:val="script"/></m:rPr><m:t>x</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="script"/></m:rPr><m:t>x</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="script"/></m:rPr><m:t>x</m:t></m:r>
+<m:r><m:rPr><m:scr m:val="fraktur"/></m:rPr><m:t>x</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="fraktur"/></m:rPr><m:t>x</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="fraktur"/></m:rPr><m:t>x</m:t></m:r>
+<m:r><m:rPr><m:scr m:val="double-struck"/></m:rPr><m:t>x</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="double-struck"/></m:rPr><m:t>x</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="double-struck"/></m:rPr><m:t>x</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="sans-serif"/></m:rPr><m:t>x</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="sans-serif"/></m:rPr><m:t>x</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="monospace"/></m:rPr><m:t>x</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="monospace"/></m:rPr><m:t>x</m:t></m:r>
+<m:r><m:t>a&#x2009;b</m:t></m:r>
+<m:r><m:t>a&#x200A;b</m:t></m:r>
+<m:r><m:t>a&#x200B;b</m:t></m:r>
+<m:r><m:t>a&#x2005;b</m:t></m:r>
+<m:r><m:t>a&#xA0;b</m:t></m:r>
+<m:r><m:t>a&#x2004;b</m:t></m:r>
+<m:r><m:t>a&#x205F;b</m:t></m:r>
+<m:r><m:t>a&#x2001;b</m:t></m:r>
+<m:r><m:t>a&#x2003;b</m:t></m:r>
+<m:r><m:t>a&#x2000;b</m:t></m:r>
+<m:r><m:t>a&#x2002;b</m:t></m:r>
+<m:r><m:t>a&#x2006;b</m:t></m:r>
+<m:r><m:t>a&#x2007;b</m:t></m:r>
+<m:r><m:t>a&#x2008;b</m:t></m:r>
+<m:r><m:t>a&#x202F;b</m:t></m:r>
+<m:r><m:t>a&#x3000;b</m:t></m:r>
+<m:r><m:t>a&#x9;b</m:t></m:r>
+<m:r><m:t>xℝ</m:t></m:r>
+<m:sSup><m:e><m:r><m:t>x</m:t></m:r></m:e><m:sup><m:r><m:t>ℝ</m:t></m:r></m:sup></m:sSup>
+<m:sSup><m:e><m:r><m:t>ℝ</m:t></m:r></m:e><m:sup><m:r><m:t>n</m:t></m:r></m:sup></m:sSup>
+<m:r><m:t>ℝ</m:t></m:r><m:r><m:t>x</m:t></m:r>
+<m:f><m:num><m:r><m:t>ℝ</m:t></m:r></m:num><m:den><m:r><m:t>b</m:t></m:r></m:den></m:f>
+<m:r><m:t>a∣b</m:t></m:r>
+<m:r><m:t>ℕℤℚℂ</m:t></m:r>
+<m:r><m:t>ℋℒℱ</m:t></m:r>
+<m:r><m:t>ℭ</m:t></m:r>
+<m:r><m:t>°C</m:t></m:r>
+<m:r><m:t>x°</m:t></m:r>
+<m:sSup><m:e><m:r><m:t>x</m:t></m:r></m:e><m:sup><m:r><m:t>°</m:t></m:r></m:sup></m:sSup>
+<m:r><m:t>𝒜</m:t></m:r>
+<m:r><m:t>𝓐</m:t></m:r>
+<m:r><m:t>𝔸</m:t></m:r>
+<m:r><m:t>𝖠</m:t></m:r>
+<m:r><m:t>𝙰</m:t></m:r>
+<m:r><m:t>𝟎</m:t></m:r>
+<m:r><m:t>ı</m:t></m:r>
+<m:r><w:t>x</w:t></m:r>
+<m:r><m:t>a</m:t><m:t>b</m:t></m:r>
+<m:r><m:t>a</m:t><m:br/><m:t>b</m:t></m:r>
+<m:r><w:rPr><w:b/></w:rPr><m:t>x</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="zz"/></m:rPr><m:t>x</m:t></m:r>
+<m:r><m:rPr><m:scr m:val="zz"/></m:rPr><m:t>x</m:t></m:r>
+<m:r><m:rPr><m:nor m:val="1"/></m:rPr><m:t>x</m:t></m:r>
+<m:r><m:rPr><m:nor/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:nor/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:nor/></m:rPr><m:t>a</m:t></m:r><m:r><m:t>x</m:t></m:r>
+<m:r><m:rPr><m:nor/></m:rPr><m:t>if</m:t></m:r><m:r><m:t xml:space="preserve"> </m:t></m:r><m:r><m:t>x</m:t></m:r>
+<w:ins><m:r><m:t>x</m:t></m:r></w:ins>
+<w:del><m:r><m:delText>y</m:delText></m:r></w:del>
+<m:r><m:t>x</m:t></m:r><w:bookmarkStart w:id="1" w:name="a"/><m:r><m:t>y</m:t></m:r>
+<m:ctrlPr/><m:r><m:t>x</m:t></m:r>
+<m:sSup><m:sSupPr><m:ctrlPr/></m:sSupPr><m:e><m:r><m:t>x</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup>
+<m:r><m:t></m:t></m:r>
+<m:r><m:t xml:space="preserve"> </m:t></m:r>
+<m:f><m:num></m:num><m:den></m:den></m:f>
+<m:sSup></m:sSup>
+<m:d><m:dPr><m:begChr/><m:endChr/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d>
+<m:rad><m:e><m:r><m:t>x</m:t></m:r></m:e></m:rad>
+<m:rad><m:deg><m:r><m:t></m:t></m:r></m:deg><m:e><m:r><m:t>x</m:t></m:r></m:e></m:rad>
+<m:rad><m:radPr><m:degHide m:val="0"/></m:radPr><m:deg/><m:e><m:r><m:t>x</m:t></m:r></m:e></m:rad>
+<m:rad><m:radPr><m:degHide/></m:radPr><m:deg><m:r><m:t>3</m:t></m:r></m:deg><m:e><m:r><m:t>x</m:t></m:r></m:e></m:rad>
+<m:rad><m:deg><m:r><m:t>n+1</m:t></m:r></m:deg><m:e><m:r><m:t>ab</m:t></m:r></m:e></m:rad>
+display <m:r><m:t>x</m:t></m:r>
+display <m:f><m:num><m:r><m:t>a</m:t></m:r></m:num><m:den><m:r><m:t>b</m:t></m:r></m:den></m:f>
+display <m:sSup><m:e><m:r><m:t>x</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup>
+display <m:limLow><m:e><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>lim</m:t></m:r></m:e><m:lim><m:r><m:t>n</m:t></m:r></m:lim></m:limLow>
+display <m:limLow><m:e><m:r><m:t>x</m:t></m:r></m:e><m:lim><m:r><m:t>y</m:t></m:r></m:lim></m:limLow>
+display <m:nary><m:naryPr><m:chr m:val="∑"/></m:naryPr><m:sub><m:r><m:t>i</m:t></m:r></m:sub><m:sup><m:r><m:t>n</m:t></m:r></m:sup><m:e><m:r><m:t>x</m:t></m:r></m:e></m:nary>
+display <m:d><m:e><m:f><m:num><m:r><m:t>a</m:t></m:r></m:num><m:den><m:r><m:t>b</m:t></m:r></m:den></m:f></m:e></m:d>
+display <m:r><m:t>a</m:t></m:r><m:r><m:t xml:space="preserve"> </m:t></m:r><m:r><m:t>b</m:t></m:r>
+# Signs, fractions and scripts
+<m:sSup><m:e><m:r><m:t>x</m:t></m:r></m:e><m:sup><m:r><m:t>-1</m:t></m:r></m:sup></m:sSup>
+<m:f><m:num><m:r><m:t>-a</m:t></m:r></m:num><m:den><m:r><m:t>b</m:t></m:r></m:den></m:f>
+<m:d><m:e><m:r><m:t>-1</m:t></m:r></m:e></m:d>
+<m:r><m:t>-</m:t></m:r>
+<m:r><m:t>x-</m:t></m:r>
+<m:r><m:t xml:space="preserve"> - </m:t></m:r>
+<m:d><m:e><m:r><m:rPr><m:sty m:val="b"/></m:rPr><m:t>x</m:t></m:r></m:e></m:d>
+<m:d><m:e><m:r><m:rPr><m:nor/></m:rPr><m:t>a</m:t></m:r></m:e></m:d>
+<m:d><m:e><m:r><m:t>∞</m:t></m:r></m:e></m:d>
+<m:d><m:e><m:r><m:t>1.5</m:t></m:r></m:e></m:d>
+<m:d><m:e><m:r><m:t>x'</m:t></m:r></m:e></m:d>
+<m:d><m:e><m:r><m:t>x,y</m:t></m:r></m:e></m:d>
+<m:d><m:e><m:r><m:t>ℝ</m:t></m:r></m:e></m:d>
+<m:d><m:e><m:r><m:t>𝐱</m:t></m:r></m:e></m:d>
+<m:d><m:e><m:r><m:t>°</m:t></m:r></m:e></m:d>
+<m:d><m:e><m:r><m:t>…</m:t></m:r></m:e></m:d>
+<m:d><m:e><m:r><m:t>x+-y</m:t></m:r></m:e></m:d>
+<m:d><m:e><m:r><m:t>→</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="("/><m:endChr m:val=")"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d><m:r><m:t>y</m:t></m:r>
+<m:r><m:t>y</m:t></m:r><m:d><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d>
+<m:d><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d><m:d><m:e><m:r><m:t>y</m:t></m:r></m:e></m:d>
+<m:d><m:e><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>sin</m:t></m:r><m:r><m:t>x</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="{"/><m:endChr m:val="}"/></m:dPr><m:e><m:f><m:fPr><m:type m:val="noBar"/></m:fPr><m:num><m:r><m:t>a</m:t></m:r></m:num><m:den><m:r><m:t>b</m:t></m:r></m:den></m:f></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="|"/><m:endChr m:val="|"/></m:dPr><m:e><m:f><m:fPr><m:type m:val="noBar"/></m:fPr><m:num><m:r><m:t>a</m:t></m:r></m:num><m:den><m:r><m:t>b</m:t></m:r></m:den></m:f></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val=""/><m:endChr m:val=""/></m:dPr><m:e><m:f><m:fPr><m:type m:val="noBar"/></m:fPr><m:num><m:r><m:t>a</m:t></m:r></m:num><m:den><m:r><m:t>b</m:t></m:r></m:den></m:f></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="["/><m:endChr m:val=")"/></m:dPr><m:e><m:f><m:fPr><m:type m:val="noBar"/></m:fPr><m:num><m:r><m:t>a</m:t></m:r></m:num><m:den><m:r><m:t>b</m:t></m:r></m:den></m:f></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="⟨"/><m:endChr m:val="⟩"/></m:dPr><m:e><m:f><m:fPr><m:type m:val="noBar"/></m:fPr><m:num><m:r><m:t>a</m:t></m:r></m:num><m:den><m:r><m:t>b</m:t></m:r></m:den></m:f></m:e></m:d>
+<m:d><m:e><m:f><m:fPr><m:type m:val="noBar"/></m:fPr><m:num><m:r><m:t>a</m:t></m:r></m:num><m:den><m:r><m:t>b</m:t></m:r></m:den></m:f></m:e><m:e><m:r><m:t>a</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:grow m:val="0"/></m:dPr><m:e><m:f><m:fPr><m:type m:val="noBar"/></m:fPr><m:num><m:r><m:t>a</m:t></m:r></m:num><m:den><m:r><m:t>b</m:t></m:r></m:den></m:f></m:e></m:d>
+<m:d><m:e><m:f><m:fPr><m:type m:val="noBar"/></m:fPr><m:num><m:r><m:t>a</m:t></m:r></m:num><m:den><m:r><m:t>b</m:t></m:r></m:den></m:f><m:r><m:t>x</m:t></m:r></m:e></m:d>
+<m:nary><m:sub><m:r><m:t>i</m:t></m:r></m:sub><m:sup><m:r><m:t>n</m:t></m:r></m:sup><m:e><m:r><m:t>x</m:t></m:r></m:e></m:nary>
+<m:nary><m:naryPr><m:chr m:val="∑"/></m:naryPr><m:sub><m:r><m:t>i</m:t></m:r></m:sub><m:sup><m:r><m:t>n</m:t></m:r></m:sup><m:e><m:r><m:t>x</m:t></m:r></m:e></m:nary>
+<m:nary><m:naryPr><m:chr m:val="∏"/></m:naryPr><m:sub><m:r><m:t>i</m:t></m:r></m:sub><m:sup><m:r><m:t>n</m:t></m:r></m:sup><m:e><m:r><m:t>x</m:t></m:r></m:e></m:nary>
+<m:nary><m:naryPr><m:chr m:val="∐"/></m:naryPr><m:sub><m:r><m:t>i</m:t></m:r></m:sub><m:sup><m:r><m:t>n</m:t></m:r></m:sup><m:e><m:r><m:t>x</m:t></m:r></m:e></m:nary>
+<m:nary><m:naryPr><m:chr m:val="∫"/></m:naryPr><m:sub><m:r><m:t>i</m:t></m:r></m:sub><m:sup><m:r><m:t>n</m:t></m:r></m:sup><m:e><m:r><m:t>x</m:t></m:r></m:e></m:nary>
+<m:nary><m:naryPr><m:chr m:val="∬"/></m:naryPr><m:sub><m:r><m:t>i</m:t></m:r></m:sub><m:sup><m:r><m:t>n</m:t></m:r></m:sup><m:e><m:r><m:t>x</m:t></m:r></m:e></m:nary>
+<m:nary><m:naryPr><m:chr m:val="∭"/></m:naryPr><m:sub><m:r><m:t>i</m:t></m:r></m:sub><m:sup><m:r><m:t>n</m:t></m:r></m:sup><m:e><m:r><m:t>x</m:t></m:r></m:e></m:nary>
+<m:nary><m:naryPr><m:chr m:val="∮"/></m:naryPr><m:sub><m:r><m:t>i</m:t></m:r></m:sub><m:sup><m:r><m:t>n</m:t></m:r></m:sup><m:e><m:r><m:t>x</m:t></m:r></m:e></m:nary>
+<m:nary><m:naryPr><m:chr m:val="∯"/></m:naryPr><m:sub><m:r><m:t>i</m:t></m:r></m:sub><m:sup><m:r><m:t>n</m:t></m:r></m:sup><m:e><m:r><m:t>x</m:t></m:r></m:e></m:nary>
+<m:nary><m:naryPr><m:chr m:val="∰"/></m:naryPr><m:sub><m:r><m:t>i</m:t></m:r></m:sub><m:sup><m:r><m:t>n</m:t></m:r></m:sup><m:e><m:r><m:t>x</m:t></m:r></m:e></m:nary>
+<m:nary><m:naryPr><m:chr m:val="⋃"/></m:naryPr><m:sub><m:r><m:t>i</m:t></m:r></m:sub><m:sup><m:r><m:t>n</m:t></m:r></m:sup><m:e><m:r><m:t>x</m:t></m:r></m:e></m:nary>
+<m:nary><m:naryPr><m:chr m:val="⋂"/></m:naryPr><m:sub><m:r><m:t>i</m:t></m:r></m:sub><m:sup><m:r><m:t>n</m:t></m:r></m:sup><m:e><m:r><m:t>x</m:t></m:r></m:e></m:nary>
+<m:nary><m:naryPr><m:chr m:val="⋁"/></m:naryPr><m:sub><m:r><m:t>i</m:t></m:r></m:sub><m:sup><m:r><m:t>n</m:t></m:r></m:sup><m:e><m:r><m:t>x</m:t></m:r></m:e></m:nary>
+<m:nary><m:naryPr><m:chr m:val="⋀"/></m:naryPr><m:sub><m:r><m:t>i</m:t></m:r></m:sub><m:sup><m:r><m:t>n</m:t></m:r></m:sup><m:e><m:r><m:t>x</m:t></m:r></m:e></m:nary>
+<m:nary><m:naryPr><m:chr m:val="⨁"/></m:naryPr><m:sub><m:r><m:t>i</m:t></m:r></m:sub><m:sup><m:r><m:t>n</m:t></m:r></m:sup><m:e><m:r><m:t>x</m:t></m:r></m:e></m:nary>
+<m:nary><m:naryPr><m:chr m:val="⨂"/></m:naryPr><m:sub><m:r><m:t>i</m:t></m:r></m:sub><m:sup><m:r><m:t>n</m:t></m:r></m:sup><m:e><m:r><m:t>x</m:t></m:r></m:e></m:nary>
+<m:nary><m:naryPr><m:chr m:val="⨀"/></m:naryPr><m:sub><m:r><m:t>i</m:t></m:r></m:sub><m:sup><m:r><m:t>n</m:t></m:r></m:sup><m:e><m:r><m:t>x</m:t></m:r></m:e></m:nary>
+<m:nary><m:naryPr><m:chr m:val="⨄"/></m:naryPr><m:sub><m:r><m:t>i</m:t></m:r></m:sub><m:sup><m:r><m:t>n</m:t></m:r></m:sup><m:e><m:r><m:t>x</m:t></m:r></m:e></m:nary>
+<m:nary><m:naryPr><m:chr m:val="⨆"/></m:naryPr><m:sub><m:r><m:t>i</m:t></m:r></m:sub><m:sup><m:r><m:t>n</m:t></m:r></m:sup><m:e><m:r><m:t>x</m:t></m:r></m:e></m:nary>
+<m:nary><m:naryPr><m:chr m:val="x"/></m:naryPr><m:sub><m:r><m:t>i</m:t></m:r></m:sub><m:sup><m:r><m:t>n</m:t></m:r></m:sup><m:e><m:r><m:t>x</m:t></m:r></m:e></m:nary>
+<m:nary><m:naryPr><m:chr m:val="+"/></m:naryPr><m:sub><m:r><m:t>i</m:t></m:r></m:sub><m:sup><m:r><m:t>n</m:t></m:r></m:sup><m:e><m:r><m:t>x</m:t></m:r></m:e></m:nary>
+<m:nary><m:naryPr><m:chr m:val="∑"/><m:limLoc m:val="subSup"/></m:naryPr><m:sub><m:r><m:t>i</m:t></m:r></m:sub><m:sup><m:r><m:t>n</m:t></m:r></m:sup><m:e><m:r><m:t>x</m:t></m:r></m:e></m:nary>
+<m:nary><m:naryPr><m:chr m:val="∫"/><m:limLoc m:val="undOvr"/></m:naryPr><m:sub><m:r><m:t>0</m:t></m:r></m:sub><m:sup><m:r><m:t>1</m:t></m:r></m:sup><m:e><m:r><m:t>x</m:t></m:r></m:e></m:nary>
+<m:nary><m:naryPr><m:chr m:val="∑"/></m:naryPr><m:sub><m:r><m:t></m:t></m:r></m:sub><m:sup><m:r><m:t></m:t></m:r></m:sup><m:e><m:r><m:t>x</m:t></m:r></m:e></m:nary>
+<m:nary><m:naryPr><m:chr m:val="∑"/><m:supHide m:val="1"/></m:naryPr><m:sub><m:r><m:t>i</m:t></m:r></m:sub><m:sup><m:r><m:t></m:t></m:r></m:sup><m:e><m:r><m:t>x</m:t></m:r></m:e></m:nary>
+<m:nary><m:naryPr><m:chr m:val="∑"/><m:subHide m:val="1"/></m:naryPr><m:sub><m:r><m:t></m:t></m:r></m:sub><m:sup><m:r><m:t>n</m:t></m:r></m:sup><m:e><m:r><m:t>x</m:t></m:r></m:e></m:nary>
+<m:nary><m:naryPr><m:chr m:val="∑"/><m:subHide m:val="1"/><m:supHide m:val="1"/></m:naryPr><m:sub><m:r><m:t></m:t></m:r></m:sub><m:sup><m:r><m:t></m:t></m:r></m:sup><m:e><m:r><m:t>x</m:t></m:r></m:e></m:nary>
+<m:nary><m:naryPr><m:chr m:val="∑"/></m:naryPr><m:sub><m:r><m:t>i=1</m:t></m:r></m:sub><m:sup><m:r><m:t>n</m:t></m:r></m:sup><m:e><m:f><m:num><m:r><m:t>a</m:t></m:r></m:num><m:den><m:r><m:t>b</m:t></m:r></m:den></m:f></m:e></m:nary>
+<m:nary><m:naryPr><m:chr m:val="∑"/></m:naryPr><m:sub><m:r><m:t>i</m:t></m:r></m:sub><m:sup><m:r><m:t>n</m:t></m:r></m:sup><m:e><m:r><m:t>x+y</m:t></m:r></m:e></m:nary>
+<m:nary><m:naryPr><m:chr m:val="∑"/></m:naryPr><m:sub><m:r><m:t>i</m:t></m:r></m:sub><m:sup><m:r><m:t>n</m:t></m:r></m:sup><m:e><m:r><m:t></m:t></m:r></m:e></m:nary>
+<m:nary><m:naryPr><m:chr m:val="∫"/></m:naryPr><m:sub><m:r><m:t>0</m:t></m:r></m:sub><m:sup><m:r><m:t>1</m:t></m:r></m:sup><m:e><m:r><m:t>f</m:t></m:r><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>d</m:t></m:r><m:r><m:t>x</m:t></m:r></m:e></m:nary>
+<m:r><m:t>2</m:t></m:r><m:nary><m:naryPr><m:chr m:val="∑"/></m:naryPr><m:sub><m:r><m:t>i</m:t></m:r></m:sub><m:sup><m:r><m:t>n</m:t></m:r></m:sup><m:e><m:r><m:t>x</m:t></m:r></m:e></m:nary>
+<m:nary><m:naryPr><m:chr m:val="∫"/><m:grow m:val="1"/></m:naryPr><m:sub><m:r><m:t>a</m:t></m:r></m:sub><m:sup><m:r><m:t>b</m:t></m:r></m:sup><m:e><m:r><m:t>x</m:t></m:r></m:e></m:nary>
+<m:func><m:fName><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>cos</m:t></m:r></m:fName><m:e><m:r><m:t>x</m:t></m:r></m:e></m:func>
+<m:func><m:fName><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>tan</m:t></m:r></m:fName><m:e><m:r><m:t>x</m:t></m:r></m:e></m:func>
+<m:func><m:fName><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>log</m:t></m:r></m:fName><m:e><m:r><m:t>x</m:t></m:r></m:e></m:func>
+<m:func><m:fName><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>ln</m:t></m:r></m:fName><m:e><m:r><m:t>x</m:t></m:r></m:e></m:func>
+<m:func><m:fName><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>exp</m:t></m:r></m:fName><m:e><m:r><m:t>x</m:t></m:r></m:e></m:func>
+<m:func><m:fName><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>lim</m:t></m:r></m:fName><m:e><m:r><m:t>x</m:t></m:r></m:e></m:func>
+<m:func><m:fName><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>max</m:t></m:r></m:fName><m:e><m:r><m:t>x</m:t></m:r></m:e></m:func>
+<m:func><m:fName><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>min</m:t></m:r></m:fName><m:e><m:r><m:t>x</m:t></m:r></m:e></m:func>
+<m:func><m:fName><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>sup</m:t></m:r></m:fName><m:e><m:r><m:t>x</m:t></m:r></m:e></m:func>
+<m:func><m:fName><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>inf</m:t></m:r></m:fName><m:e><m:r><m:t>x</m:t></m:r></m:e></m:func>
+<m:func><m:fName><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>det</m:t></m:r></m:fName><m:e><m:r><m:t>x</m:t></m:r></m:e></m:func>
+<m:func><m:fName><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>arg</m:t></m:r></m:fName><m:e><m:r><m:t>x</m:t></m:r></m:e></m:func>
+<m:func><m:fName><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>sinh</m:t></m:r></m:fName><m:e><m:r><m:t>x</m:t></m:r></m:e></m:func>
+<m:func><m:fName><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>arcsin</m:t></m:r></m:fName><m:e><m:r><m:t>x</m:t></m:r></m:e></m:func>
+<m:func><m:fName><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>sec</m:t></m:r></m:fName><m:e><m:r><m:t>x</m:t></m:r></m:e></m:func>
+<m:func><m:fName><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>csc</m:t></m:r></m:fName><m:e><m:r><m:t>x</m:t></m:r></m:e></m:func>
+<m:func><m:fName><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>cot</m:t></m:r></m:fName><m:e><m:r><m:t>x</m:t></m:r></m:e></m:func>
+<m:func><m:fName><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>deg</m:t></m:r></m:fName><m:e><m:r><m:t>x</m:t></m:r></m:e></m:func>
+<m:func><m:fName><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>dim</m:t></m:r></m:fName><m:e><m:r><m:t>x</m:t></m:r></m:e></m:func>
+<m:func><m:fName><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>gcd</m:t></m:r></m:fName><m:e><m:r><m:t>x</m:t></m:r></m:e></m:func>
+<m:func><m:fName><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>hom</m:t></m:r></m:fName><m:e><m:r><m:t>x</m:t></m:r></m:e></m:func>
+<m:func><m:fName><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>ker</m:t></m:r></m:fName><m:e><m:r><m:t>x</m:t></m:r></m:e></m:func>
+<m:func><m:fName><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>Pr</m:t></m:r></m:fName><m:e><m:r><m:t>x</m:t></m:r></m:e></m:func>
+<m:func><m:fName><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>lg</m:t></m:r></m:fName><m:e><m:r><m:t>x</m:t></m:r></m:e></m:func>
+<m:func><m:fName><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>coth</m:t></m:r></m:fName><m:e><m:r><m:t>x</m:t></m:r></m:e></m:func>
+<m:func><m:fName><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>cosh</m:t></m:r></m:fName><m:e><m:r><m:t>x</m:t></m:r></m:e></m:func>
+<m:func><m:fName><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>tanh</m:t></m:r></m:fName><m:e><m:r><m:t>x</m:t></m:r></m:e></m:func>
+<m:func><m:fName><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>arccos</m:t></m:r></m:fName><m:e><m:r><m:t>x</m:t></m:r></m:e></m:func>
+<m:func><m:fName><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>arctan</m:t></m:r></m:fName><m:e><m:r><m:t>x</m:t></m:r></m:e></m:func>
+<m:func><m:fName><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>liminf</m:t></m:r></m:fName><m:e><m:r><m:t>x</m:t></m:r></m:e></m:func>
+<m:func><m:fName><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>limsup</m:t></m:r></m:fName><m:e><m:r><m:t>x</m:t></m:r></m:e></m:func>
+<m:func><m:fName><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>f</m:t></m:r></m:fName><m:e><m:r><m:t>x</m:t></m:r></m:e></m:func>
+<m:func><m:fName><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>sgn</m:t></m:r></m:fName><m:e><m:r><m:t>x</m:t></m:r></m:e></m:func>
+<m:func><m:fName><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>tr</m:t></m:r></m:fName><m:e><m:r><m:t>x</m:t></m:r></m:e></m:func>
+<m:func><m:fName><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>erf</m:t></m:r></m:fName><m:e><m:r><m:t>x</m:t></m:r></m:e></m:func>
+<m:func><m:fName><m:r><m:t>sin</m:t></m:r></m:fName><m:e><m:r><m:t>x</m:t></m:r></m:e></m:func>
+<m:func><m:fName><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>sin</m:t></m:r></m:fName><m:e><m:d><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d></m:e></m:func>
+<m:func><m:fName><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>sin</m:t></m:r></m:fName><m:e><m:f><m:num><m:r><m:t>a</m:t></m:r></m:num><m:den><m:r><m:t>b</m:t></m:r></m:den></m:f></m:e></m:func>
+<m:func><m:fName><m:sSup><m:e><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>sin</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup></m:fName><m:e><m:r><m:t>x</m:t></m:r></m:e></m:func>
+<m:func><m:fName><m:sSub><m:e><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>log</m:t></m:r></m:e><m:sub><m:r><m:t>2</m:t></m:r></m:sub></m:sSub></m:fName><m:e><m:r><m:t>x</m:t></m:r></m:e></m:func>
+<m:func><m:fName><m:limLow><m:e><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>lim</m:t></m:r></m:e><m:lim><m:r><m:t>x→0</m:t></m:r></m:lim></m:limLow></m:fName><m:e><m:r><m:t>x</m:t></m:r></m:e></m:func>
+<m:func><m:fName><m:limLow><m:e><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>max</m:t></m:r></m:e><m:lim><m:r><m:t>i</m:t></m:r></m:lim></m:limLow></m:fName><m:e><m:r><m:t>x</m:t></m:r></m:e></m:func>
+<m:func><m:fName><m:limLow><m:e><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>foo</m:t></m:r></m:e><m:lim><m:r><m:t>i</m:t></m:r></m:lim></m:limLow></m:fName><m:e><m:r><m:t>x</m:t></m:r></m:e></m:func>
+<m:func><m:fName><m:limUpp><m:e><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>lim</m:t></m:r></m:e><m:lim><m:r><m:t>x</m:t></m:r></m:lim></m:limUpp></m:fName><m:e><m:r><m:t>x</m:t></m:r></m:e></m:func>
+<m:func><m:fName><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>sin</m:t></m:r></m:fName><m:e><m:r><m:t>2x</m:t></m:r></m:e></m:func>
+<m:func><m:fName><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>sin</m:t></m:r></m:fName><m:e><m:r><m:t></m:t></m:r></m:e></m:func>
+<m:r><m:t>2</m:t></m:r><m:func><m:fName><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>sin</m:t></m:r></m:fName><m:e><m:r><m:t>x</m:t></m:r></m:e></m:func>
+<m:func><m:fName><m:r><m:rPr><m:sty m:val="b"/></m:rPr><m:t>ab</m:t></m:r></m:fName><m:e><m:r><m:t>x</m:t></m:r></m:e></m:func>
+<m:func><m:fName><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>sin</m:t></m:r><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>h</m:t></m:r></m:fName><m:e><m:r><m:t>x</m:t></m:r></m:e></m:func>
+# Accents
+<m:acc><m:accPr><m:chr m:val="&#x302;"/></m:accPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="&#x304;"/></m:accPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="&#x308;"/></m:accPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="&#x30C;"/></m:accPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="&#x301;"/></m:accPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="&#x300;"/></m:accPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="&#x306;"/></m:accPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="&#x20D7;"/></m:accPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="→"/></m:accPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="←"/></m:accPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="&#x20D6;"/></m:accPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="&#x20E1;"/></m:accPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="&#x30A;"/></m:accPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="&#x20DB;"/></m:accPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="^"/></m:accPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="~"/></m:accPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="¯"/></m:accPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="˙"/></m:accPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="x"/></m:accPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val=""/></m:accPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="⏞"/></m:accPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="&#x332;"/></m:accPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:acc>
+<m:acc><m:e><m:r><m:t>ab</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="&#x304;"/></m:accPr><m:e><m:r><m:t>ab</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="&#x20D7;"/></m:accPr><m:e><m:r><m:t>AB</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="&#x302;"/></m:accPr><m:e><m:f><m:num><m:r><m:t>a</m:t></m:r></m:num><m:den><m:r><m:t>b</m:t></m:r></m:den></m:f></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="&#x302;"/></m:accPr><m:e><m:r><m:t></m:t></m:r></m:e></m:acc>
+<m:r><m:t>2</m:t></m:r><m:acc><m:accPr><m:chr m:val="&#x302;"/></m:accPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="&#x302;"/></m:accPr><m:e><m:r><m:t>α</m:t></m:r></m:e></m:acc>
+<m:bar><m:barPr><m:pos m:val="top"/></m:barPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:bar>
+<m:bar><m:e><m:r><m:t>ab</m:t></m:r></m:e></m:bar>
+<m:bar><m:barPr><m:pos m:val="top"/></m:barPr><m:e><m:r><m:t>x+y</m:t></m:r></m:e></m:bar>
+<m:bar><m:barPr><m:pos m:val="bot"/></m:barPr><m:e><m:f><m:num><m:r><m:t>a</m:t></m:r></m:num><m:den><m:r><m:t>b</m:t></m:r></m:den></m:f></m:e></m:bar>
+<m:groupChr><m:groupChrPr><m:pos m:val="top"/></m:groupChrPr><m:e><m:r><m:t>a+b</m:t></m:r></m:e></m:groupChr>
+<m:groupChr><m:groupChrPr><m:pos m:val="bot"/></m:groupChrPr><m:e><m:r><m:t>a+b</m:t></m:r></m:e></m:groupChr>
+<m:groupChr><m:groupChrPr><m:chr m:val="⏟"/></m:groupChrPr><m:e><m:r><m:t>a+b</m:t></m:r></m:e></m:groupChr>
+<m:groupChr><m:groupChrPr><m:chr m:val="⏟"/><m:pos m:val="top"/></m:groupChrPr><m:e><m:r><m:t>a+b</m:t></m:r></m:e></m:groupChr>
+<m:groupChr><m:groupChrPr><m:chr m:val="⏟"/><m:pos m:val="bot"/></m:groupChrPr><m:e><m:r><m:t>a+b</m:t></m:r></m:e></m:groupChr>
+<m:groupChr><m:groupChrPr><m:chr m:val="⏞"/></m:groupChrPr><m:e><m:r><m:t>a+b</m:t></m:r></m:e></m:groupChr>
+<m:groupChr><m:groupChrPr><m:chr m:val="⏞"/><m:pos m:val="bot"/></m:groupChrPr><m:e><m:r><m:t>a+b</m:t></m:r></m:e></m:groupChr>
+<m:groupChr><m:groupChrPr><m:chr m:val="︸"/></m:groupChrPr><m:e><m:r><m:t>a+b</m:t></m:r></m:e></m:groupChr>
+<m:groupChr><m:groupChrPr><m:chr m:val="︸"/><m:pos m:val="top"/></m:groupChrPr><m:e><m:r><m:t>a+b</m:t></m:r></m:e></m:groupChr>
+<m:groupChr><m:groupChrPr><m:chr m:val="︸"/><m:pos m:val="bot"/></m:groupChrPr><m:e><m:r><m:t>a+b</m:t></m:r></m:e></m:groupChr>
+<m:groupChr><m:groupChrPr><m:chr m:val="︷"/></m:groupChrPr><m:e><m:r><m:t>a+b</m:t></m:r></m:e></m:groupChr>
+<m:groupChr><m:groupChrPr><m:chr m:val="︷"/><m:pos m:val="top"/></m:groupChrPr><m:e><m:r><m:t>a+b</m:t></m:r></m:e></m:groupChr>
+<m:groupChr><m:groupChrPr><m:chr m:val="︷"/><m:pos m:val="bot"/></m:groupChrPr><m:e><m:r><m:t>a+b</m:t></m:r></m:e></m:groupChr>
+<m:groupChr><m:groupChrPr><m:chr m:val="→"/></m:groupChrPr><m:e><m:r><m:t>a+b</m:t></m:r></m:e></m:groupChr>
+<m:groupChr><m:groupChrPr><m:chr m:val="→"/><m:pos m:val="top"/></m:groupChrPr><m:e><m:r><m:t>a+b</m:t></m:r></m:e></m:groupChr>
+<m:groupChr><m:groupChrPr><m:chr m:val="→"/><m:pos m:val="bot"/></m:groupChrPr><m:e><m:r><m:t>a+b</m:t></m:r></m:e></m:groupChr>
+<m:groupChr><m:groupChrPr><m:chr m:val="←"/></m:groupChrPr><m:e><m:r><m:t>a+b</m:t></m:r></m:e></m:groupChr>
+<m:groupChr><m:groupChrPr><m:chr m:val="←"/><m:pos m:val="top"/></m:groupChrPr><m:e><m:r><m:t>a+b</m:t></m:r></m:e></m:groupChr>
+<m:groupChr><m:groupChrPr><m:chr m:val="←"/><m:pos m:val="bot"/></m:groupChrPr><m:e><m:r><m:t>a+b</m:t></m:r></m:e></m:groupChr>
+<m:groupChr><m:groupChrPr><m:chr m:val="⏜"/></m:groupChrPr><m:e><m:r><m:t>a+b</m:t></m:r></m:e></m:groupChr>
+<m:groupChr><m:groupChrPr><m:chr m:val="⏜"/><m:pos m:val="top"/></m:groupChrPr><m:e><m:r><m:t>a+b</m:t></m:r></m:e></m:groupChr>
+<m:groupChr><m:groupChrPr><m:chr m:val="⏜"/><m:pos m:val="bot"/></m:groupChrPr><m:e><m:r><m:t>a+b</m:t></m:r></m:e></m:groupChr>
+<m:groupChr><m:groupChrPr><m:chr m:val="⏝"/></m:groupChrPr><m:e><m:r><m:t>a+b</m:t></m:r></m:e></m:groupChr>
+<m:groupChr><m:groupChrPr><m:chr m:val="⏝"/><m:pos m:val="top"/></m:groupChrPr><m:e><m:r><m:t>a+b</m:t></m:r></m:e></m:groupChr>
+<m:groupChr><m:groupChrPr><m:chr m:val="⏝"/><m:pos m:val="bot"/></m:groupChrPr><m:e><m:r><m:t>a+b</m:t></m:r></m:e></m:groupChr>
+<m:groupChr><m:groupChrPr><m:chr m:val="⎴"/></m:groupChrPr><m:e><m:r><m:t>a+b</m:t></m:r></m:e></m:groupChr>
+<m:groupChr><m:groupChrPr><m:chr m:val="⎴"/><m:pos m:val="top"/></m:groupChrPr><m:e><m:r><m:t>a+b</m:t></m:r></m:e></m:groupChr>
+<m:groupChr><m:groupChrPr><m:chr m:val="⎴"/><m:pos m:val="bot"/></m:groupChrPr><m:e><m:r><m:t>a+b</m:t></m:r></m:e></m:groupChr>
+<m:groupChr><m:groupChrPr><m:chr m:val="⎵"/></m:groupChrPr><m:e><m:r><m:t>a+b</m:t></m:r></m:e></m:groupChr>
+<m:groupChr><m:groupChrPr><m:chr m:val="⎵"/><m:pos m:val="top"/></m:groupChrPr><m:e><m:r><m:t>a+b</m:t></m:r></m:e></m:groupChr>
+<m:groupChr><m:groupChrPr><m:chr m:val="⎵"/><m:pos m:val="bot"/></m:groupChrPr><m:e><m:r><m:t>a+b</m:t></m:r></m:e></m:groupChr>
+<m:groupChr><m:groupChrPr><m:chr m:val="¯"/></m:groupChrPr><m:e><m:r><m:t>a+b</m:t></m:r></m:e></m:groupChr>
+<m:groupChr><m:groupChrPr><m:chr m:val="¯"/><m:pos m:val="top"/></m:groupChrPr><m:e><m:r><m:t>a+b</m:t></m:r></m:e></m:groupChr>
+<m:groupChr><m:groupChrPr><m:chr m:val="¯"/><m:pos m:val="bot"/></m:groupChrPr><m:e><m:r><m:t>a+b</m:t></m:r></m:e></m:groupChr>
+<m:groupChr><m:groupChrPr><m:chr m:val="_"/></m:groupChrPr><m:e><m:r><m:t>a+b</m:t></m:r></m:e></m:groupChr>
+<m:groupChr><m:groupChrPr><m:chr m:val="_"/><m:pos m:val="top"/></m:groupChrPr><m:e><m:r><m:t>a+b</m:t></m:r></m:e></m:groupChr>
+<m:groupChr><m:groupChrPr><m:chr m:val="_"/><m:pos m:val="bot"/></m:groupChrPr><m:e><m:r><m:t>a+b</m:t></m:r></m:e></m:groupChr>
+<m:groupChr><m:groupChrPr><m:chr m:val="x"/></m:groupChrPr><m:e><m:r><m:t>a+b</m:t></m:r></m:e></m:groupChr>
+<m:groupChr><m:groupChrPr><m:chr m:val="x"/><m:pos m:val="top"/></m:groupChrPr><m:e><m:r><m:t>a+b</m:t></m:r></m:e></m:groupChr>
+<m:groupChr><m:groupChrPr><m:chr m:val="x"/><m:pos m:val="bot"/></m:groupChrPr><m:e><m:r><m:t>a+b</m:t></m:r></m:e></m:groupChr>
+<m:groupChr><m:groupChrPr><m:chr m:val="⏟"/><m:pos m:val="bot"/><m:vertJc m:val="top"/></m:groupChrPr><m:e><m:r><m:t>a+b</m:t></m:r></m:e></m:groupChr>
+<m:groupChr><m:groupChrPr><m:chr m:val="⏞"/><m:pos m:val="top"/><m:vertJc m:val="bot"/></m:groupChrPr><m:e><m:r><m:t>a+b</m:t></m:r></m:e></m:groupChr>
+<m:groupChr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:groupChr>
+<m:limLow><m:e><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>lim</m:t></m:r></m:e><m:lim><m:r><m:t>n→∞</m:t></m:r></m:lim></m:limLow>
+<m:limLow><m:e><m:r><m:t>ab</m:t></m:r></m:e><m:lim><m:r><m:t>y</m:t></m:r></m:lim></m:limLow>
+<m:limLow><m:e><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>max</m:t></m:r></m:e><m:lim><m:r><m:t>y</m:t></m:r></m:lim></m:limLow>
+<m:limLow><m:e><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>sup</m:t></m:r></m:e><m:lim><m:r><m:t>y</m:t></m:r></m:lim></m:limLow>
+<m:limLow><m:e><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>sin</m:t></m:r></m:e><m:lim><m:r><m:t>y</m:t></m:r></m:lim></m:limLow>
+<m:limUpp><m:e><m:r><m:t>ab</m:t></m:r></m:e><m:lim><m:r><m:t>y+1</m:t></m:r></m:lim></m:limUpp>
+<m:limLow><m:e><m:groupChr><m:e><m:r><m:t>a+b</m:t></m:r></m:e></m:groupChr></m:e><m:lim><m:r><m:t>n</m:t></m:r></m:lim></m:limLow>
+<m:limUpp><m:e><m:groupChr><m:groupChrPr><m:chr m:val="⏞"/><m:pos m:val="top"/></m:groupChrPr><m:e><m:r><m:t>a+b</m:t></m:r></m:e></m:groupChr></m:e><m:lim><m:r><m:t>n</m:t></m:r></m:lim></m:limUpp>
+<m:limLow><m:e><m:r><m:t>→</m:t></m:r></m:e><m:lim><m:r><m:t>f</m:t></m:r></m:lim></m:limLow>
+<m:limUpp><m:e><m:r><m:t>→</m:t></m:r></m:e><m:lim><m:r><m:t>f</m:t></m:r></m:lim></m:limUpp>
+<m:limUpp><m:e><m:r><m:t>=</m:t></m:r></m:e><m:lim><m:r><m:t>def</m:t></m:r></m:lim></m:limUpp>
+<m:box><m:e><m:r><m:t>a+b</m:t></m:r></m:e></m:box>
+<m:box><m:e><m:r><m:t>==</m:t></m:r></m:e></m:box>
+<m:box><m:e><m:r><m:t>→</m:t></m:r></m:e></m:box>
+<m:r><m:t>a</m:t></m:r><m:box><m:e><m:r><m:t>+</m:t></m:r></m:e></m:box><m:r><m:t>b</m:t></m:r>
+<m:borderBox><m:e><m:r><m:t>a+b</m:t></m:r></m:e></m:borderBox>
+<m:borderBox><m:e><m:f><m:num><m:r><m:t>a</m:t></m:r></m:num><m:den><m:r><m:t>b</m:t></m:r></m:den></m:f></m:e></m:borderBox>
+<m:borderBox><m:borderBoxPr><m:hideTop m:val="1"/></m:borderBoxPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:borderBox>
+<m:borderBox><m:borderBoxPr><m:strikeBLTR m:val="1"/></m:borderBoxPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:borderBox>
+<m:phant><m:e><m:r><m:t>x</m:t></m:r></m:e></m:phant>
+<m:phant><m:e><m:r><m:t>a+b</m:t></m:r></m:e></m:phant>
+<m:phant><m:phantPr><m:show m:val="0"/></m:phantPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:phant>
+<m:phant><m:phantPr><m:show m:val="1"/></m:phantPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:phant>
+<m:phant><m:phantPr><m:zeroWid m:val="1"/></m:phantPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:phant>
+<m:r><m:t>a</m:t></m:r><m:phant><m:phantPr><m:show m:val="0"/></m:phantPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:phant><m:r><m:t>b</m:t></m:r>
+<m:acc><m:accPr><m:chr m:val="&#x302;"/></m:accPr><m:e><m:r><m:t>ab</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="&#x302;"/></m:accPr><m:e><m:r><m:t>1</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="&#x302;"/></m:accPr><m:e><m:sSup><m:e><m:r><m:t>x</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="&#x303;"/></m:accPr><m:e><m:r><m:t>ab</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="&#x303;"/></m:accPr><m:e><m:r><m:t>α</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="&#x303;"/></m:accPr><m:e><m:r><m:t>1</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="&#x303;"/></m:accPr><m:e><m:sSup><m:e><m:r><m:t>x</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="&#x304;"/></m:accPr><m:e><m:r><m:t>α</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="&#x304;"/></m:accPr><m:e><m:r><m:t>1</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="&#x304;"/></m:accPr><m:e><m:sSup><m:e><m:r><m:t>x</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="&#x305;"/></m:accPr><m:e><m:r><m:t>ab</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="&#x305;"/></m:accPr><m:e><m:r><m:t>α</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="&#x305;"/></m:accPr><m:e><m:r><m:t>1</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="&#x305;"/></m:accPr><m:e><m:sSup><m:e><m:r><m:t>x</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="&#x307;"/></m:accPr><m:e><m:r><m:t>ab</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="&#x307;"/></m:accPr><m:e><m:r><m:t>α</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="&#x307;"/></m:accPr><m:e><m:r><m:t>1</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="&#x307;"/></m:accPr><m:e><m:sSup><m:e><m:r><m:t>x</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="&#x308;"/></m:accPr><m:e><m:r><m:t>ab</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="&#x308;"/></m:accPr><m:e><m:r><m:t>α</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="&#x308;"/></m:accPr><m:e><m:r><m:t>1</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="&#x308;"/></m:accPr><m:e><m:sSup><m:e><m:r><m:t>x</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="&#x30C;"/></m:accPr><m:e><m:r><m:t>ab</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="&#x30C;"/></m:accPr><m:e><m:r><m:t>α</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="&#x30C;"/></m:accPr><m:e><m:r><m:t>1</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="&#x30C;"/></m:accPr><m:e><m:sSup><m:e><m:r><m:t>x</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="&#x301;"/></m:accPr><m:e><m:r><m:t>ab</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="&#x301;"/></m:accPr><m:e><m:r><m:t>α</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="&#x301;"/></m:accPr><m:e><m:r><m:t>1</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="&#x301;"/></m:accPr><m:e><m:sSup><m:e><m:r><m:t>x</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="&#x300;"/></m:accPr><m:e><m:r><m:t>ab</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="&#x300;"/></m:accPr><m:e><m:r><m:t>α</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="&#x300;"/></m:accPr><m:e><m:r><m:t>1</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="&#x300;"/></m:accPr><m:e><m:sSup><m:e><m:r><m:t>x</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="&#x306;"/></m:accPr><m:e><m:r><m:t>ab</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="&#x306;"/></m:accPr><m:e><m:r><m:t>α</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="&#x306;"/></m:accPr><m:e><m:r><m:t>1</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="&#x306;"/></m:accPr><m:e><m:sSup><m:e><m:r><m:t>x</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="&#x20D7;"/></m:accPr><m:e><m:r><m:t>ab</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="&#x20D7;"/></m:accPr><m:e><m:r><m:t>α</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="&#x20D7;"/></m:accPr><m:e><m:r><m:t>1</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="&#x20D7;"/></m:accPr><m:e><m:sSup><m:e><m:r><m:t>x</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="&#x20D6;"/></m:accPr><m:e><m:r><m:t>ab</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="&#x20D6;"/></m:accPr><m:e><m:r><m:t>α</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="&#x20D6;"/></m:accPr><m:e><m:r><m:t>1</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="&#x20D6;"/></m:accPr><m:e><m:sSup><m:e><m:r><m:t>x</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="&#x30A;"/></m:accPr><m:e><m:r><m:t>ab</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="&#x30A;"/></m:accPr><m:e><m:r><m:t>α</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="&#x30A;"/></m:accPr><m:e><m:r><m:t>1</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="&#x30A;"/></m:accPr><m:e><m:sSup><m:e><m:r><m:t>x</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="&#x20DB;"/></m:accPr><m:e><m:r><m:t>ab</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="&#x20DB;"/></m:accPr><m:e><m:r><m:t>α</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="&#x20DB;"/></m:accPr><m:e><m:r><m:t>1</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="&#x20DB;"/></m:accPr><m:e><m:sSup><m:e><m:r><m:t>x</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="^"/></m:accPr><m:e><m:r><m:t>ab</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="^"/></m:accPr><m:e><m:r><m:t>α</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="^"/></m:accPr><m:e><m:r><m:t>1</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="^"/></m:accPr><m:e><m:sSup><m:e><m:r><m:t>x</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="¯"/></m:accPr><m:e><m:r><m:t>ab</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="¯"/></m:accPr><m:e><m:r><m:t>α</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="¯"/></m:accPr><m:e><m:r><m:t>1</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="¯"/></m:accPr><m:e><m:sSup><m:e><m:r><m:t>x</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="⏞"/></m:accPr><m:e><m:r><m:t>ab</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="⏞"/></m:accPr><m:e><m:r><m:t>α</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="⏞"/></m:accPr><m:e><m:r><m:t>1</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="⏞"/></m:accPr><m:e><m:sSup><m:e><m:r><m:t>x</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup></m:e></m:acc>
+<m:borderBox><m:borderBoxPr><m:strikeTLBR m:val="1"/></m:borderBoxPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:borderBox>
+<m:borderBox><m:borderBoxPr><m:strikeH m:val="1"/></m:borderBoxPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:borderBox>
+<m:borderBox><m:borderBoxPr><m:strikeV m:val="1"/></m:borderBoxPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:borderBox>
+<m:borderBox><m:borderBoxPr><m:strikeBLTR m:val="1"/><m:strikeTLBR m:val="1"/></m:borderBoxPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:borderBox>
+<m:borderBox><m:borderBoxPr><m:hideTop m:val="1"/><m:hideBot m:val="1"/><m:hideLeft m:val="1"/><m:hideRight m:val="1"/></m:borderBoxPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:borderBox>
+<m:m><m:mr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:mr></m:m>
+<m:m><m:mr><m:e><m:r><m:t>x</m:t></m:r></m:e><m:e><m:r><m:t></m:t></m:r></m:e></m:mr></m:m>
+<m:m><m:mr><m:e><m:r><m:t>a+b</m:t></m:r></m:e><m:e><m:f><m:num><m:r><m:t>a</m:t></m:r></m:num><m:den><m:r><m:t>b</m:t></m:r></m:den></m:f></m:e></m:mr></m:m>
+<m:m><m:mr><m:e><m:r><m:t>1</m:t></m:r></m:e><m:e><m:r><m:t>2</m:t></m:r></m:e><m:e><m:r><m:t>3</m:t></m:r></m:e></m:mr></m:m>
+<m:m><m:mr><m:e><m:r><m:t>1</m:t></m:r></m:e></m:mr><m:mr><m:e><m:r><m:t>2</m:t></m:r></m:e></m:mr></m:m>
+<m:d><m:dPr><m:begChr m:val="("/><m:endChr m:val=")"/></m:dPr><m:e><m:m><m:mr><m:e><m:r><m:t>a</m:t></m:r></m:e><m:e><m:r><m:t>b</m:t></m:r></m:e></m:mr><m:mr><m:e><m:r><m:t>c</m:t></m:r></m:e><m:e><m:r><m:t>d</m:t></m:r></m:e></m:mr></m:m></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="["/><m:endChr m:val="]"/></m:dPr><m:e><m:m><m:mr><m:e><m:r><m:t>a</m:t></m:r></m:e><m:e><m:r><m:t>b</m:t></m:r></m:e></m:mr><m:mr><m:e><m:r><m:t>c</m:t></m:r></m:e><m:e><m:r><m:t>d</m:t></m:r></m:e></m:mr></m:m></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="{"/><m:endChr m:val="}"/></m:dPr><m:e><m:m><m:mr><m:e><m:r><m:t>a</m:t></m:r></m:e><m:e><m:r><m:t>b</m:t></m:r></m:e></m:mr><m:mr><m:e><m:r><m:t>c</m:t></m:r></m:e><m:e><m:r><m:t>d</m:t></m:r></m:e></m:mr></m:m></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="|"/><m:endChr m:val="|"/></m:dPr><m:e><m:m><m:mr><m:e><m:r><m:t>a</m:t></m:r></m:e><m:e><m:r><m:t>b</m:t></m:r></m:e></m:mr><m:mr><m:e><m:r><m:t>c</m:t></m:r></m:e><m:e><m:r><m:t>d</m:t></m:r></m:e></m:mr></m:m></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="‖"/><m:endChr m:val="‖"/></m:dPr><m:e><m:m><m:mr><m:e><m:r><m:t>a</m:t></m:r></m:e><m:e><m:r><m:t>b</m:t></m:r></m:e></m:mr><m:mr><m:e><m:r><m:t>c</m:t></m:r></m:e><m:e><m:r><m:t>d</m:t></m:r></m:e></m:mr></m:m></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="⟨"/><m:endChr m:val="⟩"/></m:dPr><m:e><m:m><m:mr><m:e><m:r><m:t>a</m:t></m:r></m:e><m:e><m:r><m:t>b</m:t></m:r></m:e></m:mr><m:mr><m:e><m:r><m:t>c</m:t></m:r></m:e><m:e><m:r><m:t>d</m:t></m:r></m:e></m:mr></m:m></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val=""/><m:endChr m:val="|"/></m:dPr><m:e><m:m><m:mr><m:e><m:r><m:t>a</m:t></m:r></m:e><m:e><m:r><m:t>b</m:t></m:r></m:e></m:mr><m:mr><m:e><m:r><m:t>c</m:t></m:r></m:e><m:e><m:r><m:t>d</m:t></m:r></m:e></m:mr></m:m></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="{"/><m:endChr m:val=""/></m:dPr><m:e><m:m><m:mr><m:e><m:r><m:t>a</m:t></m:r></m:e><m:e><m:r><m:t>b</m:t></m:r></m:e></m:mr><m:mr><m:e><m:r><m:t>c</m:t></m:r></m:e><m:e><m:r><m:t>d</m:t></m:r></m:e></m:mr></m:m></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="("/><m:endChr m:val="]"/></m:dPr><m:e><m:m><m:mr><m:e><m:r><m:t>a</m:t></m:r></m:e><m:e><m:r><m:t>b</m:t></m:r></m:e></m:mr><m:mr><m:e><m:r><m:t>c</m:t></m:r></m:e><m:e><m:r><m:t>d</m:t></m:r></m:e></m:mr></m:m></m:e></m:d>
+<m:d><m:e><m:m><m:mr><m:e><m:r><m:t>a</m:t></m:r></m:e><m:e><m:r><m:t>b</m:t></m:r></m:e></m:mr></m:m></m:e><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d>
+<m:d><m:e><m:m><m:mr><m:e><m:r><m:t>a</m:t></m:r></m:e><m:e><m:r><m:t>b</m:t></m:r></m:e></m:mr></m:m><m:r><m:t>x</m:t></m:r></m:e></m:d>
+<m:d><m:e><m:r><m:t>2</m:t></m:r><m:m><m:mr><m:e><m:r><m:t>a</m:t></m:r></m:e></m:mr><m:mr><m:e><m:r><m:t>b</m:t></m:r></m:e></m:mr></m:m></m:e></m:d>
+<m:m><m:mPr><m:mcs><m:mc><m:mcPr><m:count m:val="2"/><m:mcJc m:val="left"/></m:mcPr></m:mc></m:mcs></m:mPr><m:mr><m:e><m:r><m:t>a</m:t></m:r></m:e><m:e><m:r><m:t>b</m:t></m:r></m:e></m:mr></m:m>
+<m:m><m:mPr><m:mcs><m:mc><m:mcPr><m:count m:val="1"/><m:mcJc m:val="right"/></m:mcPr></m:mc><m:mc><m:mcPr><m:count m:val="1"/><m:mcJc m:val="left"/></m:mcPr></m:mc></m:mcs></m:mPr><m:mr><m:e><m:r><m:t>a</m:t></m:r></m:e><m:e><m:r><m:t>b</m:t></m:r></m:e></m:mr></m:m>
+<m:m><m:mPr><m:baseJc m:val="top"/><m:plcHide m:val="1"/></m:mPr><m:mr><m:e><m:r><m:t>a</m:t></m:r></m:e><m:e><m:r><m:t>b</m:t></m:r></m:e></m:mr></m:m>
+<m:eqArr><m:e><m:r><m:t>a&amp;=1&amp;b</m:t></m:r></m:e><m:e><m:r><m:t>c&amp;=2&amp;d</m:t></m:r></m:e></m:eqArr>
+<m:eqArr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:eqArr>
+<m:eqArr><m:e><m:r><m:t>a</m:t></m:r><m:r><m:t>&amp;</m:t></m:r><m:r><m:t>=1</m:t></m:r></m:e><m:e><m:r><m:t>b</m:t></m:r><m:r><m:t>=2</m:t></m:r></m:e></m:eqArr>
+<m:eqArr><m:e><m:r><m:t>a&amp;=1</m:t></m:r></m:e><m:e><m:r><m:t>b=2</m:t></m:r></m:e></m:eqArr>
+<m:eqArr><m:e><m:r><m:t>&amp;a</m:t></m:r></m:e><m:e><m:r><m:t>&amp;b</m:t></m:r></m:e></m:eqArr>
+<m:eqArr><m:e><m:r><m:t>a&amp;&amp;b</m:t></m:r></m:e></m:eqArr>
+<m:eqArr><m:e><m:f><m:num><m:r><m:t>a</m:t></m:r></m:num><m:den><m:r><m:t>b</m:t></m:r></m:den></m:f></m:e><m:e><m:r><m:t>x</m:t></m:r></m:e></m:eqArr>
+<m:d><m:dPr><m:begChr m:val="{"/><m:endChr m:val=""/></m:dPr><m:e><m:eqArr><m:e><m:r><m:t>a</m:t></m:r></m:e><m:e><m:r><m:t>b</m:t></m:r></m:e></m:eqArr></m:e></m:d>
+<m:eqArr><m:e><m:r><m:t>a=</m:t></m:r></m:e><m:e><m:r><m:t>&amp;b</m:t></m:r></m:e></m:eqArr>
+<m:eqArr><m:e><m:r><m:t>a=1</m:t></m:r></m:e><m:e><m:r><m:t></m:t></m:r></m:e></m:eqArr>
+<m:eqArr><m:e><m:r><m:t>x</m:t></m:r><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>&amp;</m:t></m:r><m:r><m:t>=y</m:t></m:r></m:e></m:eqArr>
+<m:eqArr><m:eqArrPr><m:baseJc m:val="center"/></m:eqArrPr><m:e><m:r><m:t>a&amp;=1</m:t></m:r></m:e><m:e><m:r><m:t>b&amp;=2</m:t></m:r></m:e></m:eqArr>
+# Delimiters
+<m:d><m:e><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>x</m:t></m:r></m:e></m:d>
+<m:d><m:e><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>2</m:t></m:r></m:e></m:d>
+<m:d><m:e><m:r><m:rPr><m:sty m:val="i"/></m:rPr><m:t>x</m:t></m:r></m:e></m:d>
+<m:d><m:e><m:r><m:rPr><m:scr m:val="roman"/></m:rPr><m:t>x</m:t></m:r></m:e></m:d>
+<m:d><m:e><m:r><m:t xml:space="preserve"> </m:t></m:r></m:e></m:d>
+<m:d><m:e><m:r><m:t>&#x2009;</m:t></m:r></m:e></m:d>
+<m:d><m:e><m:r><m:t>'</m:t></m:r></m:e></m:d>
+<m:d><m:e><m:r><m:t>x</m:t></m:r><m:r><m:t>y</m:t></m:r></m:e></m:d>
+<m:d><m:e><m:r><m:t>+</m:t></m:r></m:e></m:d>
+<m:d><m:e><m:r><m:t>ϒ</m:t></m:r></m:e></m:d>
+<m:d><m:e><m:r><m:t>^</m:t></m:r></m:e></m:d>
+<m:d><m:e><m:r><m:t>√</m:t></m:r></m:e></m:d>
+<m:d><m:e><m:r><m:t>x&#x302;</m:t></m:r></m:e></m:d>
+<m:d><m:e><m:r><m:t>‼</m:t></m:r></m:e></m:d>
+<m:d><m:e><m:r><m:t>“</m:t></m:r></m:e></m:d>
+<m:d><m:e><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>x</m:t></m:r><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>y</m:t></m:r></m:e></m:d>
+<m:d><m:e><m:r><m:t>𝑥</m:t></m:r></m:e></m:d>
+<m:d><m:e><m:r><m:t>Å</m:t></m:r></m:e></m:d>
+<m:sSup><m:e><m:r><m:t>1.5</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup>
+<m:sSup><m:e><m:r><m:t>1,000</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup>
+<m:sSup><m:e><m:r><m:t>2x</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup>
+<m:sSup><m:e><m:r><m:t>x2</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup>
+<m:sSup><m:e><m:r><m:t>-1</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup>
+<m:sSup><m:e><m:r><m:t>.5</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup>
+<m:sSup><m:e><m:r><m:t>1.</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup>
+<m:sSup><m:e><m:r><m:t>1.2.3</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup>
+<m:sSup><m:e><m:r><m:t>１２</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup>
+<m:sSup><m:e><m:r><m:t>٣٤</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup>
+<m:sSup><m:e><m:r><m:t>12a</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup>
+<m:sSup><m:e><m:r><m:t>+</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup>
+<m:sSup><m:e><m:r><m:t>ℝℝ</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup>
+<m:sSup><m:e><m:r><m:t>°</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup>
+<m:sSup><m:e><m:r><m:t>αβ</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup>
+<m:sSup><m:e><m:r><m:t>x'</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup>
+<m:sSup><m:e><m:r><m:t>x′</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup>
+<m:sSup><m:e><m:r><m:t>∞</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup>
+<m:sSup><m:e><m:r><m:t>∑</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup>
+<m:sSup><m:e><m:r><m:t>√</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup>
+<m:sSup><m:e><m:r><m:t>ϒ</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup>
+<m:sSup><m:e><m:r><m:t>𝐱</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup>
+<m:sSup><m:e><m:r><m:t>𝐱𝐲</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup>
+<m:sSup><m:e><m:r><m:t>x&#x302;</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup>
+<m:sSup><m:e><m:r><m:t>sinh</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup>
+<m:sSup><m:e><m:r><m:t>Å</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup>
+<m:sSup><m:e><m:r><m:t>12 3</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup>
+<m:sSup><m:e><m:r><m:t>1 2</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup>
+<m:sSup><m:e><m:r><m:rPr><m:sty m:val="b"/></m:rPr><m:t>x</m:t></m:r><m:r><m:rPr><m:sty m:val="b"/></m:rPr><m:t>y</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup>
+<m:sSup><m:e><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>1</m:t></m:r><m:r><m:t>2</m:t></m:r></m:e><m:sup><m:r><m:t>3</m:t></m:r></m:sup></m:sSup>
+<m:sSup><m:e><m:r><m:t>1</m:t></m:r><m:r><m:t>2</m:t></m:r></m:e><m:sup><m:r><m:t>3</m:t></m:r></m:sup></m:sSup>
+<m:sSup><m:e><m:r><m:t>x</m:t></m:r><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>y</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup>
+<m:r><m:rPr><m:sty m:val="b"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="bi"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="i"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="script"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>a</m:t></m:r><m:r><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:nor/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:lit/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:nor/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="p"/><m:nor/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="b"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="roman"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:scr m:val="double-struck"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="double-struck"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="b"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="b"/></m:rPr><m:t>+</m:t></m:r><m:r><m:rPr><m:sty m:val="b"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:t>si</m:t></m:r><m:r><m:t>n</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>sin</m:t></m:r><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>h</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>si</m:t></m:r><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>n</m:t></m:r>
+<m:r><m:t>αé</m:t></m:r>
+<m:r><m:t>α中</m:t></m:r>
+<m:r><m:t>α1</m:t></m:r>
+<m:r><m:t>a&#x2009;é</m:t></m:r>
+<m:r><m:t>∞x</m:t></m:r>
+<m:r><m:t>∞1</m:t></m:r>
+<m:r><m:t>&#x2009;</m:t></m:r>
+<m:r><m:t>a&#x200B;</m:t></m:r>
+<m:r><m:t>&#x200B;b</m:t></m:r>
+<m:r><m:t>&#x2009;&#x2009;x</m:t></m:r>
+<m:r><m:t>x&#x2009;+</m:t></m:r>
+<m:r><m:t>x &#x2009;y</m:t></m:r>
+<m:r><m:t>%1</m:t></m:r>
+<m:r><m:t>{1</m:t></m:r>
+<m:r><m:t>‖1</m:t></m:r>
+<m:r><m:t>ϒx</m:t></m:r>
+<m:r><m:t>√x</m:t></m:r>
+<m:r><m:t>x&#x302;y</m:t></m:r>
+<m:r><m:t>ℎx</m:t></m:r>
+<m:r><m:t>a&#x2009;(</m:t></m:r>
+<m:r><m:t>x</m:t></m:r><m:sSup></m:sSup><m:r><m:t>y</m:t></m:r>
+<m:r><m:t>x</m:t></m:r><m:f><m:num><m:r><m:t>a</m:t></m:r></m:num></m:f><m:r><m:t>y</m:t></m:r>
+<m:r><m:t>x</m:t></m:r><m:sSub><m:e><m:r><m:t>a</m:t></m:r></m:e></m:sSub><m:r><m:t>y</m:t></m:r>
+<m:r><m:t>x</m:t></m:r><m:d></m:d><m:r><m:t>y</m:t></m:r>
+<m:r><m:t>x</m:t></m:r><m:nary><m:sub><m:r><m:t>a</m:t></m:r></m:sub><m:sup><m:r><m:t>b</m:t></m:r></m:sup></m:nary><m:r><m:t>y</m:t></m:r>
+<m:r><m:t>x</m:t></m:r><m:func><m:fName><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>sin</m:t></m:r></m:fName></m:func><m:r><m:t>y</m:t></m:r>
+<m:r><m:t>x</m:t></m:r><m:acc></m:acc><m:r><m:t>y</m:t></m:r>
+<m:r><m:t>x</m:t></m:r><m:sSubSup><m:e><m:r><m:t>a</m:t></m:r></m:e><m:sub><m:r><m:t>b</m:t></m:r></m:sub></m:sSubSup><m:r><m:t>y</m:t></m:r>
+<m:r><m:t>x</m:t></m:r><m:limLow><m:e><m:r><m:t>a</m:t></m:r></m:e></m:limLow><m:r><m:t>y</m:t></m:r>
+<m:r><m:t>x</m:t></m:r><m:bar></m:bar><m:r><m:t>y</m:t></m:r>
+<m:r><m:t>x</m:t></m:r><m:rad><m:deg></m:deg></m:rad><m:r><m:t>y</m:t></m:r>
+<m:r><m:t>x</m:t></m:r><m:groupChr></m:groupChr><m:r><m:t>y</m:t></m:r>
+<m:r><m:t>x</m:t></m:r><m:m></m:m><m:r><m:t>y</m:t></m:r>
+<m:r><m:t>x</m:t></m:r><m:eqArr></m:eqArr><m:r><m:t>y</m:t></m:r>
+<m:r><m:t>x</m:t></m:r><m:box></m:box><m:r><m:t>y</m:t></m:r>
+<m:r><m:t>x</m:t></m:r><m:borderBox></m:borderBox><m:r><m:t>y</m:t></m:r>
+<m:r><m:t>x</m:t></m:r><m:phant></m:phant><m:r><m:t>y</m:t></m:r>
+<m:r><m:t>x</m:t></m:r><m:sPre><m:sub><m:r><m:t>a</m:t></m:r></m:sub><m:sup><m:r><m:t>b</m:t></m:r></m:sup></m:sPre><m:r><m:t>y</m:t></m:r>
+<m:r><m:t>x</m:t></m:r><m:foo><m:e><m:r><m:t>z</m:t></m:r></m:e></m:foo><m:r><m:t>y</m:t></m:r>
+<m:r><m:t>x</m:t></m:r><m:func><m:e><m:r><m:t>a</m:t></m:r></m:e></m:func><m:r><m:t>y</m:t></m:r>
+<m:r><m:t>x</m:t></m:r><m:f><m:den><m:r><m:t>a</m:t></m:r></m:den></m:f><m:r><m:t>y</m:t></m:r>
+<m:r><m:rPr><m:nor/></m:rPr><m:t>~</m:t></m:r>
+<m:r><m:rPr><m:nor/></m:rPr><m:t>^</m:t></m:r>
+<m:r><m:rPr><m:nor/></m:rPr><m:t>&quot;</m:t></m:r>
+<m:r><m:rPr><m:nor/></m:rPr><m:t>'</m:t></m:r>
+<m:r><m:rPr><m:nor/></m:rPr><m:t>&lt;</m:t></m:r>
+<m:r><m:rPr><m:nor/></m:rPr><m:t>&gt;</m:t></m:r>
+<m:r><m:rPr><m:nor/></m:rPr><m:t>|</m:t></m:r>
+<m:r><m:rPr><m:nor/></m:rPr><m:t>é</m:t></m:r>
+<m:r><m:rPr><m:nor/></m:rPr><m:t>α</m:t></m:r>
+<m:r><m:rPr><m:nor/></m:rPr><m:t>a  b</m:t></m:r>
+<m:r><m:rPr><m:nor/></m:rPr><m:t xml:space="preserve"> a</m:t></m:r>
+<m:r><m:rPr><m:nor/></m:rPr><m:t xml:space="preserve">a </m:t></m:r>
+<m:r><m:rPr><m:nor/></m:rPr><m:t>&#x2009;</m:t></m:r>
+<m:r><m:rPr><m:nor/></m:rPr><m:t>{x}</m:t></m:r>
+<m:d><m:dPr><m:begChr m:val="("/><m:endChr m:val="("/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:sepChr m:val="("/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e><m:e><m:r><m:t>a</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val=")"/><m:endChr m:val=")"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:sepChr m:val=")"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e><m:e><m:r><m:t>a</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="["/><m:endChr m:val=")"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="("/><m:endChr m:val="["/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:sepChr m:val="["/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e><m:e><m:r><m:t>a</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="]"/><m:endChr m:val=")"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:sepChr m:val="]"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e><m:e><m:r><m:t>a</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="{"/><m:endChr m:val=")"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="("/><m:endChr m:val="{"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:sepChr m:val="{"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e><m:e><m:r><m:t>a</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="}"/><m:endChr m:val=")"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="("/><m:endChr m:val="}"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:sepChr m:val="}"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e><m:e><m:r><m:t>a</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="|"/><m:endChr m:val=")"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="("/><m:endChr m:val="|"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:sepChr m:val="|"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e><m:e><m:r><m:t>a</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="‖"/><m:endChr m:val=")"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="("/><m:endChr m:val="‖"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="⟨"/><m:endChr m:val=")"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="("/><m:endChr m:val="⟨"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:sepChr m:val="⟨"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e><m:e><m:r><m:t>a</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="⟩"/><m:endChr m:val=")"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="("/><m:endChr m:val="⟩"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:sepChr m:val="⟩"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e><m:e><m:r><m:t>a</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="⌊"/><m:endChr m:val=")"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="("/><m:endChr m:val="⌊"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:sepChr m:val="⌊"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e><m:e><m:r><m:t>a</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="⌋"/><m:endChr m:val=")"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="("/><m:endChr m:val="⌋"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:sepChr m:val="⌋"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e><m:e><m:r><m:t>a</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="⌈"/><m:endChr m:val=")"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="("/><m:endChr m:val="⌈"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:sepChr m:val="⌈"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e><m:e><m:r><m:t>a</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="⌉"/><m:endChr m:val=")"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="("/><m:endChr m:val="⌉"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:sepChr m:val="⌉"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e><m:e><m:r><m:t>a</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="⟦"/><m:endChr m:val=")"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="("/><m:endChr m:val="⟦"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:sepChr m:val="⟦"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e><m:e><m:r><m:t>a</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="⟧"/><m:endChr m:val=")"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="("/><m:endChr m:val="⟧"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:sepChr m:val="⟧"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e><m:e><m:r><m:t>a</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="⦃"/><m:endChr m:val=")"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="("/><m:endChr m:val="⦃"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:sepChr m:val="⦃"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e><m:e><m:r><m:t>a</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="⦄"/><m:endChr m:val=")"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="("/><m:endChr m:val="⦄"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:sepChr m:val="⦄"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e><m:e><m:r><m:t>a</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="⌜"/><m:endChr m:val=")"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="("/><m:endChr m:val="⌜"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:sepChr m:val="⌜"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e><m:e><m:r><m:t>a</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="⌝"/><m:endChr m:val=")"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="("/><m:endChr m:val="⌝"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:sepChr m:val="⌝"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e><m:e><m:r><m:t>a</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="⌞"/><m:endChr m:val=")"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="("/><m:endChr m:val="⌞"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:sepChr m:val="⌞"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e><m:e><m:r><m:t>a</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="⌟"/><m:endChr m:val=")"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="("/><m:endChr m:val="⌟"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:sepChr m:val="⌟"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e><m:e><m:r><m:t>a</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="⟮"/><m:endChr m:val=")"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="("/><m:endChr m:val="⟮"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:sepChr m:val="⟮"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e><m:e><m:r><m:t>a</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="⟯"/><m:endChr m:val=")"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="("/><m:endChr m:val="⟯"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:sepChr m:val="⟯"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e><m:e><m:r><m:t>a</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="⦇"/><m:endChr m:val=")"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="("/><m:endChr m:val="⦇"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:sepChr m:val="⦇"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e><m:e><m:r><m:t>a</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="⦈"/><m:endChr m:val=")"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="("/><m:endChr m:val="⦈"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:sepChr m:val="⦈"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e><m:e><m:r><m:t>a</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="〈"/><m:endChr m:val=")"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="("/><m:endChr m:val="〈"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:sepChr m:val="〈"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e><m:e><m:r><m:t>a</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="〉"/><m:endChr m:val=")"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="("/><m:endChr m:val="〉"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:sepChr m:val="〉"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e><m:e><m:r><m:t>a</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="/"/><m:endChr m:val=")"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="("/><m:endChr m:val="/"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:sepChr m:val="/"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e><m:e><m:r><m:t>a</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="\"/><m:endChr m:val=")"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="("/><m:endChr m:val="\"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:sepChr m:val="\"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e><m:e><m:r><m:t>a</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="↑"/><m:endChr m:val=")"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="("/><m:endChr m:val="↑"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:sepChr m:val="↑"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e><m:e><m:r><m:t>a</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="↓"/><m:endChr m:val=")"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="("/><m:endChr m:val="↓"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:sepChr m:val="↓"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e><m:e><m:r><m:t>a</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="↕"/><m:endChr m:val=")"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="("/><m:endChr m:val="↕"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:sepChr m:val="↕"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e><m:e><m:r><m:t>a</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="⇑"/><m:endChr m:val=")"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="("/><m:endChr m:val="⇑"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:sepChr m:val="⇑"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e><m:e><m:r><m:t>a</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="⇓"/><m:endChr m:val=")"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="("/><m:endChr m:val="⇓"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:sepChr m:val="⇓"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e><m:e><m:r><m:t>a</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="⇕"/><m:endChr m:val=")"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="("/><m:endChr m:val="⇕"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:sepChr m:val="⇕"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e><m:e><m:r><m:t>a</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="∣"/><m:endChr m:val=")"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="("/><m:endChr m:val="∣"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="∥"/><m:endChr m:val=")"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="("/><m:endChr m:val="∥"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:sepChr m:val="∥"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e><m:e><m:r><m:t>a</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="&lt;"/><m:endChr m:val=")"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="("/><m:endChr m:val="&lt;"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:sepChr m:val="&lt;"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e><m:e><m:r><m:t>a</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="&gt;"/><m:endChr m:val=")"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="("/><m:endChr m:val="&gt;"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:sepChr m:val="&gt;"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e><m:e><m:r><m:t>a</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="‹"/><m:endChr m:val=")"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="("/><m:endChr m:val="‹"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:sepChr m:val="‹"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e><m:e><m:r><m:t>a</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="›"/><m:endChr m:val=")"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="("/><m:endChr m:val="›"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:sepChr m:val="›"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e><m:e><m:r><m:t>a</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="«"/><m:endChr m:val=")"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="("/><m:endChr m:val="«"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:sepChr m:val="«"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e><m:e><m:r><m:t>a</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="»"/><m:endChr m:val=")"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="("/><m:endChr m:val="»"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:sepChr m:val="»"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e><m:e><m:r><m:t>a</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val=")"/><m:endChr m:val="("/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="|"/><m:endChr m:val="("/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="["/><m:endChr m:val="|"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="]"/><m:endChr m:val="]"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d>
+<m:acc><m:accPr><m:chr m:val="ˆ"/></m:accPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="ˆ"/></m:accPr><m:e><m:r><m:t>ab</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="˜"/></m:accPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="˜"/></m:accPr><m:e><m:r><m:t>ab</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="ˉ"/></m:accPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="ˉ"/></m:accPr><m:e><m:r><m:t>ab</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="˙"/></m:accPr><m:e><m:r><m:t>ab</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="¨"/></m:accPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="¨"/></m:accPr><m:e><m:r><m:t>ab</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="´"/></m:accPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="´"/></m:accPr><m:e><m:r><m:t>ab</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="`"/></m:accPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="`"/></m:accPr><m:e><m:r><m:t>ab</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="ˇ"/></m:accPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="ˇ"/></m:accPr><m:e><m:r><m:t>ab</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="˘"/></m:accPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="˘"/></m:accPr><m:e><m:r><m:t>ab</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="˚"/></m:accPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="˚"/></m:accPr><m:e><m:r><m:t>ab</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="‾"/></m:accPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="‾"/></m:accPr><m:e><m:r><m:t>ab</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="&#x20D0;"/></m:accPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="&#x20D0;"/></m:accPr><m:e><m:r><m:t>ab</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="&#x20D1;"/></m:accPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="&#x20D1;"/></m:accPr><m:e><m:r><m:t>ab</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="&#x20DC;"/></m:accPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="&#x20DC;"/></m:accPr><m:e><m:r><m:t>ab</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="⏜"/></m:accPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="⏜"/></m:accPr><m:e><m:r><m:t>ab</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="⏝"/></m:accPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="⏝"/></m:accPr><m:e><m:r><m:t>ab</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="⎴"/></m:accPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="⎴"/></m:accPr><m:e><m:r><m:t>ab</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="⎵"/></m:accPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="⎵"/></m:accPr><m:e><m:r><m:t>ab</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="⏟"/></m:accPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="⏟"/></m:accPr><m:e><m:r><m:t>ab</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="&#x332;"/></m:accPr><m:e><m:r><m:t>ab</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="&#x331;"/></m:accPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="&#x331;"/></m:accPr><m:e><m:r><m:t>ab</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="~"/></m:accPr><m:e><m:r><m:t>ab</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="→"/></m:accPr><m:e><m:r><m:t>ab</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="&#x20E1;"/></m:accPr><m:e><m:r><m:t>ab</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="&#x338;"/></m:accPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="&#x338;"/></m:accPr><m:e><m:r><m:t>ab</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="&#x33F;"/></m:accPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="&#x33F;"/></m:accPr><m:e><m:r><m:t>ab</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="&#x333;"/></m:accPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="&#x333;"/></m:accPr><m:e><m:r><m:t>ab</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="&#x302;"/></m:accPr><m:e><m:r><m:t>12</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="&#x302;"/></m:accPr><m:e><m:r><m:t>ℝ</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="&#x302;"/></m:accPr><m:e><m:r><m:t xml:space="preserve"> </m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="&#x302;"/></m:accPr><m:e><m:r><m:t>sin</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="&#x302;"/></m:accPr><m:e><m:r><m:rPr><m:sty m:val="b"/></m:rPr><m:t>x</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="&#x302;"/></m:accPr><m:e><m:r><m:t>+</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="&#x20D7;"/></m:accPr><m:e><m:r><m:t>12</m:t></m:r></m:e></m:acc>
+<m:acc><m:accPr><m:chr m:val="&#x303;"/></m:accPr><m:e><m:r><m:t>√</m:t></m:r></m:e></m:acc>
+<m:nary><m:sup><m:r><m:t>b</m:t></m:r></m:sup><m:e><m:r><m:t>x</m:t></m:r></m:e></m:nary>
+<m:nary><m:sub><m:r><m:t>a</m:t></m:r></m:sub><m:e><m:r><m:t>x</m:t></m:r></m:e></m:nary>
+<m:nary><m:e><m:r><m:t>x</m:t></m:r></m:e></m:nary>
+<m:nary><m:sub><m:r><m:t>a</m:t></m:r></m:sub><m:sup><m:r><m:t>b</m:t></m:r></m:sup><m:e><m:sSup><m:e><m:r><m:t>x</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup></m:e></m:nary>
+<m:nary><m:sub><m:r><m:t>a</m:t></m:r></m:sub><m:sup><m:r><m:t>b</m:t></m:r></m:sup><m:e><m:nary><m:sub><m:r><m:t>a</m:t></m:r></m:sub><m:sup><m:r><m:t>b</m:t></m:r></m:sup><m:e><m:r><m:t>x</m:t></m:r></m:e></m:nary></m:e></m:nary>
+<m:nary><m:sub><m:r><m:t>a</m:t></m:r></m:sub><m:sup><m:r><m:t>b</m:t></m:r></m:sup><m:e><m:d><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d></m:e></m:nary>
+<m:sSup><m:e><m:limLow><m:e><m:r><m:t>x</m:t></m:r></m:e><m:lim><m:r><m:t>a</m:t></m:r></m:lim></m:limLow></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup>
+<m:sSup><m:e><m:nary><m:sub><m:r><m:t>a</m:t></m:r></m:sub><m:sup><m:r><m:t>b</m:t></m:r></m:sup><m:e><m:r><m:t>x</m:t></m:r></m:e></m:nary></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup>
+<m:sSup><m:e><m:acc><m:accPr><m:chr m:val="&#x302;"/></m:accPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:acc></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup>
+<m:sSup><m:e><m:func><m:fName><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>sin</m:t></m:r></m:fName><m:e><m:r><m:t>x</m:t></m:r></m:e></m:func></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup>
+<m:sSup><m:e><m:r><m:rPr><m:nor/></m:rPr><m:t>x</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup>
+<m:sSup><m:e><m:box><m:e><m:r><m:t>ab</m:t></m:r></m:e></m:box></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup>
+<m:sSup><m:e><m:borderBox><m:e><m:r><m:t>x</m:t></m:r></m:e></m:borderBox></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup>
+<m:sSup><m:e><m:m><m:mr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:mr></m:m></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup>
+<m:sSup><m:e><m:rad><m:deg></m:deg><m:e><m:r><m:t>x</m:t></m:r></m:e></m:rad></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup>
+<m:sSup><m:e><m:bar><m:e><m:r><m:t>x</m:t></m:r></m:e></m:bar></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup>
+<m:sSup><m:e><m:sPre><m:sub><m:r><m:t>a</m:t></m:r></m:sub><m:sup><m:r><m:t>b</m:t></m:r></m:sup><m:e><m:r><m:t>x</m:t></m:r></m:e></m:sPre></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup>
+<m:limLow><m:e><m:r><m:t>∑</m:t></m:r></m:e><m:lim><m:r><m:t>a</m:t></m:r></m:lim></m:limLow>
+<m:limLow><m:e><m:r><m:rPr><m:sty m:val="b"/></m:rPr><m:t>x</m:t></m:r></m:e><m:lim><m:r><m:t>a</m:t></m:r></m:lim></m:limLow>
+<m:limLow><m:e><m:r><m:rPr><m:sty m:val="b"/></m:rPr><m:t>lim</m:t></m:r></m:e><m:lim><m:r><m:t>a</m:t></m:r></m:lim></m:limLow>
+<m:limUpp><m:e><m:r><m:t>∫</m:t></m:r></m:e><m:lim><m:r><m:t>a</m:t></m:r></m:lim></m:limUpp>
+<m:limLow><m:e><m:sSup><m:e><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>lim</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup></m:e><m:lim><m:r><m:t>a</m:t></m:r></m:lim></m:limLow>
+<m:r><m:rPr><m:nor/></m:rPr><m:t>~x</m:t></m:r>
+<m:r><m:rPr><m:nor/></m:rPr><m:t>\x</m:t></m:r>
+<m:r><m:rPr><m:nor/></m:rPr><m:t>^x</m:t></m:r>
+<m:r><m:rPr><m:nor/></m:rPr><m:t>a#b$c&amp;d</m:t></m:r>
+<m:r><m:rPr><m:nor/></m:rPr><m:t>\1</m:t></m:r>
+<m:r><m:rPr><m:nor/></m:rPr><m:t xml:space="preserve">\ </m:t></m:r>
+<m:r><m:t>mod</m:t></m:r>
+<m:r><m:t>bmod</m:t></m:r>
+<m:r><m:t>argmax</m:t></m:r>
+<m:r><m:t>argmin</m:t></m:r>
+<m:r><m:t>injlim</m:t></m:r>
+<m:r><m:t>projlim</m:t></m:r>
+<m:r><m:t>sech</m:t></m:r>
+<m:r><m:t>csch</m:t></m:r>
+<m:r><m:t>arcsinh</m:t></m:r>
+<m:r><m:t>Re</m:t></m:r>
+<m:r><m:t>Im</m:t></m:r>
+<m:r><m:t>tg</m:t></m:r>
+<m:r><m:t>ctg</m:t></m:r>
+<m:r><m:t>sh</m:t></m:r>
+<m:r><m:t>ch</m:t></m:r>
+<m:r><m:t>th</m:t></m:r>
+<m:r><m:t>cotg</m:t></m:r>
+<m:r><m:t>log10</m:t></m:r>
+<m:r><m:t>lb</m:t></m:r>
+<m:r><m:t>rank</m:t></m:r>
+<m:r><m:t>span</m:t></m:r>
+<m:r><m:t>diag</m:t></m:r>
+<m:r><m:t>Tr</m:t></m:r>
+<m:d><m:dPr><m:begChr m:val="["/><m:endChr m:val=")"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r><m:r><m:t>y</m:t></m:r></m:e></m:d>
+<m:d><m:e><m:r><m:t>x</m:t></m:r><m:r><m:t>,</m:t></m:r></m:e><m:e><m:r><m:t>y</m:t></m:r></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="("/><m:sepChr m:val="|"/><m:endChr m:val=")"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d>
+# Pairs of runs with each style, every third pair
+<m:r><m:t>a</m:t></m:r><m:r><m:t>b</m:t></m:r>
+<m:r><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="i"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="roman"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="roman"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="script"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:t>a</m:t></m:r><m:r><m:rPr><m:scr m:val="fraktur"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="fraktur"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="double-struck"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="double-struck"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="sans-serif"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:t>a</m:t></m:r><m:r><m:rPr><m:scr m:val="monospace"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="monospace"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="bi"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="roman"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:scr m:val="script"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="script"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="fraktur"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="fraktur"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="double-struck"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:scr m:val="sans-serif"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="sans-serif"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="monospace"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="monospace"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="b"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:scr m:val="roman"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="b"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="roman"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="b"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="script"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="b"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="script"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="b"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="fraktur"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="b"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:scr m:val="double-struck"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="b"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="double-struck"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="b"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="sans-serif"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="b"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="sans-serif"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="b"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="monospace"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="i"/></m:rPr><m:t>a</m:t></m:r><m:r><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="i"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="i"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="i"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="roman"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="i"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="roman"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="i"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="script"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="i"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:scr m:val="fraktur"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="i"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="fraktur"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="i"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="double-struck"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="i"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="double-struck"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="i"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="sans-serif"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="i"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:scr m:val="monospace"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="i"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="monospace"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="bi"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="bi"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="bi"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="bi"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="roman"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="bi"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:scr m:val="script"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="bi"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="script"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="bi"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="fraktur"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="bi"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="fraktur"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="bi"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="double-struck"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="bi"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:scr m:val="sans-serif"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="bi"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="sans-serif"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="bi"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="monospace"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="bi"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="monospace"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:scr m:val="roman"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="b"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:scr m:val="roman"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:scr m:val="roman"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:scr m:val="roman"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="roman"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:scr m:val="roman"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="script"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:scr m:val="roman"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="script"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:scr m:val="roman"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="fraktur"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:scr m:val="roman"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:scr m:val="double-struck"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:scr m:val="roman"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="double-struck"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:scr m:val="roman"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="sans-serif"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:scr m:val="roman"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="sans-serif"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:scr m:val="roman"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="monospace"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="roman"/></m:rPr><m:t>a</m:t></m:r><m:r><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="roman"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="i"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="roman"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="roman"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="roman"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="roman"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="roman"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="script"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="roman"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:scr m:val="fraktur"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="roman"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="fraktur"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="roman"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="double-struck"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="roman"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="double-struck"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="roman"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="sans-serif"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="roman"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:scr m:val="monospace"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="roman"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="monospace"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="roman"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="roman"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="bi"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="roman"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="roman"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="roman"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:scr m:val="script"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="roman"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="script"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="roman"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="fraktur"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="roman"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="fraktur"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="roman"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="double-struck"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="roman"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:scr m:val="sans-serif"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="roman"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="sans-serif"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="roman"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="monospace"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="roman"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="monospace"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="roman"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="b"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="roman"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:scr m:val="roman"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="roman"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="roman"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="roman"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="script"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="roman"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="script"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="roman"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="fraktur"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="roman"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:scr m:val="double-struck"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="roman"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="double-struck"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="roman"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="sans-serif"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="roman"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="sans-serif"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="roman"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="monospace"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="roman"/></m:rPr><m:t>a</m:t></m:r><m:r><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="roman"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="i"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="roman"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="roman"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="roman"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="roman"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="roman"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="script"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="roman"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:scr m:val="fraktur"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="roman"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="fraktur"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="roman"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="double-struck"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="roman"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="double-struck"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="roman"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="sans-serif"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="roman"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:scr m:val="monospace"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="roman"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="monospace"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:scr m:val="script"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:scr m:val="script"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="bi"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:scr m:val="script"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="roman"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:scr m:val="script"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:scr m:val="script"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:scr m:val="script"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="script"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:scr m:val="script"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="fraktur"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:scr m:val="script"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="fraktur"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:scr m:val="script"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="double-struck"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:scr m:val="script"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:scr m:val="sans-serif"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:scr m:val="script"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="sans-serif"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:scr m:val="script"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="monospace"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:scr m:val="script"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="monospace"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="script"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="b"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="script"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:scr m:val="roman"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="script"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="roman"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="script"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="script"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="script"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="script"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="script"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="fraktur"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="script"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:scr m:val="double-struck"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="script"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="double-struck"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="script"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="sans-serif"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="script"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="sans-serif"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="script"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="monospace"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="script"/></m:rPr><m:t>a</m:t></m:r><m:r><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="script"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="i"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="script"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="roman"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="script"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="roman"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="script"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="script"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="script"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:scr m:val="fraktur"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="script"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="fraktur"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="script"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="double-struck"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="script"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="double-struck"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="script"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="sans-serif"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="script"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:scr m:val="monospace"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="script"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="monospace"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="script"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="script"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="bi"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="script"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="roman"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="script"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:scr m:val="script"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="script"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="script"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="script"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="fraktur"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="script"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="fraktur"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="script"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="double-struck"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="script"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:scr m:val="sans-serif"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="script"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="sans-serif"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="script"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="monospace"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="script"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="monospace"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="script"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="b"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="script"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:scr m:val="roman"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="script"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="roman"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="script"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="script"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="script"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="script"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="script"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="fraktur"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="script"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:scr m:val="double-struck"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="script"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="double-struck"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="script"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="sans-serif"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="script"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="sans-serif"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="script"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="monospace"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:scr m:val="fraktur"/></m:rPr><m:t>a</m:t></m:r><m:r><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:scr m:val="fraktur"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="i"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:scr m:val="fraktur"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="roman"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:scr m:val="fraktur"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="roman"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:scr m:val="fraktur"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="script"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:scr m:val="fraktur"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:scr m:val="fraktur"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:scr m:val="fraktur"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="fraktur"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:scr m:val="fraktur"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="double-struck"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:scr m:val="fraktur"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="double-struck"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:scr m:val="fraktur"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="sans-serif"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:scr m:val="fraktur"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:scr m:val="monospace"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:scr m:val="fraktur"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="monospace"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="fraktur"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="fraktur"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="bi"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="fraktur"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="roman"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="fraktur"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:scr m:val="script"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="fraktur"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="script"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="fraktur"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="fraktur"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="fraktur"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="fraktur"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="fraktur"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="double-struck"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="fraktur"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:scr m:val="sans-serif"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="fraktur"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="sans-serif"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="fraktur"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="monospace"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="fraktur"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="monospace"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="fraktur"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="b"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="fraktur"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:scr m:val="roman"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="fraktur"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="roman"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="fraktur"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="script"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="fraktur"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="script"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="fraktur"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="fraktur"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="fraktur"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:scr m:val="double-struck"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="fraktur"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="double-struck"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="fraktur"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="sans-serif"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="fraktur"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="sans-serif"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="fraktur"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="monospace"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="fraktur"/></m:rPr><m:t>a</m:t></m:r><m:r><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="fraktur"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="i"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="fraktur"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="roman"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="fraktur"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="roman"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="fraktur"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="script"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="fraktur"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:scr m:val="fraktur"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="fraktur"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="fraktur"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="fraktur"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="double-struck"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="fraktur"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="double-struck"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="fraktur"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="sans-serif"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="fraktur"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:scr m:val="monospace"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="fraktur"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="monospace"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="fraktur"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="fraktur"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="bi"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="fraktur"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="roman"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="fraktur"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:scr m:val="script"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="fraktur"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="script"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="fraktur"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="fraktur"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="fraktur"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="fraktur"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="fraktur"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="double-struck"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="fraktur"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:scr m:val="sans-serif"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="fraktur"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="sans-serif"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="fraktur"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="monospace"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="fraktur"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="monospace"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:scr m:val="double-struck"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="b"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:scr m:val="double-struck"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:scr m:val="roman"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:scr m:val="double-struck"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="roman"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:scr m:val="double-struck"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="script"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:scr m:val="double-struck"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="script"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:scr m:val="double-struck"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="fraktur"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:scr m:val="double-struck"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:scr m:val="double-struck"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:scr m:val="double-struck"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="double-struck"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:scr m:val="double-struck"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="sans-serif"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:scr m:val="double-struck"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="sans-serif"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:scr m:val="double-struck"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="monospace"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="double-struck"/></m:rPr><m:t>a</m:t></m:r><m:r><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="double-struck"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="i"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="double-struck"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="roman"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="double-struck"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="roman"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="double-struck"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="script"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="double-struck"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:scr m:val="fraktur"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="double-struck"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="fraktur"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="double-struck"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="double-struck"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="double-struck"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="double-struck"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="double-struck"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="sans-serif"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="double-struck"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:scr m:val="monospace"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="double-struck"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="monospace"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="double-struck"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="double-struck"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="bi"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="double-struck"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="roman"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="double-struck"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:scr m:val="script"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="double-struck"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="script"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="double-struck"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="fraktur"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="double-struck"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="fraktur"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="double-struck"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="double-struck"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="double-struck"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:scr m:val="sans-serif"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="double-struck"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="sans-serif"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="double-struck"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="monospace"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="double-struck"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="monospace"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="double-struck"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="b"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="double-struck"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:scr m:val="roman"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="double-struck"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="roman"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="double-struck"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="script"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="double-struck"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="script"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="double-struck"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="fraktur"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="double-struck"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:scr m:val="double-struck"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="double-struck"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="double-struck"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="double-struck"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="sans-serif"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="double-struck"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="sans-serif"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="double-struck"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="monospace"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="double-struck"/></m:rPr><m:t>a</m:t></m:r><m:r><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="double-struck"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="i"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="double-struck"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="roman"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="double-struck"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="roman"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="double-struck"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="script"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="double-struck"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:scr m:val="fraktur"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="double-struck"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="fraktur"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="double-struck"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="double-struck"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="double-struck"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="double-struck"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="double-struck"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="sans-serif"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="double-struck"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:scr m:val="monospace"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="double-struck"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="monospace"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:scr m:val="sans-serif"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:scr m:val="sans-serif"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="bi"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:scr m:val="sans-serif"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="roman"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:scr m:val="sans-serif"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:scr m:val="script"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:scr m:val="sans-serif"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="script"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:scr m:val="sans-serif"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="fraktur"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:scr m:val="sans-serif"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="fraktur"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:scr m:val="sans-serif"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="double-struck"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:scr m:val="sans-serif"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:scr m:val="sans-serif"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:scr m:val="sans-serif"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="sans-serif"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:scr m:val="sans-serif"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="monospace"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:scr m:val="sans-serif"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="monospace"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="sans-serif"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="b"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="sans-serif"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:scr m:val="roman"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="sans-serif"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="roman"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="sans-serif"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="script"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="sans-serif"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="script"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="sans-serif"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="fraktur"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="sans-serif"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:scr m:val="double-struck"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="sans-serif"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="double-struck"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="sans-serif"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="sans-serif"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="sans-serif"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="sans-serif"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="sans-serif"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="monospace"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="sans-serif"/></m:rPr><m:t>a</m:t></m:r><m:r><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="sans-serif"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="i"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="sans-serif"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="roman"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="sans-serif"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="roman"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="sans-serif"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="script"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="sans-serif"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:scr m:val="fraktur"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="sans-serif"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="fraktur"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="sans-serif"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="double-struck"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="sans-serif"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="double-struck"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="sans-serif"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="sans-serif"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="sans-serif"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:scr m:val="monospace"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="sans-serif"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="monospace"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="sans-serif"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="sans-serif"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="bi"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="sans-serif"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="roman"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="sans-serif"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:scr m:val="script"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="sans-serif"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="script"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="sans-serif"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="fraktur"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="sans-serif"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="fraktur"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="sans-serif"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="double-struck"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="sans-serif"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:scr m:val="sans-serif"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="sans-serif"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="sans-serif"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="sans-serif"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="monospace"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="sans-serif"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="monospace"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="sans-serif"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="b"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="sans-serif"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:scr m:val="roman"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="sans-serif"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="roman"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="sans-serif"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="script"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="sans-serif"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="script"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="sans-serif"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="fraktur"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="sans-serif"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:scr m:val="double-struck"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="sans-serif"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="double-struck"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="sans-serif"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="sans-serif"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="sans-serif"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="sans-serif"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="sans-serif"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="monospace"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:scr m:val="monospace"/></m:rPr><m:t>a</m:t></m:r><m:r><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:scr m:val="monospace"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="i"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:scr m:val="monospace"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="roman"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:scr m:val="monospace"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="roman"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:scr m:val="monospace"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="script"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:scr m:val="monospace"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:scr m:val="fraktur"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:scr m:val="monospace"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="fraktur"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:scr m:val="monospace"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="double-struck"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:scr m:val="monospace"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="double-struck"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:scr m:val="monospace"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="sans-serif"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:scr m:val="monospace"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:scr m:val="monospace"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:scr m:val="monospace"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="monospace"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="monospace"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="monospace"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="bi"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="monospace"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="roman"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="monospace"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:scr m:val="script"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="monospace"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="script"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="monospace"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="fraktur"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="monospace"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="fraktur"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="monospace"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="double-struck"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="monospace"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:scr m:val="sans-serif"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="monospace"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="sans-serif"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="monospace"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="monospace"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="monospace"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="monospace"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="monospace"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="b"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="monospace"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:scr m:val="roman"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="monospace"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="roman"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="monospace"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="script"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="monospace"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="script"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="monospace"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="fraktur"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="monospace"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:scr m:val="double-struck"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="monospace"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="double-struck"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="monospace"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="sans-serif"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="monospace"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="sans-serif"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="monospace"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="monospace"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="monospace"/></m:rPr><m:t>a</m:t></m:r><m:r><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="monospace"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="i"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="monospace"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="roman"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="monospace"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="roman"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="monospace"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="script"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="monospace"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:scr m:val="fraktur"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="monospace"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="fraktur"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="monospace"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="double-struck"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="monospace"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="double-struck"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="monospace"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="sans-serif"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="monospace"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:scr m:val="monospace"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="monospace"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="monospace"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="monospace"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="monospace"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="bi"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="monospace"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="roman"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="monospace"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:scr m:val="script"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="monospace"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="script"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="monospace"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="fraktur"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="monospace"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="fraktur"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="monospace"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="double-struck"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="monospace"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:scr m:val="sans-serif"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="monospace"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="sans-serif"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="monospace"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="p"/><m:scr m:val="monospace"/></m:rPr><m:t>b</m:t></m:r>
+<m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="monospace"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="bi"/><m:scr m:val="monospace"/></m:rPr><m:t>b</m:t></m:r>
+<m:d><m:dPr><m:begChr m:val="⌈"/><m:endChr m:val="⌉"/></m:dPr><m:e><m:f><m:fPr><m:type m:val="noBar"/></m:fPr><m:num><m:r><m:t>a</m:t></m:r></m:num><m:den><m:r><m:t>b</m:t></m:r></m:den></m:f></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="‖"/><m:endChr m:val="‖"/></m:dPr><m:e><m:m><m:mr><m:e><m:r><m:t>a</m:t></m:r></m:e><m:e><m:r><m:t>b</m:t></m:r></m:e></m:mr></m:m></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="〈"/><m:endChr m:val="〉"/></m:dPr><m:e><m:f><m:fPr><m:type m:val="noBar"/></m:fPr><m:num><m:r><m:t>a</m:t></m:r></m:num><m:den><m:r><m:t>b</m:t></m:r></m:den></m:f></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="⟨"/><m:endChr m:val="⟩"/></m:dPr><m:e><m:m><m:mr><m:e><m:r><m:t>a</m:t></m:r></m:e><m:e><m:r><m:t>b</m:t></m:r></m:e></m:mr></m:m></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="]"/><m:endChr m:val="["/></m:dPr><m:e><m:f><m:fPr><m:type m:val="noBar"/></m:fPr><m:num><m:r><m:t>a</m:t></m:r></m:num><m:den><m:r><m:t>b</m:t></m:r></m:den></m:f></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="{"/><m:endChr m:val="]"/></m:dPr><m:e><m:m><m:mr><m:e><m:r><m:t>a</m:t></m:r></m:e><m:e><m:r><m:t>b</m:t></m:r></m:e></m:mr></m:m></m:e></m:d>
+<m:d><m:dPr><m:begChr m:val="("/><m:endChr m:val=")"/></m:dPr><m:e><m:f><m:fPr><m:type m:val="noBar"/></m:fPr><m:num><m:r><m:t>a</m:t></m:r></m:num><m:den><m:r><m:t>b</m:t></m:r></m:den></m:f></m:e></m:d>
+<m:sSup><m:e><m:d><m:e><m:f><m:fPr><m:type m:val="noBar"/></m:fPr><m:num><m:r><m:t>a</m:t></m:r></m:num><m:den><m:r><m:t>b</m:t></m:r></m:den></m:f></m:e></m:d></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup>
+<m:d><m:dPr><m:begChr m:val="("/><m:endChr m:val=")"/></m:dPr><m:e><m:m><m:mr><m:e><m:r><m:t>a</m:t></m:r></m:e></m:mr></m:m></m:e></m:d>
+# Plain text runs and merged runs
+<m:r><m:rPr><m:sty m:val="b"/></m:rPr><m:t>x</m:t></m:r><m:r><m:rPr><m:sty m:val="b"/></m:rPr><m:t>y</m:t></m:r>
+<m:d><m:e><m:r><m:rPr><m:sty m:val="b"/></m:rPr><m:t>x</m:t></m:r><m:r><m:rPr><m:sty m:val="b"/></m:rPr><m:t>y</m:t></m:r></m:e></m:d>
+<m:d><m:e><m:r><m:rPr><m:nor/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:nor/></m:rPr><m:t>b</m:t></m:r></m:e></m:d>
+<m:f><m:num><m:r><m:rPr><m:sty m:val="b"/></m:rPr><m:t>x</m:t></m:r><m:r><m:rPr><m:sty m:val="b"/></m:rPr><m:t>y</m:t></m:r></m:num><m:den><m:r><m:t>a</m:t></m:r></m:den></m:f>
+<m:f><m:num><m:r><m:rPr><m:nor/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:nor/></m:rPr><m:t>b</m:t></m:r></m:num><m:den><m:r><m:t>a</m:t></m:r></m:den></m:f>
+<m:sSup><m:e><m:r><m:t>a</m:t></m:r></m:e><m:sup><m:r><m:rPr><m:sty m:val="b"/></m:rPr><m:t>x</m:t></m:r><m:r><m:rPr><m:sty m:val="b"/></m:rPr><m:t>y</m:t></m:r></m:sup></m:sSup>
+<m:sSup><m:e><m:r><m:t>a</m:t></m:r></m:e><m:sup><m:r><m:rPr><m:nor/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:nor/></m:rPr><m:t>b</m:t></m:r></m:sup></m:sSup>
+<m:nary><m:sub><m:r><m:t>a</m:t></m:r></m:sub><m:sup><m:r><m:t>b</m:t></m:r></m:sup><m:e><m:r><m:rPr><m:sty m:val="b"/></m:rPr><m:t>x</m:t></m:r><m:r><m:rPr><m:sty m:val="b"/></m:rPr><m:t>y</m:t></m:r></m:e></m:nary>
+<m:nary><m:sub><m:r><m:t>a</m:t></m:r></m:sub><m:sup><m:r><m:t>b</m:t></m:r></m:sup><m:e><m:r><m:rPr><m:nor/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:nor/></m:rPr><m:t>b</m:t></m:r></m:e></m:nary>
+<m:func><m:fName><m:r><m:rPr><m:sty m:val="b"/></m:rPr><m:t>x</m:t></m:r><m:r><m:rPr><m:sty m:val="b"/></m:rPr><m:t>y</m:t></m:r></m:fName><m:e><m:r><m:t>a</m:t></m:r></m:e></m:func>
+<m:func><m:fName><m:r><m:rPr><m:nor/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:nor/></m:rPr><m:t>b</m:t></m:r></m:fName><m:e><m:r><m:t>a</m:t></m:r></m:e></m:func>
+<m:func><m:fName><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>sin</m:t></m:r></m:fName><m:e><m:r><m:rPr><m:sty m:val="b"/></m:rPr><m:t>x</m:t></m:r><m:r><m:rPr><m:sty m:val="b"/></m:rPr><m:t>y</m:t></m:r></m:e></m:func>
+<m:func><m:fName><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>sin</m:t></m:r></m:fName><m:e><m:r><m:rPr><m:nor/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:nor/></m:rPr><m:t>b</m:t></m:r></m:e></m:func>
+<m:m><m:mr><m:e><m:r><m:rPr><m:sty m:val="b"/></m:rPr><m:t>x</m:t></m:r><m:r><m:rPr><m:sty m:val="b"/></m:rPr><m:t>y</m:t></m:r></m:e><m:e><m:r><m:t>a</m:t></m:r></m:e></m:mr></m:m>
+<m:m><m:mr><m:e><m:r><m:rPr><m:nor/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:nor/></m:rPr><m:t>b</m:t></m:r></m:e><m:e><m:r><m:t>a</m:t></m:r></m:e></m:mr></m:m>
+<m:eqArr><m:e><m:r><m:rPr><m:sty m:val="b"/></m:rPr><m:t>x</m:t></m:r><m:r><m:rPr><m:sty m:val="b"/></m:rPr><m:t>y</m:t></m:r></m:e><m:e><m:r><m:t>a</m:t></m:r></m:e></m:eqArr>
+<m:eqArr><m:e><m:r><m:rPr><m:nor/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:nor/></m:rPr><m:t>b</m:t></m:r></m:e><m:e><m:r><m:t>a</m:t></m:r></m:e></m:eqArr>
+<m:acc><m:e><m:r><m:rPr><m:sty m:val="b"/></m:rPr><m:t>x</m:t></m:r><m:r><m:rPr><m:sty m:val="b"/></m:rPr><m:t>y</m:t></m:r></m:e></m:acc>
+<m:acc><m:e><m:r><m:rPr><m:nor/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:nor/></m:rPr><m:t>b</m:t></m:r></m:e></m:acc>
+<m:limLow><m:e><m:r><m:t>a</m:t></m:r></m:e><m:lim><m:r><m:rPr><m:sty m:val="b"/></m:rPr><m:t>x</m:t></m:r><m:r><m:rPr><m:sty m:val="b"/></m:rPr><m:t>y</m:t></m:r></m:lim></m:limLow>
+<m:limLow><m:e><m:r><m:t>a</m:t></m:r></m:e><m:lim><m:r><m:rPr><m:nor/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:nor/></m:rPr><m:t>b</m:t></m:r></m:lim></m:limLow>
+<m:sSup><m:e><m:r><m:rPr><m:sty m:val="b"/></m:rPr><m:t>x</m:t></m:r><m:r><m:rPr><m:sty m:val="b"/></m:rPr><m:t>y</m:t></m:r></m:e><m:sup><m:r><m:t>a</m:t></m:r></m:sup></m:sSup>
+<m:sSup><m:e><m:r><m:rPr><m:nor/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:nor/></m:rPr><m:t>b</m:t></m:r></m:e><m:sup><m:r><m:t>a</m:t></m:r></m:sup></m:sSup>
+<m:box><m:e><m:r><m:rPr><m:sty m:val="b"/></m:rPr><m:t>x</m:t></m:r><m:r><m:rPr><m:sty m:val="b"/></m:rPr><m:t>y</m:t></m:r></m:e></m:box>
+<m:box><m:e><m:r><m:rPr><m:nor/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:nor/></m:rPr><m:t>b</m:t></m:r></m:e></m:box>
+<m:rad><m:deg></m:deg><m:e><m:r><m:rPr><m:sty m:val="b"/></m:rPr><m:t>x</m:t></m:r><m:r><m:rPr><m:sty m:val="b"/></m:rPr><m:t>y</m:t></m:r></m:e></m:rad>
+<m:rad><m:deg></m:deg><m:e><m:r><m:rPr><m:nor/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:nor/></m:rPr><m:t>b</m:t></m:r></m:e></m:rad>
+<m:phant><m:e><m:r><m:rPr><m:sty m:val="b"/></m:rPr><m:t>x</m:t></m:r><m:r><m:rPr><m:sty m:val="b"/></m:rPr><m:t>y</m:t></m:r></m:e></m:phant>
+<m:phant><m:e><m:r><m:rPr><m:nor/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:nor/></m:rPr><m:t>b</m:t></m:r></m:e></m:phant>
+<m:sSub><m:e><m:r><m:t>a</m:t></m:r></m:e><m:sub><m:r><m:rPr><m:sty m:val="b"/></m:rPr><m:t>x</m:t></m:r><m:r><m:rPr><m:sty m:val="b"/></m:rPr><m:t>y</m:t></m:r></m:sub></m:sSub>
+<m:sSub><m:e><m:r><m:t>a</m:t></m:r></m:e><m:sub><m:r><m:rPr><m:nor/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:nor/></m:rPr><m:t>b</m:t></m:r></m:sub></m:sSub>
+<m:nary><m:sub><m:r><m:t>a</m:t></m:r></m:sub><m:sup><m:r><m:t>b</m:t></m:r></m:sup><m:e><m:r><m:t>+</m:t></m:r></m:e></m:nary>
+<m:func><m:fName><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>sin</m:t></m:r></m:fName><m:e><m:r><m:t>+</m:t></m:r></m:e></m:func>
+<m:sPre><m:sub><m:r><m:t>a</m:t></m:r></m:sub><m:sup><m:r><m:t>b</m:t></m:r></m:sup><m:e><m:r><m:t>+</m:t></m:r></m:e></m:sPre>
+<m:rad><m:deg><m:r><m:t>+</m:t></m:r></m:deg><m:e><m:r><m:t>x</m:t></m:r></m:e></m:rad>
+<m:func><m:fName><m:r><m:t>+</m:t></m:r></m:fName><m:e><m:r><m:t>x</m:t></m:r></m:e></m:func>
+<m:sSub><m:e><m:r><m:t>+</m:t></m:r></m:e><m:sub><m:r><m:t>a</m:t></m:r></m:sub></m:sSub>
+<m:limLow><m:e><m:r><m:t>+</m:t></m:r></m:e><m:lim><m:r><m:t>a</m:t></m:r></m:lim></m:limLow>
+<m:m><m:mr><m:e><m:r><m:t>+</m:t></m:r></m:e></m:mr></m:m>
+<m:eqArr><m:e><m:r><m:t>+</m:t></m:r></m:e></m:eqArr>
+<m:acc><m:e><m:r><m:t>+</m:t></m:r></m:e></m:acc>
+<m:box><m:e><m:r><m:t>+</m:t></m:r></m:e></m:box>
+<m:nary><m:sub><m:r><m:t>a</m:t></m:r></m:sub><m:sup><m:r><m:t>b</m:t></m:r></m:sup><m:e><m:r><m:t>=</m:t></m:r></m:e></m:nary>
+<m:func><m:fName><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>sin</m:t></m:r></m:fName><m:e><m:r><m:t>=</m:t></m:r></m:e></m:func>
+<m:sPre><m:sub><m:r><m:t>a</m:t></m:r></m:sub><m:sup><m:r><m:t>b</m:t></m:r></m:sup><m:e><m:r><m:t>=</m:t></m:r></m:e></m:sPre>
+<m:rad><m:deg><m:r><m:t>=</m:t></m:r></m:deg><m:e><m:r><m:t>x</m:t></m:r></m:e></m:rad>
+<m:func><m:fName><m:r><m:t>=</m:t></m:r></m:fName><m:e><m:r><m:t>x</m:t></m:r></m:e></m:func>
+<m:sSub><m:e><m:r><m:t>=</m:t></m:r></m:e><m:sub><m:r><m:t>a</m:t></m:r></m:sub></m:sSub>
+<m:limLow><m:e><m:r><m:t>=</m:t></m:r></m:e><m:lim><m:r><m:t>a</m:t></m:r></m:lim></m:limLow>
+<m:m><m:mr><m:e><m:r><m:t>=</m:t></m:r></m:e></m:mr></m:m>
+<m:eqArr><m:e><m:r><m:t>=</m:t></m:r></m:e></m:eqArr>
+<m:acc><m:e><m:r><m:t>=</m:t></m:r></m:e></m:acc>
+<m:box><m:e><m:r><m:t>=</m:t></m:r></m:e></m:box>
+<m:nary><m:sub><m:r><m:t>a</m:t></m:r></m:sub><m:sup><m:r><m:t>b</m:t></m:r></m:sup><m:e><m:r><m:t>→</m:t></m:r></m:e></m:nary>
+<m:func><m:fName><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>sin</m:t></m:r></m:fName><m:e><m:r><m:t>→</m:t></m:r></m:e></m:func>
+<m:sPre><m:sub><m:r><m:t>a</m:t></m:r></m:sub><m:sup><m:r><m:t>b</m:t></m:r></m:sup><m:e><m:r><m:t>→</m:t></m:r></m:e></m:sPre>
+<m:rad><m:deg><m:r><m:t>→</m:t></m:r></m:deg><m:e><m:r><m:t>x</m:t></m:r></m:e></m:rad>
+<m:func><m:fName><m:r><m:t>→</m:t></m:r></m:fName><m:e><m:r><m:t>x</m:t></m:r></m:e></m:func>
+<m:sSub><m:e><m:r><m:t>→</m:t></m:r></m:e><m:sub><m:r><m:t>a</m:t></m:r></m:sub></m:sSub>
+<m:limLow><m:e><m:r><m:t>→</m:t></m:r></m:e><m:lim><m:r><m:t>a</m:t></m:r></m:lim></m:limLow>
+<m:m><m:mr><m:e><m:r><m:t>→</m:t></m:r></m:e></m:mr></m:m>
+<m:eqArr><m:e><m:r><m:t>→</m:t></m:r></m:e></m:eqArr>
+<m:acc><m:e><m:r><m:t>→</m:t></m:r></m:e></m:acc>
+<m:nary><m:sub><m:r><m:t>a</m:t></m:r></m:sub><m:sup><m:r><m:t>b</m:t></m:r></m:sup><m:e><m:r><m:t>+a</m:t></m:r></m:e></m:nary>
+<m:func><m:fName><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>sin</m:t></m:r></m:fName><m:e><m:r><m:t>+a</m:t></m:r></m:e></m:func>
+<m:sPre><m:sub><m:r><m:t>a</m:t></m:r></m:sub><m:sup><m:r><m:t>b</m:t></m:r></m:sup><m:e><m:r><m:t>+a</m:t></m:r></m:e></m:sPre>
+<m:rad><m:deg><m:r><m:t>+a</m:t></m:r></m:deg><m:e><m:r><m:t>x</m:t></m:r></m:e></m:rad>
+<m:func><m:fName><m:r><m:t>+a</m:t></m:r></m:fName><m:e><m:r><m:t>x</m:t></m:r></m:e></m:func>
+<m:sSub><m:e><m:r><m:t>+a</m:t></m:r></m:e><m:sub><m:r><m:t>a</m:t></m:r></m:sub></m:sSub>
+<m:limLow><m:e><m:r><m:t>+a</m:t></m:r></m:e><m:lim><m:r><m:t>a</m:t></m:r></m:lim></m:limLow>
+<m:m><m:mr><m:e><m:r><m:t>+a</m:t></m:r></m:e></m:mr></m:m>
+<m:eqArr><m:e><m:r><m:t>+a</m:t></m:r></m:e></m:eqArr>
+<m:acc><m:e><m:r><m:t>+a</m:t></m:r></m:e></m:acc>
+<m:box><m:e><m:r><m:t>+a</m:t></m:r></m:e></m:box>
+<m:eqArr><m:e><m:r><m:t>=1</m:t></m:r></m:e><m:e><m:r><m:t>b</m:t></m:r></m:e></m:eqArr>
+<m:eqArr><m:e><m:r><m:t>&amp;amp;=1</m:t></m:r></m:e><m:e><m:r><m:t>b</m:t></m:r></m:e></m:eqArr>
+<m:eqArr><m:e><m:r><m:t>+a&amp;amp;b</m:t></m:r></m:e><m:e><m:r><m:t>c</m:t></m:r></m:e></m:eqArr>
+<m:eqArr><m:e><m:r><m:t>a&amp;amp;&amp;amp;b</m:t></m:r></m:e></m:eqArr>
+<m:eqArr><m:e><m:r><m:t>a&amp;amp;</m:t></m:r></m:e><m:e><m:r><m:t>b</m:t></m:r></m:e></m:eqArr>
+<m:eqArr><m:e><m:r><m:t>&amp;amp;</m:t></m:r></m:e><m:e><m:r><m:t>b&amp;amp;c</m:t></m:r></m:e></m:eqArr>
+<m:eqArr><m:e><m:r><m:t>a&amp;amp; =1</m:t></m:r></m:e></m:eqArr>
+<m:eqArr><m:e><m:r><m:t>a&amp;amp;b&amp;amp;&amp;amp;c</m:t></m:r></m:e></m:eqArr>
+<m:eqArr><m:e><m:r><m:t>=&amp;amp;=</m:t></m:r></m:e></m:eqArr>
+<m:m><m:mr><m:e><m:r><m:t>=1</m:t></m:r></m:e><m:e><m:r><m:t>+</m:t></m:r></m:e></m:mr></m:m>
+<m:m><m:mr><m:e><m:r><m:t></m:t></m:r></m:e><m:e><m:r><m:t>=</m:t></m:r></m:e></m:mr></m:m>
+<m:m><m:mr><m:e><m:r><m:t xml:space="preserve"> a </m:t></m:r></m:e><m:e><m:r><m:t xml:space="preserve">b </m:t></m:r></m:e></m:mr></m:m>
+# Equation arrays
+<m:eqArr><m:e><m:r><m:t>&amp;=1</m:t></m:r></m:e><m:e><m:r><m:t>b</m:t></m:r></m:e></m:eqArr>
+<m:eqArr><m:e><m:r><m:t>+a&amp;b</m:t></m:r></m:e><m:e><m:r><m:t>c</m:t></m:r></m:e></m:eqArr>
+<m:eqArr><m:e><m:r><m:t>a&amp;</m:t></m:r></m:e><m:e><m:r><m:t>b</m:t></m:r></m:e></m:eqArr>
+<m:eqArr><m:e><m:r><m:t>&amp;</m:t></m:r></m:e><m:e><m:r><m:t>b&amp;c</m:t></m:r></m:e></m:eqArr>
+<m:eqArr><m:e><m:r><m:t>a&amp; =1</m:t></m:r></m:e></m:eqArr>
+<m:eqArr><m:e><m:r><m:t>a&amp;b&amp;&amp;c</m:t></m:r></m:e></m:eqArr>
+<m:eqArr><m:e><m:r><m:t>=&amp;=</m:t></m:r></m:e></m:eqArr>
+<m:eqArr><m:e><m:r><m:t>a&amp;b&amp;c&amp;d&amp;e</m:t></m:r></m:e></m:eqArr>
+<m:eqArr><m:e><m:r><m:t>a&amp;b&amp;c&amp;d&amp;e&amp;f</m:t></m:r></m:e></m:eqArr>
+<m:eqArr><m:e><m:r><m:t>a&amp;b&amp;c</m:t></m:r></m:e><m:e><m:r><m:t>d&amp;e&amp;f&amp;g</m:t></m:r></m:e></m:eqArr>
+<m:eqArr><m:e><m:r><m:t>a</m:t></m:r></m:e><m:e><m:r><m:t>b&amp;c&amp;d</m:t></m:r></m:e></m:eqArr>
+<m:f><m:num><m:r><m:t>a</m:t></m:r></m:num><m:den><m:r><m:rPr><m:sty m:val="b"/></m:rPr><m:t>x</m:t></m:r><m:r><m:rPr><m:sty m:val="b"/></m:rPr><m:t>y</m:t></m:r></m:den></m:f>
+<m:rad><m:deg><m:r><m:rPr><m:sty m:val="b"/></m:rPr><m:t>x</m:t></m:r><m:r><m:rPr><m:sty m:val="b"/></m:rPr><m:t>y</m:t></m:r></m:deg><m:e><m:r><m:t>x</m:t></m:r></m:e></m:rad>
+<m:sSubSup><m:e><m:r><m:t>a</m:t></m:r></m:e><m:sub><m:r><m:rPr><m:sty m:val="b"/></m:rPr><m:t>x</m:t></m:r><m:r><m:rPr><m:sty m:val="b"/></m:rPr><m:t>y</m:t></m:r></m:sub><m:sup><m:r><m:rPr><m:sty m:val="b"/></m:rPr><m:t>x</m:t></m:r><m:r><m:rPr><m:sty m:val="b"/></m:rPr><m:t>y</m:t></m:r></m:sup></m:sSubSup>
+<m:limUpp><m:e><m:r><m:t>a</m:t></m:r></m:e><m:lim><m:r><m:rPr><m:sty m:val="b"/></m:rPr><m:t>x</m:t></m:r><m:r><m:rPr><m:sty m:val="b"/></m:rPr><m:t>y</m:t></m:r></m:lim></m:limUpp>
+<m:sPre><m:sub><m:r><m:rPr><m:sty m:val="b"/></m:rPr><m:t>x</m:t></m:r><m:r><m:rPr><m:sty m:val="b"/></m:rPr><m:t>y</m:t></m:r></m:sub><m:sup><m:r><m:t>a</m:t></m:r></m:sup><m:e><m:r><m:t>x</m:t></m:r></m:e></m:sPre>
+<m:nary><m:sub><m:r><m:rPr><m:sty m:val="b"/></m:rPr><m:t>x</m:t></m:r><m:r><m:rPr><m:sty m:val="b"/></m:rPr><m:t>y</m:t></m:r></m:sub><m:sup><m:r><m:t>a</m:t></m:r></m:sup><m:e><m:r><m:t>x</m:t></m:r></m:e></m:nary>
+<m:groupChr><m:e><m:r><m:rPr><m:sty m:val="b"/></m:rPr><m:t>x</m:t></m:r><m:r><m:rPr><m:sty m:val="b"/></m:rPr><m:t>y</m:t></m:r></m:e></m:groupChr>
+<m:bar><m:e><m:r><m:rPr><m:sty m:val="b"/></m:rPr><m:t>x</m:t></m:r><m:r><m:rPr><m:sty m:val="b"/></m:rPr><m:t>y</m:t></m:r></m:e></m:bar>
+<m:borderBox><m:e><m:r><m:rPr><m:sty m:val="b"/></m:rPr><m:t>x</m:t></m:r><m:r><m:rPr><m:sty m:val="b"/></m:rPr><m:t>y</m:t></m:r></m:e></m:borderBox>
+<m:box><m:e><m:r><m:rPr><m:sty m:val="b"/></m:rPr><m:t>x</m:t></m:r><m:r><m:rPr><m:sty m:val="b"/></m:rPr><m:t>y</m:t></m:r></m:e></m:box><m:r><m:rPr><m:sty m:val="b"/></m:rPr><m:t>z</m:t></m:r>
+<m:d><m:e><m:box><m:e><m:r><m:rPr><m:sty m:val="b"/></m:rPr><m:t>x</m:t></m:r><m:r><m:rPr><m:sty m:val="b"/></m:rPr><m:t>y</m:t></m:r></m:e></m:box></m:e></m:d>
+<m:m><m:mr><m:e><m:r><m:t>ℝ</m:t></m:r></m:e><m:e><m:r><m:t>x</m:t></m:r></m:e></m:mr></m:m>
+<m:eqArr><m:e><m:r><m:t>ℝ&amp;x</m:t></m:r></m:e></m:eqArr>
+<m:eqArr><m:e><m:r><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="b"/></m:rPr><m:t>&amp;</m:t></m:r><m:r><m:t>b</m:t></m:r></m:e></m:eqArr>
+# Structures in delimiters
+<m:d><m:e><m:func><m:fName><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>sin</m:t></m:r></m:fName><m:e><m:r><m:t>x</m:t></m:r></m:e></m:func></m:e></m:d>
+<m:d><m:e><m:nary><m:sub><m:r><m:t>a</m:t></m:r></m:sub><m:sup><m:r><m:t>b</m:t></m:r></m:sup><m:e><m:r><m:t>x</m:t></m:r></m:e></m:nary></m:e></m:d>
+<m:d><m:e><m:sPre><m:sub><m:r><m:t>a</m:t></m:r></m:sub><m:sup><m:r><m:t>b</m:t></m:r></m:sup><m:e><m:r><m:t>x</m:t></m:r></m:e></m:sPre></m:e></m:d>
+<m:d><m:e><m:box><m:e><m:r><m:t>x</m:t></m:r></m:e></m:box></m:e></m:d>
+<m:d><m:e><m:box><m:e><m:r><m:t>+</m:t></m:r></m:e></m:box></m:e></m:d>
+<m:sSup><m:e><m:box><m:e><m:r><m:t>x</m:t></m:r></m:e></m:box></m:e><m:sup><m:r><m:t>a</m:t></m:r></m:sup></m:sSup>
+<m:d><m:e><m:box><m:e><m:r><m:t>x</m:t></m:r></m:e></m:box><m:r><m:t>y</m:t></m:r></m:e></m:d>
+<m:nary><m:sub><m:r><m:t>a</m:t></m:r></m:sub><m:sup><m:r><m:t>b</m:t></m:r></m:sup><m:e><m:box><m:e><m:r><m:t>ab</m:t></m:r></m:e></m:box></m:e></m:nary>
+<m:f><m:num><m:box><m:e><m:r><m:t>ab</m:t></m:r></m:e></m:box></m:num><m:den><m:r><m:t>b</m:t></m:r></m:den></m:f>
+<m:sSup><m:e><m:r><m:t>a</m:t></m:r></m:e><m:sup><m:box><m:e><m:r><m:t>ab</m:t></m:r></m:e></m:box></m:sup></m:sSup>
+<m:box><m:e><m:r><m:t>a</m:t></m:r></m:e></m:box><m:box><m:e><m:r><m:t>b</m:t></m:r></m:e></m:box>
+<m:d><m:e><m:box><m:e><m:r><m:t></m:t></m:r></m:e></m:box></m:e></m:d>
+<m:sSup><m:e><m:box><m:e><m:r><m:t>+</m:t></m:r></m:e></m:box></m:e><m:sup><m:r><m:t>a</m:t></m:r></m:sup></m:sSup>
+<m:func><m:fName><m:box><m:e><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>sin</m:t></m:r></m:e></m:box></m:fName><m:e><m:r><m:t>x</m:t></m:r></m:e></m:func>
+<m:acc><m:e><m:box><m:e><m:r><m:t>x</m:t></m:r></m:e></m:box></m:e></m:acc>
+<m:acc><m:e><m:box><m:e><m:r><m:t>ab</m:t></m:r></m:e></m:box></m:e></m:acc>
+<m:d><m:e><m:box><m:e><m:box><m:e><m:r><m:t>x</m:t></m:r></m:e></m:box></m:e></m:box></m:e></m:d>
+<m:r><m:rPr><m:sty m:val="b"/></m:rPr><m:t>a</m:t></m:r><m:box><m:e><m:r><m:rPr><m:sty m:val="b"/></m:rPr><m:t>b</m:t></m:r></m:e></m:box>
+<m:d><m:e><m:box><m:e><m:r><m:rPr><m:sty m:val="b"/></m:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="b"/></m:rPr><m:t>b</m:t></m:r></m:e></m:box><m:r><m:rPr><m:sty m:val="b"/></m:rPr><m:t>c</m:t></m:r></m:e></m:d>
+<m:sSub><m:e><m:box><m:e><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>lim</m:t></m:r></m:e></m:box></m:e><m:sub><m:r><m:t>a</m:t></m:r></m:sub></m:sSub>
+<m:limLow><m:e><m:box><m:e><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>lim</m:t></m:r></m:e></m:box></m:e><m:lim><m:r><m:t>a</m:t></m:r></m:lim></m:limLow>
+<m:m><m:mr><m:e><m:box><m:e><m:r><m:t>x</m:t></m:r></m:e></m:box></m:e><m:e><m:func><m:fName><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>sin</m:t></m:r></m:fName><m:e><m:r><m:t>x</m:t></m:r></m:e></m:func></m:e></m:mr></m:m>
+<m:eqArr><m:e><m:box><m:e><m:r><m:t>a&amp;b</m:t></m:r></m:e></m:box></m:e></m:eqArr>
+# Structures after a sign
+<m:r><m:t>+</m:t></m:r><m:sPre><m:sub><m:r><m:t>a</m:t></m:r></m:sub><m:sup><m:r><m:t>b</m:t></m:r></m:sup><m:e><m:r><m:t>x</m:t></m:r></m:e></m:sPre>
+<m:r><m:t>=</m:t></m:r><m:sPre><m:sub><m:r><m:t>a</m:t></m:r></m:sub><m:sup><m:r><m:t>b</m:t></m:r></m:sup><m:e><m:r><m:t>x</m:t></m:r></m:e></m:sPre>
+<m:r><m:t xml:space="preserve"> </m:t></m:r><m:sPre><m:sub><m:r><m:t>a</m:t></m:r></m:sub><m:sup><m:r><m:t>b</m:t></m:r></m:sup><m:e><m:r><m:t>x</m:t></m:r></m:e></m:sPre>
+<m:d><m:e><m:r><m:t>+</m:t></m:r><m:sPre><m:sub><m:r><m:t>a</m:t></m:r></m:sub><m:sup><m:r><m:t>b</m:t></m:r></m:sup><m:e><m:r><m:t>x</m:t></m:r></m:e></m:sPre></m:e></m:d>
+<m:r><m:t>+</m:t></m:r><m:sSup><m:e><m:r><m:t></m:t></m:r></m:e><m:sup><m:r><m:t>a</m:t></m:r></m:sup></m:sSup>
+<m:r><m:t>x</m:t></m:r><m:r><m:t xml:space="preserve"> </m:t></m:r><m:sSup><m:e><m:r><m:t></m:t></m:r></m:e><m:sup><m:r><m:t>a</m:t></m:r></m:sup></m:sSup>
+<m:d><m:e><m:sSup><m:e><m:r><m:t></m:t></m:r></m:e><m:sup><m:r><m:t>a</m:t></m:r></m:sup></m:sSup></m:e></m:d>
+<m:r><m:t>+</m:t></m:r><m:nary><m:naryPr><m:chr m:val="_"/></m:naryPr><m:sub><m:r><m:t>a</m:t></m:r></m:sub><m:sup><m:r><m:t>b</m:t></m:r></m:sup><m:e><m:r><m:t>x</m:t></m:r></m:e></m:nary>
+<m:r><m:t>+</m:t></m:r><m:r><m:t>_</m:t></m:r>
+<m:r><m:t>+</m:t></m:r><m:r><m:t>^</m:t></m:r>
+# Characters with no TeX
+<m:r><m:t>a&#xFE00;b</m:t></m:r>
+<m:r><m:t>x</m:t></m:r><m:r><m:t>&#xFE00;</m:t></m:r>
+<m:r><m:t>&#x202A;</m:t></m:r>
+<m:r><m:t>a&#x202A;b</m:t></m:r>
+<m:d><m:e><m:r><m:t>&#x202A;</m:t></m:r></m:e></m:d>
+<m:acc><m:accPr><m:chr m:val="&#x202A;"/></m:accPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:acc>
+<m:sSup><m:e><m:r><m:t>&#x202A;</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup>
+<m:r><m:t>&#x202B;</m:t></m:r>
+<m:r><m:t>a&#x202B;b</m:t></m:r>
+<m:d><m:e><m:r><m:t>&#x202B;</m:t></m:r></m:e></m:d>
+<m:acc><m:accPr><m:chr m:val="&#x202B;"/></m:accPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:acc>
+<m:sSup><m:e><m:r><m:t>&#x202B;</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup>
+<m:r><m:t>&#x202C;</m:t></m:r>
+<m:r><m:t>a&#x202C;b</m:t></m:r>
+<m:d><m:e><m:r><m:t>&#x202C;</m:t></m:r></m:e></m:d>
+<m:acc><m:accPr><m:chr m:val="&#x202C;"/></m:accPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:acc>
+<m:sSup><m:e><m:r><m:t>&#x202C;</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup>
+<m:r><m:t>&#x202D;</m:t></m:r>
+<m:r><m:t>a&#x202D;b</m:t></m:r>
+<m:d><m:e><m:r><m:t>&#x202D;</m:t></m:r></m:e></m:d>
+<m:acc><m:accPr><m:chr m:val="&#x202D;"/></m:accPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:acc>
+<m:sSup><m:e><m:r><m:t>&#x202D;</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup>
+<m:r><m:t>&#x202E;</m:t></m:r>
+<m:r><m:t>a&#x202E;b</m:t></m:r>
+<m:d><m:e><m:r><m:t>&#x202E;</m:t></m:r></m:e></m:d>
+<m:acc><m:accPr><m:chr m:val="&#x202E;"/></m:accPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:acc>
+<m:sSup><m:e><m:r><m:t>&#x202E;</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup>
+<m:r><m:t>&#x2060;</m:t></m:r>
+<m:r><m:t>a&#x2060;b</m:t></m:r>
+<m:d><m:e><m:r><m:t>&#x2060;</m:t></m:r></m:e></m:d>
+<m:acc><m:accPr><m:chr m:val="&#x2060;"/></m:accPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:acc>
+<m:sSup><m:e><m:r><m:t>&#x2060;</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup>
+<m:r><m:t>&#x2061;</m:t></m:r>
+<m:r><m:t>a&#x2061;b</m:t></m:r>
+<m:d><m:e><m:r><m:t>&#x2061;</m:t></m:r></m:e></m:d>
+<m:acc><m:accPr><m:chr m:val="&#x2061;"/></m:accPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:acc>
+<m:sSup><m:e><m:r><m:t>&#x2061;</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup>
+<m:r><m:t>&#x2062;</m:t></m:r>
+<m:r><m:t>a&#x2062;b</m:t></m:r>
+<m:d><m:e><m:r><m:t>&#x2062;</m:t></m:r></m:e></m:d>
+<m:acc><m:accPr><m:chr m:val="&#x2062;"/></m:accPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:acc>
+<m:sSup><m:e><m:r><m:t>&#x2062;</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup>
+<m:r><m:t>&#x2063;</m:t></m:r>
+<m:r><m:t>a&#x2063;b</m:t></m:r>
+<m:d><m:e><m:r><m:t>&#x2063;</m:t></m:r></m:e></m:d>
+<m:acc><m:accPr><m:chr m:val="&#x2063;"/></m:accPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:acc>
+<m:sSup><m:e><m:r><m:t>&#x2063;</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup>
+<m:r><m:t>&#x2064;</m:t></m:r>
+<m:r><m:t>a&#x2064;b</m:t></m:r>
+<m:d><m:e><m:r><m:t>&#x2064;</m:t></m:r></m:e></m:d>
+<m:acc><m:accPr><m:chr m:val="&#x2064;"/></m:accPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:acc>
+<m:sSup><m:e><m:r><m:t>&#x2064;</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup>
+<m:r><m:t>&#x2065;</m:t></m:r>
+<m:r><m:t>a&#x2065;b</m:t></m:r>
+<m:d><m:e><m:r><m:t>&#x2065;</m:t></m:r></m:e></m:d>
+<m:acc><m:accPr><m:chr m:val="&#x2065;"/></m:accPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:acc>
+<m:sSup><m:e><m:r><m:t>&#x2065;</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup>
+<m:r><m:t>&#x2066;</m:t></m:r>
+<m:r><m:t>a&#x2066;b</m:t></m:r>
+<m:d><m:e><m:r><m:t>&#x2066;</m:t></m:r></m:e></m:d>
+<m:acc><m:accPr><m:chr m:val="&#x2066;"/></m:accPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:acc>
+<m:sSup><m:e><m:r><m:t>&#x2066;</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup>
+<m:r><m:t>&#x2067;</m:t></m:r>
+<m:r><m:t>a&#x2067;b</m:t></m:r>
+<m:d><m:e><m:r><m:t>&#x2067;</m:t></m:r></m:e></m:d>
+<m:acc><m:accPr><m:chr m:val="&#x2067;"/></m:accPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:acc>
+<m:sSup><m:e><m:r><m:t>&#x2067;</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup>
+<m:r><m:t>&#x2068;</m:t></m:r>
+<m:r><m:t>a&#x2068;b</m:t></m:r>
+<m:d><m:e><m:r><m:t>&#x2068;</m:t></m:r></m:e></m:d>
+<m:acc><m:accPr><m:chr m:val="&#x2068;"/></m:accPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:acc>
+<m:sSup><m:e><m:r><m:t>&#x2068;</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup>
+<m:r><m:t>&#x2069;</m:t></m:r>
+<m:r><m:t>a&#x2069;b</m:t></m:r>
+<m:d><m:e><m:r><m:t>&#x2069;</m:t></m:r></m:e></m:d>
+<m:acc><m:accPr><m:chr m:val="&#x2069;"/></m:accPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:acc>
+<m:sSup><m:e><m:r><m:t>&#x2069;</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup>
+<m:r><m:t>&#x206A;</m:t></m:r>
+<m:r><m:t>a&#x206A;b</m:t></m:r>
+<m:d><m:e><m:r><m:t>&#x206A;</m:t></m:r></m:e></m:d>
+<m:acc><m:accPr><m:chr m:val="&#x206A;"/></m:accPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:acc>
+<m:sSup><m:e><m:r><m:t>&#x206A;</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup>
+<m:r><m:t>&#x206B;</m:t></m:r>
+<m:r><m:t>a&#x206B;b</m:t></m:r>
+<m:d><m:e><m:r><m:t>&#x206B;</m:t></m:r></m:e></m:d>
+<m:acc><m:accPr><m:chr m:val="&#x206B;"/></m:accPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:acc>
+<m:sSup><m:e><m:r><m:t>&#x206B;</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup>
+<m:r><m:t>&#x206C;</m:t></m:r>
+<m:r><m:t>a&#x206C;b</m:t></m:r>
+<m:d><m:e><m:r><m:t>&#x206C;</m:t></m:r></m:e></m:d>
+<m:acc><m:accPr><m:chr m:val="&#x206C;"/></m:accPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:acc>
+<m:sSup><m:e><m:r><m:t>&#x206C;</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup>
+<m:r><m:t>&#x206D;</m:t></m:r>
+<m:r><m:t>a&#x206D;b</m:t></m:r>
+<m:d><m:e><m:r><m:t>&#x206D;</m:t></m:r></m:e></m:d>
+<m:acc><m:accPr><m:chr m:val="&#x206D;"/></m:accPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:acc>
+<m:sSup><m:e><m:r><m:t>&#x206D;</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup>
+<m:r><m:t>&#x206E;</m:t></m:r>
+<m:r><m:t>a&#x206E;b</m:t></m:r>
+<m:d><m:e><m:r><m:t>&#x206E;</m:t></m:r></m:e></m:d>
+<m:acc><m:accPr><m:chr m:val="&#x206E;"/></m:accPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:acc>
+<m:sSup><m:e><m:r><m:t>&#x206E;</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup>
+<m:r><m:t>&#x206F;</m:t></m:r>
+<m:r><m:t>a&#x206F;b</m:t></m:r>
+<m:d><m:e><m:r><m:t>&#x206F;</m:t></m:r></m:e></m:d>
+<m:acc><m:accPr><m:chr m:val="&#x206F;"/></m:accPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:acc>
+<m:sSup><m:e><m:r><m:t>&#x206F;</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup>
+<m:r><m:t>&#xFEFF;</m:t></m:r>
+<m:r><m:t>a&#xFEFF;b</m:t></m:r>
+<m:d><m:e><m:r><m:t>&#xFEFF;</m:t></m:r></m:e></m:d>
+<m:acc><m:accPr><m:chr m:val="&#xFEFF;"/></m:accPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:acc>
+<m:sSup><m:e><m:r><m:t>&#xFEFF;</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup>
+<m:r><m:t>&#xE0001;</m:t></m:r>
+<m:r><m:t>a&#xE0001;b</m:t></m:r>
+<m:d><m:e><m:r><m:t>&#xE0001;</m:t></m:r></m:e></m:d>
+<m:acc><m:accPr><m:chr m:val="&#xE0001;"/></m:accPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:acc>
+<m:sSup><m:e><m:r><m:t>&#xE0001;</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup>
+<m:r><m:t>&#xE0020;</m:t></m:r>
+<m:r><m:t>a&#xE0020;b</m:t></m:r>
+<m:d><m:e><m:r><m:t>&#xE0020;</m:t></m:r></m:e></m:d>
+<m:acc><m:accPr><m:chr m:val="&#xE0020;"/></m:accPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:acc>
+<m:sSup><m:e><m:r><m:t>&#xE0020;</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup>
+<m:r><m:t>&#xE007F;</m:t></m:r>
+<m:r><m:t>a&#xE007F;b</m:t></m:r>
+<m:d><m:e><m:r><m:t>&#xE007F;</m:t></m:r></m:e></m:d>
+<m:acc><m:accPr><m:chr m:val="&#xE007F;"/></m:accPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:acc>
+<m:sSup><m:e><m:r><m:t>&#xE007F;</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup>
+<m:r><m:t>&#xE0100;</m:t></m:r>
+<m:r><m:t>a&#xE0100;b</m:t></m:r>
+<m:d><m:e><m:r><m:t>&#xE0100;</m:t></m:r></m:e></m:d>
+<m:acc><m:accPr><m:chr m:val="&#xE0100;"/></m:accPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:acc>
+<m:sSup><m:e><m:r><m:t>&#xE0100;</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup>
+<m:r><m:t>&#xE0101;</m:t></m:r>
+<m:r><m:t>a&#xE0101;b</m:t></m:r>
+<m:d><m:e><m:r><m:t>&#xE0101;</m:t></m:r></m:e></m:d>
+<m:acc><m:accPr><m:chr m:val="&#xE0101;"/></m:accPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:acc>
+<m:sSup><m:e><m:r><m:t>&#xE0101;</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup>
+<m:r><m:t>&#xE01EF;</m:t></m:r>
+<m:r><m:t>a&#xE01EF;b</m:t></m:r>
+<m:d><m:e><m:r><m:t>&#xE01EF;</m:t></m:r></m:e></m:d>
+<m:acc><m:accPr><m:chr m:val="&#xE01EF;"/></m:accPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:acc>
+<m:sSup><m:e><m:r><m:t>&#xE01EF;</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup>
+<m:r><m:t>a😀b</m:t></m:r>
+<m:d><m:e><m:r><m:t>😀</m:t></m:r></m:e></m:d>
+<m:acc><m:accPr><m:chr m:val="😀"/></m:accPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:acc>
+<m:sSup><m:e><m:r><m:t>😀</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup>
+<m:r><m:t>🏻</m:t></m:r>
+<m:r><m:t>a🏻b</m:t></m:r>
+<m:d><m:e><m:r><m:t>🏻</m:t></m:r></m:e></m:d>
+<m:acc><m:accPr><m:chr m:val="🏻"/></m:accPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:acc>
+<m:sSup><m:e><m:r><m:t>🏻</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup>
+<m:r><m:t>&#x10FFFD;</m:t></m:r>
+<m:r><m:t>a&#x10FFFD;b</m:t></m:r>
+<m:d><m:e><m:r><m:t>&#x10FFFD;</m:t></m:r></m:e></m:d>
+<m:acc><m:accPr><m:chr m:val="&#x10FFFD;"/></m:accPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:acc>
+<m:sSup><m:e><m:r><m:t>&#x10FFFD;</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup>
+<m:r><m:t>￼</m:t></m:r>
+<m:r><m:t>a￼b</m:t></m:r>
+<m:d><m:e><m:r><m:t>￼</m:t></m:r></m:e></m:d>
+<m:acc><m:accPr><m:chr m:val="￼"/></m:accPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:acc>
+<m:sSup><m:e><m:r><m:t>￼</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup>
+<m:r><m:t>�</m:t></m:r>
+<m:r><m:t>a�b</m:t></m:r>
+<m:d><m:e><m:r><m:t>�</m:t></m:r></m:e></m:d>
+<m:acc><m:accPr><m:chr m:val="�"/></m:accPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:acc>
+<m:sSup><m:e><m:r><m:t>�</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup>
+<m:r><m:t>&#x1D173;</m:t></m:r>
+<m:r><m:t>a&#x1D173;b</m:t></m:r>
+<m:d><m:e><m:r><m:t>&#x1D173;</m:t></m:r></m:e></m:d>
+<m:acc><m:accPr><m:chr m:val="&#x1D173;"/></m:accPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:acc>
+<m:sSup><m:e><m:r><m:t>&#x1D173;</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup>
+<m:r><m:t>&#x1D17A;</m:t></m:r>
+<m:r><m:t>a&#x1D17A;b</m:t></m:r>
+<m:d><m:e><m:r><m:t>&#x1D17A;</m:t></m:r></m:e></m:d>
+<m:acc><m:accPr><m:chr m:val="&#x1D17A;"/></m:accPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:acc>
+<m:sSup><m:e><m:r><m:t>&#x1D17A;</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup>

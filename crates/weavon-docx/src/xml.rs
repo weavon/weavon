@@ -35,6 +35,14 @@ const ATTR_LEN_MASK: u32 = 0x00FF_FFFF;
 const KNOWN_TAG_SHIFT: u32 = 24;
 const KNOWN_TAG_MASK: u32 = 0x7F;
 const ELEMENT_OVERHEAD_BYTES: usize = 64;
+/// The memory of the smallest arena record. Each node of a part costs at
+/// least this much besides its charged bytes.
+const NODE_RECORD_BYTES: usize = std::mem::size_of::<TextData>();
+/// An upper bound of the memory that a full parse charges for each input
+/// byte. The shortest element, `<a/>`, is 4 bytes and charges
+/// `ELEMENT_OVERHEAD_BYTES` plus 1, which is less than 18 times its length.
+/// Each node also costs one node record.
+pub(crate) const FULL_PARSE_COST_PER_BYTE: usize = 18 + NODE_RECORD_BYTES / 4;
 const OWN_DUPLICATE_CHECK_MAX: usize = 32;
 const XML_NS_URI: &str = "http://www.w3.org/XML/1998/namespace";
 
@@ -581,6 +589,13 @@ impl Arena {
         }
     }
 
+    fn memory_bytes(&self) -> usize {
+        self.decoded.len()
+            + self.elems.len() * std::mem::size_of::<ElemData>()
+            + self.attrs.len() * std::mem::size_of::<AttrEntry>()
+            + self.texts.len() * std::mem::size_of::<TextData>()
+    }
+
     #[inline]
     fn clear_nodes(&mut self) {
         self.elems.clear();
@@ -631,20 +646,38 @@ impl CompactDoc {
             ));
         }
 
-        let est_elems = (content.len() / 32).min(262_144);
-        let est_attrs = (content.len() / 48).min(262_144);
-        let est_texts = (content.len() / 64).min(131_072);
+        let left = limits.remaining();
+        let est_elems = (content.len() / 32)
+            .min(262_144)
+            .min(left / std::mem::size_of::<ElemData>());
+        let est_attrs = (content.len() / 48)
+            .min(262_144)
+            .min(left / std::mem::size_of::<AttrEntry>());
+        let est_texts = (content.len() / 64)
+            .min(131_072)
+            .min(left / std::mem::size_of::<TextData>());
 
         let mut arena = Arena::with_capacity(est_elems, est_attrs, est_texts);
         let outcome = {
-            let mut state = ParserState::new(start_offset, *limits);
-            state.parse_all(&source, &mut arena)?
+            let mut state = ParserState::new(start_offset, limits.clone());
+            state.charge_dom(0, source.len())?;
+            let outcome = state.parse_all(&source, &mut arena)?;
+            if let ParseOutcome::Done = outcome {
+                limits.commit(state.dom_used());
+            }
+            outcome
         };
         match outcome {
             ParseOutcome::Done => Ok(CompactDoc { source, arena }),
             ParseOutcome::HasDoctype => {
                 let doc = xml::parse(&source[start_offset..], limits, XmlOptions::default())?;
-                Ok(Self::from_xml_doc(&doc))
+                let compact = Self::from_xml_doc(&doc);
+                let bytes = compact.arena.memory_bytes();
+                if bytes > limits.remaining() {
+                    return Err(XmlError::DomBudget);
+                }
+                limits.commit(bytes);
+                Ok(compact)
             }
         }
     }
@@ -978,8 +1011,11 @@ where
     }
 
     let mut arena = Arena::with_capacity(256, 256, 128);
-    let mut state = ParserState::new(start_offset, *limits);
-    state.stream_body(
+    let mut state = ParserState::new(start_offset, limits.clone());
+    state
+        .charge_dom(0, source.len())
+        .map_err(StreamError::Xml)?;
+    let streamed = state.stream_body(
         &source,
         &mut arena,
         has_external_tables,
@@ -988,7 +1024,9 @@ where
         &mut on_fast_para,
         &mut on_fast_table,
         &mut on_body_child,
-    )
+    )?;
+    limits.commit(state.dom_used());
+    Ok(streamed)
 }
 
 /// Lightweight `Copy` handle to an element inside a [`CompactDoc`] or streamed [`Arena`].
@@ -1304,6 +1342,7 @@ struct ParserState {
     attr_keys: Vec<(usize, usize)>,
     seen_root: bool,
     saw_tbl: bool,
+    dom_budget: usize,
     dom_nodes: usize,
     dom_bytes: usize,
 }
@@ -1315,6 +1354,7 @@ impl ParserState {
         Self {
             content_start,
             pos: content_start,
+            dom_budget: limits.remaining(),
             limits,
             stack: Vec::with_capacity(32),
             ns_bindings,
@@ -1355,10 +1395,22 @@ impl ParserState {
     fn charge_dom(&mut self, nodes: usize, bytes: usize) -> Result<(), XmlError> {
         self.dom_nodes = self.dom_nodes.saturating_add(nodes);
         self.dom_bytes = self.dom_bytes.saturating_add(bytes);
-        if self.dom_nodes > self.limits.max_nodes || self.dom_bytes > self.limits.max_dom_bytes {
+        if self.dom_used() > self.dom_budget {
             return Err(XmlError::DomBudget);
         }
         Ok(())
+    }
+
+    #[inline(always)]
+    fn dom_used(&self) -> usize {
+        self.dom_nodes
+            .saturating_mul(NODE_RECORD_BYTES)
+            .saturating_add(self.dom_bytes)
+    }
+
+    #[inline(always)]
+    fn dom_left(&self) -> usize {
+        self.dom_budget.saturating_sub(self.dom_used())
     }
 
     #[inline]
@@ -1708,8 +1760,8 @@ impl ParserState {
                                     r_bound,
                                     m_bound,
                                     self.limits.max_attr_bytes,
-                                    self.limits.max_nodes.saturating_sub(self.dom_nodes),
-                                    self.limits.max_dom_bytes.saturating_sub(self.dom_bytes),
+                                    self.dom_left() / NODE_RECORD_BYTES,
+                                    self.dom_left(),
                                     &mut fast_runs,
                                     &mut fast_links,
                                     &mut fast_decoded,
@@ -1744,8 +1796,8 @@ impl ParserState {
                                     r_bound,
                                     m_bound,
                                     self.limits.max_attr_bytes,
-                                    self.limits.max_nodes.saturating_sub(self.dom_nodes),
-                                    self.limits.max_dom_bytes.saturating_sub(self.dom_bytes),
+                                    self.dom_left() / NODE_RECORD_BYTES,
+                                    self.dom_left(),
                                     &mut fast_grid_widths,
                                     &mut fast_tbl_rows,
                                     &mut fast_tbl_cells,
@@ -1930,7 +1982,7 @@ impl ParserState {
             texts: Vec::new(),
             root_ns_decls: Vec::new(),
         };
-        let mut look = ParserState::new(self.content_start, self.limits);
+        let mut look = ParserState::new(self.content_start, self.limits.clone());
         look.pos = tag_start + 1;
         look.ns_bindings = self.ns_bindings.clone();
         look.w_binding = self.w_binding;
@@ -2063,7 +2115,7 @@ impl ParserState {
             texts: Vec::new(),
             root_ns_decls: Vec::new(),
         };
-        let mut look = ParserState::new(self.content_start, self.limits);
+        let mut look = ParserState::new(self.content_start, self.limits.clone());
         look.pos = self.pos;
         look.ns_bindings = self.ns_bindings.clone();
         look.w_binding = self.w_binding;
@@ -4190,18 +4242,28 @@ fn scan_fast_tbl_pr(
         check_fast_budget(add_nodes, add_bytes, rem_nodes, rem_bytes)?;
         if is_tbl_look && !seen_tbl_look {
             seen_tbl_look = true;
-            tbl_look_first_row = if let Some(fr) = first_row_attr {
-                fr == "1" || fr.eq_ignore_ascii_case("true")
-            } else if let Some(hex) = val_attr {
-                u32::from_str_radix(hex, 16)
-                    .map(|bits| (bits & 0x0020) != 0)
-                    .unwrap_or(false)
-            } else {
-                false
-            };
+            // Only the general path knows the mode, which decides the other
+            // on values.
+            if first_row_attr.is_some_and(|value| value != "1" && value != "0") {
+                return Ok(None);
+            }
+            tbl_look_first_row = look_first_row(first_row_attr, val_attr, false);
         }
     }
     Ok(None)
+}
+
+/// Whether a `w:tblLook` with these `w:firstRow` and `w:val` attributes makes
+/// the first row a header row. <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> takes only `1` as on; native mode
+/// also takes the other on values of the OOXML schema.
+pub(crate) fn look_first_row(first_row: Option<&str>, val: Option<&str>, native: bool) -> bool {
+    if let Some(value) = first_row {
+        value == "1" || (native && (value == "true" || value == "on"))
+    } else if let Some(hex) = val {
+        u32::from_str_radix(hex, 16).is_ok_and(|bits| bits & 0x0020 != 0)
+    } else {
+        false
+    }
 }
 
 /// Scans a simple direct `<w:tbl>...</w:tbl>` into reusable scratch slices without

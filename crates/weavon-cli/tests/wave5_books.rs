@@ -64,6 +64,10 @@ struct Run {
     stderr: String,
 }
 
+fn trust_state() -> PathBuf {
+    std::env::temp_dir().join(format!("weavon-trust-state-{}", std::process::id()))
+}
+
 fn run_in(dir: &Path, args: &[&str]) -> Run {
     let output = Command::new(WEAVON)
         .args(args)
@@ -71,6 +75,8 @@ fn run_in(dir: &Path, args: &[&str]) -> Run {
         .env_clear()
         .env("PATH", std::env::var("PATH").unwrap_or_default())
         .env("HOME", dir.join(".home"))
+        .env("XDG_STATE_HOME", trust_state())
+        .env("LOCALAPPDATA", trust_state())
         .output()
         .expect("run weavon binary");
     Run {
@@ -370,9 +376,8 @@ fn init_all_six_templates_and_build_multi_target_book() {
             original
         );
 
-        // Every template is immediately buildable with `weavon build --trust-config`.
         let proj_dir = work.path(&dir_rel);
-        let built = run_in(&proj_dir, &["build", "--trust-config"]);
+        let built = run_in(&proj_dir, &["build"]);
         assert_eq!(
             built.code, 0,
             "weavon build failed for template '{name}': {}",
@@ -540,14 +545,7 @@ fn init_all_six_templates_and_build_multi_target_book() {
     // Verify `--target pdf,html` subsetting builds only requested targets.
     let subset = run_in(
         &book_dir,
-        &[
-            "build",
-            "--trust-config",
-            "--target",
-            "pdf,html",
-            "--output-dir",
-            "subset",
-        ],
+        &["build", "--target", "pdf,html", "--output-dir", "subset"],
     );
     assert_eq!(subset.code, 0, "subset build: {}", subset.stderr);
     assert!(book_dir.join("subset/book.pdf").is_file());
@@ -595,7 +593,10 @@ targets:
         "b.md",
         "# Chapter Two {#sec:two}\n\nBack ref to @sec:one.\n",
     );
-    let map_res = run_in(&map_work.0, &["build", "--trust-config", "--target", "all"]);
+    let map_res = run_in(
+        &map_work.0,
+        &["build", "--config", "weavon.yaml", "--target", "all"],
+    );
     assert_eq!(map_res.code, 0, "map targets build: {}", map_res.stderr);
     assert!(map_work.path("out/book.pdf").is_file());
     assert!(map_work.path("out/book.epub").is_file());
@@ -667,7 +668,6 @@ targets:
     );
 
     let proj = work.path("proj");
-    // 1. Auto-discovered weavon.yaml WITHOUT --trust-config refuses to build with skipped keys.
     let untrusted = run_in(&proj, &["build"]);
     assert_ne!(
         untrusted.code, 0,
@@ -680,19 +680,16 @@ targets:
         "bibliography",
         "template",
         "css",
-        "from (x_include)",
     ] {
         assert!(
-            untrusted
-                .stderr
-                .contains(&format!("'{key}' needs --trust-config")),
+            untrusted.stderr.contains(&format!("'{key}' needs trust")),
             "expected warning for {key}, got: {}",
             untrusted.stderr
         );
     }
     assert!(
-        untrusted.stderr.contains("--trust-config"),
-        "expected --trust-config hint, got: {}",
+        untrusted.stderr.contains("run 'weavon trust'"),
+        "expected a 'weavon trust' hint, got: {}",
         untrusted.stderr
     );
     assert!(
@@ -708,8 +705,9 @@ targets:
         "untrusted build must not write broken partial output"
     );
 
-    // 2. Passing --trust-config applies all project settings cleanly.
-    let trusted = run_in(&proj, &["build", "--trust-config"]);
+    let trust = run_in(&proj, &["trust"]);
+    assert_eq!(trust.code, 0, "stderr: {}", trust.stderr);
+    let trusted = run_in(&proj, &["build"]);
     assert_eq!(trusted.code, 0, "stderr: {}", trusted.stderr);
     let trusted_html = std::fs::read_to_string(proj.join("custom-out/renamed.html"))
         .expect("read custom-out/renamed.html");
@@ -717,7 +715,6 @@ targets:
     assert!(trusted_html.contains("999"), "{trusted_html}");
     assert!(trusted_html.contains("TrustedBook"), "{trusted_html}");
 
-    // 3. Even WITH --trust-config / --config, canonical path containment rejects escapes.
     let escape_cases: &[(&str, &str)] = &[
         (
             "chapter-traversal",
@@ -757,7 +754,6 @@ targets:
         );
     }
 
-    // 4. Symlink escapes (chapter symlink & output-dir symlink) must also be rejected.
     #[cfg(unix)]
     {
         std::os::unix::fs::symlink(work.path("secret.md"), proj.join("sym-chapter.md"))
@@ -782,40 +778,44 @@ targets:
         assert!(!outside_dir.join("index.html").exists());
     }
 
-    // 5. Legacy batch (`weavon build docs --output-dir out`) also enforces --trust-config.
     let batch_work = Work::new("legacy-batch-trust");
     batch_work.write("weavon.yaml", "from: markdown+x_include\nto: plain\n");
     batch_work.write("docs/secret.txt", "BATCH_SECRET\n");
     batch_work.write("docs/a.md", "Hello\n\n!include secret.txt\n");
 
     let batch_untrusted = run_in(&batch_work.0, &["build", "docs", "--output-dir", "out-u"]);
-    assert_ne!(
+    assert_eq!(
         batch_untrusted.code, 0,
-        "legacy batch without --trust-config must fail when skipping config keys: {}",
+        "stderr: {}",
         batch_untrusted.stderr
     );
     assert!(
-        !batch_work.path("out-u/a.txt").exists(),
-        "legacy batch without --trust-config must not write incomplete output"
-    );
-    assert!(
-        batch_untrusted
-            .stderr
-            .contains("'from (x_include)' needs --trust-config")
-            && batch_untrusted.stderr.contains("--trust-config"),
-        "expected trust warning and hint in legacy batch: {}",
+        !batch_untrusted.stderr.contains("needs trust"),
+        "an include inside the project needs no trust: {}",
         batch_untrusted.stderr
+    );
+    let out_u = std::fs::read_to_string(batch_work.path("out-u/a.txt")).expect("out-u/a.txt");
+    assert!(
+        out_u.contains("BATCH_SECRET"),
+        "legacy batch without trust expands an include inside the project: {out_u}"
     );
 
     let batch_trusted = run_in(
         &batch_work.0,
-        &["build", "docs", "--output-dir", "out-t", "--trust-config"],
+        &[
+            "build",
+            "docs",
+            "--output-dir",
+            "out-t",
+            "--config",
+            "weavon.yaml",
+        ],
     );
     assert_eq!(batch_trusted.code, 0, "stderr: {}", batch_trusted.stderr);
     let out_t = std::fs::read_to_string(batch_work.path("out-t/a.txt")).expect("out-t/a.txt");
     assert!(
         out_t.contains("BATCH_SECRET"),
-        "legacy batch with --trust-config must expand trusted x_include: {out_t}"
+        "legacy batch with --config must expand trusted x_include: {out_t}"
     );
 }
 
@@ -1064,7 +1064,7 @@ fn book_html_numbers_chapters_in_sequence() {
         "# Metrics {#sec:metrics}\n\nSee @sec:foundations.\n\n## Method {#sec:method}\n\nText.\n",
     )
     .expect("write chapter");
-    let built = run_in(&book, &["build", "--trust-config"]);
+    let built = run_in(&book, &["build"]);
     assert_eq!(built.code, 0, "{}", built.stderr);
     let html = std::fs::read_to_string(book.join("dist/index.html")).expect("read html");
     for marker in [
@@ -1134,7 +1134,7 @@ int y = 2;
 ",
     );
 
-    let built = run_in(&work.0, &["build", "--trust-config"]);
+    let built = run_in(&work.0, &["build", "--config", "weavon.yaml"]);
     assert_eq!(built.code, 0, "stderr: {}", built.stderr);
 
     let html = std::fs::read_to_string(work.path("dist/index.html")).expect("read index.html");

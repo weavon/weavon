@@ -183,7 +183,10 @@ pub fn write_words(out: &mut Sink, text: &str) {
     }
 }
 
-fn escape_from(text: &str, first: usize, attribute: bool) -> String {
+/// Escapes `text`, starting the markup scan at byte index `first` (all bytes
+/// before `first` contain no markup characters).
+#[doc(hidden)]
+pub fn escape_from(text: &str, first: usize, ascii: bool, attribute: bool) -> String {
     let mut out = String::with_capacity(text.len() + 8);
     let mut start = 0;
     for (offset, &byte) in text.as_bytes()[first..].iter().enumerate() {
@@ -196,20 +199,52 @@ fn escape_from(text: &str, first: usize, attribute: bool) -> String {
             _ => continue,
         };
         let index = first + offset;
-        out.push_str(&text[start..index]);
+        push_text(&mut out, &text[start..index], ascii);
         out.push_str(reference);
         start = index + 1;
     }
-    out.push_str(&text[start..]);
+    push_text(&mut out, &text[start..], ascii);
     out
 }
 
-fn escape_attribute_borrowed(text: &str) -> Cow<'_, str> {
+/// Appends text that has no markup characters. With `ascii`, each
+/// character outside ASCII becomes a character reference.
+fn push_text(out: &mut String, text: &str, ascii: bool) {
+    if !ascii || text.is_ascii() {
+        out.push_str(text);
+        return;
+    }
+    let bytes = text.as_bytes();
+    let mut start = 0;
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] < 0x80 {
+            i += 1;
+        } else {
+            out.push_str(&text[start..i]);
+            let ch = text[i..].chars().next().unwrap_or('\0');
+            push_char_reference(out, ch);
+            i += ch.len_utf8();
+            start = i;
+        }
+    }
+    out.push_str(&text[start..]);
+}
+
+fn push_char_reference(out: &mut String, c: char) {
+    use std::fmt::Write;
+    let _ = write!(out, "&#x{:X};", u32::from(c));
+}
+
+/// Escapes `&`, `<`, `>`, `"` and `'` for an HTML attribute value. Text
+/// without a character to escape needs no copy.
+#[doc(hidden)]
+pub fn escape_attribute_borrowed(text: &str) -> Cow<'_, str> {
     match text
         .bytes()
         .position(|byte| matches!(byte, b'&' | b'<' | b'>' | b'"' | b'\''))
     {
-        Some(first) => Cow::Owned(escape_from(text, first, true)),
+        Some(first) => Cow::Owned(escape_from(text, first, false, true)),
         None => Cow::Borrowed(text),
     }
 }
@@ -251,7 +286,7 @@ pub fn write_text_fast(out: &mut Sink, text: &str, wraps: bool) -> bool {
             .bytes()
             .position(|b| matches!(b, b'&' | b'<' | b'>'))
             .unwrap_or(0);
-        Cow::Owned(escape_from(text, first, false))
+        Cow::Owned(escape_from(text, first, false, false))
     } else {
         Cow::Borrowed(text)
     };
@@ -1061,8 +1096,9 @@ pub fn try_render_plain_list_items_fast(
 }
 
 /// Formats `prefix` followed by decimal `n` into a stack buffer.
+#[doc(hidden)]
 #[inline]
-fn fmt_prefixed_usize<'a>(buf: &'a mut [u8; 32], prefix: &[u8], mut n: usize) -> &'a str {
+pub fn fmt_prefixed_usize<'a>(buf: &'a mut [u8; 32], prefix: &[u8], mut n: usize) -> &'a str {
     let mut digits = [0u8; 20];
     let mut at = digits.len();
     loop {

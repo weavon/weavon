@@ -48,6 +48,9 @@ For workspace-wide verification, run `scripts/gate.sh` from the repository root.
 
 `scripts/gate.py` is the one gate for local runs, CI, releases and publishing. Each workflow step that checks the product calls it.
 
+- `scripts/precheck.sh` runs each check that needs no build, also after a failure, and prints `SKIP` for the licence scan when you have no index.
+- The `binding-locks` check of that profile runs `cargo metadata --locked --offline` on each `Cargo.lock` under `bindings/`. It fails when a lock file is stale. It prints `SKIP` and the `cargo fetch` command to run when a crate is not in your Cargo cache.
+- The Python steps of that profile run with the oldest Python 3.11 or later on your `PATH`, because CI runs Python 3.12 or 3.13 and a newer Python can hide a fault. Each step prints the interpreter that it used. Set `WEAVON_PYTHON` to the path of an interpreter to use a different one. `scripts/gate.sh` reads the same variable.
 - `scripts/gate.sh --profile quick` runs the fast checks before a commit: formatting, the workflow audit, the metadata checks, the single-source facts check, the wall-clock test scan, and Clippy on the crates that changed since `origin/main`. With one changed crate it took 6 minutes 46 seconds on an 8-core laptop at a load average of 25; Clippy took 6 minutes 20 seconds of that time.
 - `scripts/gate.sh` runs the `local` profile, which has each check of CI that can run on your machine.
 - `scripts/gate.sh --list` shows each check, its profiles, and the operating systems where it runs.
@@ -62,7 +65,7 @@ The macOS runners are the slowest part of CI. The macOS job of `ci.yml` starts o
 
 ## Engineering standards
 
-- **No `unsafe` code.** The workspace enforces `#![forbid(unsafe_code)]` across <!-- fact:crates_forbid_unsafe_of -->58 of 61<!-- /fact --> crates. The only audited exceptions override the lint to `deny` at foreign-function and ABI boundaries in `weavon-lua` (ADRs 11 and 19), `crates/weavon-c/src/lib.rs` (ADR 29), and `crates/weavon-wasm/src/abi.rs` (ADR 29). Every exception carries a `SAFETY` comment.
+- **No `unsafe` code.** The workspace enforces `#![forbid(unsafe_code)]` across <!-- fact:crates_forbid_unsafe_of -->60 of 63<!-- /fact --> crates. The only audited exceptions override the lint to `deny` at foreign-function and ABI boundaries in `weavon-lua` (ADRs 11 and 19), `crates/weavon-c/src/lib.rs` (ADR 29), and `crates/weavon-wasm/src/abi.rs` (ADR 29). Every exception carries a `SAFETY` comment.
 - **Treat all input as untrusted.** Reachable input paths have no `unwrap()`, `expect()`, `panic!()`, `todo!()`, or `unimplemented!()`. Enforce `context.limits` (`max_nesting_depth`, `max_input_size`, `max_table_cells`, and the archive limits), the LaTeX macro expansion limit, the filter step limits, and the Lua sandbox caps (ADR 30).
 - **Use `Context` and `Host` for system access.** Readers and writers never call `std::fs`, `std::env`, `std::time`, or `std::process` directly. This keeps `--sandbox`, `weavon-c`, `weavon-server`, and WebAssembly builds working from one codebase.
 - **Document public items.** Every public type, function, and module needs rustdoc comments. Clippy and rustdoc run with `-D warnings`.
@@ -122,7 +125,7 @@ Run each command from the repository root.
 # Workspace gate (rustfmt, clippy, rustdoc, workspace tests, and conformance baseline).
 scripts/gate.sh
 
-# Maintainer merge gate (also refreshes spec/baseline.json and spec/capabilities.json).
+# Maintainer merge gate (also refreshes spec/baseline.json, spec/capabilities.json, the site and the facts).
 scripts/gate.sh --update-spec
 
 # Conformance harness: record oracle results for new cases, then compare.

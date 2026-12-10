@@ -1,7 +1,7 @@
 //! The oracle matrix of the style loader: each form of a style path and of
 //! the `href` of a parent style, and the decoding of a style file.
 //!
-//! The expected exit codes and texts come from Pandoc 3.13 (`pandoc
+//! The expected exit codes and texts come from Pandoc (`pandoc
 //! --citeproc --csl PATH`, run in the folder `D`). The test makes the same
 //! files in a new temporary folder; `D` stands for that folder.
 
@@ -69,6 +69,7 @@ fn load(folder: &str, path: &str) -> (i32, String) {
 fn the_loader_gives_the_oracle_result_for_each_form() {
     let folder = std::env::temp_dir().join(format!("citeproc-loader-test-{}", std::process::id()));
     std::fs::create_dir_all(folder.join("dir")).unwrap();
+    std::fs::create_dir_all(folder.join("x.y/dir")).unwrap();
     let folder = folder.to_str().unwrap().to_owned();
     std::fs::write(format!("{folder}/parent.csl"), PARENT).unwrap();
     std::fs::create_dir_all(format!("{folder}/sp ace")).unwrap();
@@ -227,7 +228,7 @@ fn the_loader_gives_the_oracle_result_for_each_form() {
             failures.push(format!("file {name}: {got:?}"));
         }
     }
-    let paths: [(&str, String, i32, &str); 5] = [
+    let paths: [(&str, String, i32, &str); 6] = [
         (
             "missing-rel",
             "nope.csl".into(),
@@ -248,9 +249,15 @@ fn the_loader_gives_the_oracle_result_for_each_form() {
         ),
         (
             "folder-abs",
-            format!("{folder}/dir"),
+            format!("{folder}/x.y/dir"),
             1,
-            "D/dir.csl: withBinaryFile: does not exist (No such file or directory)",
+            "D/x.y/dir: withBinaryFile: inappropriate type (is a directory)",
+        ),
+        (
+            "dot-folder",
+            "x.y/dir".into(),
+            99,
+            "File 'x.y/dir' not found in resource path",
         ),
         ("file-url", "file:s.csl".into(), 0, "ok"),
     ];

@@ -25,7 +25,7 @@ use weavon::include::{IncludeOptions, expand_includes};
 use weavon::{
     CompatMode, ConfiguredNativeHost, Context, Error, Extension, FormatSpec, NetworkPolicy,
     PureHost, Reader, ReaderOptions, Result, Source, SourceMap, Sources, WriterOptions,
-    default_extensions, formats, sniff_format,
+    default_extensions, formats,
 };
 use weavon_templates::Val;
 
@@ -182,9 +182,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
             parsed.extensions_with_mode(CompatMode::Native)?;
             parsed.name.to_string()
         }
-        None => format_from_extension(template_path)
-            .unwrap_or_else(|| sniff_format(template_source.as_bytes()).format)
-            .to_owned(),
+        None => formats::native_input_format(template_path, template_source.as_bytes())?.to_owned(),
     };
     let compiled_doc = CompiledTemplate::compile(&template_source, template_path)?
         .with_escape(Escape::for_format(&template_format));
@@ -1054,8 +1052,7 @@ fn render_and_write_row(
     // Determine and run input reader.
     let from_raw = match shared.from {
         Some(spec) => spec.to_owned(),
-        None => format_from_extension(shared.template_name)
-            .unwrap_or_else(|| sniff_format(rendered_source.as_bytes()).format)
+        None => formats::native_input_format(shared.template_name, rendered_source.as_bytes())?
             .to_owned(),
     };
     let from_spec = parse_format_spec(&from_raw)?;
@@ -1344,6 +1341,7 @@ fn write_pdf_document(
             engine_arguments: &[],
             variables,
             stderr: Some(&mut std::io::stderr()),
+            check_start: None,
         },
         |doc, options, context| writer.write(doc, options, context),
     )

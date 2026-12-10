@@ -649,7 +649,7 @@ fn cli_redact_verify_markdown_docx_and_pdf_and_catches_injected_leaks() {
 }
 
 #[test]
-fn compat_pandoc_3_13_rejects_all_new_feature_7_flags() {
+fn compat_pandoc_rejects_all_new_feature_7_flags() {
     let w = Work::new("compat-feat7");
     w.write("doc.md", b"Hello.\n");
     for (flag, args) in [

@@ -1,7 +1,7 @@
 //! Tests for the semantic diff.
 
 use super::*;
-use crate::{ColSpec, ListAttributes};
+use crate::{ColSpec, Format, ListAttributes};
 
 fn words(text: &str) -> Vec<Inline> {
     let mut inlines = Vec::new();
@@ -383,38 +383,6 @@ fn large_inputs_fall_back_within_the_budget() {
     assert!(stats.blocks_unchanged < 10);
 }
 
-fn budget(check: &mut dyn FnMut() -> bool) -> Budget<'_> {
-    Budget {
-        left: TOTAL_WORK,
-        since_check: 0,
-        check,
-        stopped: false,
-    }
-}
-
-#[test]
-fn myers_stops_at_its_budget() {
-    let mut yes = || true;
-    let mut full = budget(&mut yes);
-    assert_eq!(myers(3_000, 3_000, &mut full, |_, _| false), None);
-    let edits = myers(3, 2, &mut full, |_, _| false).unwrap();
-    assert_eq!(edits.iter().filter(|e| **e == Edit::Old).count(), 3);
-    assert_eq!(edits.iter().filter(|e| **e == Edit::New).count(), 2);
-    assert_eq!(myers(0, 0, &mut full, |_, _| true), Some(vec![]));
-}
-
-#[test]
-fn the_shared_budget_stops_each_later_search() {
-    let mut yes = || true;
-    let mut shared = budget(&mut yes);
-    shared.left = 100;
-    assert!(myers(3, 2, &mut shared, |_, _| false).is_some());
-    assert_eq!(myers(50, 50, &mut shared, |_, _| false), None);
-    assert_eq!(shared.left, 0);
-    assert_eq!(myers(3, 2, &mut shared, |_, _| false), None);
-    assert!(!shared.stopped);
-}
-
 /// Many similar, modified paragraphs: each pair gets a word-level search.
 fn large_documents() -> (Pandoc, Pandoc) {
     let text = |index: usize, change: &str| {
@@ -455,47 +423,6 @@ fn a_check_that_returns_true_gives_the_normal_result() {
     assert_eq!(checked, diff_documents(&old, &new, &options));
 }
 
-/// Checks the Myers script against a table of longest common subsequences.
-#[test]
-fn myers_finds_a_shortest_edit_script() {
-    let mut seed: u64 = 7;
-    let mut next = move |limit: u64| {
-        seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
-        (seed >> 33) % limit
-    };
-    for _ in 0..200 {
-        let a: Vec<u64> = (0..next(30)).map(|_| next(4)).collect();
-        let b: Vec<u64> = (0..next(30)).map(|_| next(4)).collect();
-        let mut yes = || true;
-        let edits = myers(a.len(), b.len(), &mut budget(&mut yes), |i, j| a[i] == b[j]).unwrap();
-        let (mut i, mut j, mut same) = (0, 0, 0);
-        for edit in &edits {
-            match edit {
-                Edit::Same => {
-                    assert_eq!(a[i], b[j]);
-                    i += 1;
-                    j += 1;
-                    same += 1;
-                }
-                Edit::Old => i += 1,
-                Edit::New => j += 1,
-            }
-        }
-        assert_eq!((i, j), (a.len(), b.len()));
-        let mut table = vec![vec![0usize; b.len() + 1]; a.len() + 1];
-        for x in (0..a.len()).rev() {
-            for y in (0..b.len()).rev() {
-                table[x][y] = if a[x] == b[y] {
-                    table[x + 1][y + 1] + 1
-                } else {
-                    table[x + 1][y].max(table[x][y + 1])
-                };
-            }
-        }
-        assert_eq!(same, table[0][0], "{a:?} {b:?}");
-    }
-}
-
 #[test]
 fn a_table_without_a_header_gets_an_empty_header_and_aligned_separator() {
     let Block::Table(mut table) = table(&[["Apple", "1"]]) else {
@@ -514,7 +441,10 @@ fn raw_block_and_inline_format_case_differences_report_zero_diff() {
     let raw_lower = Block::raw_block(Format::new("html"), "<hr/>".into());
     let raw_upper = Block::raw_block(Format::new("HTML"), "<hr/>".into());
     assert_eq!(raw_lower, raw_upper);
-    assert_eq!(key(&raw_lower), key(&raw_upper));
+    assert_eq!(
+        key(&raw_lower, NoteBodies::Hash),
+        key(&raw_upper, NoteBodies::Hash)
+    );
 
     // Direct match (prefix/suffix fast path).
     let result = diff_documents(

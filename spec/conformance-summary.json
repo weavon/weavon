@@ -1,8 +1,0 @@
-{
-  "schema": 1,
-  "measured_by": "unrecorded run, replace",
-  "byteIdentical": 65958,
-  "skipped": 420,
-  "regressions": 0,
-  "note": "Each of the 46 deliberate units has a GPL data part or an oracle crash."
-}

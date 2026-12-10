@@ -121,17 +121,7 @@ impl Default for ServerLimits {
     }
 }
 
-#[cold]
-#[inline(never)]
-pub(crate) fn app_err(msg: &str) -> weavon_core::Error {
-    weavon_core::Error::App(msg.into())
-}
-
-#[cold]
-#[inline(never)]
-pub(crate) fn app_err_fmt(args: std::fmt::Arguments<'_>) -> weavon_core::Error {
-    weavon_core::Error::App(args.to_string().into())
-}
+pub(crate) use weavon_core::error::{app_err, app_err_fmt};
 
 /// Spawns a thread with an erased closure so `std::thread::Builder::spawn` and
 /// `___rust_begin_short_backtrace` are monomorphized once across the crate.

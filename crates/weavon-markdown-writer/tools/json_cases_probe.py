@@ -28,6 +28,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 from oracle import checked_oracle  # noqa: E402
 from paths import cargo_binary  # noqa: E402
 from rust_literals import Name, value  # noqa: E402
+from source_anchor import Source, guarded  # noqa: E402
 
 TESTS = ROOT / "crates/weavon-markdown-writer/src/blocks/tests.rs"
 API = [1, 23, 1, 2]
@@ -60,15 +61,16 @@ def link_paragraphs(paragraphs):
 
 
 def cases():
-    text = TESTS.read_text(encoding="utf-8")
+    source = Source(__file__, TESTS)
+    text = source.text
     out = []
-    for match in re.finditer(r"\nfn (\w+)\(\) \{\n    check\(&", text):
+    for match in source.finditer(r"\nfn (\w+)\(\) \{\n    check\(&"):
         rows = value(bracketed(text, match.end()))
         for i, (form, args, blocks, expected) in enumerate(rows, 1):
             out.append((f"{match.group(1)}#{i}", form, args, blocks, expected, False))
-    start = text.index(REFERENCE_TEST)
-    block = value(bracketed(text, text.index("let block = ", start) + len("let block = ")))
-    rows = value(bracketed(text, text.index("] = [", start) + 4))
+    start = source.index(REFERENCE_TEST)
+    block = value(bracketed(text, source.index("let block = ", start) + len("let block = ")))
+    rows = value(bracketed(text, source.index("] = [", start) + 4))
     for i, (args, paragraphs, expected) in enumerate(rows, 1):
         args = block if args == Name("block") else args
         out.append((f"reference_labels#{i}", "markdown", args, link_paragraphs(paragraphs), expected, True))
@@ -118,4 +120,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    guarded(main)

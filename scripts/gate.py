@@ -255,6 +255,9 @@ def run_cmd(
 ) -> tuple[int, str]:
     merged_env = {**os.environ, **(env or {})}
     work_dir = cwd or ctx.root
+    if argv[0] == PYTHON:
+        script = next((arg for arg in argv[1:] if not arg.startswith("-")), "")
+        note(ctx, f"Python {platform.python_version()} at {PYTHON} runs {script}")
     if ctx.log_path is not None:
         with open(ctx.log_path, "a", encoding="utf-8") as stream:
             stream.write(f"$ {' '.join(argv)}\n")
@@ -915,6 +918,27 @@ def check_facts(ctx: GateContext) -> Result:
     return PASSED if code == 0 else failed(f"tools/site/check_facts.py failed (exit {code})")
 
 
+RECORD_TESTS = (
+    "records::",
+    "tests::a_skipped_unit_fails_the_gate_and_names_its_cause",
+    "tests::without_the_oracle_a_unit_that_needs_its_data_files_is_skipped_and_fails_the_run",
+    "tests::a_stored_unit_with_another_fingerprint_is_a_stale_record",
+)
+RECORD_TEST_COUNT = 8
+
+
+def check_record_labels(ctx: GateContext) -> Result:
+    argv = ["cargo", "test", "--locked", "-p", "weavon-harness", "--lib", "--", *RECORD_TESTS]
+    code, out = run_cmd(argv, ctx, capture=True)
+    if ctx.log_path is None and out:
+        sys.stdout.write(out)
+    if code != 0:
+        return failed(f"a record check of weavon-harness failed (exit {code})")
+    if f"test result: ok. {RECORD_TEST_COUNT} passed" not in out:
+        return failed(f"the {RECORD_TEST_COUNT} record checks of weavon-harness did not all run")
+    return PASSED
+
+
 def check_oracle_stamps(ctx: GateContext) -> Result:
     # Calls the entry points built on branch fix/pandoc-3.14-proof:
     # 1. `tests::the_declared_oracle_is_the_pandoc_version_that_weavon_emulates` in weavon-harness
@@ -1097,47 +1121,26 @@ def check_rust_tests(ctx: GateContext) -> Result:
         )
         if code != 0:
             return failed(f"cargo test failed (exit {code})")
-        code, _ = run_cmd(["cargo", "build", "--locked", "--quiet", "-p", "weavon-harness"], ctx)
-        if code != 0:
-            return failed(f"cargo build weavon-harness failed (exit {code})")
-        code, _ = run_cmd(
-            [
-                str(harness_bin),
-                "run",
-                "--timeout",
-                "20",
-                "--baseline",
-                "spec/baseline.json",
-                "--update-baseline",
-                "--matrix",
-                "spec/capabilities.json",
-            ],
-            ctx,
-        )
-        return PASSED if code == 0 else failed(f"weavon-harness failed (exit {code})")
+        return update_spec_files(ctx, harness_bin)
 
     code, _ = run_cmd(["cargo", "test", "--workspace", "--locked", "--no-fail-fast"], ctx)
     if code != 0:
         return failed(f"cargo test --workspace failed (exit {code})")
-    if ctx.update_spec:
-        code, _ = run_cmd(["cargo", "build", "--locked", "--quiet", "-p", "weavon-harness"], ctx)
+    return update_spec_files(ctx, harness_bin) if ctx.update_spec else PASSED
+
+
+def update_spec_files(ctx: GateContext, harness_bin: Path) -> Result:
+    code, _ = run_cmd(["cargo", "build", "--locked", "--quiet", "-p", "weavon-harness"], ctx)
+    if code != 0:
+        return failed(f"cargo build weavon-harness failed (exit {code})")
+    harness = [str(harness_bin), "run", "--timeout", "20", "--baseline", "spec/baseline.json", "--update-baseline", "--matrix", "spec/capabilities.json"]
+    code, _ = run_cmd(harness, ctx)
+    if code != 0:
+        return failed(f"weavon-harness failed (exit {code})")
+    for step in ([], ["--update-facts"], ["--check"]):
+        code, _ = run_cmd([PYTHON, "-B", "tools/site/build_site.py", *step], ctx)
         if code != 0:
-            return failed(f"cargo build weavon-harness failed (exit {code})")
-        code, _ = run_cmd(
-            [
-                str(harness_bin),
-                "run",
-                "--timeout",
-                "20",
-                "--baseline",
-                "spec/baseline.json",
-                "--update-baseline",
-                "--matrix",
-                "spec/capabilities.json",
-            ],
-            ctx,
-        )
-        return PASSED if code == 0 else failed(f"weavon-harness failed (exit {code})")
+            return failed(f"{' '.join(['build_site.py', *step])} failed (exit {code})")
     return PASSED
 
 
@@ -1248,6 +1251,37 @@ def check_install_ps1(ctx: GateContext) -> Result:
     return PASSED if code == 0 else failed(f"install.ps1 install test failed (exit {code})")
 
 
+GENERATOR_CHECKS = (
+    "crates/weavon-html/tools/attributes.py",
+    "tools/icc_gen.py",
+)
+
+
+COPIED_FILES = (
+    ("crates/weavon-wasm/js/weavon.mjs", "bindings/node/core.mjs"),
+    ("crates/weavon-wasm/js/weavon.d.ts", "bindings/node/core.d.ts"),
+)
+
+
+def stale_copies(root: Path) -> list[str]:
+    def read(rel: str) -> bytes | None:
+        path = root / rel
+        return path.read_bytes() if path.is_file() else None
+
+    return [f"cp {source} {copy}" for source, copy in COPIED_FILES if read(source) is None or read(source) != read(copy)]
+
+
+def check_generated_files(ctx: GateContext) -> Result:
+    stale = [rel for rel in GENERATOR_CHECKS if run_cmd([PYTHON, "-I", rel, "--check"], ctx)[0] != 0]
+    copies = stale_copies(ctx.root)
+    reasons = []
+    if stale:
+        reasons.append(f"a stored file differs from the output of {', '.join(stale)}")
+    if copies:
+        reasons.append(f"a stored copy differs from its source; run {'; '.join(copies)}")
+    return failed("; ".join(reasons)) if reasons else PASSED
+
+
 def check_tool_tests(ctx: GateContext) -> Result:
     folders: list[Path] = []
     if (ctx.root / "scripts/test_gate.py").is_file():
@@ -1255,6 +1289,8 @@ def check_tool_tests(ctx: GateContext) -> Result:
     tool_dirs = sorted(
         {p.parent for p in ctx.root.glob("tools/*/test_*.py") if p.parent.name != "measure"}
         | {p.parent for p in ctx.root.glob("tools/*/tests/test_*.py")}
+        | {p.parent for p in ctx.root.glob("crates/*/tools/test_*.py")}
+        | {p.parent for p in ctx.root.glob("crates/*/tools/tests/test_*.py")}
     )
     folders.extend(tool_dirs)
     failures: list[str] = []
@@ -1548,6 +1584,51 @@ def check_bindings_native(ctx: GateContext) -> Result:
         code, _ = run_cmd(["node", "--test", "bindings/node/tests/test_native.mjs"], ctx, env=env)
         if code != 0:
             return failed(f"Node N-API native tests failed (exit {code})")
+    return PASSED
+
+
+def binding_manifests(root: Path) -> list[Path]:
+    found: list[Path] = []
+    for folder, subfolders, files in os.walk(root / "bindings"):
+        subfolders[:] = [name for name in subfolders if name not in {"node_modules", "target"}]
+        if "Cargo.toml" in files and "Cargo.lock" in files:
+            found.append(Path(folder) / "Cargo.toml")
+    return sorted(found)
+
+
+def is_offline_cache_miss(cargo_error: str) -> bool:
+    stale = "cannot update the lock file" in cargo_error or "needs to be updated" in cargo_error
+    return not stale and "offline" in cargo_error.lower()
+
+
+def check_binding_locks(ctx: GateContext) -> Result:
+    if shutil.which("cargo") is None:
+        return skipped("cargo is not on the PATH")
+    manifests = binding_manifests(ctx.root)
+    if not manifests:
+        return failed("found no Cargo.toml with a Cargo.lock beside it under bindings/")
+    stale: list[str] = []
+    uncached: list[str] = []
+    for manifest in manifests:
+        path = manifest.relative_to(ctx.root).as_posix()
+        argv = ["cargo", "metadata", "--locked", "--offline", "--format-version", "1", "--manifest-path", path]
+        code, output = run_cmd(argv, ctx, capture=True)
+        if code == 0:
+            continue
+        text = output.strip()[:600]
+        if is_offline_cache_miss(text):
+            uncached.append(
+                f"{path} needs crates that are not in the Cargo cache, so cargo cannot read it offline. "
+                f"Run cargo fetch --locked --manifest-path {path} and run the check again. Cargo said {text}"
+            )
+        else:
+            stale.append(f"{path} {text}")
+    for message in stale:
+        note(ctx, f"FAIL {message}")
+    if stale:
+        return failed(f"stale or unreadable binding lock file, {stale[0]}")
+    if uncached:
+        return skipped(uncached[0])
     return PASSED
 
 
@@ -1992,20 +2073,22 @@ def check_container_image(ctx: GateContext) -> Result:
 # Single canonical check registry. Adding a check is one entry here.
 CHECKS: list[Check] = [
     Check("workflow-gate-audit", check_workflow_gate_audit, ("local", "quick", "ci", "platform", "pages", "release", "publish", "measure"), "All workflows invoke the unified gate"),
-    Check("rust-fmt", cmd_check(["cargo", "fmt", "--all", "--", "--check"]), ("local", "quick", "ci", "platform", "measure"), "Rust formatting"),
-    # The licence index is private to the maintainer machine, so CI does not list this check.
-    Check("licence-scan", check_licence_scan, ("local", "maintainer", "measure"), "Copyleft shingle scan"),
+    Check("rust-fmt", cmd_check(["cargo", "fmt", "--all", "--", "--check"]), ("local", "quick", "ci", "platform", "measure", "precheck"), "Rust formatting"),
+    Check("binding-locks", check_binding_locks, ("precheck",), "Each Cargo.lock under bindings/ is current (cargo metadata --locked --offline)"),
     Check("no-oracle-call", check_no_oracle_call, ("local", "quick", "ci", "platform", "release", "publish", "measure"), "No Pandoc oracle calls in library crates"),
     Check("msrv-metadata", check_msrv_metadata, ("local", "quick", "ci", "platform", "msrv", "release", "publish", "measure"), "Single-source MSRV metadata consistency"),
     Check("release-manifests", check_release_manifests, ("local", "quick", "ci", "release", "publish", "measure"), "Package manifest versions and internal workspace pins"),
     Check("notices-check", cmd_check([PYTHON, "-B", "tools/check_notices.py"]), ("local", "ci", "release", "publish", "publish-crates", "measure"), "Crate third-party NOTICE.md coverage"),
     Check("cargo-deny", check_cargo_deny, ("local", "ci", "release", "publish", "security", "measure"), "Dependency advisories, licences, bans, and sources"),
     Check("cargo-audit", check_cargo_audit, ("local", "ci", "release", "publish", "security", "measure"), "RustSec advisory audit"),
-    Check("issues-tidy", cmd_check([PYTHON, "-B", "tools/issues_tidy.py", "--check"]), ("local", "quick", "ci", "platform", "release", "publish", "measure"), "docs/ISSUES.md table sorting and closed rows"),
-    Check("adr-records", cmd_check([PYTHON, "-B", "tools/check_adrs.py"]), ("local", "quick", "ci", "platform", "release", "publish", "measure"), "docs/adr/ index, record status and required record sections"),
-    Check("adr-crates", cmd_check([PYTHON, "-B", "tools/adr/check_crates.py"]), ("local", "quick", "ci", "platform", "release", "publish", "measure"), "Crate rows, layers and plane arrows of docs/adr/0006 and 0005 match cargo metadata"),
-    Check("site-build", cmd_check([PYTHON, "-B", "tools/site/build_site.py", "--check"]), ("local", "ci", "platform", "pages", "release", "publish", "measure"), "site/ matches site generator output"),
-    Check("repo-hygiene", cmd_check([PYTHON, "-B", "tools/check_repo_hygiene.py"]), ("local", "quick", "ci", "platform", "release", "publish", "measure"), "Ratcheted repository hygiene: stale Pandoc versions, old names, local paths"),
+    Check("repo-hygiene", cmd_check([PYTHON, "-B", "tools/check_repo_hygiene.py"]), ("local", "quick", "ci", "platform", "release", "publish", "measure", "precheck"), "Ratcheted repository hygiene: stale Pandoc versions, old names, local paths"),
+    Check("adr-records", cmd_check([PYTHON, "-B", "tools/check_adrs.py"]), ("local", "quick", "ci", "platform", "release", "publish", "measure", "precheck"), "docs/adr/ index, record status and required record sections"),
+    Check("adr-crates", cmd_check([PYTHON, "-B", "tools/adr/check_crates.py"]), ("local", "quick", "ci", "platform", "release", "publish", "measure", "precheck"), "Crate rows, layers and plane arrows of docs/adr/0006 and 0005 match cargo metadata"),
+    Check("site-build", cmd_check([PYTHON, "-B", "tools/site/build_site.py", "--check"]), ("local", "ci", "platform", "pages", "release", "publish", "measure", "precheck"), "site/ matches site generator output"),
+    Check("issues-tidy", cmd_check([PYTHON, "-B", "tools/issues_tidy.py", "--check"]), ("local", "quick", "ci", "platform", "release", "publish", "measure", "precheck"), "docs/ISSUES.md table sorting and closed rows"),
+    Check("generated-files", check_generated_files, ("local", "quick", "ci", "platform", "release", "publish", "measure", "precheck"), "Generated files match the output of their generator"),
+    # The licence index is private to the maintainer machine, so CI does not list this check.
+    Check("licence-scan", check_licence_scan, ("local", "maintainer", "measure", "precheck"), "Copyleft shingle scan"),
     Check("weakened-checks", cmd_check([PYTHON, "-B", "tools/check_repo_hygiene.py", "--weakened"], tool_from_checkout=True), ("local", "quick", "ci"), "No ignore mark, skip, exclusion or baseline number gets weaker without a register or issue id"),
     Check("site-recorded", cmd_check([PYTHON, "-B", "tools/site/build_site.py", "--check", "--require-recorded"]), ("release", "publish"), "No unrecorded benchmark or parity result file before a release"),
     Check("facts-check", check_facts, ("local", "quick", "release", "publish", "measure"), "Single-source repository facts"),
@@ -2015,6 +2098,7 @@ CHECKS: list[Check] = [
     Check("changelog-fragments", check_changelog_fragments, ("local", "quick", "ci"), "Changelog fragments parse, and a pull request does not edit [Unreleased] in CHANGELOG.md"),
     Check("changelog-released", check_changelog_released, ("release", "publish"), "No changelog fragment and no [Unreleased] line at a release tag"),
     Check("release-notes", check_release_notes, ("release", "publish"), "Annotated tag release notes and CHANGELOG checks"),
+    Check("record-labels", check_record_labels, ("local", "quick", "ci"), "Each stored oracle record names the declared oracle, and a skipped unit fails the run", hosts=("linux", "macos")),
     Check("oracle-stamps", check_oracle_stamps, ("release", "publish"), "Stored oracle records match spec/inventory/oracle.json"),
     Check("rust-clippy-changed", check_rust_clippy_changed, ("quick",), "Clippy lints of the crates that changed since --base (origin/main)"),
     Check("rust-clippy", cmd_check(["cargo", "clippy", "--workspace", "--all-targets", "--locked", "--quiet", "--", "-D", "warnings"]), ("local", "ci", "platform", "measure"), "Clippy lints across workspace"),
@@ -2075,7 +2159,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--profile", default="local", choices=ALL_PROFILES, help="gate profile to run (quick: the fast checks before a commit)")
     parser.add_argument("--check", dest="checks", action="append", choices=list(CHECKS_BY_NAME), help="run only named check(s)")
     parser.add_argument("--list", action="store_true", help="list checks and profiles, then exit")
-    parser.add_argument("--update-spec", action="store_true", help="update spec/baseline.json and spec/capabilities.json after tests pass")
+    parser.add_argument("--update-spec", action="store_true", help="update spec/baseline.json, spec/capabilities.json, the site and the facts after tests pass")
     parser.add_argument("--base", help="base revision for licence-scan")
     parser.add_argument("--tag", help="release tag to validate (for example v0.3.1)")
     parser.add_argument("--notes-file", type=Path, help="release notes file to validate")

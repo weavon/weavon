@@ -9,9 +9,9 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use weavon_ast::Text;
-use weavon_core::Limits;
 use weavon_core::shared::named_entity;
 use weavon_core::shared::xml_scan::{self, AttributeNames, Attributes, Kind, Scanner};
+use weavon_core::{Context, Error, Limits, XmlMemory};
 
 /// Default maximum bytes expanded by entity references in one document (16 MiB).
 pub const DEFAULT_MAX_ENTITY_BYTES: usize = 16 << 20;
@@ -22,14 +22,11 @@ pub const DEFAULT_MAX_ENTITIES: usize = 100_000;
 /// Default maximum size of a single attribute value in bytes (16 MiB).
 pub const DEFAULT_MAX_ATTR_BYTES: usize = 16 << 20;
 
-/// Default maximum total DOM nodes (elements, text nodes, attributes, declarations).
-pub const DEFAULT_MAX_DOM_NODES: usize = 1_000_000;
-
-/// Default maximum total allocated DOM string bytes in one document (64 MiB).
-pub const DEFAULT_MAX_DOM_BYTES: usize = 64 << 20;
-
-/// Approximate per-element structural overhead charged to `dom_bytes`.
-const ELEMENT_OVERHEAD_BYTES: usize = 64;
+const NODE_BYTES: usize = std::mem::size_of::<XmlNode>();
+const ATTR_BYTES: usize = std::mem::size_of::<(QName, Text)>();
+const NS_DECL_BYTES: usize = std::mem::size_of::<(Option<Arc<str>>, Arc<str>)>();
+const SHARED_STR_BYTES: usize = 2 * std::mem::size_of::<usize>();
+const ENTITY_BYTES: usize = std::mem::size_of::<(Text, Text)>();
 
 /// Maximum depth of nested entity expansion.
 const MAX_ENTITY_DEPTH: usize = 64;
@@ -46,7 +43,7 @@ const XML_NS_URI: &str = "http://www.w3.org/XML/1998/namespace";
 const XMLNS_NS_URI: &str = "http://www.w3.org/2000/xmlns/";
 
 /// Resource limits enforced by [`parse`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct XmlLimits {
     /// Maximum element nesting depth.
     pub max_depth: usize,
@@ -56,24 +53,78 @@ pub struct XmlLimits {
     pub max_entities: usize,
     /// Maximum byte length of any single attribute value.
     pub max_attr_bytes: usize,
-    /// Maximum total DOM nodes (elements, text nodes, attributes, namespace declarations).
-    pub max_nodes: usize,
-    /// Maximum cumulative bytes allocated for DOM strings and interned names.
+    /// The largest memory, in bytes, of all trees that share `memory`. Each
+    /// element, attribute, text node and string counts at its size.
     pub max_dom_bytes: usize,
+    /// The count that each parse with these limits adds its trees to.
+    pub memory: XmlMemory,
+    /// What a `SYSTEM` or `PUBLIC` entity declaration does.
+    pub external_entities: ExternalEntities,
+}
+
+/// What the parser does with an entity declaration that names an external
+/// resource. The parser never loads the resource.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ExternalEntities {
+    /// The declaration binds nothing, so a reference to its name is an
+    /// unknown entity. Pandoc does this.
+    #[default]
+    Ignore,
+    /// The declaration binds its name, and a reference to the name is an
+    /// [`XmlError::ExternalEntity`].
+    Refuse,
 }
 
 impl XmlLimits {
-    /// Derives XML limits from [`weavon_core::Limits`].
+    /// Derives XML limits from [`weavon_core::Limits`] with a new memory
+    /// count. Use [`XmlLimits::for_document`] for the parts of a document.
     pub fn from_limits(limits: &Limits) -> Self {
+        Self::with_memory(limits, XmlMemory::default())
+    }
+
+    /// Derives XML limits from the limits of `context` that add each tree
+    /// to the XML memory of the conversion, so that all parts of one
+    /// document share [`Limits::max_xml_memory`].
+    pub fn for_document(context: &Context) -> Self {
+        let external_entities = if context.compat_mode().is_native() {
+            ExternalEntities::Refuse
+        } else {
+            ExternalEntities::Ignore
+        };
+        Self {
+            external_entities,
+            ..Self::with_memory(&context.limits, context.xml_memory())
+        }
+    }
+
+    fn with_memory(limits: &Limits, memory: XmlMemory) -> Self {
         let cap = usize::try_from(limits.max_resource_size).unwrap_or(usize::MAX);
         Self {
             max_depth: limits.max_nesting_depth,
             max_entity_bytes: DEFAULT_MAX_ENTITY_BYTES.min(cap),
             max_entities: DEFAULT_MAX_ENTITIES,
             max_attr_bytes: DEFAULT_MAX_ATTR_BYTES.min(cap),
-            max_nodes: DEFAULT_MAX_DOM_NODES.min(limits.max_table_cells.saturating_mul(5)),
-            max_dom_bytes: DEFAULT_MAX_DOM_BYTES.min(cap),
+            max_dom_bytes: usize::try_from(limits.max_xml_memory).unwrap_or(usize::MAX),
+            memory,
+            external_entities: ExternalEntities::Ignore,
         }
+    }
+
+    /// Returns the bytes that a new tree can still use.
+    pub fn remaining(&self) -> usize {
+        let used = usize::try_from(self.memory.used()).unwrap_or(usize::MAX);
+        self.max_dom_bytes.saturating_sub(used)
+    }
+
+    /// Returns the number of nodes that fit in [`XmlLimits::remaining`],
+    /// for a reader that builds nodes without [`parse`].
+    pub fn nodes_left(&self) -> usize {
+        self.remaining() / NODE_BYTES
+    }
+
+    /// Adds `bytes` of a finished tree to the shared memory count.
+    pub fn commit(&self, bytes: usize) {
+        self.memory.add(u64::try_from(bytes).unwrap_or(u64::MAX));
     }
 }
 
@@ -199,6 +250,18 @@ pub enum XmlError {
         /// Name of the entity.
         name: Text,
     },
+    /// Reference to an entity that the DTD declares as external
+    /// (`SYSTEM` or `PUBLIC`). The parser never loads it.
+    ExternalEntity {
+        /// Start of the error span.
+        start: XmlPos,
+        /// End of the error span, exclusive.
+        end: XmlPos,
+        /// Name of the entity, after a `%` for a parameter entity.
+        name: Text,
+        /// The system identifier of the declaration.
+        system_id: Text,
+    },
     /// Input bytes are not valid UTF-8.
     NotUtf8 {
         /// First invalid byte.
@@ -216,6 +279,9 @@ impl XmlError {
             XmlError::UnknownEntity { start, end, name } => {
                 format!("{start}-{end}: Unresolved entity &{name};").into()
             }
+            XmlError::ExternalEntity {
+                start, end, name, ..
+            } => format!("{start}-{end}: Unresolved entity {}", reference(name)).into(),
             XmlError::Depth(limit) => {
                 format!("XML nesting exceeded limit of {limit} levels").into()
             }
@@ -237,6 +303,41 @@ impl fmt::Display for XmlError {
 }
 
 impl std::error::Error for XmlError {}
+
+const MAX_SHOWN_SYSTEM_ID: usize = 200;
+
+/// Returns the reference to the entity `name` as XML writes it: `&name;`,
+/// or `%name;` for a parameter entity.
+fn reference(name: &str) -> String {
+    if name.starts_with('%') {
+        format!("{name};")
+    } else {
+        format!("&{name};")
+    }
+}
+
+impl XmlError {
+    /// Returns the refusal for a reference to an external entity in the XML
+    /// of a `format` file (for example `DOCX`), and `None` for each other
+    /// error. Only native mode gives [`XmlError::ExternalEntity`], because
+    /// only there [`XmlLimits::for_document`] sets [`ExternalEntities::Refuse`].
+    pub fn native_refusal(&self, format: &str) -> Option<Error> {
+        let XmlError::ExternalEntity {
+            name, system_id, ..
+        } = self
+        else {
+            return None;
+        };
+        let shown: String = system_id.chars().take(MAX_SHOWN_SYSTEM_ID).collect();
+        let reference = reference(name);
+        Some(Error::Parse(
+            format!(
+                "The {format} file uses the external entity {reference} (system identifier {shown:?}) in its XML. Weavon does not load external entities, so it refuses the file. Remove the DOCTYPE declaration and the entity reference from the XML."
+            )
+            .into(),
+        ))
+    }
+}
 
 /// Iterator over direct child elements of an [`XmlElement`].
 #[derive(Clone)]
@@ -484,6 +585,22 @@ pub fn escape_xml_text_quot(text: &str, out: &mut String) {
     }
 }
 
+/// Escapes XML text, including `"` as `&quot;` and `'` as `&#39;`, and strips
+/// the characters that XML 1.0 forbids.
+pub fn escape_xml_text_apos(text: &str, out: &mut String) {
+    for ch in text.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            c if is_illegal_xml_1_0_char(c) => {}
+            _ => out.push(ch),
+        }
+    }
+}
+
 /// Decodes strict UTF-8 bytes, stripping an optional UTF-8 BOM.
 pub fn decode_utf8(bytes: &[u8]) -> Result<&str, XmlError> {
     let stripped = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
@@ -607,8 +724,16 @@ fn parse_nodes(
             "invalid XML 1.0 character",
         ));
     }
-    let mut parser = Parser::new(input, *limits, options, fragment, on_pi, default_namespaces);
+    let mut parser = Parser::new(
+        input,
+        limits.clone(),
+        options,
+        fragment,
+        on_pi,
+        default_namespaces,
+    );
     parser.parse_stream(input, 0, None)?;
+    limits.commit(parser.dom_bytes);
     Ok(parser.nodes)
 }
 
@@ -693,8 +818,12 @@ struct Parser<'a, 'pi> {
     namespaces: NsBindings,
     interned: Vec<Arc<str>>,
     entities: BTreeMap<Text, Text>,
+    external_system_ids: BTreeMap<Text, Text>,
+    /// The parameter entities under [`ExternalEntities::Refuse`]: the system
+    /// identifier of an external one, `None` for an internal one.
+    parameter_entities: BTreeMap<Text, Option<Text>>,
     entity_bytes: usize,
-    dom_nodes: usize,
+    dom_budget: usize,
     dom_bytes: usize,
     expanding: Vec<Text>,
     seen_doctype: bool,
@@ -714,6 +843,7 @@ impl<'a, 'pi> Parser<'a, 'pi> {
         on_pi: Option<PiCallback<'pi>>,
         default_namespaces: &[(&str, &str)],
     ) -> Self {
+        let dom_budget = limits.remaining();
         let mut parser = Self {
             root_input,
             limits,
@@ -727,8 +857,10 @@ impl<'a, 'pi> Parser<'a, 'pi> {
             namespaces: Vec::new(),
             interned: Vec::new(),
             entities: BTreeMap::new(),
+            external_system_ids: BTreeMap::new(),
+            parameter_entities: BTreeMap::new(),
             entity_bytes: 0,
-            dom_nodes: 0,
+            dom_budget,
             dom_bytes: 0,
             expanding: Vec::new(),
             seen_doctype: false,
@@ -768,10 +900,9 @@ impl<'a, 'pi> Parser<'a, 'pi> {
         }
     }
 
-    fn charge_dom(&mut self, nodes: usize, bytes: usize) -> Result<(), XmlError> {
-        self.dom_nodes = self.dom_nodes.saturating_add(nodes);
+    fn charge_dom(&mut self, bytes: usize) -> Result<(), XmlError> {
         self.dom_bytes = self.dom_bytes.saturating_add(bytes);
-        if self.dom_nodes > self.limits.max_nodes || self.dom_bytes > self.limits.max_dom_bytes {
+        if self.dom_bytes > self.dom_budget {
             return Err(XmlError::DomBudget);
         }
         Ok(())
@@ -781,7 +912,7 @@ impl<'a, 'pi> Parser<'a, 'pi> {
         match self.interned.binary_search_by(|a| a.as_ref().cmp(s)) {
             Ok(i) => Ok(Arc::clone(&self.interned[i])),
             Err(i) => {
-                self.charge_dom(0, s.len())?;
+                self.charge_dom(SHARED_STR_BYTES.saturating_add(s.len()))?;
                 let arc: Arc<str> = Arc::from(s);
                 self.interned.insert(i, Arc::clone(&arc));
                 Ok(arc)
@@ -800,10 +931,20 @@ impl<'a, 'pi> Parser<'a, 'pi> {
     }
 
     fn unknown_entity(&self, span: &Range<usize>, name: &str) -> XmlError {
-        XmlError::UnknownEntity {
-            start: position(self.root_input, span.start),
-            end: position(self.root_input, span.end),
-            name: Text::from(name),
+        let start = position(self.root_input, span.start);
+        let end = position(self.root_input, span.end);
+        match self.external_system_ids.get(name) {
+            Some(system_id) => XmlError::ExternalEntity {
+                start,
+                end,
+                name: Text::from(name),
+                system_id: system_id.clone(),
+            },
+            None => XmlError::UnknownEntity {
+                start,
+                end,
+                name: Text::from(name),
+            },
         }
     }
 
@@ -976,7 +1117,7 @@ impl<'a, 'pi> Parser<'a, 'pi> {
                     return Err(self.syntax_span(span.clone(), msg));
                 }
                 let uri = self.intern(&value)?;
-                self.charge_dom(1, 0)?;
+                self.charge_dom(NS_DECL_BYTES)?;
                 self.push_ns(None, Arc::clone(&uri));
                 bound_prefixes.push(None);
                 self.ns_generation += 1;
@@ -987,13 +1128,13 @@ impl<'a, 'pi> Parser<'a, 'pi> {
                 }
                 let p = self.intern(prefix)?;
                 let uri = self.intern(&value)?;
-                self.charge_dom(1, 0)?;
+                self.charge_dom(NS_DECL_BYTES)?;
                 self.push_ns(Some(Arc::clone(&p)), Arc::clone(&uri));
                 bound_prefixes.push(Some(Arc::clone(&p)));
                 self.ns_generation += 1;
                 ns_decls.push((Some(p), uri));
             } else {
-                self.charge_dom(1, key.len().saturating_add(value.len()))?;
+                self.charge_dom(ATTR_BYTES + key.len().saturating_add(value.len()))?;
                 if attrs.capacity() == 0 {
                     attrs.reserve_exact(attr_bound.min(INITIAL_ATTR_RESERVE_MAX));
                 }
@@ -1007,7 +1148,7 @@ impl<'a, 'pi> Parser<'a, 'pi> {
         }
 
         let elem_name = self.resolve_qname(raw_name, span)?;
-        self.charge_dom(1, ELEMENT_OVERHEAD_BYTES + elem_name.local.len())?;
+        self.charge_dom(NODE_BYTES + elem_name.local.len())?;
         for (name, _) in &mut attrs {
             self.resolve_attr_qname(name, span)?;
         }
@@ -1082,8 +1223,8 @@ impl<'a, 'pi> Parser<'a, 'pi> {
             }
             return Err(self.syntax_span(span.clone(), "character data outside root element"));
         }
-        let adding_node = usize::from(!matches!(self.last_child(), Some(XmlNode::Text(_))));
-        self.charge_dom(adding_node, text.len())?;
+        let adding_node = !matches!(self.last_child(), Some(XmlNode::Text(_)));
+        self.charge_dom(usize::from(adding_node) * NODE_BYTES + text.len())?;
         if let Some(XmlNode::Text(prev)) = self.last_child() {
             prev.push_str(text);
         } else {
@@ -1408,7 +1549,12 @@ impl<'a, 'pi> Parser<'a, 'pi> {
         };
         let subset = &raw[start..start + rel_end];
         let mut cur = subset;
-        while let Some(at) = cur.find('<') {
+        loop {
+            let at = cur.find('<').unwrap_or(cur.len());
+            self.check_parameter_references(&cur[..at], &span)?;
+            if at == cur.len() {
+                break;
+            }
             cur = &cur[at..];
             let Some(length) = xml_scan::dtd_markup_len(cur.as_bytes()) else {
                 return Err(self.syntax_span(span, "unclosed markup in DTD"));
@@ -1423,30 +1569,121 @@ impl<'a, 'pi> Parser<'a, 'pi> {
                 continue;
             };
             let rest = rest.trim_start();
-            if rest.starts_with('%') {
+            if let Some(parameter) = rest.strip_prefix('%') {
+                if self.limits.external_entities == ExternalEntities::Refuse {
+                    self.declare_parameter(parameter)?;
+                }
                 continue;
             }
             let (name, after_name) = xml_scan::split_name(rest);
             let after_name = after_name.trim_start();
             let Some(&quote @ (b'"' | b'\'')) = after_name.as_bytes().first() else {
-                // Skip external entities.
+                if self.limits.external_entities == ExternalEntities::Refuse
+                    && let Some(system_id) = system_literal(after_name)
+                {
+                    self.declare(name, system_id, true)?;
+                }
                 continue;
             };
             let body = &after_name[1..];
             if let Some(end_q) = body.find(char::from(quote)) {
-                let value = &body[..end_q];
-                if self.entities.len() >= self.limits.max_entities {
-                    return Err(XmlError::EntityBudget);
-                }
-                // The first declaration wins.
-                if !self.entities.contains_key(name) {
-                    self.charge_dom(1, name.len().saturating_add(value.len()))?;
-                    self.entities.insert(Text::from(name), Text::from(value));
-                }
+                self.declare(name, &body[..end_q], false)?;
             }
         }
         Ok(())
     }
+
+    /// Binds the parameter entity of the declaration text after `%`. The
+    /// first declaration of a name binds it.
+    fn declare_parameter(&mut self, declaration: &str) -> Result<(), XmlError> {
+        let (name, after_name) = xml_scan::split_name(declaration.trim_start());
+        let after_name = after_name.trim_start();
+        let system_id = if after_name.starts_with(['"', '\'']) {
+            None
+        } else {
+            let Some(system_id) = system_literal(after_name) else {
+                return Ok(());
+            };
+            Some(system_id)
+        };
+        if self.parameter_entities.contains_key(name) {
+            return Ok(());
+        }
+        let declared =
+            self.entities.len() + self.external_system_ids.len() + self.parameter_entities.len();
+        if declared >= self.limits.max_entities {
+            return Err(XmlError::EntityBudget);
+        }
+        self.charge_dom(ENTITY_BYTES + name.len().saturating_add(system_id.map_or(0, str::len)))?;
+        self.parameter_entities
+            .insert(Text::from(name), system_id.map(Text::from));
+        Ok(())
+    }
+
+    /// Returns an [`XmlError::ExternalEntity`] when `text`, which is between
+    /// the declarations of the internal subset, references an external
+    /// parameter entity.
+    fn check_parameter_references(&self, text: &str, span: &Range<usize>) -> Result<(), XmlError> {
+        let mut rest = text;
+        while let Some(at) = rest.find('%') {
+            rest = &rest[at + 1..];
+            if let Some((name, _)) = rest.split_once(';')
+                && let Some(Some(system_id)) = self.parameter_entities.get(name)
+            {
+                return Err(XmlError::ExternalEntity {
+                    start: position(self.root_input, span.start),
+                    end: position(self.root_input, span.end),
+                    name: format!("%{name}").into(),
+                    system_id: system_id.clone(),
+                });
+            }
+        }
+        Ok(())
+    }
+
+    /// Binds `name` to an internal value or to the system identifier of an
+    /// external declaration. XML 1.0 section 4.2 binds the first declaration
+    /// of a name.
+    fn declare(&mut self, name: &str, value: &str, external: bool) -> Result<(), XmlError> {
+        if self.entities.contains_key(name) || self.external_system_ids.contains_key(name) {
+            return Ok(());
+        }
+        if self.entities.len() + self.external_system_ids.len() >= self.limits.max_entities {
+            return Err(XmlError::EntityBudget);
+        }
+        self.charge_dom(ENTITY_BYTES + name.len().saturating_add(value.len()))?;
+        let table = if external {
+            &mut self.external_system_ids
+        } else {
+            &mut self.entities
+        };
+        table.insert(Text::from(name), Text::from(value));
+        Ok(())
+    }
+}
+
+/// Returns the system literal of an external entity declaration that starts
+/// with `SYSTEM "uri"` or `PUBLIC "id" "uri"`, as XML 1.0 rule 75 defines
+/// them. Returns `None` for each other text, for example `SYSTEMX "uri"`.
+fn system_literal(declaration: &str) -> Option<&str> {
+    let (mut rest, literals) = match declaration.strip_prefix("SYSTEM") {
+        Some(rest) => (rest, 1),
+        None => (declaration.strip_prefix("PUBLIC")?, 2),
+    };
+    let mut literal = "";
+    for _ in 0..literals {
+        let after_space = rest.trim_start_matches([' ', '\t', '\n', '\r']);
+        if after_space.len() == rest.len() {
+            return None;
+        }
+        let quote @ ('"' | '\'') = after_space.chars().next()? else {
+            return None;
+        };
+        let (body, after) = after_space[1..].split_once(quote)?;
+        literal = body;
+        rest = after;
+    }
+    Some(literal)
 }
 
 pub(crate) fn resolve_builtin_or_char_ref(name: &str) -> Option<Result<String, &'static str>> {
@@ -1606,6 +1843,155 @@ fn is_valid_xml_char(ch: char) -> bool {
 mod tests {
     use super::*;
 
+    fn native() -> XmlLimits {
+        XmlLimits {
+            external_entities: ExternalEntities::Refuse,
+            ..XmlLimits::default()
+        }
+    }
+
+    #[test]
+    fn a_reference_to_an_external_entity_names_the_entity_and_its_system_id() {
+        let limits = native();
+        for (decl, system_id) in [
+            (r#"SYSTEM "file:///etc/hosts""#, "file:///etc/hosts"),
+            (
+                r#"PUBLIC "-//X//Y" 'http://127.0.0.1/x'"#,
+                "http://127.0.0.1/x",
+            ),
+            ("SYSTEM\n\t'a b'", "a b"),
+        ] {
+            for body in ["<r>&x;</r>", r#"<r a="&x;"/>"#] {
+                let input = format!("<!DOCTYPE r [<!ENTITY x {decl}>]>{body}");
+                let err = parse(&input, &limits, XmlOptions::default()).err();
+                let Some(XmlError::ExternalEntity {
+                    name,
+                    system_id: id,
+                    ..
+                }) = &err
+                else {
+                    unreachable!("{input}: {err:?}");
+                };
+                assert_eq!((name.as_str(), id.as_str()), ("x", system_id), "{input}");
+                let pandoc = err
+                    .as_ref()
+                    .map(XmlError::format_pandoc)
+                    .unwrap_or_default();
+                assert!(pandoc.ends_with(": Unresolved entity &x;"), "{pandoc}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_unused_external_entity_is_not_an_error() {
+        let unused = r#"<!DOCTYPE r [<!ENTITY x SYSTEM "file:///etc/hosts">]><r>a</r>"#;
+        assert!(parse(unused, &native(), XmlOptions::default()).is_ok());
+        let undeclared = parse(
+            "<!DOCTYPE r []><r>&y;</r>",
+            &native(),
+            XmlOptions::default(),
+        );
+        assert!(matches!(undeclared, Err(XmlError::UnknownEntity { .. })));
+    }
+
+    #[test]
+    fn the_first_declaration_of_an_entity_binds_it() {
+        let internal = r#"<!ENTITY x "in">"#;
+        let external = r#"<!ENTITY x SYSTEM "file:///etc/hosts">"#;
+        let text = |first: &str, second: &str, limits: &XmlLimits| {
+            let input = format!("<!DOCTYPE r [{first}{second}]><r>&x;</r>");
+            parse(&input, limits, XmlOptions::default()).map(|doc| doc.root.text())
+        };
+        assert_eq!(text(internal, external, &native()), Ok("in".into()));
+        assert!(matches!(
+            text(external, internal, &native()),
+            Err(XmlError::ExternalEntity { .. })
+        ));
+        let pandoc = XmlLimits::default();
+        assert_eq!(text(internal, external, &pandoc), Ok("in".into()));
+        assert_eq!(text(external, internal, &pandoc), Ok("in".into()));
+    }
+
+    #[test]
+    fn a_used_external_parameter_entity_is_an_error_in_native_mode() {
+        let used = r#"<!DOCTYPE r [<!ENTITY % pe SYSTEM "file:///etc/hosts"> %pe;]><r/>"#;
+        let err = parse(used, &native(), XmlOptions::default()).err();
+        let Some(XmlError::ExternalEntity {
+            name, system_id, ..
+        }) = &err
+        else {
+            unreachable!("{err:?}");
+        };
+        assert_eq!(
+            (name.as_str(), system_id.as_str()),
+            ("%pe", "file:///etc/hosts")
+        );
+        let Some(Error::Parse(message)) = err.as_ref().and_then(|e| e.native_refusal("DOCX"))
+        else {
+            unreachable!("a parameter entity has a refusal");
+        };
+        assert!(
+            message.contains("external entity %pe; (system"),
+            "{message}"
+        );
+        assert!(parse(used, &XmlLimits::default(), XmlOptions::default()).is_ok());
+        for input in [
+            r#"<!DOCTYPE r [<!ENTITY % pe SYSTEM "file:///etc/hosts">]><r/>"#,
+            r#"<!DOCTYPE r [<!ENTITY % pe "<!ENTITY x 'y'>"> <!ENTITY % pe SYSTEM "file:///etc/hosts"> %pe;]><r/>"#,
+            r#"<!DOCTYPE r SYSTEM "file:///etc/hosts"><r/>"#,
+        ] {
+            assert!(
+                parse(input, &native(), XmlOptions::default()).is_ok(),
+                "{input}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_declaration_with_a_malformed_external_identifier_binds_nothing() {
+        for decl in [
+            r#"SYSTEMX "file:///etc/hosts""#,
+            r#"SYSTEM"file:///etc/hosts""#,
+            "SYSTEM",
+            r#"PUBLIC "-//X//Y""#,
+            r#"PUBLIC "-//X//Y""file:///etc/hosts""#,
+            r#"system "file:///etc/hosts""#,
+        ] {
+            let input = format!("<!DOCTYPE r [<!ENTITY x {decl}>]><r>&x;</r>");
+            let err = parse(&input, &native(), XmlOptions::default()).err();
+            assert!(
+                matches!(err, Some(XmlError::UnknownEntity { .. })),
+                "{input}: {err:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_external_entity_refusal_exists_only_in_native_mode() {
+        let input = r#"<!DOCTYPE r [<!ENTITY x SYSTEM "file:///etc/hosts">]><r>&x;</r>"#;
+        let Err(pandoc) = parse(input, &XmlLimits::default(), XmlOptions::default()) else {
+            unreachable!("a used external entity is an error");
+        };
+        assert!(
+            matches!(pandoc, XmlError::UnknownEntity { .. }),
+            "{pandoc:?}"
+        );
+        assert_eq!(pandoc.native_refusal("ODT"), None);
+        let Err(err) = parse(input, &native(), XmlOptions::default()) else {
+            unreachable!("a used external entity is an error");
+        };
+        let Some(Error::Parse(message)) = err.native_refusal("ODT") else {
+            unreachable!("an external entity has a native refusal");
+        };
+        assert!(
+            message.starts_with(
+                "The ODT file uses the external entity &x; (system identifier \"file:///etc/hosts\")"
+            ),
+            "{message}"
+        );
+        assert_eq!(XmlError::EntityBudget.native_refusal("ODT"), None);
+    }
+
     #[test]
     fn duplicate_attributes_report_both_offsets() {
         let many: String = (0..40).map(|i| format!(" a{i}=\"1\"")).collect();
@@ -1705,8 +2091,8 @@ mod tests {
             parse_fragment(
                 "<p/><p/><p/>",
                 &XmlLimits {
-                    max_nodes: 2,
-                    ..limits
+                    max_dom_bytes: 2 * (NODE_BYTES + 1),
+                    ..limits.clone()
                 },
                 options
             ),
@@ -1911,7 +2297,6 @@ mod tests {
         // Without interning, 501 elements * 4 KiB > 2 MiB; with interning, well under 128 KiB.
         let limits = XmlLimits {
             max_dom_bytes: 128 * 1024,
-            max_nodes: 2_000,
             ..XmlLimits::default()
         };
         let doc = parse(&xml, &limits, XmlOptions::default()).expect("interned ns fits");
@@ -1919,16 +2304,6 @@ mod tests {
         let first_child = doc.root.elements().next().expect("child");
         let child_ns = first_child.name.ns.as_ref().expect("child ns");
         assert!(Arc::ptr_eq(root_ns, child_ns));
-
-        // Node cap rejects excess DOM nodes.
-        let tight_nodes = XmlLimits {
-            max_nodes: 100,
-            ..XmlLimits::default()
-        };
-        assert_eq!(
-            parse(&xml, &tight_nodes, XmlOptions::default()).err(),
-            Some(XmlError::DomBudget)
-        );
 
         // Byte cap rejects excess DOM string bytes.
         let tight_bytes = XmlLimits {
@@ -1944,21 +2319,48 @@ mod tests {
     #[test]
     fn charges_attributes_before_reading_the_rest_of_the_tag() {
         let xml = r#"<tag first="value" second="value" broken/>"#;
-        for limits in [
-            XmlLimits {
-                max_nodes: 1,
-                ..XmlLimits::default()
-            },
-            XmlLimits {
-                max_dom_bytes: 3,
-                ..XmlLimits::default()
-            },
-        ] {
-            assert_eq!(
-                parse(xml, &limits, XmlOptions::default()).err(),
-                Some(XmlError::DomBudget)
-            );
-        }
+        let limits = XmlLimits {
+            max_dom_bytes: 3,
+            ..XmlLimits::default()
+        };
+        assert_eq!(
+            parse(xml, &limits, XmlOptions::default()).err(),
+            Some(XmlError::DomBudget)
+        );
+    }
+
+    #[test]
+    fn each_element_costs_its_size_in_memory_not_its_bytes_in_the_input() {
+        let xml = format!("<r>{}</r>", "<a/>".repeat(1_000));
+        let limits = XmlLimits {
+            max_dom_bytes: 1_000 * NODE_BYTES,
+            ..XmlLimits::default()
+        };
+        assert!(xml.len() < limits.max_dom_bytes);
+        assert_eq!(
+            parse(&xml, &limits, XmlOptions::default()).err(),
+            Some(XmlError::DomBudget)
+        );
+    }
+
+    #[test]
+    fn the_parts_of_one_document_share_one_memory_budget() {
+        let mut context = Context::pure();
+        context.limits.max_xml_memory = 64 * 1024;
+        let part = format!("<r>{}</r>", "<a/>".repeat(64 * 1024 / NODE_BYTES * 2 / 3));
+        let limits = XmlLimits::for_document(&context);
+        assert!(parse(&part, &limits, XmlOptions::default()).is_ok());
+        assert_eq!(
+            parse(
+                &part,
+                &XmlLimits::for_document(&context),
+                XmlOptions::default()
+            )
+            .err(),
+            Some(XmlError::DomBudget)
+        );
+        let alone = XmlLimits::from_limits(&context.limits);
+        assert!(parse(&part, &alone, XmlOptions::default()).is_ok());
     }
 
     #[test]

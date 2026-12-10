@@ -12,6 +12,7 @@ exclude = ["data/replay.txt", "data/samples.txt", "tests/", "tools/"]
 
 [dependencies]
 weavon-ast.workspace = true
+weavon-core.workspace = true
 weavon-highlight-core.workspace = true
 
 [dev-dependencies]

@@ -1,7 +1,9 @@
 //! Tests of `pandoc.write_classic`, `pandoc.utils.documentation` and
-//! `pandoc.cli.repl`. Each expected text comes from Pandoc 3.13: the output
-//! of `pandoc lua` for the same script, or for the REPL the output of
-//! `pandoc lua` with the same lines on standard input.
+//! `pandoc.cli.repl`. Each expected text is the output of
+//! <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> for the same script with `pandoc lua`. For
+//! the REPL, it is the output of `pandoc lua` with the same lines on standard
+//! input. The one exception is the text of a documentation entry, which is
+//! Weavon's own wording.
 
 use mlua::Lua;
 use weavon_ast::{MetaValue, Pandoc};
@@ -346,8 +348,10 @@ fn repl(input: &str, env: &str) -> String {
 }
 
 #[test]
-fn repl_returns_nothing_at_the_end_of_empty_input() {
-    assert_eq!(repl("", "nil"), "\n=> true");
+fn repl_returns_one_nil_when_it_runs_no_line() {
+    assert_eq!(repl("", "nil"), "\n=> true,nil");
+    assert_eq!(repl("\n6\n", "nil"), "\n=> true,nil");
+    assert_eq!(repl("local x = 1\n", "nil"), "\n=> true");
 }
 
 #[test]

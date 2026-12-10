@@ -737,8 +737,8 @@
     },
     "epub": {
       "read": {
-        "passing": 7,
-        "total": 7
+        "passing": 8,
+        "total": 8
       },
       "status": "passing"
     },
@@ -815,8 +815,8 @@
         "total": 11
       },
       "read": {
-        "passing": 7701,
-        "total": 7701
+        "passing": 7764,
+        "total": 7764
       },
       "status": "passing"
     },
@@ -882,19 +882,19 @@
     },
     "muse": {
       "read": {
-        "passing": 24,
-        "total": 24
+        "passing": 38,
+        "total": 38
       },
       "status": "passing"
     },
     "native": {
       "end_to_end": {
-        "passing": 1355,
-        "total": 1355
+        "passing": 1358,
+        "total": 1358
       },
       "read": {
-        "passing": 796,
-        "total": 796
+        "passing": 799,
+        "total": 799
       },
       "status": "passing"
     },
@@ -1175,9 +1175,9 @@
       }
     },
     "epub-cover-image": {
-      "status": "partial",
+      "status": "passing",
       "units": {
-        "passing": 4,
+        "passing": 5,
         "total": 5
       }
     },
@@ -1457,8 +1457,8 @@
     "metadata": {
       "status": "passing",
       "units": {
-        "passing": 109,
-        "total": 109
+        "passing": 157,
+        "total": 157
       }
     },
     "metadata-file": {
@@ -1504,9 +1504,9 @@
       }
     },
     "output": {
-      "status": "partial",
+      "status": "passing",
       "units": {
-        "passing": 17,
+        "passing": 18,
         "total": 18
       }
     },
@@ -1562,8 +1562,8 @@
     "reference-doc": {
       "status": "partial",
       "units": {
-        "passing": 105,
-        "total": 106
+        "passing": 114,
+        "total": 115
       }
     },
     "reference-links": {
@@ -1681,8 +1681,8 @@
     "template": {
       "status": "passing",
       "units": {
-        "passing": 931,
-        "total": 931
+        "passing": 955,
+        "total": 955
       }
     },
     "title-prefix": {
@@ -1700,9 +1700,9 @@
       }
     },
     "toc": {
-      "status": "partial",
+      "status": "passing",
       "units": {
-        "passing": 144,
+        "passing": 146,
         "total": 146
       }
     },
@@ -2452,13 +2452,13 @@
     },
     "pptx": {
       "end_to_end": {
-        "passing": 8,
-        "total": 8
+        "passing": 11,
+        "total": 11
       },
       "status": "passing",
       "write": {
-        "passing": 8,
-        "total": 8
+        "passing": 11,
+        "total": 11
       }
     },
     "revealjs": {
@@ -2644,8 +2644,8 @@
     },
     "options": {
       "not_applicable": 1,
-      "partial": 9,
-      "passing": 99
+      "partial": 6,
+      "passing": 102
     },
     "output_formats": {
       "not_applicable": 1,
@@ -2653,8 +2653,11 @@
       "passing": 75
     },
     "units": {
-      "passing": 66826,
-      "total": 66872
+      "byte_identical": 66864,
+      "passing": 66997,
+      "regressions": 0,
+      "skipped": 0,
+      "total": 67022
     }
   }
 }

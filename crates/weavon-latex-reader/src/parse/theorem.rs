@@ -21,15 +21,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             .map(|tokens| self.tokens_text(&tokens));
         let title = self.argument_tokens().unwrap_or_default().into();
         self.bracket_tokens();
-        let counter = shared.map_or_else(
-            || name.clone(),
-            |other| {
-                self.theorems
-                    .definitions
-                    .get(&other)
-                    .map_or(other, |definition| definition.counter.clone())
-            },
-        );
+        let counter = shared.unwrap_or_else(|| name.clone());
         let style = self.theorems.style;
         self.theorems.definitions.insert(
             name,
@@ -53,10 +45,8 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         if !label.is_empty() {
             remove_label_spans(&mut body, &label);
         }
-        let chapter = self.sections[0];
-        let count = if definition.counter == "chapter" {
-            1
-        } else {
+        let chapter = self.sections.chapter();
+        let count = if self.theorems.definitions.contains_key(&definition.counter) {
             let count = self
                 .theorems
                 .counters
@@ -64,6 +54,8 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 .or_default();
             *count += 1;
             *count
+        } else {
+            1
         };
         let number = numbered(chapter, count);
         if !label.is_empty() {

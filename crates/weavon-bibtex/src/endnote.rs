@@ -21,10 +21,14 @@ pub(super) fn read(sources: &Sources, _: &ReaderOptions, context: &mut Context) 
     let input = sources.concat();
     let fragment = xml::parse_fragment(
         &input,
-        &XmlLimits::from_limits(&context.limits),
+        &XmlLimits::for_document(context),
         XmlOptions::default(),
     )
-    .map_err(|error| invalid_xml(xml_message(&error)))?;
+    .map_err(|error| {
+        error
+            .native_refusal("EndNote XML")
+            .unwrap_or_else(|| invalid_xml(xml_message(&error)))
+    })?;
     let mut roots = fragment
         .nodes
         .into_iter()

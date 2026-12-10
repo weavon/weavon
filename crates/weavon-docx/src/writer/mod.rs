@@ -29,6 +29,8 @@ mod default_styles_tests;
 #[cfg(test)]
 mod list_item_tests;
 #[cfg(test)]
+mod media_type_tests;
+#[cfg(test)]
 mod table_structure_tests;
 #[cfg(test)]
 mod tests;
@@ -41,7 +43,7 @@ use std::sync::Arc;
 use weavon_archive::media::sha1_hex;
 use weavon_archive::opc::Relationship;
 use weavon_ast::{Block, Inline, Pandoc};
-use weavon_core::shared::stringify_meta;
+use weavon_core::shared::{archive_timestamp, stringify_meta};
 use weavon_core::{
     BinaryWriter, BlockHash, Context, Error, Extension, OfficeFamily, OfficeShadow, Result,
     WriterOptions, hash_block,
@@ -101,14 +103,14 @@ impl BinaryWriter for DocxWriter {
                 .blocks
                 .contains_key(&crate::shadow::document_hash(doc))
         {
-            let stamp = package::timestamp(context);
+            let stamp = archive_timestamp(context);
             return package::write_source(&replay.shadow, context, stamp);
         }
         let reference = match &replay {
             Some(replay) => package::Reference::from_shadow(&replay.shadow.package, context)?,
             None => package::Reference::load(options, context)?,
         };
-        let clock = package::timestamp(context);
+        let clock = archive_timestamp(context);
         let budget = Budget::new(reference.remaining_bytes(context));
         let (relations, next_id) = reference.document_relationships();
         let part_links = reference.source_links();
@@ -172,6 +174,8 @@ impl BinaryWriter for DocxWriter {
             comment_ids: Vec::new(),
             used_comment_ids: Vec::new(),
             media: Vec::new(),
+            fetched: HashMap::new(),
+            svg_copies: HashMap::new(),
             inherited_parts: reference.part_names(),
             source_bookmarks: reference.source_bookmarks(),
             source_comments: reference.source_comments(),
@@ -201,6 +205,8 @@ impl BinaryWriter for DocxWriter {
         };
         if native {
             renderer.plan_bookmarks(&doc.blocks);
+        } else {
+            renderer.prepare_media(doc);
         }
         let document = renderer.document(doc, &reference.section)?;
         renderer.finish(reference, document, &doc.meta, clock)
@@ -249,6 +255,10 @@ struct Renderer<'a> {
     comment_ids: Vec<(String, u64)>,
     used_comment_ids: Vec<u64>,
     media: Vec<(String, media::Image)>,
+    /// The images that compat mode fetched before it rendered.
+    fetched: HashMap<String, media::Fetched>,
+    /// The PNG copy of each SVG image that compat mode converted.
+    svg_copies: HashMap<String, Option<Vec<u8>>>,
     inherited_parts: HashSet<String>,
     source_bookmarks: HashSet<String>,
     source_comments: Vec<(u64, String)>,

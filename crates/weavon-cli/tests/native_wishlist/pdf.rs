@@ -442,12 +442,11 @@ fn project_file_toc_numbering_and_pdf_engine_reach_the_conversion() {
         String::from_utf8_lossy(&output.stderr)
     );
     assert_pdf(&work.read("doc.pdf"));
-    // Another engine runs a program, so it needs --trust-config.
     let run = work.run(&["doc.md", "--profile", "tex", "--print-config"], "");
     assert!(!run.stdout.contains("pdf-engine"), "{}", run.stdout);
     assert!(
         run.stderr
-            .contains("weavon.yaml: 'pdf-engine' needs --trust-config and was skipped"),
+            .contains("weavon.yaml: 'pdf-engine' needs trust and was skipped"),
         "{}",
         run.stderr
     );
@@ -457,7 +456,8 @@ fn project_file_toc_numbering_and_pdf_engine_reach_the_conversion() {
             "--profile",
             "tex",
             "--print-config",
-            "--trust-config",
+            "--config",
+            "weavon.yaml",
         ],
         "",
     );

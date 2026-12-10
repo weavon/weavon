@@ -159,19 +159,19 @@ fn check_oracle(target: &str, render: Renderer) -> Result<(), Box<dyn Error>> {
 
 #[test]
 #[ignore = "requires Python 3 and WEAVON_ORACLE_PANDOC set to Pandoc 3.14"]
-fn typst_matches_pandoc_313() -> Result<(), Box<dyn Error>> {
+fn typst_matches_pandoc() -> Result<(), Box<dyn Error>> {
     check_oracle("typst", to_typst)
 }
 
 #[test]
 #[ignore = "requires Python 3 and WEAVON_ORACLE_PANDOC set to Pandoc 3.14"]
-fn omml_matches_pandoc_313() -> Result<(), Box<dyn Error>> {
+fn omml_matches_pandoc() -> Result<(), Box<dyn Error>> {
     check_oracle("docx", to_omml)
 }
 
 #[test]
 #[ignore = "requires Python 3 and WEAVON_ORACLE_PANDOC set to Pandoc 3.14"]
-fn eqn_matches_pandoc_313() -> Result<(), Box<dyn Error>> {
+fn eqn_matches_pandoc() -> Result<(), Box<dyn Error>> {
     check_oracle("ms", to_eqn)
 }
 

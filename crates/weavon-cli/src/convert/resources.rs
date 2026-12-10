@@ -167,7 +167,7 @@ pub(super) fn extract_media(
             continue;
         }
         let remaining = max_total.saturating_sub(fetched_total).min(max_single);
-        if super::clipper::is_http_url(&url) {
+        if super::is_http_url(&url) {
             match fetch_media_url(&url, remaining, context) {
                 Ok((bytes, response_mime)) => {
                     fetched_total = fetched_total.saturating_add(bytes.len() as u64);
@@ -213,7 +213,7 @@ pub(super) fn extract_media(
             .source_url
             .as_deref()
             .and_then(|base| weavon::resolve_redirect(base, &url))
-            .filter(|resolved| super::clipper::is_http_url(resolved));
+            .filter(|resolved| super::is_http_url(resolved));
         if let Some(resolved) = remote_from_source {
             match fetch_media_url(&resolved, remaining, context) {
                 Ok((bytes, response_mime)) => {
@@ -769,7 +769,7 @@ impl SandboxHost {
         }
         let permitted_urls: HashSet<String> = inputs
             .iter()
-            .filter(|input| super::clipper::is_http_url(input))
+            .filter(|input| super::is_http_url(input))
             .map(|url| url.split('#').next().unwrap_or(url).to_owned())
             .collect();
         SandboxHost {
@@ -884,6 +884,10 @@ impl weavon::Host for SandboxHost {
     /// Shows warnings and info messages on standard error, as without `--sandbox`.
     fn show_log_message(&mut self, message: &LogMessage) {
         weavon::Host::show_log_message(&mut weavon::NativeHost, message);
+    }
+
+    fn show_process_stderr(&mut self, bytes: &[u8]) {
+        weavon::Host::show_process_stderr(&mut weavon::NativeHost, bytes);
     }
 
     /// Gives the filter search and the filter runner their variables, as

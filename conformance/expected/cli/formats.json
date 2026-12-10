@@ -7,6 +7,60 @@
       "stdout": "",
       "stderr": "The extension 'smart' is not supported for json.\nUse --list-extensions=json to list supported extensions.\n"
     },
+    "input-extension-digit-zero#cmd": {
+      "key": "3538813d94adaa46",
+      "exit": 0,
+      "stdout": "[ Para\n    [ Str \".TH\"\n    , Space\n    , Str \"X\"\n    , Space\n    , Str \"1\"\n    , SoftBreak\n    , Str \"Text\"\n    ]\n]\n",
+      "stderr": "[WARNING] Could not deduce format from file extension .0\n  Defaulting to markdown\n"
+    },
+    "input-extension-djvu#cmd": {
+      "key": "c98cbd5a16dd9cba",
+      "exit": 21,
+      "stdout": "",
+      "stderr": "Unknown input format 'djvu'\n"
+    },
+    "input-extension-doc#cmd": {
+      "key": "e7cab9533b00a71c",
+      "exit": 21,
+      "stdout": "",
+      "stderr": "Unknown input format 'doc'\nPandoc can convert from DOCX, but not from DOC.\nTry using Word to save your DOC file as DOCX, and convert that with pandoc.\n"
+    },
+    "input-extension-lhs#cmd": {
+      "key": "1ae24fc29a800550",
+      "exit": 0,
+      "stdout": "[ Para [ Str \"Text\" ]\n, CodeBlock\n    ( \"\" , [ \"haskell\" , \"literate\" ] , [] ) \"main = 1\"\n]\n",
+      "stderr": ""
+    },
+    "input-extension-odf#cmd": {
+      "key": "dc11bdbb00436c5c",
+      "exit": 21,
+      "stdout": "",
+      "stderr": "Unknown input format 'odf'\n"
+    },
+    "input-extension-odp#cmd": {
+      "key": "e6e58dfaaafcef5c",
+      "exit": 21,
+      "stdout": "",
+      "stderr": "Unknown input format 'odp'\n"
+    },
+    "input-extension-ods#cmd": {
+      "key": "ccaae1c506927fa8",
+      "exit": 21,
+      "stdout": "",
+      "stderr": "Unknown input format 'ods'\n"
+    },
+    "input-extension-xls#cmd": {
+      "key": "0ca3c6c6fc6121ac",
+      "exit": 21,
+      "stdout": "",
+      "stderr": "Unknown input format 'xls'\n"
+    },
+    "input-extension-zip#cmd": {
+      "key": "38c8bd3405f6a734",
+      "exit": 21,
+      "stdout": "",
+      "stderr": "Unknown input format 'zip'\n"
+    },
     "input-file#cmd": {
       "key": "a3fb7746095b7a53",
       "exit": 0,
@@ -25,11 +79,55 @@
       "stdout": "",
       "stderr": "nosuchfile.json: withBinaryFile: does not exist (No such file or directory)\n"
     },
+    "output-extension-digit-zero#cmd": {
+      "key": "88eb3b1e6d0f7ea2",
+      "exit": 0,
+      "stdout": "",
+      "stderr": "[WARNING] Could not deduce format from file extension .0\n  Defaulting to html\n",
+      "file_changes": {
+        "out.0": {
+          "kind": "file",
+          "sha256": "ecfeac216a41e5b03aa58385c9489b8596276b8de0986899105289801df7852a"
+        }
+      }
+    },
+    "output-extension-doc#cmd": {
+      "key": "b699c0cbd6166a4a",
+      "exit": 22,
+      "stdout": "",
+      "stderr": "Unknown output format 'doc'\nPandoc can convert to DOCX, but not to DOC.\n",
+      "file_changes": {}
+    },
+    "output-extension-lhs#cmd": {
+      "key": "e574f9d1b1859ac5",
+      "exit": 0,
+      "stdout": "",
+      "stderr": "",
+      "file_changes": {
+        "out.lhs": {
+          "kind": "file",
+          "sha256": "b08b632e449caf608018048e181fbc34044c09e1cf7ed7832208f1a8e2289a25"
+        }
+      }
+    },
+    "output-extension-zip#cmd": {
+      "key": "32b21ebc5d228b71",
+      "exit": 22,
+      "stdout": "",
+      "stderr": "Unknown output format 'zip'\n",
+      "file_changes": {}
+    },
     "unknown-input-format#cmd": {
       "key": "88443944cb47cb8a",
       "exit": 21,
       "stdout": "",
       "stderr": "Unknown input format 'nosuch'\n"
+    },
+    "unknown-input-format-doc#cmd": {
+      "key": "e508ca7f2bf321a5",
+      "exit": 21,
+      "stdout": "",
+      "stderr": "Unknown input format 'doc'\nPandoc can convert from DOCX, but not from DOC.\nTry using Word to save your DOC file as DOCX, and convert that with pandoc.\n"
     },
     "unknown-option#cmd": {
       "key": "600c778b2f973926",
@@ -42,6 +140,12 @@
       "exit": 22,
       "stdout": "",
       "stderr": "Unknown output format 'nosuch'\n"
+    },
+    "unknown-output-format-doc#cmd": {
+      "key": "46c89f834d9cf576",
+      "exit": 22,
+      "stdout": "",
+      "stderr": "Unknown output format 'doc'\nPandoc can convert to DOCX, but not to DOC.\n"
     }
   }
 }

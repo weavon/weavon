@@ -639,6 +639,19 @@ fn restricted_limits_are_lower_than_the_defaults() {
 }
 
 #[test]
+fn local_server_byte_limits_follow_the_input_limit() {
+    let local = Limits::local_server(10 << 20);
+    assert_eq!(local.max_input_size, 10 << 20);
+    assert_eq!(local.max_output_size, 20 << 20);
+    assert_eq!(local.max_archive_size, 40 << 20);
+    assert_eq!(local.max_resource_size, 10 << 20);
+    assert_eq!(local.max_xml_memory, 40 << 20);
+    assert_eq!(local.max_table_cells, Limits::restricted().max_table_cells);
+    let widest = Limits::local_server(u64::MAX);
+    assert_eq!(widest.max_archive_size, u64::MAX);
+}
+
+#[test]
 fn native_host_reads_and_writes_real_files() {
     let dir = std::env::temp_dir().join(format!("weavon-core-test-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();

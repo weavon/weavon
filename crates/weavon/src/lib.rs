@@ -44,36 +44,9 @@
 
 pub mod audit;
 
-/// Compact boxed error for internal functions so `WeavonResult<()>` is 8 bytes
-/// (niche-optimized) instead of 56 bytes (`weavon_core::Error`).
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) struct BoxError(pub(crate) Box<weavon_core::Error>);
-
-impl std::fmt::Display for BoxError {
-    #[cold]
-    #[inline(never)]
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        self.0.fmt(f)
-    }
-}
+pub(crate) use weavon_core::error::BoxError;
 
 pub(crate) type WeavonResult<T> = std::result::Result<T, BoxError>;
-
-impl From<weavon_core::Error> for BoxError {
-    #[cold]
-    #[inline(never)]
-    fn from(err: weavon_core::Error) -> Self {
-        Self(Box::new(err))
-    }
-}
-
-impl From<BoxError> for weavon_core::Error {
-    #[cold]
-    #[inline(never)]
-    fn from(err: BoxError) -> Self {
-        *err.0
-    }
-}
 
 /// Compact 8-byte boxed string error for internal diagram/chart parsers.
 #[derive(Debug)]
@@ -143,6 +116,7 @@ pub mod importers;
 pub mod include;
 pub mod json_format;
 pub mod lint;
+pub mod log_json;
 pub mod pipeline;
 pub mod rag;
 pub mod redact;

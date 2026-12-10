@@ -2,7 +2,7 @@ use std::cell::Cell;
 use std::fmt::{self, Write};
 use std::rc::Rc;
 
-use weavon_archive::xml::{QName, XmlElement, XmlNode};
+use weavon_archive::xml::{QName, XmlElement, XmlNode, escape_xml_text_apos};
 use weavon_core::{Error, Result};
 
 pub(super) const W: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
@@ -77,23 +77,11 @@ impl Xml {
     }
 
     pub(super) fn escaped(&mut self, value: &str) {
-        let mut start = 0;
-        for (index, ch) in value.char_indices() {
-            let replacement = match ch {
-                '&' => "&amp;",
-                '<' => "&lt;",
-                '>' => "&gt;",
-                '"' => "&quot;",
-                '\'' => "&#39;",
-                '\t' | '\n' | '\r' => continue,
-                '\0'..='\u{1F}' | '\u{FFFE}' | '\u{FFFF}' => "",
-                _ => continue,
-            };
-            self.raw(&value[start..index]);
-            self.raw(replacement);
-            start = index + ch.len_utf8();
+        let start = self.content.len();
+        escape_xml_text_apos(value, &mut self.content);
+        if self.budget.charge(self.content.len() - start).is_err() {
+            self.content.truncate(start);
         }
-        self.raw(&value[start..]);
     }
 
     pub(super) fn is_empty(&self) -> bool {

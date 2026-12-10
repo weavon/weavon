@@ -3,7 +3,7 @@
 //! puts the citations and the bibliography into the document.
 //!
 //! Pandoc's filter code is under the GPL. These rules come from the Pandoc
-//! manual and from black-box probes of Pandoc 3.13 only.
+//! manual and from black-box probes of Pandoc only.
 
 mod citations;
 mod notes;

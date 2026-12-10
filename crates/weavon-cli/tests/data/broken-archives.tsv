@@ -1,0 +1,149 @@
+# pandoc 3.14
+stored-cut-local-1	63		couldn't unpack docx container: not enough bytes\n
+stored-cut-local-1-signature	63		couldn't unpack docx container: not enough bytes\n
+stored-cut-local-1-fields	63		couldn't unpack docx container: not enough bytes\n
+stored-cut-document-local	63		couldn't unpack docx container: not enough bytes\n
+stored-cut-document-signature	63		couldn't unpack docx container: not enough bytes\n
+stored-cut-document-fields	63		couldn't unpack docx container: not enough bytes\n
+stored-cut-document-name	63		couldn't unpack docx container: not enough bytes\n
+stored-cut-document-data	63		couldn't unpack docx container: not enough bytes\n
+stored-cut-central	63		couldn't unpack docx container: not enough bytes\n
+stored-cut-central-signature	63		couldn't unpack docx container: not enough bytes\n
+stored-cut-central-fields	63		couldn't unpack docx container: not enough bytes\n
+stored-cut-central-last	63		couldn't unpack docx container: not enough bytes\n
+stored-cut-eocd	63		couldn't unpack docx container: not enough bytes\n
+stored-cut-eocd-signature	63		couldn't unpack docx container: not enough bytes\n
+stored-cut-eocd-counts	63		couldn't unpack docx container: not enough bytes\n
+stored-cut-eocd-offset	63		couldn't unpack docx container: not enough bytes\n
+stored-cut-last-byte	63		couldn't unpack docx container: not enough bytes\n
+stored-signature-local-0	63		couldn't unpack docx container: Did not find end of central directory signature\n
+stored-signature-document-local	63		couldn't unpack docx container: Did not find end of central directory signature\n
+stored-signature-central-0	63		couldn't unpack docx container: Did not find end of central directory signature\n
+stored-signature-eocd	63		couldn't unpack docx container: Did not find end of central directory signature\n
+stored-eocd-offset-plus-1	0	Hello\n	
+stored-eocd-offset-minus-1	0	Hello\n	
+stored-eocd-offset-zero	0	Hello\n	
+stored-eocd-offset-huge	0	Hello\n	
+stored-document-offset-plus-1	63		couldn't unpack docx container: Unable to find data at offset 783\n
+stored-document-offset-zero	63		couldn't parse docx file: DocxError\n
+stored-document-offset-huge	63		couldn't unpack docx container: Unable to find data at offset 4294967295\n
+stored-central-compressed-plus-1	0	Hello\n	
+stored-local-compressed-plus-1	63		couldn't unpack docx container: Did not find end of central directory signature\n
+stored-central-compressed-minus-1	0	Hello\n	
+stored-local-compressed-minus-1	63		couldn't unpack docx container: Did not find end of central directory signature\n
+stored-central-compressed-zero	0	Hello\n	
+stored-local-compressed-zero	63		couldn't unpack docx container: Did not find end of central directory signature\n
+stored-central-compressed-huge	0	Hello\n	
+stored-local-compressed-huge	63		couldn't unpack docx container: Can't read ZIP64 archive.\n
+stored-central-uncompressed-plus-1	0	Hello\n	
+stored-central-crc	0	Hello\n	
+stored-eocd-size-plus-1	0	Hello\n	
+stored-eocd-size-minus-1	0	Hello\n	
+stored-eocd-count-plus-1	0	Hello\n	
+stored-eocd-count-zero	0	Hello\n	
+stored-eocd-count-max	0	Hello\n	
+stored-method-12-central	63		couldn't unpack docx container: Unknown compression method 12\n
+stored-method-12-both	63		couldn't unpack docx container: Unknown compression method 12\n
+stored-method-14-central	63		couldn't unpack docx container: Unknown compression method 14\n
+stored-method-14-both	63		couldn't unpack docx container: Unknown compression method 14\n
+stored-method-99-central	63		couldn't unpack docx container: Unknown compression method 99\n
+stored-method-99-both	63		couldn't unpack docx container: Unknown compression method 99\n
+stored-method-99-local	63		couldn't unpack docx container: Unknown compression method 99\n
+stored-prefix-1	63		couldn't unpack docx container: Did not find end of central directory signature\n
+stored-prefix-junk	63		couldn't unpack docx container: Did not find end of central directory signature\n
+stored-suffix	0	Hello\n	
+stored-gap-before-central	63		couldn't unpack docx container: Did not find end of central directory signature\n
+deflated-cut-local-1	63		couldn't unpack docx container: not enough bytes\n
+deflated-cut-local-1-signature	63		couldn't unpack docx container: not enough bytes\n
+deflated-cut-local-1-fields	63		couldn't unpack docx container: not enough bytes\n
+deflated-cut-document-local	63		couldn't unpack docx container: not enough bytes\n
+deflated-cut-document-signature	63		couldn't unpack docx container: not enough bytes\n
+deflated-cut-document-fields	63		couldn't unpack docx container: not enough bytes\n
+deflated-cut-document-name	63		couldn't unpack docx container: not enough bytes\n
+deflated-cut-document-data	63		couldn't unpack docx container: not enough bytes\n
+deflated-cut-central	63		couldn't unpack docx container: not enough bytes\n
+deflated-cut-central-signature	63		couldn't unpack docx container: not enough bytes\n
+deflated-cut-central-fields	63		couldn't unpack docx container: not enough bytes\n
+deflated-cut-central-last	63		couldn't unpack docx container: not enough bytes\n
+deflated-cut-eocd	63		couldn't unpack docx container: not enough bytes\n
+deflated-cut-eocd-signature	63		couldn't unpack docx container: not enough bytes\n
+deflated-cut-eocd-counts	63		couldn't unpack docx container: not enough bytes\n
+deflated-cut-eocd-offset	63		couldn't unpack docx container: not enough bytes\n
+deflated-cut-last-byte	63		couldn't unpack docx container: not enough bytes\n
+deflated-signature-local-0	63		couldn't unpack docx container: Did not find end of central directory signature\n
+deflated-signature-document-local	63		couldn't unpack docx container: Did not find end of central directory signature\n
+deflated-signature-central-0	63		couldn't unpack docx container: Did not find end of central directory signature\n
+deflated-signature-eocd	63		couldn't unpack docx container: Did not find end of central directory signature\n
+deflated-eocd-offset-plus-1	0	Hello\n	
+deflated-eocd-offset-minus-1	0	Hello\n	
+deflated-eocd-offset-zero	0	Hello\n	
+deflated-eocd-offset-huge	0	Hello\n	
+deflated-document-offset-plus-1	63		couldn't unpack docx container: Unable to find data at offset 480\n
+deflated-document-offset-zero	63		couldn't parse docx file: DocxError\n
+deflated-document-offset-huge	63		couldn't unpack docx container: Unable to find data at offset 4294967295\n
+deflated-central-compressed-plus-1	0	Hello\n	
+deflated-local-compressed-plus-1	63		couldn't unpack docx container: Did not find end of central directory signature\n
+deflated-central-compressed-minus-1	0	Hello\n	
+deflated-local-compressed-minus-1	63		couldn't unpack docx container: Did not find end of central directory signature\n
+deflated-central-compressed-zero	0	Hello\n	
+deflated-local-compressed-zero	63		couldn't unpack docx container: Did not find end of central directory signature\n
+deflated-central-compressed-huge	0	Hello\n	
+deflated-local-compressed-huge	63		couldn't unpack docx container: Can't read ZIP64 archive.\n
+deflated-central-uncompressed-plus-1	0	Hello\n	
+deflated-central-crc	0	Hello\n	
+deflated-eocd-size-plus-1	0	Hello\n	
+deflated-eocd-size-minus-1	0	Hello\n	
+deflated-eocd-count-plus-1	0	Hello\n	
+deflated-eocd-count-zero	0	Hello\n	
+deflated-eocd-count-max	0	Hello\n	
+deflated-method-12-central	63		couldn't unpack docx container: Unknown compression method 12\n
+deflated-method-12-both	63		couldn't unpack docx container: Unknown compression method 12\n
+deflated-method-14-central	63		couldn't unpack docx container: Unknown compression method 14\n
+deflated-method-14-both	63		couldn't unpack docx container: Unknown compression method 14\n
+deflated-method-99-central	63		couldn't unpack docx container: Unknown compression method 99\n
+deflated-method-99-both	63		couldn't unpack docx container: Unknown compression method 99\n
+deflated-method-99-local	63		couldn't unpack docx container: Unknown compression method 99\n
+deflated-prefix-1	63		couldn't unpack docx container: Did not find end of central directory signature\n
+deflated-prefix-junk	63		couldn't unpack docx container: Did not find end of central directory signature\n
+deflated-suffix	0	Hello\n	
+deflated-gap-before-central	63		couldn't unpack docx container: Did not find end of central directory signature\n
+stored-payload-zero-fields-cut	63		couldn't unpack docx container: not enough bytes\n
+stored-payload-bogus-fields-cut	63		couldn't unpack docx container: not enough bytes\n
+stored-payload-central-signature-cut	63		couldn't unpack docx container: not enough bytes\n
+stored-payload-local-signature-cut	63		couldn't unpack docx container: not enough bytes\n
+handmade-descriptor-signed-stored	0	Hello\n	
+handmade-descriptor-signed-deflated	0	Hello\n	
+handmade-descriptor-unsigned-stored	63		couldn't unpack docx container: getCompressedData can't find data descriptor signature\n
+handmade-descriptor-unsigned-deflated	0	Hello\n	
+handmade-descriptor-missing-deflated	63		couldn't unpack docx container: Content size mismatch in data descriptor record: expected 1310740, got 144 bytes\n
+handmade-descriptor-signature-in-stored-data	63		couldn't unpack docx container: Content size mismatch in data descriptor record: expected 1999584367, got 144 bytes\n
+handmade-descriptor-compressed-size-wrong	63		couldn't unpack docx container: Content size mismatch in data descriptor record: expected 1, got 144 bytes\n
+handmade-descriptor-uncompressed-size-wrong	0	Hello\n	
+handmade-descriptor-stored-central-size-wrong	0	Hello\n	
+handmade-descriptor-with-local-sizes-stored	0	Hello\n	
+handmade-descriptor-with-local-sizes-deflated	0	Hello\n	
+handmade-descriptor-missing-stored	63		couldn't unpack docx container: getCompressedData can't find data descriptor signature\n
+handmade-descriptor-missing-with-local-sizes	63		couldn't unpack docx container: getCompressedData can't find data descriptor signature\n
+handmade-descriptor-size-wrong-with-local-sizes	63		couldn't unpack docx container: Content size mismatch in data descriptor record: expected 3, got 189 bytes\n
+handmade-local-crc-wrong-stored	0	Hello\n	
+handmade-local-crc-wrong-deflated	0	Hello\n	
+handmade-local-name-differs	0	Hello\n	
+handmade-local-deflated-central-stored	0	Hello\n	
+handmade-encryption-flag	0	Hello\n	
+handmade-deflate-stream-corrupt	1		pandoc: Codec.Compression.Zlib: compressed data stream format error (too many length or distance symbols)\nHasCallStack backtrace:\n  collectBacktraces, called at libraries/ghc-internal/src/GHC/Internal/Exception.hs:169:13 in ghc-internal:GHC.Internal.Exception\n  toExceptionWithBacktrace, called at libraries/ghc-internal/src/GHC/Internal/Exception.hs:89:42 in ghc-internal:GHC.Internal.Exception\n  throw, called at ./Codec/Compression/Zlib/Internal.hs:615:56 in zlb-0.7.1.1-eafe9c59:Codec.Compression.Zlib.Internal\n\n\n
+handmade-local-uncompressed-huge	0	Hello\n	
+handmade-central-uncompressed-minus-1	0	Hello\n	
+handmade-local-without-central-entry	63		couldn't parse docx file: DocxError\n
+handmade-local-extra-field	0	Hello\n	
+handmade-central-comment	0	Hello\n	
+handmade-duplicate-name	0	First\n	
+handmade-comment	0	First\n	
+handmade-comment-length-too-long	63		couldn't unpack docx container: not enough bytes\n
+handmade-comment-length-short	0	First\n	
+short-empty	63		couldn't unpack docx container: not enough bytes\n
+short-pk-3	63		couldn't unpack docx container: not enough bytes\n
+short-local-signature-only	63		couldn't unpack docx container: not enough bytes\n
+short-local-signature-garbage	63		couldn't unpack docx container: Unknown compression method 30840\n
+short-central-signature-only	63		couldn't unpack docx container: not enough bytes\n
+short-eocd-only	63		couldn't parse docx file: DocxError\n
+short-random	63		couldn't unpack docx container: Did not find end of central directory signature\n

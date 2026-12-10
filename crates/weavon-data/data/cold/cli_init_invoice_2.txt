@@ -1,4 +1,0 @@
-Item,Hours,Rate,Amount
-Architecture Design,12,$150,$1800
-Rust Implementation,24,$150,$3600
-Documentation and QA,6,$125,$750

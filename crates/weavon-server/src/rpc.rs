@@ -9,13 +9,14 @@ use std::time::Instant;
 
 use weavon_ast::json::{JsonTape, JsonValue, JsonWriter};
 
-/// The largest frame, in bytes.
+/// The largest frame, in bytes, of a [`FrameReader`] with no other limit.
 pub const MAX_FRAME_BYTES: usize = 16 << 20;
 /// The largest number of JSON values in one message.
 pub const MAX_JSON_VALUES: usize = 1 << 20;
 /// The largest number of messages in one batch.
 pub const MAX_BATCH_LEN: usize = 64;
-/// The largest number of bytes of all responses to one batch.
+/// The largest number of bytes of all responses to one batch of the
+/// language server.
 pub const MAX_BATCH_RESPONSE_BYTES: usize = 16 << 20;
 /// The largest header block of a frame, in bytes and in lines.
 const MAX_HEADER_BYTES: usize = 8 << 10;
@@ -47,6 +48,7 @@ pub enum Framing {
 pub struct FrameReader<'a> {
     reader: &'a mut dyn BufRead,
     framing: Option<Framing>,
+    max_frame: usize,
 }
 
 impl<'a> FrameReader<'a> {
@@ -54,7 +56,18 @@ impl<'a> FrameReader<'a> {
     /// byte: `{` or `[` selects [`Framing::Lines`], another byte
     /// [`Framing::Headers`].
     pub fn new(reader: &'a mut dyn BufRead, framing: Option<Framing>) -> Self {
-        FrameReader { reader, framing }
+        FrameReader {
+            reader,
+            framing,
+            max_frame: MAX_FRAME_BYTES,
+        }
+    }
+
+    /// Sets the largest frame, in bytes. The default is [`MAX_FRAME_BYTES`].
+    #[must_use]
+    pub fn with_max_frame(mut self, max_frame: usize) -> Self {
+        self.max_frame = max_frame;
+        self
     }
 
     /// Returns the framing, after the first frame.
@@ -66,7 +79,9 @@ impl<'a> FrameReader<'a> {
     ///
     /// # Errors
     ///
-    /// A frame larger than [`MAX_FRAME_BYTES`] or a bad header block gives
+    /// A frame larger than the largest frame gives
+    /// [`io::ErrorKind::FileTooLarge`]. The reader skips that frame, so the
+    /// next call reads the frame after it. A bad header block gives
     /// [`io::ErrorKind::InvalidData`].
     pub fn read_frame(&mut self) -> io::Result<Option<Vec<u8>>> {
         let framing = match self.framing {
@@ -92,13 +107,17 @@ impl<'a> FrameReader<'a> {
         match framing {
             Framing::Lines => loop {
                 let mut line = Vec::new();
-                let read = io::Read::take(&mut *self.reader, MAX_FRAME_BYTES as u64 + 1)
+                let room = u64::try_from(self.max_frame).unwrap_or(u64::MAX);
+                let read = io::Read::take(&mut *self.reader, room.saturating_add(1))
                     .read_until(b'\n', &mut line)?;
                 if read == 0 {
                     return Ok(None);
                 }
-                if line.len() > MAX_FRAME_BYTES {
-                    return Err(invalid("frame too large"));
+                if line.len() > self.max_frame {
+                    if line.last() != Some(&b'\n') {
+                        self.skip_line()?;
+                    }
+                    return Err(too_large());
                 }
                 if !line.iter().all(u8::is_ascii_whitespace) {
                     return Ok(Some(line));
@@ -146,15 +165,40 @@ impl<'a> FrameReader<'a> {
                     }
                 }
                 let length = length.ok_or_else(|| invalid("missing Content-Length"))?;
-                if length > MAX_FRAME_BYTES {
-                    return Err(invalid("frame too large"));
+                let declared = u64::try_from(length).unwrap_or(u64::MAX);
+                let mut frame = io::Read::take(&mut *self.reader, declared);
+                if length > self.max_frame {
+                    io::copy(&mut frame, &mut io::sink())?;
+                    return Err(too_large());
                 }
-                let mut body = vec![0; length];
-                self.reader.read_exact(&mut body)?;
+                let mut body = Vec::new();
+                io::Read::read_to_end(&mut frame, &mut body)?;
+                if body.len() < length {
+                    return Err(io::ErrorKind::UnexpectedEof.into());
+                }
                 Ok(Some(body))
             }
         }
     }
+
+    fn skip_line(&mut self) -> io::Result<()> {
+        loop {
+            let bytes = self.reader.fill_buf()?;
+            if bytes.is_empty() {
+                return Ok(());
+            }
+            if let Some(at) = bytes.iter().position(|&b| b == b'\n') {
+                self.reader.consume(at + 1);
+                return Ok(());
+            }
+            let length = bytes.len();
+            self.reader.consume(length);
+        }
+    }
+}
+
+fn too_large() -> io::Error {
+    io::Error::new(io::ErrorKind::FileTooLarge, "frame too large")
 }
 
 fn invalid(message: &str) -> io::Error {
@@ -309,11 +353,12 @@ pub fn notification(method: &str, params: &str) -> String {
 ///
 /// A batch has at most [`MAX_BATCH_LEN`] messages. All of its messages
 /// share `deadline`: a request that starts after it gets an error. A
-/// response that makes the batch response larger than
-/// [`MAX_BATCH_RESPONSE_BYTES`] changes into an error.
+/// response that makes the batch response larger than `max_response`
+/// bytes changes into an error.
 pub fn dispatch(
     bytes: &[u8],
     deadline: Option<Instant>,
+    max_response: usize,
     handle: &mut dyn FnMut(Call<'_>) -> Option<String>,
 ) -> Option<String> {
     let tape = match parse(bytes) {
@@ -331,7 +376,7 @@ pub fn dispatch(
     };
     if !root.is_array() {
         return one(root).map(|reply| {
-            if reply.len() > MAX_BATCH_RESPONSE_BYTES {
+            if reply.len() > max_response {
                 let id = id_of(root);
                 let safe_id = if id.len() <= 256 { id.as_str() } else { "null" };
                 error(safe_id, INTERNAL_ERROR, "the response is too large")
@@ -371,12 +416,12 @@ pub fn dispatch(
             reply
         };
         let sep = usize::from(out.len() > 1);
-        if out.len() + sep + reply.len() + 1 > MAX_BATCH_RESPONSE_BYTES {
+        if out.len() + sep + reply.len() + 1 > max_response {
             capped = true;
             let id = id_of(value);
             let safe_id = if id.len() <= 256 { id.as_str() } else { "null" };
             reply = error(safe_id, INTERNAL_ERROR, "the batch response is too large");
-            if out.len() + sep + reply.len() + 1 > MAX_BATCH_RESPONSE_BYTES {
+            if out.len() + sep + reply.len() + 1 > max_response {
                 return Some(error(
                     "null",
                     INTERNAL_ERROR,
@@ -415,14 +460,26 @@ mod tests {
     }
 
     #[test]
-    fn refuses_a_frame_over_the_limit() {
-        let input = format!("Content-Length: {}\r\n\r\n", MAX_FRAME_BYTES + 1);
+    fn skips_a_frame_over_the_limit_and_reads_the_next_one() {
+        let lines = b"[1,2,3,4]\n{}\n";
+        let headers = b"Content-Length: 9\r\n\r\n[1,2,3,4]Content-Length: 2\r\n\r\n{}";
+        for input in [&lines[..], &headers[..]] {
+            let mut input = input;
+            let mut reader = FrameReader::new(&mut input, None).with_max_frame(4);
+            let error = reader.read_frame().unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::FileTooLarge);
+            assert_eq!(reader.read_frame().unwrap().unwrap().trim_ascii(), b"{}");
+            assert!(reader.read_frame().unwrap().is_none());
+        }
+    }
+
+    #[test]
+    fn a_declared_length_does_not_allocate_before_the_bytes_arrive() {
+        let input = format!("Content-Length: {}\r\n\r\n{{}}", MAX_FRAME_BYTES);
         let mut input = input.as_bytes();
         let mut reader = FrameReader::new(&mut input, None);
-        assert_eq!(
-            reader.read_frame().unwrap_err().kind(),
-            io::ErrorKind::InvalidData
-        );
+        let error = reader.read_frame().unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::UnexpectedEof);
     }
 
     #[test]
@@ -436,7 +493,7 @@ mod tests {
     #[test]
     fn dispatches_requests_batches_and_errors() {
         let mut echo = |call: Call<'_>| call.id.map(|_| response(&call.id_json(), "true"));
-        let mut run = |bytes: &[u8]| dispatch(bytes, None, &mut echo);
+        let mut run = |bytes: &[u8]| dispatch(bytes, None, MAX_BATCH_RESPONSE_BYTES, &mut echo);
         assert_eq!(
             run(br#"{"jsonrpc":"2.0","id":7,"method":"x"}"#).unwrap(),
             r#"{"jsonrpc":"2.0","id":7,"result":true}"#
@@ -455,7 +512,9 @@ mod tests {
     #[test]
     fn validates_versions_ids_and_batches() {
         let mut echo = |call: Call<'_>| call.id.map(|_| response(&call.id_json(), "true"));
-        let mut run = |bytes: &[u8]| dispatch(bytes, None, &mut echo).unwrap_or_default();
+        let mut run = |bytes: &[u8]| {
+            dispatch(bytes, None, MAX_BATCH_RESPONSE_BYTES, &mut echo).unwrap_or_default()
+        };
         // An explicit null id is a request; a missing id is a notification.
         assert_eq!(
             run(br#"{"jsonrpc":"2.0","id":null,"method":"x"}"#),
@@ -486,9 +545,21 @@ mod tests {
         let item = r#"{"jsonrpc":"2.0","id":1,"method":"x"}"#;
         let batch = |n: usize| format!("[{}]", vec![item; n].join(","));
         let mut small = |call: Call<'_>| Some(response(&call.id_json(), "1"));
-        let full = dispatch(batch(MAX_BATCH_LEN).as_bytes(), None, &mut small).unwrap();
+        let full = dispatch(
+            batch(MAX_BATCH_LEN).as_bytes(),
+            None,
+            MAX_BATCH_RESPONSE_BYTES,
+            &mut small,
+        )
+        .unwrap();
         assert_eq!(full.matches(r#""result":1"#).count(), MAX_BATCH_LEN);
-        let over = dispatch(batch(MAX_BATCH_LEN + 1).as_bytes(), None, &mut small).unwrap();
+        let over = dispatch(
+            batch(MAX_BATCH_LEN + 1).as_bytes(),
+            None,
+            MAX_BATCH_RESPONSE_BYTES,
+            &mut small,
+        )
+        .unwrap();
         assert!(over.starts_with('{') && over.contains("-32600"), "{over}");
         // One deadline for the whole batch.
         let deadline = Instant::now() + std::time::Duration::from_millis(500);
@@ -500,7 +571,13 @@ mod tests {
             }
             Some(response(&call.id_json(), "1"))
         };
-        let timed = dispatch(batch(8).as_bytes(), Some(deadline), &mut slow).unwrap();
+        let timed = dispatch(
+            batch(8).as_bytes(),
+            Some(deadline),
+            MAX_BATCH_RESPONSE_BYTES,
+            &mut slow,
+        )
+        .unwrap();
         assert_eq!(calls, 2);
         assert_eq!(timed.matches("the deadline passed").count(), 6);
         // A large response changes into an error and stops dispatching remaining calls.
@@ -510,7 +587,13 @@ mod tests {
             large_calls += 1;
             Some(response(&call.id_json(), &big))
         };
-        let capped = dispatch(batch(5).as_bytes(), None, &mut large).unwrap();
+        let capped = dispatch(
+            batch(5).as_bytes(),
+            None,
+            MAX_BATCH_RESPONSE_BYTES,
+            &mut large,
+        )
+        .unwrap();
         assert!(capped.len() <= MAX_BATCH_RESPONSE_BYTES);
         assert_eq!(capped.matches("the batch response is too large").count(), 3);
         assert_eq!(large_calls, 3);
@@ -521,12 +604,24 @@ mod tests {
             r#"[{{"jsonrpc":"2.0","id":1,"method":"x"}},{{"jsonrpc":"2.0","id":"{huge_id}","method":"x"}}]"#
         );
         let mut filler = |call: Call<'_>| Some(response(&call.id_json(), &fill));
-        let tight = dispatch(tight_batch.as_bytes(), None, &mut filler).unwrap();
+        let tight = dispatch(
+            tight_batch.as_bytes(),
+            None,
+            MAX_BATCH_RESPONSE_BYTES,
+            &mut filler,
+        )
+        .unwrap();
         assert!(tight.len() <= MAX_BATCH_RESPONSE_BYTES, "{}", tight.len());
         // Single oversized response is also capped.
         let too_big = format!("\"{}\"", "y".repeat(MAX_BATCH_RESPONSE_BYTES));
         let mut huge_single = |call: Call<'_>| Some(response(&call.id_json(), &too_big));
-        let single = dispatch(item.as_bytes(), None, &mut huge_single).unwrap();
+        let single = dispatch(
+            item.as_bytes(),
+            None,
+            MAX_BATCH_RESPONSE_BYTES,
+            &mut huge_single,
+        )
+        .unwrap();
         assert!(single.len() <= MAX_BATCH_RESPONSE_BYTES);
         assert!(single.contains("the response is too large"));
     }

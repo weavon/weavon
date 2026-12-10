@@ -76,6 +76,7 @@ class Reader:
                 self._walk(variant, path + (self.item(variant)["name"],), visiting)
 
     def _impls(self):
+        blocks = {}
         for ident, item in self.index.items():
             body = item["inner"].get("impl")
             if body is None or body["blanket_impl"] is not None:
@@ -86,9 +87,10 @@ class Reader:
                 head = self.resolve_ids({"trait": body["trait"], "for": body["for"]})
                 label = hashlib.sha1(json.dumps(head, sort_keys=True).encode()).hexdigest()[:8]
                 trait = self.name_of(body["trait"]["id"]) if body["trait"] else "inherent"
-                self.entries[f"impl {trait} for {self.name_of(heads[-1]) if heads[-1] else 'type'} [{label}]"] = (
-                    self.describe(int(ident))
-                )
+                key = f"impl {trait} for {self.name_of(heads[-1]) if heads[-1] else 'type'} [{label}]"
+                blocks.setdefault(key, []).append(self.describe(int(ident)))
+        for key, described in blocks.items():
+            self.entries[key] = described[0] if len(described) == 1 else json.dumps(sorted(described))
 
     @staticmethod
     def head_id(ty):

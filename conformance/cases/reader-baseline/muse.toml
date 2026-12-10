@@ -130,3 +130,143 @@ input = '''
 
 The lower path is clear.
 '''
+
+[[case]]
+id = "class-tags"
+input = '''
+Mark the <class name="gate post">north gate</class> and
+the <class id="g" name="hinge">hinge</class>, then <class>oil</class> it.
+Keep <class name="b">*dry* <class>always</class></class>.
+'''
+
+[[case]]
+id = "math-tags"
+input = '''
+The span is <math>x^2 < y</math> metres, and <math>a
+b</math> is the angle.
+'''
+
+[[case]]
+id = "verbatim-words"
+input = '''
+Type <verbatim>*not  bold*</verbatim> and <verbatim> spaced </verbatim> text,
+or <verbatim>two
+lines</verbatim> here.
+'''
+
+[[case]]
+id = "bare-link-text"
+input = '''
+See [[gate notes]] and [[east | west]] or [[http://example.org][the map]].
+'''
+
+[[case]]
+id = "table-cell-markup"
+input = '''
+Gate | <verbatim>open | shut</verbatim>
+Post | =a | b=
+Hinge | <class name="c">left | right</class>
+Latch | [[up | down]]
+Bolt | <math>a | b</math> | *x | y*
+'''
+
+[[case]]
+id = "raw-tags-span-blank-lines"
+input = '''
+Type <verbatim>gate
+
+post</verbatim> here, then <code>a < b
+
+* not a heading</code> and <math>x
+
+y</math>.
+'''
+
+[[case]]
+id = "raw-tag-spans-table-rows"
+input = '''
+Gate | <code>open | shut
+Post | left</code>
+Hinge | <code>x < y</code>
+'''
+
+[[case]]
+id = "class-spans-a-heading-line"
+input = '''
+Mark <class name="n">the gate
+* post</class> now.
+'''
+
+[[case]]
+id = "comment-ends-a-paragraph"
+input = '''
+The gate is shut.
+; a private note <code>x
+The post is new.
+'''
+
+[[case]]
+id = "unclosed-verbatim-in-a-table"
+input = '''
+Gate | a <verbatim>| b
+'''
+
+[[case]]
+id = "unclosed-code"
+input = '''
+Gate
+
+Post <code>x
+
+Hinge
+'''
+
+[[case]]
+id = "unclosed-class"
+input = '''
+Mark <class name="n">the gate
+and post
+
+Hinge
+'''
+
+[[case]]
+id = "div-regions"
+input = '''
+<div id="gate" class="north east" data-x="1">
+The gate is shut.
+
+ - Hinge
+ - Latch
+</div>
+
+  <div>
+    The post is new.
+  </div>
+
+<div>
+<div id="inner">
+Only the inner div closes.
+</div>
+
+<div>
+[1] A note line inside a div is text.
+</div>
+'''
+
+[[case]]
+id = "regions-need-a-close-tag"
+input = '''
+<quote>
+This quote has no close tag.
+
+<div id="a" >
+A space before the end of the tag makes it text.
+</div>
+
+<center>
+* Not a heading
+
+  Not a quote
+</center>
+'''

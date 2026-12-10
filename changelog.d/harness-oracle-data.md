@@ -1,0 +1,5 @@
+### Changed
+
+- The conformance harness compares the 21 DOCX, ODT, FODT, PPTX and EPUB units that need a data file of Pandoc. A case names the files in `oracle_data`, and `weavon-harness run` gets them from Pandoc at run time. Each unit sees only the files that it names. `spec/inventory/oracle.json` declares the SHA-256 of each data file, so any build of the declared Pandoc version can give them, for example the Linux build in CI. Without Pandoc, `weavon-harness run` fails on these units, and `cargo test` names them and passes.
+- `cargo test` and `weavon-harness run --baseline` use one rule. Each unit of the baseline passes, and each unit of the suite runs and gives a result against a current oracle record. `--matrix` needs `--baseline`, and the matrix records the regression count.
+- The record check of the harness compares the stored fingerprint of each conformance unit with the fingerprint of its case. It also fails on an unlisted JSON file in `spec/`, on a nested `oracle` label and on a hidden label line.

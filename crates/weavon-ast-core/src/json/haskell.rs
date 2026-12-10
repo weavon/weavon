@@ -379,7 +379,7 @@ mod tests {
 
     #[test]
     fn show_double_matches_pandoc_output() {
-        // Each expected string is from `pandoc -f json -t json` (Pandoc 3.13).
+        // Each expected string is from `pandoc -f json -t json`.
         let cases = [
             (0.5, "0.5"),
             (1.0, "1.0"),

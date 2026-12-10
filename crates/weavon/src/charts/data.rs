@@ -257,7 +257,7 @@ fn parse_xlsx_rows(
     {
         let range = match spec.range.as_deref() {
             Some(r) => Some(
-                crate::include::data::parse_a1_range(r)
+                weavon_core::shared::parse_a1_range(r)
                     .ok_or_else(|| format!("invalid Excel range '{r}'"))?,
             ),
             None => None,

@@ -1,4 +1,4 @@
-//! Wave 9 parity cases with expected texts from Pandoc 3.13: raw TeX math
+//! Parity cases with expected texts from Pandoc: raw TeX math
 //! environments, the `dfn` element and the translated abstract title.
 
 use weavon_ast::Pandoc;

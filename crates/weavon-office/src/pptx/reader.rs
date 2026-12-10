@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use crate::CrateResult as Result;
 use weavon_archive::media::{image_size_and_mime, sanitize_media_path};
-use weavon_archive::xml::XmlElement;
+use weavon_archive::xml::{XmlElement, XmlLimits};
 use weavon_ast::{Attr, Block, Cell, ColWidth, Inline, Pandoc, Row, Target};
 use weavon_core::{
     BinaryReader, Context, MediaItem, OfficeFamily, OfficeShadow, ReaderOptions, SlideShadow,
@@ -12,7 +12,7 @@ use weavon_core::{
 };
 
 use crate::package::{
-    A, P, Package, RelIndex, internal_target, rel_attr, rel_index, rel_kind, table, xml_limits,
+    A, P, Package, RelIndex, internal_target, rel_attr, rel_index, rel_kind, table,
 };
 
 mod rich;
@@ -40,7 +40,7 @@ fn read_pptx_inner(
     context: &mut Context,
 ) -> Result<Pandoc> {
     let native = context.compat_mode().is_native();
-    let mut package = Package::open(bytes, &context.limits, "PPTX")?;
+    let mut package = Package::open(bytes, context, "PPTX")?;
     let preserve_shadow = context.preserve_office_shadow();
     let shadow = if preserve_shadow {
         context.office_shadow = None;
@@ -63,7 +63,7 @@ fn read_pptx_inner(
         None
     };
     if let Some(shadow) = &shadow {
-        package = Package::from_shadow(&shadow.package, &context.limits);
+        package = Package::from_shadow(&shadow.package, context);
     }
     let root = package.relationships("")?;
     let part = root
@@ -142,7 +142,7 @@ impl SlideReader<'_, '_> {
             path,
             rels,
             slides,
-            xml_limits: xml_limits(&self.context.limits),
+            xml_limits: XmlLimits::for_document(self.context),
             max_depth: self.context.limits.max_nesting_depth,
             native: self.native,
         }

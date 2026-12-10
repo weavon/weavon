@@ -6,6 +6,7 @@ use weavon_ast::{Attr, Block, Format, Inline, MathType, Pandoc, QuoteType, Targe
 use weavon_core::{Extension, shared};
 
 use super::{State, attrs};
+use weavon_core::shared::ascii_words_to_inlines as plain_text;
 
 const REFERENCE: &str = "asciidoc-reference";
 const NOTE: &str = "asciidoc-note";
@@ -1071,17 +1072,6 @@ fn clone_cost(nodes: &[impl Walkable]) -> u64 {
         node.query(&mut cost);
     }
     cost.0
-}
-
-fn plain_text(value: &str) -> Vec<Inline> {
-    let mut nodes = Vec::new();
-    for word in value.split_ascii_whitespace() {
-        if !nodes.is_empty() {
-            nodes.push(Inline::Space);
-        }
-        nodes.push(Inline::Str(weavon_core::shared::text_from(word)));
-    }
-    nodes
 }
 
 #[cfg(test)]

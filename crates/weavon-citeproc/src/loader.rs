@@ -213,20 +213,23 @@ fn read_style_url(context: &mut Context, url: &str) -> Result<String, Error> {
     decode(context, url, bytes)
 }
 
-/// Reads and parses a style from a path or URL. A local path with no
-/// extension gets `.csl`.
+/// The file name that Pandoc reads for a style value: the value with
+/// `.csl` when the value has no dot, else the value as it is.
+pub fn style_file_name(value: &str) -> String {
+    if value.contains('.') {
+        value.to_owned()
+    } else {
+        weavon_data::concat2(value, ".csl")
+    }
+}
+
+/// Reads and parses a style from a path or URL.
 pub fn read_style(context: &mut Context, path: &str) -> Result<Style, Error> {
     if path.starts_with("http://") || path.starts_with("https://") {
         let text = read_style_url(context, path)?;
         return parse_style(context, &text);
     }
-    let path = file_url_path(path).unwrap_or_else(|| path.to_owned());
-    let file_name = path.rsplit('/').next().unwrap_or(&path);
-    let path = if file_name.contains('.') {
-        path
-    } else {
-        weavon_data::concat2(&path, ".csl")
-    };
+    let path = style_file_name(&file_url_path(path).unwrap_or_else(|| path.to_owned()));
     let text = read_style_file(context, &path)?;
     parse_style(context, &text)
 }
@@ -336,6 +339,7 @@ pub(crate) mod bibliography {
     use weavon_core::shared::stringify_meta;
     use weavon_core::{Context, Error, LogMessage, Result};
 
+    use super::style_file_name;
     use crate::abbreviations::Abbreviations;
     use crate::error::CoreResult;
     use crate::filter::{BibFormat, Hooks};
@@ -383,8 +387,8 @@ pub(crate) mod bibliography {
         Ok(references)
     }
 
-    /// The file of the style: a file of the resource path, the name with
-    /// `.csl`, or the file in `DATADIR/csl`.
+    /// The file of the style: the file name of the value in the resource
+    /// path, else in `DATADIR/csl`.
     pub(crate) fn find_style(
         context: &mut Context,
         name: &str,
@@ -397,18 +401,9 @@ pub(crate) mod bibliography {
         {
             return Ok(name.to_owned());
         }
-        let has_extension = name
-            .rsplit(['/', '\\'])
-            .next()
-            .is_some_and(|n| n.contains('.'));
-        let mut candidates = vec![name.to_owned()];
-        if !has_extension {
-            candidates.push(weavon_data::concat2(name, ".csl"));
-        }
-        for candidate in &candidates {
-            if let Some(found) = find(context, candidate) {
-                return Ok(found);
-            }
+        let name = style_file_name(name);
+        if let Some(found) = find(context, &name) {
+            return Ok(found);
         }
         let dirs: Vec<String> = context
             .state
@@ -416,14 +411,12 @@ pub(crate) mod bibliography {
             .map(ToOwned::to_owned)
             .collect();
         for dir in dirs {
-            for candidate in &candidates {
-                let path = weavon_data::concat3(&dir, "/csl/", candidate);
-                if context.host().file_exists(&path) {
-                    return Ok(path);
-                }
+            let path = weavon_data::concat3(&dir, "/csl/", &name);
+            if context.host().file_exists(&path) {
+                return Ok(path);
             }
         }
-        Err(Error::ResourceNotFound(weavon_core::shared::text_from(name)).into())
+        Err(Error::ResourceNotFound(weavon_core::shared::text_owned(name)).into())
     }
 
     pub(crate) fn bibliography_files(doc: &Pandoc) -> Vec<String> {

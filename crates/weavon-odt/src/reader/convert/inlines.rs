@@ -339,9 +339,15 @@ impl<'a, 'b> Converter<'a, 'b> {
         let Ok(text) = xml::decode_utf8(&bytes) else {
             return Ok(FrameFormula::Fallback);
         };
-        let xml_limits = XmlLimits::from_limits(&self.context.limits);
-        let Ok(doc) = xml::parse(text, &xml_limits, XmlOptions::default()) else {
-            return Ok(FrameFormula::Fallback);
+        let xml_limits = XmlLimits::for_document(self.context);
+        let doc = match xml::parse(text, &xml_limits, XmlOptions::default()) {
+            Ok(doc) => doc,
+            Err(error) => {
+                return match error.native_refusal("ODT") {
+                    Some(refusal) => Err(crate::BoxError::from(refusal)),
+                    None => Ok(FrameFormula::Fallback),
+                };
+            }
         };
         if doc.root.name.local == "math" {
             Ok(FrameFormula::decode(&doc.root, self.max_depth))
@@ -690,7 +696,7 @@ mod tests {
         content.push_str("</office:text>");
         let content = xml::parse(
             &content,
-            &XmlLimits::from_limits(&context.limits),
+            &XmlLimits::for_document(&context),
             XmlOptions::default(),
         )
         .map_err(|error| Error::Parse(error.to_string().into()))?;

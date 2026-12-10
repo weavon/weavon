@@ -11,25 +11,21 @@ use weavon::{Context, Output, ReaderOptions, Result, WriterOptions};
 #[cfg(feature = "lua")]
 use weavon::{Host, LogMessage, NativeHost};
 
-#[cfg(feature = "lua")]
-use crate::convert::data_file;
 use crate::settings::Settings;
 
-/// The file that Pandoc runs for the Lua filter `path`: the path itself,
-/// else `filters/PATH` of the user data folder or `PANDOC_DATA_DIRS`. When
-/// none exists, the path stays, so that the error names it.
 #[cfg(feature = "lua")]
-fn find(path: &str, data_dir: &str, extra_data_dirs: &[weavon::Text]) -> String {
-    if NativeHost.file_exists(path) {
-        return path.to_owned();
-    }
-    for dir in std::iter::once(data_dir).chain(extra_data_dirs.iter().map(weavon::Text::as_str)) {
-        let candidate = data_file(dir, "filters", path);
-        if NativeHost.file_exists(&candidate) {
-            return candidate;
-        }
-    }
-    path.to_owned()
+fn find(
+    kind: weavon::config::ScriptKind,
+    path: &str,
+    data_dir: &str,
+    extra_data_dirs: &[weavon::Text],
+) -> String {
+    let extra: Vec<String> = extra_data_dirs
+        .iter()
+        .map(|dir| dir.as_str().to_owned())
+        .collect();
+    crate::filter::locate_script(kind, path, data_dir, &extra, &mut NativeHost)
+        .unwrap_or_else(|| path.to_owned())
 }
 
 /// The request headers that a filter sees: the first value of each header
@@ -101,6 +97,7 @@ fn environment(
             &data_dir,
             &environment.reader_options,
             crate::filter::current_lua_api_version(),
+            None,
             context,
         );
         if let Some(host) = saved {
@@ -268,6 +265,10 @@ impl weavon::Host for LuaSandboxHost {
         weavon::Host::show_log_message(&mut NativeHost, message);
     }
 
+    fn show_process_stderr(&mut self, bytes: &[u8]) {
+        weavon::Host::show_process_stderr(&mut NativeHost, bytes);
+    }
+
     fn environment_variable(&mut self, _name: &str) -> Option<weavon::ast::Text> {
         None
     }
@@ -340,14 +341,33 @@ pub fn run(
     options: Options<'_>,
     context: &mut Context,
 ) -> Result<()> {
-    let label = find(path, data_dir, &context.state.data_dirs);
+    let trusted = trusted_script(settings, path);
+    let label = match &trusted {
+        Some((script, _)) => script.file.clone(),
+        None => find(
+            weavon::config::ScriptKind::LuaFilter,
+            path,
+            data_dir,
+            &context.state.data_dirs,
+        ),
+    };
     crate::filter::report_progress(context, LogMessage::RunningFilter(label.as_str().into()));
     let started = std::time::Instant::now();
-    let environment = environment(format, settings, data_dir, options, context);
+    let mut environment = environment(format, settings, data_dir, options, context);
     let sandboxed = environment.mode == weavon_lua::Mode::Sandboxed;
     let _api = crate::filter::scope_lua_api_version(settings.native.effective_filter_api());
-    with_sandbox_deadline(sandboxed, context, |context| {
-        weavon_lua::apply_filter_files(doc, &[label.as_str()], &environment, context)
+    if let Some((_, guard)) = &trusted {
+        environment.loader_guard = Some(guard.clone());
+    }
+    with_sandbox_deadline(sandboxed, context, |context| match &trusted {
+        Some((script, _)) => {
+            let filter = weavon_lua::LuaFilter {
+                path: &label,
+                source: &script.bytes,
+            };
+            weavon_lua::apply_filter(doc, &filter, &environment, context)
+        }
+        None => weavon_lua::apply_filter_files(doc, &[label.as_str()], &environment, context),
     })?;
     let milliseconds = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     crate::filter::report_progress(
@@ -357,26 +377,32 @@ pub fn run(
     Ok(())
 }
 
-/// `true` when a format name is a custom reader or writer script.
-pub fn is_script(format: &str) -> bool {
-    format.ends_with(".lua")
-}
-
-/// The script of a custom reader or writer: the path itself, else
-/// `custom/PATH` of the user data folder or `PANDOC_DATA_DIRS`. When none
-/// exists, the path stays, so that the error names it.
 #[cfg(feature = "lua")]
-fn find_custom(path: &str, data_dir: &str, extra_data_dirs: &[weavon::Text]) -> String {
-    if NativeHost.file_exists(path) {
-        return path.to_owned();
-    }
-    for dir in std::iter::once(data_dir).chain(extra_data_dirs.iter().map(weavon::Text::as_str)) {
-        let candidate = data_file(dir, "custom", path);
-        if NativeHost.file_exists(&candidate) {
-            return candidate;
+fn trusted_script(
+    settings: &Settings,
+    path: &str,
+) -> Option<(crate::native::trust::LuaScript, weavon_lua::LoaderGuard)> {
+    let trusted = settings.native.trusted.as_ref()?;
+    let script = trusted.lua_script(path)?.clone();
+    let rule = trusted.guard().clone();
+    let check = move |path: &str, kind: weavon_lua::LoadKind| {
+        use crate::native::trust::GuardDecision;
+        use weavon_lua::{LoadDecision, LoadKind};
+        match kind {
+            LoadKind::Native if rule.guards(path, &mut NativeHost) => {
+                LoadDecision::Refuse(String::new())
+            }
+            LoadKind::Native => LoadDecision::Outside,
+            LoadKind::Lua => match rule.load(path, &mut NativeHost) {
+                GuardDecision::Outside => LoadDecision::Outside,
+                GuardDecision::Load(bytes) => LoadDecision::Load(bytes),
+                GuardDecision::Refuse(message) => LoadDecision::Refuse(message),
+            },
         }
-    }
-    path.to_owned()
+    };
+    let guard =
+        weavon_lua::LoaderGuard::new(trusted.guard().identity(), std::sync::Arc::new(check));
+    Some((script, guard))
 }
 
 /// The largest script file that the program reads: the input limit of the
@@ -409,13 +435,26 @@ pub fn load_custom(
     options: Options<'_>,
     context: &mut Context,
 ) -> Result<CustomScript> {
-    let file = find_custom(path, data_dir, &context.state.data_dirs);
-    let source = weavon_lua::read_script(&file, max_script_bytes(context))?;
+    let trusted = trusted_script(settings, path);
+    let (file, source) = match &trusted {
+        Some((script, _)) => (script.file.clone(), script.bytes.to_vec()),
+        None => {
+            let file = find(
+                weavon::config::ScriptKind::Custom,
+                path,
+                data_dir,
+                &context.state.data_dirs,
+            );
+            let source = weavon_lua::read_script(&file, max_script_bytes(context))?;
+            (file, source)
+        }
+    };
     let script = weavon_lua::LuaFilter {
         path: &file,
         source: &source,
     };
-    let environment = environment("", settings, data_dir, options, context);
+    let mut environment = environment("", settings, data_dir, options, context);
+    environment.loader_guard = trusted.map(|(_, guard)| guard);
     let sandboxed = environment.mode == weavon_lua::Mode::Sandboxed;
     let filter_api = settings.native.effective_filter_api();
     let _api = crate::filter::scope_lua_api_version(filter_api);

@@ -1,7 +1,6 @@
 //! Bloom filter of known LaTeX control words.
 
 const KNOWN_WORDS: &[&str] = &[
-    // starts_block / is_latex_block_only / is_block_only / sectioning_level
     "begin",
     "end",
     "textcolor",
@@ -419,5 +418,15 @@ mod filter_tests {
         assert!(!is_maybe_known_word_for(b"textbar", true));
         assert!(!is_maybe_known_word_for(b"tightlist", false));
         assert!(!is_maybe_known_word_for(b"NormalTok", false));
+    }
+
+    #[test]
+    fn each_sectioning_name_is_a_known_word() {
+        for (name, _) in crate::parse::SectionUnit::NAMES {
+            assert!(
+                KNOWN_WORDS.contains(&name),
+                "{name:?} is not in KNOWN_WORDS"
+            );
+        }
     }
 }

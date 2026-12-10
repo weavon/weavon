@@ -13,6 +13,7 @@ use std::borrow::Cow;
 use std::cell::RefCell;
 use std::sync::Arc;
 
+use weavon_archive::xml::{escape_xml_text_quot, is_illegal_xml_1_0_char};
 use weavon_ast::{
     Attr, Block, Caption, Inline, ListAttributes, ListNumberDelim, ListNumberStyle, MetaValue,
     Pandoc,
@@ -849,7 +850,7 @@ fn code_text(value: &str, tab_stop: usize, at_start: bool) -> String {
             spaces += advance;
             continue;
         }
-        if ch != '\0' && is_illegal_xml_char(ch) {
+        if ch != '\0' && is_illegal_xml_1_0_char(ch) {
             continue;
         }
         if spaces > 0 {
@@ -865,38 +866,16 @@ fn code_text(value: &str, tab_stop: usize, at_start: bool) -> String {
         at_start = false;
         column += 1;
         if ch != '\0' {
-            push_escaped(&mut out, ch);
+            escape_xml_text_quot(ch.encode_utf8(&mut [0; 4]), &mut out);
         }
     }
     out
 }
 
-fn is_illegal_xml_char(ch: char) -> bool {
-    matches!(
-        ch,
-        '\0'..='\u{8}' | '\u{b}' | '\u{c}' | '\u{e}'..='\u{1f}' | '\u{fffe}' | '\u{ffff}'
-    )
-}
-
 fn escaped(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
-    for ch in value.chars() {
-        push_escaped(&mut out, ch);
-    }
+    escape_xml_text_quot(value, &mut out);
     out
-}
-
-fn push_escaped(out: &mut String, ch: char) {
-    if is_illegal_xml_char(ch) {
-        return;
-    }
-    match ch {
-        '&' => out.push_str("&amp;"),
-        '<' => out.push_str("&lt;"),
-        '>' => out.push_str("&gt;"),
-        '"' => out.push_str("&quot;"),
-        _ => out.push(ch),
-    }
 }
 
 fn attribute(name: &str, value: &str) -> String {

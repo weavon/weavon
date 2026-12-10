@@ -560,7 +560,8 @@ impl Html<'_> {
         match image_element(&target.url) {
             "img" => {
                 // An `alt` pair takes the place of the description.
-                if !content.is_empty() && attr.get("alt").is_none() {
+                let epub = matches!(self.version, Version::Epub2 | Version::Epub3);
+                if (epub || !content.is_empty()) && attr.get("alt").is_none() {
                     attrs.push(("alt".to_owned(), (stringify(content)).into_string()));
                 }
                 self.void("img", &attrs);
@@ -623,7 +624,10 @@ impl Html<'_> {
                     ("style".to_owned(), "vertical-align:middle".to_owned()),
                     (
                         "src".to_owned(),
-                        format!("{url}{}", url_encode(&format!("{style} {tex}"))),
+                        format!(
+                            "{url}{}",
+                            crate::shared::url_encode(&format!("{style} {tex}"))
+                        ),
                     ),
                     ("alt".to_owned(), tex.to_owned()),
                     ("title".to_owned(), tex.to_owned()),
@@ -766,28 +770,17 @@ fn image_element(url: &str) -> &'static str {
         Some(authority) => authority.split_once('/').map_or("", |(_, path)| path),
         None => path,
     };
-    let extension = path
+    let kind = path
         .rsplit('/')
         .next()
-        .and_then(|name| name.rsplit_once('.'));
-    match extension
-        .map(|(_, ext)| ext.to_ascii_lowercase())
-        .as_deref()
-    {
-        Some(
-            "3g2" | "3gp" | "3gpp" | "asf" | "asx" | "avi" | "f4v" | "flv" | "m4v" | "mkv" | "mov"
-            | "mp4" | "mpeg" | "mpg" | "ogv" | "qt" | "vob" | "webm" | "wmv",
-        ) => "video",
-        Some(
-            "aac" | "aif" | "aifc" | "aiff" | "au" | "caf" | "flac" | "m4a" | "mid" | "midi"
-            | "mka" | "mp2" | "mp3" | "mpga" | "oga" | "ogg" | "opus" | "ra" | "ram" | "rm" | "snd"
-            | "spx" | "wav" | "weba" | "wma",
-        ) => "audio",
-        Some(
-            "bin" | "docx" | "html" | "m3u" | "m3u8" | "mts" | "ogx" | "pdf" | "rmvb" | "rtx"
-            | "swf" | "ts" | "txt" | "xml" | "zip",
-        ) => "embed",
-        _ => "img",
+        .and_then(|name| name.rsplit_once('.'))
+        .and_then(|(_, ext)| weavon_archive::mime::by_extension(ext));
+    match kind {
+        Some(mime) if mime.starts_with("image/") => "img",
+        Some(mime) if mime.starts_with("video/") => "video",
+        Some(mime) if mime.starts_with("audio/") => "audio",
+        Some(_) => "embed",
+        None => "img",
     }
 }
 
@@ -870,17 +863,4 @@ pub(super) fn obfuscate(text: &str) -> String {
             }
         })
         .collect()
-}
-
-/// Percent-encodes each byte that is not an unreserved URL character.
-fn url_encode(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for byte in text.bytes() {
-        if byte.is_ascii_alphanumeric() || b"-_.~".contains(&byte) {
-            out.push(char::from(byte));
-        } else {
-            out.push_str(&format!("%{byte:02X}"));
-        }
-    }
-    out
 }

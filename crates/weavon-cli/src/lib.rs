@@ -55,17 +55,7 @@ pub(crate) fn opt_err_fmt(args: std::fmt::Arguments<'_>) -> Error {
     Error::Option(std::fmt::format(args).into())
 }
 
-#[cold]
-#[inline(never)]
-pub(crate) fn app_err(msg: &str) -> Error {
-    Error::App(msg.into())
-}
-
-#[cold]
-#[inline(never)]
-pub(crate) fn app_err_fmt(args: std::fmt::Arguments<'_>) -> Error {
-    Error::App(std::fmt::format(args).into())
-}
+pub(crate) use weavon::error::{app_err, app_err_fmt};
 
 #[cold]
 #[inline(never)]
@@ -804,8 +794,13 @@ fn run_native_with_origin(
     compat_explicit: bool,
     allow_subcommand_hint: bool,
 ) -> Result<i32> {
-    let (run, after_separator) =
-        native_settings_with_origin(program, rest, compat_explicit, &mut weavon::NativeHost)?;
+    let (run, after_separator) = native_settings_with_origin(
+        program,
+        rest,
+        compat_explicit,
+        native::config::ProjectConfig::Find,
+        &mut weavon::NativeHost,
+    )?;
     match run {
         NativeRun::Exit(code) => Ok(code),
         NativeRun::Convert(settings, positional) => {
@@ -836,15 +831,17 @@ pub(crate) enum NativeRun {
 pub(crate) fn native_settings(
     program: &str,
     rest: &[String],
+    project: native::config::ProjectConfig,
     host: &mut dyn weavon::Host,
 ) -> Result<NativeRun> {
-    Ok(native_settings_with_origin(program, rest, false, host)?.0)
+    Ok(native_settings_with_origin(program, rest, false, project, host)?.0)
 }
 
 fn native_settings_with_origin(
     program: &str,
     rest: &[String],
     compat_explicit: bool,
+    project: native::config::ProjectConfig,
     host: &mut dyn weavon::Host,
 ) -> Result<(NativeRun, bool)> {
     let parsed = opts::parse_with_native(rest, native::native_options());
@@ -861,43 +858,23 @@ fn native_settings_with_origin(
         run_info(&cli::InfoCommand::HelpAll, program, &base)?;
         return Ok((NativeRun::Exit(0), false));
     }
-    let config = native::config::load(
-        &base.native,
-        sandbox_requested(&parsed),
-        &parsed.positional,
-        host,
-    )?
-    .and_then(|(config, trusted)| {
-        // Do not let an auto-discovered multi-target book/project weavon.yaml
-        // hijack or emit trust warnings on unrelated one-off conversions.
-        if base.native.config.is_none()
-            && base.native.profile.is_none()
-            && !base.native.print_config
-            && config.is_multi_target()
-        {
-            return None;
-        }
-        Some(if trusted {
-            // `x_include` files of a trusted project can be anywhere in
-            // the folder of the project file.
-            if base.native.include_root.is_none() {
-                base.native.include_root = config
-                    .config_path
-                    .as_deref()
-                    .map(native::config::parent_folder);
-            }
-            config
-        } else {
-            native::config::restrict(config)
-        })
+    let applied = native::config::select(project, &base.native, &parsed, host)?;
+    let plain = applied.as_ref().map(|_| base.clone());
+    let mut config_to = None;
+    let mut include_root = None;
+    let config = applied.map(|applied| {
+        config_to = native::config::ConfigTo::of(&applied);
+        base.native.trusted = applied.scripts;
+        include_root = applied.include_root;
+        applied.config
     });
-    let plain = config.as_ref().map(|_| base.clone());
-    let mut deferred_config_to = None;
     if let Some(config) = &config {
-        native::config::apply(config, &mut base);
-        if base.native.profile.is_none() {
-            deferred_config_to = base.to.take();
+        let cwd = host.working_directory().ok();
+        native::config::apply(config, &mut base, cwd.as_ref().map(|cwd| cwd.as_str()));
+        if base.native.include_root.is_none() {
+            base.native.include_root = include_root;
         }
+        base.to = None;
         // Clear repeatable CLI attachment lists before re-applying CLI native
         // flags so attachments are not duplicated on the second pass.
         base.native.pdf_prepend.clear();
@@ -912,17 +889,14 @@ fn native_settings_with_origin(
     };
     let (mut settings, mut command) = apply_actions(&parsed, base, &mut env)?;
     if settings.to.is_none()
-        && let Some(config_to) = deferred_config_to
+        && let Some(config_to) = config_to
     {
-        let inferred_from_output = settings
+        let output_format = settings
             .output_file
             .as_deref()
             .filter(|path| *path != "-")
-            .and_then(convert::format_from_extension)
-            .is_some();
-        if !inferred_from_output {
-            settings.to = Some(config_to);
-        }
+            .and_then(convert::format_from_extension);
+        settings.to = config_to.resolve(output_format);
     }
     // A defaults file can turn on the sandbox. The project file then does
     // not apply.
@@ -962,7 +936,7 @@ pub(crate) fn native_host(settings: &Settings, inputs: &[String]) -> weavon::Con
 
 /// Returns `true` when the command line turns on the sandbox: the last
 /// `--sandbox` option has no value or a value other than `false`.
-fn sandbox_requested(parsed: &opts::Parsed) -> bool {
+pub(crate) fn sandbox_requested(parsed: &opts::Parsed) -> bool {
     parsed
         .actions
         .iter()

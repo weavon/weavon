@@ -1,4 +1,5 @@
 use super::*;
+use weavon_core::shared::read_as_int as decimal_wrapping;
 
 /// The longest pending macro expansion that an environment with a
 /// fallback copies, so that the copies stay linear in the input.
@@ -13,7 +14,7 @@ struct Snapshot {
     pub(super) last_origin: Option<Origin>,
     pub(super) recorders: Vec<usize>,
     pub(super) quote_kinds: usize,
-    pub(super) sections: [u64; 6],
+    pub(super) sections: SectionCounter,
     /// The source span key of the `\begin`; `None` for a token of a
     /// macro expansion. Copies of tokens keep the source spans.
     source_position: Option<(u32, u32)>,
@@ -755,25 +756,6 @@ fn list_label(label: &str) -> (ListNumberStyle, ListNumberDelim) {
     (style, delim)
 }
 
-/// An optional `-` and decimal digits, read as a 64-bit number that wraps.
-fn decimal_wrapping(text: &str) -> Option<i64> {
-    let (negative, digits) = match text.strip_prefix('-') {
-        Some(rest) => (true, rest),
-        None => (false, text),
-    };
-    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
-        return None;
-    }
-    let value = digits.bytes().fold(0i64, |value, b| {
-        value.wrapping_mul(10).wrapping_add(i64::from(b - b'0'))
-    });
-    Some(if negative {
-        value.wrapping_neg()
-    } else {
-        value
-    })
-}
-
 /// The first command of an `enumerate`, as its start number reads it.
 enum Counter {
     /// No `\setcounter` comes first.
@@ -985,7 +967,9 @@ impl<'a, 'c> ColdRef<'_, 'a, 'c> {
                     name_in(rest.take(64), self.input, &self.pool)
                         .is_some_and(|name| !is_inline_environment(&name))
                 } else {
-                    sectioning_level(name).is_some() || is_meta_command(name) || name == "rule"
+                    SectionUnit::from_name(name).is_some()
+                        || is_meta_command(name)
+                        || name == "rule"
                 }
             }),
             _ => false,

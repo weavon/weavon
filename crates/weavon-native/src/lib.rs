@@ -171,7 +171,7 @@ mod tests {
         }
     }
 
-    // Each expected string is from Pandoc 3.13.
+    // Each expected string is from Pandoc.
     #[test]
     fn standalone_output_at_30_columns() {
         let expected = "Pandoc\n  Meta\n    { unMeta =\n        fromList\n          [ ( \"title\"\n            , MetaInlines\n                [ Str \"T\" ]\n            )\n          ]\n    }\n  [ Para\n      [ Str \"x\"\n      , Space\n      , Str \"y\"\n      ]\n  ]\n";
@@ -463,7 +463,7 @@ mod tests {
                 _ => String::new(),
             }
         };
-        // Each expected string is from `pandoc -f native -t native` (Pandoc 3.13).
+        // Each expected string is from `pandoc -f native -t native`.
         let cases = [
             ("0x8000000000000000", "9.223372036854776e18"),
             ("0xFFFFFFFFFFFFFFFF", "1.8446744073709552e19"),
@@ -506,7 +506,7 @@ mod tests {
 
     #[test]
     fn upper_case_hex_and_octal_escapes() {
-        // From Pandoc 3.13.
+        // From Pandoc.
         for (input, expected) in [
             (r#"Str "\X41""#, "A"),
             (r#"Str "\X4a""#, "J"),

@@ -18,8 +18,8 @@ Measured results are in [the benchmark tables](docs/BENCHMARKS.md#weavon-v030).
 - Target <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> in compatibility mode. `pandoc --version` prints
   `pandoc <!-- fact:pandoc_version_num -->3.14<!-- /fact -->`, and `PANDOC_VERSION` is <!-- fact:pandoc_version_num -->3.14<!-- /fact -->. `--compat=pandoc-3.13` stays
   as an alias of `--compat=pandoc-<!-- fact:pandoc_version_num -->3.14<!-- /fact -->`, so <!-- facts:history-start -->v0.2.0<!-- facts:history-end --> scripts keep working.
-- Match <!-- fact:conformance_of -->66,826 of 66,872<!-- /fact --> non-skipped baseline units of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->
-  (<!-- fact:conformance_pct -->99.93%<!-- /fact -->). Of these, <!-- fact:conformance_byte_identical -->65,958<!-- /fact --> units are byte-identical. The other <!-- fact:conformance_deliberate -->46<!-- /fact --> units
+- Match <!-- fact:conformance_of -->66,997 of 67,022<!-- /fact --> non-skipped baseline units of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->
+  (<!-- fact:conformance_pct -->99.96%<!-- /fact -->). Of these, <!-- fact:conformance_byte_identical -->66,864<!-- /fact --> units are byte-identical. The other <!-- fact:conformance_deliberate -->25<!-- /fact --> units
   differ on purpose, and the conformance harness shows 0 regressions.
 - Support the `PANDOC_DATA_DIRS` lookup order for templates, filters,
   defaults, metadata, reference documents, and CSL styles.
@@ -167,7 +167,7 @@ Measured results are in [the benchmark tables](docs/BENCHMARKS.md#weavon-v030).
   works. Source installs skip Zopfli compression unless `WEAVON_ZOPFLI=1` is
   set, so they build fast.
 - Lower the minimum supported Rust version (MSRV) from 1.99 to <!-- fact:msrv -->1.88<!-- /fact --> across
-  all <!-- fact:crates -->61<!-- /fact --> workspace crates, WebAssembly, and Python and Node.js native
+  all 61 workspace crates, WebAssembly, and Python and Node.js native
   bindings.
 
 ### Command line

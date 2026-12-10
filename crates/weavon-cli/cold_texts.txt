@@ -14,7 +14,6 @@ Options:
       --output-dir DIR     The output folder (default: output-dir in weavon.yaml or dist).
       --target TARGETS     Targets to build for a weavon.yaml project (all or comma list).
       --config PATH        Use a specific weavon.yaml project file.
-      --trust-config       Trust paths, styles, templates and filters of weavon.yaml.
   -f, --from FORMAT        The input format. The default comes from each
                            file extension.
   -t, --to FORMAT          The output format. The default is html.
@@ -117,7 +116,6 @@ or 'weavon help COMMAND' (or 'weavon COMMAND --help') for command help.
   --base-url=URL                       Resolve relative links and images against URL
   --profile=NAME                       Apply a profile from weavon.yaml
   --config=PATH                        Use a specific weavon.yaml project file
-  --trust-config                       Trust paths, styles, templates, and filters in weavon.yaml
   --print-config                       Show resolved settings and where each came from
   --no-config                          Ignore weavon.yaml project files
   --output-dir=DIR                     Convert multiple inputs in parallel into DIR
@@ -177,12 +175,10 @@ profiles:
   llm:
     to: llm-markdown
     standalone: false
-    clean: true
 weavon.yamltitle: "Deterministic Single-Binary Document Pipelines"
 author: ["A. Researcher", "B. Engineer"]
 from: markdown+x_crossref
 chapters: [paper.md]
-bibliography: refs.bib
 citeproc: true
 number-sections: true
 targets:
@@ -191,6 +187,7 @@ targets:
     standard: "pdfa-2u,pdfua-1"
   html: {}
 paper.md---
+bibliography: refs.bib
 abstract: |
   We describe a deterministic document pipeline that compiles Markdown,
   math, cross-references and citations into archival PDF and HTML.
@@ -307,9 +304,12 @@ chapters: [slides.md]
 targets:
   pdf:
     preset: slides
-  html:
-    css: "div.notes { display: none; }"
-slides.md## Agenda
+  html: {}
+slides.md```{=html}
+<style>div.notes { display: none; }</style>
+```
+
+## Agenda
 
 Platform milestones, pipeline throughput and next-quarter roadmap.
 

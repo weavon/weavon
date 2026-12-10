@@ -6,11 +6,12 @@
 use std::sync::Arc;
 
 use weavon_ast::{Pandoc, Text};
-use weavon_core::{
-    CompatMode, Context, FormatSpec, Reader, ReaderOptions, Result, Sources, TextReader, Writer,
-};
 #[cfg(feature = "format-markdown")]
-use weavon_core::{TemplateWriter, WriterOptions};
+use weavon_core::TemplateWriter;
+use weavon_core::{
+    CompatMode, Context, Error, Extension, FormatSpec, Output, Reader, ReaderOptions, Result,
+    SniffedFormat, Sources, TextReader, Writer, WriterOptions, default_extensions,
+};
 #[cfg(feature = "format-markdown")]
 use weavon_markdown_writer::SsgDialect;
 
@@ -210,6 +211,12 @@ pub fn format_spec_with_mode(spec: &str, mode: CompatMode) -> FormatSpec {
     FormatSpec::parse(spec)
 }
 
+/// Returns `true` when a format name is a custom Lua reader or writer
+/// script, for example `custom.lua`.
+pub fn is_lua_script(name: &str) -> bool {
+    name.ends_with(".lua")
+}
+
 /// Returns `true` for a reader or writer name that only native mode knows.
 pub fn is_native_only_format(name: &str) -> bool {
     NATIVE_READERS.contains(&name) || NATIVE_WRITERS.contains(&name)
@@ -249,6 +256,29 @@ pub fn writer_with_mode(name: &str, mode: CompatMode) -> Option<Writer> {
         return Some(writer);
     }
     writer(name)
+}
+
+/// Writes a document with the native-mode writer of `name`, its default
+/// extensions, `extra` and the native features.
+///
+/// # Errors
+///
+/// Gives [`Error::UnknownWriter`] for a name with no writer, or the error of the writer.
+pub fn write_native(
+    doc: &Pandoc,
+    name: &str,
+    extra: Option<Extension>,
+    context: &mut Context,
+) -> Result<Output> {
+    let writer = writer_with_mode(name, CompatMode::Native)
+        .ok_or_else(|| Error::UnknownWriter(name.into()))?;
+    let mut options = WriterOptions::default();
+    options.extensions = default_extensions(name);
+    options.native_features = true;
+    if let Some(extension) = extra {
+        options.extensions.enable(extension);
+    }
+    writer.write(doc, &options, context)
 }
 
 /// Reads HTML and keeps only the main article (`--main-content`).
@@ -350,6 +380,203 @@ fn native_writer(name: &str) -> Option<Writer> {
             weavon_markdown_writer::write_ssg_markdown(doc, dialect, options, context)
         },
     ))))
+}
+
+/// Returns `true` when `input` starts with `http://` or `https://` in any
+/// case, has more text after the scheme, and has no white space or ASCII
+/// control character. A file name such as `http://host/a b.md` is a local
+/// file.
+pub fn is_http_url(input: &str) -> bool {
+    if input.contains(|c: char| c.is_ascii_control() || c.is_whitespace()) {
+        return false;
+    }
+    ["http://", "https://"].iter().any(|scheme| {
+        input
+            .get(..scheme.len())
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case(scheme))
+            && input.len() > scheme.len()
+    })
+}
+
+/// The file extensions that <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> maps to a format, checked with the
+/// oracle. A digit extension from `.1` to `.9` is `man`.
+const EXTENSION_FORMATS: [(&str, &str); 63] = [
+    ("adoc", "asciidoc"),
+    ("asciidoc", "asciidoc"),
+    ("bib", "biblatex"),
+    ("context", "context"),
+    ("csv", "csv"),
+    ("ctx", "context"),
+    ("db", "docbook"),
+    ("dj", "djot"),
+    ("djvu", "djvu"),
+    ("doc", "doc"),
+    ("docx", "docx"),
+    ("dokuwiki", "dokuwiki"),
+    ("epub", "epub"),
+    ("fb2", "fb2"),
+    ("fodt", "fodt"),
+    ("htm", "html"),
+    ("html", "html"),
+    ("icml", "icml"),
+    ("ipynb", "ipynb"),
+    ("json", "json"),
+    ("latex", "latex"),
+    ("lhs", "markdown+lhs"),
+    ("ltx", "latex"),
+    ("markdown", "markdown"),
+    ("markua", "markua"),
+    ("md", "markdown"),
+    ("mdown", "markdown"),
+    ("mdwn", "markdown"),
+    ("mkd", "markdown"),
+    ("mkdn", "markdown"),
+    ("ms", "ms"),
+    ("muse", "muse"),
+    ("native", "native"),
+    ("odf", "odf"),
+    ("odp", "odp"),
+    ("ods", "ods"),
+    ("odt", "odt"),
+    ("opml", "opml"),
+    ("org", "org"),
+    ("pdf", "pdf"),
+    ("pod", "pod"),
+    ("pptx", "pptx"),
+    ("ris", "ris"),
+    ("roff", "ms"),
+    ("rst", "rst"),
+    ("rtf", "rtf"),
+    ("s5", "s5"),
+    ("t2t", "t2t"),
+    ("tei", "tei"),
+    ("tex", "latex"),
+    ("texi", "texinfo"),
+    ("texinfo", "texinfo"),
+    ("text", "markdown"),
+    ("textile", "textile"),
+    ("tsv", "tsv"),
+    ("txt", "markdown"),
+    ("typ", "typst"),
+    ("wiki", "mediawiki"),
+    ("xhtml", "html"),
+    ("xls", "xls"),
+    ("xlsx", "xlsx"),
+    ("xml", "xml"),
+    ("zip", "zip"),
+];
+
+/// Returns the format of a file name from its extension, as Pandoc guesses
+/// it.
+///
+/// For an `http://` or `https://` URL, the extension of the URL path counts,
+/// with no `?query` and no `#fragment`. A root URL (`http://host` or
+/// `http://host/`) is `html`.
+pub fn format_from_extension(path: &str) -> Option<&'static str> {
+    let path = if is_http_url(path) {
+        let path = path.split(['#', '?']).next().unwrap_or(path);
+        let after_scheme = path.split_once("://").map_or("", |(_, rest)| rest);
+        match after_scheme.find('/').map(|slash| &after_scheme[slash..]) {
+            None | Some("/") => return Some("html"),
+            Some(url_path) => url_path,
+        }
+    } else {
+        path
+    };
+    let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
+    let extension = name.rsplit_once('.')?.1.to_ascii_lowercase();
+    if matches!(extension.as_bytes(), [b'1'..=b'9']) {
+        return Some("man");
+    }
+    EXTENSION_FORMATS
+        .iter()
+        .find(|(known, _)| *known == extension)
+        .map(|&(_, format)| format)
+}
+
+/// Returns the format of the file extension of `name` when native mode has
+/// a reader for it.
+pub fn native_extension_format(name: &str) -> Option<&'static str> {
+    format_from_extension(name).filter(|format| {
+        let spec = format_spec_with_mode(format, CompatMode::Native);
+        reader_with_mode(&spec.name, CompatMode::Native).is_some()
+    })
+}
+
+/// Returns the reader of an input in native mode when no format is given.
+///
+/// The file extension decides when native mode has a reader for its format.
+/// Else [`native_content_format`] decides. An empty `name` is standard input.
+///
+/// # Errors
+///
+/// The refusal of a compound file.
+pub fn native_input_format(name: &str, bytes: &[u8]) -> Result<&'static str> {
+    match native_extension_format(name) {
+        Some(format) => Ok(format),
+        None => native_content_format(name, bytes).map(|found| found.format),
+    }
+}
+
+/// Returns the format of the content of the input `name`. A compound file
+/// that no reader takes, for example a `.doc` or `.ppt` file, gets
+/// [`weavon_core::cfb::refusal`].
+///
+/// # Errors
+///
+/// The refusal of a compound file.
+pub fn native_content_format(name: &str, bytes: &[u8]) -> Result<SniffedFormat> {
+    if let Some(file) = weavon_core::cfb::sniff(bytes) {
+        return Err(weavon_core::cfb::refusal(file, name));
+    }
+    Ok(weavon_core::sniff_format(bytes))
+}
+
+#[cfg(test)]
+mod extension_tests {
+    use super::{format_from_extension, is_http_url};
+
+    #[test]
+    fn extensions_select_formats_as_pandoc_does() {
+        for (file, format) in [
+            ("a.JSON", Some("json")),
+            ("d.d/a.md", Some("markdown")),
+            ("a.1", Some("man")),
+            ("a.9", Some("man")),
+            ("a.0", None),
+            ("a.12", None),
+            ("a.adoc", Some("asciidoc")),
+            ("a.bib", Some("biblatex")),
+            ("a.ctx", Some("context")),
+            ("a.XHTML", Some("html")),
+            ("a.roff", Some("ms")),
+            ("a.texi", Some("texinfo")),
+            ("a.lhs", Some("markdown+lhs")),
+            ("a.DOC", Some("doc")),
+            ("a.xls", Some("xls")),
+            ("a.djvu", Some("djvu")),
+            ("a.zip", Some("zip")),
+            ("a.ppt", None),
+            ("a.mdtxt", None),
+            ("noextension", None),
+            ("https://example.com", Some("html")),
+            ("https://example.com/", Some("html")),
+            ("https://example.com/a.md?x=1.rst#y.tex", Some("markdown")),
+        ] {
+            assert_eq!(format_from_extension(file), format, "{file}");
+        }
+    }
+
+    #[test]
+    fn detects_http_and_https_urls() {
+        assert!(is_http_url("http://example.com"));
+        assert!(is_http_url("HTTPS://EXAMPLE.COM/a"));
+        assert!(!is_http_url("http://"));
+        assert!(!is_http_url("https://"));
+        assert!(!is_http_url("http://host/a b.md"));
+        assert!(!is_http_url("file:///etc/passwd"));
+        assert!(!is_http_url("-"));
+    }
 }
 
 #[cfg(all(test, feature = "all-formats"))]

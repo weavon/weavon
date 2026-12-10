@@ -162,6 +162,7 @@ covers = ["opt:output"]
 
 [[case]]
 id = "guess-output-docx"
+oracle_data = ["reference.docx"]
 capture_files = {zip = ["out.docx"]}
 cmd = ["-f", "json", "-o", "out.docx"]
 input = "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[]}"

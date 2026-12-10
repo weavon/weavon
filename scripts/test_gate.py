@@ -168,7 +168,7 @@ class FontMetricsTests(GateTestCase):
 
 class WorkflowAuditTests(GateTestCase):
     def _seed_workflows(self, root: Path) -> None:
-        for rel in [*gate.GATE_SCRIPTS, *gate.GATE_WORKFLOWS]:
+        for rel in [*gate.GATE_SCRIPTS, *gate.GATE_WORKFLOWS, *{key[0] for key in gate.workflow_audit.NON_CHECK_STEPS}]:
             src = gate.ROOT / rel
             dst = root / rel
             dst.parent.mkdir(parents=True, exist_ok=True)
@@ -704,6 +704,18 @@ class FactsAndOracleStampsTests(GateTestCase):
             reason = self.assertFails(reason)
             self.assertIn("failed", reason)
 
+    @planted_fault("record-labels")
+    def test_record_labels_fails_when_a_record_check_fails_or_does_not_run(self) -> None:
+        ctx = gate.GateContext(root=gate.ROOT, profile="quick")
+        with mock.patch.object(gate, "run_cmd", return_value=(101, "spec/x.json has an old label\nFAILED\n")):
+            self.assertIn("failed", self.assertFails(gate.check_record_labels(ctx)))
+        fewer = f"test result: ok. {gate.RECORD_TEST_COUNT - 1} passed; 0 failed\n"
+        with mock.patch.object(gate, "run_cmd", return_value=(0, fewer)):
+            self.assertIn("did not all run", self.assertFails(gate.check_record_labels(ctx)))
+        every = f"test result: ok. {gate.RECORD_TEST_COUNT} passed; 0 failed\n"
+        with mock.patch.object(gate, "run_cmd", return_value=(0, every)):
+            self.assertEqual(gate.check_record_labels(ctx), gate.PASSED)
+
     @planted_fault("oracle-stamps")
     def test_oracle_stamps_fails_when_test_missing_or_failing(self) -> None:
         ctx = gate.GateContext(root=gate.ROOT, profile="release")
@@ -1039,6 +1051,65 @@ def _cargo_crate(root: Path, name: str, lib_rs: str) -> None:
     (root / "src/lib.rs").write_text(lib_rs, encoding="utf-8")
     shutil.copy2(gate.ROOT / "rust-toolchain.toml", root / "rust-toolchain.toml")
     subprocess.run(["cargo", "generate-lockfile", "--offline"], cwd=root, check=True, capture_output=True)
+
+
+@unittest.skipIf(shutil.which("cargo") is None, "cargo is not on PATH")
+class BindingLocksTests(GateTestCase):
+    LOCK_WITH_REGISTRY_CRATE = (
+        'version = 4\n\n[[package]]\nname = "b"\nversion = "0.1.0"\ndependencies = ["bitflags"]\n\n'
+        '[[package]]\nname = "bitflags"\nversion = "2.13.2"\n'
+        'source = "registry+https://github.com/rust-lang/crates.io-index"\n'
+        'checksum = "3ded4057c258ba199e2d26386d3af3780957ecaee6c4ef4041c6b4b8b97c0b06"\n'
+    )
+
+    def _run(self, root: Path) -> gate.Result:
+        return gate.check_binding_locks(gate.GateContext(root=root, profile="precheck"))
+
+    def test_the_lock_files_of_this_repository_are_not_stale(self) -> None:
+        result = self._run(gate.ROOT)
+        self.assertIsNot(result.status, gate.Status.FAIL, result.reason)
+
+    def test_current_lock_file_passes(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="weavon-binding-locks-") as tmp:
+            root = Path(tmp)
+            _cargo_crate(root / "bindings/x/native", "b", "")
+            self.assertPasses(self._run(root))
+
+    @planted_fault("binding-locks")
+    def test_planted_fault_stale_lock_file_fails_with_the_path_and_the_cargo_error(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="weavon-binding-locks-") as tmp:
+            root = Path(tmp)
+            native = root / "bindings/x/native"
+            _cargo_crate(native, "b", "")
+            manifest = native / "Cargo.toml"
+            manifest.write_text(manifest.read_text(encoding="utf-8").replace('"0.1.0"', '"0.2.0"'), encoding="utf-8")
+            reason = self.assertFails(self._run(root))
+            self.assertIn("bindings/x/native/Cargo.toml", reason)
+            self.assertIn("cannot update the lock file", reason)
+
+    @planted_fault("binding-locks")
+    def test_planted_fault_crate_missing_from_the_cargo_cache_skips_and_names_the_fix(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="weavon-binding-locks-") as tmp, \
+                tempfile.TemporaryDirectory(prefix="weavon-empty-cargo-home-") as empty_home:
+            root = Path(tmp)
+            native = root / "bindings/x/native"
+            _cargo_crate(native, "b", "")
+            (native / "Cargo.toml").write_text(
+                '[package]\nname = "b"\nversion = "0.1.0"\nedition = "2021"\n\n'
+                '[dependencies]\nbitflags = "2.13.2"\n\n[workspace]\n',
+                encoding="utf-8",
+            )
+            (native / "Cargo.lock").write_text(self.LOCK_WITH_REGISTRY_CRATE, encoding="utf-8")
+            with mock.patch.dict(gate.os.environ, {"CARGO_HOME": empty_home}):
+                reason = self.assertSkips(self._run(root))
+            self.assertIn("bindings/x/native/Cargo.toml", reason)
+            self.assertIn("cargo fetch --locked --manifest-path bindings/x/native/Cargo.toml", reason)
+
+    @planted_fault("binding-locks")
+    def test_planted_fault_no_lock_file_to_check_fails(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="weavon-binding-locks-") as tmp:
+            reason = self.assertFails(self._run(Path(tmp)))
+            self.assertIn("bindings/", reason)
 
 
 @unittest.skipIf(shutil.which("cargo") is None, "cargo is not on PATH")
@@ -1431,6 +1502,67 @@ class RepositoryPlantedFaultTests(GateTestCase):
             reason = self.assertFails(gate.CHECKS_BY_NAME["issues-tidy"].run(gate.GateContext(root=root, profile="ci", log_path=root / "log")))
         self.assertIn("issues_tidy.py --check", reason)
 
+    @planted_fault("generated-files")
+    def test_planted_fault_hand_edit_of_a_generated_table(self) -> None:
+        stored = ("crates/weavon-core/src/shared/html_attributes.rs", "crates/weavon-html/src/attributes.rs", "crates/weavon-data/data/srgb_v2.icc")
+        with tempfile.TemporaryDirectory(prefix="weavon-generated-") as tmp:
+            root = Path(tmp)
+            for rel in (*gate.GENERATOR_CHECKS, *stored, *(rel for pair in gate.COPIED_FILES for rel in pair)):
+                (root / rel).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(gate.ROOT / rel, root / rel)
+            ctx = gate.GateContext(root=root, profile="ci", log_path=root / "log")
+            self.assertPasses(gate.CHECKS_BY_NAME["generated-files"].run(ctx))
+            table = root / "crates/weavon-html/src/attributes.rs"
+            table.write_text(table.read_text(encoding="utf-8").replace('    "title",\n', ""), encoding="utf-8")
+            reason = self.assertFails(gate.CHECKS_BY_NAME["generated-files"].run(ctx))
+        self.assertEqual(reason, "a stored file differs from the output of crates/weavon-html/tools/attributes.py")
+
+    @planted_fault("generated-files")
+    def test_planted_fault_old_copy_of_a_source_file(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="weavon-copies-") as tmp:
+            root = Path(tmp)
+            for rel in (rel for pair in gate.COPIED_FILES for rel in pair):
+                (root / rel).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(gate.ROOT / rel, root / rel)
+            self.assertEqual(gate.stale_copies(root), [])
+            source = root / "crates/weavon-wasm/js/weavon.d.ts"
+            source.write_text(source.read_text(encoding="utf-8") + "export type Planted = 1;\n", encoding="utf-8")
+            (root / "bindings/node/core.mjs").unlink()
+            self.assertEqual(
+                gate.stale_copies(root),
+                [
+                    "cp crates/weavon-wasm/js/weavon.mjs bindings/node/core.mjs",
+                    "cp crates/weavon-wasm/js/weavon.d.ts bindings/node/core.d.ts",
+                ],
+            )
+            with mock.patch.object(gate, "run_cmd", return_value=(0, "")):
+                reason = self.assertFails(gate.check_generated_files(gate.GateContext(root=root, profile="ci", log_path=root / "log")))
+        self.assertEqual(
+            reason,
+            "a stored copy differs from its source; run cp crates/weavon-wasm/js/weavon.mjs bindings/node/core.mjs; "
+            "cp crates/weavon-wasm/js/weavon.d.ts bindings/node/core.d.ts",
+        )
+
+    def test_update_spec_writes_the_facts_after_the_baseline(self) -> None:
+        calls: list[list[str]] = []
+        with mock.patch.object(gate, "run_cmd", side_effect=lambda argv, *a, **k: calls.append(argv) or (0, "")):
+            self.assertPasses(gate.update_spec_files(gate.GateContext(root=gate.ROOT, profile="local"), Path("harness")))
+        steps = [argv[1:] if argv[0] == "cargo" else argv[1:3] if argv[0] == "harness" else argv[2:] for argv in calls]
+        self.assertEqual(
+            steps,
+            [
+                ["build", "--locked", "--quiet", "-p", "weavon-harness"],
+                ["run", "--timeout"],
+                ["tools/site/build_site.py"],
+                ["tools/site/build_site.py", "--update-facts"],
+                ["tools/site/build_site.py", "--check"],
+            ],
+        )
+
+    def test_the_tool_tests_run_after_the_spec_update(self) -> None:
+        names = [check.name for check in gate.CHECKS if "local" in check.profiles]
+        self.assertLess(names.index("rust-tests"), names.index("tool-tests"))
+
     @planted_fault("wallclock-tests")
     def test_planted_fault_new_wall_clock_assertion(self) -> None:
         with tempfile.TemporaryDirectory(prefix="weavon-wallclock-") as tmp:
@@ -1521,6 +1653,20 @@ class RepositoryPlantedFaultTests(GateTestCase):
             )
             reason = self.assertFails(gate.check_tool_tests(gate.GateContext(root=root, profile="ci", log_path=root / "log")))
         self.assertIn("tools/demo", reason)
+
+    @planted_fault("tool-tests")
+    def test_planted_fault_failing_crate_tool_test(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="weavon-tools-") as tmp:
+            root = Path(tmp)
+            for rel in ("crates/demo/tools", "crates/other/tools/tests"):
+                (root / rel).mkdir(parents=True)
+                (root / rel / "test_demo.py").write_text(
+                    "import unittest\nclass T(unittest.TestCase):\n    def test_planted(self):\n        self.fail('planted')\n",
+                    encoding="utf-8",
+                )
+            reason = self.assertFails(gate.check_tool_tests(gate.GateContext(root=root, profile="ci", log_path=root / "log")))
+        self.assertIn("crates/demo/tools", reason)
+        self.assertIn("crates/other/tools/tests", reason)
 
 
 @unittest.skipIf(os.name == "nt", "the probe is for POSIX temporary folders")

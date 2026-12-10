@@ -36,17 +36,18 @@ SPANS = ["smallcaps", "underline", "mark", "kbd"]
 CSL = ["refs", "references", "csl-entry", "csl-bib-body", "csl-block", "csl-left-margin", "csl-right-inline",
        "csl-indent", "csl-no-emph", "csl-no-strong", "csl-no-smallcaps", "hanging-indent", "nocase", "citation"]
 
-# The result of `screen` on Pandoc 3.13: each name whose oracle output differs
-# from the neutral name, by the place of the name.
+# The result of `screen` on <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->. It lists each name whose oracle
+# output differs from the neutral name, by the place of the name.
 SPECIAL = {
-    "div.class": ["cell", "column", "columns", "csl-bib-body", "csl-entry", "fragment", "section", "unnumbered"],
+    "div.class": ["cell", "column", "columns", "csl-bib-body", "csl-entry", "fragment", "incremental", "section",
+                  "unnumbered"],
     "div.id": ["refs"],
-    "div.key": ["wrapper", "number", "id", "class", "role"],
+    "div.key": ["wrapper", "number", "role", "align", "dir", "epub:type", "lang", "onkeydown", "style", "title"],
     "span.class": ["smallcaps", "underline", "mark", "kbd", "csl-block", "csl-left-margin", "csl-right-inline",
                    "csl-indent", "csl-no-emph", "csl-no-strong", "csl-no-smallcaps"],
     "span.key": [],
     "h.class": ["section", "unnumbered"],
-    "h.key": ["number", "id", "class", "role"],
+    "h.key": ["number", "role", "align", "dir", "epub:type", "lang", "onkeydown", "style", "title"],
 }
 
 

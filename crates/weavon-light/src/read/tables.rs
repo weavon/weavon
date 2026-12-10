@@ -14,6 +14,7 @@ impl State<'_> {
         let format = self.inline.format;
         let mut i = start;
         let mut rows = Vec::new();
+        let mut muse_heads = Vec::new();
         let mut cols = Vec::<ColSpec>::new();
         let mut caption = None;
         let mut header = false;
@@ -56,6 +57,8 @@ impl State<'_> {
                     break;
                 };
                 fields
+            } else if format == Format::Muse {
+                muse_fields(text, separator)
             } else {
                 text.split(separator).collect()
             };
@@ -117,6 +120,7 @@ impl State<'_> {
             }
             header |= heading && first;
             width = width.max(row.cells.len());
+            muse_heads.push(heading && format == Format::Muse);
             rows.push(row);
             if format == Format::T2t {
                 while lines.get(i).is_some_and(|s| t2t_comment(s)) {
@@ -143,7 +147,14 @@ impl State<'_> {
             ..Default::default()
         };
         table.caption.long.extend(caption);
-        if header && !rows.is_empty() {
+        if format == Format::Muse {
+            let mut heads = muse_heads.into_iter();
+            let (head, body) = rows
+                .into_iter()
+                .partition(|_| heads.next().unwrap_or(false));
+            table.head.rows = head;
+            rows = body;
+        } else if header && !rows.is_empty() {
             table.head.rows.push(rows.remove(0));
         }
         table.bodies.push(TableBody {
@@ -224,6 +235,41 @@ fn muse_caption(line: &str) -> Option<&str> {
     Some(line.trim().strip_prefix("|+ ")?.strip_suffix(" +|")?.trim())
 }
 
+/// Returns the start of each run of `bars` that separates two Muse cells.
+/// A separator has white space before it and white space or the line end
+/// after it, and closed inline markup does not cover it.
+fn muse_separators(line: &str, bars: &str) -> Vec<usize> {
+    let candidates: Vec<usize> = line
+        .match_indices(bars)
+        .map(|(pos, _)| pos)
+        .filter(|&pos| {
+            let before = line[..pos].chars().next_back();
+            let after = line[pos + bars.len()..].chars().next();
+            before.is_some_and(|c| c == ' ' || c == '\t')
+                && after.is_none_or(|c| c == ' ' || c == '\t')
+        })
+        .collect();
+    if candidates.is_empty() {
+        return candidates;
+    }
+    let closed = crate::inline::muse_closed_ranges(line);
+    candidates
+        .into_iter()
+        .filter(|&pos| !closed.iter().any(|&(start, end)| start < pos && pos < end))
+        .collect()
+}
+
+fn muse_fields<'a>(line: &'a str, bars: &str) -> Vec<&'a str> {
+    let mut fields = Vec::new();
+    let mut start = 0;
+    for pos in muse_separators(line, bars) {
+        fields.push(&line[start..pos]);
+        start = pos + bars.len();
+    }
+    fields.push(&line[start..]);
+    fields
+}
+
 fn t2t_fields(mut text: &str) -> Option<Vec<&str>> {
     let mut fields = Vec::new();
     while let Some(pipe) = text.find(" |") {
@@ -260,20 +306,10 @@ fn table_row(format: Format, line: &str) -> Option<(&str, bool, &'static str)> {
             false,
             "|",
         )),
-        Format::Muse => {
-            let line = line.trim();
-            if line.starts_with("| ") {
-                Some((line, false, " |"))
-            } else if line.contains(" ||| ") {
-                Some((line, false, " ||| "))
-            } else if line.contains(" || ") {
-                Some((line, true, " || "))
-            } else if line.contains(" | ") {
-                Some((line, false, " | "))
-            } else {
-                None
-            }
-        }
+        Format::Muse => ["|||", "||", "|"]
+            .into_iter()
+            .find(|bars| !muse_separators(line, bars).is_empty())
+            .map(|bars| (line, bars == "||", bars)),
         Format::T2t => {
             let line = line.trim_start_matches(' ');
             let (line, header) = if line.starts_with("|| ") {

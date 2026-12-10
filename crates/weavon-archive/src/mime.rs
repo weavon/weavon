@@ -1,13 +1,14 @@
-//! MIME types observed with Pandoc 3.13 `--embed-resources`.
+//! The MIME type of each file extension that Pandoc knows.
 //!
-//! The table comes from the black-box probe results in `embed-mime.tsv`.
+//! `tools/mime-table/probe.py` writes the table, `data/mime.tsv`, from the
+//! declared Pandoc oracle.
 
 use std::sync::OnceLock;
 
 /// Returns the MIME type for an extension without its leading dot.
 ///
 /// Matches ASCII letters without regard to case. Returns `None` for an
-/// extension outside the table. For `gz`, remove that suffix and use the
+/// extension that Pandoc does not know. For `gz`, remove that suffix and use the
 /// extension of the remaining file name. Decompress `gz` and `svgz` in the
 /// fetch layer.
 pub fn by_extension(ext: &str) -> Option<&'static str> {
@@ -24,14 +25,18 @@ pub fn by_extension(ext: &str) -> Option<&'static str> {
     table.rows.get(index).map(|&(_, mime)| table.text(mime))
 }
 
-/// Returns the MIME type for the extension of a file path.
+/// Returns the MIME type for the extension of a file path: the text after
+/// the last dot of the file name, also when the dot is its first character.
 pub fn by_path(path: &str) -> Option<&'static str> {
-    by_extension(std::path::Path::new(path).extension()?.to_str()?)
+    let name = std::path::Path::new(path).file_name()?.to_str()?;
+    by_extension(name.rsplit_once('.')?.1)
 }
 
-// Pandoc normally uses the last extension in the table. These exceptions
-// come from the file names that the oracle assigns to data URIs.
-pub(crate) fn preferred_extension(mime: &str) -> Option<&'static str> {
+/// Returns the file extension that Pandoc gives a MIME type: the last
+/// extension of the type in the table, or the exception that the oracle
+/// shows for it, for example `jpg` for `image/jpeg` and `so` for
+/// `application/octet-stream`.
+pub fn preferred_extension(mime: &str) -> Option<&'static str> {
     let mime = mime.split(';').next()?;
     let mut parts = crate::cold_tables::get(crate::cold_tables::MIME_EXCEPTIONS).split('\0');
     while let (Some(k), Some(v)) = (parts.next(), parts.next()) {
@@ -101,33 +106,15 @@ mod tests {
             .map(move |&(extension, mime)| (table.text(extension), table.text(mime)))
     }
 
-    /// FNV-1a 64 over each field of each row, with 0xFF after each field.
-    fn fingerprint() -> u64 {
-        let mut value: u64 = 0xcbf2_9ce4_8422_2325;
-        for field in entries().flat_map(|(extension, mime)| [extension, mime]) {
-            for byte in field.bytes().chain([0xFF]) {
-                value = (value ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
-            }
-        }
-        value
-    }
-
-    // The fingerprint of the `[(&str, &str)]` table before it was packed.
     #[test]
-    fn table_is_the_unpacked_table() {
-        let table = table();
-        for &(extension, mime) in &table.rows {
-            for (start, end) in [extension, mime] {
-                assert!(
-                    table
-                        .text
-                        .get(usize::from(start)..usize::from(end))
-                        .is_some()
-                );
-            }
-        }
-        assert_eq!(table.rows.len(), 1077);
-        assert_eq!(fingerprint(), 0xE99B_85E3_5BC2_D9A5);
+    fn the_cold_table_is_the_data_file() {
+        let rows: Vec<(&str, &str)> = include_str!("../data/mime.tsv")
+            .lines()
+            .filter(|line| !line.starts_with('#'))
+            .filter_map(|line| line.split_once('\t'))
+            .collect();
+        assert!(rows.len() > 1000);
+        assert!(entries().eq(rows));
     }
 
     #[test]
@@ -143,13 +130,24 @@ mod tests {
     }
 
     #[test]
+    fn the_table_holds_each_extension_that_pandoc_knows_and_no_other() {
+        assert_eq!(by_extension("pem"), Some("application/x-x509-ca-cert"));
+        assert_eq!(by_extension("bak"), Some("application/x-trash"));
+        assert_eq!(by_extension("key"), Some("application/pgp-keys"));
+        assert_eq!(preferred_extension("application/x-trash"), Some("sik"));
+        assert_eq!(by_extension("yaml"), None);
+        assert_eq!(by_extension("heic"), None);
+    }
+
+    #[test]
+    fn a_name_that_starts_with_a_dot_is_an_extension() {
+        assert_eq!(by_path(".png"), Some("image/png"));
+        assert_eq!(by_path("assets/.png"), Some("image/png"));
+    }
+
+    #[test]
     fn unknown_or_missing_extension_returns_none() {
-        for path in [
-            "diagram.svg.gz",
-            "assets.v1/diagram",
-            ".png",
-            "name.unknown",
-        ] {
+        for path in ["diagram.svg.gz", "assets.v1/diagram", "name.unknown"] {
             assert_eq!(by_path(path), None);
         }
         assert_eq!(by_extension(".png"), None);

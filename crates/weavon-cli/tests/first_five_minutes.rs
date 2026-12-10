@@ -17,6 +17,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 const WEAVON: &str = env!("CARGO_BIN_EXE_weavon");
 static COUNTER: AtomicU64 = AtomicU64::new(0);
 
+fn trust_state() -> PathBuf {
+    std::env::temp_dir().join(format!("weavon-trust-state-{}", std::process::id()))
+}
+
 struct Work(PathBuf);
 
 impl Work {
@@ -58,7 +62,9 @@ impl Work {
             })
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
-            .env_remove("WEAVON_COMPAT");
+            .env_remove("WEAVON_COMPAT")
+            .env("XDG_STATE_HOME", trust_state())
+            .env("LOCALAPPDATA", trust_state());
         edit(&mut cmd);
         let mut child = cmd.spawn().expect("spawn weavon");
         if let Some(input) = stdin {
@@ -267,12 +273,16 @@ fn build_clean_matches_v030_across_six_commands_and_warns_deprecated() {
     );
 
     // 1. Book mode: `--clean` deletes and rebuilds outputs (v0.3.0 parity) with deprecation warning.
-    let book_init = work.run_with(&["build", "--trust-config", "--no-cache"], None, |cmd| {
-        cmd.current_dir(work.0.join("book"));
-    });
+    let book_init = work.run_with(
+        &["build", "--config", "weavon.yaml", "--no-cache"],
+        None,
+        |cmd| {
+            cmd.current_dir(work.0.join("book"));
+        },
+    );
     assert_eq!(book_init.code, 0, "{}", book_init.stderr);
     let book_clean = work.run_with(
-        &["build", "--trust-config", "--clean", "--no-cache"],
+        &["build", "--config", "weavon.yaml", "--clean", "--no-cache"],
         None,
         |cmd| {
             cmd.current_dir(work.0.join("book"));
@@ -744,7 +754,7 @@ fn config_filters_warning_pdf_standards_and_doc_consistency() {
     assert_eq!(run.code, 0, "{}", run.stderr);
     assert!(
         run.stderr
-            .contains("weavon.yaml: 'filters' needs --trust-config and was skipped"),
+            .contains("weavon.yaml: 'filters' needs trust and was skipped"),
         "{}",
         run.stderr
     );
@@ -1284,7 +1294,7 @@ fn build_records_the_files_of_an_interrupted_build_on_the_next_run() {
 #[test]
 fn book_build_refuses_links_and_clean_output_removes_the_output_of_a_dropped_target() {
     let work = Work::new("book-record");
-    let two_targets = "title: T\nchapters:\n  - one.md\ntargets:\n  html: {}\n  markdown: {}\n";
+    let two_targets = "chapters:\n  - one.md\ntargets:\n  html: {}\n  markdown: {}\n";
     work.write("weavon.yaml", two_targets);
     work.write("one.md", "# One\n");
     let res = work.run(&["build", "--no-cache"]);
@@ -1326,7 +1336,7 @@ fn book_build_refuses_links_and_clean_output_removes_the_output_of_a_dropped_tar
     // A dropped target keeps its output in a default build and loses it with --clean-output.
     work.write(
         "weavon.yaml",
-        "title: T\nchapters:\n  - one.md\ntargets:\n  html: {}\n",
+        "chapters:\n  - one.md\ntargets:\n  html: {}\n",
     );
     assert_eq!(work.run(&["build", "--no-cache"]).code, 0);
     assert!(work.0.join("dist").join(&markdown).is_file());

@@ -320,6 +320,7 @@ PANDOC_REPLACEMENT = {
     ("book", "[[corpus_pass]] of [[corpus_total]]", "Real documents equal"),
     ("server", "[[server_pct]]", "Server units equal, recorded for [[server_recorded_for]]"),
 ])}
+<p class="prose small muted">The [[suite_total]] Pandoc tests are the tests that run against a program. The other [[suite_not_applicable]] of the [[suite_units]] tests in the Pandoc test tree are Haskell unit tests inside Pandoc and are not counted.</p>
 <p><a class="text-link" href="./dashboard.html">Check every format and option<!--icon-arrow--></a></p>
 </section>
 <section id="differences" aria-labelledby="differences-title">
@@ -1126,7 +1127,7 @@ DASHBOARD = {
     "crumb": "Compatibility",
     "graph": ["Dataset", "BreadcrumbList"],
     "scripts": ["dashboard.js"],
-    "answer": f"Weavon passes [[units_pass]] of [[units_total]] conformance units against Pandoc {P} ([[units_pct]]). 46 units differ on purpose, and 0 units regress.",
+    "answer": f"Weavon passes [[units_pass]] of [[units_total]] conformance units against Pandoc {P} ([[units_pct]]). [[deliberate_units]] units differ on purpose, and 0 units regress.",
 }
 
 PLAYGROUND = {
@@ -1271,12 +1272,12 @@ Weavon reads and writes the formats of Pandoc {P}, and it accepts the same comma
 
 These results were measured for Weavon {D.MEASURED_RELEASE} against Pandoc {P} on {D.MEASURED_DATE}, except where a line names an earlier release. Equal means the same output, the same warnings, and the same exit code.
 
-- In the conformance harness, [[units_pass]] of [[units_total]] units are equal ([[units_pct]]). [[byte_identical]] units are byte-identical, {D.CONFORMANCE['skipped']} units are skipped, [[deliberate_units]] units differ on purpose, and {D.CONFORMANCE['regressions']} units regress. Each deliberate unit has a GPL data part or an oracle crash.
+- In the conformance harness, [[units_pass]] of [[units_total]] units are equal ([[units_pct]]). [[byte_identical]] units are byte-identical, {D.CONFORMANCE['skipped']} units are skipped, [[deliberate_units]] units differ on purpose, and {D.CONFORMANCE['regressions']} units regress. Each deliberate unit is an oracle crash or a Haskell stack trace.
 - [[in_pass]] of [[in_total]] input formats pass. The partial ones are {names("inputFormats", "partial")}.
 - [[out_pass]] of [[out_total]] output formats pass. The partial ones are {names("outputFormats", "partial")}, and {names("outputFormats", "not_applicable")} has no oracle comparison, because PDF needs an external engine.
 - [[ext_pass]] of [[ext_total]] extensions pass.
 - [[opt_pass]] of [[opt_total]] options pass. The partial ones are {names("options", "partial")}, and the ones that do not apply are {names("options", "not_applicable")}.
-- [[suite_pass]] of [[suite_total]] {D.PANDOC_TESTSUITE['oracle']} test suite tests pass. The [[suite_fail]] failures are the shell completion tests, because the Pandoc scripts are GPL text.
+- [[suite_pass]] of [[suite_total]] {D.PANDOC_TESTSUITE['oracle']} test suite tests pass. Of the [[suite_fail]] failures, [[suite_regressions]] are regressions against the test suite baseline, and `docs/PANDOC_TESTSUITE.md` gives the cause of each failure. The Pandoc test tree has [[suite_units]] tests. [[suite_not_applicable]] of them are Haskell unit tests inside Pandoc, which are not applicable to a black-box run, so these numbers do not count them.
 - [[corpus_pass]] of [[corpus_total]] real-document conversions are equal, over [[corpus_docs]] open-licence documents and the [[corpus_formats]] output formats html, json, and markdown.
 - These server results were recorded for {server["recordedFor"]} against {server["oracle"]}. {server["contractCasesEqual"]} of {server["contractCases"]} server contract cases pass, and {server["parityGroupsEqual"]} of {server["parityGroups"]} parity groups are equal over HTTP and CGI ({server["checksEqual"]} of {server["checks"]} checks). The full server matrix has {server["matrixEqual"]:,} of {server["matrixTotal"]:,} equal units, and the {server["deliberate"]} other units are deliberate.
 {deliberate}

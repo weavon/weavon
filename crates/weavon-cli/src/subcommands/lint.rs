@@ -352,12 +352,13 @@ fn collect_book_chapter_targets(
         ..Default::default()
     };
     let mut host = weavon::NativeHost;
-    let loaded_config = match crate::native::config::load(&native, false, &file_inputs, &mut host) {
-        Ok(cfg) => cfg,
-        Err(err) if explicit_config.is_some() => return Err(err),
-        Err(_) => return Ok(BTreeSet::new()),
-    };
-    let Some((config, _trusted)) = loaded_config else {
+    let loaded_config =
+        match crate::native::config::load(&native, false, &file_inputs, None, &mut host) {
+            Ok(cfg) => cfg,
+            Err(err) if explicit_config.is_some() => return Err(err),
+            Err(_) => return Ok(BTreeSet::new()),
+        };
+    let Some(crate::native::config::Loaded { config, .. }) = loaded_config else {
         return Ok(BTreeSet::new());
     };
     if config.chapters.is_empty() {

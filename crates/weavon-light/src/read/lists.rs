@@ -3,6 +3,7 @@ use weavon_ast::{Attr, Block, Inline, ListAttributes, ListNumberDelim, ListNumbe
 
 use super::{
     State, close_quote, collect_delimited, expand_tabs, joined, paragraph_ends, t2t_comment,
+    trim_line, trim_line_start,
 };
 use crate::{Format, check_depth};
 
@@ -90,7 +91,7 @@ impl State<'_> {
         while let Some((term, definition)) =
             lines.get(i).and_then(|line| self::definition(format, line))
         {
-            let xs = self.inline.parse(term.trim(), depth + 1)?;
+            let xs = self.inline.parse(trim_line(format, term), depth + 1)?;
             i += 1;
             let begin = i;
             let margin = if format == Format::T2t {
@@ -100,7 +101,7 @@ impl State<'_> {
             };
             while i < lines.len()
                 && (lines[i].len() - lines[i].trim_start_matches(' ').len() >= margin
-                    && !lines[i].trim().is_empty()
+                    && !trim_line(format, lines[i]).is_empty()
                     && self::definition(format, lines[i]).is_none()
                     || format == Format::Textile
                         && definition.trim().is_empty()
@@ -121,7 +122,10 @@ impl State<'_> {
                     .collect::<Vec<_>>()
                     .join("\n")
             } else {
-                joined(definition.trim(), lines.get(begin..i).unwrap_or_default())
+                joined(
+                    trim_line(format, definition),
+                    lines.get(begin..i).unwrap_or_default(),
+                )
             };
             if definition.trim().is_empty() && format == Format::Textile && text.ends_with("=:") {
                 text.truncate(text.len() - 2);
@@ -163,8 +167,11 @@ impl State<'_> {
             .first()
             .and_then(|line| definition(Format::Muse, line))
         {
-            terms.push(self.inline.parse(term.trim(), depth + 1)?);
-            lines[0] = body.trim();
+            terms.push(
+                self.inline
+                    .parse(trim_line(Format::Muse, term), depth + 1)?,
+            );
+            lines[0] = trim_line(Format::Muse, body);
             depth += 1;
         }
         let mut blocks = self.blocks(&lines, depth)?;
@@ -316,7 +323,7 @@ impl State<'_> {
                     }
                 }
                 if let Some(frame) = frames.last_mut() {
-                    frame.text.push(line.trim());
+                    frame.text.push(trim_line(format, line));
                 }
             }
             i += 1;
@@ -477,7 +484,7 @@ pub(super) fn list_marker(format: Format, line: &str) -> Option<ListMarker<'_>> 
             ordered: false,
             start: 1,
             style: ListNumberStyle::DefaultStyle,
-            body: body.trim_start(),
+            body: trim_line_start(format, body),
         });
     }
     let (number, body) = if format == Format::T2t {
@@ -500,7 +507,7 @@ pub(super) fn list_marker(format: Format, line: &str) -> Option<ListMarker<'_>> 
         ordered: true,
         start,
         style,
-        body: body.trim_start(),
+        body: trim_line_start(format, body),
     })
 }
 

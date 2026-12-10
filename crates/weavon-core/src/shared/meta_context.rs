@@ -137,8 +137,29 @@ fn write_map(out: &mut String, map: &TemplateContext) {
     out.push('}');
 }
 
+/// Returns the depth error when a template variable holds values nested
+/// deeper than `max_depth`, so that the copy of the variables into the context
+/// and the render stay within the limit. The walk has no recursion, so the
+/// check itself cannot overflow the stack.
+pub fn check_variable_depth(variables: &TemplateContext, max_depth: usize) -> Result<()> {
+    let mut pending: Vec<(&Val, usize)> = variables.0.values().map(|v| (v, 1)).collect();
+    while let Some((value, depth)) = pending.pop() {
+        if depth > max_depth {
+            return Err(Error::App(
+                "The template variables are nested too deeply.".into(),
+            ));
+        }
+        match value {
+            Val::List(items) => pending.extend(items.iter().map(|v| (v, depth + 1))),
+            Val::Map(map) => pending.extend(map.0.values().map(|v| (v, depth + 1))),
+            Val::Simple(_) | Val::Bool(_) | Val::Null => {}
+        }
+    }
+    Ok(())
+}
+
 /// Writes a JSON string. Only `"`, `\` and control characters get escapes.
-fn write_string(out: &mut String, text: &str) {
+pub fn write_string(out: &mut String, text: &str) {
     out.push('"');
     for c in text.chars() {
         match c {

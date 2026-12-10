@@ -1,4 +1,4 @@
-//! Compresses the cold lookup tables and MIME table for `weavon-archive` into
+//! Compresses the cold lookup tables and the MIME table of `weavon-archive` into
 //! a single Zopfli-compressed zlib bundle.
 
 #![forbid(unsafe_code)]
@@ -7,12 +7,9 @@ use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::{env, fs, io};
 
-#[path = "data/mime.rs"]
-mod mime_table;
-
 fn main() -> io::Result<()> {
     println!("cargo:rerun-if-changed=build.rs");
-    println!("cargo:rerun-if-changed=data/mime.rs");
+    println!("cargo:rerun-if-changed=data/mime.tsv");
     println!("cargo:rerun-if-changed=cold_tables");
 
     let manifest = PathBuf::from(
@@ -54,18 +51,17 @@ fn main() -> io::Result<()> {
         next_id += 1;
     }
 
-    let text = mime_table::MIME_TEXT;
+    let table = fs::read_to_string(manifest.join("data/mime.tsv"))?;
     let mut mime_out = String::new();
-    for &((a, b), (c, d)) in &mime_table::MIME_TYPES {
-        let ext = text
-            .get(usize::from(a)..usize::from(b))
-            .ok_or_else(|| io::Error::other("invalid mime extension span"))?;
-        let mime = text
-            .get(usize::from(c)..usize::from(d))
-            .ok_or_else(|| io::Error::other("invalid mime type span"))?;
-        if ext.contains(['\t', '\n']) || mime.contains(['\t', '\n']) {
-            return Err(io::Error::other("mime entry contains delimiter"));
-        }
+    let mut previous = "";
+    for line in table.lines().filter(|line| !line.starts_with('#')) {
+        let (ext, mime) = line
+            .split_once('\t')
+            .filter(|(ext, mime)| !mime.contains('\t') && ext > &previous)
+            .ok_or_else(|| {
+                io::Error::other(format!("data/mime.tsv: bad or unsorted row {line:?}"))
+            })?;
+        previous = ext;
         mime_out.push_str(ext);
         mime_out.push('\t');
         mime_out.push_str(mime);

@@ -522,7 +522,7 @@ pub(super) fn is_nonempty(value: &Val<Vec<Inline>>) -> bool {
 pub(crate) fn val_to_text(value: &Val<Vec<Inline>>) -> Option<String> {
     match value {
         Val::Text(t) => Some(t.clone()),
-        Val::Fancy(x) => Some(output::stringify(x)),
+        Val::Fancy(x) => Some(output::stringify(x).into_string()),
         Val::Num(n) => Some(n.to_string()),
         Val::Names(_) | Val::Date(_) => None,
     }

@@ -15,7 +15,7 @@ Read [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) before you change code. [`do
 
 | Path | Content |
 | --- | --- |
-| `crates/` | The <!-- fact:crates -->61<!-- /fact --> workspace crates. `weavon-cli` is the program, `weavon` is the library, and `weavon-harness` is the conformance test tool. [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) lists each crate. |
+| `crates/` | The <!-- fact:crates -->63<!-- /fact --> workspace crates. `weavon-cli` is the program, `weavon` is the library, and `weavon-harness` is the conformance test tool. [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) lists each crate. |
 | `crates/CRATE/tools/` | Generators and checks that belong to one crate |
 | `crates/CRATE/fuzz/` | Fuzz targets of one crate. They are not workspace members. |
 | `conformance/` | Differential test cases (`cases/`), stored oracle results (`expected/`), and input files (`fixtures/`). See [`conformance/README.md`](conformance/README.md). |
@@ -60,6 +60,8 @@ RUSTDOCFLAGS="-D warnings" cargo doc -p CRATE --no-deps
 
 For changes to `weavon-c`, run `cargo build -p weavon-c` before `cargo test -p weavon-c` so `libweavon_c.a` exists for the C99 link test.
 
+Run `scripts/precheck.sh` before each commit to run each check that needs no build, and to see a missing licence index as `SKIP` and not as a failure.
+
 Run the workspace gate before you open or update a pull request. CI runs this script along with binding, feature-isolation, WebAssembly, and packaging checks.
 
 ```sh
@@ -67,7 +69,7 @@ scripts/gate.sh
 ```
 
 - `cargo test --workspace` includes the conformance suite (`each_unit_of_the_baseline_passes` in `crates/weavon-cli/tests/conformance.rs`). No unit of `spec/baseline.json` may regress.
-- `scripts/gate.sh --update-spec` rewrites `spec/baseline.json` and `spec/capabilities.json`. Only a maintainer runs it, after a merge.
+- `scripts/gate.sh --update-spec` rewrites `spec/baseline.json` and `spec/capabilities.json`, then the generated `site/` files and each fact place that reads them. Only a maintainer runs it, after a merge.
 - `scripts/gate.sh` also runs `python3 -B tools/site/build_site.py --check`, which verifies generated `site/` files and checks every tracked text file against the single-source facts (`--list-facts` lists every place for each fact).
 - When you change `site/`, `tools/site/`, `README.md`, `install.sh`, or `install.ps1`, also run `python3 -B -m unittest tools/measure/test_facts.py tools/measure/test_site_seo.py`.
 - When you change an installer, the GitHub Action, the `Dockerfile`, `packaging/`, or `plugins/`, also run `python3 -m unittest tools/measure/test_installers.py tools/measure/test_ecosystem.py`.

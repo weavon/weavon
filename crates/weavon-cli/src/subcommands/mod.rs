@@ -22,10 +22,11 @@ mod lint;
 mod lsp;
 mod mcp;
 mod merge;
-mod output_record;
+pub(crate) mod output_record;
 mod preview;
 pub mod redact;
 mod setup;
+mod trust;
 mod watch;
 
 use weavon::Result;
@@ -73,6 +74,8 @@ pub enum Subcommand {
     Audit,
     /// `weavon check`: document font, glyph, and PDF compliance checks.
     Check,
+    /// `weavon trust`: the trust record of a `weavon.yaml` file.
+    Trust,
 }
 
 /// The `server` command. The program dispatches it before the other
@@ -81,7 +84,7 @@ pub(crate) const SERVER: (&str, &str) = ("server", "Run the HTTP conversion serv
 
 impl Subcommand {
     /// Each subcommand.
-    pub const ALL: [Subcommand; 20] = [
+    pub const ALL: [Subcommand; 21] = [
         Subcommand::Init,
         Subcommand::Build,
         Subcommand::Watch,
@@ -102,6 +105,7 @@ impl Subcommand {
         Subcommand::Merge,
         Subcommand::Audit,
         Subcommand::Check,
+        Subcommand::Trust,
     ];
 
     /// Returns the word of the subcommand.
@@ -127,15 +131,13 @@ impl Subcommand {
             Subcommand::Merge => "merge",
             Subcommand::Audit => "audit",
             Subcommand::Check => "check",
+            Subcommand::Trust => "trust",
         }
     }
 
     /// Returns the one-line summary of the subcommand for `--help` and the
     /// completion scripts.
     pub fn summary(self) -> &'static str {
-        if self == Subcommand::Check {
-            return "Check missing glyphs, fonts, and PDF compliance";
-        }
         crate::cold_text::get(crate::cold_text::SUBCOMMAND_SUMMARIES)
             .lines()
             .nth(self as usize)
@@ -170,6 +172,7 @@ impl Subcommand {
             Subcommand::GitSetup => ct::get(ct::USAGE_GIT_SETUP),
             Subcommand::Audit => ct::get(ct::USAGE_AUDIT),
             Subcommand::Check => check::USAGE,
+            Subcommand::Trust => trust::USAGE,
         }
     }
 }
@@ -211,5 +214,6 @@ pub fn run(command: Subcommand, arguments: &[String]) -> Result<i32> {
         Subcommand::Merge => merge::run(arguments),
         Subcommand::Audit => audit::run(arguments),
         Subcommand::Check => check::run(arguments),
+        Subcommand::Trust => trust::run(arguments),
     }
 }

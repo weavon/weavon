@@ -93,6 +93,10 @@ pub struct FilterEnvironment {
     pub references: Option<References>,
     /// The conversion uses a restricted host for `--sandbox`.
     pub sandbox: bool,
+    /// The guard of the code loaders of a state with the full libraries:
+    /// `require`, `dofile`, `loadfile` and `package.loadlib` ask it before
+    /// they load a file.
+    pub loader_guard: Option<crate::guard::LoaderGuard>,
 }
 
 impl FilterEnvironment {
@@ -145,6 +149,7 @@ impl FilterEnvironment {
             json_filter: None,
             references: None,
             sandbox: false,
+            loader_guard: None,
         }
     }
 }
@@ -319,8 +324,16 @@ pub(crate) fn new_state(
     let runtime = LuaRuntime::with_limits(environment.mode, runtime_limits)
         .map_err(|error| PeekError::throw(lua_error_text(&error)))?;
     module::install(runtime.lua(), max_depth)?;
+    install_guard(runtime.lua(), environment)?;
     set_globals(runtime.lua(), globals, environment, max_depth)?;
     Ok(runtime)
+}
+
+pub(crate) fn install_guard(lua: &Lua, environment: &FilterEnvironment) -> Peek<()> {
+    if let (Mode::Full, Some(guard)) = (environment.mode, &environment.loader_guard) {
+        crate::guard::install(lua, guard)?;
+    }
+    Ok(())
 }
 
 #[derive(Clone, Copy)]

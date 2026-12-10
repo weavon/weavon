@@ -445,7 +445,7 @@ mod tests {
             t2.starts_with("<table id=\"tid\" class=\"c1\" style=\"color:red\" data-k=\"v\">\n"),
             "{t2}"
         );
-        assert!(shared::is_html5_attribute_name("width"));
-        assert!(!shared::is_html5_attribute_name("align"));
+        assert!(shared::is_html5_attribute("width"));
+        assert!(!shared::is_html5_attribute("align"));
     }
 }

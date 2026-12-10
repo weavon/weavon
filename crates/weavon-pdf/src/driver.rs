@@ -255,6 +255,9 @@ pub(crate) fn run_process(
     pdf_on_stdout: bool,
 ) -> Result<ProcessOutput> {
     let program = request.program;
+    if let Some(check) = options.check_start {
+        check(host, program).map_err(Error::Pdf)?;
+    }
     let output = host.run_process_with(request).map_err(|err| {
         if err.kind() == io::ErrorKind::NotFound {
             Error::PdfProgramNotFound(text_owned(format!("'{program}'")))

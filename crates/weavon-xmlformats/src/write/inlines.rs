@@ -1,5 +1,5 @@
 use super::*;
-use weavon_html::shared::Dimension;
+use weavon_core::shared::Dimension;
 
 impl Write<'_> {
     pub(super) fn code(&mut self, a: &Attr, value: &str) -> Result<Doc> {

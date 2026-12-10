@@ -448,6 +448,41 @@ class Report(unittest.TestCase):
         self.assertEqual(totals["pass"] + totals["fail"] + totals["skipped"], totals["units"])
 
 
+class CaseIds(unittest.TestCase):
+    def test_a_stored_id_is_the_group_and_a_hash_of_the_title(self):
+        title = "readers/docx/a long title (all)"
+        found = suite.hash_ids(suite.Discovery([suite.CommandCase(title, "readers/docx", "pandoc", "", "")], []))
+        [case] = found.cases
+        self.assertRegex(case.id, r"^readers/docx/[0-9a-f]{16}$")
+        self.assertEqual(case.id, suite.case_id("readers/docx", title))
+        self.assertEqual(found.title_by_id, {case.id: title})
+
+    def test_two_cases_with_one_id_stop_the_discovery(self):
+        cases = [suite.CommandCase("command/1.md#1", "command", "pandoc", "", "")] * 2
+        with self.assertRaises(ValueError):
+            suite.hash_ids(suite.Discovery(cases, []))
+
+    def test_the_written_files_hold_no_title_and_a_title_filter_selects_the_case(self):
+        import contextlib
+        import io
+        from unittest import mock
+
+        found = suite.hash_ids(suite.Discovery([suite.CommandCase(f"command/{name} words.md#1", "command", "pandoc", "", "")
+                                                for name in ("alpha", "beta")], []))
+        with tempfile.TemporaryDirectory() as directory:
+            report, baseline = os.path.join(directory, "report.json"), os.path.join(directory, "baseline.json")
+            args = ["--suite", directory, "--oracle", "", "--jobs", "1", "--pandoc", "/usr/bin/true",
+                    "--filter", "alpha", "--out", report, "--write-baseline", baseline]
+            with mock.patch.object(run.testsuite, "discover", return_value=found), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(run.main(args), 0)
+            for path in (report, baseline):
+                with open(path, encoding="utf-8") as handle:
+                    text = handle.read()
+                self.assertNotIn("words", text)
+                self.assertEqual(json.loads(text)["passing"], [suite.case_id("command", "command/alpha words.md#1")])
+
+
 class OracleSelfCheck(unittest.TestCase):
     def test_the_oracle_as_the_tested_program_gets_the_heap_limit(self):
         import contextlib
@@ -629,6 +664,45 @@ class Counting(unittest.TestCase):
             "-- , testMediaBag \"four\" \"d\"\n"
         )
         self.assertEqual(suite.count_entries(source, "testMediaBag|testForWarningsWithOpts"), 2)
+
+
+
+class AgainstOracle(unittest.TestCase):
+    def test_a_command_compares_with_the_oracle_and_not_with_the_tree(self):
+        case = suite.CommandCase("c#1", "command", "pandoc", "in\n", "tree text\n")
+        oracle = lambda c, s: Outcome(0, b"oracle\n", b"")  # noqa: E731
+        self.assertIsNone(case.evaluate_against_oracle(oracle, ".", oracle))
+        failed = case.evaluate_against_oracle(lambda c, s: Outcome(0, b"tree text\n", b""), ".", oracle)
+        self.assertIn("oracle", failed)
+
+    def test_a_golden_file_compares_with_the_oracle_output(self):
+        case = suite.GoldenCase("g", "old", ("x",), "missing-tree-file.txt")
+        oracle = lambda a, s: Outcome(0, b"a\r\nb\n", b"")  # noqa: E731
+        self.assertIsNone(case.evaluate_against_oracle(lambda a, s: Outcome(0, b"a\nb\n", b""), ".", oracle))
+        self.assertIsNotNone(case.evaluate_against_oracle(lambda a, s: Outcome(0, b"a\n", b""), ".", oracle))
+
+    def test_a_reader_test_compares_with_the_oracle_reading_the_same_input(self):
+        case = suite.AstCase("r/1", "readers/x", "pptx", "in.pptx", "native", "tree.native")
+        doc = lambda text: json.dumps({"pandoc-api-version": [1, 23, 1], "meta": {}, "blocks": [text]}).encode()  # noqa: E731
+        calls = []
+
+        def oracle(args, stdin):
+            calls.append(args)
+            return Outcome(0, doc("o"), b"")
+
+        self.assertIsNone(case.evaluate_against_oracle(oracle, ".", oracle))
+        self.assertEqual(calls, [("-f", "pptx", "-t", "json", "in.pptx")] * 2)
+        self.assertIsNotNone(case.evaluate_against_oracle(lambda a, s: Outcome(0, doc("w"), b""), ".", oracle))
+
+    def test_without_the_oracle_a_listed_test_is_skipped_and_with_it_the_test_runs(self):
+        cases = [suite.CommandCase(f"command/{n}.md#1", "command", "pandoc", "", "") for n in (1, 2)]
+        found = suite.Discovery(cases, [])
+        listed = {"command/2.md#1": "the tree differs from the oracle"}
+        skipped = run.summarize(found, {"command/1.md#1": None}, listed, "weavon")
+        self.assertEqual(skipped["totals"]["excluded"], 1)
+        ran = run.summarize(found, {"command/1.md#1": None, "command/2.md#1": None}, listed, "weavon")
+        self.assertEqual((ran["totals"]["pass"], ran["totals"]["skipped"]), (2, 0))
+        self.assertEqual(ran["excluded_tests"], {})
 
 
 if __name__ == "__main__":

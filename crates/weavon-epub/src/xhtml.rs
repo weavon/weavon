@@ -190,7 +190,7 @@ fn required_namespace(attributes: &str) -> Option<&str> {
         .map(|(namespace, _)| namespace)
 }
 
-pub(crate) fn end_of_tag(input: &str) -> Option<usize> {
+fn end_of_tag(input: &str) -> Option<usize> {
     let mut quote = None;
     for (index, byte) in input.bytes().enumerate() {
         match (quote, byte) {

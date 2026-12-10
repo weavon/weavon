@@ -6,17 +6,17 @@ use weavon_ast::SortCold as _;
 
 use crate::CrateResult as Result;
 use weavon_archive::media::{decode_data_uri, extension_for_mime, image_size_and_mime, sha1_hex};
-use weavon_archive::xml::escape_xml_attr;
+use weavon_archive::xml::{XmlLimits, escape_xml_attr};
 use weavon_archive::zip::ArchiveWriter;
 use weavon_ast::{Attr, Block, Inline, MetaValue, Pandoc};
 use weavon_core::shared::sections::{prepare_slides, slide_level};
-use weavon_core::shared::stringify_meta;
+use weavon_core::shared::{archive_timestamp, stringify_meta};
 use weavon_core::{
     BinaryWriter, Context, Error, OfficeFamily, OfficeShadow, SlideShadow, SourcePackage,
     WriterOptions,
 };
 
-use crate::package::{P, R, rel_kind, resource_path, xml_limits};
+use crate::package::{P, R, rel_kind, resource_path};
 
 use super::reference::{
     Layout, Reference, TYPES, append_main_children, relationship, relative_target,
@@ -137,7 +137,7 @@ fn write_inner(doc: &Pandoc, options: &WriterOptions, context: &mut Context) -> 
             return Ok(bytes.to_vec());
         }
         let package = std::sync::Arc::clone(&shadow.package);
-        let stamp = timestamp(context);
+        let stamp = archive_timestamp(context);
         let entries: Vec<(&str, &[u8])> = package
             .entries
             .iter()
@@ -176,7 +176,7 @@ fn write_inner(doc: &Pandoc, options: &WriterOptions, context: &mut Context) -> 
         })
         .collect();
     slide_paths.extend(paths.next());
-    let stamp = timestamp(context);
+    let stamp = archive_timestamp(context);
     let mut state = DocumentState {
         context,
         options,
@@ -221,7 +221,7 @@ fn write_inner(doc: &Pandoc, options: &WriterOptions, context: &mut Context) -> 
                 package,
                 &mut reference,
                 &state.slide_paths[index],
-                &state.context.limits,
+                state.context,
             )?;
             continue;
         }
@@ -303,9 +303,9 @@ fn replay_slide(
     package: &SourcePackage,
     reference: &mut Reference,
     path: &str,
-    limits: &weavon_core::Limits,
+    context: &Context,
 ) -> Result<()> {
-    let mut source = crate::package::Package::from_shadow(package, limits);
+    let mut source = crate::package::Package::from_shadow(package, context);
     for rel in source.relationships(path)? {
         if rel_kind(&rel, "notesSlide")
             && let Some(notes_path) = crate::package::internal_target(path, &rel)
@@ -605,7 +605,11 @@ impl DocumentState<'_, '_> {
         let ext = extension_for_mime(mime).unwrap_or("bin");
         self.charge(bytes.len())?;
         let path = reference.unused_path("ppt/media/image", ext);
-        reference.overrides.insert(path.clone(), mime.into());
+        if reference.imported && !reference.from_shadow {
+            super::reference::add_default(&mut reference.image_defaults, ext, mime);
+        } else {
+            reference.overrides.insert(path.clone(), mime.into());
+        }
         reference.parts.insert(path.clone(), bytes);
         let media = Media {
             path,
@@ -838,7 +842,7 @@ fn finish(
         reference.main_rels = slide_rels;
     }
     slide_xml.push_str("</p:sldIdLst>");
-    let xml_limits = xml_limits(&context.limits);
+    let xml_limits = XmlLimits::from_limits(&context.limits);
     if !source_ids.is_empty() {
         super::reference::prune_section_slides(&mut reference.main.root, &retained_ids);
     }
@@ -857,14 +861,25 @@ fn finish(
         TYPES,
         "\">",
     );
-    let mut defaults: Vec<_> = reference.defaults.iter().collect();
+    let mut defaults: Vec<(&str, &str)> = if reference.imported && !reference.from_shadow {
+        reference.pandoc_defaults()
+    } else {
+        reference
+            .defaults
+            .iter()
+            .map(|(ext, mime)| (ext.as_str(), mime.as_str()))
+            .collect()
+    };
     let mut overrides: Vec<_> = reference.overrides.iter().collect();
     if reference.imported {
-        defaults.sort_cold_by_key(|(ext, _)| match ext.as_str() {
-            "xml" => 0,
-            "rels" => 1,
-            _ => 2,
-        });
+        // pandoc_defaults already gives the order of Pandoc.
+        if reference.from_shadow {
+            defaults.sort_cold_by_key(|&(ext, _)| match ext {
+                "xml" => 0,
+                "rels" => 1,
+                _ => 2,
+            });
+        }
         overrides.sort_cold_by_key(|(path, mime)| reference.manifest_order(path, mime));
     } else {
         defaults.sort_cold_by(|a, b| a.0.cmp(b.0));
@@ -922,27 +937,6 @@ fn write_entries(entries: &[(&str, &[u8])], stamp: i64, context: &Context) -> Re
             .map_err(error)?;
     }
     (archive.finish().map_err(error)).map_err(Into::into)
-}
-
-/// Returns the time of the ZIP entries and of `docProps/core.xml`.
-///
-/// [`Context::source_date_epoch`] comes first, so that two runs with the same
-/// fixed time give the same bytes on each host clock. Compat mode then reads
-/// the variable `SOURCE_DATE_EPOCH` as Pandoc does. Else the time is the
-/// current time.
-fn timestamp(context: &mut Context) -> i64 {
-    if let Some(seconds) = context.source_date_epoch() {
-        return seconds;
-    }
-    let variable = if context.compat_mode().is_compat() {
-        context
-            .host()
-            .environment_variable("SOURCE_DATE_EPOCH")
-            .and_then(|value| value.parse().ok())
-    } else {
-        None
-    };
-    variable.unwrap_or_else(|| context.host().current_time().unix_seconds)
 }
 
 fn attr(text: &str) -> String {

@@ -10,12 +10,12 @@ Weavon reads and writes the formats of Pandoc 3.14, and it accepts the same comm
 
 These results were measured for Weavon v0.3.0 against Pandoc 3.14 on 2026-12-07, except where a line names an earlier release. Equal means the same output, the same warnings, and the same exit code.
 
-- In the conformance harness, 66,826 of 66,872 units are equal (99.93%). 65,958 units are byte-identical, 420 units are skipped, 46 units differ on purpose, and 0 units regress. Each deliberate unit has a GPL data part or an oracle crash.
+- In the conformance harness, 66,997 of 67,022 units are equal (99.96%). 66,864 units are byte-identical, 0 units are skipped, 25 units differ on purpose, and 0 units regress. Each deliberate unit is an oracle crash or a Haskell stack trace.
 - 50 of 52 input formats pass. The partial ones are json, mdoc.
 - 75 of 77 output formats pass. The partial ones are json, and pdf has no oracle comparison, because PDF needs an external engine.
 - 90 of 90 extensions pass.
-- 99 of 109 options pass. The partial ones are bibliography, epub-cover-image, epub-embed-font, log, output, reference-doc, sandbox, syntax-definition, toc, and the ones that do not apply are bash-completion.
-- 2,214 of 2,217 Pandoc 3.14 test suite tests pass. The 3 failures are the shell completion tests, because the Pandoc scripts are GPL text.
+- 102 of 109 options pass. The partial ones are bibliography, epub-embed-font, log, reference-doc, sandbox, syntax-definition, and the ones that do not apply are bash-completion.
+- 2,223 of 2,231 Pandoc 3.14 test suite tests pass. Of the 8 failures, 4 are regressions against the test suite baseline, and `docs/PANDOC_TESTSUITE.md` gives the cause of each failure. The Pandoc test tree has 4,170 tests. 1,939 of them are Haskell unit tests inside Pandoc, which are not applicable to a black-box run, so these numbers do not count them.
 - 690 of 690 real-document conversions are equal, over 230 open-licence documents and the 3 output formats html, json, and markdown.
 - These server results were recorded for v0.2.0 against Pandoc 3.13. 120 of 120 server contract cases pass, and 25 of 25 parity groups are equal over HTTP and CGI (50 of 50 checks). The full server matrix has 67,813 of 67,828 equal units, and the 15 other units are deliberate.
   - I-JSON-01 covers 6 units. The oracle crashes in the Haskell library scientific on extreme JSON integer exponents.
@@ -123,7 +123,7 @@ On a GitHub Actions macOS ARM64 runner (`tools/bench/suite.py`, measured 2026-12
 
 ## Safety
 
-Weavon treats each input as untrusted. 58 of 61 workspace crates enforce `#![forbid(unsafe_code)]`, and readers enforce strict nesting, size, table, and archive limits without panicking. The `dist` CLI and published container image use `panic = "abort"` (exit code 62 on internal error), while `dist-lib` keeps `panic = "unwind"` for the C ABI, Python bindings, and source-built containers.
+Weavon treats each input as untrusted. 60 of 63 workspace crates enforce `#![forbid(unsafe_code)]`, and readers enforce strict nesting, size, table, and archive limits without panicking. The `dist` CLI and published container image use `panic = "abort"` (exit code 62 on internal error), while `dist-lib` keeps `panic = "unwind"` for the C ABI, Python bindings, and source-built containers.
 
 ## Install
 

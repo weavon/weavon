@@ -65,7 +65,9 @@ impl Renderer<'_> {
         if !blocks.is_empty() {
             self.depth(depth)?;
         }
+        let mut after_table = false;
         for block in blocks {
+            separate_adjacent_tables(out, &mut after_table, block);
             if depth == 0
                 && (!self.options.number_sections || !matches!(block, Block::Header(_)))
                 && let Some(xml) = self.replay.as_mut().and_then(|replay| replay.block(block))
@@ -518,7 +520,9 @@ impl Renderer<'_> {
                 plain_is_compact: flow.plain_is_compact || !self.native,
                 ..flow
             };
+            let mut after_table = false;
             for (index, (change, block)) in self.item_blocks(item).into_iter().enumerate() {
+                separate_adjacent_tables(out, &mut after_table, block);
                 let previous = self.enter_change(change);
                 let lists = matches!(block, Block::BulletList(_) | Block::OrderedList(..));
                 let containers = matches!(
@@ -562,6 +566,17 @@ impl Renderer<'_> {
         self.first = true;
         Ok(())
     }
+}
+
+/// Word joins two tables that touch, so Pandoc writes an empty paragraph
+/// between two adjacent tables of one list of blocks.
+fn separate_adjacent_tables(out: &mut Xml, after_table: &mut bool, block: &Block) {
+    let is_table = matches!(block, Block::Table(_));
+    if *after_table && is_table {
+        out.element();
+        out.raw("<w:p />");
+    }
+    *after_table = is_table;
 }
 
 fn writes_no_paragraph_properties(block: &Block) -> bool {

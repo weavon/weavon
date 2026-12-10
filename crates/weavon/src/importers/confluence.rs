@@ -291,7 +291,7 @@ fn rewrite_confluence_links(
 
 fn parse_storage_xml(xml: &str, options: &ReaderOptions, context: &mut Context) -> Result<Pandoc> {
     let wrapped = wrap_storage_fragment(xml);
-    let limits = XmlLimits::from_limits(&context.limits);
+    let limits = XmlLimits::for_document(context);
     let xml_opts = XmlOptions {
         html_entities: true,
         extra_entities: None,
@@ -302,7 +302,10 @@ fn parse_storage_xml(xml: &str, options: &ReaderOptions, context: &mut Context) 
             render_storage_children(&doc.root.children, 0, &mut out);
             out
         }
-        Err(_) => {
+        Err(error) => {
+            if let Some(refusal) = error.native_refusal("Confluence") {
+                return Err(refusal);
+            }
             // Lenient fallback for slightly malformed XHTML Storage Format fragments.
             storage_fallback_tagsoup(xml)
         }

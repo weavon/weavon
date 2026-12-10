@@ -6,6 +6,7 @@ use weavon_core::{Extension, LogMessage, WrapOption};
 use super::{Writer, html_attr};
 use crate::Wiki;
 use crate::inline::url_start;
+use weavon_core::shared::{Quotes, escape_html};
 
 impl Writer<'_> {
     pub(super) fn inlines(&mut self, items: &[Inline], depth: usize) -> Result<String> {
@@ -76,10 +77,12 @@ impl Writer<'_> {
     ) -> Result<String> {
         Ok(match item {
             Inline::Str(text) => match self.wiki {
-                Wiki::Media if text.contains("://") => {
-                    weavon_data::concat3("<nowiki>", &(escape_html(text)), "</nowiki>")
-                }
-                Wiki::Media => escape_html(text),
+                Wiki::Media if text.contains("://") => weavon_data::concat3(
+                    "<nowiki>",
+                    &(escape_html(text, Quotes::Double)),
+                    "</nowiki>",
+                ),
+                Wiki::Media => escape_html(text, Quotes::Double),
                 Wiki::Doku => escape_doku(text),
                 Wiki::Jira => escape_jira(text, isolated),
                 Wiki::Creole => text.to_string(),
@@ -126,7 +129,11 @@ impl Writer<'_> {
             Inline::Code(b) => {
                 let (_, text) = &**b;
                 match self.wiki {
-                    Wiki::Media => weavon_data::concat3("<code>", &(escape_html(text)), "</code>"),
+                    Wiki::Media => weavon_data::concat3(
+                        "<code>",
+                        &(escape_html(text, Quotes::Double)),
+                        "</code>",
+                    ),
                     Wiki::Doku => weavon_data::concat3("''%%", text, "%%''"),
                     Wiki::Jira => weavon_data::concat3("{{", &(escape_jira(text, false)), "}}"),
                     Wiki::Creole => text.to_string(),
@@ -550,20 +557,6 @@ pub(super) fn jira_args(attr: &Attr) -> String {
         .map(|(key, value)| weavon_data::concat3(key, "=", value))
         .collect();
     weavon_data::concat2(":", &(args.join("|")))
-}
-
-pub(super) fn escape_html(text: &str) -> String {
-    let mut out = String::new();
-    for ch in text.chars() {
-        match ch {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            _ => out.push(ch),
-        }
-    }
-    out
 }
 
 pub(super) fn escape_doku(text: &str) -> String {

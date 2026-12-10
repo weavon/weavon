@@ -2,10 +2,10 @@ use std::rc::Rc;
 
 use weavon_archive::media::sha1_hex;
 use weavon_core::{Result, Text};
-use weavon_tagsoup::{TokenKind, render, tokenize};
+use weavon_tagsoup::{PANDOC, TokenKind, render, tokenize};
 
+use crate::attribute;
 use crate::fetch::{Fetcher, Resource};
-use crate::{RENDER_OPTIONS, attribute};
 
 type Attributes = Vec<(Text, Text)>;
 
@@ -97,7 +97,7 @@ impl Inliner {
                 tokens
             };
             let mut output = String::new();
-            render(&tokens, &RENDER_OPTIONS, &mut output);
+            render(&tokens, &PANDOC, &mut output);
             fetcher.charge(output.len())?;
             replacements.push((image.position, tokens));
         }

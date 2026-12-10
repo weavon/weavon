@@ -1079,7 +1079,7 @@ fn render(
                     context,
                     "W_PDF_FALLBACK_UNTRUSTED",
                     "Document metadata cannot enable the external LaTeX fallback, so the engine ignores pdf-fallback.",
-                    "Use --pdf-fallback=fragment or --pdf-fallback=document, or put pdf-fallback in a project config with --trust-config.",
+                    "Use --pdf-fallback=fragment or --pdf-fallback=document, or set pdf-fallback in a weavon.yaml that you trust with 'weavon trust'.",
                 );
             }
             PdfFallbackMode::Off

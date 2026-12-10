@@ -1,4 +1,5 @@
 mod chapters;
+mod embed;
 mod metadata;
 mod nav;
 mod resources;
@@ -13,7 +14,7 @@ use weavon_templates::{Context as TemplateContext, Template, Val};
 
 use self::metadata::{DC, Metadata, OPF};
 use self::resources::{Resource, Resources, value_text};
-use crate::{path, tree, xhtml};
+use crate::{path, tree};
 
 const XHTML: &str = "application/xhtml+xml";
 const XML: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n";
@@ -57,9 +58,21 @@ fn write(
         Some(template) => template.clone(),
         None => default_template(version, depth)?,
     };
-    let (chapters, headings) =
-        chapters::split(doc.blocks.clone(), &metadata.title_inlines, options, depth)?;
-    let mut resources = Resources::new(context.limits.max_archive_size);
+    let mut resources = Resources::new(context.limits.max_archive_size, context.compat_mode());
+    let mut doc = doc.clone();
+    embed::embed_media(
+        &mut doc,
+        &options.html_math_method,
+        version,
+        &mut resources,
+        context,
+    )?;
+    let (chapters, headings) = chapters::split(
+        std::mem::take(&mut doc.blocks),
+        &metadata.title_inlines,
+        options,
+        depth,
+    )?;
     let css_var = options.variables.get("css");
     let css_meta = doc.meta.get("css").map(|value| {
         Val::from_meta_value(
@@ -105,7 +118,6 @@ fn write(
     let mut chapter_fields = pages.context("", None, "../");
     for (index, chapter) in chapters.iter().enumerate() {
         let html = write_epub_chapter(&chapter.blocks, options, context, version)?;
-        let embedded = embed_markup(&html.body, &mut resources, context)?;
         if custom_template
             && options.variables.get("title").is_none()
             && let Some(Block::Header(heading)) = chapter.blocks.first()
@@ -120,7 +132,16 @@ fn write(
         }
         chapter_fields.insert("pagetitle", Val::text(chapters::name(index)));
         chapter_fields.insert("body-type", Val::text(chapter.matter));
-        chapter_fields.insert("body", Val::text(embedded.body));
+        let svg_media = context.compat_mode().is_native()
+            && resources.media.iter().any(|resource| {
+                resource
+                    .mime
+                    .split(';')
+                    .next()
+                    .is_some_and(|mime| mime.trim().eq_ignore_ascii_case("image/svg+xml"))
+                    && html.body.contains(&format!("\"../{}\"", resource.href))
+            });
+        chapter_fields.insert("body", Val::text(html.body.as_str()));
         let saved_css = html.highlighting_css.as_ref().map(|css| {
             chapter_fields
                 .0
@@ -135,10 +156,12 @@ fn write(
             }
         }
         resources.charge(output.len())?;
-        let has_svg = html.has_svg || (context.compat_mode().is_native() && embedded.svg_media);
+        // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> does not mark a chapter with a script. EPUB 3 requires
+        // the mark, so a native book has it.
+        let scripted = html.has_script && context.compat_mode().is_native();
         rendered.push((
             chapter_resource(index, output),
-            properties(&html, has_svg, embedded.remote),
+            properties(&html, html.has_svg || svg_media, scripted),
         ));
     }
 
@@ -148,11 +171,11 @@ fn write(
         .and_then(value_text)
         .or_else(|| metadata::text(&doc.meta, "cover-image"));
     let cover_page = if let Some(source) = cover_source.as_deref() {
-        let item = resources::fetch(source, context)?;
-        let (width, height) = image_size_and_mime(&item.contents, Some(source))
+        let fetched = resources::fetch(source, context)?;
+        let (width, height) = image_size_and_mime(&fetched.contents, Some(source))
             .0
             .unwrap_or((600, 800));
-        resources.add_media(source, item)?;
+        resources.add_media(source, fetched)?;
         let mut fields = pages.context(&metadata.title, None, "../");
         fields.insert("coverpage", Val::Bool(true));
         if let Some(resource) = resources.media.last() {
@@ -447,12 +470,11 @@ fn chapter_resource(index: usize, page: String) -> Resource {
     }
 }
 
-fn properties(html: &EpubChapter, has_svg: bool, remote: bool) -> String {
+fn properties(html: &EpubChapter, has_svg: bool, scripted: bool) -> String {
     [
         (html.has_math, "mathml"),
         (has_svg, "svg"),
-        (html.has_script, "scripted"),
-        (remote, "remote-resources"),
+        (scripted, "scripted"),
     ]
     .into_iter()
     .filter_map(|(has, name)| has.then_some(name))
@@ -611,145 +633,9 @@ impl<'a> PackageDocument<'a> {
     }
 }
 
-struct EmbeddedMarkup {
-    body: String,
-    remote: bool,
-    svg_media: bool,
-}
-
-/// Rewrites resource URLs in generated tags and in raw XHTML.
-fn embed_markup(
-    body: &str,
-    resources: &mut Resources,
-    context: &mut Context,
-) -> Result<EmbeddedMarkup> {
-    let mut output = String::new();
-    let mut rest = body;
-    let mut remote = false;
-    let mut svg_media = false;
-    while let Some((text, tail)) = rest.split_once('<') {
-        output.push_str(text);
-        output.push('<');
-        if tail.starts_with("!--") {
-            let Some((comment, after)) = tail.split_once("-->") else {
-                rest = tail;
-                break;
-            };
-            output.push_str(comment);
-            output.push_str("-->");
-            rest = after;
-            continue;
-        }
-        let Some(end) = xhtml::end_of_tag(tail) else {
-            rest = tail;
-            break;
-        };
-        let (tag, after) = (
-            weavon_core::shared::str_to(tail, end),
-            weavon_core::shared::str_from(tail, end + 1),
-        );
-        let name = tag
-            .split_ascii_whitespace()
-            .next()
-            .unwrap_or_default()
-            .trim_end_matches('/');
-        if matches!(name, "img" | "audio" | "video" | "source") {
-            let mut start = 0;
-            for (index, _) in tag.match_indices(['"', '\'']) {
-                if index < start {
-                    continue;
-                }
-                let key = weavon_core::shared::str_range(tag, start, index)
-                    .trim_end()
-                    .strip_suffix('=')
-                    .and_then(|s| s.split_ascii_whitespace().next_back());
-                let quote = tag.as_bytes().get(index).copied().unwrap_or(0) as char;
-                let Some(end) = weavon_core::shared::str_from(tag, index + 1)
-                    .find(quote)
-                    .map(|end| index + end + 1)
-                else {
-                    break;
-                };
-                output.push_str(weavon_core::shared::str_range(tag, start, index + 1));
-                let value = weavon_core::shared::str_range(tag, index + 1, end);
-                if key == Some("src") || (name == "video" && key == Some("poster")) {
-                    let url = value
-                        .replace("&quot;", "\"")
-                        .replace("&apos;", "'")
-                        .replace("&lt;", "<")
-                        .replace("&gt;", ">")
-                        .replace("&amp;", "&");
-                    let rewritten = resources.embed(&url, context)?;
-                    remote |= rewritten.starts_with("http://")
-                        || rewritten.starts_with("https://")
-                        || rewritten.starts_with("//");
-                    if let Some(href) = rewritten.strip_prefix("../")
-                        && resources.media.iter().any(|res| {
-                            res.href == href
-                                && res
-                                    .mime
-                                    .split(';')
-                                    .next()
-                                    .is_some_and(|m| m.trim().eq_ignore_ascii_case("image/svg+xml"))
-                        })
-                    {
-                        svg_media = true;
-                    }
-                    let rewritten = path::escape(&rewritten);
-                    if quote == '\'' {
-                        output.push_str(&rewritten.replace('\'', "&apos;"));
-                    } else {
-                        output.push_str(&rewritten);
-                    }
-                } else {
-                    output.push_str(value);
-                }
-                output.push(quote);
-                start = end + 1;
-            }
-            output.push_str(weavon_core::shared::str_from(tag, start));
-        } else {
-            output.push_str(tag);
-        }
-        output.push('>');
-        rest = after;
-    }
-    output.push_str(rest);
-    Ok(EmbeddedMarkup {
-        body: output,
-        remote,
-        svg_media,
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::{Duration, Instant};
-
-    #[test]
-    fn embed_markup_scales_linearly_with_unterminated_comments() {
-        let mut context = Context::pure();
-        let mut resources = Resources::new(1_000_000);
-        let mut run = |count| {
-            let input = "<!-- > ".repeat(count);
-            let start = Instant::now();
-            let embedded = embed_markup(&input, &mut resources, &mut context).unwrap();
-            let elapsed = start.elapsed();
-            assert_eq!(embedded.body, input);
-            assert!(!embedded.remote);
-            assert!(!embedded.svg_media);
-            elapsed
-        };
-        let small = run(16_384);
-        let large = run(262_144);
-        if std::env::var_os("WEAVON_TIMING").is_some() {
-            assert!(
-                large < small * 32 + Duration::from_millis(150),
-                "{small:?} for the small input, {large:?} for the large input"
-            );
-        }
-    }
 
     #[test]
     fn epub_chapter_xhtml_strips_illegal_xml_control_characters() {

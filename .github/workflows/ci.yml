@@ -55,6 +55,15 @@ jobs:
           echo "16e3accf1fc206bbd6335848649d7fd65f31d2daa60d85af13d47a8ee4b071c1  asciidoctor-2.0.26.gem" | sha256sum -c -
           gem install --user-install --local --no-document asciidoctor-2.0.26.gem
           rm asciidoctor-2.0.26.gem
+      - name: Install the Pandoc 3.14 oracle with a SHA-256 check
+        env:
+          PANDOC_URL: https://github.com/jgm/pandoc/releases/download/3.14/pandoc-3.14-linux-amd64.tar.gz
+          PANDOC_SHA256: c5f4720cdefb3f7bdc5d07202ef579feef0d1370773c873804dd8fdaa8c4f1b8
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/pandoc.tar.gz" "$PANDOC_URL"
+          echo "$PANDOC_SHA256  $RUNNER_TEMP/pandoc.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/pandoc.tar.gz" -C "$RUNNER_TEMP"
+          echo "WEAVON_ORACLE_PANDOC=$RUNNER_TEMP/pandoc-3.14/bin/pandoc" >> "$GITHUB_ENV"
       - name: Run the unified CI gate
         env:
           PYTHONDONTWRITEBYTECODE: "1"

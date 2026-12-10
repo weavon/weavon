@@ -514,7 +514,7 @@ fn leading(x: &Output, words: &mut Vec<String>) -> bool {
         Output::Tagged(_, y) | Output::InNote(y) => leading(y, words),
         Output::Formatted(_, ys) | Output::Linked(_, ys) => ys.iter().any(|y| leading(y, words)),
         Output::Literal(t) => {
-            words.push(output::stringify(t));
+            words.push(output::stringify(t).into_string());
             false
         }
         Output::Null => false,

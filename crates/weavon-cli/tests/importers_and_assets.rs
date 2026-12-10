@@ -340,7 +340,7 @@ fn weavon_build_optimize_assets_deduplicates_and_downscales_oversized_png() {
         ),
     );
 
-    let res = run_in(&work.0, &["build", "--trust-config"]);
+    let res = run_in(&work.0, &["build", "--config", "weavon.yaml"]);
     assert_eq!(res.code, 0, "stderr: {}", res.stderr);
     assert!(
         res.stderr.contains("Optimized assets:")
@@ -594,7 +594,7 @@ fn weavon_build_book_preserves_importer_media_and_rebases_nested_html_target() {
         ),
     );
 
-    let res = run_in(&work.0, &["build", "--trust-config"]);
+    let res = run_in(&work.0, &["build", "--config", "weavon.yaml"]);
     assert_eq!(res.code, 0, "stderr: {}", res.stderr);
 
     let emitted: Vec<PathBuf> = std::fs::read_dir(work.path("dist/assets"))

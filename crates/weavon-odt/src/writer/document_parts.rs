@@ -10,7 +10,7 @@ use weavon_core::shared::stringify;
 use weavon_core::{Context, Error, LogMessage, WriterOptions};
 use weavon_highlight::{Style, TokenType};
 
-use super::package::{MIME, parse_xml};
+use super::package::{MIME, parse_reference_xml, parse_xml};
 use super::{attribute, escaped, show};
 use crate::ns::{self, OFFICE, STYLE, is_el};
 
@@ -216,7 +216,7 @@ pub(super) fn styles_xml(
         })?;
     let additions = extra_styles(options);
     if let Some(reference) = reference {
-        let mut root = parse_xml(&reference, "styles.xml", context)?.root;
+        let mut root = parse_reference_xml(&reference, "styles.xml", context)?.root;
         if let Some(lang) = lang {
             localize_styles(&mut root, lang);
         }
@@ -353,27 +353,6 @@ fn extra_styles(options: &WriterOptions) -> Vec<String> {
         }
     }
     styles
-}
-
-/// Returns the time of the ZIP entries and of the `meta.xml` dates.
-///
-/// [`Context::source_date_epoch`] comes first, so that two runs with the same
-/// fixed time give the same bytes on each host clock. Compat mode then reads
-/// the variable `SOURCE_DATE_EPOCH` as Pandoc does. Else the time is the
-/// current time.
-pub(super) fn timestamp(context: &mut Context) -> i64 {
-    if let Some(seconds) = context.source_date_epoch() {
-        return seconds;
-    }
-    let variable = if context.compat_mode().is_compat() {
-        context
-            .host()
-            .environment_variable("SOURCE_DATE_EPOCH")
-            .and_then(|value| value.parse().ok())
-    } else {
-        None
-    };
-    variable.unwrap_or_else(|| context.host().current_time().unix_seconds)
 }
 
 fn iso_time(unix_seconds: i64) -> String {

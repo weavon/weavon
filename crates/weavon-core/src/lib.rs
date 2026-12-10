@@ -11,6 +11,7 @@
 #![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 mod bwt;
+pub mod cfb;
 pub mod compat;
 mod context;
 pub mod control;
@@ -33,11 +34,11 @@ pub use bwt::decompress_bwt;
 pub use compat::CompatMode;
 pub use context::{
     AddressPolicy, CapabilityPolicy, CommonState, ConfiguredNativeHost, Context, DependencyLog,
-    FetchRequest, FetchResponse, Host, Limits, MediaBag, MediaItem, NativeHost, NetworkGuard,
-    NetworkPolicy, PathKind, PathTimes, PolicyHost, ProcessOutput, ProcessRequest, PureHost,
-    ReadDigest, RecordingHost, ScopedNativeHost, Term, Timestamp, TranslationLoader,
-    canonicalize_real_path, check_address, effective_address_policy, follow_redirects,
-    is_safe_media_segment, open_regular_nofollow, read_real_file_limited,
+    FetchRequest, FetchResponse, Host, LOCAL_SERVER_INPUT, LentHost, Limits, MediaBag, MediaItem,
+    NativeHost, NetworkGuard, NetworkPolicy, PathKind, PathTimes, PolicyHost, ProcessOutput,
+    ProcessRequest, PureHost, ReadDigest, RecordingHost, ScopedNativeHost, Term, Timestamp,
+    TranslationLoader, XmlMemory, canonicalize_real_path, check_address, effective_address_policy,
+    follow_redirects, is_safe_media_segment, open_regular_nofollow, read_real_file_limited,
     read_regular_nofollow_file, resolve_redirect, resolve_resource_url, write_real_media_file,
 };
 pub use control::{CancelToken, ProgressEvent, ProgressSink, Stage};

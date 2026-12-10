@@ -7,7 +7,8 @@ use crate::cases::{Outcome, Unit, UnitKind};
 use crate::compare::{self, Verdict};
 use crate::exec::{Program, parallel_map};
 use crate::matrix::{self, UnitFact};
-use crate::{Session, parse_config, write_json};
+use crate::oracle::load_oracle_data;
+use crate::{Config, Session, parse_config, write_json};
 
 pub(super) enum RunOutcome<'a> {
     Compared {
@@ -19,6 +20,8 @@ pub(super) enum RunOutcome<'a> {
     NotRecorded,
     /// The unit cannot run. The text gives the cause.
     Skipped(String),
+    /// The unit needs data files of the oracle, and no oracle is set.
+    WithoutOracleData(String),
     UnixOnly(&'static str),
     NoResult {
         expected: &'a Outcome,
@@ -32,7 +35,7 @@ impl RunOutcome<'_> {
             Self::Compared { verdict, .. } if verdict.pass => "pass",
             Self::Compared { .. } => "fail",
             Self::NotRecorded => "not_recorded",
-            Self::Skipped(_) => "skipped",
+            Self::Skipped(_) | Self::WithoutOracleData(_) => "skipped",
             Self::UnixOnly(_) => "unix_only",
             Self::NoResult { .. } => "no_result",
         }
@@ -45,7 +48,10 @@ impl RunOutcome<'_> {
     fn expected(&self) -> Option<&Outcome> {
         match self {
             Self::Compared { expected, .. } | Self::NoResult { expected, .. } => Some(expected),
-            Self::NotRecorded | Self::Skipped(_) | Self::UnixOnly(_) => None,
+            Self::NotRecorded
+            | Self::Skipped(_)
+            | Self::WithoutOracleData(_)
+            | Self::UnixOnly(_) => None,
         }
     }
 }
@@ -105,6 +111,19 @@ pub(super) fn run_units<'a>(session: &'a Session, weavon: &Program) -> Vec<UnitR
         if let Some(reason) = unix_only_on(cfg!(windows), unit) {
             return RunOutcome::UnixOnly(reason);
         }
+        let data_args = match (
+            &unit.oracle_data[..],
+            session.oracle_data_dirs.get(&unit.oracle_data),
+        ) {
+            ([], _) => Vec::new(),
+            (names, None) => {
+                return RunOutcome::WithoutOracleData(format!(
+                    "the unit needs the data files {} of the oracle. Set WEAVON_ORACLE_PANDOC or --oracle to the declared Pandoc",
+                    names.join(", ")
+                ));
+            }
+            (_, Some(dir)) => vec![format!("--data-dir={}", dir.display())],
+        };
         let Some(stdin) = session.stdin(unit) else {
             return RunOutcome::Skipped(session.skip_cause(unit));
         };
@@ -118,8 +137,21 @@ pub(super) fn run_units<'a>(session: &'a Session, weavon: &Program) -> Vec<UnitR
                 error: "the case has reader_error, but the oracle reads the input. Remove reader_error from the case".to_owned(),
             };
         }
+        let with_data;
+        let run_as = if data_args.is_empty() {
+            unit
+        } else {
+            with_data = Unit {
+                args: data_args
+                    .into_iter()
+                    .chain(unit.args.iter().cloned())
+                    .collect(),
+                ..unit.clone()
+            };
+            &with_data
+        };
         match weavon.run_unit(
-            unit,
+            run_as,
             &stdin,
             &session.work_dir(worker),
             &session.config.root,
@@ -206,13 +238,36 @@ fn failure_reason(result: &UnitResult<'_>) -> String {
             }
             reason
         }
-        RunOutcome::Skipped(cause) => format!("skipped: {cause}"),
+        RunOutcome::Skipped(cause) | RunOutcome::WithoutOracleData(cause) => {
+            format!("skipped: {cause}")
+        }
         RunOutcome::UnixOnly(reason) => format!("Unix only: {reason}"),
     }
 }
 
-pub(super) fn run(session: Session) -> Result<bool, String> {
+fn run_matrix(spec_dir: &Path, results: &[UnitResult<'_>]) -> Result<serde_json::Value, String> {
+    let facts: Vec<UnitFact> = results
+        .iter()
+        .filter(|r| {
+            !matches!(
+                r.outcome,
+                RunOutcome::Skipped(_) | RunOutcome::WithoutOracleData(_) | RunOutcome::UnixOnly(_)
+            )
+        })
+        .map(|r| UnitFact {
+            kind: r.unit.kind.clone(),
+            from: r.unit.from.clone(),
+            to: r.unit.to.clone(),
+            covers: r.unit.covers.clone(),
+            pass: r.outcome.passes(),
+        })
+        .collect();
+    matrix::build(spec_dir, &facts)
+}
+
+pub(super) fn run(mut session: Session) -> Result<bool, String> {
     session.require_declared_oracle()?;
+    load_oracle_data(&mut session)?;
     let weavon = session.weavon()?;
     let results = run_units(&session, &weavon);
     let config = &session.config;
@@ -235,7 +290,7 @@ pub(super) fn run(session: Session) -> Result<bool, String> {
                 }
                 failing += 1;
             }
-            RunOutcome::Skipped(_) => {
+            RunOutcome::Skipped(_) | RunOutcome::WithoutOracleData(_) => {
                 skipped += 1;
                 skipped_units.push(result);
                 continue;
@@ -317,26 +372,20 @@ pub(super) fn run(session: Session) -> Result<bool, String> {
 
     // The matrix is built before the baseline check, so that an error in it
     // stops the run before a file changes. It is written after the check.
-    let matrix = match &config.matrix {
+    let mut matrix = match &config.matrix {
         Some(_) if !config.whole_suite() => {
             return Err("--matrix needs the whole suite. Remove the filter.".to_owned());
         }
+        Some(_) if config.baseline.is_none() => {
+            return Err(
+                "--matrix needs --baseline, so that no regression goes into the matrix.".to_owned(),
+            );
+        }
         Some(matrix_path) => {
-            let facts: Vec<UnitFact> = results
-                .iter()
-                .filter(|r| !matches!(r.outcome, RunOutcome::Skipped(_) | RunOutcome::UnixOnly(_)))
-                .map(|r| UnitFact {
-                    kind: r.unit.kind.clone(),
-                    from: r.unit.from.clone(),
-                    to: r.unit.to.clone(),
-                    covers: r.unit.covers.clone(),
-                    pass: r.outcome.passes(),
-                })
-                .collect();
-            Some((
-                matrix_path,
-                matrix::build(&config.root.join("spec"), &facts)?,
-            ))
+            let mut matrix = run_matrix(&config.root.join("spec"), &results)?;
+            matrix["summary"]["units"]["byte_identical"] = serde_json::json!(byte_identical);
+            matrix["summary"]["units"]["skipped"] = serde_json::json!(skipped);
+            Some((matrix_path, matrix))
         }
         None => None,
     };
@@ -354,10 +403,10 @@ pub(super) fn run(session: Session) -> Result<bool, String> {
         } else {
             load_baseline(baseline_path)?
         };
-        // A unit of the baseline that the suite no longer has is a regression too.
-        let regressions = baseline_regressions(&baseline, &results, |id, present| {
-            config.selects(id) && (!config.files_only || present)
-        });
+        let check = baseline_check(config, &baseline, &results);
+        if let Some((_, matrix)) = &mut matrix {
+            matrix["summary"]["units"]["regressions"] = serde_json::json!(check.regressions.len());
+        }
         let new_passes = passing_ids
             .iter()
             .filter(|id| !baseline.contains(**id))
@@ -365,16 +414,21 @@ pub(super) fn run(session: Session) -> Result<bool, String> {
         println!(
             "harness: baseline {} units: {} regressions, {new_passes} new passes",
             baseline.len(),
-            regressions.len()
+            check.regressions.len()
         );
-        for (id, _) in &regressions {
-            println!("  REGRESSION {id}");
+        for regression in &check.regressions {
+            println!("  REGRESSION {regression}");
         }
-        // A skipped unit is not tested, so the gate fails until each unit runs.
         if skipped > 0 {
             println!("harness: {skipped} units were skipped. Each unit must run.");
         }
-        ok = regressions.is_empty() && skipped == 0;
+        if not_recorded > 0 {
+            println!("harness: {not_recorded} units have no current oracle result. Record them.");
+        }
+        if no_result > 0 {
+            println!("harness: {no_result} units give no result. Each unit must give a result.");
+        }
+        ok = check.passes() && check.without_oracle_data.is_empty();
         if config.update_baseline {
             if !config.whole_suite() {
                 return Err(
@@ -383,7 +437,7 @@ pub(super) fn run(session: Session) -> Result<bool, String> {
             }
             if !ok {
                 return Err(
-                    "the baseline was not updated because there are regressions or skipped units"
+                    "the baseline was not updated because there are regressions, skipped units, units without a record or units without a result"
                         .to_owned(),
                 );
             }
@@ -398,7 +452,7 @@ pub(super) fn run(session: Session) -> Result<bool, String> {
             );
         }
     }
-    // A regression leaves the matrix file unchanged, as it leaves the baseline.
+    // A failed run leaves the matrix file unchanged, as it leaves the baseline.
     if let Some((matrix_path, matrix)) = matrix
         && ok
     {
@@ -416,8 +470,9 @@ fn print_block(title: &str, bytes: &[u8]) {
     }
 }
 
-pub(super) fn show(session: Session) -> Result<bool, String> {
+pub(super) fn show(mut session: Session) -> Result<bool, String> {
     session.require_declared_oracle()?;
+    load_oracle_data(&mut session)?;
     let weavon = session.weavon()?;
     let results = run_units(&session, &weavon);
     let Some(result) = results.first() else {
@@ -473,6 +528,16 @@ pub struct BaselineCheck {
     pub regressions: Vec<String>,
     /// Each unit of the suite that cannot run, with the cause.
     pub skipped: Vec<String>,
+    /// Each unit that has no stored oracle result for its current case.
+    pub not_recorded: Vec<String>,
+    /// Each unit with no comparison result. For example, Weavon stops on a
+    /// signal or at the time limit, or the case has `reader_error` but the
+    /// oracle reads the input. The list also holds units that are not on the
+    /// baseline.
+    pub no_result: Vec<String>,
+    /// Each unit that needs data files of the oracle when no oracle is set.
+    /// These units are not regressions, so `cargo test` can pass without Pandoc.
+    pub without_oracle_data: Vec<String>,
     /// The number of units that Windows does not run, because they need
     /// Unix. The number is the same on each platform.
     pub unix_only: usize,
@@ -497,8 +562,28 @@ pub fn check_baseline(
     config.root = root.to_path_buf();
     config.weavon = Some(weavon.to_path_buf());
     config.timeout = timeout;
-    let session = Session::open(config)?;
+    check_config(config)
+}
+
+impl BaselineCheck {
+    /// Returns true when each unit of the baseline passes and no unit is
+    /// skipped, has no current oracle result or has no result. A unit that
+    /// needs the data files of an unset oracle does not fail this check, so
+    /// `cargo test` passes without Pandoc. `weavon-harness run --baseline`
+    /// also fails on such a unit, because it writes the baseline and the matrix.
+    pub fn passes(&self) -> bool {
+        self.regressions.is_empty()
+            && self.skipped.is_empty()
+            && self.not_recorded.is_empty()
+            && self.no_result.is_empty()
+    }
+}
+
+pub(super) fn check_config(config: Config) -> Result<BaselineCheck, String> {
+    let root = config.root.clone();
+    let mut session = Session::open(config)?;
     session.require_declared_oracle()?;
+    load_oracle_data(&mut session)?;
     let program = session.weavon()?;
     let results = run_units(&session, &program);
 
@@ -507,14 +592,16 @@ pub fn check_baseline(
     if local.exists() {
         baseline.extend(load_baseline(&local)?);
     }
-    Ok(baseline_check(&baseline, &results))
+    Ok(baseline_check(&session.config, &baseline, &results))
 }
 
 pub(super) fn baseline_check(
+    config: &Config,
     baseline: &BTreeSet<String>,
     results: &[UnitResult<'_>],
 ) -> BaselineCheck {
-    let regressions = baseline_regressions(baseline, results, |_, _| true)
+    let selected = |id: &str, present: bool| config.selects(id) && (!config.files_only || present);
+    let regressions = baseline_regressions(baseline, results, selected)
         .into_iter()
         .map(|(id, result)| match result {
             Some(result) => format!("{id} ({})", failure_reason(result)),
@@ -525,11 +612,17 @@ pub(super) fn baseline_check(
         .iter()
         .filter(|result| result.outcome.passes())
         .count();
-    let skipped = results
-        .iter()
-        .filter(|result| matches!(result.outcome, RunOutcome::Skipped(_)))
-        .map(|result| format!("{} ({})", result.unit.id, failure_reason(result)))
-        .collect();
+    let listed = |wanted: fn(&RunOutcome<'_>) -> bool| {
+        results
+            .iter()
+            .filter(|result| wanted(&result.outcome))
+            .map(|result| format!("{} ({})", result.unit.id, failure_reason(result)))
+            .collect()
+    };
+    let skipped = listed(|outcome| matches!(outcome, RunOutcome::Skipped(_)));
+    let not_recorded = listed(|outcome| matches!(outcome, RunOutcome::NotRecorded));
+    let no_result = listed(|outcome| matches!(outcome, RunOutcome::NoResult { .. }));
+    let without_oracle_data = listed(|outcome| matches!(outcome, RunOutcome::WithoutOracleData(_)));
     let unix_only = results
         .iter()
         .filter(|result| unix_only_reason(result.unit).is_some())
@@ -539,6 +632,9 @@ pub(super) fn baseline_check(
         passing,
         regressions,
         skipped,
+        not_recorded,
+        no_result,
+        without_oracle_data,
         unix_only,
     }
 }
@@ -556,7 +652,12 @@ fn baseline_regressions<'a, 'b>(
         .iter()
         .filter_map(|id| {
             let result = by_id.get(id.as_str()).copied();
-            let applies = !result.is_some_and(|r| matches!(r.outcome, RunOutcome::UnixOnly(_)));
+            let applies = !result.is_some_and(|r| {
+                matches!(
+                    r.outcome,
+                    RunOutcome::UnixOnly(_) | RunOutcome::WithoutOracleData(_)
+                )
+            });
             (selected(id, result.is_some())
                 && applies
                 && !result.is_some_and(|r| r.outcome.passes()))

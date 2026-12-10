@@ -164,10 +164,16 @@ def suite_cli(paths: dict[str, Path | None], work_dir: Path, evidence_dir: Path)
 
     proj_dir = rec.work_dir / "book-proj"
     proj_out = rec.work_dir / "book-out"
-    ri = run_cmd([str(bin_path), "init", "--template", "book", "--dir", str(proj_dir), "--force"])
+    state = rec.work_dir / "trust-state"
+    trust_env = {"XDG_STATE_HOME": str(state), "LOCALAPPDATA": str(state)}
+    ri = run_cmd(
+        [str(bin_path), "init", "--template", "book", "--dir", str(proj_dir), "--force"],
+        env=trust_env,
+    )
     rb = run_cmd(
-        [str(bin_path), "build", "--trust-config", "--target", "html,pdf,docx", "--output-dir", str(proj_out)],
+        [str(bin_path), "build", "--target", "html,pdf,docx", "--output-dir", str(proj_out)],
         cwd=proj_dir,
+        env=trust_env,
     )
     ev_build = rec.save_text("build-book.txt", ri.stdout + "\n---\n" + rb.stdout + rb.stderr)
     ok = (
@@ -181,7 +187,7 @@ def suite_cli(paths: dict[str, Path | None], work_dir: Path, evidence_dir: Path)
         "init-and-build-book",
         ok,
         f"init_exit={ri.returncode}, build_exit={rb.returncode}, outputs={[p.name for p in sorted(proj_out.iterdir())] if proj_out.is_dir() else []}",
-        command="weavon init --template book && weavon build --trust-config --target html,pdf,docx",
+        command="weavon init --template book && weavon build --target html,pdf,docx",
         evidence=[ev_build],
     )
 

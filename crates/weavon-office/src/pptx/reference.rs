@@ -5,13 +5,11 @@ use weavon_ast::SortCold as _;
 use crate::CrateResult as Result;
 use weavon_archive::media::is_safe_media_path;
 use weavon_archive::opc::{self, Relationship};
-use weavon_archive::xml::{XmlElement, XmlNode, escape_xml_attr, escape_xml_text};
+use weavon_archive::xml::{XmlElement, XmlLimits, XmlNode, escape_xml_attr, escape_xml_text};
 use weavon_ast::Text;
 use weavon_core::{Context, Error, LogMessage, PathKind, WriterOptions};
 
-use crate::package::{
-    A, P, Package, PartXml, R, RELS, internal_target, rel_kind, resource_path, xml_limits,
-};
+use crate::package::{A, P, Package, PartXml, R, RELS, internal_target, rel_kind, resource_path};
 
 pub(super) const NAMESPACES: &str = concat!(
     r#"xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" "#,
@@ -56,8 +54,35 @@ impl Layout {
         Self::Blank,
     ];
 
+    /// The order in which Pandoc looks up the layouts, and so the order of
+    /// the warnings for the layouts that a reference lacks.
+    const LOOKUP: [Self; 7] = [
+        Self::Title,
+        Self::Section,
+        Self::Content,
+        Self::Columns,
+        Self::Comparison,
+        Self::Caption,
+        Self::Blank,
+    ];
+
     fn index(self) -> usize {
         self as usize
+    }
+
+    /// Reports each layout of `missing` in the order of [`Layout::LOOKUP`].
+    fn report_missing(missing: &[Self], context: &mut Context) {
+        for layout in Self::LOOKUP {
+            if missing.iter().any(|other| other.index() == layout.index()) {
+                context.report(LogMessage::PowerpointTemplateWarning(
+                    weavon_core::shared::text_owned(weavon_data::wrap_debug_str(
+                        "Couldn't find layout named ",
+                        layout.name(),
+                        " in provided reference doc. Falling back to the default included with pandoc.",
+                    )),
+                ));
+            }
+        }
     }
 
     fn name(self) -> &'static str {
@@ -478,8 +503,7 @@ fn reads_the_title_slot_and_supplies_missing_shape_properties() {
         P,
         "\"><nvSpPr><cNvPr id=\"6\"/><nvPr><ph idx=\"3\"/></nvPr></nvSpPr></sp>\n             </p:spTree></p:cSld>\n           </p:sldLayout>",
     ]);
-    let parsed =
-        PartXml::from_bytes(source.as_bytes(), &xml_limits(&Context::pure().limits)).unwrap();
+    let parsed = PartXml::from_bytes(source.as_bytes(), &XmlLimits::default()).unwrap();
     let slide = parsed.root.child(P, "cSld").unwrap();
     let layout = LayoutPart::read("layout.xml".into(), &parsed.root, slide);
     let title = &layout
@@ -509,6 +533,8 @@ pub(super) struct Reference {
     pub notes_master_used: bool,
     pub table_style: String,
     entry_order: HashMap<String, usize>,
+    pub(super) image_defaults: Vec<(String, String)>,
+    entry_defaults: Vec<(String, String)>,
     next_part_number: Vec<((String, String), usize)>,
     layouts: Vec<LayoutPart>,
     selected_layout: Option<usize>,
@@ -524,7 +550,7 @@ impl Reference {
     pub fn load(options: &WriterOptions, context: &mut Context) -> Result<Self> {
         if let Some(shadow) = super::writer::source_shadow(options, context) {
             let source = Arc::clone(&shadow.package);
-            let mut package = Package::from_shadow(&source, &context.limits);
+            let mut package = Package::from_shadow(&source, context);
             let mut reference = Self::import(&mut package, context, true)?;
             reference.reserved_notes = source
                 .entries
@@ -540,29 +566,65 @@ impl Reference {
                     .ok_or_else(|| Error::ResourceNotFound(weavon_core::shared::text_from(name)))?,
             )
         } else {
-            let dirs: Vec<String> = context
-                .state
-                .all_data_dirs()
-                .map(ToOwned::to_owned)
-                .collect();
-            dirs.into_iter()
-                .map(|dir| weavon_data::concat2(&dir, "/reference.pptx"))
-                .find(|name| context.host().path_kind(name, true).ok() == Some(PathKind::File))
+            data_dir_reference(context)
         };
         let Some(path) = path else {
             return Self::default_package(context);
         };
-        let max = usize::try_from(context.limits.max_resource_size).unwrap_or(usize::MAX);
-        let data = context.read_file_limited(&path, max)?;
-        let mut limits = context.limits;
-        limits.max_input_size = limits.max_resource_size;
+        let data = read_reference(&path, context)?;
         let name = options.reference_doc.as_deref().unwrap_or(&path);
-        let mut package = Package::open_with_error(&data, &limits, "PPTX reference", |error| {
-            crate::parse_err_fmt(format_args!(
-                "Could not parse reference-doc {name:?}: {error}"
-            ))
-        })?;
-        Self::import(&mut package, context, false)
+        let mut package = open_reference(&data, name, context)?;
+        if has_main_part(&mut package)? {
+            let mut reference = Self::import(&mut package, context, false)?;
+            // Pandoc takes the application properties of its default deck when
+            // the reference has none.
+            if !reference.parts.contains_key(APP_PART)
+                && let Some(path) = data_dir_reference(context)
+            {
+                let data = read_reference(&path, context)?;
+                let mut default = open_reference(&data, &path, context)?;
+                if default.contains(APP_PART) {
+                    reference
+                        .parts
+                        .insert(APP_PART.into(), default.read(APP_PART)?);
+                }
+            }
+            Ok(reference)
+        } else {
+            Self::join_with_default(&mut package, context)
+        }
+    }
+
+    /// Pandoc joins a reference that has no presentation part with its
+    /// default deck: a part of the reference replaces the default part with
+    /// the same path. The reference has no layouts, so each layout comes
+    /// from the default deck with a warning.
+    fn join_with_default(reference: &mut Package<'_>, context: &mut Context) -> Result<Self> {
+        let parts = reference.entries()?;
+        let joined = match data_dir_reference(context) {
+            Some(path) => {
+                let data = read_reference(&path, context)?;
+                let mut entries = open_reference(&data, &path, context)?.entries()?;
+                entries.extend(parts);
+                let source = weavon_core::SourcePackage { entries };
+                Self::import(
+                    &mut Package::from_entries(&source, context, "PPTX reference"),
+                    context,
+                    false,
+                )?
+            }
+            None => {
+                let mut deck = Self::default_package(context)?;
+                for (path, bytes) in parts {
+                    if let Some(part) = deck.parts.get_mut(&path) {
+                        *part = bytes;
+                    }
+                }
+                deck
+            }
+        };
+        Layout::report_missing(&Layout::ALL, context);
+        Ok(joined)
     }
 
     fn layout(&self, layout: Layout) -> &LayoutPart {
@@ -641,6 +703,27 @@ impl Reference {
             }
         }
         result
+    }
+
+    /// The extension types in the order that Pandoc writes them: the XML
+    /// and relationship types, then each other extension once, first for
+    /// the document images and then for the media and fonts that the
+    /// reference keeps.
+    pub fn pandoc_defaults(&self) -> Vec<(&str, &str)> {
+        let mut defaults = vec![
+            ("xml", "application/xml"),
+            (
+                "rels",
+                "application/vnd.openxmlformats-package.relationships+xml",
+            ),
+        ];
+        let mut seen = HashSet::new();
+        for (extension, mime) in self.image_defaults.iter().chain(&self.entry_defaults) {
+            if seen.insert(extension.as_str()) {
+                defaults.push((extension.as_str(), mime.as_str()));
+            }
+        }
+        defaults
     }
 
     pub fn manifest_order(&self, path: &str, mime: &str) -> (u8, usize) {
@@ -884,7 +967,10 @@ impl Reference {
             .and_then(|rel| internal_target(&main_path, rel))
             .unwrap_or_default();
         while let Some(path) = queue.pop() {
-            if !is_safe_media_path(&path) || !seen.insert(path.clone()) {
+            // Pandoc skips a part that a relationship names and the package
+            // does not hold.
+            if !is_safe_media_path(&path) || !package.contains(&path) || !seen.insert(path.clone())
+            {
                 continue;
             }
             let relations = package.relationships(&path)?;
@@ -947,13 +1033,16 @@ impl Reference {
             };
             parts.insert(path, bytes);
         }
-        // Pandoc keeps the other entries of the reference too, such as a theme
-        // that no part uses, but not its slides and their notes.
+        // Pandoc keeps the other entries of a reference only when their names
+        // match its patterns, such as a theme that no part uses. A source deck
+        // keeps all of them, apart from its slides and their notes.
         let names: Vec<String> = package
             .entry_names()
             .into_iter()
             .map(str::to_owned)
             .collect();
+        let mut media_defaults = Vec::new();
+        let mut font_defaults = Vec::new();
         let entry_order = names
             .iter()
             .cloned()
@@ -970,15 +1059,25 @@ impl Reference {
                     name.as_str(),
                     "[Content_Types].xml" | "_rels/.rels" | "docProps/custom.xml"
                 )
-                || (!from_shadow && name == "docProps/core.xml")
+                || (!from_shadow && (name == "docProps/core.xml" || !kept_unreached(&name)))
             {
                 continue;
             }
             seen.insert(name.clone());
             let bytes = package.read(&name)?;
+            if !from_shadow {
+                add_content_type(
+                    &name,
+                    &mut overrides,
+                    &mut media_defaults,
+                    &mut font_defaults,
+                );
+            }
             parts.insert(name, bytes);
         }
         overrides.retain(|path, _| seen.contains(path));
+        let mut entry_defaults = media_defaults;
+        entry_defaults.append(&mut font_defaults);
         let mut reference = Self {
             parts,
             overrides,
@@ -992,6 +1091,8 @@ impl Reference {
             notes_master_used: false,
             table_style,
             entry_order,
+            image_defaults: Vec::new(),
+            entry_defaults,
             next_part_number: Vec::new(),
             layouts: Vec::new(),
             selected_layout: None,
@@ -1013,14 +1114,8 @@ impl Reference {
             let theme = reference.unused_path("ppt/theme/weavonTheme", "xml");
             let fallback = reference.add_master(&master, &theme, &missing, "weavonLayout");
             reference.register_master(&master, &package.xml_limits)?;
+            Layout::report_missing(&missing, context);
             for (layout, part) in missing.into_iter().zip(fallback) {
-                context.report(LogMessage::PowerpointTemplateWarning(
-                    weavon_core::shared::text_owned(weavon_data::wrap_debug_str(
-                        "Couldn't find layout named ",
-                        layout.name(),
-                        " in provided reference doc. Falling back to the default included with pandoc.",
-                    )),
-                ));
                 let key = layout.name();
                 if let Some((_, existing)) = layouts.iter_mut().find(|(k, _)| k == key) {
                     *existing = part;
@@ -1125,7 +1220,7 @@ impl Reference {
             &weavon_data::i64_str(width),
             "\" /></p:presentation>",
         ]);
-        let main = PartXml::parse(&main, &xml_limits(&context.limits))
+        let main = PartXml::parse(&main, &XmlLimits::for_document(context))
             .map_err(|error| Error::App(error.format_pandoc()))?;
         let mut reference = Self {
             parts: BTreeMap::new(),
@@ -1159,6 +1254,8 @@ impl Reference {
             notes_master_used: false,
             table_style: DEFAULT_TABLE_STYLE.to_owned(),
             entry_order: HashMap::new(),
+            image_defaults: Vec::new(),
+            entry_defaults: Vec::new(),
             next_part_number: Vec::new(),
             layouts: Vec::new(),
             selected_layout: None,
@@ -1331,6 +1428,41 @@ impl Reference {
         self.add_xml(theme.into(), "theme", theme_xml(self.native));
         layouts
     }
+}
+
+fn data_dir_reference(context: &mut Context) -> Option<String> {
+    let dirs: Vec<String> = context
+        .state
+        .all_data_dirs()
+        .map(ToOwned::to_owned)
+        .collect();
+    dirs.into_iter()
+        .map(|dir| weavon_data::concat2(&dir, "/reference.pptx"))
+        .find(|name| context.host().path_kind(name, true).ok() == Some(PathKind::File))
+}
+
+fn read_reference(path: &str, context: &mut Context) -> Result<Vec<u8>> {
+    let max = usize::try_from(context.limits.max_resource_size).unwrap_or(usize::MAX);
+    Ok(context.read_file_limited(path, max)?)
+}
+
+fn open_reference<'a>(data: &'a [u8], name: &str, context: &Context) -> Result<Package<'a>> {
+    let mut limits = context.limits;
+    limits.max_input_size = limits.max_resource_size;
+    let mode = context.compat_mode();
+    Package::open_with_error(data, &limits, context, "PPTX reference", |error| {
+        error.reference_doc_error("PPTX", name, mode)
+    })
+}
+
+/// Tests that the officeDocument relationship of the package names an entry.
+fn has_main_part(package: &mut Package<'_>) -> Result<bool> {
+    let main = package
+        .relationships("")?
+        .iter()
+        .find(|rel| rel_kind(rel, "officeDocument"))
+        .and_then(|rel| internal_target("", rel));
+    Ok(main.is_some_and(|path| package.contains(&path)))
 }
 
 fn master_styles() -> &'static str {
@@ -1596,4 +1728,76 @@ fn register_master_uses_set_membership_for_many_occupied_ids() {
         Some((u32::MAX - count).to_string().as_str())
     );
     assert_eq!(added_el.attr(R, "id"), Some(added_rel.id.as_str()));
+}
+
+/// The entry name patterns of a reference that Pandoc keeps when no
+/// relationship reaches the entry. In each pattern, `*` matches a run of
+/// characters with no `/`, and it does not match a leading `.` at the start
+/// of a name.
+const KEPT_UNREACHED: [(&str, &str); 6] = [
+    ("ppt/theme/theme", ".xml"),
+    ("ppt/theme/_rels/theme", ".xml.rels"),
+    ("ppt/slideLayouts/slideLayout", ".xml"),
+    ("ppt/slideLayouts/_rels/slideLayout", ".xml.rels"),
+    ("ppt/media/image", ""),
+    ("ppt/fonts/", ""),
+];
+
+const APP_PART: &str = "docProps/app.xml";
+
+fn kept_unreached(name: &str) -> bool {
+    name == APP_PART
+        || KEPT_UNREACHED.iter().any(|(prefix, suffix)| {
+            name.strip_prefix(prefix)
+                .and_then(|rest| rest.strip_suffix(suffix))
+                .is_some_and(|star| {
+                    !star.contains('/') && !(prefix.ends_with('/') && star.starts_with('.'))
+                })
+        })
+}
+
+/// Gives a kept entry the content type that Pandoc gives its name: a theme or
+/// a layout gets its part type, a media file gets the type of its extension,
+/// and a font gets a type only for the extension `fntdata`.
+fn add_content_type(
+    name: &str,
+    overrides: &mut HashMap<String, String>,
+    media: &mut Vec<(String, String)>,
+    fonts: &mut Vec<(String, String)>,
+) {
+    let file = name.rsplit('/').next().unwrap_or(name);
+    let kind = if !file.ends_with(".xml") {
+        None
+    } else if name.starts_with("ppt/theme/theme") {
+        Some("theme+xml")
+    } else if name.starts_with("ppt/slideLayouts/slideLayout") {
+        Some("presentationml.slideLayout+xml")
+    } else {
+        None
+    };
+    if let Some(kind) = kind {
+        overrides
+            .entry(name.to_owned())
+            .or_insert_with(|| weavon_data::concat2(MIME, kind));
+        return;
+    }
+    let Some((_, extension)) = file.rsplit_once('.') else {
+        return;
+    };
+    let (list, mime) = if name.starts_with("ppt/media/") {
+        let mime =
+            weavon_archive::mime::by_path(file).unwrap_or(weavon_archive::media::OCTET_STREAM);
+        (media, mime)
+    } else if extension == "fntdata" {
+        (fonts, "application/x-fontdata")
+    } else {
+        return;
+    };
+    add_default(list, extension, mime);
+}
+
+pub(super) fn add_default(list: &mut Vec<(String, String)>, extension: &str, mime: &str) {
+    if !list.iter().any(|(known, _)| known == extension) {
+        list.push((extension.to_owned(), mime.to_owned()));
+    }
 }

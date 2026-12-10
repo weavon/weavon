@@ -16,6 +16,7 @@ sys.path.insert(0, str(SERVER))
 try:
     import cases
     import server
+    import summary
     import transport
 finally:
     sys.path.remove(str(SERVER))
@@ -23,6 +24,66 @@ finally:
 SPEC = importlib.util.spec_from_file_location("server_suite", AUTOBUILD / "suites/server.py")
 suite = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(suite)
+
+
+def server_report(units, selected=None):
+    return {"selected": selected, "units": [{"id": key, "status": status} for key, status in units]}
+
+
+SERVER_UNITS = [
+    ("http/e2e/readers/json/big#e2e:native/text", "fail"),
+    ("cgi/e2e/readers/json/big#e2e:native/text", "fail"),
+    ("http/e2e/readers/json/small#e2e:native/json", "pass"),
+    ("cgi/e2e/readers/json/small#e2e:native/json", "pass"),
+    ("http/e2e/writers/html/a#e2e:html/text", "pass"),
+    ("cgi/e2e/writers/html/a#e2e:html/text", "unstable"),
+    ("http/version", "pass"),
+    ("cgi/version", "pass"),
+    ("cli/--version", "fail"),
+]
+SERVER_GROUPS = {"deliberateGroups": [
+    {"id": "I-JSON-01", "units": 9, "reason": "big exponents",
+     "unitIds": ["http/e2e/readers/json/big#e2e:native/text", "cgi/e2e/readers/json/big#e2e:native/text",
+                 "http/e2e/readers/json/gone#e2e:native/text"]},
+    {"id": "I-CLI-09", "units": 1, "reason": "the version text names Weavon", "unitIds": ["cli/--version"]},
+    {"id": "I-OLD-01", "units": 3, "reason": "corrected", "unitIds": ["http/version"]},
+]}
+
+
+class ServerSummaryTests(unittest.TestCase):
+    def test_the_summary_counts_the_units_groups_and_contract_cases_of_the_report(self):
+        got = summary.summarize(server_report(SERVER_UNITS), SERVER_GROUPS, "vN", "oracle N", "run")
+        self.assertEqual((got["matrixEqual"], got["matrixTotal"], got["notComparable"], got["deliberate"]), (5, 8, 1, 3))
+        self.assertEqual((got["parityGroups"], got["checks"], got["contractCases"]), (3, 6, 3))
+        self.assertEqual((got["recordedFor"], got["oracle"], got["measured_by"]), ("vN", "oracle N", "run"))
+
+    def test_a_deliberate_group_keeps_only_the_units_that_still_differ(self):
+        got = summary.summarize(server_report(SERVER_UNITS), SERVER_GROUPS, "vN", "oracle N", "run")
+        self.assertEqual([(group["id"], group["units"]) for group in got["deliberateGroups"]],
+                         [("I-JSON-01", 2), ("I-CLI-09", 1)])
+        self.assertEqual(sum(group["units"] for group in got["deliberateGroups"]),
+                         got["matrixTotal"] - got["matrixEqual"])
+
+    def test_a_difference_that_no_group_names_stops_the_summary(self):
+        units = [*SERVER_UNITS, ("http/e2e/writers/html/b#e2e:html/json", "fail")]
+        with self.assertRaisesRegex(summary.SummaryError, "writers/html/b"):
+            summary.summarize(server_report(units), SERVER_GROUPS, "vN", "oracle N", "run")
+
+    def test_a_filtered_report_stops_the_summary(self):
+        with self.assertRaisesRegex(summary.SummaryError, "filtered"):
+            summary.summarize(server_report(SERVER_UNITS, "http/"), SERVER_GROUPS, "vN", "oracle N", "run")
+
+    def test_the_command_writes_the_release_and_the_declared_oracle(self):
+        with tempfile.TemporaryDirectory() as directory:
+            report, target = Path(directory, "report.json"), Path(directory, "summary.json")
+            report.write_text(json.dumps(server_report(SERVER_UNITS)), encoding="utf-8")
+            target.write_text(json.dumps(SERVER_GROUPS), encoding="utf-8")
+            with patch("sys.stdout", io.StringIO()):
+                self.assertEqual(summary.main(["--report", str(report), "--measured-by", "run", "--summary", str(target)]), 0)
+            written = json.loads(target.read_text(encoding="utf-8"))
+        self.assertEqual(written["recordedFor"], summary.release_of(summary.ROOT))
+        self.assertEqual(written["oracle"], summary.oracle_of(summary.ROOT))
+        self.assertRegex(written["oracle"], r"^Pandoc \d+\.\d+$")
 
 
 class ServerSuiteTests(unittest.TestCase):

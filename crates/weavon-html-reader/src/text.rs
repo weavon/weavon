@@ -42,25 +42,7 @@ impl Inlines {
     /// capacity intact for reuse in a scratch pool.
     #[inline]
     pub(crate) fn drain_trimmed_exact(&mut self) -> Vec<Inline> {
-        while matches!(self.0.last(), Some(Inline::Space | Inline::SoftBreak)) {
-            self.0.pop();
-        }
-        if self.0.is_empty() {
-            return Vec::new();
-        }
-        let lead = self
-            .0
-            .iter()
-            .take_while(|inline| matches!(inline, Inline::Space | Inline::SoftBreak))
-            .count();
-        let mut exact = Vec::with_capacity(self.0.len() - lead);
-        if lead == 0 {
-            exact.append(&mut self.0);
-        } else {
-            exact.extend(self.0.drain(lead..));
-            self.0.clear();
-        }
-        exact
+        weavon_core::shared::drain_trimmed_exact(&mut self.0)
     }
 
     #[inline]

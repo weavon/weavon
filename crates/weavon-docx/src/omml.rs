@@ -1,8 +1,11 @@
 //! Office Math Markup Language (OMML) to TeX conversion.
 //!
-//! Converts `m:oMath` elements into TeX strings matching Pandoc / texmath's
-//! TeX formatting conventions.
+//! The reader builds an [`Exp`] tree from the `m:oMath` element, and
+//! [`tex::write`] writes the TeX that Pandoc writes for the same equation.
 
+mod tex;
+
+use weavon_archive::mathml::is_known_func;
 use weavon_archive::xml::XmlLimits;
 use weavon_ast::Text;
 
@@ -24,9 +27,8 @@ pub fn omml_xml_to_tex(xml: &str, limits: &XmlLimits, max_depth: usize) -> Optio
 
 /// Converts an `m:oMath` element into a TeX string.
 pub fn omml_to_tex(el: ElemRef<'_>, ns: &DocxNs, max_depth: usize) -> Text {
-    let ctx = OmmlCtx { ns, max_depth };
-    let tokens = ctx.parse_children(el, 0);
-    Text::new(render_tokens(&tokens))
+    let reader = Reader { ns, max_depth };
+    Text::new(tex::write(&joined(reader.list(el, 0))))
 }
 
 /// Converts the pre-validated body of a simple `<m:oMath>...</m:oMath>` containing
@@ -36,7 +38,7 @@ pub(crate) fn omml_fast_runs_to_tex(body: &str) -> Text {
     let bytes = body.as_bytes();
     let len = bytes.len();
     let mut p = 0usize;
-    let mut tokens: Vec<Tok> = Vec::with_capacity(8);
+    let mut items = Vec::with_capacity(8);
     while p < len {
         // Expect `<m:r>`
         p += 5;
@@ -49,7 +51,7 @@ pub(crate) fn omml_fast_runs_to_tex(body: &str) -> Text {
             while p < len && bytes[p] != b'"' {
                 p += 1;
             }
-            sty = Some(&body[vs..p]);
+            sty = body.get(vs..p);
             p += 1; // closing `"`
             if bytes.get(p) == Some(&b' ') {
                 p += 1;
@@ -67,959 +69,433 @@ pub(crate) fn omml_fast_runs_to_tex(body: &str) -> Text {
         while p < len && bytes[p] != b'<' {
             p += 1;
         }
-        let text = &body[ts..p];
+        let text = body.get(ts..p).unwrap_or_default();
         p += 12; // `</m:t></m:r>`
-        emit_math_run(text, false, sty, None, &mut tokens);
+        push_run(&mut items, text, RunStyle::Math(Style::of(None, sty)));
     }
-    Text::new(render_tokens(&tokens))
+    Text::new(tex::write(&joined(items)))
 }
 
-fn emit_math_run(
-    text: &str,
-    is_nor: bool,
-    sty: Option<&str>,
-    scr: Option<&str>,
-    out: &mut Vec<Tok>,
-) {
+/// One item of an equation, in the shape that decides its TeX.
+#[derive(Debug, Clone, PartialEq)]
+enum Exp {
+    /// One character of a run.
+    Char(char),
+    /// A run of ASCII digits.
+    Number(String),
+    /// A run whose whole text is an operator name, for example `sin`.
+    Operator(String),
+    /// The text of runs with `m:nor` or `m:lit`.
+    Text(String),
+    /// The items of runs in one math alphabet.
+    Styled(Style, Vec<Exp>),
+    Frac {
+        num: Vec<Exp>,
+        den: Vec<Exp>,
+        bar: bool,
+    },
+    Root {
+        degree: Vec<Exp>,
+        body: Vec<Exp>,
+    },
+    Scripts {
+        base: Vec<Exp>,
+        sub: Option<Vec<Exp>>,
+        sup: Option<Vec<Exp>>,
+    },
+    /// The scripts of `m:sPre`. The base follows as an [`Exp::Arg`].
+    PreScripts {
+        sub: Vec<Exp>,
+        sup: Vec<Exp>,
+    },
+    /// The items of `m:box` other than one item. A part that joins runs
+    /// (see [`Reader::list`]) holds its items instead.
+    Group(Vec<Exp>),
+    /// A list that is one item as it is and is in braces otherwise: the
+    /// operand of `m:nary`, the name and the operand of `m:func`, the base
+    /// of `m:sPre`.
+    Arg(Vec<Exp>),
+    /// The operator of `m:nary` with its limits.
+    Nary {
+        chr: String,
+        sub: Vec<Exp>,
+        sup: Vec<Exp>,
+    },
+    Delim {
+        open: String,
+        close: String,
+        sep: String,
+        parts: Vec<Vec<Exp>>,
+    },
+    /// A character above the body: `m:acc`, or `m:groupChr` at the top.
+    Over {
+        mark: String,
+        body: Vec<Exp>,
+    },
+    /// `m:groupChr` at the bottom: the body is above the character.
+    Under {
+        mark: String,
+        body: Vec<Exp>,
+    },
+    Bar {
+        top: bool,
+        body: Vec<Exp>,
+    },
+    Limit {
+        base: Vec<Exp>,
+        limit: Vec<Exp>,
+        upper: bool,
+    },
+    /// A command with one argument, for example `\boxed`.
+    Command(&'static str, Vec<Exp>),
+    /// `m:m`: the rows of cells.
+    Matrix(Vec<Vec<Vec<Exp>>>),
+    /// `m:eqArr`: the rows. A `&` in a row separates two columns.
+    EqArray(Vec<Vec<Exp>>),
+}
+
+/// A math alphabet of a run. Two adjacent runs in one alphabet share one
+/// command, for example `\mathbf{ab}`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Style {
+    Bold,
+    Italic,
+    BoldItalic,
+    Script,
+    BoldScript,
+    Fraktur,
+    BoldFraktur,
+    DoubleStruck,
+    SansSerif,
+    SansSerifBold,
+    SansSerifItalic,
+    SansSerifBoldItalic,
+    Monospace,
+}
+
+impl Style {
+    /// The alphabet of `m:scr` and `m:sty`. `None` is the plain alphabet.
+    fn of(scr: Option<&str>, sty: Option<&str>) -> Option<Style> {
+        let sty = match sty {
+            Some(sty @ ("b" | "i" | "bi")) => Some(sty),
+            _ => None,
+        };
+        Some(match (scr, sty) {
+            (Some("script"), Some("b")) => Style::BoldScript,
+            (Some("fraktur"), Some("b")) => Style::BoldFraktur,
+            (Some("sans-serif"), Some("b")) => Style::SansSerifBold,
+            (Some("sans-serif"), Some("i")) => Style::SansSerifItalic,
+            (Some("sans-serif"), Some("bi")) => Style::SansSerifBoldItalic,
+            (Some("sans-serif"), None) => Style::SansSerif,
+            (_, Some("i")) => Style::Italic,
+            (Some("script"), _) => Style::Script,
+            (Some("fraktur"), _) => Style::Fraktur,
+            (Some("double-struck"), Some("b")) => Style::Bold,
+            (Some("double-struck"), _) => Style::DoubleStruck,
+            (Some("monospace"), Some("b")) => Style::Bold,
+            (Some("monospace"), _) => Style::Monospace,
+            (_, Some("b")) => Style::Bold,
+            (_, Some("bi")) => Style::BoldItalic,
+            _ => return None,
+        })
+    }
+
+    fn command(self) -> &'static str {
+        match self {
+            Style::Bold | Style::BoldItalic | Style::SansSerifBold | Style::SansSerifBoldItalic => {
+                "\\mathbf"
+            }
+            Style::Italic => "\\mathit",
+            Style::Script | Style::BoldScript => "\\mathcal",
+            Style::Fraktur | Style::BoldFraktur => "\\mathfrak",
+            Style::DoubleStruck => "\\mathbb",
+            Style::SansSerif | Style::SansSerifItalic => "\\mathsf",
+            Style::Monospace => "\\mathtt",
+        }
+    }
+}
+
+/// How the text of a run is read.
+#[derive(Clone, Copy)]
+enum RunStyle {
+    /// `m:nor` or `m:lit`: the text is `\text`.
+    Text,
+    /// Math in an alphabet. `None` is the plain alphabet.
+    Math(Option<Style>),
+}
+
+fn push_run(out: &mut Vec<Exp>, text: &str, style: RunStyle) {
     if text.is_empty() {
         return;
     }
-    if is_nor {
-        out.push(Tok::Raw(format!("\\text{{{}}}", escape_tex_text(text))));
-        return;
+    match style {
+        RunStyle::Text => out.push(Exp::Text(text.to_owned())),
+        RunStyle::Math(None) => out.extend(run_items(text)),
+        RunStyle::Math(Some(style)) => out.push(Exp::Styled(style, run_items(text))),
     }
-    if let Some(cmd) = math_style_command(scr, sty) {
-        if cmd == "\\mathrm" && is_known_func(text.trim()) {
-            out.push(Tok::Func(format!("\\{}", text.trim())));
-            return;
-        }
-        if cmd == "\\mathrm" && text.chars().all(|c| c.is_ascii_digit() || c == '.') {
-            out.push(Tok::Num(text.to_owned()));
-            return;
-        }
-        let trimmed = text.trim();
-        if cmd == "\\mathrm"
-            && trimmed.chars().count() == 1
-            && let Some(ch) = trimmed.chars().next()
-            && !ch.is_alphabetic()
-        {
-            tokenize_math_text(text, out);
-            return;
-        }
-        let inner = render_tokens(&tokenize_to_vec(text));
-        out.push(Tok::Raw(format!("{cmd}{{{inner}}}")));
-        return;
-    }
-    if sty == Some("p") && is_known_func(text.trim()) {
-        out.push(Tok::Func(format!("\\{}", text.trim())));
-        return;
-    }
-    tokenize_math_text(text, out);
 }
 
-#[derive(Debug, Clone)]
-enum Tok {
-    /// Identifier / variable (italic).
-    Ident(String),
-    /// Number.
-    Num(String),
-    /// Binary operator (`+`, `-`, `\times`, ...).
-    Bin(String),
-    /// Relation operator (`=`, `<`, `\leq`, ...).
-    Rel(String),
-    /// Punctuation (`,`, `;`, `:`).
-    Punct(String),
-    /// Large operator (`\sum`, `\int`, ...).
-    Op(String),
-    /// Opening delimiter (`(`, `[`, `\{`).
-    Open(String),
-    /// Closing delimiter (`)`, `]`, `\}`).
-    Close(String),
-    /// Math function (`\sin`, `\cos`, `\lim`, ...).
-    Func(String),
-    /// Already formatted raw TeX expression (e.g., `\frac{a}{b}`, `x^{2}`, `\text{...}`).
-    Raw(String),
+/// The items of a part that joins runs: the top level, `m:num`, `m:den`,
+/// `m:sub`, `m:sup`, `m:lim` and `m:deg`. The items of a group join the
+/// list, and adjacent runs in one alphabet, or adjacent text runs, become
+/// one item. An `m:e` or an `m:fName` keeps its items as they are.
+fn joined(items: Vec<Exp>) -> Vec<Exp> {
+    let mut out: Vec<Exp> = Vec::with_capacity(items.len());
+    let mut pending = items;
+    pending.reverse();
+    while let Some(item) = pending.pop() {
+        match (out.last_mut(), item) {
+            (_, Exp::Group(inner)) => pending.extend(inner.into_iter().rev()),
+            (Some(Exp::Text(previous)), Exp::Text(text)) => previous.push_str(&text),
+            (Some(Exp::Styled(previous, list)), Exp::Styled(style, items))
+                if *previous == style =>
+            {
+                list.extend(items);
+            }
+            (_, item) => out.push(item),
+        }
+    }
+    out
 }
 
-struct OmmlCtx<'a> {
+fn run_items(text: &str) -> Vec<Exp> {
+    if is_known_func(text) {
+        return vec![Exp::Operator(text.to_owned())];
+    }
+    let mut items = Vec::new();
+    let mut digits = String::new();
+    for ch in text.chars() {
+        if ch.is_ascii_digit() {
+            digits.push(ch);
+            continue;
+        }
+        if !digits.is_empty() {
+            items.push(Exp::Number(std::mem::take(&mut digits)));
+        }
+        items.push(Exp::Char(ch));
+    }
+    if !digits.is_empty() {
+        items.push(Exp::Number(digits));
+    }
+    items
+}
+
+struct Reader<'a> {
     ns: &'a DocxNs,
     max_depth: usize,
 }
 
-impl<'a> OmmlCtx<'a> {
-    fn parse_children(&self, parent: ElemRef<'_>, depth: usize) -> Vec<Tok> {
-        if depth > self.max_depth {
-            return Vec::new();
-        }
+impl Reader<'_> {
+    /// The items of the children of `parent`.
+    fn list(&self, parent: ElemRef<'_>, depth: usize) -> Vec<Exp> {
         let mut out = Vec::new();
-        for child in parent.elements() {
-            self.parse_node(child, depth + 1, &mut out);
+        if depth <= self.max_depth {
+            for child in parent.elements() {
+                self.node(child, depth + 1, &mut out);
+            }
         }
         out
     }
 
-    fn parse_node(&self, el: ElemRef<'_>, depth: usize, out: &mut Vec<Tok>) {
+    /// The items of the `m:{local}` child of `el`, or `None` when it is
+    /// missing.
+    fn part(&self, el: ElemRef<'_>, local: &str, depth: usize) -> Option<Vec<Exp>> {
+        let items = self.list(self.ns.m_child(el, local)?, depth + 1);
+        Some(if matches!(local, "e" | "fName") {
+            items
+        } else {
+            joined(items)
+        })
+    }
+
+    /// The `m:val` of the `m:{local}` child of the property element of `el`.
+    fn property<'x>(&self, el: ElemRef<'x>, pr: &str, local: &str) -> Option<&'x str> {
+        let pr = self.ns.m_child(el, pr)?;
+        self.ns.m_attr(self.ns.m_child(pr, local)?, "val")
+    }
+
+    fn on(&self, el: ElemRef<'_>, pr: &str, local: &str) -> bool {
+        self.ns
+            .m_child(el, pr)
+            .and_then(|pr| self.ns.m_child(pr, local))
+            .is_some_and(|flag| !matches!(self.ns.m_attr(flag, "val"), Some("0" | "off" | "false")))
+    }
+
+    fn node(&self, el: ElemRef<'_>, depth: usize, out: &mut Vec<Exp>) {
         if depth > self.max_depth {
             return;
         }
-        if !self.is_math_el(el) {
-            // Skip `w:rPr`, `m:oMathParaPr`, etc.; unwrap transparent wrappers like `w:ins`.
+        if !self.ns.in_m(el) {
             if self.ns.is_w(el, "ins")
                 || self.ns.is_w(el, "sdt")
                 || self.ns.is_w(el, "sdtContent")
                 || self.ns.is_w(el, "smartTag")
             {
-                for c in el.elements() {
-                    self.parse_node(c, depth + 1, out);
+                for child in el.elements() {
+                    self.node(child, depth + 1, out);
                 }
             }
             return;
         }
+        // An element without a part that it needs gives nothing.
+        let _ = self.element(el, depth, out);
+    }
 
+    fn element(&self, el: ElemRef<'_>, depth: usize, out: &mut Vec<Exp>) -> Option<()> {
+        let part = |local| self.part(el, local, depth);
         match el.local() {
-            "r" => self.parse_run(el, out),
-            "f" => self.parse_frac(el, depth, out),
-            "sSup" => self.parse_sup(el, depth, out),
-            "sSub" => self.parse_sub(el, depth, out),
-            "sSubSup" => self.parse_subsup(el, depth, out),
-            "sPre" => self.parse_pre(el, depth, out),
-            "rad" => self.parse_rad(el, depth, out),
-            "nary" => self.parse_nary(el, depth, out),
-            "d" => self.parse_delim(el, depth, out),
-            "func" => self.parse_func(el, depth, out),
-            "acc" => self.parse_acc(el, depth, out),
-            "bar" => self.parse_bar(el, depth, out),
-            "groupChr" => self.parse_group_chr(el, depth, out),
-            "limLow" => self.parse_lim_low(el, depth, out),
-            "limUpp" => self.parse_lim_upp(el, depth, out),
-            "m" => self.parse_matrix(el, depth, out),
-            "eqArr" => self.parse_eq_arr(el, depth, out),
+            "r" => self.run(el, out),
+            "f" => out.push(Exp::Frac {
+                num: part("num")?,
+                den: part("den")?,
+                bar: self.property(el, "fPr", "type") != Some("noBar"),
+            }),
+            "sSup" => out.push(Exp::Scripts {
+                base: part("e")?,
+                sub: None,
+                sup: Some(part("sup")?),
+            }),
+            "sSub" => out.push(Exp::Scripts {
+                base: part("e")?,
+                sub: Some(part("sub")?),
+                sup: None,
+            }),
+            "sSubSup" => out.push(Exp::Scripts {
+                base: part("e")?,
+                sub: Some(part("sub")?),
+                sup: Some(part("sup")?),
+            }),
+            "sPre" => {
+                let (sub, sup, base) = (part("sub")?, part("sup")?, part("e")?);
+                out.push(Exp::PreScripts { sub, sup });
+                out.push(Exp::Arg(base));
+            }
+            "rad" => out.push(Exp::Root {
+                degree: part("deg")?,
+                body: part("e")?,
+            }),
+            "nary" => {
+                let (sub, sup) = (part("sub")?, part("sup")?);
+                let chr = self.property(el, "naryPr", "chr").unwrap_or("∫");
+                out.push(Exp::Nary {
+                    chr: chr.to_owned(),
+                    sub,
+                    sup,
+                });
+                if let Some(body) = part("e") {
+                    out.push(Exp::Arg(body));
+                }
+            }
+            "d" => out.push(self.delimiter(el, depth)),
+            "func" => {
+                let (name, body) = (part("fName")?, part("e")?);
+                out.push(Exp::Arg(name));
+                out.push(Exp::Arg(body));
+            }
+            "acc" => out.push(Exp::Over {
+                mark: self
+                    .property(el, "accPr", "chr")
+                    .unwrap_or("\u{302}")
+                    .to_owned(),
+                body: part("e")?,
+            }),
+            "bar" => out.push(Exp::Bar {
+                top: self.property(el, "barPr", "pos") == Some("top"),
+                body: part("e")?,
+            }),
+            "groupChr" => {
+                let body = part("e")?;
+                let top = self.property(el, "groupChrPr", "pos") == Some("top");
+                let mark = self
+                    .property(el, "groupChrPr", "chr")
+                    .unwrap_or(if top { "\u{FE37}" } else { "\u{FE38}" })
+                    .to_owned();
+                out.push(if top {
+                    Exp::Over { mark, body }
+                } else {
+                    Exp::Under { mark, body }
+                });
+            }
+            local @ ("limLow" | "limUpp") => out.push(Exp::Limit {
+                base: part("e")?,
+                limit: part("lim")?,
+                upper: local == "limUpp",
+            }),
             "box" => {
-                if let Some(e) = self.ns.m_child(el, "e") {
-                    out.extend(self.parse_children(e, depth + 1));
+                let mut items = part("e")?;
+                match items.len() {
+                    1 => out.append(&mut items),
+                    _ => out.push(Exp::Group(items)),
                 }
             }
             "borderBox" => {
-                if let Some(e) = self.ns.m_child(el, "e") {
-                    let inner = render_tokens(&self.parse_children(e, depth + 1));
-                    out.push(Tok::Raw(format!("\\boxed{{{inner}}}")));
-                }
+                let body = part("e")?;
+                let rising = self.on(el, "borderBoxPr", "strikeBLTR");
+                let falling = self.on(el, "borderBoxPr", "strikeTLBR");
+                let command = match (rising, falling) {
+                    (true, true) => "\\xcancel",
+                    (true, false) => "\\cancel",
+                    (false, true) => "\\bcancel",
+                    (false, false) => "\\boxed",
+                };
+                out.push(Exp::Command(command, body));
             }
-            "phant" => {
-                if let Some(e) = self.ns.m_child(el, "e") {
-                    let inner = render_tokens(&self.parse_children(e, depth + 1));
-                    out.push(Tok::Raw(format!("\\phantom{{{inner}}}")));
-                }
-            }
-            "e" | "oMath" => {
-                out.extend(self.parse_children(el, depth + 1));
-            }
+            "phant" => out.push(Exp::Command("\\phantom", part("e")?)),
+            "m" => out.push(Exp::Matrix(
+                el.elements()
+                    .filter(|&row| self.ns.is_m(row, "mr"))
+                    .map(|row| self.cells(row, depth))
+                    .collect(),
+            )),
+            "eqArr" => out.push(Exp::EqArray(self.cells(el, depth))),
+            "e" | "oMath" => out.extend(self.list(el, depth)),
             _ => {}
+        }
+        Some(())
+    }
+
+    /// The items of each `m:e` child of `el`.
+    fn cells(&self, el: ElemRef<'_>, depth: usize) -> Vec<Vec<Exp>> {
+        el.elements()
+            .filter(|&cell| self.ns.is_m(cell, "e"))
+            .map(|cell| self.list(cell, depth + 1))
+            .collect()
+    }
+
+    fn delimiter(&self, el: ElemRef<'_>, depth: usize) -> Exp {
+        let chr = |local, default: &str| {
+            self.property(el, "dPr", local)
+                .unwrap_or(default)
+                .to_owned()
+        };
+        Exp::Delim {
+            open: chr("begChr", "("),
+            close: chr("endChr", ")"),
+            sep: chr("sepChr", "|"),
+            parts: self.cells(el, depth),
         }
     }
 
-    fn is_math_el(&self, el: ElemRef<'_>) -> bool {
-        self.ns.in_m(el)
-    }
-
-    fn parse_run(&self, el: ElemRef<'_>, out: &mut Vec<Tok>) {
+    fn run(&self, el: ElemRef<'_>, out: &mut Vec<Exp>) {
         let mut text = String::new();
-        for c in el.elements() {
-            if self.ns.is_m(c, "t") || self.ns.is_w(c, "t") {
-                for chunk in c.text_chunks() {
+        for child in el.elements() {
+            if self.ns.is_m(child, "t") || self.ns.is_w(child, "t") {
+                for chunk in child.text_chunks() {
                     text.push_str(chunk);
                 }
             }
         }
-        if text.is_empty() {
-            return;
-        }
         let rpr = self.ns.m_child(el, "rPr");
-        let is_nor = rpr
-            .and_then(|p| self.ns.m_child(p, "nor"))
-            .is_some_and(|n| {
-                self.ns
-                    .m_attr(n, "val")
-                    .is_none_or(|v| v != "0" && v != "off")
-            });
-        let sty = rpr
-            .and_then(|p| self.ns.m_child(p, "sty"))
-            .and_then(|s| self.ns.m_attr(s, "val"));
-        let scr = rpr
-            .and_then(|p| self.ns.m_child(p, "scr"))
-            .and_then(|s| self.ns.m_attr(s, "val"));
-
-        emit_math_run(&text, is_nor, sty, scr, out);
-    }
-
-    fn parse_frac(&self, el: ElemRef<'_>, depth: usize, out: &mut Vec<Tok>) {
-        let num = self
-            .ns
-            .m_child(el, "num")
-            .map(|c| render_tokens(&self.parse_children(c, depth + 1)))
-            .unwrap_or_default();
-        let den = self
-            .ns
-            .m_child(el, "den")
-            .map(|c| render_tokens(&self.parse_children(c, depth + 1)))
-            .unwrap_or_default();
-        let ftype = self
-            .ns
-            .m_child(el, "fPr")
-            .and_then(|p| self.ns.m_child(p, "type"))
-            .and_then(|t| self.ns.m_attr(t, "val"))
-            .unwrap_or("bar");
-        let tex = match ftype {
-            "noBar" => format!("\\binom{{{num}}}{{{den}}}"),
-            "lin" | "skw" => format!("{num}/{den}"),
-            _ => format!("\\frac{{{num}}}{{{den}}}"),
-        };
-        out.push(Tok::Raw(tex));
-    }
-
-    fn parse_sup(&self, el: ElemRef<'_>, depth: usize, out: &mut Vec<Tok>) {
-        let base = self
-            .ns
-            .m_child(el, "e")
-            .map(|c| self.parse_children(c, depth + 1))
-            .unwrap_or_default();
-        let sup = self
-            .ns
-            .m_child(el, "sup")
-            .map(|c| render_tokens(&self.parse_children(c, depth + 1)))
-            .unwrap_or_default();
-        let base_str = wrap_script_base(&base);
-        out.push(Tok::Raw(format!("{base_str}^{{{sup}}}")));
-    }
-
-    fn parse_sub(&self, el: ElemRef<'_>, depth: usize, out: &mut Vec<Tok>) {
-        let base = self
-            .ns
-            .m_child(el, "e")
-            .map(|c| self.parse_children(c, depth + 1))
-            .unwrap_or_default();
-        let sub = self
-            .ns
-            .m_child(el, "sub")
-            .map(|c| render_tokens(&self.parse_children(c, depth + 1)))
-            .unwrap_or_default();
-        let base_str = wrap_script_base(&base);
-        out.push(Tok::Raw(format!("{base_str}_{{{sub}}}")));
-    }
-
-    fn parse_subsup(&self, el: ElemRef<'_>, depth: usize, out: &mut Vec<Tok>) {
-        let base = self
-            .ns
-            .m_child(el, "e")
-            .map(|c| self.parse_children(c, depth + 1))
-            .unwrap_or_default();
-        let sub = self
-            .ns
-            .m_child(el, "sub")
-            .map(|c| render_tokens(&self.parse_children(c, depth + 1)))
-            .unwrap_or_default();
-        let sup = self
-            .ns
-            .m_child(el, "sup")
-            .map(|c| render_tokens(&self.parse_children(c, depth + 1)))
-            .unwrap_or_default();
-        let base_str = wrap_script_base(&base);
-        out.push(Tok::Raw(format!("{base_str}_{{{sub}}}^{{{sup}}}")));
-    }
-
-    fn parse_pre(&self, el: ElemRef<'_>, depth: usize, out: &mut Vec<Tok>) {
-        let base = self
-            .ns
-            .m_child(el, "e")
-            .map(|c| render_tokens(&self.parse_children(c, depth + 1)))
-            .unwrap_or_default();
-        let sub = self
-            .ns
-            .m_child(el, "sub")
-            .map(|c| render_tokens(&self.parse_children(c, depth + 1)))
-            .unwrap_or_default();
-        let sup = self
-            .ns
-            .m_child(el, "sup")
-            .map(|c| render_tokens(&self.parse_children(c, depth + 1)))
-            .unwrap_or_default();
-        let mut s = String::from("{}");
-        if !sub.is_empty() {
-            s.push_str(&format!("_{{{sub}}}"));
-        }
-        if !sup.is_empty() {
-            s.push_str(&format!("^{{{sup}}}"));
-        }
-        s.push_str(&base);
-        out.push(Tok::Raw(s));
-    }
-
-    fn parse_rad(&self, el: ElemRef<'_>, depth: usize, out: &mut Vec<Tok>) {
-        let deg_hide = self
-            .ns
-            .m_child(el, "radPr")
-            .and_then(|p| self.ns.m_child(p, "degHide"))
-            .is_some_and(|d| {
-                self.ns
-                    .m_attr(d, "val")
-                    .is_none_or(|v| v != "0" && v != "off")
-            });
-        let deg = if deg_hide {
-            String::new()
+        let flag = |local| rpr.and_then(|pr| self.ns.m_child(pr, local));
+        let value = |local| flag(local).and_then(|child| self.ns.m_attr(child, "val"));
+        let style = if flag("nor").is_some() || flag("lit").is_some() {
+            RunStyle::Text
         } else {
-            self.ns
-                .m_child(el, "deg")
-                .map(|c| render_tokens(&self.parse_children(c, depth + 1)))
-                .unwrap_or_default()
+            RunStyle::Math(Style::of(value("scr"), value("sty")))
         };
-        let body = self
-            .ns
-            .m_child(el, "e")
-            .map(|c| render_tokens(&self.parse_children(c, depth + 1)))
-            .unwrap_or_default();
-        if deg.is_empty() {
-            out.push(Tok::Raw(format!("\\sqrt{{{body}}}")));
-        } else {
-            out.push(Tok::Raw(format!("\\sqrt[{deg}]{{{body}}}")));
-        }
+        push_run(out, &text, style);
     }
-
-    fn parse_nary(&self, el: ElemRef<'_>, depth: usize, out: &mut Vec<Tok>) {
-        let pr = self.ns.m_child(el, "naryPr");
-        let chr = pr
-            .and_then(|p| self.ns.m_child(p, "chr"))
-            .and_then(|c| self.ns.m_attr(c, "val"))
-            .unwrap_or("∫");
-        let sub_hide = pr
-            .and_then(|p| self.ns.m_child(p, "subHide"))
-            .is_some_and(|d| {
-                self.ns
-                    .m_attr(d, "val")
-                    .is_none_or(|v| v != "0" && v != "off")
-            });
-        let sup_hide = pr
-            .and_then(|p| self.ns.m_child(p, "supHide"))
-            .is_some_and(|d| {
-                self.ns
-                    .m_attr(d, "val")
-                    .is_none_or(|v| v != "0" && v != "off")
-            });
-        let op = match chr {
-            "∑" => "\\sum",
-            "∏" => "\\prod",
-            "∐" => "\\coprod",
-            "∫" => "\\int",
-            "∬" => "\\iint",
-            "∭" => "\\iiint",
-            "∮" => "\\oint",
-            "⋃" => "\\bigcup",
-            "⋂" => "\\bigcap",
-            "⋁" => "\\bigvee",
-            "⋀" => "\\bigwedge",
-            "⨁" => "\\bigoplus",
-            "⨂" => "\\bigotimes",
-            other => other,
-        };
-        let sub = if sub_hide {
-            String::new()
-        } else {
-            self.ns
-                .m_child(el, "sub")
-                .map(|c| render_tokens(&self.parse_children(c, depth + 1)))
-                .unwrap_or_default()
-        };
-        let sup = if sup_hide {
-            String::new()
-        } else {
-            self.ns
-                .m_child(el, "sup")
-                .map(|c| render_tokens(&self.parse_children(c, depth + 1)))
-                .unwrap_or_default()
-        };
-        let mut s = op.to_owned();
-        if !sub.is_empty() {
-            s.push_str(&format!("_{{{sub}}}"));
-        }
-        if !sup.is_empty() {
-            s.push_str(&format!("^{{{sup}}}"));
-        }
-        out.push(Tok::Op(s));
-        if let Some(e) = self.ns.m_child(el, "e") {
-            out.extend(self.parse_children(e, depth + 1));
-        }
-    }
-
-    fn parse_delim(&self, el: ElemRef<'_>, depth: usize, out: &mut Vec<Tok>) {
-        let pr = self.ns.m_child(el, "dPr");
-        let beg = pr
-            .and_then(|p| self.ns.m_child(p, "begChr"))
-            .and_then(|c| self.ns.m_attr(c, "val"))
-            .unwrap_or("(");
-        let end = pr
-            .and_then(|p| self.ns.m_child(p, "endChr"))
-            .and_then(|c| self.ns.m_attr(c, "val"))
-            .unwrap_or(")");
-        let sep = pr
-            .and_then(|p| self.ns.m_child(p, "sepChr"))
-            .and_then(|c| self.ns.m_attr(c, "val"))
-            .unwrap_or("|");
-
-        let mut e_children = el.elements().filter(|&c| self.ns.is_m(c, "e"));
-        if beg == "("
-            && end == ")"
-            && let Some(only_e) = e_children.next()
-            && e_children.next().is_none()
-        {
-            let mut math_children = only_e.elements().filter(|&c| self.is_math_el(c));
-            if let Some(frac) = math_children.next()
-                && math_children.next().is_none()
-                && frac.local() == "f"
-                && self
-                    .ns
-                    .m_child(frac, "fPr")
-                    .and_then(|p| self.ns.m_child(p, "type"))
-                    .and_then(|t| self.ns.m_attr(t, "val"))
-                    == Some("noBar")
-            {
-                self.parse_frac(frac, depth + 1, out);
-                return;
-            }
-        }
-
-        let parts: Vec<String> = el
-            .elements()
-            .filter(|&c| self.ns.is_m(c, "e"))
-            .map(|c| render_tokens(&self.parse_children(c, depth + 1)))
-            .collect();
-        let body = parts.join(&format!(" {sep} "));
-        let left = tex_delim(beg);
-        let right = tex_delim(end);
-        let left_sep = if left.starts_with('\\') && left.len() > 2 {
-            " "
-        } else {
-            ""
-        };
-        let right_sep = if right.starts_with('\\') && right.len() > 2 {
-            " "
-        } else {
-            ""
-        };
-        out.push(Tok::Raw(format!(
-            "\\left{left}{left_sep}{body}{right_sep}\\right{right}"
-        )));
-    }
-
-    fn parse_func(&self, el: ElemRef<'_>, depth: usize, out: &mut Vec<Tok>) {
-        if let Some(fname) = self.ns.m_child(el, "fName") {
-            let name_toks = self.parse_children(fname, depth + 1);
-            let raw = render_tokens(&name_toks);
-            let trimmed = raw.trim();
-            if is_known_func(trimmed) {
-                out.push(Tok::Func(format!("\\{trimmed}")));
-            } else {
-                out.push(Tok::Func(raw));
-            }
-        }
-        if let Some(e) = self.ns.m_child(el, "e") {
-            out.extend(self.parse_children(e, depth + 1));
-        }
-    }
-
-    fn parse_acc(&self, el: ElemRef<'_>, depth: usize, out: &mut Vec<Tok>) {
-        let chr = self
-            .ns
-            .m_child(el, "accPr")
-            .and_then(|p| self.ns.m_child(p, "chr"))
-            .and_then(|c| self.ns.m_attr(c, "val"))
-            .unwrap_or("\u{0302}");
-        let body = self
-            .ns
-            .m_child(el, "e")
-            .map(|c| render_tokens(&self.parse_children(c, depth + 1)))
-            .unwrap_or_default();
-        let cmd = match chr {
-            "\u{0302}" | "^" => "\\hat",
-            "\u{0303}" | "~" => "\\tilde",
-            "\u{0304}" | "\u{00AF}" => "\\bar",
-            "\u{0305}" => "\\overline",
-            "\u{0307}" => "\\dot",
-            "\u{0308}" => "\\ddot",
-            "\u{030C}" => "\\check",
-            "\u{0301}" => "\\acute",
-            "\u{0300}" => "\\grave",
-            "\u{0306}" => "\\breve",
-            "\u{20D7}" | "\u{2192}" => "\\vec",
-            _ => "\\hat",
-        };
-        out.push(Tok::Raw(format!("{cmd}{{{body}}}")));
-    }
-
-    fn parse_bar(&self, el: ElemRef<'_>, depth: usize, out: &mut Vec<Tok>) {
-        let pos = self
-            .ns
-            .m_child(el, "barPr")
-            .and_then(|p| self.ns.m_child(p, "pos"))
-            .and_then(|c| self.ns.m_attr(c, "val"))
-            .unwrap_or("top");
-        let body = self
-            .ns
-            .m_child(el, "e")
-            .map(|c| render_tokens(&self.parse_children(c, depth + 1)))
-            .unwrap_or_default();
-        let cmd = if pos == "bot" {
-            "\\underline"
-        } else {
-            "\\overline"
-        };
-        out.push(Tok::Raw(format!("{cmd}{{{body}}}")));
-    }
-
-    fn parse_group_chr(&self, el: ElemRef<'_>, depth: usize, out: &mut Vec<Tok>) {
-        let pr = self.ns.m_child(el, "groupChrPr");
-        let pos = pr
-            .and_then(|p| self.ns.m_child(p, "pos"))
-            .and_then(|c| self.ns.m_attr(c, "val"))
-            .unwrap_or("bot");
-        let body = self
-            .ns
-            .m_child(el, "e")
-            .map(|c| render_tokens(&self.parse_children(c, depth + 1)))
-            .unwrap_or_default();
-        let cmd = if pos == "top" {
-            "\\overbrace"
-        } else {
-            "\\underbrace"
-        };
-        out.push(Tok::Raw(format!("{cmd}{{{body}}}")));
-    }
-
-    fn parse_lim_low(&self, el: ElemRef<'_>, depth: usize, out: &mut Vec<Tok>) {
-        let base = self
-            .ns
-            .m_child(el, "e")
-            .map(|c| render_tokens(&self.parse_children(c, depth + 1)))
-            .unwrap_or_default();
-        let lim = self
-            .ns
-            .m_child(el, "lim")
-            .map(|c| render_tokens(&self.parse_children(c, depth + 1)))
-            .unwrap_or_default();
-        if base.starts_with("\\lim") || base.starts_with("\\min") || base.starts_with("\\max") {
-            out.push(Tok::Raw(format!("{base}_{{{lim}}}")));
-        } else {
-            out.push(Tok::Raw(format!("\\underset{{{lim}}}{{{base}}}")));
-        }
-    }
-
-    fn parse_lim_upp(&self, el: ElemRef<'_>, depth: usize, out: &mut Vec<Tok>) {
-        let base = self
-            .ns
-            .m_child(el, "e")
-            .map(|c| render_tokens(&self.parse_children(c, depth + 1)))
-            .unwrap_or_default();
-        let lim = self
-            .ns
-            .m_child(el, "lim")
-            .map(|c| render_tokens(&self.parse_children(c, depth + 1)))
-            .unwrap_or_default();
-        out.push(Tok::Raw(format!("\\overset{{{lim}}}{{{base}}}")));
-    }
-
-    fn parse_matrix(&self, el: ElemRef<'_>, depth: usize, out: &mut Vec<Tok>) {
-        let mut rows = Vec::new();
-        for mr in el.elements().filter(|&c| self.ns.is_m(c, "mr")) {
-            let cells: Vec<String> = mr
-                .elements()
-                .filter(|&c| self.ns.is_m(c, "e"))
-                .map(|c| render_tokens(&self.parse_children(c, depth + 1)))
-                .collect();
-            rows.push(cells.join(" & "));
-        }
-        out.push(Tok::Raw(format!(
-            "\\begin{{matrix}}\n{}\n\\end{{matrix}}",
-            rows.join(" \\\\\n")
-        )));
-    }
-
-    fn parse_eq_arr(&self, el: ElemRef<'_>, depth: usize, out: &mut Vec<Tok>) {
-        let rows: Vec<String> = el
-            .elements()
-            .filter(|&c| self.ns.is_m(c, "e"))
-            .map(|c| render_tokens(&self.parse_children(c, depth + 1)))
-            .collect();
-        out.push(Tok::Raw(format!(
-            "\\begin{{aligned}}\n{}\n\\end{{aligned}}",
-            rows.join(" \\\\\n")
-        )));
-    }
-}
-
-fn wrap_script_base(tokens: &[Tok]) -> String {
-    let rendered = render_tokens(tokens);
-    if tokens.len() == 1 {
-        rendered
-    } else {
-        format!("{{{rendered}}}")
-    }
-}
-
-fn tex_delim(d: &str) -> &str {
-    match d {
-        "" => ".",
-        "[" => "\\lbrack",
-        "]" => "\\rbrack",
-        "{" => "\\{",
-        "}" => "\\}",
-        "|" => "|",
-        "‖" | "∥" => "\\|",
-        "⟨" | "〈" => "\\langle",
-        "⟩" | "〉" => "\\rangle",
-        "⌊" => "\\lfloor",
-        "⌋" => "\\rfloor",
-        "⌈" => "\\lceil",
-        "⌉" => "\\rceil",
-        other => other,
-    }
-}
-
-fn math_style_command(scr: Option<&str>, sty: Option<&str>) -> Option<&'static str> {
-    match (scr, sty) {
-        (Some("double-struck"), _) => Some("\\mathbb"),
-        (Some("fraktur"), _) => Some("\\mathfrak"),
-        (Some("script"), _) => Some("\\mathcal"),
-        (Some("sans-serif"), Some("b")) => Some("\\mathsfbf"),
-        (Some("sans-serif"), _) => Some("\\mathsf"),
-        (Some("monospace"), _) => Some("\\mathtt"),
-        (_, Some("b" | "bi")) => Some("\\mathbf"),
-        (_, Some("p")) => Some("\\mathrm"),
-        _ => None,
-    }
-}
-
-fn is_known_func(s: &str) -> bool {
-    matches!(
-        s,
-        "arccos"
-            | "arcsin"
-            | "arctan"
-            | "arg"
-            | "cos"
-            | "cosh"
-            | "cot"
-            | "coth"
-            | "csc"
-            | "deg"
-            | "det"
-            | "dim"
-            | "exp"
-            | "gcd"
-            | "hom"
-            | "inf"
-            | "ker"
-            | "lg"
-            | "lim"
-            | "liminf"
-            | "limsup"
-            | "ln"
-            | "log"
-            | "max"
-            | "min"
-            | "Pr"
-            | "sec"
-            | "sin"
-            | "sinh"
-            | "sup"
-            | "tan"
-            | "tanh"
-    )
-}
-
-fn escape_tex_text(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for c in s.chars() {
-        match c {
-            '\\' => out.push_str("\\textbackslash{}"),
-            '{' | '}' | '#' | '$' | '%' | '&' | '_' => {
-                out.push('\\');
-                out.push(c);
-            }
-            _ => out.push(c),
-        }
-    }
-    out
-}
-
-fn tokenize_to_vec(text: &str) -> Vec<Tok> {
-    let mut out = Vec::new();
-    tokenize_math_text(text, &mut out);
-    out
-}
-
-fn tokenize_math_text(text: &str, out: &mut Vec<Tok>) {
-    let mut chars = text.chars().peekable();
-    while let Some(&ch) = chars.peek() {
-        if ch.is_ascii_whitespace() {
-            chars.next();
-            continue;
-        }
-        if ch.is_ascii_digit() {
-            let mut num = String::new();
-            while let Some(&c) = chars.peek() {
-                if c.is_ascii_digit() || c == '.' {
-                    num.push(c);
-                    chars.next();
-                } else {
-                    break;
-                }
-            }
-            out.push(Tok::Num(num));
-            continue;
-        }
-        chars.next();
-        match ch {
-            '+' | '-' | '\u{2212}' => {
-                let s = if ch == '\u{2212}' {
-                    "-"
-                } else {
-                    &ch.to_string()
-                };
-                out.push(Tok::Bin(s.to_owned()));
-            }
-            '×' => out.push(Tok::Bin("\\times".to_owned())),
-            '÷' => out.push(Tok::Bin("\\div".to_owned())),
-            '±' => out.push(Tok::Bin("\\pm".to_owned())),
-            '∓' => out.push(Tok::Bin("\\mp".to_owned())),
-            '·' | '⋅' => out.push(Tok::Bin("\\cdot".to_owned())),
-            '∗' => out.push(Tok::Bin("\\ast".to_owned())),
-            '∘' => out.push(Tok::Bin("\\circ".to_owned())),
-            '⊕' => out.push(Tok::Bin("\\oplus".to_owned())),
-            '⊗' => out.push(Tok::Bin("\\otimes".to_owned())),
-            '∩' => out.push(Tok::Bin("\\cap".to_owned())),
-            '∪' => out.push(Tok::Bin("\\cup".to_owned())),
-            '∧' => out.push(Tok::Bin("\\land".to_owned())),
-            '∨' => out.push(Tok::Bin("\\lor".to_owned())),
-            '=' | '<' | '>' => out.push(Tok::Rel(ch.to_string())),
-            '≤' => out.push(Tok::Rel("\\leq".to_owned())),
-            '≥' => out.push(Tok::Rel("\\geq".to_owned())),
-            '≠' => out.push(Tok::Rel("\\neq".to_owned())),
-            '≈' => out.push(Tok::Rel("\\approx".to_owned())),
-            '≡' => out.push(Tok::Rel("\\equiv".to_owned())),
-            '≅' => out.push(Tok::Rel("\\cong".to_owned())),
-            '∼' => out.push(Tok::Rel("\\sim".to_owned())),
-            '∝' => out.push(Tok::Rel("\\propto".to_owned())),
-            '∈' => out.push(Tok::Rel("\\in".to_owned())),
-            '∉' => out.push(Tok::Rel("\\notin".to_owned())),
-            '⊂' => out.push(Tok::Rel("\\subset".to_owned())),
-            '⊃' => out.push(Tok::Rel("\\supset".to_owned())),
-            '⊆' => out.push(Tok::Rel("\\subseteq".to_owned())),
-            '⊇' => out.push(Tok::Rel("\\supseteq".to_owned())),
-            '→' => out.push(Tok::Rel("\\rightarrow".to_owned())),
-            '←' => out.push(Tok::Rel("\\leftarrow".to_owned())),
-            '↔' => out.push(Tok::Rel("\\leftrightarrow".to_owned())),
-            '⇒' => out.push(Tok::Rel("\\Rightarrow".to_owned())),
-            '⇐' => out.push(Tok::Rel("\\Leftarrow".to_owned())),
-            '⇔' => out.push(Tok::Rel("\\Leftrightarrow".to_owned())),
-            '↦' => out.push(Tok::Rel("\\mapsto".to_owned())),
-            '\u{2009}' | '\u{200A}' => out.push(Tok::Raw("\\,".to_owned())),
-            '\u{200B}' => {}
-            '\u{2005}' | '\u{00A0}' => out.push(Tok::Raw("\\ ".to_owned())),
-            '\u{2004}' => out.push(Tok::Raw("\\;".to_owned())),
-            '\u{205F}' => out.push(Tok::Raw("\\:".to_owned())),
-            '\u{2001}' | '\u{2003}' => out.push(Tok::Raw("\\quad".to_owned())),
-            '\u{2000}' | '\u{2002}' => out.push(Tok::Raw("\\enspace".to_owned())),
-            ',' | ';' | ':' => out.push(Tok::Punct(ch.to_string())),
-            '(' | '[' => out.push(Tok::Open(ch.to_string())),
-            '{' => out.push(Tok::Open("\\{".to_owned())),
-            ')' | ']' => out.push(Tok::Close(ch.to_string())),
-            '}' => out.push(Tok::Close("\\}".to_owned())),
-            other => {
-                if let Some(cmd) = unicode_to_tex_symbol(other) {
-                    out.push(Tok::Ident(cmd.to_owned()));
-                } else {
-                    out.push(Tok::Ident(other.to_string()));
-                }
-            }
-        }
-    }
-}
-
-fn unicode_to_tex_symbol(ch: char) -> Option<&'static str> {
-    match ch {
-        'α' => Some("\\alpha"),
-        'β' => Some("\\beta"),
-        'γ' => Some("\\gamma"),
-        'δ' => Some("\\delta"),
-        'ε' => Some("\\varepsilon"),
-        'ϵ' => Some("\\epsilon"),
-        'ζ' => Some("\\zeta"),
-        'η' => Some("\\eta"),
-        'θ' => Some("\\theta"),
-        'ϑ' => Some("\\vartheta"),
-        'ι' => Some("\\iota"),
-        'κ' => Some("\\kappa"),
-        'λ' => Some("\\lambda"),
-        'μ' => Some("\\mu"),
-        'ν' => Some("\\nu"),
-        'ξ' => Some("\\xi"),
-        'π' => Some("\\pi"),
-        'ϖ' => Some("\\varpi"),
-        'ρ' => Some("\\rho"),
-        'ϱ' => Some("\\varrho"),
-        'σ' => Some("\\sigma"),
-        'ς' => Some("\\varsigma"),
-        'τ' => Some("\\tau"),
-        'υ' => Some("\\upsilon"),
-        'φ' => Some("\\varphi"),
-        'ϕ' => Some("\\phi"),
-        'χ' => Some("\\chi"),
-        'ψ' => Some("\\psi"),
-        'ω' => Some("\\omega"),
-        'Γ' => Some("\\Gamma"),
-        'Δ' => Some("\\Delta"),
-        'Θ' => Some("\\Theta"),
-        'Λ' => Some("\\Lambda"),
-        'Ξ' => Some("\\Xi"),
-        'Π' => Some("\\Pi"),
-        'Σ' => Some("\\Sigma"),
-        'Υ' => Some("\\Upsilon"),
-        'Φ' => Some("\\Phi"),
-        'Ψ' => Some("\\Psi"),
-        'Ω' => Some("\\Omega"),
-        '∫' => Some("\\int"),
-        '∬' => Some("\\iint"),
-        '∭' => Some("\\iiint"),
-        '∮' => Some("\\oint"),
-        '∯' => Some("\\oiint"),
-        '∰' => Some("\\oiiint"),
-        '∑' => Some("\\sum"),
-        '∏' => Some("\\prod"),
-        '∐' => Some("\\coprod"),
-        '⋃' => Some("\\bigcup"),
-        '⋂' => Some("\\bigcap"),
-        '⋁' => Some("\\bigvee"),
-        '⋀' => Some("\\bigwedge"),
-        '⨁' => Some("\\bigoplus"),
-        '⨂' => Some("\\bigotimes"),
-        '∞' => Some("\\infty"),
-        '∂' => Some("\\partial"),
-        '∇' => Some("\\nabla"),
-        '∀' => Some("\\forall"),
-        '∃' => Some("\\exists"),
-        '∅' => Some("\\emptyset"),
-        '¬' => Some("\\neg"),
-        '⊥' => Some("\\bot"),
-        '⊤' => Some("\\top"),
-        'ℵ' => Some("\\aleph"),
-        'ℜ' => Some("\\Re"),
-        'ℑ' => Some("\\Im"),
-        '℘' => Some("\\wp"),
-        '…' => Some("\\ldots"),
-        '⋯' => Some("\\cdots"),
-        '⋮' => Some("\\vdots"),
-        '⋱' => Some("\\ddots"),
-        '′' => Some("'"),
-        '″' => Some("''"),
-        '°' => Some("^{\\circ}"),
-        _ => None,
-    }
-}
-
-fn render_tokens(tokens: &[Tok]) -> String {
-    let mut out = String::new();
-    let mut ends_with_backslash = false;
-    let mut in_cs_name = false;
-
-    for (idx, tok) in tokens.iter().enumerate() {
-        let s = match tok {
-            Tok::Ident(s)
-            | Tok::Num(s)
-            | Tok::Bin(s)
-            | Tok::Rel(s)
-            | Tok::Punct(s)
-            | Tok::Op(s)
-            | Tok::Open(s)
-            | Tok::Close(s)
-            | Tok::Func(s)
-            | Tok::Raw(s) => s.as_str(),
-        };
-        if idx > 0 {
-            let prev = &tokens[idx - 1];
-            let need_space = match (prev, tok) {
-                (_, Tok::Bin(_) | Tok::Rel(_)) => true,
-                (Tok::Bin(_) | Tok::Rel(_), _) => true,
-                (Tok::Punct(_), _) => true,
-                // Avoid merging two backslash commands or command + letter (e.g. `\sin x`)
-                (_, _) => {
-                    let next_starts_alpha =
-                        s.as_bytes().first().is_some_and(u8::is_ascii_alphabetic);
-                    in_cs_name && next_starts_alpha
-                }
-            };
-            if need_space && !out.ends_with(' ') {
-                out.push(' ');
-                ends_with_backslash = false;
-                in_cs_name = false;
-            }
-        }
-        out.push_str(s);
-        for &b in s.as_bytes() {
-            if b == b'\\' {
-                in_cs_name = false;
-                ends_with_backslash = true;
-            } else if b.is_ascii_alphabetic() {
-                if ends_with_backslash {
-                    in_cs_name = true;
-                    ends_with_backslash = false;
-                }
-            } else {
-                in_cs_name = false;
-                ends_with_backslash = false;
-            }
-        }
-    }
-    out
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn tex(inner: &str) -> String {
-        let xml = format!(
-            "<m:oMath xmlns:m=\"http://schemas.openxmlformats.org/officeDocument/2006/math\">{inner}</m:oMath>"
-        );
-        omml_xml_to_tex(&xml, &XmlLimits::default(), 64)
-            .expect("parse omml")
-            .into_string()
-    }
-
-    #[test]
-    fn omml_reads_binom_bold_spaces_and_integrals_cleanly() {
-        let binom = tex(
-            "<m:d><m:dPr><m:begChr m:val=\"(\"/><m:sepChr m:val=\"\"/><m:endChr m:val=\")\"/></m:dPr>\
-             <m:e><m:f><m:fPr><m:type m:val=\"noBar\"/></m:fPr>\
-             <m:num><m:r><m:t>n</m:t></m:r></m:num><m:den><m:r><m:t>k</m:t></m:r></m:den></m:f></m:e></m:d>",
-        );
-        assert_eq!(binom, "\\binom{n}{k}");
-
-        let bold = tex("<m:r><m:rPr><m:sty m:val=\"bi\"/></m:rPr><m:t>v</m:t></m:r>");
-        assert_eq!(bold, "\\mathbf{v}");
-
-        let spaces = tex(
-            "<m:r><m:t>a</m:t></m:r><m:r><m:t>\u{2009}</m:t></m:r><m:r><m:t>b</m:t></m:r>\
-             <m:r><m:t>\u{200B}</m:t></m:r><m:r><m:t>c</m:t></m:r><m:r><m:t>\u{2005}</m:t></m:r><m:r><m:t>d</m:t></m:r>",
-        );
-        assert_eq!(spaces, "a\\,bc\\ d");
-        assert!(!spaces.contains(['\u{2009}', '\u{200B}', '\u{2005}']));
-
-        let oint = tex(
-            "<m:r><m:rPr><m:sty m:val=\"p\"/></m:rPr><m:t>∮</m:t></m:r><m:r><m:t>f</m:t></m:r>",
-        );
-        assert_eq!(oint, "\\oint f");
-
-        let iiint = tex(
-            "<m:r><m:rPr><m:sty m:val=\"p\"/></m:rPr><m:t>∭</m:t></m:r><m:r><m:t>f</m:t></m:r>",
-        );
-        assert_eq!(iiint, "\\iiint f");
-    }
-}
+mod tests;

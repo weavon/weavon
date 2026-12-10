@@ -1,60 +1,60 @@
 {
  "exclusions": [
   {
-   "id": "command/1023.md#3",
-   "reason": "Pandoc 3.14, the declared oracle, fails this test, so the test tree differs from Pandoc 3.14 here (LIM-287)."
+   "id": "command/0a41718a01dd9bf8",
+   "reason": "The declared oracle fails this test of the tree, so the tool compares the program with the output of the oracle for the same command."
   },
   {
-   "id": "command/2378.md#1",
-   "reason": "Pandoc 3.14, the declared oracle, fails this test, so the test tree differs from Pandoc 3.14 here (LIM-287)."
+   "id": "command/1c088443781e27df",
+   "reason": "The declared oracle fails this test of the tree, so the tool compares the program with the output of the oracle for the same command."
   },
   {
-   "id": "command/5367.md#1",
-   "reason": "Pandoc 3.14, the declared oracle, fails this test, so the test tree differs from Pandoc 3.14 here (LIM-287)."
+   "id": "command/62a5f96543874e5e",
+   "reason": "The declared oracle fails this test of the tree, so the tool compares the program with the output of the oracle for the same command."
   },
   {
-   "id": "command/5476.md#1",
-   "reason": "Pandoc 3.14, the declared oracle, fails this test, so the test tree differs from Pandoc 3.14 here (LIM-287)."
+   "id": "command/a906571b2cc3c2e7",
+   "reason": "The declared oracle fails this test of the tree, so the tool compares the program with the output of the oracle for the same command."
   },
   {
-   "id": "command/5753.md#1",
-   "reason": "Pandoc 3.14, the declared oracle, fails this test, so the test tree differs from Pandoc 3.14 here (LIM-287)."
+   "id": "command/c8a7957c3061843a",
+   "reason": "The declared oracle fails this test of the tree, so the tool compares the program with the output of the oracle for the same command."
   },
   {
-   "id": "command/8240.md#1",
-   "reason": "Pandoc 3.14, the declared oracle, fails this test, so the test tree differs from Pandoc 3.14 here (LIM-287)."
+   "id": "command/d8b338e68e42dbfd",
+   "reason": "The declared oracle fails this test of the tree, so the tool compares the program with the output of the oracle for the same command."
   },
   {
-   "id": "command/pandoc-citeproc-119.md#1",
-   "reason": "Pandoc 3.14, the declared oracle, fails this test, so the test tree differs from Pandoc 3.14 here (LIM-287)."
+   "id": "command/ef7e8d77ca44fe41",
+   "reason": "The declared oracle fails this test of the tree, so the tool compares the program with the output of the oracle for the same command."
   },
   {
-   "id": "old/html/writer/basic",
-   "reason": "Pandoc 3.14, the declared oracle, fails this test, so the test tree differs from Pandoc 3.14 here (LIM-287)."
+   "id": "old/02811999b86d210e",
+   "reason": "The declared oracle fails this test of the tree, so the tool compares the program with the output of the oracle for the same command."
   },
   {
-   "id": "old/html/writer/basic#2",
-   "reason": "Pandoc 3.14, the declared oracle, fails this test, so the test tree differs from Pandoc 3.14 here (LIM-287)."
+   "id": "old/41c0dfdfeb1075f4",
+   "reason": "The declared oracle fails this test of the tree, so the tool compares the program with the output of the oracle for the same command."
   },
   {
-   "id": "old/s5/html4 writer (inserts)",
-   "reason": "Pandoc 3.14, the declared oracle, fails this test, so the test tree differs from Pandoc 3.14 here (LIM-287)."
+   "id": "old/982f299f62ddd614",
+   "reason": "The declared oracle fails this test of the tree, so the tool compares the program with the output of the oracle for the same command."
   },
   {
-   "id": "old/s5/s5 writer (basic)",
-   "reason": "Pandoc 3.14, the declared oracle, fails this test, so the test tree differs from Pandoc 3.14 here (LIM-287)."
+   "id": "old/c1b3ef3ef8f1c4d5",
+   "reason": "The declared oracle fails this test of the tree, so the tool compares the program with the output of the oracle for the same command."
   },
   {
-   "id": "old/s5/s5 writer (fancy)",
-   "reason": "Pandoc 3.14, the declared oracle, fails this test, so the test tree differs from Pandoc 3.14 here (LIM-287)."
+   "id": "old/e0b88d8a90e802f6",
+   "reason": "The declared oracle fails this test of the tree, so the tool compares the program with the output of the oracle for the same command."
   },
   {
-   "id": "readers/pptx/text extraction",
-   "reason": "Pandoc 3.14, the declared oracle, fails this test, so the test tree differs from Pandoc 3.14 here (LIM-287); Weavon still differs from the oracle in SmartArt words (LIM-288)."
+   "id": "readers/pptx/b1ab7aa030ba8cf2",
+   "reason": "The declared oracle fails this test of the tree, so the tool compares the program with the output of the oracle for the same command."
   },
   {
-   "id": "readers/xlsx/sheet extraction",
-   "reason": "Pandoc 3.14, the declared oracle, fails this test, so the test tree differs from Pandoc 3.14 here (LIM-287)."
+   "id": "readers/xlsx/5cb2221a85f908e3",
+   "reason": "The declared oracle fails this test of the tree, so the tool compares the program with the output of the oracle for the same command."
   }
  ]
 }

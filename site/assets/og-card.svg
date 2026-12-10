@@ -14,6 +14,6 @@
 <g transform="translate(0 -10)"><path d="M-88-118H58L88-88V118H-88Z" fill="#ffffff" stroke="#080808" stroke-width="2" stroke-linejoin="round"/><path d="M58-118V-88H88Z" fill="#080808"/><text x="-68" y="-82" fill="#080808" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="13" font-weight="500">.md</text><text x="-68" y="-44" fill="#080808" font-family="'Instrument Sans', -apple-system, BlinkMacSystemFont, ui-sans-serif, Helvetica, Arial, sans-serif" font-size="28" font-weight="600">#</text><rect x="-42" y="-58" width="76" height="8" rx="2" fill="#080808"/><rect x="-68" y="-26" width="132" height="4" rx="2" fill="#080808" fill-opacity="0.18"/><rect x="-68" y="-12" width="120" height="4" rx="2" fill="#080808" fill-opacity="0.18"/><rect x="-68" y="2" width="84" height="4" rx="2" fill="#080808" fill-opacity="0.18"/></g>
 </g>
 <line x1="64" y1="548" x2="1136" y2="548" stroke="#e2e2e2" stroke-width="1"/>
-<text x="64" y="582" fill="#656565" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="14">27x to 115x faster · 99.93% parity · 52 in · 77 out · MIT or Apache-2.0</text>
+<text x="64" y="582" fill="#656565" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="14">27x to 115x faster · 99.96% parity · 52 in · 77 out · MIT or Apache-2.0</text>
 <text x="1136" y="582" text-anchor="end" fill="#080808" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="15" font-weight="500">weavon.org</text>
 </svg>

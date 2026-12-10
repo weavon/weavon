@@ -1,9 +1,0 @@
-title: "Invoice #2026-042"
-author: "Northwind Studio LLC"
-from: markdown+x_include+x_crossref
-output-dir: dist
-chapters: [invoice.md]
-targets:
-  pdf:
-    preset: letter
-  html: {}

@@ -323,7 +323,7 @@ mod tests {
 
     #[test]
     fn string_escapes_match_pandoc_output() {
-        // The expected string is from `pandoc -f json -t json` (Pandoc 3.13).
+        // The expected string is from `pandoc -f json -t json`.
         let doc = Pandoc {
             meta: Default::default(),
             blocks: vec![Block::Para(vec![Inline::Str(
@@ -495,7 +495,7 @@ mod tests {
 
     #[test]
     fn error_texts_match_the_oracle() {
-        // Issue I-001. Each expected text is from Pandoc 3.13, after "JSON parse error: ".
+        // Issue I-001. Each expected text is from Pandoc, after "JSON parse error: ".
         let cases = [
             (format!(r#"{H}[{{"t":"Nonsense"}}]}}"#), "Error in $.blocks[0]: When parsing Text.Pandoc.Definition.Block expected an Object with a tag field where the value is one of [Plain, Para, LineBlock, CodeBlock, RawBlock, BlockQuote, OrderedList, BulletList, DefinitionList, Header, HorizontalRule, Table, Figure, Div], but got Nonsense."),
             (format!(r#"{H}[{{"t":"Para"}}]}}"#), r#"Error in $.blocks[0]: key "c" not found"#),
@@ -753,7 +753,7 @@ mod tests {
 
     #[test]
     fn a_trailing_zero_does_not_reverse_double_overflow() {
-        // Each expected value is from Pandoc 3.13.
+        // Each expected value is from Pandoc.
         let cases = [
             ("10e9223372036854775807", "\"+inf\""),
             ("-100e9223372036854775807", "\"-inf\""),

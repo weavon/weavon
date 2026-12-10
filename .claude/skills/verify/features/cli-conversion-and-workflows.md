@@ -34,10 +34,10 @@ Preconditions:
 - **Lint positive and negative paths.** Clean input exits 0 with `[]`. Input with an H1-to-H3 jump and empty image alt text exits 1 and emits JSON findings containing `W001` and `W002`.
 - **Format, audit, chunk, and extract.** `weavon fmt` normalizes spacing and list markers, `weavon audit sample.md -t plain` reports `math-degraded`, `weavon chunk --max-tokens 64` emits 2 JSONL chunks with nested `heading_path`, and `weavon extract sample.html --clean` recovers title and table content.
 - **Redact dry-run and verify.** `weavon redact sample.md --dry-run --report json` counts `"email": 1` without writing a file. `weavon redact sample.md -o redacted.md --verify` exits 0, removes `alice@example.com`, and writes `REDACTED`.
-- **Project scaffold and merge.** `weavon init --template book` followed by `weavon build --trust-config --target html,pdf,docx` writes `index.html`, `book.pdf`, and `book.docx`. `weavon merge` with a 2-row CSV writes `Ada.html` and `Grace.html`.
+- **Project scaffold and merge.** `weavon init --template book` followed by `weavon build --target html,pdf,docx` writes `index.html`, `book.pdf`, and `book.docx`. `weavon merge` with a 2-row CSV writes `Ada.html` and `Grace.html`.
 
 ## Gotchas
 
-- `weavon init --template book` writes a `weavon.yaml` that uses `output-dir` and `x_include`. Running `weavon build` without `--trust-config` skips those keys with warnings and still exits 0, silently omitting included CSV data.
+- `weavon init --template book` writes a `weavon.yaml` that uses `output-dir` and `x_include`, and records its trust in `$XDG_STATE_HOME/weavon/trust`. The suite sets `XDG_STATE_HOME` to a folder in the work folder, so a run does not write to the trust folder of the user.
 - `weavon redact` writes `\[REDACTED\]` in Markdown output because the Markdown writer escapes literal square brackets. Assert absence of the original PII and presence of `REDACTED`.
 - Output format flags differ across subcommands (`-t` on `diff` and `audit`, `--diagnostics` on `lint`, `--report` on `redact`, `--format` on `preview`). Always match the exact flag for each subcommand.

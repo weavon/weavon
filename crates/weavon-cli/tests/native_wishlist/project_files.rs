@@ -75,7 +75,7 @@ fn an_untrusted_project_file_cannot_run_filters_or_write_files() {
     assert!(!work.path("PWNED").exists(), "the filter ran");
     assert!(!outside.exists(), "the output file was written");
     for key in ["filters", "output-file"] {
-        let warning = format!("weavon.yaml: '{key}' needs --trust-config and was skipped");
+        let warning = format!("weavon.yaml: '{key}' needs trust and was skipped");
         assert!(run.stderr.contains(&warning), "{}", run.stderr);
     }
     // `--sandbox` skips the project file completely.
@@ -89,8 +89,9 @@ fn an_untrusted_project_file_cannot_run_filters_or_write_files() {
         "the filter ran with --sandbox"
     );
     assert!(!outside.exists());
-    // `--trust-config` applies the file.
-    let run = work.run(&["--trust-config", "README.md"], "");
+    let trust = work.run(&["trust"], "");
+    assert_eq!(trust.code, 0, "{}", trust.stderr);
+    let run = work.run(&["README.md"], "");
     assert_eq!(run.code, 0, "{}", run.stderr);
     assert!(
         work.path("PWNED").exists(),
@@ -100,24 +101,23 @@ fn an_untrusted_project_file_cannot_run_filters_or_write_files() {
 }
 
 #[test]
-fn an_untrusted_project_file_cannot_turn_on_includes() {
+fn an_untrusted_project_file_turns_on_includes_only_inside_its_folder() {
     let work = Work::new("trust-include");
-    work.write("weavon.yaml", "from: markdown+x_include+smart\nto: plain\n");
-    work.write("secret.txt", "SECRET-LINE\n");
-    work.write("doc.md", "Text...\n\n!include secret.txt\n");
-    let run = work.run(&["doc.md"], "");
-    assert_eq!(run.code, 0, "{}", run.stderr);
-    assert!(!run.stdout.contains("SECRET-LINE"), "{}", run.stdout);
-    // The other extension changes of `from` stay.
-    assert!(run.stdout.contains("Text…"), "{}", run.stdout);
-    assert!(
-        run.stderr
-            .contains("'from (x_include)' needs --trust-config and was skipped"),
-        "{}",
-        run.stderr
+    work.write(
+        "proj/weavon.yaml",
+        "from: markdown+x_include+smart\nto: plain\n",
     );
-    let run = work.run(&["--trust-config", "doc.md"], "");
-    assert!(run.stdout.contains("SECRET-LINE"), "{}", run.stderr);
+    work.write("proj/part.txt", "INSIDE-LINE\n");
+    work.write("secret.txt", "SECRET-LINE\n");
+    work.write("proj/doc.md", "Text...\n\n!include part.txt\n");
+    let run = work.run(&["proj/doc.md"], "");
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    assert!(run.stdout.contains("INSIDE-LINE"), "{}", run.stdout);
+    assert!(run.stdout.contains("Text…"), "{}", run.stdout);
+    assert!(!run.stderr.contains("needs trust"), "{}", run.stderr);
+    work.write("proj/doc.md", "Text...\n\n!include ../secret.txt\n");
+    let run = work.run(&["proj/doc.md"], "");
+    assert!(!run.stdout.contains("SECRET-LINE"), "{}", run.stdout);
 }
 
 #[test]
@@ -132,7 +132,6 @@ fn trusted_config_paths_start_at_the_folder_of_the_file() {
     for args in [
         &["--config", "docs/weavon.yaml", "docs/a.md"][..],
         &["--config=docs/weavon.yaml", "docs/a.md"],
-        &["--trust-config", "docs/a.md"],
     ] {
         let run = work.run(args, "");
         assert_eq!(
@@ -145,6 +144,15 @@ fn trusted_config_paths_start_at_the_folder_of_the_file() {
     // Without trust, the Lua filter is skipped.
     let run = work.run(&["docs/a.md"], "");
     assert_eq!(run.stdout, "word\n");
+    let trust = work.run(&["trust", "docs/weavon.yaml"], "");
+    assert_eq!(trust.code, 0, "{}", trust.stderr);
+    let run = work.run(&["docs/a.md"], "");
+    assert_eq!(
+        (run.code, run.stdout.as_str()),
+        (0, "WORD\n"),
+        "{}",
+        run.stderr
+    );
     for run in compat_runs(&work, &["--config", "docs/weavon.yaml"], "") {
         assert_eq!(run.code, 6);
         assert!(
@@ -243,27 +251,20 @@ fn an_untrusted_project_file_cannot_add_raw_head_or_body_text() {
     assert_eq!(run.code, 0, "{}", run.stderr);
     assert!(!run.stdout.contains("<script>"), "{}", run.stdout);
     assert!(!run.stdout.contains("from-head-file"), "{}", run.stdout);
-    assert!(run.stdout.contains("lang=\"en\""), "{}", run.stdout);
-    // A metadata value is text, so the writer escapes it.
-    assert!(
-        run.stdout.contains("&lt;script&gt;before&lt;/script&gt;"),
-        "{}",
-        run.stdout
-    );
-    for key in [
-        "include-in-header",
-        "variables.header-includes",
-        "variables.include-after",
-    ] {
-        let warning = format!("weavon.yaml: '{key}' needs --trust-config and was skipped");
+    assert!(!run.stdout.contains("before"), "{}", run.stdout);
+    for key in ["include-in-header", "metadata", "variables"] {
+        let warning = format!("weavon.yaml: '{key}' needs trust and was skipped");
         assert!(run.stderr.contains(&warning), "{}", run.stderr);
     }
-    let run = work.run(&["doc.md", "--trust-config"], "");
+    let trust = work.run(&["trust"], "");
+    assert_eq!(trust.code, 0, "{}", trust.stderr);
+    let run = work.run(&["doc.md"], "");
     assert_eq!(run.code, 0, "{}", run.stderr);
     for text in [
         "<script>alert(1)</script>",
         "<script>after</script>",
         "from-head-file",
+        "lang=\"en\"",
     ] {
         assert!(run.stdout.contains(text), "{text}: {}", run.stdout);
     }

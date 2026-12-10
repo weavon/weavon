@@ -7,6 +7,7 @@ use crate::convert::{self, Conversion, Message};
 use crate::http::{Deadline, Request, Response};
 use crate::params::Params;
 use crate::{ServerConfig, ServerLimits};
+use weavon_core::shared::{Quotes, escape_html};
 
 const JSON: &str = "application/json;charset=utf-8";
 const PLAIN: &str = "text/plain;charset=utf-8";
@@ -142,7 +143,7 @@ fn preflight(request: &Request, method: &str) -> Response {
             CORS_ERROR,
             format!(
                 "Method requested in Access-Control-Request-Method of CORS request is not supported; requested: {}; supported are {CORS_METHODS}.",
-                escape_html(method),
+                escape_html(method, Quotes::Both),
             ),
         );
     }
@@ -162,7 +163,7 @@ fn preflight(request: &Request, method: &str) -> Response {
             CORS_ERROR,
             format!(
                 "HTTP header requested in Access-Control-Request-Headers of CORS request is not supported; requested: {}; supported are {CORS_HEADERS}.",
-                escape_html(&requested.join(", ")),
+                escape_html(&requested.join(", "), Quotes::Both),
             ),
         );
     }
@@ -175,22 +176,6 @@ fn preflight(request: &Request, method: &str) -> Response {
         .headers
         .push(("Access-Control-Allow-Headers", CORS_HEADERS.into()));
     response
-}
-
-/// Escapes text for an HTML body. A CORS error reflects request headers.
-fn escape_html(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for c in text.chars() {
-        match c {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            '\'' => out.push_str("&#39;"),
-            c => out.push(c),
-        }
-    }
-    out
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

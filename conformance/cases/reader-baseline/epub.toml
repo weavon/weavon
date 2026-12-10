@@ -28,3 +28,7 @@ input_file = "reader-baseline/epub-spine-links.epub"
 [[case]]
 id = "table"
 input_file = "reader-baseline/epub-table.epub"
+
+[[case]]
+id = "external-entity"
+input_file = "reader-baseline/epub-external-entity.epub"

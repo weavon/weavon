@@ -14,4 +14,6 @@ Options:
       --allow-write     Permit writes in the root (the citation lockfile).
       --allow-network   Permit fetches from the citation services.
       --timeout SECS    The time limit of one tool call (30).
+      --max-input MIB   The largest input file in MiB (64). A package can
+                        unpack to 4 times this size.
   -h, --help            Show this text.

@@ -21,6 +21,8 @@
 //! text. The marker identifiers of a drawing start with the first eight
 //! digits of that key, so two drawings on one HTML page do not share one.
 
+pub(crate) use weavon_core::shared::words_to_inlines as words;
+
 mod class;
 mod d2;
 mod dot;
@@ -552,18 +554,6 @@ pub(crate) fn find_span(source: &str, text: &str) -> Option<ByteSpan> {
         u32::try_from(start).ok()?,
         u32::try_from(start + needle.len()).ok()?,
     ))
-}
-
-/// Returns text as `Str` and `Space` inlines.
-pub(crate) fn words(text: &str) -> Vec<Inline> {
-    let mut out = Vec::new();
-    for word in text.split_whitespace() {
-        if !out.is_empty() {
-            out.push(Inline::Space);
-        }
-        out.push(Inline::Str(weavon_core::shared::text_from(word)));
-    }
-    out
 }
 
 /// Returns the media bag path of a drawing with a cache key.

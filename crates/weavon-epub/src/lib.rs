@@ -29,11 +29,7 @@ pub fn writer(format: &str) -> Option<Writer> {
     Some(Writer::Binary(Arc::new(writer::EpubWriter(version))))
 }
 
-#[cold]
-#[inline(never)]
-pub(crate) fn app_err(msg: &str) -> weavon_core::Error {
-    weavon_core::Error::App(weavon_core::shared::text_from(msg))
-}
+pub(crate) use weavon_core::error::{BoxError, app_err};
 
 #[cold]
 #[inline(never)]
@@ -47,41 +43,7 @@ pub(crate) fn parse_err_fmt(args: std::fmt::Arguments<'_>) -> weavon_core::Error
     weavon_core::Error::Parse(weavon_core::shared::text_owned(args.to_string()))
 }
 
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) struct BoxError(pub(crate) Box<weavon_core::Error>);
-
 pub(crate) type CrateResult<T> = std::result::Result<T, BoxError>;
-
-impl std::ops::Deref for BoxError {
-    type Target = weavon_core::Error;
-    fn deref(&self) -> &Self::Target {
-        &self.0
-    }
-}
-
-impl std::fmt::Display for BoxError {
-    #[cold]
-    #[inline(never)]
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        self.0.fmt(f)
-    }
-}
-
-impl From<weavon_core::Error> for BoxError {
-    #[cold]
-    #[inline(never)]
-    fn from(err: weavon_core::Error) -> Self {
-        Self(Box::new(err))
-    }
-}
-
-impl From<BoxError> for weavon_core::Error {
-    #[cold]
-    #[inline(never)]
-    fn from(err: BoxError) -> Self {
-        *err.0
-    }
-}
 
 #[cfg(test)]
 mod tests;

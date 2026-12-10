@@ -544,6 +544,7 @@ dependencies = [
  "weavon-citeproc",
  "weavon-commonmark",
  "weavon-core",
+ "weavon-data",
  "weavon-djot",
  "weavon-docx",
  "weavon-epub",
@@ -571,6 +572,14 @@ dependencies = [
  "weavon-wiki",
  "weavon-xmlformats",
  "weavon-yaml",
+]
+
+[[package]]
+name = "weavon-align"
+version = "0.3.0"
+dependencies = [
+ "weavon-ast",
+ "weavon-scene",
 ]
 
 [[package]]
@@ -670,6 +679,7 @@ dependencies = [
  "weavon",
  "weavon-archive",
  "weavon-bibtex",
+ "weavon-buildutil",
  "weavon-citeproc",
  "weavon-data",
  "weavon-embed",
@@ -683,6 +693,7 @@ dependencies = [
  "weavon-server",
  "weavon-tabular",
  "weavon-templates",
+ "weavon-vector",
  "weavon-wasm-filter",
  "weavon-yaml",
 ]
@@ -782,6 +793,7 @@ dependencies = [
  "weavon-html",
  "weavon-html-reader",
  "weavon-layout",
+ "weavon-tagsoup",
  "weavon-templates",
 ]
 
@@ -813,6 +825,7 @@ dependencies = [
  "serde",
  "serde_json",
  "weavon-ast",
+ "weavon-core",
  "weavon-highlight-core",
 ]
 
@@ -828,6 +841,7 @@ name = "weavon-html"
 version = "0.3.0"
 dependencies = [
  "serde_json",
+ "weavon-archive",
  "weavon-ast",
  "weavon-core",
  "weavon-data",
@@ -1043,7 +1057,6 @@ dependencies = [
  "weavon-core",
  "weavon-data",
  "weavon-highlight",
- "weavon-html",
  "weavon-layout",
  "weavon-math",
  "weavon-templates",
@@ -1144,6 +1157,13 @@ dependencies = [
  "weavon-math",
  "weavon-native",
  "weavon-templates",
+]
+
+[[package]]
+name = "weavon-scene"
+version = "0.3.0"
+dependencies = [
+ "weavon-ast",
 ]
 
 [[package]]
@@ -1268,7 +1288,6 @@ dependencies = [
  "weavon-ast",
  "weavon-core",
  "weavon-data",
- "weavon-html",
  "weavon-layout",
  "weavon-math",
  "weavon-templates",
@@ -1283,7 +1302,6 @@ dependencies = [
  "weavon-ast",
  "weavon-core",
  "weavon-data",
- "weavon-html",
  "weavon-layout",
  "weavon-math",
  "weavon-templates",

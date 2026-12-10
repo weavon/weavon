@@ -50,27 +50,6 @@ const IMAGE_TIME_BUDGET: Duration = Duration::from_secs(30);
 /// Maximum JSON nesting depth when parsing `<script type="application/ld+json">`.
 const MAX_JSON_LD_DEPTH: usize = 64;
 
-/// Returns `true` when `input` starts with an `http://` or `https://` scheme
-/// followed by a non-empty authority and contains no whitespace or ASCII
-/// control characters (matching Pandoc's `isURI` check so filenames like
-/// `http://host/a b.md` fall through to local file handling).
-pub(crate) fn is_http_url(input: &str) -> bool {
-    if input.contains(|c: char| c.is_ascii_control() || c.is_whitespace()) {
-        return false;
-    }
-    let rest = input
-        .get(..7)
-        .filter(|prefix| prefix.eq_ignore_ascii_case("http://"))
-        .and_then(|_| input.get(7..))
-        .or_else(|| {
-            input
-                .get(..8)
-                .filter(|prefix| prefix.eq_ignore_ascii_case("https://"))
-                .and_then(|_| input.get(8..))
-        });
-    rest.is_some_and(|after| !after.is_empty())
-}
-
 /// A fetched remote page ready for article clipping or direct format reading.
 pub(crate) struct ClippedPage {
     /// Original URL requested by the user before any redirects.
@@ -212,7 +191,7 @@ fn format_from_media_type(media_type: &str, url: &str, body: &[u8]) -> String {
         "application/x-latex" | "text/x-tex" => "latex".to_owned(),
         _ => {
             let path = url.split(['?', '#']).next().unwrap_or(url);
-            if let Some(by_ext) = super::input::format_from_extension(path) {
+            if let Some(by_ext) = formats::format_from_extension(path) {
                 return by_ext.to_owned();
             }
             weavon::sniff_format(body).format.to_owned()
@@ -1450,18 +1429,6 @@ mod tests {
             ),
             AddressPolicy::Public
         );
-    }
-
-    #[test]
-    fn detects_http_and_https_urls() {
-        assert!(is_http_url("http://example.com"));
-        assert!(is_http_url("https://example.com/article?id=1"));
-        assert!(is_http_url("HTTPS://EXAMPLE.COM/a"));
-        assert!(!is_http_url("http://"));
-        assert!(!is_http_url("https://"));
-        assert!(!is_http_url("file:///etc/passwd"));
-        assert!(!is_http_url("article.html"));
-        assert!(!is_http_url("-"));
     }
 
     #[test]

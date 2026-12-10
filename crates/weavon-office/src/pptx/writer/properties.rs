@@ -1,3 +1,4 @@
+use weavon_archive::xml::escape_xml_text_apos;
 use weavon_ast::{MetaValue, Pandoc};
 
 use super::super::reference::{DECLARATION, Reference, relationship, with_declaration};
@@ -86,7 +87,7 @@ fn core(doc: &Pandoc, stamp: i64) -> String {
             continue;
         }
         weavon_data::push3(&mut out, "<", tag, ">");
-        escape(&meta_value(doc, key, separator), &mut out);
+        escape_xml_text_apos(&meta_value(doc, key, separator), &mut out);
         weavon_data::push3(&mut out, "</", tag, ">");
     }
     let date = iso_time(stamp);
@@ -135,7 +136,7 @@ fn custom(doc: &Pandoc) -> String {
             (index + 2) as u64,
             "\" name=\"",
         );
-        escape(name, &mut out);
+        escape_xml_text_apos(name, &mut out);
         out.push_str(r#""><vt:lpwstr>"#);
         let value = match doc.meta.get(name) {
             Some(MetaValue::MetaList(_) | MetaValue::MetaMap(_)) => String::new(),
@@ -143,26 +144,11 @@ fn custom(doc: &Pandoc) -> String {
             Some(MetaValue::MetaBool(false)) => "False".into(),
             _ => meta_value(doc, name, " "),
         };
-        escape(&value, &mut out);
+        escape_xml_text_apos(&value, &mut out);
         out.push_str("</vt:lpwstr></property>");
     }
     out.push_str("</Properties>");
     out
-}
-
-/// Escapes text as Pandoc does in these parts, `'` included.
-fn escape(text: &str, out: &mut String) {
-    for ch in text.chars() {
-        match ch {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            '\'' => out.push_str("&#39;"),
-            '\0'..='\u{8}' | '\u{b}' | '\u{c}' | '\u{e}'..='\u{1f}' | '\u{fffe}' | '\u{ffff}' => {}
-            _ => out.push(ch),
-        }
-    }
 }
 
 fn iso_time(seconds: i64) -> String {
