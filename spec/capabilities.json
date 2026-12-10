@@ -815,8 +815,8 @@
         "total": 11
       },
       "read": {
-        "passing": 7701,
-        "total": 7701
+        "passing": 7764,
+        "total": 7764
       },
       "status": "passing"
     },
@@ -2653,11 +2653,11 @@
       "passing": 75
     },
     "units": {
-      "byte_identical": 66801,
-      "passing": 66934,
+      "byte_identical": 66864,
+      "passing": 66997,
       "regressions": 0,
       "skipped": 0,
-      "total": 66959
+      "total": 67022
     }
   }
 }

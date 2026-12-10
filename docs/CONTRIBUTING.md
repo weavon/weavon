@@ -125,7 +125,7 @@ Run each command from the repository root.
 # Workspace gate (rustfmt, clippy, rustdoc, workspace tests, and conformance baseline).
 scripts/gate.sh
 
-# Maintainer merge gate (also refreshes spec/baseline.json and spec/capabilities.json).
+# Maintainer merge gate (also refreshes spec/baseline.json, spec/capabilities.json, the site and the facts).
 scripts/gate.sh --update-spec
 
 # Conformance harness: record oracle results for new cases, then compare.

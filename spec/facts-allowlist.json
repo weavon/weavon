@@ -1807,18 +1807,6 @@
       "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
     },
     {
-      "path": "crates/weavon-highlight/src/regex.rs",
-      "text": "/// Summary of the first two bytes of a pattern, used to derive a fast 2nd-byte",
-      "class": "not-a-fact",
-      "reason": "Rust code comment describing algorithm, limit, offset, or unit test (two bytes)"
-    },
-    {
-      "path": "crates/weavon-highlight/src/regex.rs",
-      "text": "/// filter for patterns that always match >= 2 bytes starting with an ASCII byte.",
-      "class": "not-a-fact",
-      "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
-    },
-    {
       "path": "crates/weavon-highlight/src/regex/match_set.rs",
       "text": "/// 2 MiB thread stack, also in a debug build with larger frames.",
       "class": "not-a-fact",
@@ -6692,7 +6680,7 @@
     },
     {
       "path": "THIRD_PARTY_NOTICES.md",
-      "text": "| MediaWiki syntax-highlight language names (`mediawiki-highlight-languages.txt`: 542 accepted language names observed from black-box Pandoc 3.14 output; candidate names come from `pandoc --list-highlight-languages`, a fixed seed list, and optionally Pygments lexer alias names only; no Pygments code is copied) | Weavon contributors (oracle output); optional candidate names from Pygments (BSD-2-Clause) | MIT OR Apache-2.0 | `crates/weavon-wiki/src/mediawiki-highlight-languages.txt`, `crates/weavon-wiki/tools/probe_mediawiki_languages.py` | Not applicable: names observed from oracle output |",
+      "text": "| MediaWiki syntax-highlight language names (`wiki_highlight_languages.txt`: 542 accepted language names observed from black-box Pandoc 3.14 output; candidate names come from `pandoc --list-highlight-languages`, a fixed seed list, and optionally Pygments lexer alias names only; no Pygments code is copied) | Weavon contributors (oracle output); optional candidate names from Pygments (BSD-2-Clause) | MIT OR Apache-2.0 | `crates/weavon-data/data/cold/wiki_highlight_languages.txt`, `crates/weavon-wiki/tools/probe_mediawiki_languages.py` | Not applicable: names observed from oracle output |",
       "class": "record",
       "reason": "the Pandoc version that the oracle proof of the data covers; it stays fixed when the oracle changes"
     },

@@ -1121,47 +1121,26 @@ def check_rust_tests(ctx: GateContext) -> Result:
         )
         if code != 0:
             return failed(f"cargo test failed (exit {code})")
-        code, _ = run_cmd(["cargo", "build", "--locked", "--quiet", "-p", "weavon-harness"], ctx)
-        if code != 0:
-            return failed(f"cargo build weavon-harness failed (exit {code})")
-        code, _ = run_cmd(
-            [
-                str(harness_bin),
-                "run",
-                "--timeout",
-                "20",
-                "--baseline",
-                "spec/baseline.json",
-                "--update-baseline",
-                "--matrix",
-                "spec/capabilities.json",
-            ],
-            ctx,
-        )
-        return PASSED if code == 0 else failed(f"weavon-harness failed (exit {code})")
+        return update_spec_files(ctx, harness_bin)
 
     code, _ = run_cmd(["cargo", "test", "--workspace", "--locked", "--no-fail-fast"], ctx)
     if code != 0:
         return failed(f"cargo test --workspace failed (exit {code})")
-    if ctx.update_spec:
-        code, _ = run_cmd(["cargo", "build", "--locked", "--quiet", "-p", "weavon-harness"], ctx)
+    return update_spec_files(ctx, harness_bin) if ctx.update_spec else PASSED
+
+
+def update_spec_files(ctx: GateContext, harness_bin: Path) -> Result:
+    code, _ = run_cmd(["cargo", "build", "--locked", "--quiet", "-p", "weavon-harness"], ctx)
+    if code != 0:
+        return failed(f"cargo build weavon-harness failed (exit {code})")
+    harness = [str(harness_bin), "run", "--timeout", "20", "--baseline", "spec/baseline.json", "--update-baseline", "--matrix", "spec/capabilities.json"]
+    code, _ = run_cmd(harness, ctx)
+    if code != 0:
+        return failed(f"weavon-harness failed (exit {code})")
+    for step in ([], ["--update-facts"], ["--check"]):
+        code, _ = run_cmd([PYTHON, "-B", "tools/site/build_site.py", *step], ctx)
         if code != 0:
-            return failed(f"cargo build weavon-harness failed (exit {code})")
-        code, _ = run_cmd(
-            [
-                str(harness_bin),
-                "run",
-                "--timeout",
-                "20",
-                "--baseline",
-                "spec/baseline.json",
-                "--update-baseline",
-                "--matrix",
-                "spec/capabilities.json",
-            ],
-            ctx,
-        )
-        return PASSED if code == 0 else failed(f"weavon-harness failed (exit {code})")
+            return failed(f"{' '.join(['build_site.py', *step])} failed (exit {code})")
     return PASSED
 
 
@@ -1278,9 +1257,29 @@ GENERATOR_CHECKS = (
 )
 
 
+COPIED_FILES = (
+    ("crates/weavon-wasm/js/weavon.mjs", "bindings/node/core.mjs"),
+    ("crates/weavon-wasm/js/weavon.d.ts", "bindings/node/core.d.ts"),
+)
+
+
+def stale_copies(root: Path) -> list[str]:
+    def read(rel: str) -> bytes | None:
+        path = root / rel
+        return path.read_bytes() if path.is_file() else None
+
+    return [f"cp {source} {copy}" for source, copy in COPIED_FILES if read(source) is None or read(source) != read(copy)]
+
+
 def check_generated_files(ctx: GateContext) -> Result:
     stale = [rel for rel in GENERATOR_CHECKS if run_cmd([PYTHON, "-I", rel, "--check"], ctx)[0] != 0]
-    return failed(f"a stored file differs from the output of {', '.join(stale)}") if stale else PASSED
+    copies = stale_copies(ctx.root)
+    reasons = []
+    if stale:
+        reasons.append(f"a stored file differs from the output of {', '.join(stale)}")
+    if copies:
+        reasons.append(f"a stored copy differs from its source; run {'; '.join(copies)}")
+    return failed("; ".join(reasons)) if reasons else PASSED
 
 
 def check_tool_tests(ctx: GateContext) -> Result:
@@ -2160,7 +2159,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--profile", default="local", choices=ALL_PROFILES, help="gate profile to run (quick: the fast checks before a commit)")
     parser.add_argument("--check", dest="checks", action="append", choices=list(CHECKS_BY_NAME), help="run only named check(s)")
     parser.add_argument("--list", action="store_true", help="list checks and profiles, then exit")
-    parser.add_argument("--update-spec", action="store_true", help="update spec/baseline.json and spec/capabilities.json after tests pass")
+    parser.add_argument("--update-spec", action="store_true", help="update spec/baseline.json, spec/capabilities.json, the site and the facts after tests pass")
     parser.add_argument("--base", help="base revision for licence-scan")
     parser.add_argument("--tag", help="release tag to validate (for example v0.3.1)")
     parser.add_argument("--notes-file", type=Path, help="release notes file to validate")

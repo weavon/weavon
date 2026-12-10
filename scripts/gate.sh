@@ -4,7 +4,7 @@
 # coverage, fuzzing, benchmarks and independent review of major changes.
 #
 # Usage: scripts/gate.sh                 the local profile checks
-#        scripts/gate.sh --update-spec   the checks, then update spec/baseline.json and spec/capabilities.json
+#        scripts/gate.sh --update-spec   the checks, then update spec/baseline.json, spec/capabilities.json, the site and the facts
 #        scripts/gate.sh --profile NAME  run a specific profile (scripts/gate.sh --list shows each one)
 #        scripts/gate.sh --list          list all checks and profiles
 #

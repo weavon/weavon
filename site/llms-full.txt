@@ -10,7 +10,7 @@ Weavon reads and writes the formats of Pandoc 3.14, and it accepts the same comm
 
 These results were measured for Weavon v0.3.0 against Pandoc 3.14 on 2026-12-07, except where a line names an earlier release. Equal means the same output, the same warnings, and the same exit code.
 
-- In the conformance harness, 66,934 of 66,959 units are equal (99.96%). 66,801 units are byte-identical, 0 units are skipped, 25 units differ on purpose, and 0 units regress. Each deliberate unit is an oracle crash or a Haskell stack trace.
+- In the conformance harness, 66,997 of 67,022 units are equal (99.96%). 66,864 units are byte-identical, 0 units are skipped, 25 units differ on purpose, and 0 units regress. Each deliberate unit is an oracle crash or a Haskell stack trace.
 - 50 of 52 input formats pass. The partial ones are json, mdoc.
 - 75 of 77 output formats pass. The partial ones are json, and pdf has no oracle comparison, because PDF needs an external engine.
 - 90 of 90 extensions pass.

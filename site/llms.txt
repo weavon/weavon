@@ -1,10 +1,10 @@
 # Weavon
 
-> Weavon 0.3.0 is an independent document converter in Rust compatible with Pandoc 3.14. It reads 56 formats and writes 83 formats in native mode (52 and 77 in Pandoc 3.14 compat mode), matches 66,934 of 66,959 conformance units (99.96%), builds to a 8.98 MB stripped dist binary on macOS ARM64, and adds an embedded PDF engine, lossless DOCX and PPTX round-trip, sandboxed WASM filters, MCP, LSP, live preview, extract, and redact. Weavon was built with AI coding tools against the Pandoc manual and the Pandoc program as a black-box test oracle, holds no Pandoc Haskell source or test files, and tracks permissively licensed companion libraries in `THIRD_PARTY_NOTICES.md`. It owes its design to John MacFarlane and the Pandoc contributors, is free software under MIT or Apache-2.0, and is not affiliated with or endorsed by John MacFarlane or the Pandoc project.
+> Weavon 0.3.0 is an independent document converter in Rust compatible with Pandoc 3.14. It reads 56 formats and writes 83 formats in native mode (52 and 77 in Pandoc 3.14 compat mode), matches 66,997 of 67,022 conformance units (99.96%), builds to a 8.98 MB stripped dist binary on macOS ARM64, and adds an embedded PDF engine, lossless DOCX and PPTX round-trip, sandboxed WASM filters, MCP, LSP, live preview, extract, and redact. Weavon was built with AI coding tools against the Pandoc manual and the Pandoc program as a black-box test oracle, holds no Pandoc Haskell source or test files, and tracks permissively licensed companion libraries in `THIRD_PARTY_NOTICES.md`. It owes its design to John MacFarlane and the Pandoc contributors, is free software under MIT or Apache-2.0, and is not affiliated with or endorsed by John MacFarlane or the Pandoc project.
 
 ## Direct answers
 
-- 66,934 of 66,959 conformance units are equal to Pandoc 3.14 (99.96%), and 66,801 of them are byte-identical. 25 units differ on purpose, and 0 units regress.
+- 66,997 of 67,022 conformance units are equal to Pandoc 3.14 (99.96%), and 66,864 of them are byte-identical. 25 units differ on purpose, and 0 units regress.
 - 67,813 of 67,828 server matrix units were equal over HTTP and CGI (99.98%) when this was recorded for v0.2.0 against Pandoc 3.13, and 15 units differ on purpose.
 - 468 of 468 Pandoc Lua 5.4 API names are equal (100%).
 - 50 of 52 input formats and 75 of 77 output formats pass, and so do 90 of 90 extensions and 102 of 109 options. No entry fails.

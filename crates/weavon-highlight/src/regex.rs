@@ -11,11 +11,12 @@ mod search;
 mod tests;
 
 pub(crate) use weavon_highlight_core::regex::{
-    CharPred, Compiled, Direction, FirstChars, Regex, RegexHooks, RegexMatch, Search, characters,
-    fast,
+    CharPred, Compiled, Direction, FirstChars, MAX_FIRST_DEPTH, Regex, RegexHooks, RegexMatch,
+    Search, characters, fast, first_chars,
 };
 #[cfg(test)]
 pub(crate) use weavon_highlight_core::regex::{DeadEnds, is_word_char};
+use weavon_highlight_core::tokenizer::Prefix2;
 
 pub(crate) use compile::compile_expression;
 use compile::{MAX_TREE_DEPTH, MAX_TREE_NODES, children, mconcat, too_large};
@@ -59,98 +60,13 @@ pub(crate) fn compile(
     })
 }
 
-/// Summary of the first two bytes of a pattern, used to derive a fast 2nd-byte
-/// filter for patterns that always match >= 2 bytes starting with an ASCII byte.
-#[derive(Clone, Copy)]
-struct Prefix2 {
-    min_len: u8,
-    nullable: bool,
-    len1_possible: bool,
-    b0_ascii: u128,
-    b0_wide: bool,
-    b1_ascii: u128,
-    b1_wide: bool,
-}
-
-impl Prefix2 {
-    const EPS: Self = Self {
-        min_len: 0,
-        nullable: true,
-        len1_possible: false,
-        b0_ascii: 0,
-        b0_wide: false,
-        b1_ascii: 0,
-        b1_wide: false,
-    };
-
-    fn alt(self, other: Self) -> Self {
-        Self {
-            min_len: self.min_len.min(other.min_len),
-            nullable: self.nullable || other.nullable,
-            len1_possible: self.len1_possible || other.len1_possible,
-            b0_ascii: self.b0_ascii | other.b0_ascii,
-            b0_wide: self.b0_wide || other.b0_wide,
-            b1_ascii: self.b1_ascii | other.b1_ascii,
-            b1_wide: self.b1_wide || other.b1_wide,
-        }
-    }
-
-    fn concat(self, other: Self) -> Self {
-        let mut b0_ascii = self.b0_ascii;
-        let mut b0_wide = self.b0_wide;
-        let mut b1_ascii = self.b1_ascii;
-        let mut b1_wide = self.b1_wide;
-        if self.nullable {
-            b0_ascii |= other.b0_ascii;
-            b0_wide |= other.b0_wide;
-            b1_ascii |= other.b1_ascii;
-            b1_wide |= other.b1_wide;
-        }
-        if self.len1_possible {
-            if self.b0_wide {
-                b1_ascii = u128::MAX;
-                b1_wide = true;
-            } else {
-                b1_ascii |= other.b0_ascii;
-                b1_wide |= other.b0_wide;
-            }
-        }
-        Self {
-            min_len: self.min_len.saturating_add(other.min_len).min(2),
-            nullable: self.nullable && other.nullable,
-            len1_possible: (self.nullable && other.len1_possible)
-                || (self.len1_possible && other.nullable),
-            b0_ascii,
-            b0_wide,
-            b1_ascii,
-            b1_wide,
-        }
-    }
-}
-
 fn prefix2_of(re: &Regex, depth: usize) -> Option<Prefix2> {
     if depth > MAX_FIRST_DEPTH {
         return None;
     }
     match re {
-        Regex::MatchChar(p) => Some(Prefix2 {
-            min_len: 1,
-            nullable: false,
-            len1_possible: true,
-            b0_ascii: p.ascii_bits(),
-            b0_wide: fast::may_be_wide(p),
-            b1_ascii: 0,
-            b1_wide: false,
-        }),
-        Regex::MatchAnyChar => Some(Prefix2 {
-            min_len: 1,
-            nullable: false,
-            len1_possible: true,
-            b0_ascii: u128::MAX,
-            b0_wide: true,
-            b1_ascii: 0,
-            b1_wide: false,
-        }),
+        Regex::MatchChar(p) => Some(Prefix2::single(p.ascii_bits(), fast::may_be_wide(p))),
+        Regex::MatchAnyChar => Some(Prefix2::single(u128::MAX, true)),
         Regex::MatchNull
         | Regex::AssertBeginning
         | Regex::AssertEnd
@@ -184,17 +100,6 @@ fn second_chars_of_match(re: &Regex) -> Option<(u128, bool)> {
     } else {
         None
     }
-}
-
-/// The deepest pattern tree that [`first_chars`] looks into.
-const MAX_FIRST_DEPTH: usize = 64;
-
-/// The first characters of the matches of `re`, or `None` when the pattern
-/// can match the empty string, or when its first step is not one simple
-/// character (a back-reference, `%N`, a subroutine, `.`).
-pub(crate) fn first_chars(re: &Regex) -> Option<FirstChars> {
-    let mut preds = Vec::new();
-    first_into(re, &mut preds, 0).then(|| FirstChars::new(preds))
 }
 
 /// The first characters of the matches of `re`, also through optional
@@ -284,39 +189,6 @@ fn nullable_first_into(re: &Regex, out: &mut Vec<CharPred>, depth: usize) -> Opt
         | Regex::MatchDynamic(_)
         | Regex::MatchCaptured(..)
         | Regex::Subroutine(_) => None,
-    }
-}
-
-/// Adds the first characters of `re` to `out`; false when they are not known.
-fn first_into(re: &Regex, out: &mut Vec<CharPred>, depth: usize) -> bool {
-    if depth > MAX_FIRST_DEPTH {
-        return false;
-    }
-    match re {
-        Regex::MatchChar(p) => {
-            out.push(p.clone());
-            true
-        }
-        Regex::MatchAlt(a, b) => first_into(a, out, depth + 1) && first_into(b, out, depth + 1),
-        Regex::MatchSome(r) | Regex::Lazy(r) | Regex::Possessive(r) | Regex::MatchCapture(_, r) => {
-            first_into(r, out, depth + 1)
-        }
-        Regex::MatchConcat(items) => {
-            for item in items {
-                match item {
-                    // Zero-width parts only restrict the match; the first
-                    // character comes from a later part.
-                    Regex::AssertBeginning
-                    | Regex::AssertEnd
-                    | Regex::AssertWordBoundary
-                    | Regex::AssertPositive(..)
-                    | Regex::AssertNegative(..) => continue,
-                    other => return first_into(other, out, depth + 1),
-                }
-            }
-            false
-        }
-        _ => false,
     }
 }
 

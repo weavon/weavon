@@ -116,6 +116,7 @@ pub mod importers;
 pub mod include;
 pub mod json_format;
 pub mod lint;
+pub mod log_json;
 pub mod pipeline;
 pub mod rag;
 pub mod redact;

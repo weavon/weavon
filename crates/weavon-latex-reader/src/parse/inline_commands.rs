@@ -845,7 +845,7 @@ pub(super) fn is_meta_command(name: &str) -> bool {
 }
 
 pub(crate) fn is_block_only(name: &str) -> bool {
-    sectioning_level(name).is_some()
+    SectionUnit::from_name(name).is_some()
         || is_meta_command(name)
         || matches!(
             name,

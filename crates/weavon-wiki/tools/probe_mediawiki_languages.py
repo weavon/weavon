@@ -27,7 +27,7 @@ def main():
         )
 
     candidates = set(run(oracle, ["--list-highlight-languages"]).splitlines())
-    current = Path(__file__).resolve().parents[1] / "src/mediawiki-highlight-languages.txt"
+    current = Path(__file__).resolve().parents[3] / "crates/weavon-data/data/cold/wiki_highlight_languages.txt"
     candidates.update(current.read_text().split())
     candidates.update("cs js md mjs ts rs py rb sh txt yml zsh text htm ini vue svelte".split())
     for path in args.candidates:

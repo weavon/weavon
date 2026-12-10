@@ -48,7 +48,6 @@ use weavon_core::{
 };
 
 use crate::base64;
-use crate::log;
 use weavon_core::shared::normalize_line_endings;
 
 /// The call succeeded.
@@ -444,7 +443,13 @@ pub fn convert_with_log(request: &[u8]) -> WasmOutput {
                         w.field_str("output_base64", &encoded);
                     }
                 }
-                w.field("log", |w| log::write_log_array(w, context.log()));
+                w.field("log", |w| {
+                    weavon::log_json::write_log_array(
+                        w,
+                        context.log(),
+                        context.limits.max_nesting_depth,
+                    );
+                });
             });
             Ok(writer.into_string().into_bytes())
         });
