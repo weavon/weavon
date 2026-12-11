@@ -384,6 +384,7 @@ impl Renderer<'_> {
                         bodies.push(self.blocks(b, depth)?);
                     }
                     let body = weavon_layout::vsep(bodies);
+                    let end = if body.is_empty() { "]" } else { "\n]" };
                     let wrapped = if let [definition] = definitions.as_slice() {
                         !matches!(definition.as_slice(), [Block::Plain(_)])
                     } else {
@@ -394,7 +395,7 @@ impl Renderer<'_> {
                         term,
                         literal(": "),
                         if wrapped {
-                            surround("#block[\n", body, "\n]")
+                            surround("#block[\n", body, end)
                         } else {
                             body
                         },
