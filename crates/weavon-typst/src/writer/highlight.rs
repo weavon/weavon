@@ -94,6 +94,7 @@ impl Renderer<'_> {
                 literal(lines.join("\n"))
             });
         }
+        let empty = source.is_empty();
         let source = if block {
             source.strip_suffix('\n').unwrap_or(source)
         } else {
@@ -118,12 +119,14 @@ impl Renderer<'_> {
                 }
             }
             let fence = "`".repeat((longest + 1).max(3));
+            // An empty block has no line between its fences, as in Pandoc.
+            let end = if empty { "" } else { "\n" };
             literal(weavon_data::concat_slices(&[
                 &fence,
                 lang.map_or("", |s| s.as_str()),
                 "\n",
                 source,
-                "\n",
+                end,
                 &fence,
             ]))
         } else if let Some(lang) = lang {
