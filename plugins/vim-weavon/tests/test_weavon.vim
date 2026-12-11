@@ -101,10 +101,12 @@ call mkdir(s:folder . '/elsewhere', 'p')
 cd elsewhere
 call weavon#convert('html', 'out.html')
 call s:check('convert writes a relative output in the folder of Vim',
-      \ s:last().args[-2] ==# getcwd() . '/out.html')
+      \ fnamemodify(s:last().args[-2], ':h') ==# getcwd()
+      \ && fnamemodify(s:last().args[-2], ':t') ==# 'out.html')
 call weavon#diff('old.md', '', 'red.html')
 call s:check('diff writes a relative output in the folder of Vim',
-      \ s:last().args[-2] ==# getcwd() . '/red.html')
+      \ fnamemodify(s:last().args[-2], ':h') ==# getcwd()
+      \ && fnamemodify(s:last().args[-2], ':t') ==# 'red.html')
 execute 'cd ' . fnameescape(s:folder)
 
 set filetype=rst
@@ -182,7 +184,7 @@ execute 'bunload ' . s:relbuf
 let s:unloaded = weavon#source(s:relbuf)
 call s:check('source finds an unloaded buffer after :cd',
       \ filereadable(fnamemodify(s:unloaded.cwd, ':p') . fnamemodify(s:unloaded.args[0], ':t'))
-      \ && s:unloaded.args[0] =~# '^/')
+      \ && s:unloaded.args[0] ==# fnamemodify(s:unloaded.args[0], ':p'))
 execute 'buffer ' . s:relbuf
 call setbufvar(s:relbuf, '&filetype', 'markdown')
 let s:count = len(g:calls)
