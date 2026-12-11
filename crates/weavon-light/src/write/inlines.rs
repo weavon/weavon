@@ -178,7 +178,8 @@ impl<'a, 'd> State<'a, 'd> {
                     }
                     Textile => weavon_data::concat3("@", s, "@"),
                     Muse => {
-                        if s.contains('=')
+                        if s.is_empty()
+                            || s.contains('=')
                             || s.starts_with(char::is_whitespace)
                             || s.ends_with(char::is_whitespace)
                         {
