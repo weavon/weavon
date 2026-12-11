@@ -321,7 +321,11 @@ impl Writer<'_> {
                         if count == 0 {
                             return Ok(weavon_data::concat3(&id, &body, "\n\n"));
                         }
-                        let close_space = if body.ends_with('\n') { "" } else { " " };
+                        let close_space = if body.is_empty() || body.ends_with('\n') {
+                            ""
+                        } else {
+                            " "
+                        };
                         weavon_data::concat_slices(&[
                             &id,
                             &marks,
