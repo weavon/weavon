@@ -434,7 +434,11 @@ impl Writer<'_> {
                         "<div",
                         &html_attr(attr),
                         ">\n",
-                        &ensure_newline(content),
+                        &(if blocks.is_empty() {
+                            content
+                        } else {
+                            ensure_newline(content)
+                        }),
                         "</div>\n\n",
                     ),
                     Wiki::Doku if content.is_empty() => "\n\n".into(),
