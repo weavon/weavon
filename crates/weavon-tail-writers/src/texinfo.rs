@@ -309,10 +309,7 @@ impl Renderer<'_> {
             Block::Plain(items) => self.inlines(items) + cr(),
             Block::Para(items) if is_example(items) => {
                 let lines = items.iter().filter_map(|inline| match inline {
-                    Inline::Code(b) => {
-                        let (_, text) = &**b;
-                        Some(literal(text))
-                    }
+                    Inline::Code(b) if !b.1.is_empty() => Some(literal(escape(&b.1))),
                     _ => None,
                 });
                 text("@example") + cr() + vcat(lines) + cr() + text("@end example") + blankline()
@@ -655,15 +652,11 @@ impl Renderer<'_> {
     }
 }
 
+/// Pandoc writes a paragraph of only code and line breaks, even an empty one, as an example.
 fn is_example(items: &[Inline]) -> bool {
-    items.len() > 1
-        && items.iter().enumerate().all(|(i, item)| {
-            if i % 2 == 0 {
-                matches!(item, Inline::Code(..))
-            } else {
-                matches!(item, Inline::LineBreak)
-            }
-        })
+    items
+        .iter()
+        .all(|item| matches!(item, Inline::Code(..) | Inline::LineBreak))
 }
 
 fn tex(raw: &str) -> Doc {
