@@ -73,6 +73,7 @@ use super::{DocInfo, MAX_EMBEDDED_MAX_PAGES};
 mod bidi;
 mod blocks;
 mod checkbox;
+mod cjk_runs;
 mod code;
 mod columns;
 mod divs;

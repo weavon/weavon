@@ -36,6 +36,10 @@ fn raw_img_becomes_an_image_with_its_attributes() {
         "the alt text"
     );
     assert!(body.contains("/URI (https://example.com/dot)"), "the link");
+    assert!(
+        body.contains("/Contents <FEFF006100200064006F0074>"),
+        "the link text"
+    );
     assert!(context.diagnostics().is_empty(), "{:?}", codes(&context));
 }
 
@@ -82,6 +86,97 @@ fn raw_a_around_text_makes_a_link() {
     assert!(body.contains("/URI (https://example.com)"), "{body}");
     assert!(body.contains("(site) Tj"), "{body}");
     assert!(context.diagnostics().is_empty(), "{:?}", codes(&context));
+}
+
+#[test]
+fn raw_img_in_a_div_is_a_block_image() {
+    let dot = png_rows(1, 0, &[vec![200]], 0);
+    let mut context = media_context(&[("dot.png", &dot)]);
+    let document = doc(
+        &[],
+        vec![Block::raw_block(
+            Format::new("html"),
+            "<div><img src=\"dot.png\" alt=\"dot\" width=\"40\" height=\"20\"></div>".into(),
+        )],
+    );
+    let pdf = render_with(&document, &mut context);
+    assert_eq!(image_objects(&pdf).len(), 1, "one image object");
+    let [width, height, _, _] = first_image_matrix(&pdf);
+    assert!((width - 30.0).abs() < 0.01, "width {width}");
+    assert!((height - 15.0).abs() < 0.01, "height {height}");
+    assert!(context.diagnostics().is_empty(), "{:?}", codes(&context));
+}
+
+#[test]
+fn raw_figure_lays_out_a_captioned_image() {
+    let dot = png_rows(1, 0, &[vec![200]], 0);
+    let mut context = media_context(&[("dot.png", &dot)]);
+    let document = doc(
+        &[],
+        vec![Block::raw_block(
+            Format::new("html"),
+            "<figure><img src=\"dot.png\" alt=\"dot\"><figcaption>Cap</figcaption></figure>".into(),
+        )],
+    );
+    let pdf = render_with(&document, &mut context);
+    assert_eq!(image_objects(&pdf).len(), 1, "one image object");
+    let body = text(&pdf);
+    assert!(body.contains("Cap"), "{body}");
+    assert!(body.contains("/S /Caption"), "the caption element");
+    assert!(context.diagnostics().is_empty(), "{:?}", codes(&context));
+}
+
+#[test]
+fn raw_figcaption_image_stays_a_caption() {
+    let dot = png_rows(1, 0, &[vec![200]], 0);
+    let mut context = media_context(&[("dot.png", &dot)]);
+    let document = doc(
+        &[],
+        vec![Block::raw_block(
+            Format::new("html"),
+            "<figure><figcaption><img src=\"dot.png\" alt=\"dot\"></figcaption></figure>".into(),
+        )],
+    );
+    let pdf = render_with(&document, &mut context);
+    assert_eq!(image_objects(&pdf).len(), 1, "one image object");
+    assert!(text(&pdf).contains("/S /Caption"), "the caption element");
+    assert!(context.diagnostics().is_empty(), "{:?}", codes(&context));
+}
+
+#[test]
+fn raw_style_and_script_content_is_not_shown() {
+    let mut context = Context::pure();
+    let document = doc(
+        &[],
+        vec![Block::raw_block(
+            Format::new("html"),
+            "<style>.marker-style { color: magenta }</style><p>shown</p>\
+             <script>markerScript()</script>"
+                .into(),
+        )],
+    );
+    let pdf = write_embedded_pdf(&document, &EmbeddedPdfOptions::default(), &mut context).unwrap();
+    check_structure(&pdf);
+    let body = text(&pdf);
+    assert!(body.contains("shown"), "{body}");
+    assert!(!body.contains("marker-style"), "{body}");
+    assert!(!body.contains("markerScript"), "{body}");
+    assert!(context.diagnostics().is_empty(), "{:?}", codes(&context));
+}
+
+#[test]
+fn raw_img_without_a_file_shows_the_alt_text() {
+    let mut context = Context::pure();
+    let document = doc(
+        &[],
+        vec![Block::Para(vec![raw_html(
+            "<img src=\"missing.png\" alt=\"a dot\">",
+        )])],
+    );
+    let pdf = write_embedded_pdf(&document, &EmbeddedPdfOptions::default(), &mut context).unwrap();
+    check_structure(&pdf);
+    assert!(text(&pdf).contains("([a dot]) Tj"));
+    assert_eq!(codes(&context), ["W_PDF_IMAGE_FALLBACK"]);
 }
 
 #[test]

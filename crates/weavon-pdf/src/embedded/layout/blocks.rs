@@ -399,7 +399,9 @@ impl<'d> Layout<'d, '_> {
             return Ok(());
         }
         let (size, lh, gap) = (self.s.font_size, self.body_lh(), self.para_gap());
-        if let Some(image) = single_image_piece(&pieces) {
+        // A caption stays a paragraph so that a lone image in it keeps the
+        // `/Caption` element.
+        if !caption && let Some(image) = single_image_piece(&pieces) {
             self.block_image_with_anchor(image, x, w, "")?;
             self.gap(gap);
             return Ok(());
