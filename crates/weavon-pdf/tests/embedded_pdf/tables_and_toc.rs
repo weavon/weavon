@@ -140,6 +140,36 @@ fn table_renders_code_blocks_lists_blockquotes_and_tracks_rowspan() {
 }
 
 #[test]
+fn table_cell_css_background_and_color_are_painted() {
+    let document = doc(
+        &[(
+            "pdf-css",
+            MetaValue::MetaString(
+                "th { background: #00ff00; color: #0000ff; } td { background: #ff0000; }".into(),
+            ),
+        )],
+        vec![table_of(
+            vec![vec![Block::Plain(words("Head"))]],
+            vec![vec![vec![Block::Plain(words("Body"))]]],
+        )],
+    );
+    let pdf = render(&document);
+    let all = content_streams(&pdf).join("\n");
+    assert!(
+        all.contains("0 1 0 rg"),
+        "missing header cell background fill: {all}"
+    );
+    assert!(
+        all.contains("1 0 0 rg"),
+        "missing body cell background fill: {all}"
+    );
+    assert!(
+        all.contains("0 0 1 rg"),
+        "missing header cell text color: {all}"
+    );
+}
+
+#[test]
 fn wide_100_column_table_preserves_all_columns_and_warns_overflow() {
     let head_cells: Vec<Cell> = (1..=100)
         .map(|i| {

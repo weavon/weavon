@@ -239,6 +239,7 @@ impl<'d> Layout<'d, '_> {
                     span: local_span,
                     row_span: cell.row_span,
                     align: cell.align,
+                    fill: cell.fill,
                     lines: cell_lines,
                     elem,
                 });
@@ -361,7 +362,12 @@ impl<'d> Layout<'d, '_> {
                     {
                         align = a;
                     }
+                    let cell_rule = self
+                        .resolve_element_box_rule(if *header { "th" } else { "td" }, &cell.attr);
                     let mut cell_style = style.clone();
+                    if let Some(color) = cell_rule.color {
+                        cell_style.color = color;
+                    }
                     self.apply_classes(&cell.attr, &mut cell_style);
                     let pieces = if measure {
                         self.measure_flow(&cell.content, &cell_style, depth)?
@@ -389,6 +395,7 @@ impl<'d> Layout<'d, '_> {
                         col_span,
                         row_span,
                         align,
+                        fill: cell_rule.fill.flatten(),
                         pieces,
                     });
                     col += col_span;
@@ -528,8 +535,8 @@ impl<'d> Layout<'d, '_> {
         }
         let height = (top - (cursor_y - pad)).max(line_count as f64 * lh + 2.0 * pad);
         let total_width: f64 = widths.iter().sum();
+        let z = self.frame_z + self.frames.len() + 1;
         if row.header {
-            let z = self.frame_z + self.frames.len() + 1;
             let fill_x = self.shift_x(lefts.first().copied().unwrap_or(0.0));
             let out = self.bg(z);
             fill(out, TABLE_HEAD, fill_x, top - height, total_width, height);
@@ -542,6 +549,11 @@ impl<'d> Layout<'d, '_> {
                 .unwrap_or(&[])
                 .iter()
                 .sum();
+            if let Some(color) = cell.fill {
+                let fill_x = self.shift_x(cell_x);
+                let out = self.bg(z);
+                fill(out, color, fill_x, top - height, cell_w, height);
+            }
             let end = to.min(cell.lines.len());
             self.tags.push(cell.elem);
             for (offset, line) in cell
