@@ -156,7 +156,6 @@ fn renders_a_rich_document_with_links_outlines_and_metadata() {
         "(Needs TeX) Tj",
         "(Warning) Tj",
         "(Back up your data first.) Tj",
-        "(Hinweis) Tj",
         "(A footnote.) Tj",
         "(iii\\)) Tj",
         "(\u{2022}) Tj",

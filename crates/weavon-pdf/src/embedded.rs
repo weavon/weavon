@@ -432,6 +432,16 @@ fn render(
     settings.preamble = preamble.source.clone();
     settings.lang = hyphen::HyphenLang::from_bcp47(&info.lang);
     settings.notes_title = translated_notes_title(&info.lang, context);
+    let notes = flag("notes")
+        .map(|v| v.to_ascii_lowercase())
+        .unwrap_or_default();
+    let endnotes_flag = flag("endnotes").is_some_and(|v| {
+        !matches!(
+            v.to_ascii_lowercase().as_str(),
+            "false" | "no" | "off" | "0"
+        )
+    });
+    settings.endnotes = endnotes_flag || matches!(notes.as_str(), "endnotes" | "endnote");
     settings.dir = flag("dir")
         .as_deref()
         .and_then(css::parse_direction)

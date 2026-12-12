@@ -757,7 +757,7 @@ fn non_cjk_latin_documents_are_byte_identical_and_100k_cjk_is_bounded() {
         (
             "latin_academic",
             academic,
-            "ac28e13bfa2abb809159ba5f11dfef3fa797ee959a76d54d4aaa0171678f4b36",
+            "30010fb040ae25b01f7b8d9651366fb7fd705d4c7d68f4ad0e221d84dc80e466",
         ),
         (
             "latin_two_col",
@@ -1400,6 +1400,9 @@ fn item13_endnotes_heading_uses_translated_term_from_terms_tsv() {
         let mut meta = Meta::default();
         meta.0
             .insert("lang".into(), MetaValue::MetaString(lang.into()));
+        // This test checks the localized heading of the endnotes section.
+        meta.0
+            .insert("notes".into(), MetaValue::MetaString("endnotes".into()));
         let doc = Pandoc {
             meta,
             blocks: vec![Block::Para(vec![

@@ -1136,6 +1136,8 @@ mod document;
 mod font_collections;
 #[path = "embedded_pdf/fonts_math_and_svg.rs"]
 mod fonts_math_and_svg;
+#[path = "embedded_pdf/footnotes.rs"]
+mod footnotes;
 #[path = "embedded_pdf/fragments.rs"]
 mod fragments;
 #[path = "embedded_pdf/images.rs"]

@@ -89,6 +89,7 @@ mod links;
 mod lists;
 mod measure;
 mod media;
+mod notes;
 mod page_setup;
 mod pages;
 mod paint;
@@ -597,6 +598,20 @@ struct Layout<'d, 'c> {
     /// The `/Link` structure element of each link, by link index.
     link_elems: Vec<Option<usize>>,
     notes: Vec<&'d [Block]>,
+    /// The measured height of each note body at the footnote width.
+    note_heights: Vec<f64>,
+    /// The page where each note is anchored, if any.
+    note_page: Vec<Option<usize>>,
+    /// The notes anchored on each page, in marker order.
+    note_pages: Vec<Vec<usize>>,
+    /// The points reserved for footnotes at the bottom of each page.
+    note_reserved: Vec<f64>,
+    /// `true` for each note that has been drawn (as a footnote or endnote).
+    note_rendered: Vec<bool>,
+    /// Notes that did not fit on their page and go to the next one.
+    note_carry: Vec<usize>,
+    /// Above zero while the footnote area is drawn; page breaks are off.
+    footnote_depth: usize,
     max_depth: usize,
     /// The combined byte length of every page other than `self.page`.
     content_bytes: usize,

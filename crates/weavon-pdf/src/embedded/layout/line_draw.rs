@@ -16,6 +16,7 @@ impl<'d> Layout<'d, '_> {
         base: f64,
         align: Align,
     ) -> f64 {
+        self.anchor_line_notes(line);
         let x = self.shift_x(x);
         let baseline = top - (lh - base) / 2.0 - 0.78 * base;
         let align = if line.display() {
