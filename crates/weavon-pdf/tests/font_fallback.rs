@@ -912,3 +912,73 @@ fn a_font_family_list_falls_back_through_its_names_per_glyph() {
     let extracted = extract_pdf_text(&pdf);
     assert!(!extracted.contains('?'), "{extracted:?}");
 }
+
+/// After every name of a CSS `font-family` list misses a glyph, the platform
+/// fallback renders it instead of warning `W_PDF_GLYPH_MISSING`.
+#[test]
+fn a_font_family_list_falls_back_to_the_platform_after_its_names() {
+    let cjk: Vec<char> = "测试".chars().collect();
+    let symbols: Vec<char> = "⇌⁞⁶⁺⁻".chars().collect();
+    let mut host = PureHost {
+        sandboxed: true,
+        ..PureHost::default()
+    };
+    host.files.insert(
+        "/fonts/cjk.ttf".into(),
+        build_synthetic_ttf(
+            &cjk,
+            "OnlyCjkFamily",
+            "OnlyCjkFamily-Regular",
+            400,
+            Some(false),
+            500,
+            800,
+        ),
+    );
+    host.files.insert(
+        "/fonts/symbols.ttf".into(),
+        build_synthetic_ttf(
+            &symbols,
+            "SymbolMain",
+            "SymbolMain-Regular",
+            400,
+            Some(false),
+            500,
+            800,
+        ),
+    );
+    let mut ctx = Context::new(Box::new(host)).with_compat(CompatMode::Native);
+    let doc = Pandoc {
+        meta: Meta(BTreeMap::from([
+            (
+                "mainfont".into(),
+                MetaValue::MetaString("/fonts/symbols.ttf".into()),
+            ),
+            (
+                "pdf-font".into(),
+                MetaValue::MetaString("/fonts/cjk.ttf".into()),
+            ),
+            (
+                "pdf-css".into(),
+                MetaValue::MetaString("body, p { font-family: \"OnlyCjkFamily\"; }".into()),
+            ),
+        ])),
+        blocks: vec![Block::Para(vec![Inline::Str("⇌ ⁞ ⁶ ⁺ ⁻".into())])],
+    };
+    let pdf = write_embedded_pdf(&doc, &EmbeddedPdfOptions::default(), &mut ctx).unwrap();
+    assert!(
+        !ctx.diagnostics()
+            .iter()
+            .any(|d| d.code == "W_PDF_GLYPH_MISSING"),
+        "{:?}",
+        ctx.diagnostics()
+    );
+    assert_no_notdef_in_streams(&pdf, "platform_fallback");
+    let file = String::from_utf8_lossy(&pdf);
+    assert!(
+        file.contains("SymbolMain"),
+        "the platform fallback must render the symbols"
+    );
+    let extracted = extract_pdf_text(&pdf);
+    assert!(!extracted.contains('?'), "{extracted:?}");
+}

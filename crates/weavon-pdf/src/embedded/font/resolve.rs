@@ -168,13 +168,17 @@ impl Fonts {
     }
 
     /// Returns the chain of the family chain `id`: the faces of the CSS
-    /// `font-family` list in order, so a character uses the first face that
-    /// has it.
-    pub(super) fn family_chain(&self, id: u16) -> Option<Chain> {
-        let order = self.family_chains.get(usize::from(id))?.clone();
+    /// `font-family` list in order, then the platform fallback faces of
+    /// `font`, so a character uses the first face that has it.
+    pub(super) fn family_chain(&self, id: u16, font: Font, prefer_cjk: bool) -> Option<Chain> {
+        let order = self.family_chains.get(usize::from(id))?;
+        let (_, fallback) = self.stack_for(font, prefer_cjk);
         let mut stack = FontStack::new();
-        let mut faces = Vec::with_capacity(order.len());
-        for index in order {
+        let mut faces = Vec::with_capacity(order.len() + fallback.len());
+        for &index in order.iter().chain(fallback) {
+            if faces.contains(&index) {
+                continue;
+            }
             let Some(face) = self.faces.get(index) else {
                 continue;
             };
@@ -444,15 +448,11 @@ impl Fonts {
                     break;
                 }
             }
-            found
+            // The platform fallback follows the family list, as CSS font
+            // matching does.
+            found.or_else(|| self.resolve_char_in_stack(c, font, prefer))
         } else {
-            let (stack, order) = self.stack_for(font, prefer);
-            stack.resolve_char(c).and_then(|(stack_idx, gid)| {
-                let face_idx = *order.get(stack_idx)?;
-                let data = self.faces.get(face_idx)?.data.face();
-                let adv = f64::from(data.advance(gid)) / f64::from(data.units_per_em().max(1));
-                Some((face_idx, gid.0, adv))
-            })
+            self.resolve_char_in_stack(c, font, prefer)
         };
         if family.is_none() {
             if self.char_fast.len() >= 8192 {
@@ -461,6 +461,22 @@ impl Fonts {
             self.char_fast.insert(key, computed);
         }
         computed
+    }
+
+    /// Resolves a character in the platform fallback stack of `font`.
+    fn resolve_char_in_stack(
+        &self,
+        c: char,
+        font: Font,
+        prefer: bool,
+    ) -> Option<(usize, u16, f64)> {
+        let (stack, order) = self.stack_for(font, prefer);
+        stack.resolve_char(c).and_then(|(stack_idx, gid)| {
+            let face_idx = *order.get(stack_idx)?;
+            let data = self.faces.get(face_idx)?.data.face();
+            let adv = f64::from(data.advance(gid)) / f64::from(data.units_per_em().max(1));
+            Some((face_idx, gid.0, adv))
+        })
     }
 
     /// Returns `true` when adjacent characters `(a, b)` in `(font, prefer_cjk)`

@@ -99,22 +99,22 @@ impl Fonts {
         family: Option<u16>,
         font: Font,
     ) -> f64 {
-        match family.and_then(|id| self.family_chain(id)) {
+        match family.and_then(|id| self.family_chain(id, font, false)) {
             Some((stack, order)) => self.measure_in_chain(text, &stack, &order),
             None => self.measure(text, font),
         }
     }
 
     /// [`Self::measure_face`] with the CJK-first stack for shared
-    /// punctuation. A `font-family` chain has no CJK-first stack, so it
-    /// measures like [`Self::measure_face`].
+    /// punctuation. The platform fallback of a `font-family` chain keeps
+    /// that stack, so it measures like the drawing.
     pub(in super::super) fn measure_face_prefer_cjk(
         &mut self,
         text: &str,
         family: Option<u16>,
         font: Font,
     ) -> f64 {
-        match family.and_then(|id| self.family_chain(id)) {
+        match family.and_then(|id| self.family_chain(id, font, true)) {
             Some((stack, order)) => self.measure_in_chain(text, &stack, &order),
             None => self.measure_prefer_cjk(text, font),
         }
@@ -190,7 +190,7 @@ impl Fonts {
         prefer_cjk: bool,
         family: Option<u16>,
     ) -> Vec<GlyphRun> {
-        let chain = family.and_then(|id| self.family_chain(id));
+        let chain = family.and_then(|id| self.family_chain(id, font, prefer_cjk));
         let (placed, missing, norm) = match &chain {
             Some((stack, order)) => self.place_in(normalize_nfc(text), stack, order, dir),
             None => self.place_with_cjk_pref(text, font, dir, prefer_cjk),
