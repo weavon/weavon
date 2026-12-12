@@ -249,10 +249,7 @@ fn each_pdf_engine_has_the_profile_of_its_writer() {
         subjects("html"),
         ["raw-block-dropped:latex", "citation-flattened:@doe"]
     );
-    assert_eq!(
-        subjects("embedded"),
-        ["raw-block-dropped:html", "citation-flattened:@doe"]
-    );
+    assert_eq!(subjects("embedded"), ["citation-flattened:@doe"]);
 }
 
 #[test]
