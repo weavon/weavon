@@ -12,6 +12,21 @@ pub(super) fn has_visible_piece(pieces: &[Piece]) -> bool {
     })
 }
 
+/// Returns the image of `pieces` when they hold one image and nothing else
+/// but spaces, breaks, and anchors.
+pub(super) fn single_image_piece(pieces: &[Piece]) -> Option<&ImagePiece> {
+    let mut found = None;
+    for piece in pieces {
+        match piece {
+            Piece::Image(image) if found.is_none() => found = Some(image),
+            Piece::Text(text, _) if text.trim().is_empty() => {}
+            Piece::Space(_) | Piece::Soft | Piece::Break | Piece::Anchor(_) => {}
+            _ => return None,
+        }
+    }
+    found
+}
+
 impl<'d> Layout<'d, '_> {
     pub(super) fn blocks(
         &mut self,
@@ -268,15 +283,7 @@ impl<'d> Layout<'d, '_> {
 
     pub(super) fn raw_block(&mut self, format: &str, text: &str, x: f64, w: f64) -> Result<()> {
         if inline_html::is_html(format) {
-            let trimmed = text.trim_start();
-            if !trimmed.starts_with("<!--") && !trimmed.to_ascii_lowercase().starts_with("<style") {
-                let names = inline_html::tag_names(text);
-                if names.is_empty() {
-                    self.html_ignored.push("html".into());
-                }
-                self.html_ignored.extend(names);
-            }
-            return Ok(());
+            return self.html_block(text, x, w);
         }
         if !latex_boundary::is_latex(format) {
             return Ok(());
@@ -365,6 +372,53 @@ impl<'d> Layout<'d, '_> {
         self.raw_text(&mut pieces, x, w)?;
         self.unsupported_latex(unknown);
         Ok(())
+    }
+
+    /// Lays out a raw HTML block. `div` and `figure` are containers,
+    /// `figcaption` is a caption paragraph, and the inline tags of each
+    /// paragraph are the ones of [`inline_html`].
+    pub(super) fn html_block(&mut self, html: &str, x: f64, w: f64) -> Result<()> {
+        let (parts, ignored) = inline_html::block_parts(html);
+        self.html_ignored.extend(ignored);
+        let style = self.style(self.s.font_size);
+        for part in parts {
+            let mut pieces = Vec::new();
+            self.html_inline_pieces(part.html(), &style, &mut pieces, false)?;
+            self.html_part(pieces, part.is_caption(), x, w)?;
+        }
+        Ok(())
+    }
+
+    fn html_part(&mut self, pieces: Vec<Piece>, caption: bool, x: f64, w: f64) -> Result<()> {
+        if !pieces.iter().any(|piece| {
+            !matches!(
+                piece,
+                Piece::Break | Piece::Soft | Piece::Anchor(_) | Piece::Space(_)
+            )
+        }) {
+            return Ok(());
+        }
+        let (size, lh, gap) = (self.s.font_size, self.body_lh(), self.para_gap());
+        if let Some(image) = single_image_piece(&pieces) {
+            self.block_image_with_anchor(image, x, w, "")?;
+            self.gap(gap);
+            return Ok(());
+        }
+        if caption {
+            self.mods.push(Mod::Caption);
+        }
+        let align = if caption {
+            Align::Center
+        } else {
+            self.s.text_align
+        };
+        let result = self.tagged(if caption { "Caption" } else { "P" }, |layout| {
+            layout.paragraph(&pieces, x, w, size, lh, align, gap)
+        });
+        if caption {
+            self.mods.pop();
+        }
+        result
     }
 
     /// Draws the text of raw LaTeX as a paragraph.

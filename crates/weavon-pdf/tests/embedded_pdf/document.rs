@@ -324,7 +324,10 @@ fn warns_about_unsupported_raw_latex() {
                     .into(),
             ),
             Block::raw_block(Format::new("tex"), "\\newpage".into()),
-            Block::raw_block(Format::new("html"), "<b>skipped</b>".into()),
+            Block::raw_block(
+                Format::new("html"),
+                "<table><tr><td>skipped</td></tr></table>".into(),
+            ),
             para("After."),
         ],
     );
@@ -348,7 +351,7 @@ fn warns_about_unsupported_raw_latex() {
             .as_deref()
             .is_some_and(|help| help.contains("--pdf-fallback=fragment"))
     );
-    assert!(diagnostics[2].message.contains("<b>"));
+    assert!(diagnostics[2].message.contains("<table>"));
     assert_eq!(page_count(&pdf), 2, "\\newpage starts a new page");
     assert!(!text(&pdf).contains("skipped"));
 }

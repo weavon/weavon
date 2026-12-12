@@ -413,6 +413,9 @@ impl<'d> Layout<'d, '_> {
 
     fn raw_block_fit_height(&mut self, b: &(Format, Text), w: f64, lh: f64) -> Result<(f64, bool)> {
         let (format, text) = b;
+        if inline_html::is_html(&format.0) {
+            return self.html_block_fit_height(text, w, lh);
+        }
         if !latex_boundary::is_latex(&format.0) {
             return Ok((0.0, false));
         }
@@ -469,5 +472,31 @@ impl<'d> Layout<'d, '_> {
                 .len();
             Ok((if lines >= 2 { 2.0 * lh } else { lh }, false))
         }
+    }
+
+    /// Measures the paragraphs of a raw HTML block, counting the lines
+    /// that they wrap to and the height of a lone image.
+    fn html_block_fit_height(&mut self, html: &str, w: f64, lh: f64) -> Result<(f64, bool)> {
+        let (parts, _) = inline_html::block_parts(html);
+        let style = self.style(self.s.font_size);
+        let mut total = 0.0;
+        for part in parts {
+            let mut pieces = Vec::new();
+            self.html_inline_pieces(part.html(), &style, &mut pieces, true)?;
+            if pieces.is_empty() {
+                continue;
+            }
+            if let Some(image) = single_image_piece(&pieces) {
+                let room = (self.top() - self.bottom()).max(1.0);
+                let (_, height) = fit((image.width, image.height), w, room);
+                total += height;
+                continue;
+            }
+            let lines = self
+                .wrap_prose(&pieces, w, self.s.font_size, Align::Left)
+                .len();
+            total += lines.max(1) as f64 * lh;
+        }
+        Ok((total, false))
     }
 }
