@@ -73,6 +73,7 @@ use super::{DocInfo, MAX_EMBEDDED_MAX_PAGES};
 mod bidi;
 mod blocks;
 mod checkbox;
+mod cjk_runs;
 mod code;
 mod columns;
 mod divs;
@@ -101,7 +102,7 @@ mod word_wrap;
 
 pub(super) use bidi::is_rtl;
 use bidi::{attr_direction, list_blocks_direction, paragraph_base_direction, visual_order};
-use blocks::has_visible_piece;
+use blocks::{has_visible_piece, single_image_piece};
 #[cfg(test)]
 use checkbox::checkbox_stroke_width;
 use checkbox::{

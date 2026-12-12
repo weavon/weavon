@@ -121,12 +121,17 @@ impl<'d> Layout<'d, '_> {
                 }
                 Block::RawBlock(b) => {
                     let (format, text) = &**b;
-                    if !measure && inline_html::is_html(&format.0) {
-                        let trimmed = text.trim_start();
-                        if !trimmed.starts_with("<!--")
-                            && !trimmed.to_ascii_lowercase().starts_with("<style")
-                        {
-                            self.html_ignored.extend(inline_html::tag_names(text));
+                    if inline_html::is_html(&format.0) {
+                        let (parts, ignored) = inline_html::block_parts(text);
+                        if !measure {
+                            self.html_ignored.extend(ignored);
+                        }
+                        for part in parts {
+                            if !out.is_empty() && !matches!(out.last(), Some(Piece::Break)) {
+                                out.push(Piece::Break);
+                            }
+                            self.html_inline_pieces(part.html(), style, out, measure)?;
+                            emitted = true;
                         }
                     }
                 }

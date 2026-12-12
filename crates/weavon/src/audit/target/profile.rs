@@ -186,10 +186,10 @@ fn profile(target: &str) -> Profile {
             ..BASE
         },
         // The embedded PDF engine typesets the document tree. It reads a
-        // part of raw LaTeX and warns about the rest, and it has no
-        // citation syntax.
+        // part of raw LaTeX and raw HTML and warns about the rest, and it
+        // has no citation syntax.
         "embedded" => Profile {
-            raw: only(&["latex", "tex"]),
+            raw: only(&["html", "html4", "html5", "latex", "tex"]),
             metadata: MetadataSupport::StandardOnly,
             embeds_local_media: true,
             ..BASE

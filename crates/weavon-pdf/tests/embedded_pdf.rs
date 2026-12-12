@@ -1146,6 +1146,8 @@ mod images_and_bates;
 mod line_breaking;
 #[path = "embedded_pdf/named_pages.rs"]
 mod named_pages;
+#[path = "embedded_pdf/raw_html.rs"]
+mod raw_html;
 #[path = "embedded_pdf/scripts_and_fonts.rs"]
 mod scripts_and_fonts;
 #[path = "embedded_pdf/tables_and_toc.rs"]

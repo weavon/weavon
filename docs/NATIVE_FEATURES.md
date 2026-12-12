@@ -241,6 +241,16 @@ weavon report.md --css print.css -o report.pdf
 - CJK layout and annotations: Knuth-Plass line breaking with inter-character spacing for prose and table cells, automatic quarter-em spacing between CJK ideographs or kana and Latin letters or digits (excluding Korean Hangul particles and explicit spaces), adjacent fullwidth punctuation compression and line-edge trimming with freed width used in justification, CLReq/JLReq/KLReq kinsoku and indivisible sequences (`——`, `……`), HTML `<ruby>`/`<rb>`/`<rt>`/`<rp>` annotations, and span-aware column width distribution and horizontal banding for wide portrait tables with merged columns.
 - Flexbox containers and boxes (`display: flex`, `display: none`, `flex-direction`, `flex-wrap`, `flex-flow`, `gap`, `row-gap`, `column-gap`, `justify-content`, `align-items`, `flex`, `flex-grow`, `flex-shrink`, `flex-basis`, `width`, `min-width`, `background`, `border`, `border-radius`, `padding`).
 
+### Raw HTML
+
+The embedded engine reads raw HTML from the document with these rules.
+
+- The inline tags `<sup>`, `<sub>`, `<u>`, `<ins>`, `<b>`, `<strong>`, `<i>`, `<em>`, `<cite>`, `<var>`, `<s>`, `<del>`, `<strike>`, `<mark>`, `<small>`, `<kbd>`, `<code>`, `<samp>`, `<tt>`, `<span style>`, `<br>`, and `<ruby>` with `<rb>`, `<rt>` and `<rp>` are laid out with their text and style.
+- `<a href>` makes a link, also around an image, and `<img src alt width height>` makes an image. An `<img>` uses its `src`, `alt`, `width`, `height`, `style`, `class` and `id` attributes. An image that cannot be read shows its alt text with the warning `W_PDF_IMAGE_FALLBACK`.
+- In a block, `<div>`, `<figure>` and `<p>` are containers, `<figcaption>` is a centered caption, and an image alone in a block is placed as a block image.
+- The content of `<style>` and `<script>` is skipped. The content of `<table>` is skipped too, because HTML tables are not laid out as tables.
+- Other block tags such as `<h1>`, `<ul>` and `<li>` keep their text as paragraphs, and any other tag gives the warning `W_PDF_RAW_HTML_IGNORED`.
+
 ### Presets, fonts, and assembly
 
 Select a layout preset with `--pdf-preset` (or `-V pdf-preset`).
