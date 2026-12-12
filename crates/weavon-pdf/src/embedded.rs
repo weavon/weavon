@@ -373,6 +373,20 @@ fn header_includes(doc: &Pandoc, writer_options: Option<&WriterOptions>) -> Vec<
     out
 }
 
+/// Reads the `notes` / `endnotes` switches: page footnotes are the default.
+fn endnotes_requested(flag: &dyn Fn(&str) -> Option<String>) -> bool {
+    let notes = flag("notes")
+        .map(|v| v.to_ascii_lowercase())
+        .unwrap_or_default();
+    let endnotes_flag = flag("endnotes").is_some_and(|v| {
+        !matches!(
+            v.to_ascii_lowercase().as_str(),
+            "false" | "no" | "off" | "0"
+        )
+    });
+    endnotes_flag || matches!(notes.as_str(), "endnotes" | "endnote")
+}
+
 /// Reads the metadata settings of the new features and renders.
 #[expect(
     clippy::too_many_arguments,
@@ -432,16 +446,7 @@ fn render(
     settings.preamble = preamble.source.clone();
     settings.lang = hyphen::HyphenLang::from_bcp47(&info.lang);
     settings.notes_title = translated_notes_title(&info.lang, context);
-    let notes = flag("notes")
-        .map(|v| v.to_ascii_lowercase())
-        .unwrap_or_default();
-    let endnotes_flag = flag("endnotes").is_some_and(|v| {
-        !matches!(
-            v.to_ascii_lowercase().as_str(),
-            "false" | "no" | "off" | "0"
-        )
-    });
-    settings.endnotes = endnotes_flag || matches!(notes.as_str(), "endnotes" | "endnote");
+    settings.endnotes = endnotes_requested(flag);
     settings.dir = flag("dir")
         .as_deref()
         .and_then(css::parse_direction)
