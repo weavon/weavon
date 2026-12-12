@@ -139,7 +139,7 @@ impl<'d> Layout<'d, '_> {
         index: usize,
         count: usize,
         counters: &PageCounter,
-        family_faces: &[(Vec<String>, Option<usize>)],
+        family_faces: &[(Vec<String>, Option<u16>)],
     ) -> String {
         let mut out = String::new();
         let geom = self.page_geom(index);
@@ -458,7 +458,7 @@ impl<'d> Layout<'d, '_> {
             .collect();
         names.sort();
         names.dedup();
-        let family_faces: Vec<(Vec<String>, Option<usize>)> = names
+        let family_faces: Vec<(Vec<String>, Option<u16>)> = names
             .into_iter()
             .map(|names| {
                 let face = self.ts.fonts_mut().resolve_family(&names);
@@ -623,8 +623,8 @@ struct BoxEntry {
     slot_align: Align,
     text_align: Align,
     font: Font,
-    /// The face that a `font-family` name selected, if any.
-    family: Option<usize>,
+    /// The family chain that a `font-family` name selected, if any.
+    family: Option<u16>,
     size: f64,
     color: Rgb,
     border_top: Option<(Rgb, f64)>,
@@ -637,7 +637,7 @@ struct PageText<'a> {
     counter_value: u64,
     pages_str: String,
     default_size: f64,
-    family_faces: &'a [(Vec<String>, Option<usize>)],
+    family_faces: &'a [(Vec<String>, Option<u16>)],
 }
 
 impl PageText<'_> {

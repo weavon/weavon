@@ -88,8 +88,9 @@ impl<'d> Layout<'d, '_> {
         self.show_text_in_family(mark, text, font, size, color, at, dir, None);
     }
 
-    /// Writes a text object like [`Layout::show_text`] with the face
-    /// `family` when it is set, which shapes the text with that face alone.
+    /// Writes a text object like [`Layout::show_text`] with the family chain
+    /// `family` when it is set, which shapes the text with the ordered faces
+    /// of the CSS `font-family` list.
     #[expect(
         clippy::too_many_arguments,
         reason = "one text object needs each value"
@@ -103,7 +104,7 @@ impl<'d> Layout<'d, '_> {
         color: Rgb,
         at: (f64, f64),
         dir: Direction,
-        family: Option<usize>,
+        family: Option<u16>,
     ) {
         let index = self.page;
         let Some(page) = self.pages.get_mut(index) else {
@@ -203,7 +204,7 @@ impl<'d> Layout<'d, '_> {
         tz: f64,
         cjk_precise: bool,
         prefer_cjk: bool,
-        family: Option<usize>,
+        family: Option<u16>,
     ) {
         let index = self.page;
         let Some(page) = self.pages.get_mut(index) else {

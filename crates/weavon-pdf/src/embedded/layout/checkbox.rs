@@ -51,13 +51,14 @@ pub(super) fn measure_text_with_checkboxes(
     measure_text_with_checkboxes_in(fonts, text, font, size, None)
 }
 
-/// [`measure_text_with_checkboxes`] with the face `family` when it is set.
+/// [`measure_text_with_checkboxes`] with the family chain `family` when it is
+/// set.
 pub(super) fn measure_text_with_checkboxes_in(
     fonts: &mut Fonts,
     text: &str,
     font: Font,
     size: f64,
-    family: Option<usize>,
+    family: Option<u16>,
 ) -> f64 {
     if !text.chars().any(|c| Checkbox::from_char(c).is_some()) {
         return fonts.measure_face(text, family, font) * size;
@@ -111,7 +112,8 @@ pub(super) fn draw_text_with_checkboxes(
     )
 }
 
-/// [`draw_text_with_checkboxes`] with the face `family` when it is set.
+/// [`draw_text_with_checkboxes`] with the family chain `family` when it is
+/// set.
 #[expect(
     clippy::too_many_arguments,
     reason = "one text object needs each value"
@@ -126,7 +128,7 @@ pub(super) fn draw_text_with_checkboxes_in(
     (x, y): (f64, f64),
     artifact: bool,
     base_dir: Direction,
-    family: Option<usize>,
+    family: Option<u16>,
 ) {
     let has_rtl = base_dir == Direction::Rtl || text.chars().any(is_rtl);
     if !text.chars().any(|c| Checkbox::from_char(c).is_some()) {

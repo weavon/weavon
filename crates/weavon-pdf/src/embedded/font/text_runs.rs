@@ -65,63 +65,66 @@ impl Fonts {
         extent
     }
 
-    /// Resolves a CSS `font-family` list to the first face of the first
-    /// name that matches a face after the core faces, or to `None` when no
-    /// name matches.
-    pub(in super::super) fn resolve_family(&self, names: &[String]) -> Option<usize> {
-        names.iter().find_map(|name| {
+    /// Resolves a CSS `font-family` list to the ordered faces of the names
+    /// that match a face after the core faces, or to `None` when no name
+    /// matches. Each name gives its first face, in list order, so a
+    /// character uses the first family that has it.
+    pub(in super::super) fn resolve_family(&mut self, names: &[String]) -> Option<u16> {
+        let mut faces: Vec<usize> = Vec::new();
+        for name in names {
             let key = normalize_font_key(name);
-            self.families
-                .iter()
-                .find(|(known, _)| *known == key)
-                .and_then(|(_, indexes)| indexes.first().copied())
-        })
+            if let Some((_, indexes)) = self.families.iter().find(|(known, _)| *known == key)
+                && let Some(&index) = indexes.first()
+                && !faces.contains(&index)
+            {
+                faces.push(index);
+            }
+        }
+        if faces.is_empty() {
+            return None;
+        }
+        if let Some(id) = self.family_chains.iter().position(|chain| *chain == faces) {
+            return u16::try_from(id).ok();
+        }
+        let id = u16::try_from(self.family_chains.len()).ok()?;
+        self.family_chains.push(faces);
+        Some(id)
     }
 
-    /// Returns the face `index` when it is a face after the core faces.
-    pub(in super::super) fn family_face(&self, index: usize) -> Option<&Face> {
-        self.faces.get(index).filter(|_| index >= CORE_FACE_COUNT)
-    }
-
-    /// Returns the width of a text at size 1 in the face `index`, or the
-    /// width in `font` when the index is not a face after the core faces.
+    /// Returns the width of a text at size 1 in the family chain `family`
+    /// when it is set, or in `font` otherwise.
     pub(in super::super) fn measure_face(
         &mut self,
         text: &str,
-        index: Option<usize>,
+        family: Option<u16>,
         font: Font,
     ) -> f64 {
-        match index.and_then(|index| self.family_face(index).map(|_| index)) {
-            Some(index) => self.measure_with_face(text, index),
+        match family.and_then(|id| self.family_chain(id, font, false)) {
+            Some((stack, order)) => self.measure_in_chain(text, &stack, &order),
             None => self.measure(text, font),
         }
     }
 
     /// [`Self::measure_face`] with the CJK-first stack for shared
-    /// punctuation. A `font-family` face has no CJK-first stack, so it
-    /// measures like [`Self::measure_face`].
+    /// punctuation. The platform fallback of a `font-family` chain keeps
+    /// that stack, so it measures like the drawing.
     pub(in super::super) fn measure_face_prefer_cjk(
         &mut self,
         text: &str,
-        index: Option<usize>,
+        family: Option<u16>,
         font: Font,
     ) -> f64 {
-        match index.and_then(|index| self.family_face(index).map(|_| index)) {
-            Some(index) => self.measure_with_face(text, index),
+        match family.and_then(|id| self.family_chain(id, font, true)) {
+            Some((stack, order)) => self.measure_in_chain(text, &stack, &order),
             None => self.measure_prefer_cjk(text, font),
         }
     }
 
-    /// Returns the width of a text at size 1 in the face `index`, from the
-    /// same glyph placement as the drawing, so the width and the glyphs
-    /// agree.
-    pub(super) fn measure_with_face(&self, text: &str, index: usize) -> f64 {
-        let Some(face) = self.family_face(index) else {
-            return 0.0;
-        };
-        let mut stack = FontStack::new();
-        stack.push(Arc::clone(&face.data));
-        let (placed, _, _) = self.place_in(normalize_nfc(text), &stack, &[index], Direction::Ltr);
+    /// Returns the width of a text at size 1 shaped with the chain `stack`,
+    /// from the same glyph placement as the drawing, so the width and the
+    /// glyphs agree.
+    fn measure_in_chain(&self, text: &str, stack: &FontStack, order: &[usize]) -> f64 {
+        let (placed, _, _) = self.place_in(normalize_nfc(text), stack, order, Direction::Ltr);
         placed.iter().map(|glyph| glyph.advance + glyph.kern).sum()
     }
 
@@ -176,17 +179,18 @@ impl Fonts {
         self.runs_in(text, font, dir, prefer_cjk, None)
     }
 
-    /// [`Self::runs_with_cjk_pref`] with the face `family` when it is set,
-    /// which shapes the text with that face alone.
+    /// [`Self::runs_with_cjk_pref`] with the family chain `family` when it
+    /// is set, which shapes the text with the ordered faces of the CSS
+    /// `font-family` list.
     pub(super) fn runs_in(
         &mut self,
         text: &str,
         font: Font,
         dir: Direction,
         prefer_cjk: bool,
-        family: Option<usize>,
+        family: Option<u16>,
     ) -> Vec<GlyphRun> {
-        let chain = family.and_then(|index| self.family_chain(index));
+        let chain = family.and_then(|id| self.family_chain(id, font, prefer_cjk));
         let (placed, missing, norm) = match &chain {
             Some((stack, order)) => self.place_in(normalize_nfc(text), stack, order, dir),
             None => self.place_with_cjk_pref(text, font, dir, prefer_cjk),
@@ -299,8 +303,9 @@ impl Fonts {
         );
     }
 
-    /// Writes a text object like [`Fonts::show`] with the face `family` when
-    /// it is set, which shapes the text with that face alone.
+    /// Writes a text object like [`Fonts::show`] with the family chain
+    /// `family` when it is set, which shapes the text with the ordered
+    /// faces of the CSS `font-family` list.
     #[expect(
         clippy::too_many_arguments,
         reason = "one text object needs each value"
@@ -315,7 +320,7 @@ impl Fonts {
         at: (f64, f64),
         dir: Direction,
         stretch: f64,
-        family: Option<usize>,
+        family: Option<u16>,
     ) {
         self.show_inner(
             out, text, None, font, size, color, at, dir, stretch, false, family,
@@ -395,7 +400,7 @@ impl Fonts {
         dir: Direction,
         stretch: f64,
         prefer_cjk: bool,
-        family: Option<usize>,
+        family: Option<u16>,
     ) {
         let runs = self.runs_in(text, font, dir, prefer_cjk, family);
         if runs.is_empty() {
