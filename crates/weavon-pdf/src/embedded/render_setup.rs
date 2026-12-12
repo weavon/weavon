@@ -253,6 +253,7 @@ pub(super) fn settings(
         hyphens: hyphen::Hyphens::Auto,
         lang: Some(hyphen::HyphenLang::EnUs),
         notes_title: None,
+        endnotes: false,
         protrusion: true,
         expansion: true,
         text_autospace: cjk::TextAutospace::Normal,

@@ -204,7 +204,7 @@ impl<'d> Layout<'d, '_> {
     }
 
     pub(super) fn content_bottom(&self) -> f64 {
-        self.bottom() + self.reserved_bottom_pad()
+        self.bottom() + self.reserved_bottom_pad() + self.footnote_reserve()
     }
 
     pub(super) fn gap(&mut self, gap: f64) {
@@ -224,6 +224,9 @@ impl<'d> Layout<'d, '_> {
     }
 
     pub(super) fn ensure(&mut self, height: f64) -> Result<()> {
+        if self.footnote_depth > 0 {
+            return Ok(());
+        }
         if self.y - height < self.content_bottom() - 0.01 && !self.at_top() {
             self.new_page()?;
         }
@@ -258,6 +261,9 @@ impl<'d> Layout<'d, '_> {
     }
 
     pub(super) fn new_page(&mut self) -> Result<()> {
+        if self.footnote_depth > 0 {
+            return Ok(());
+        }
         self.ctx.check_deadline()?;
         if self.columns_on && self.col + 1 < self.s.columns {
             return self.next_column();
@@ -268,6 +274,9 @@ impl<'d> Layout<'d, '_> {
     /// Advances directly to column 0 of the next physical page, finishing all
     /// columns on the current page (used by CSS `break-before: page|left|right`).
     pub(super) fn new_physical_page(&mut self) -> Result<()> {
+        if self.footnote_depth > 0 {
+            return Ok(());
+        }
         self.ctx.check_deadline()?;
         let next = self.page + 1;
         if next >= self.pages.len() && self.pages.len() >= self.s.max_pages {
@@ -280,6 +289,7 @@ impl<'d> Layout<'d, '_> {
             )));
         }
         self.draw_outgoing_frames();
+        self.finish_page_footnotes()?;
         let old = self.page;
         let (old_box_x, old_box_w) = self.content_box();
         if let Some(p) = self.pages.get_mut(old) {
@@ -297,6 +307,7 @@ impl<'d> Layout<'d, '_> {
         self.col_top = self.y;
         self.y -= self.outer_frame_pad.min(self.max_frame_pad());
         self.reopen_frames(old_box_x, old_box_w, new_box_x, new_box_w);
+        self.start_page_footnotes();
         Ok(())
     }
 

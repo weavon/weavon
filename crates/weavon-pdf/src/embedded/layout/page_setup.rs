@@ -37,6 +37,9 @@ pub(in super::super) struct Settings {
     pub(in super::super) lang: Option<HyphenLang>,
     /// Localized heading for the endnotes section (`None` defaults to `"Notes"`).
     pub(in super::super) notes_title: Option<String>,
+    /// Keep the note bodies in a Notes section at the end instead of laying
+    /// them out as page footnotes.
+    pub(in super::super) endnotes: bool,
     /// Optical margin alignment (hanging punctuation).
     pub(in super::super) protrusion: bool,
     /// Bounded subtle horizontal glyph expansion (`Tz` in 98..=102).

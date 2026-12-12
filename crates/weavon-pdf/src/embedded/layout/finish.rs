@@ -5,6 +5,16 @@ impl<'d> Layout<'d, '_> {
         if self.notes.is_empty() {
             return Ok(());
         }
+        let indices: Vec<usize> = (0..self.notes.len()).collect();
+        self.note_section(indices)
+    }
+
+    /// Draws a Notes section for `indices` at the end of the flow, including
+    /// the notes that their bodies register in turn.
+    pub(super) fn note_section(&mut self, mut indices: Vec<usize>) -> Result<()> {
+        if indices.is_empty() {
+            return Ok(());
+        }
         let size = self.s.font_size;
         let lh = self.body_lh();
         self.gap(size * 1.2);
@@ -24,64 +34,21 @@ impl<'d> Layout<'d, '_> {
         self.tagged("P", |layout| {
             layout.paragraph(&pieces, x, w, size, lh, Align::Left, size * 0.4)
         })?;
-        let gutter = 22.0;
-        let mut index = 0;
-        while index < self.notes.len() {
-            let blocks = self.notes[index];
+        let mut at = 0;
+        while at < indices.len() {
+            let index = indices[at];
+            at += 1;
             self.flush_gap();
             let (_, cur_w) = self.content_box();
-            let pre_stacked = cur_w - gutter < MIN_LIST_BODY_WIDTH;
+            let pre_stacked = cur_w - 22.0 < MIN_LIST_BODY_WIDTH;
             self.ensure(if pre_stacked { 2.0 * lh } else { lh })?;
             let (x, w) = self.content_box();
             self.x_ref_left = x;
             self.w_ref = w;
-            let stacked_marker = w - gutter < MIN_LIST_BODY_WIDTH;
-            let (cx, cw) = if stacked_marker {
-                (x, w)
-            } else {
-                (x + gutter, w - gutter)
-            };
-            if self.note_anchors.len() <= index {
-                self.note_anchors.resize(index + 1, None);
-            }
-            let pos = (self.page_index(), x + self.col_dx, self.y);
-            if let Some(slot) = self.note_anchors.get_mut(index) {
-                *slot = Some(pos);
-            }
-            let note = self.tags.begin("Note");
-            let style = self.style(size);
-            let lbl_elem = self.tags.create("Lbl", note);
-            let note_dir = self.effective_dir().unwrap_or(Direction::Ltr);
-            if stacked_marker {
-                self.marker = Some(Marker {
-                    kind: MarkerKind::Text(cat_u("", (index + 1) as u64, ".")),
-                    style: self.ts.intern(&style)?,
-                    pos: MarkerPos::LeftAligned { x, max_w: w },
-                    elem: lbl_elem,
-                    dir: note_dir,
-                });
-                self.place_marker()?;
-                self.y -= lh;
-            } else {
-                self.marker = Some(Marker {
-                    kind: MarkerKind::Text(cat_u("", (index + 1) as u64, ".")),
-                    style: self.ts.intern(&style)?,
-                    pos: MarkerPos::RightAligned {
-                        right: cx - 6.0,
-                        min_x: x,
-                    },
-                    elem: lbl_elem,
-                    dir: note_dir,
-                });
-            }
-            self.blocks(blocks, cx, cw, 1)?;
-            if self.marker.is_some() {
-                self.place_marker()?;
-                self.y -= lh;
-            }
-            self.tags.end();
+            let before = self.notes.len();
+            self.draw_note_body(index, x, w, size, lh)?;
+            indices.extend(before..self.notes.len());
             self.gap(size * 0.3);
-            index += 1;
         }
         Ok(())
     }
@@ -433,6 +400,16 @@ impl<'d> Layout<'d, '_> {
     }
 
     pub(super) fn finish(mut self) -> Result<Rendered> {
+        if !self.s.endnotes {
+            self.finish_page_footnotes()?;
+            // A note without a page (its marker was never drawn, or it never
+            // fit) goes to a final Notes section.
+            self.note_carry.clear();
+            let leftover: Vec<usize> = (0..self.notes.len())
+                .filter(|&i| !self.note_rendered.get(i).copied().unwrap_or(false))
+                .collect();
+            self.note_section(leftover)?;
+        }
         let last = self.page_index();
         if let Some(p) = self.pages.get_mut(last) {
             self.tags.set_offset(&mut p.fg, 0.0);

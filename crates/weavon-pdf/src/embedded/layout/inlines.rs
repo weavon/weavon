@@ -42,6 +42,14 @@ impl<'d, 'c> Layout<'d, 'c> {
             link_areas: Vec::new(),
             link_elems: Vec::new(),
             notes: Vec::new(),
+            note_heights: Vec::new(),
+            note_page: Vec::new(),
+            note_pages: Vec::new(),
+            note_reserved: Vec::new(),
+            note_rendered: Vec::new(),
+            note_deferred: Vec::new(),
+            note_carry: Vec::new(),
+            footnote_depth: 0,
             max_depth,
             content_bytes: 0,
             output_limit,
@@ -124,7 +132,10 @@ impl<'d, 'c> Layout<'d, 'c> {
         self.x_ref_left = x;
         self.w_ref = w;
         self.blocks(&doc.blocks, x, w, 0)?;
-        self.endnotes()
+        if self.s.endnotes {
+            self.endnotes()?;
+        }
+        Ok(())
     }
 }
 
@@ -733,11 +744,11 @@ impl<'d> Layout<'d, '_> {
                 self.words(out, "9", &inner)?;
             }
             Inline::Note(blocks) => {
-                self.notes.push(blocks);
-                let number = self.notes.len();
+                let index = self.register_note(blocks)?;
+                let number = index + 1;
                 inner.link = Some(self.links.len());
                 self.links.push(LinkInfo {
-                    target: LinkTarget::Note(number - 1),
+                    target: LinkTarget::Note(index),
                     text: cat_u("Note ", number as u64, ""),
                 });
                 inner.color = LINK;

@@ -422,7 +422,7 @@ impl<'d> Layout<'d, '_> {
                 let page_before = layout.page;
                 let (above, below) = cur_line.line_vertical_extra(size, lh, &layout.ts);
                 let (above, below) = (above.max(0.0), below.max(0.0));
-                layout.ensure(lh + above + below)?;
+                layout.ensure_line(cur_line, lh + above + below)?;
                 if layout.page != page_before {
                     let nw = layout.effective_width(x, w);
                     if (nw - cur_w).abs() >= 0.5 {
