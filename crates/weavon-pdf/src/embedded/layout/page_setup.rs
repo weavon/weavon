@@ -9,6 +9,8 @@ pub(in super::super) struct Settings {
     pub(in super::super) line_height: f64,
     pub(in super::super) page_numbers: bool,
     pub(in super::super) max_pages: usize,
+    /// The total decoded image budget in bytes.
+    pub(in super::super) max_image_bytes: usize,
     /// The body columns: 1 or 2.
     pub(in super::super) columns: usize,
     /// The left and right header texts.

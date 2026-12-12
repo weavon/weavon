@@ -238,6 +238,7 @@ pub(super) fn settings(
         line_height: options.line_height,
         page_numbers: options.page_numbers,
         max_pages: options.max_pages,
+        max_image_bytes: options.max_image_bytes,
         columns: options.columns,
         header: [None, None],
         footer: [None, None],

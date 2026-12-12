@@ -183,6 +183,10 @@ pub struct EmbeddedPdfOptions {
     /// The largest number of pages (`1..=10000`). A longer document gives an
     /// error. The default is 1000.
     pub max_pages: usize,
+    /// The total decoded image budget in bytes, from 1 to
+    /// [`MAX_IMAGE_BYTES_LIMIT`]. The decode work budget is four times it.
+    /// The default is 64 MiB.
+    pub max_image_bytes: usize,
     /// A preset for the settings that keep their default value. `None`
     /// uses the `pdf-preset` metadata field, if any.
     pub preset: Option<PdfPreset>,
@@ -253,6 +257,7 @@ impl Default for EmbeddedPdfOptions {
             line_height: 1.4,
             page_numbers: true,
             max_pages: DEFAULT_EMBEDDED_MAX_PAGES,
+            max_image_bytes: image::DEFAULT_MAX_DOCUMENT_BYTES,
             preset: None,
             standards: None,
             fallback: None,
@@ -301,6 +306,7 @@ impl EmbeddedPdfOptions {
             line_height,
             page_numbers,
             max_pages,
+            max_image_bytes,
             standards,
             fallback,
             columns,
@@ -581,5 +587,48 @@ pub(super) fn parse_pdf_max_pages_val(value: &Val) -> PdfResult<usize> {
             _ => Err(invalid_max_pages_err()),
         },
         _ => Err(invalid_max_pages_err()),
+    }
+}
+
+#[cold]
+#[inline(never)]
+pub(super) fn invalid_max_image_bytes_err() -> crate::BoxError {
+    pdf_err(format!(
+        "Invalid pdf-max-image-bytes value: expected an integer from 1 to {MAX_EMBEDDED_IMAGE_BYTES}."
+    ))
+}
+
+/// Parses and validates a `pdf-max-image-bytes` value
+/// (`1..=MAX_EMBEDDED_IMAGE_BYTES`).
+pub(super) fn parse_pdf_max_image_bytes(raw: &str) -> PdfResult<usize> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || !trimmed.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(pdf_err(format!(
+            "Invalid pdf-max-image-bytes value '{trimmed}': expected an integer from 1 to {MAX_EMBEDDED_IMAGE_BYTES}."
+        )));
+    }
+    trimmed
+        .parse::<usize>()
+        .ok()
+        .filter(|bytes| (1..=MAX_EMBEDDED_IMAGE_BYTES).contains(bytes))
+        .ok_or_else(|| {
+            pdf_err(format!(
+                "Invalid pdf-max-image-bytes value '{trimmed}': must be from 1 to {MAX_EMBEDDED_IMAGE_BYTES}."
+            ))
+        })
+}
+
+/// Parses the caller-supplied `pdf-max-image-bytes` template variable.
+///
+/// Repeated `-V pdf-max-image-bytes=...` flags accumulate as a [`Val::List`],
+/// so the last value wins.
+pub(super) fn parse_pdf_max_image_bytes_val(value: &Val) -> PdfResult<usize> {
+    match value {
+        Val::Simple(doc) => parse_pdf_max_image_bytes(&doc.render(None)),
+        Val::List(items) => match items.last() {
+            Some(Val::Simple(doc)) => parse_pdf_max_image_bytes(&doc.render(None)),
+            _ => Err(invalid_max_image_bytes_err()),
+        },
+        _ => Err(invalid_max_image_bytes_err()),
     }
 }

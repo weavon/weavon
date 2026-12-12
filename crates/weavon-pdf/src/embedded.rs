@@ -62,6 +62,10 @@ pub const DEFAULT_EMBEDDED_MAX_PAGES: usize = 1000;
 /// Hard upper bound on the embedded PDF page limit (`-V pdf-max-pages=N`).
 pub const MAX_EMBEDDED_MAX_PAGES: usize = 10_000;
 
+/// Hard upper bound on the embedded image byte budget
+/// (`-V pdf-max-image-bytes=N`): 1 GiB.
+pub const MAX_EMBEDDED_IMAGE_BYTES: usize = 1 << 30;
+
 use crate::{PdfResult, pdf_err};
 
 mod options;
@@ -75,8 +79,8 @@ pub use options::{
 };
 use options::{
     DocInfo, clean_texts, meta_flag, meta_texts, parse_length, parse_margin,
-    parse_pdf_max_pages_val, parse_points, translated_notes_title, variable_flag, variable_texts,
-    warn_help, warn_help_str,
+    parse_pdf_max_image_bytes_val, parse_pdf_max_pages_val, parse_points, translated_notes_title,
+    variable_flag, variable_texts, warn_help, warn_help_str,
 };
 pub use render_setup::{EMBEDDED_FONT_FIELDS, embedded_font_pack_paths, embedded_font_path};
 use render_setup::{
@@ -316,6 +320,11 @@ pub fn write_embedded_pdf_from_writer_options_with_assembly(
     // within the default 1,000-page safety cap.
     if let Some(raw_max_pages) = writer_options.variables.get("pdf-max-pages") {
         options.max_pages = parse_pdf_max_pages_val(raw_max_pages)?;
+    }
+    // The image byte budget is a resource limit as well, so it follows the
+    // same rule: only caller-supplied `-V pdf-max-image-bytes=N` may raise it.
+    if let Some(raw_max_image_bytes) = writer_options.variables.get("pdf-max-image-bytes") {
+        options.max_image_bytes = parse_pdf_max_image_bytes_val(raw_max_image_bytes)?;
     }
 
     let mut info = DocInfo::from_meta(&doc.meta);
