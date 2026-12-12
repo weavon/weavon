@@ -7,9 +7,9 @@ pub(in super::super) struct RunStyle {
     pub(in super::super) bold: bool,
     pub(in super::super) italic: bool,
     pub(in super::super) mono: bool,
-    /// The face that a CSS `font-family` name selected, or `None` for the
+    /// The CSS `font-family` chain that a name selected, or `None` for the
     /// bundled faces. See [`Fonts::resolve_family`].
-    pub(in super::super) family: Option<usize>,
+    pub(in super::super) family: Option<u16>,
     pub(in super::super) caps: bool,
     pub(in super::super) color: Rgb,
     pub(in super::super) underline: bool,
@@ -29,9 +29,9 @@ pub(in super::super) struct RunStyle {
 }
 
 impl RunStyle {
-    /// The bundled font of this style. A style with a `font-family` face
+    /// The bundled font of this style. A style with a `font-family` chain
     /// keeps its bundled font for the fallback and for the CJK chains; see
-    /// [`Fonts::family_face`] for the face itself.
+    /// [`Fonts::family_chain`] for the faces themselves.
     pub(in super::super) fn font(&self) -> Font {
         Font::pick(self.bold, self.italic, self.mono).with_cjk(self.cjk)
     }
@@ -49,7 +49,7 @@ impl RunStyle {
             | u64::from(self.underline) << 4
             | u64::from(self.strike) << 5
             | u64::from(self.cjk) << 6
-            | u64::from(self.family.unwrap_or(u16::MAX as usize) as u16) << 22;
+            | u64::from(self.family.unwrap_or(u16::MAX)) << 22;
         let bg = self.bg.map_or([u64::MAX; 3], |c| c.map(f64::to_bits));
         let em = EmphasisStyle::key_words(self.emphasis);
         [

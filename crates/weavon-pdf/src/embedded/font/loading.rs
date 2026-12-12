@@ -398,6 +398,7 @@ impl Fonts {
             extra_names: 0,
             extras: all_extras,
             families,
+            family_chains: Vec::new(),
         })
     }
 

@@ -167,13 +167,21 @@ impl Fonts {
         self.place_with_cjk_pref(text, font, dir, false)
     }
 
-    /// Returns the chain of the face `index`, which holds only that face, so
-    /// the glyphs of a `font-family` face never come from another face.
-    pub(super) fn family_chain(&self, index: usize) -> Option<Chain> {
-        let face = self.family_face(index)?;
+    /// Returns the chain of the family chain `id`: the faces of the CSS
+    /// `font-family` list in order, so a character uses the first face that
+    /// has it.
+    pub(super) fn family_chain(&self, id: u16) -> Option<Chain> {
+        let order = self.family_chains.get(usize::from(id))?.clone();
         let mut stack = FontStack::new();
-        stack.push(Arc::clone(&face.data));
-        Some((stack, vec![index]))
+        let mut faces = Vec::with_capacity(order.len());
+        for index in order {
+            let Some(face) = self.faces.get(index) else {
+                continue;
+            };
+            stack.push(Arc::clone(&face.data));
+            faces.push(index);
+        }
+        (!faces.is_empty()).then_some((stack, faces))
     }
 
     pub(super) fn stack_for(&self, font: Font, prefer_cjk: bool) -> &Chain {
@@ -381,14 +389,15 @@ impl Fonts {
         self.resolve_char_fast_in_family(c, font, prefer_cjk, None)
     }
 
-    /// [`Self::resolve_char_fast`] with the face `family` when it is set,
-    /// which resolves the character in that face alone.
+    /// [`Self::resolve_char_fast`] with the family chain `family` when it is
+    /// set, which resolves the character in the first face of the chain that
+    /// has it.
     pub(super) fn resolve_char_fast_in_family(
         &mut self,
         c: char,
         font: Font,
         prefer_cjk: bool,
-        family: Option<usize>,
+        family: Option<u16>,
     ) -> Option<(usize, u16, f64)> {
         let cp = u32::from(c);
         if c.is_control()
@@ -421,13 +430,21 @@ impl Fonts {
         let s = c.encode_utf8(&mut buf);
         let computed = if matches!(normalize_nfc(s), Cow::Owned(_)) {
             None
-        } else if let Some(index) = family {
-            let face = self.family_face(index)?;
-            let data = face.data.face();
-            data.glyph(c).map(|gid| {
-                let adv = f64::from(data.advance(gid)) / f64::from(data.units_per_em().max(1));
-                (index, gid.0, adv)
-            })
+        } else if let Some(id) = family {
+            let order = self.family_chains.get(usize::from(id))?;
+            let mut found = None;
+            for &index in order {
+                let Some(face) = self.faces.get(index) else {
+                    continue;
+                };
+                let data = face.data.face();
+                if let Some(gid) = data.glyph(c) {
+                    let adv = f64::from(data.advance(gid)) / f64::from(data.units_per_em().max(1));
+                    found = Some((index, gid.0, adv));
+                    break;
+                }
+            }
+            found
         } else {
             let (stack, order) = self.stack_for(font, prefer);
             stack.resolve_char(c).and_then(|(stack_idx, gid)| {
@@ -437,23 +454,25 @@ impl Fonts {
                 Some((face_idx, gid.0, adv))
             })
         };
-        if self.char_fast.len() >= 8192 {
-            self.char_fast.clear();
+        if family.is_none() {
+            if self.char_fast.len() >= 8192 {
+                self.char_fast.clear();
+            }
+            self.char_fast.insert(key, computed);
         }
-        self.char_fast.insert(key, computed);
         computed
     }
 
     /// Returns `true` when adjacent characters `(a, b)` in `(font, prefer_cjk)`
-    /// have zero pairwise kerning, resolved in the face `family` when it is
-    /// set. The check is O(1) when the resolved face has no `GPOS`/`kern`.
+    /// have zero pairwise kerning, resolved in the family chain `family` when
+    /// it is set. The check is O(1) when the resolved face has no `GPOS`/`kern`.
     pub(in super::super) fn pair_has_zero_kern_in_family(
         &mut self,
         a: char,
         b: char,
         font: Font,
         prefer_cjk: bool,
-        family: Option<usize>,
+        family: Option<u16>,
     ) -> bool {
         let Some((fa, ga, _)) = self.resolve_char_fast_in_family(a, font, prefer_cjk, family)
         else {
@@ -489,14 +508,15 @@ impl Fonts {
         self.resolve_single_glyph_in_family(c, font, prefer_cjk, None)
     }
 
-    /// [`Self::resolve_single_glyph_cjk`] with the face `family` when it is
-    /// set, which resolves the character in that face alone.
+    /// [`Self::resolve_single_glyph_cjk`] with the family chain `family` when
+    /// it is set, which resolves the character in the first face of the
+    /// chain that has it.
     pub(in super::super) fn resolve_single_glyph_in_family(
         &mut self,
         c: char,
         font: Font,
         prefer_cjk: bool,
-        family: Option<usize>,
+        family: Option<u16>,
     ) -> Option<(usize, u16)> {
         let (face_idx, gid, _) = self.resolve_char_fast_in_family(c, font, prefer_cjk, family)?;
         let face_entry = self.faces.get_mut(face_idx)?;

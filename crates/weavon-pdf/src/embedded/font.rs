@@ -515,6 +515,9 @@ pub(super) struct Fonts {
     /// The faces of each family after the core faces, by normalised
     /// family key, in load order.
     families: Vec<(String, Vec<usize>)>,
+    /// The ordered faces of each resolved CSS `font-family` list, by chain
+    /// id. See [`Fonts::resolve_family`].
+    family_chains: Vec<Vec<usize>>,
 }
 
 fn core_faces() -> Result<&'static [Arc<FaceData>; 3]> {
