@@ -99,10 +99,11 @@ impl PngLayout {
             }
             total
         };
-        if raw_len > MAX_DECODE_WORK {
-            return skip(format!(
-                "the decoded image needs more than {MAX_DECODE_WORK} bytes"
-            ));
+        if raw_len > budget.work {
+            return skip(
+                "the decoded image needs more than the remaining decode budget; \
+                 raise it with -V pdf-max-image-bytes=N",
+            );
         }
         let out_channels = if matches!(header.color_type, 2 | 3 | 6) {
             3
@@ -132,9 +133,11 @@ impl PngLayout {
         let work_cost = cost.saturating_add(raw_len);
         budget.check(cost)?;
         if work_cost > budget.work {
-            return skip(format!(
-                "the images of the document tried to decode more than {MAX_DECODE_WORK} bytes"
-            ));
+            return skip(
+                "the images of the document tried to decode more than the \
+                 decode work budget (4x the image byte budget set by \
+                 pdf-max-image-bytes)",
+            );
         }
         Ok(PngLayout {
             raw_len,

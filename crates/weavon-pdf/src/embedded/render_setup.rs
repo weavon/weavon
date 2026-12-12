@@ -212,6 +212,11 @@ pub(super) fn settings(
             "The page limit must be from 1 to {MAX_EMBEDDED_MAX_PAGES}."
         )));
     }
+    if !(1..=MAX_EMBEDDED_IMAGE_BYTES).contains(&options.max_image_bytes) {
+        return Err(pdf_err(format!(
+            "The image byte budget must be from 1 to {MAX_EMBEDDED_IMAGE_BYTES}."
+        )));
+    }
     if !(1..=2).contains(&options.columns) {
         return invalid("The column count must be 1 or 2.");
     }
@@ -238,6 +243,7 @@ pub(super) fn settings(
         line_height: options.line_height,
         page_numbers: options.page_numbers,
         max_pages: options.max_pages,
+        max_image_bytes: options.max_image_bytes,
         columns: options.columns,
         header: [None, None],
         footer: [None, None],

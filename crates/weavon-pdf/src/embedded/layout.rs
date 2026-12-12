@@ -489,7 +489,7 @@ pub(super) fn render(
 ) -> Result<Rendered> {
     let max_depth = context.limits.max_nesting_depth.clamp(8, 96);
     let output_limit = usize::try_from(context.limits.max_output_size).unwrap_or(usize::MAX);
-    let mut images = ImageStore::new(settings.pdfa);
+    let mut images = ImageStore::new(settings.pdfa, settings.max_image_bytes);
 
     let needs_multi_pass = settings.sheet.has_target_counters()
         || settings.table_of_contents

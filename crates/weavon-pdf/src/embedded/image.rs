@@ -39,8 +39,8 @@ pub(super) const MAX_DIMENSION: u32 = 8192;
 pub(super) const MAX_IMAGE_BYTES: usize = 32 << 20;
 /// The largest sum of the decoded bytes of all images of one document. An
 /// SVG image counts its file bytes, which the store keeps in place of the
-/// parsed image.
-pub(super) const MAX_DOCUMENT_BYTES: usize = 64 << 20;
+/// parsed image. This is the default; `-V pdf-max-image-bytes=N` raises it.
+pub(super) const DEFAULT_IMAGE_BYTES: usize = 64 << 20;
 /// The largest number of different images in one document, and of image
 /// sources that load. A source with the bytes of an earlier image loads too.
 /// A document can have one SVG image for each formula.
@@ -48,9 +48,6 @@ pub(super) const MAX_IMAGES: usize = 4096;
 /// The largest number of image sources that fail in one document, so many
 /// broken images cannot repeat the work.
 pub(super) const MAX_FAILED_SOURCES: usize = 1024;
-/// The largest sum of the decoded bytes that one document can try to use.
-/// A PNG image that fails after its header check counts too.
-pub(super) const MAX_DECODE_WORK: usize = 4 * MAX_DOCUMENT_BYTES;
 /// The largest width or height of an image on the page, in points. It is
 /// the largest page side.
 pub(super) const MAX_POINTS: f64 = 14_400.0;
@@ -225,23 +222,26 @@ fn fetch_fail<T>(
 /// The decoded bytes that one more image can use.
 #[derive(Clone, Copy)]
 struct Budget {
-    /// The bytes that are left of [`MAX_DOCUMENT_BYTES`].
+    /// The bytes that are left of the image byte budget.
     document: usize,
-    /// The bytes that are left of [`MAX_DECODE_WORK`].
+    /// The bytes that are left of the decode work budget.
     work: usize,
 }
 
 impl Budget {
     fn check(self, cost: usize) -> std::result::Result<(), Failure> {
         if cost > self.document {
-            return skip(format!(
-                "the images of the document need more than {MAX_DOCUMENT_BYTES} bytes"
-            ));
+            return skip(
+                "the images of the document exceed the image byte budget; \
+                 raise it with -V pdf-max-image-bytes=N",
+            );
         }
         if cost > self.work {
-            return skip(format!(
-                "the images of the document tried to decode more than {MAX_DECODE_WORK} bytes"
-            ));
+            return skip(
+                "the images of the document tried to decode more than the \
+                 decode work budget (4x the image byte budget set by \
+                 pdf-max-image-bytes)",
+            );
         }
         Ok(())
     }
@@ -266,6 +266,10 @@ pub(super) struct ImageStore {
     /// The decoded bytes of all PNG images that passed the header check,
     /// also the images that failed after it.
     work: usize,
+    /// The largest sum of decoded image bytes this document may use.
+    max_document_bytes: usize,
+    /// The largest sum of decode work this document may try.
+    max_decode_work: usize,
     /// The number of sources that loaded.
     loaded_sources: usize,
     /// The number of sources that failed.
@@ -280,9 +284,13 @@ pub(super) struct ImageStore {
 impl ImageStore {
     /// Returns an empty store. With `pdfa`, a CMYK image gives
     /// `W_PDF_PDFA_CMYK_IMAGE` and the PDF shows its alt text.
-    pub(super) fn new(pdfa: bool) -> Self {
+    /// `max_document_bytes` is the decoded image budget (`-V pdf-max-image-bytes`);
+    /// the decode work budget is four times it.
+    pub(super) fn new(pdfa: bool, max_document_bytes: usize) -> Self {
         ImageStore {
             pdfa,
+            max_document_bytes,
+            max_decode_work: max_document_bytes.saturating_mul(4),
             ..ImageStore::default()
         }
     }
@@ -420,10 +428,11 @@ impl ImageStore {
         }
         if is_svg(&bytes, trimmed, &mime) {
             let cost = bytes.len();
-            if cost > MAX_DOCUMENT_BYTES.saturating_sub(self.decoded) {
-                return skip(format!(
-                    "the images of the document need more than {MAX_DOCUMENT_BYTES} bytes"
-                ));
+            if cost > self.max_document_bytes.saturating_sub(self.decoded) {
+                return skip(
+                    "the images of the document exceed the image byte budget; \
+                     raise it with -V pdf-max-image-bytes=N",
+                );
             }
             let limits = SvgLimits {
                 max_bytes: usize::try_from(limit).unwrap_or(usize::MAX),
@@ -478,8 +487,8 @@ impl ImageStore {
             return Ok(index);
         }
         let budget = Budget {
-            document: MAX_DOCUMENT_BYTES.saturating_sub(self.decoded),
-            work: MAX_DECODE_WORK.saturating_sub(self.work),
+            document: self.max_document_bytes.saturating_sub(self.decoded),
+            work: self.max_decode_work.saturating_sub(self.work),
         };
         let (image, cost) = decode(bytes, self.pdfa, context, budget, &mut self.work)?;
         self.decoded = self.decoded.saturating_add(cost);
@@ -894,8 +903,8 @@ mod tests {
         cancel.cancel();
         ctx.set_cancel_token(Some(cancel));
         let budget = Budget {
-            document: MAX_DOCUMENT_BYTES,
-            work: MAX_DECODE_WORK,
+            document: DEFAULT_IMAGE_BYTES,
+            work: 4 * DEFAULT_IMAGE_BYTES,
         };
         let mut work = 0usize;
         let err = decode(cmyk, true, &ctx, budget, &mut work)

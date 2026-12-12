@@ -2611,16 +2611,22 @@
       "reason": "Rust code comment describing algorithm, limit, offset, or unit test (bytes 32)"
     },
     {
-      "path": "crates/weavon-pdf/src/embedded/image/png.rs",
-      "text": "/// The largest compressed size: stored deflate blocks add 5 bytes for",
+      "path": "crates/weavon-pdf/src/embedded/options.rs",
+      "text": "/// The default is 64 MiB.",
       "class": "not-a-fact",
-      "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
+      "reason": "documented default of the pdf-max-image-bytes resource limit"
     },
     {
-      "path": "crates/weavon-pdf/src/embedded/image/png.rs",
-      "text": "/// each 65535 bytes, and zlib adds 6 bytes.",
+      "path": "CHANGELOG.md",
+      "text": "- Accept `-V pdf-max-image-bytes=N` to set the embedded PDF image byte budget (1 byte to 1 GiB, default 64 MiB). The decode work budget is four times it.",
       "class": "not-a-fact",
-      "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
+      "reason": "documented default and range of the pdf-max-image-bytes resource limit"
+    },
+    {
+      "path": "crates/weavon-pdf/src/embedded.rs",
+      "text": "/// (`-V pdf-max-image-bytes=N`): 1 GiB.",
+      "class": "not-a-fact",
+      "reason": "documented upper bound of the pdf-max-image-bytes resource limit"
     },
     {
       "path": "crates/weavon-pdf/src/embedded/image_decode/mod.rs",

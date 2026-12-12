@@ -124,7 +124,7 @@ struct RenderShared<'a> {
 
 /// Sensitive metadata/variable keys that are never auto-populated from untrusted
 /// dataset rows when `--sandbox` is active.
-const SANDBOX_BLOCKED_ROW_KEYS: &str = "bibliography cjkmainfont csl css header-includes include-after-body include-before-body include-in-header mainfont monofont pdf-css pdf-max-pages reference-doc sansfont";
+const SANDBOX_BLOCKED_ROW_KEYS: &str = "bibliography cjkmainfont csl css header-includes include-after-body include-before-body include-in-header mainfont monofont pdf-css pdf-max-image-bytes pdf-max-pages reference-doc sansfont";
 
 #[inline(never)]
 pub(super) fn run(arguments: &[String]) -> Result<i32> {
