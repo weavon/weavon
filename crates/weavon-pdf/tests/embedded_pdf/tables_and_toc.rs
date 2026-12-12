@@ -140,6 +140,141 @@ fn table_renders_code_blocks_lists_blockquotes_and_tracks_rowspan() {
 }
 
 #[test]
+fn table_cell_css_background_and_color_are_painted() {
+    let document = doc(
+        &[(
+            "pdf-css",
+            MetaValue::MetaString(
+                "th { background: #00ff00; color: #0000ff; } td { background: #ff0000; }".into(),
+            ),
+        )],
+        vec![table_of(
+            vec![vec![Block::Plain(words("Head"))]],
+            vec![vec![vec![Block::Plain(words("Body"))]]],
+        )],
+    );
+    let pdf = render(&document);
+    let all = content_streams(&pdf).join("\n");
+    let band = all
+        .find("0.92 0.94 0.97 rg")
+        .expect("missing header band fill");
+    let head_fill = all
+        .find("0 1 0 rg")
+        .expect("missing header cell background fill");
+    assert!(
+        head_fill > band,
+        "the header cell background must paint over the header band: {all}"
+    );
+    assert!(
+        all.contains("1 0 0 rg"),
+        "missing body cell background fill: {all}"
+    );
+    assert!(
+        all.contains("0 0 1 rg"),
+        "missing header cell text color: {all}"
+    );
+}
+
+#[test]
+fn table_cell_css_class_and_inline_style_apply() {
+    let class_attr = Attr::new("", vec!["base".into()], vec![]);
+    let inline_attr = Attr::new(
+        "",
+        vec![],
+        vec![("style".into(), "background: #ff0000; color: #0000ff".into())],
+    );
+    let mk_cell = |attr: Attr, content: Vec<Block>| Cell {
+        attr,
+        content,
+        ..Cell::default()
+    };
+    let table = Block::Table(Box::new(Table {
+        attr: Attr::default(),
+        caption: Caption::default(),
+        col_specs: vec![ColSpec::default(); 2],
+        head: TableHead::default(),
+        bodies: vec![TableBody {
+            body: vec![Row {
+                attr: Attr::default(),
+                cells: vec![
+                    mk_cell(class_attr, vec![Block::Plain(words("Class"))]),
+                    mk_cell(inline_attr, vec![Block::Plain(words("Inline"))]),
+                ],
+            }],
+            ..TableBody::default()
+        }],
+        foot: TableFoot::default(),
+    }));
+    let document = doc(
+        &[(
+            "pdf-css",
+            MetaValue::MetaString("td.base { background: #00ff00; }".into()),
+        )],
+        vec![table],
+    );
+    let pdf = render(&document);
+    let all = content_streams(&pdf).join("\n");
+    assert!(
+        all.contains("0 1 0 rg"),
+        "missing class rule background fill: {all}"
+    );
+    assert_eq!(
+        all.matches("1 0 0 rg").count(),
+        1,
+        "the inline background must paint the cell once and not the text: {all}"
+    );
+    assert!(all.contains("0 0 1 rg"), "missing inline text color: {all}");
+}
+
+#[test]
+fn table_rowspan_cell_css_background_covers_each_row() {
+    let span_attr = Attr::new("", vec!["span".into()], vec![]);
+    let mk_cell = |attr: Attr, row_span: i64, content: Vec<Block>| Cell {
+        attr,
+        row_span,
+        content,
+        ..Cell::default()
+    };
+    let table = Block::Table(Box::new(Table {
+        attr: Attr::default(),
+        caption: Caption::default(),
+        col_specs: vec![ColSpec::default(); 2],
+        head: TableHead::default(),
+        bodies: vec![TableBody {
+            body: vec![
+                Row {
+                    attr: Attr::default(),
+                    cells: vec![
+                        mk_cell(span_attr, 2, vec![Block::Plain(words("Span"))]),
+                        mk_cell(Attr::default(), 1, vec![Block::Plain(words("A"))]),
+                    ],
+                },
+                Row {
+                    attr: Attr::default(),
+                    cells: vec![mk_cell(Attr::default(), 1, vec![Block::Plain(words("B"))])],
+                },
+            ],
+            ..TableBody::default()
+        }],
+        foot: TableFoot::default(),
+    }));
+    let document = doc(
+        &[(
+            "pdf-css",
+            MetaValue::MetaString("td.span { background: #ff0000; }".into()),
+        )],
+        vec![table],
+    );
+    let pdf = render(&document);
+    let all = content_streams(&pdf).join("\n");
+    assert_eq!(
+        all.matches("1 0 0 rg").count(),
+        2,
+        "the rowspan background must paint on its row and each continuation row: {all}"
+    );
+}
+
+#[test]
 fn wide_100_column_table_preserves_all_columns_and_warns_overflow() {
     let head_cells: Vec<Cell> = (1..=100)
         .map(|i| {

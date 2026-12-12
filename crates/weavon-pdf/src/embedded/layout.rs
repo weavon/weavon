@@ -427,12 +427,15 @@ impl PageBuf {
     }
 }
 
-/// A table cell before wrapping: column, column span, row span, alignment and text.
+/// A table cell before wrapping: column, column span, row span, alignment,
+/// background fill and text.
 struct CellFlow {
     col: usize,
     col_span: usize,
     row_span: usize,
     align: Align,
+    /// The resolved CSS background of the cell, if any.
+    fill: Option<Rgb>,
     pieces: Vec<Piece>,
 }
 
@@ -443,6 +446,8 @@ struct SpannedGap {
     col_span: usize,
     /// `true` on the final spanned row so the bottom border is drawn.
     is_bottom: bool,
+    /// The resolved CSS background of the spanning cell, if any.
+    fill: Option<Rgb>,
 }
 
 /// A table cell with its wrapped lines.
@@ -451,6 +456,8 @@ struct CellLayout {
     span: usize,
     row_span: usize,
     align: Align,
+    /// The resolved CSS background of the cell, if any.
+    fill: Option<Rgb>,
     lines: Vec<Line>,
     /// The `/TH` or `/TD` structure element of the cell.
     elem: usize,
