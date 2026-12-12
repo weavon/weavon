@@ -257,6 +257,7 @@ impl<'d> Layout<'d, '_> {
                         col: cs - band.start,
                         col_span: ce - cs,
                         is_bottom: g.is_bottom,
+                        fill: g.fill,
                     })
                 })
                 .collect();
@@ -287,19 +288,20 @@ impl<'d> Layout<'d, '_> {
 
         for section in sections {
             let sec_len = section.len();
-            // Active spans from earlier rows in this section: `(col, col_span, remaining_rows)`.
-            let mut active_spans: Vec<(usize, usize, usize)> = Vec::new();
+            // Active spans from earlier rows in this section:
+            // `(col, col_span, remaining_rows, background)`.
+            let mut active_spans: Vec<(usize, usize, usize, Option<Rgb>)> = Vec::new();
             for (row_idx, (row, header)) in section.iter().enumerate() {
                 self.ctx.check_deadline()?;
                 let remaining_in_section = sec_len - row_idx;
                 let max_occ = active_spans
                     .iter()
-                    .map(|&(c, cs, _)| c + cs)
+                    .map(|&(c, cs, _, _)| c + cs)
                     .max()
                     .unwrap_or(0);
                 let mut occupied_col = vec![false; max_occ];
                 let mut spanned_gaps = Vec::with_capacity(active_spans.len());
-                for &(c, cs, rem) in &active_spans {
+                for &(c, cs, rem, fill) in &active_spans {
                     if let Some(slots) = occupied_col.get_mut(c..c + cs) {
                         slots.fill(true);
                     }
@@ -307,6 +309,7 @@ impl<'d> Layout<'d, '_> {
                         col: c,
                         col_span: cs,
                         is_bottom: rem == 1,
+                        fill,
                     });
                 }
 
@@ -315,7 +318,7 @@ impl<'d> Layout<'d, '_> {
                 self.apply_classes(&row.attr, &mut style);
                 let mut col = 0usize;
                 let mut cells = Vec::new();
-                let mut new_spans: Vec<(usize, usize, usize)> = Vec::new();
+                let mut new_spans: Vec<(usize, usize, usize, Option<Rgb>)> = Vec::new();
                 for cell in &row.cells {
                     while occupied_col.get(col).copied().unwrap_or(false) {
                         col += 1;
@@ -364,6 +367,7 @@ impl<'d> Layout<'d, '_> {
                     }
                     let cell_rule = self
                         .resolve_element_box_rule(if *header { "th" } else { "td" }, &cell.attr);
+                    let fill = cell_rule.fill.flatten();
                     let mut cell_style = style.clone();
                     if let Some(color) = cell_rule.color {
                         cell_style.color = color;
@@ -388,14 +392,14 @@ impl<'d> Layout<'d, '_> {
                         spanned_metrics.push((col, col_span, cell_nat, cell_min));
                     }
                     if row_span > 1 {
-                        new_spans.push((col, col_span, row_span - 1));
+                        new_spans.push((col, col_span, row_span - 1, fill));
                     }
                     cells.push(CellFlow {
                         col,
                         col_span,
                         row_span,
                         align,
-                        fill: cell_rule.fill.flatten(),
+                        fill,
                         pieces,
                     });
                     col += col_span;
@@ -607,6 +611,11 @@ impl<'d> Layout<'d, '_> {
                 .unwrap_or(&[])
                 .iter()
                 .sum();
+            if let Some(color) = gap.fill {
+                let fill_x = self.shift_x(cell_x);
+                let out = self.bg(z);
+                fill(out, color, fill_x, top - height, cell_w, height);
+            }
             stroke_cell_edges(
                 &mut grid,
                 GRID,
