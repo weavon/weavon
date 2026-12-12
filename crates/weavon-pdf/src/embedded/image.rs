@@ -40,7 +40,7 @@ pub(super) const MAX_IMAGE_BYTES: usize = 32 << 20;
 /// The largest sum of the decoded bytes of all images of one document. An
 /// SVG image counts its file bytes, which the store keeps in place of the
 /// parsed image. This is the default; `-V pdf-max-image-bytes=N` raises it.
-pub(super) const DEFAULT_MAX_DOCUMENT_BYTES: usize = 64 << 20;
+pub(super) const DEFAULT_IMAGE_BYTES: usize = 64 << 20;
 /// The largest number of different images in one document, and of image
 /// sources that load. A source with the bytes of an earlier image loads too.
 /// A document can have one SVG image for each formula.
@@ -239,7 +239,8 @@ impl Budget {
         if cost > self.work {
             return skip(
                 "the images of the document tried to decode more than the \
-                 decode work budget (4x the image byte budget)",
+                 decode work budget (4x the image byte budget set by \
+                 pdf-max-image-bytes)",
             );
         }
         Ok(())
@@ -902,8 +903,8 @@ mod tests {
         cancel.cancel();
         ctx.set_cancel_token(Some(cancel));
         let budget = Budget {
-            document: DEFAULT_MAX_DOCUMENT_BYTES,
-            work: 4 * DEFAULT_MAX_DOCUMENT_BYTES,
+            document: DEFAULT_IMAGE_BYTES,
+            work: 4 * DEFAULT_IMAGE_BYTES,
         };
         let mut work = 0usize;
         let err = decode(cmyk, true, &ctx, budget, &mut work)

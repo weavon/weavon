@@ -184,7 +184,7 @@ pub struct EmbeddedPdfOptions {
     /// error. The default is 1000.
     pub max_pages: usize,
     /// The total decoded image budget in bytes, from 1 to
-    /// [`MAX_IMAGE_BYTES_LIMIT`]. The decode work budget is four times it.
+    /// [`MAX_EMBEDDED_IMAGE_BYTES`]. The decode work budget is four times it.
     /// The default is 64 MiB.
     pub max_image_bytes: usize,
     /// A preset for the settings that keep their default value. `None`
@@ -257,7 +257,7 @@ impl Default for EmbeddedPdfOptions {
             line_height: 1.4,
             page_numbers: true,
             max_pages: DEFAULT_EMBEDDED_MAX_PAGES,
-            max_image_bytes: image::DEFAULT_MAX_DOCUMENT_BYTES,
+            max_image_bytes: image::DEFAULT_IMAGE_BYTES,
             preset: None,
             standards: None,
             fallback: None,
@@ -548,87 +548,54 @@ pub(super) fn warn_help_str(context: &mut Context, code: &str, message: &str, he
     warn_help(context, code, message.to_owned(), help);
 }
 
-#[cold]
-#[inline(never)]
-pub(super) fn invalid_max_pages_err() -> crate::BoxError {
-    pdf_err(format!(
-        "Invalid pdf-max-pages value: expected an integer from 1 to {MAX_EMBEDDED_MAX_PAGES}."
-    ))
-}
-
-/// Parses and validates a `pdf-max-pages` value (`1..=MAX_EMBEDDED_MAX_PAGES`).
-pub(super) fn parse_pdf_max_pages(raw: &str) -> PdfResult<usize> {
+/// Parses and validates a bounded resource-limit value (`1..=max`).
+fn parse_bounded(raw: &str, name: &str, max: usize) -> PdfResult<usize> {
     let trimmed = raw.trim();
     if trimmed.is_empty() || !trimmed.bytes().all(|b| b.is_ascii_digit()) {
         return Err(pdf_err(format!(
-            "Invalid pdf-max-pages value '{trimmed}': expected an integer from 1 to {MAX_EMBEDDED_MAX_PAGES}."
+            "Invalid {name} value '{trimmed}': expected an integer from 1 to {max}."
         )));
     }
     trimmed
         .parse::<usize>()
         .ok()
-        .filter(|pages| (1..=MAX_EMBEDDED_MAX_PAGES).contains(pages))
+        .filter(|value| (1..=max).contains(value))
         .ok_or_else(|| {
             pdf_err(format!(
-                "Invalid pdf-max-pages value '{trimmed}': must be from 1 to {MAX_EMBEDDED_MAX_PAGES}."
+                "Invalid {name} value '{trimmed}': must be from 1 to {max}."
             ))
         })
+}
+
+#[cold]
+#[inline(never)]
+fn invalid_bounded_err(name: &str, max: usize) -> crate::BoxError {
+    pdf_err(format!(
+        "Invalid {name} value: expected an integer from 1 to {max}."
+    ))
+}
+
+/// Parses a caller-supplied resource-limit template variable.
+///
+/// Repeated `-V name=...` flags accumulate as a [`Val::List`], so the last
+/// value wins.
+fn parse_bounded_val(value: &Val, name: &str, max: usize) -> PdfResult<usize> {
+    match value {
+        Val::Simple(doc) => parse_bounded(&doc.render(None), name, max),
+        Val::List(items) => match items.last() {
+            Some(Val::Simple(doc)) => parse_bounded(&doc.render(None), name, max),
+            _ => Err(invalid_bounded_err(name, max)),
+        },
+        _ => Err(invalid_bounded_err(name, max)),
+    }
 }
 
 /// Parses the caller-supplied `pdf-max-pages` template variable.
-///
-/// Repeated `-V pdf-max-pages=...` flags accumulate as a [`Val::List`], so the
-/// last value wins.
 pub(super) fn parse_pdf_max_pages_val(value: &Val) -> PdfResult<usize> {
-    match value {
-        Val::Simple(doc) => parse_pdf_max_pages(&doc.render(None)),
-        Val::List(items) => match items.last() {
-            Some(Val::Simple(doc)) => parse_pdf_max_pages(&doc.render(None)),
-            _ => Err(invalid_max_pages_err()),
-        },
-        _ => Err(invalid_max_pages_err()),
-    }
-}
-
-#[cold]
-#[inline(never)]
-pub(super) fn invalid_max_image_bytes_err() -> crate::BoxError {
-    pdf_err(format!(
-        "Invalid pdf-max-image-bytes value: expected an integer from 1 to {MAX_EMBEDDED_IMAGE_BYTES}."
-    ))
-}
-
-/// Parses and validates a `pdf-max-image-bytes` value
-/// (`1..=MAX_EMBEDDED_IMAGE_BYTES`).
-pub(super) fn parse_pdf_max_image_bytes(raw: &str) -> PdfResult<usize> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() || !trimmed.bytes().all(|b| b.is_ascii_digit()) {
-        return Err(pdf_err(format!(
-            "Invalid pdf-max-image-bytes value '{trimmed}': expected an integer from 1 to {MAX_EMBEDDED_IMAGE_BYTES}."
-        )));
-    }
-    trimmed
-        .parse::<usize>()
-        .ok()
-        .filter(|bytes| (1..=MAX_EMBEDDED_IMAGE_BYTES).contains(bytes))
-        .ok_or_else(|| {
-            pdf_err(format!(
-                "Invalid pdf-max-image-bytes value '{trimmed}': must be from 1 to {MAX_EMBEDDED_IMAGE_BYTES}."
-            ))
-        })
+    parse_bounded_val(value, "pdf-max-pages", MAX_EMBEDDED_MAX_PAGES)
 }
 
 /// Parses the caller-supplied `pdf-max-image-bytes` template variable.
-///
-/// Repeated `-V pdf-max-image-bytes=...` flags accumulate as a [`Val::List`],
-/// so the last value wins.
 pub(super) fn parse_pdf_max_image_bytes_val(value: &Val) -> PdfResult<usize> {
-    match value {
-        Val::Simple(doc) => parse_pdf_max_image_bytes(&doc.render(None)),
-        Val::List(items) => match items.last() {
-            Some(Val::Simple(doc)) => parse_pdf_max_image_bytes(&doc.render(None)),
-            _ => Err(invalid_max_image_bytes_err()),
-        },
-        _ => Err(invalid_max_image_bytes_err()),
-    }
+    parse_bounded_val(value, "pdf-max-image-bytes", MAX_EMBEDDED_IMAGE_BYTES)
 }

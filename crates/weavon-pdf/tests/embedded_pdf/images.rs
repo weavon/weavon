@@ -892,16 +892,18 @@ fn an_svg_with_a_baseline_keeps_its_line_at_any_height() {
 fn the_image_byte_budget_comes_from_the_template_variable() {
     let file = jpeg(8, 20, 10, 3, false);
     let blocks = || vec![Block::Para(vec![image("photo.jpg", "Photo", &[])])];
+    let render = |value: weavon_core::templates::Val| {
+        let mut context = media_context(&[("photo.jpg", &file)]);
+        let mut options = WriterOptions::default();
+        options.variables.insert("pdf-max-image-bytes", value);
+        let pdf =
+            write_embedded_pdf_from_writer_options(&doc(&[], blocks()), &options, &mut context)
+                .unwrap();
+        (pdf, context)
+    };
 
     // `-V pdf-max-image-bytes=10` lowers the budget below the JPEG size.
-    let mut context = media_context(&[("photo.jpg", &file)]);
-    let mut options = WriterOptions::default();
-    options.variables.insert(
-        "pdf-max-image-bytes",
-        weavon_core::templates::Val::text("10"),
-    );
-    let pdf = write_embedded_pdf_from_writer_options(&doc(&[], blocks()), &options, &mut context)
-        .unwrap();
+    let (pdf, context) = render(weavon_core::templates::Val::text("10"));
     assert!(image_objects(&pdf).is_empty());
     assert!(text(&pdf).contains("([Photo]) Tj"));
     let message = context
@@ -912,25 +914,105 @@ fn the_image_byte_budget_comes_from_the_template_variable() {
         .unwrap_or_default();
     assert!(message.contains("pdf-max-image-bytes"), "{message}");
 
+    // A budget above the JPEG size embeds it.
+    let (pdf, _) = render(weavon_core::templates::Val::text("1048576"));
+    assert!(!image_objects(&pdf).is_empty());
+
+    // Repeated `-V` flags accumulate as a list, and the last value wins.
+    let (pdf, _) = render(weavon_core::templates::Val::List(vec![
+        weavon_core::templates::Val::text("10"),
+        weavon_core::templates::Val::text("1048576"),
+    ]));
+    assert!(!image_objects(&pdf).is_empty());
+    let (pdf, _) = render(weavon_core::templates::Val::List(vec![
+        weavon_core::templates::Val::text("1048576"),
+        weavon_core::templates::Val::text("10"),
+    ]));
+    assert!(image_objects(&pdf).is_empty());
+
     // The default budget fits the same image.
     let mut context = media_context(&[("photo.jpg", &file)]);
     let pdf = render_with(&doc(&[], blocks()), &mut context);
     assert!(!image_objects(&pdf).is_empty());
 
-    // Invalid values are rejected.
-    for invalid in ["0", "1073741825", "abc", ""] {
+    // Document metadata never changes the budget.
+    let mut context = media_context(&[("photo.jpg", &file)]);
+    let pdf = write_embedded_pdf_from_writer_options(
+        &doc(&[("pdf-max-image-bytes", meta_text("10"))], blocks()),
+        &WriterOptions::default(),
+        &mut context,
+    )
+    .unwrap();
+    assert!(!image_objects(&pdf).is_empty());
+}
+
+#[test]
+fn the_image_byte_budget_accepts_its_bounds_and_rejects_invalid_values() {
+    let one_page = doc(&[], vec![para("Hello")]);
+    let max = weavon_pdf::MAX_EMBEDDED_IMAGE_BYTES;
+    let max_text = max.to_string();
+    for valid in ["1", "42", " 42 ", max_text.as_str()] {
+        let mut options = WriterOptions::default();
+        options.variables.insert(
+            "pdf-max-image-bytes",
+            weavon_core::templates::Val::text(valid),
+        );
+        let pdf = write_embedded_pdf_from_writer_options(&one_page, &options, &mut Context::pure())
+            .unwrap_or_else(|err| panic!("expected '{valid}' to succeed, got {err:?}"));
+        assert!(pdf.starts_with(b"%PDF-1.7"));
+    }
+
+    let over = (max + 1).to_string();
+    for invalid in [
+        "0",
+        over.as_str(),
+        "99999999999999999999999",
+        "-5",
+        "+5",
+        "abc",
+        "10.5",
+        "",
+    ] {
         let mut options = WriterOptions::default();
         options.variables.insert(
             "pdf-max-image-bytes",
             weavon_core::templates::Val::text(invalid),
         );
-        let err = write_embedded_pdf_from_writer_options(
-            &doc(&[], blocks()),
-            &options,
-            &mut Context::pure(),
-        )
-        .unwrap_err()
-        .to_string();
-        assert!(err.contains("pdf-max-image-bytes"), "{invalid}: {err}");
+        let err = write_embedded_pdf_from_writer_options(&one_page, &options, &mut Context::pure())
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("pdf-max-image-bytes") && err.contains(&max_text),
+            "invalid '{invalid}' gave unexpected error: {err}"
+        );
+    }
+
+    // Invalid non-scalar template values are rejected.
+    for invalid in [
+        weavon_core::templates::Val::Bool(true),
+        weavon_core::templates::Val::Null,
+        weavon_core::templates::Val::List(Vec::new()),
+    ] {
+        let mut options = WriterOptions::default();
+        options.variables.insert("pdf-max-image-bytes", invalid);
+        let err = write_embedded_pdf_from_writer_options(&one_page, &options, &mut Context::pure())
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("pdf-max-image-bytes"), "{err}");
+    }
+}
+
+#[test]
+fn the_image_byte_budget_is_validated_in_direct_options() {
+    let one_page = doc(&[], vec![para("Hello")]);
+    for bad in [0, weavon_pdf::MAX_EMBEDDED_IMAGE_BYTES + 1] {
+        let options = EmbeddedPdfOptions {
+            max_image_bytes: bad,
+            ..EmbeddedPdfOptions::default()
+        };
+        let err = write_embedded_pdf(&one_page, &options, &mut Context::pure())
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("image byte budget"), "{bad}: {err}");
     }
 }

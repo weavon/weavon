@@ -1141,3 +1141,41 @@ fn merge_escapes_fields_keeps_raw_fields_checks_css_and_names_the_generator() {
     ]);
     assert!(w.read_string("out-css-ok/1.html").contains("site.css"));
 }
+
+#[test]
+fn sandbox_blocks_pdf_max_image_bytes_from_dataset_rows() {
+    let w = Work::new();
+    w.put("doc.md", "Hello.\n");
+    w.put("rows.csv", "pdf-max-image-bytes\n0\n");
+
+    // Without --sandbox the row variable reaches the embedded PDF writer and
+    // its out-of-range value is rejected.
+    let out = w.command(&[
+        "merge",
+        "doc.md",
+        "--data",
+        "rows.csv",
+        "--output-dir",
+        "out-open",
+        "--filename",
+        "row.pdf",
+    ]);
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("pdf-max-image-bytes"), "{stderr}");
+
+    // Under --sandbox the row is untrusted data, so it cannot change a
+    // resource limit and the PDF is written.
+    w.run(&[
+        "merge",
+        "doc.md",
+        "--data",
+        "rows.csv",
+        "--output-dir",
+        "out-sandbox",
+        "--filename",
+        "row.pdf",
+        "--sandbox",
+    ]);
+    assert!(w.bytes("out-sandbox/row.pdf").starts_with(b"%PDF-"));
+}

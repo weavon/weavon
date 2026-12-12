@@ -54,9 +54,9 @@ pub use compliance::{
 };
 pub use embedded::{
     BatesSpec, DEFAULT_EMBEDDED_MAX_PAGES, EMBEDDED_FONT_FIELDS, EmbeddedPdfOptions,
-    FRAGMENT_ENGINES, MAX_ASSEMBLY_BYTES, MAX_EMBEDDED_MAX_PAGES, PDF_FALLBACK_DOCUMENT_CODE,
-    PageSize, PdfFallbackMode, PdfPreset, PdfStandard, embedded_font_meta_text,
-    embedded_font_pack_paths, embedded_font_path, write_embedded_pdf,
+    FRAGMENT_ENGINES, MAX_ASSEMBLY_BYTES, MAX_EMBEDDED_IMAGE_BYTES, MAX_EMBEDDED_MAX_PAGES,
+    PDF_FALLBACK_DOCUMENT_CODE, PageSize, PdfFallbackMode, PdfPreset, PdfStandard,
+    embedded_font_meta_text, embedded_font_pack_paths, embedded_font_path, write_embedded_pdf,
     write_embedded_pdf_from_writer_options, write_embedded_pdf_from_writer_options_with_assembly,
 };
 pub use plan::{PDF_ENGINES, PdfPlan, resolve_pdf_plan, validate_pdf_engine};

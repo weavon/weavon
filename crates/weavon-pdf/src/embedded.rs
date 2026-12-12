@@ -189,9 +189,10 @@ pub fn write_embedded_pdf(
 /// read, for example `fontsize: big`, keeps the default. A value that the
 /// engine reads but that is out of range, for example `fontsize: 2pt` or a
 /// margin that leaves less than 72 points for the content, returns an error.
-/// The `pdf-max-pages` template variable (`-V pdf-max-pages=N`, `1..=10000`)
-/// overrides `max_pages` from caller-supplied variables only; document
-/// metadata never overrides `max_pages`.
+/// The `pdf-max-pages` and `pdf-max-image-bytes` template variables
+/// (`-V pdf-max-pages=N`, `1..=10000`, and `-V pdf-max-image-bytes=N`,
+/// `1..=1073741824`) override `max_pages` and `max_image_bytes` from
+/// caller-supplied variables only; document metadata never overrides them.
 /// See [`write_embedded_pdf`] for the errors.
 pub fn write_embedded_pdf_from_writer_options(
     doc: &Pandoc,
