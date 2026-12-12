@@ -106,19 +106,39 @@ pub(super) fn write(
         literal("@node Top") + cr() + literal("@top ") + title,
         blankline(),
     ];
+    // Pandoc starts a header below level 4 on the line after the blocks
+    // before it, unless they end with an `@end` line or a rule, or the
+    // header opens a div in the input.
+    let bare = bare_headers(&doc.blocks);
+    let deep_at = |position: usize| {
+        order
+            .get(position)
+            .is_some_and(|&index| !(1..=4).contains(&nodes[index].level))
+            && bare.get(position).copied().unwrap_or(false)
+    };
+    let tight = |body: Doc, line: bool| if line { body } else { chomp(body) + cr() };
     let (preamble, mut final_line) = render.document_blocks(&sections);
+    let top_menu = menu(&nodes, &roots, 1);
     if !preamble.is_empty() {
-        parts.push(preamble);
-        parts.push(blankline());
+        if deep_at(0) && top_menu.is_empty() {
+            parts.push(tight(preamble, final_line));
+        } else {
+            parts.push(preamble);
+            parts.push(blankline());
+        }
     }
-    parts.push(menu(&nodes, &roots, 1));
-    for index in order {
+    parts.push(top_menu);
+    for (position, &index) in order.iter().enumerate() {
         let node = &nodes[index];
         if !(1..=4).contains(&node.level) {
             parts.push(node.title.clone() + cr());
             let (body, line) = render.document_blocks(node.content);
             final_line = line;
-            parts.push(body);
+            if deep_at(position + 1) && !body.is_empty() {
+                parts.push(tight(body, line));
+            } else {
+                parts.push(body);
+            }
             continue;
         }
         let command = ["chapter", "section", "subsection", "subsubsection"]
@@ -136,11 +156,16 @@ pub(super) fn write(
         parts.push(cr());
         let (body, line) = render.document_blocks(node.content);
         final_line = line;
+        let menu = menu(&nodes, &node.children, node.level + 1);
         if !body.is_empty() {
-            parts.push(body);
-            parts.push(blankline());
+            if deep_at(position + 1) && menu.is_empty() {
+                parts.push(tight(body, line));
+            } else {
+                parts.push(body);
+                parts.push(blankline());
+            }
         }
-        parts.push(menu(&nodes, &node.children, node.level + 1));
+        parts.push(menu);
     }
     let mut body = chomp(hcat(parts));
     if options.template.is_none() && final_line {
@@ -197,6 +222,44 @@ fn section(block: &Block) -> Option<(i64, &str, &[Inline], &[Block])> {
     } else {
         None
     }
+}
+
+/// Tells, in document order, for each header that becomes a section
+/// whether it stands on its own in the input rather than opening a div or
+/// sitting inside such a div.
+fn bare_headers(blocks: &[Block]) -> Vec<bool> {
+    let mut bare = Vec::new();
+    let mut pending = vec![(blocks.iter(), false)];
+    while let Some((mut blocks, inside)) = pending.pop() {
+        while let Some(block) = blocks.next() {
+            match block {
+                Block::Header(_) => bare.push(!inside),
+                Block::Div(div) => {
+                    let leading = |blocks: &[Block]| match blocks.first() {
+                        Some(Block::Header(header)) => Some(header.0),
+                        _ => None,
+                    };
+                    if let Some((Block::Header(header), rest)) = div.1.split_first()
+                        && !rest.iter().any(|block| {
+                            let level = match block {
+                                Block::Header(other) => Some(other.0),
+                                Block::Div(other) => leading(&other.1),
+                                _ => None,
+                            };
+                            level.is_some_and(|level| level <= header.0)
+                        })
+                    {
+                        bare.push(false);
+                        pending.push((blocks, inside));
+                        pending.push((rest.iter(), true));
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    bare
 }
 
 fn node_name(title: &str) -> String {
