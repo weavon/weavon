@@ -188,3 +188,124 @@ fn notes_endnotes_option_keeps_the_notes_section() {
     assert!(last.contains("(Notes) Tj"), "{last}");
     assert!(last.contains("(Endnote body words.) Tj"), "{last}");
 }
+
+#[test]
+fn a_marker_at_the_page_bottom_moves_with_its_note() {
+    for fillers in 0..40 {
+        let mut blocks: Vec<Block> = (0..fillers)
+            .map(|index| para(&format!("Filler paragraph number {index}.")))
+            .collect();
+        blocks.push(noted("Marker", "One line note.", "after"));
+        let pdf = render(&doc(&[], blocks));
+        let pages = content_streams(&pdf);
+        let marker = page_of(&pages, "(Marker ) Tj").expect("marker");
+        let note = page_of(&pages, "(One line note.) Tj").expect("note body");
+        assert_eq!(
+            marker, note,
+            "{fillers} filler paragraphs split marker and note"
+        );
+    }
+}
+
+#[test]
+fn the_bare_endnotes_flag_keeps_the_notes_section() {
+    let mut meta = Meta::default();
+    meta.0.insert("endnotes".into(), MetaValue::MetaBool(true));
+    let pdf = render(&Pandoc {
+        meta,
+        blocks: vec![noted("Marker", "Endnote body words.", "after")],
+    });
+    let pages = content_streams(&pdf);
+    let last = pages.last().expect("a page");
+    assert!(last.contains("(Notes) Tj"), "{last}");
+    assert!(last.contains("(Endnote body words.) Tj"), "{last}");
+}
+
+#[test]
+fn a_note_in_a_list_item_is_drawn_once() {
+    let item = Block::BulletList(vec![vec![Block::Para(vec![
+        Inline::Str("Item".into()),
+        Inline::Space,
+        Inline::Note(vec![para("List note body.")]),
+        Inline::Space,
+        Inline::Str("end".into()),
+    ])]]);
+    let pdf = render(&doc(&[], vec![item, para("After the list.")]));
+    let pages = content_streams(&pdf);
+    let count = pages
+        .iter()
+        .filter(|page| page.contains("(List note body.) Tj"))
+        .count();
+    assert_eq!(count, 1, "the list note is drawn exactly once");
+}
+
+#[test]
+fn a_note_inside_a_note_is_drawn_once() {
+    let inner = Block::Para(vec![
+        Inline::Str("Inner".into()),
+        Inline::Space,
+        Inline::Note(vec![para("Inner note body.")]),
+    ]);
+    let outer = Block::Para(vec![
+        Inline::Str("Outer".into()),
+        Inline::Space,
+        Inline::Note(vec![para("Outer note body."), inner]),
+    ]);
+    let pdf = render(&doc(&[], vec![outer, para("After the outer note.")]));
+    let pages = content_streams(&pdf);
+    for needle in ["(Outer note body.) Tj", "(Inner note body.) Tj"] {
+        let count = pages.iter().filter(|page| page.contains(needle)).count();
+        assert_eq!(count, 1, "{needle} is drawn exactly once");
+    }
+}
+
+#[test]
+fn a_note_taller_than_a_page_goes_to_the_notes_section() {
+    let mut note_blocks = Vec::new();
+    for index in 0..200 {
+        note_blocks.push(para(&format!("Huge note line {index}.")));
+    }
+    let mut blocks = vec![Block::Para(vec![
+        Inline::Str("Marker".into()),
+        Inline::Space,
+        Inline::Note(note_blocks),
+    ])];
+    for index in 0..30 {
+        blocks.push(para(&format!("Body paragraph {index}.")));
+    }
+    let pdf = render(&doc(&[], blocks));
+    let pages = content_streams(&pdf);
+    let most = pages
+        .iter()
+        .map(|page| page.matches("(Body paragraph ").count())
+        .max()
+        .unwrap_or(0);
+    assert!(
+        most >= 6,
+        "body paragraphs stay dense, most on one page: {most}"
+    );
+    let count = pages
+        .iter()
+        .filter(|page| page.contains("(Huge note line 0.) Tj"))
+        .count();
+    assert_eq!(count, 1, "the huge note is drawn exactly once");
+}
+
+#[test]
+fn footnotes_keep_the_pdf_compliant() {
+    let filler = "The quick brown fox jumps over the lazy dog and keeps running. ".repeat(20);
+    let mut blocks = Vec::new();
+    for index in 0..8 {
+        blocks.push(noted(
+            &format!("Marker{index}"),
+            &format!("Note body {index}. {filler}"),
+            "after",
+        ));
+        for line in 0..10 {
+            blocks.push(para(&format!("Filler {index}.{line}.")));
+        }
+    }
+    let pdf = render(&doc(&[], blocks));
+    let report = weavon_pdf::check_pdf_compliance(&pdf, weavon_pdf::ComplianceStandard::All);
+    assert!(report.passed, "{report:?}");
+}

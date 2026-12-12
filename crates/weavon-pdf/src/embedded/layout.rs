@@ -608,6 +608,9 @@ struct Layout<'d, 'c> {
     note_reserved: Vec<f64>,
     /// `true` for each note that has been drawn (as a footnote or endnote).
     note_rendered: Vec<bool>,
+    /// `true` for each note that cannot fit any footnote area and goes to
+    /// the Notes section at the end.
+    note_deferred: Vec<bool>,
     /// Notes that did not fit on their page and go to the next one.
     note_carry: Vec<usize>,
     /// Above zero while the footnote area is drawn; page breaks are off.

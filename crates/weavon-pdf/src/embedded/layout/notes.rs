@@ -29,10 +29,14 @@ impl<'d> Layout<'d, '_> {
                 + self.s.font_size * 0.3
                 + self.body_lh() * 0.5
         };
+        // A note taller than any footnote area is never anchored, so it goes
+        // straight to the Notes section instead of squeezing every page.
+        let deferred = !self.s.endnotes && height + self.separator_height() > self.note_capacity();
         self.note_heights.push(height);
         self.note_page.push(None);
         self.note_rendered.push(false);
-        if self.footnote_depth > 0 && !self.s.endnotes {
+        self.note_deferred.push(deferred);
+        if self.footnote_depth > 0 && !self.s.endnotes && !deferred {
             // A note inside a footnote body goes to the next page's area.
             self.note_carry.push(index);
         }
@@ -53,12 +57,12 @@ impl<'d> Layout<'d, '_> {
             return 0.0;
         }
         let reserved = self.note_reserved.get(self.page).copied().unwrap_or(0.0);
-        if reserved <= 0.0 {
-            return 0.0;
-        }
-        let room = (self.top() - self.bottom() - self.reserved_bottom_pad() - 3.0 * self.body_lh())
-            .max(0.0);
-        reserved.min(room)
+        reserved.min(self.note_capacity())
+    }
+
+    /// The tallest footnote area that leaves three body lines on the page.
+    fn note_capacity(&self) -> f64 {
+        (self.top() - self.bottom() - self.reserved_bottom_pad() - 3.0 * self.body_lh()).max(0.0)
     }
 
     fn reserve_note_space(&mut self, page: usize, height: f64) {
@@ -107,12 +111,14 @@ impl<'d> Layout<'d, '_> {
         }
         let mut total = 0.0;
         for note in self.line_notes(line) {
-            if self.note_page.get(note).copied().flatten().is_some() {
+            if self.note_page.get(note).copied().flatten().is_some()
+                || self.note_deferred.get(note).copied().unwrap_or(false)
+            {
                 continue;
             }
             total += self.note_heights.get(note).copied().unwrap_or(0.0);
         }
-        if total > 0.0 {
+        if total > 0.0 && self.note_pages.get(self.page).is_none_or(Vec::is_empty) {
             total += self.separator_height();
         }
         total
@@ -125,7 +131,9 @@ impl<'d> Layout<'d, '_> {
             return;
         }
         for note in self.line_notes(line) {
-            if self.note_page.get(note).copied().flatten().is_some() {
+            if self.note_page.get(note).copied().flatten().is_some()
+                || self.note_deferred.get(note).copied().unwrap_or(false)
+            {
                 continue;
             }
             let page = self.page;

@@ -47,6 +47,7 @@ impl<'d, 'c> Layout<'d, 'c> {
             note_pages: Vec::new(),
             note_reserved: Vec::new(),
             note_rendered: Vec::new(),
+            note_deferred: Vec::new(),
             note_carry: Vec::new(),
             footnote_depth: 0,
             max_depth,
