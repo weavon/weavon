@@ -1,7 +1,7 @@
 use crate::CrateResult as Result;
 use weavon_ast::{Block, Inline, ListAttributes, MathType};
 
-use super::{Writer, ensure_newline, media_blank_gap};
+use super::{Writer, ensure_newline, html_attr, media_blank_gap};
 use crate::Wiki;
 
 impl Writer<'_> {
@@ -399,20 +399,41 @@ impl Writer<'_> {
                 Block::DefinitionList(terms) => {
                     out.push_str(&self.html_definitions(terms, depth + 1)?);
                 }
+                Block::Div(b) if self.wiki == Wiki::Media => {
+                    let (attr, children) = &**b;
+                    let content = self.html_blocks(children, depth + 1)?;
+                    weavon_data::push3(&mut out, "<div", &html_attr(attr), ">");
+                    if !content.starts_with('\n') {
+                        out.push('\n');
+                    }
+                    out.push_str(&content);
+                    // Inside a div the blank line stays after the last block.
+                    if children.last().is_some_and(html_blank_after) {
+                        out.push('\n');
+                    }
+                    out.push_str("</div>\n");
+                }
                 _ => out.push_str(&ensure_newline(
                     self.block(block, depth)?.trim_end_matches('\n').into(),
                 )),
             }
-            blank_before = matches!(
-                block,
-                Block::BulletList(_)
-                    | Block::OrderedList(_)
-                    | Block::DefinitionList(_)
-                    | Block::Table(_)
-            );
+            blank_before = html_blank_after(block);
         }
         Ok(out)
     }
+}
+
+/// Tells whether Pandoc leaves a blank line after this block in HTML.
+fn html_blank_after(block: &Block) -> bool {
+    matches!(
+        block,
+        Block::BulletList(_)
+            | Block::OrderedList(_)
+            | Block::DefinitionList(_)
+            | Block::Table(_)
+            | Block::Header(..)
+            | Block::Div(..)
+    )
 }
 
 #[derive(Clone, Copy)]
