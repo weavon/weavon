@@ -126,7 +126,7 @@ impl<'d> Layout<'d, '_> {
                     "W_PDF_RAW_HTML_IGNORED",
                     concat_parts(&["The embedded PDF engine does not show this raw HTML: ", &shown.join(", "), more, "."]),
                 )
-                .with_help("Use Markdown, or the supported inline tags such as <sup>, <sub>, <mark> and <span style>."),
+                .with_help("Use Markdown, or the supported raw HTML such as <sup>, <mark>, <span style>, <img> and <a href>. HTML tables are not laid out as tables."),
             );
         }
     }
