@@ -202,6 +202,17 @@ pub(super) fn needs_redline_gap(out: &[Piece], next: &Inline) -> bool {
 
 impl Layout<'_, '_> {
     pub(super) fn apply_classes(&mut self, attr: &Attr, style: &mut RunStyle) {
+        self.apply_classes_with(attr, style, true);
+    }
+
+    /// Applies the class and inline styles of a table cell. The cell's inline
+    /// `background` paints the cell box, so it does not also become the text
+    /// background.
+    pub(super) fn apply_cell_classes(&mut self, attr: &Attr, style: &mut RunStyle) {
+        self.apply_classes_with(attr, style, false);
+    }
+
+    fn apply_classes_with(&mut self, attr: &Attr, style: &mut RunStyle, inline_background: bool) {
         for class in &attr.classes {
             match class.as_str() {
                 INSERTION_CLASS => {
@@ -241,7 +252,7 @@ impl Layout<'_, '_> {
             if let Some(color) = css.color {
                 style.color = color;
             }
-            if let Some(bg) = css.background {
+            if inline_background && let Some(bg) = css.background {
                 style.bg = Some(bg);
             }
             if let Some(em) = css.emphasis {

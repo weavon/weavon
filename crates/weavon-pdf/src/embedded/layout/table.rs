@@ -372,7 +372,7 @@ impl<'d> Layout<'d, '_> {
                     if let Some(color) = cell_rule.color {
                         cell_style.color = color;
                     }
-                    self.apply_classes(&cell.attr, &mut cell_style);
+                    self.apply_cell_classes(&cell.attr, &mut cell_style);
                     let pieces = if measure {
                         self.measure_flow(&cell.content, &cell_style, depth)?
                     } else {

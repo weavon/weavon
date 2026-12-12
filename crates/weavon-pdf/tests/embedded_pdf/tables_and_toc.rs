@@ -218,9 +218,10 @@ fn table_cell_css_class_and_inline_style_apply() {
         all.contains("0 1 0 rg"),
         "missing class rule background fill: {all}"
     );
-    assert!(
-        all.contains("1 0 0 rg"),
-        "missing inline background fill: {all}"
+    assert_eq!(
+        all.matches("1 0 0 rg").count(),
+        1,
+        "the inline background must paint the cell once and not the text: {all}"
     );
     assert!(all.contains("0 0 1 rg"), "missing inline text color: {all}");
 }
