@@ -754,6 +754,9 @@ fn escape(format: Format, s: &str) -> Cow<'_, str> {
         let text = s.replace("</verbatim>", "<</verbatim><verbatim>/verbatim>");
         return Cow::Owned(weavon_data::concat3("<verbatim>", &text, "</verbatim>"));
     }
+    if format == Format::T2t {
+        return t2t_escape(s);
+    }
     let Some(start) = s.find(|c| escape_of(format, c).is_some()) else {
         return Cow::Borrowed(s);
     };
@@ -770,6 +773,29 @@ fn escape(format: Format, s: &str) -> Cow<'_, str> {
                 out.push(c);
             }
             None => out.push(c),
+        }
+    }
+    Cow::Owned(out)
+}
+
+/// Wraps each doubled txt2tags markup pair in a word in `%%` so it reads as
+/// text, scanning left to right.
+fn t2t_escape(s: &str) -> Cow<'_, str> {
+    const PAIRS: [&str; 5] = ["--", "**", "//", "__", "``"];
+    let at = |i: usize| PAIRS.iter().any(|pair| s[i..].starts_with(pair));
+    if !s.char_indices().any(|(i, _)| at(i)) {
+        return Cow::Borrowed(s);
+    }
+    let mut out = String::with_capacity(s.len() + 8);
+    let mut chars = s.char_indices();
+    while let Some((i, c)) = chars.next() {
+        if at(i) {
+            out.push_str("%%");
+            out.push_str(&s[i..i + 2]);
+            out.push_str("%%");
+            chars.next();
+        } else {
+            out.push(c);
         }
     }
     Cow::Owned(out)
