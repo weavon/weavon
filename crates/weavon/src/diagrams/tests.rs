@@ -139,6 +139,60 @@ fn flowchart_chains_lists_and_subgraphs() {
     assert!(error.contains("no 'end'"), "{error}");
 }
 
+fn dashed_rects(svg: &str) -> Vec<(f64, f64, f64, f64)> {
+    let mut rects = Vec::new();
+    for part in svg.split("<rect ").skip(1) {
+        let Some(end) = part.find("/>") else {
+            continue;
+        };
+        let tag = &part[..end];
+        if !tag.contains("stroke-dasharray=\"4 3\"") {
+            continue;
+        }
+        let attr = |name: &str| -> Option<f64> {
+            let start = tag.find(&format!("{name}=\""))? + name.len() + 2;
+            let rest = &tag[start..];
+            let end = rest.find('"')?;
+            rest[..end].parse().ok()
+        };
+        if let (Some(x), Some(y), Some(width), Some(height)) =
+            (attr("x"), attr("y"), attr("width"), attr("height"))
+        {
+            rects.push((x, y, x + width, y + height));
+        }
+    }
+    rects
+}
+
+#[test]
+fn sibling_subgraph_boxes_do_not_overlap() {
+    let svg = render(
+        "mermaid",
+        "flowchart TD\n\
+         subgraph one [First]\n\
+         A[short] --> B[this is an extremely long label that makes the group very wide]\n\
+         end\n\
+         subgraph two [Second]\n\
+         C[short] --> D[short]\n\
+         end\n\
+         subgraph three [Third]\n\
+         E[short] --> F[short]\n\
+         end\n",
+    );
+    let rects = dashed_rects(&svg);
+    assert_eq!(rects.len(), 3, "{svg}");
+    for (index, first) in rects.iter().enumerate() {
+        for second in rects.iter().skip(index + 1) {
+            let overlap_x = first.2.min(second.2) - first.0.max(second.0);
+            let overlap_y = first.3.min(second.3) - first.1.max(second.1);
+            assert!(
+                overlap_x <= 0.0 || overlap_y <= 0.0,
+                "group boxes overlap: {first:?} and {second:?}\n{svg}"
+            );
+        }
+    }
+}
+
 #[test]
 fn cyclic_graphs_end_and_draw_each_edge() {
     let svg = render(

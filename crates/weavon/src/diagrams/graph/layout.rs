@@ -14,6 +14,8 @@ const NODE_GAP: f64 = 36.0;
 const VIRTUAL_WIDTH: f64 = 12.0;
 /// The space between a group border and its members.
 const GROUP_PAD: f64 = 14.0;
+/// The space between two sibling group borders.
+const GROUP_GAP: f64 = 12.0;
 /// The number of down and up sweeps of the ordering.
 const SWEEPS: usize = 4;
 
@@ -90,7 +92,8 @@ pub(crate) fn compute_layout(
     let rank = rank_nodes(count, &oriented);
     let ranks = insert_virtual_points(direction, sizes, &oriented, groups, &rank, limits)?;
     let place = order_layers(&ranks.layers, &ranks.chains);
-    let grid = assign_coordinates(direction, has_labels, &ranks.layers, &place);
+    let mut grid = assign_coordinates(direction, has_labels, &ranks.layers, &place);
+    separate_groups(&ranks.layers, &ranks.position, groups, &mut grid);
     let node_center: Vec<(f64, f64)> = ranks
         .position
         .iter()
@@ -510,6 +513,113 @@ fn assign_coordinates(
         direction,
         centers,
         total_across: cursor - rank_gap,
+    }
+}
+
+/// Moves sibling groups apart along the rank axis until their borders no
+/// longer overlap. Members of one group span several ranks, and a wide member
+/// in one rank can otherwise cover the group next to it in another rank.
+fn separate_groups(
+    layers: &[Vec<Item>],
+    position: &[(usize, usize)],
+    groups: &[Group],
+    grid: &mut Grid,
+) {
+    if groups.is_empty() {
+        return;
+    }
+    let mut spans: Vec<Option<(f64, f64)>> = vec![None; groups.len()];
+    let mut order: Vec<usize> = (0..groups.len()).collect();
+    order.sort_by_key(|&index| std::cmp::Reverse(groups[index].depth));
+    for &index in &order {
+        let Some(group) = groups.get(index) else {
+            continue;
+        };
+        let mut span: Option<(f64, f64)> = None;
+        for &member in &group.members {
+            let Some(&(layer, slot)) = position.get(member) else {
+                continue;
+            };
+            let Some(item) = layers.get(layer).and_then(|items| items.get(slot)) else {
+                continue;
+            };
+            let Some(point) = grid.centers.get(layer).and_then(|items| items.get(slot)) else {
+                continue;
+            };
+            let half = item.along / 2.0;
+            span = Some(merge_span(span, (point.0 - half, point.0 + half)));
+        }
+        for (other_index, other) in groups.iter().enumerate() {
+            if other.depth > group.depth
+                && other
+                    .members
+                    .iter()
+                    .all(|member| group.members.contains(member))
+                && let Some(child) = spans.get(other_index).copied().flatten()
+            {
+                span = Some(merge_span(span, child));
+            }
+        }
+        if let Some((start, end)) = span {
+            spans[index] = Some((start - GROUP_PAD, end + GROUP_PAD));
+        }
+    }
+
+    let mut top: Vec<usize> = (0..groups.len())
+        .filter(|&index| groups.get(index).is_some_and(|group| group.depth == 0))
+        .collect();
+    top.sort_by(|&a, &b| {
+        spans[a]
+            .map(|span| span.0)
+            .unwrap_or(0.0)
+            .total_cmp(&spans[b].map(|span| span.0).unwrap_or(0.0))
+    });
+    let mut cursor = f64::NEG_INFINITY;
+    for index in top {
+        let Some((start, end)) = spans[index] else {
+            continue;
+        };
+        let delta = if start < cursor { cursor - start } else { 0.0 };
+        if delta > 0.0 {
+            let mut moved: Vec<usize> = vec![index];
+            for (other_index, other) in groups.iter().enumerate() {
+                if other.depth > groups[index].depth
+                    && other
+                        .members
+                        .iter()
+                        .all(|member| groups[index].members.contains(member))
+                {
+                    moved.push(other_index);
+                }
+            }
+            for (layer_index, layer) in layers.iter().enumerate() {
+                for (slot, item) in layer.iter().enumerate() {
+                    let belongs = item.group.is_some_and(|group| moved.contains(&group))
+                        || item
+                            .node
+                            .is_some_and(|node| groups[index].members.contains(&node));
+                    if belongs
+                        && let Some(point) = grid
+                            .centers
+                            .get_mut(layer_index)
+                            .and_then(|items| items.get_mut(slot))
+                    {
+                        point.0 += delta;
+                    }
+                }
+            }
+            spans[index] = Some((start + delta, end + delta));
+        }
+        if let Some((_, end)) = spans[index] {
+            cursor = end + GROUP_GAP;
+        }
+    }
+}
+
+fn merge_span(span: Option<(f64, f64)>, other: (f64, f64)) -> (f64, f64) {
+    match span {
+        None => other,
+        Some(span) => (span.0.min(other.0), span.1.max(other.1)),
     }
 }
 
