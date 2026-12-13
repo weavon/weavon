@@ -5,9 +5,10 @@ mod tables;
 mod vimdoc;
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 
 use crate::CrateResult as Result;
-use weavon_ast::{Attr, Block, Pandoc};
+use weavon_ast::{Attr, Block, Pandoc, Text};
 use weavon_core::shared::meta_context;
 use weavon_core::{Context, WrapOption, WriterOptions};
 use weavon_layout as layout;
@@ -176,6 +177,7 @@ struct State<'a, 'd> {
     /// Whether Muse inlines are written in a line block, whose `>` mark
     /// already keeps a line from reading as a list marker or a rule.
     muse_line_block: bool,
+    muse_maths: HashMap<*const Text, String>,
 }
 
 #[derive(Clone, Copy)]
@@ -207,6 +209,7 @@ impl<'a, 'd> State<'a, 'd> {
             in_inline: false,
             muse_single_line: false,
             muse_line_block: false,
+            muse_maths: HashMap::new(),
         }
     }
 

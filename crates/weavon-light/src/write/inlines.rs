@@ -1,6 +1,6 @@
 use crate::CrateResult as Result;
 use std::borrow::Cow;
-use weavon_ast::{Attr, Block, Format as RawFormat, Inline, MathType, QuoteType, Target};
+use weavon_ast::{Attr, Block, Format as RawFormat, Inline, MathType, QuoteType, Target, Text};
 use weavon_core::FormatId;
 use weavon_core::WrapOption;
 use weavon_core::shared::stringify;
@@ -59,10 +59,9 @@ impl<'a, 'd> State<'a, 'd> {
                 if let Inline::Math(kind, tex) = x {
                     // Math written as one emphasis joined the emphasis run
                     // above. Other math reads like a word next to emphasis.
-                    let doc = self.math(*kind, tex)?;
-                    let rendered = self.render_unwrapped(&doc)?;
+                    let rendered = self.muse_math(*kind, tex)?;
                     tag_next = rendered.ends_with(char::is_alphanumeric);
-                    out += doc;
+                    out += literal(rendered);
                     continue;
                 }
                 if let Inline::Underline(ys) = x {
@@ -646,21 +645,32 @@ impl<'d> State<'_, 'd> {
     }
 
     /// Returns the text inside `*…*` when math renders as one emphasis.
-    fn muse_math_emphasis(&mut self, kind: MathType, tex: &str) -> Result<Option<String>> {
-        let doc = self.math(kind, tex)?;
-        let rendered = self.render_unwrapped(&doc)?;
+    fn muse_math_emphasis(&mut self, kind: MathType, tex: &'d Text) -> Result<Option<String>> {
+        let rendered = self.muse_math(kind, tex)?;
         Ok(muse_single_emphasis(&rendered).map(str::to_owned))
     }
 
     /// Tells whether emphasis before `next` needs a tag. Math that renders
     /// as a word counts as one.
-    fn muse_next_tag(&mut self, next: Option<&Inline>) -> Result<bool> {
+    fn muse_next_tag(&mut self, next: Option<&'d Inline>) -> Result<bool> {
         if let Some(Inline::Math(kind, tex)) = next {
-            let doc = self.math(*kind, tex)?;
-            let rendered = self.render_unwrapped(&doc)?;
-            return Ok(rendered.starts_with(char::is_alphanumeric));
+            return Ok(self
+                .muse_math(*kind, tex)?
+                .starts_with(char::is_alphanumeric));
         }
         Ok(muse_emph_tag(next))
+    }
+
+    /// Converts each math node once, so it reports each warning once.
+    fn muse_math(&mut self, kind: MathType, tex: &'d Text) -> Result<String> {
+        let key = std::ptr::from_ref(tex);
+        if let Some(rendered) = self.muse_maths.get(&key) {
+            return Ok(rendered.clone());
+        }
+        let doc = self.math(kind, tex)?;
+        let rendered = self.render_unwrapped(&doc)?;
+        self.muse_maths.insert(key, rendered.clone());
+        Ok(rendered)
     }
 }
 

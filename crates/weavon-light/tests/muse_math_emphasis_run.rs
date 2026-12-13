@@ -7,17 +7,28 @@ use weavon_core::{Context, WriterOptions};
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
 fn write(inlines: Vec<Inline>) -> TestResult<String> {
+    Ok(write_with_warnings(inlines)?.0)
+}
+
+/// Returns the output and the first line of each warning.
+fn write_with_warnings(inlines: Vec<Inline>) -> TestResult<(String, Vec<String>)> {
     let doc = Pandoc {
         meta: Meta::default(),
         blocks: vec![Block::Para(inlines)],
     };
     let writer = weavon_light::writer("muse").ok_or("Missing writer.")?;
-    let output = writer.write(&doc, &WriterOptions::default(), &mut Context::pure())?;
+    let mut context = Context::pure();
+    let output = writer.write(&doc, &WriterOptions::default(), &mut context)?;
     let mut text = String::from_utf8(output.into_bytes())?;
     if !text.ends_with('\n') {
         text.push('\n');
     }
-    Ok(text)
+    let warnings = context
+        .log()
+        .iter()
+        .filter_map(|message| message.render().lines().next().map(str::to_owned))
+        .collect();
+    Ok((text, warnings))
 }
 
 fn s(text: &str) -> Inline {
@@ -63,5 +74,30 @@ fn muse_writer_treats_math_without_emphasis_as_a_word_like_pandoc() -> TestResul
     for (inlines, expected) in cases {
         assert_eq!(write(inlines)?, expected);
     }
+    Ok(())
+}
+
+#[test]
+fn muse_writer_warns_once_for_each_math_it_cannot_convert_like_pandoc() -> TestResult {
+    let warning =
+        |tex: &str| format!("[WARNING] Could not convert TeX math {tex}, rendering as TeX:");
+    assert_eq!(
+        write_with_warnings(vec![emph("a"), math("\\badmacro{x}")])?,
+        (
+            "*a*$\\badmacro{x}$\n".to_owned(),
+            vec![warning("\\badmacro{x}")]
+        )
+    );
+    let inlines = vec![
+        Inline::Emph(vec![s("a"), Inline::Space, math("\\bada{x}")]),
+        math("\\badb{x}"),
+    ];
+    assert_eq!(
+        write_with_warnings(inlines)?,
+        (
+            "*a $\\bada{x}$*$\\badb{x}$\n".to_owned(),
+            vec![warning("\\badb{x}"), warning("\\bada{x}")]
+        )
+    );
     Ok(())
 }
