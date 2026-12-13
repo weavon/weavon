@@ -61,10 +61,11 @@ pub(super) fn write(
         let items = std::mem::take(&mut render.notes)
             .into_iter()
             .enumerate()
-            .map(|(index, note)| {
+            .map(|(index, (note, bare))| {
+                let end = if bare { "." } else { ". " };
                 hang(
                     5,
-                    text(weavon_data::wrap_u64("  ", (index + 1) as u64, ". ")),
+                    text(weavon_data::wrap_u64("  ", (index + 1) as u64, end)),
                     note,
                 )
             });
@@ -247,7 +248,8 @@ struct Renderer<'a> {
     context: &'a mut Context,
     options: &'a WriterOptions,
     width: usize,
-    notes: Vec<Doc>,
+    /// Each note's body, and whether it has no text at all.
+    notes: Vec<(Doc, bool)>,
     registry: Option<Cow<'static, weavon_highlight::Registry>>,
     padding: usize,
     table_limit_exceeded: bool,
@@ -655,10 +657,14 @@ impl Renderer<'_> {
             }
             Inline::Note(blocks) => {
                 let index = self.notes.len();
-                self.notes.push(Doc::default());
+                self.notes.push((Doc::default(), false));
                 let note = chomp(self.blocks(blocks));
+                // A note without any text ends at its number. White space
+                // still counts as text.
+                let bare =
+                    note.is_empty() && weavon_core::shared::stringify_blocks(blocks).is_empty();
                 if let Some(slot) = self.notes.get_mut(index) {
-                    *slot = note;
+                    *slot = (note, bare);
                 }
                 let label = (index + 1).to_string();
                 text(script(&label, true).unwrap_or(label))
