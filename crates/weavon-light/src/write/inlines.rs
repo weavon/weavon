@@ -33,17 +33,19 @@ impl<'a, 'd> State<'a, 'd> {
                 if start == 0 && !self.in_inline && matches!(x, Inline::Space | Inline::SoftBreak) {
                     out += literal("<verbatim></verbatim>");
                 }
-                if let Inline::Emph(_) | Inline::SmallCaps(_) | Inline::Strong(_) = x {
-                    let (parts, end) = muse_emphasis_run(xs, start);
+                if let Some((parts, end)) = self.muse_emphasis_run(xs, start)? {
                     index = end;
                     let prev_inline = std::mem::replace(&mut self.in_inline, true);
                     let mut body = Doc::default();
                     for part in &parts {
-                        body += self.inlines(part)?;
+                        body += match part {
+                            MusePart::Inlines(part) => self.inlines(part)?,
+                            MusePart::Math(text) => literal(text.clone()),
+                        };
                     }
                     self.in_inline = prev_inline;
                     let next = xs[end..].iter().find(|x| !is_empty_str(x));
-                    let tag = tag_before || muse_emph_tag(next) || muse_loose(&parts);
+                    let tag = tag_before || self.muse_next_tag(next)? || muse_loose(&parts);
                     let (open, close) = match (!matches!(x, Inline::Strong(_)), tag) {
                         (true, true) => ("<em>", "</em>"),
                         (true, false) => ("*", "*"),
@@ -55,20 +57,11 @@ impl<'a, 'd> State<'a, 'd> {
                     continue;
                 }
                 if let Inline::Math(kind, tex) = x {
+                    // Math written as one emphasis joined the emphasis run
+                    // above. Other math reads like a word next to emphasis.
                     let doc = self.math(*kind, tex)?;
                     let rendered = self.render_unwrapped(&doc)?;
-                    // Math written as one emphasis follows the emphasis rules.
-                    if let Some(inner) = muse_single_emphasis(&rendered) {
-                        let next = xs[index..].iter().find(|x| !is_empty_str(x));
-                        let tag = tag_before || muse_emph_tag(next);
-                        tag_next = !tag;
-                        out += literal(if tag {
-                            weavon_data::concat3("<em>", inner, "</em>")
-                        } else {
-                            rendered
-                        });
-                        continue;
-                    }
+                    tag_next = rendered.ends_with(char::is_alphanumeric);
                     out += doc;
                     continue;
                 }
@@ -615,22 +608,60 @@ fn muse_emph_tag(next: Option<&Inline>) -> bool {
         || muse_verbatim(text))
 }
 
-fn muse_emphasis_run(xs: &[Inline], start: usize) -> (Vec<&[Inline]>, usize) {
-    let emph = !matches!(xs.get(start), Some(Inline::Strong(_)));
-    let mut parts = Vec::new();
-    let mut end = start;
-    for (i, x) in xs.iter().enumerate().skip(start) {
-        match x {
-            Inline::Emph(items) | Inline::SmallCaps(items) if emph => {
-                parts.push(items.as_slice());
+/// One piece of a Muse emphasis run: the contents of an emphasis node, or
+/// the text of math that renders as one emphasis.
+enum MusePart<'d> {
+    Inlines(&'d [Inline]),
+    Math(String),
+}
+
+impl<'d> State<'_, 'd> {
+    /// Collects the emphasis nodes from `start` on that Muse writes as one
+    /// emphasis. Math that renders as one emphasis joins a run of emphasis.
+    /// Returns `None` when the node at `start` does not open a run.
+    fn muse_emphasis_run(
+        &mut self,
+        xs: &'d [Inline],
+        start: usize,
+    ) -> Result<Option<(Vec<MusePart<'d>>, usize)>> {
+        let emph = !matches!(xs.get(start), Some(Inline::Strong(_)));
+        let mut parts = Vec::new();
+        let mut end = start;
+        for (i, x) in xs.iter().enumerate().skip(start) {
+            match x {
+                Inline::Emph(items) | Inline::SmallCaps(items) if emph => {
+                    parts.push(MusePart::Inlines(items.as_slice()));
+                }
+                Inline::Strong(items) if !emph => parts.push(MusePart::Inlines(items.as_slice())),
+                Inline::Math(kind, tex) if emph => match self.muse_math_emphasis(*kind, tex)? {
+                    Some(inner) => parts.push(MusePart::Math(inner)),
+                    None => break,
+                },
+                x if is_empty_str(x) => continue,
+                _ => break,
             }
-            Inline::Strong(items) if !emph => parts.push(items.as_slice()),
-            x if is_empty_str(x) => continue,
-            _ => break,
+            end = i + 1;
         }
-        end = i + 1;
+        Ok((!parts.is_empty()).then_some((parts, end)))
     }
-    (parts, end)
+
+    /// Returns the text inside `*…*` when math renders as one emphasis.
+    fn muse_math_emphasis(&mut self, kind: MathType, tex: &str) -> Result<Option<String>> {
+        let doc = self.math(kind, tex)?;
+        let rendered = self.render_unwrapped(&doc)?;
+        Ok(muse_single_emphasis(&rendered).map(str::to_owned))
+    }
+
+    /// Tells whether emphasis before `next` needs a tag. Math that renders
+    /// as a word counts as one.
+    fn muse_next_tag(&mut self, next: Option<&Inline>) -> Result<bool> {
+        if let Some(Inline::Math(kind, tex)) = next {
+            let doc = self.math(*kind, tex)?;
+            let rendered = self.render_unwrapped(&doc)?;
+            return Ok(rendered.starts_with(char::is_alphanumeric));
+        }
+        Ok(muse_emph_tag(next))
+    }
 }
 
 /// Returns the text inside `*…*` when the rendered math is one emphasis.
@@ -665,19 +696,24 @@ fn is_empty_str(x: &Inline) -> bool {
 
 /// Tells whether emphasis contents are empty or start or end with white
 /// space, which Muse cannot mark with `*`, so Pandoc writes a tag.
-fn muse_loose(parts: &[&[Inline]]) -> bool {
-    fn loose(x: Option<&Inline>, edge: fn(&str) -> Option<char>) -> bool {
+fn muse_loose(parts: &[MusePart<'_>]) -> bool {
+    fn loose(x: Option<Option<&Inline>>, edge: fn(&str) -> Option<char>) -> bool {
         match x {
-            None | Some(Inline::Space | Inline::SoftBreak) => true,
-            Some(Inline::Str(text)) => edge(text).is_some_and(char::is_whitespace),
+            None | Some(Some(Inline::Space | Inline::SoftBreak)) => true,
+            Some(Some(Inline::Str(text))) => edge(text).is_some_and(char::is_whitespace),
             _ => false,
         }
     }
+    // Math text never starts or ends with white space, so it stands in as
+    // `None`.
     let nodes = || {
         parts
             .iter()
-            .flat_map(|part| part.iter())
-            .filter(|x| !is_empty_str(x))
+            .flat_map(|part| match part {
+                MusePart::Inlines(items) => items.iter().map(Some).collect::<Vec<_>>(),
+                MusePart::Math(_) => vec![None],
+            })
+            .filter(|x| !x.is_some_and(is_empty_str))
     };
     loose(nodes().next(), |text| text.chars().next())
         || loose(nodes().next_back(), |text| text.chars().next_back())
