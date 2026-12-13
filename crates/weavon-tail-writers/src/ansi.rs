@@ -409,7 +409,14 @@ impl Renderer<'_> {
         hcat(items.iter().zip(markers).map(|(item, marker)| {
             let marker = rblock(width, text(marker));
             let body = chomp(self.blocks(item));
-            let gap = if matches!(item.first(), Some(Block::Plain(_) | Block::Para(_))) {
+            // An empty item keeps the space after a bullet but not after a number.
+            let gap = if body.is_empty() {
+                if attrs.is_some() {
+                    Doc::default()
+                } else {
+                    literal(" ")
+                }
+            } else if matches!(item.first(), Some(Block::Plain(_) | Block::Para(_))) {
                 space()
             } else {
                 literal(" ")
