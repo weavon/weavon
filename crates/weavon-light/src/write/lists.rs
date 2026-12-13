@@ -209,7 +209,10 @@ impl<'a, 'd> State<'a, 'd> {
                         let rendered = self.block(block)?;
                         body = if i == 0 {
                             if matches!(block, Block::OrderedList(..) | Block::BulletList(_)) {
-                                body.above(layout::nest(2, rendered))
+                                // A list that opens a definition indents only its
+                                // first line two more spaces.
+                                self.charge_generated(2)?;
+                                body.above(layout::nest(2, literal("  ") + rendered))
                             } else {
                                 let text = self.render_unwrapped(&rendered)?;
                                 let trimmed = text.trim_end_matches([' ', '\n']);
