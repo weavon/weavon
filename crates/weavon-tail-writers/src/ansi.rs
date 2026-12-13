@@ -293,7 +293,11 @@ impl Renderer<'_> {
             Block::Header(b) => {
                 let (level, attr, items) = &**b;
                 let title = self.inlines(items);
-                let style = if *level <= 2 { bold } else { italic };
+                let style = if matches!(*level, 1 | 2) {
+                    bold
+                } else {
+                    italic
+                };
                 let title = if *level == 1 {
                     title.map_text(&str::to_uppercase)
                 } else {
