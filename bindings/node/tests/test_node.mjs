@@ -301,7 +301,7 @@ test("the package imports only its own files and works from a copy", async () =>
   try {
     for (const file of [...pkg.files.filter((entry) => !entry.includes("*")), "package.json"]) {
       mkdirSync(dirname(join(dir, file)), { recursive: true });
-      cpSync(new URL(file, packageDir), join(dir, file));
+      cpSync(new URL(file, packageDir), join(dir, file), { recursive: true });
     }
     const packagedWasm = join(dir, "weavon_wasm.wasm");
     cpSync(wasmPath, packagedWasm);
