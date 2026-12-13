@@ -154,7 +154,9 @@ jobs:
         env:
           PYTHONDONTWRITEBYTECODE: "1"
           FEATURES: ${{ matrix.features }}
-        run: python3 -B scripts/gate.py --profile dist --keep-going --features "$FEATURES"
+          # On a pull request, GitHub checks out a merge commit. Its first parent is the base branch.
+          BASE: HEAD^1
+        run: python3 -B scripts/gate.py --profile dist --keep-going --features "$FEATURES" --base "$BASE"
       - name: Build the Debian and RPM packages
         if: ${{ !cancelled() && matrix.features == 'default' }}
         shell: bash
