@@ -47,6 +47,11 @@ pub(super) enum Cause {
 /// The number of symbolic links that the check follows, as Linux does.
 const MAX_LINKS: usize = 40;
 
+/// The owner that Linux shows for an entry whose owner has no identity in
+/// the user namespace of the process, for example `/` in the Nix build
+/// sandbox.
+const OVERFLOW_UID: u32 = 65534;
+
 impl Refusal {
     pub(super) fn fact(&self) -> String {
         let entry = &self.entry;
@@ -303,7 +308,12 @@ fn check_unix(path: &str, accounts: &UnixAccounts, host: &mut dyn Host) -> Resul
             .map(str::to_owned)
             .collect()
     };
-    unix_entry("/", accounts, host)?;
+    // The owner of `/` can replace each entry of each path, so the rule
+    // cannot protect a program from that owner. The mode and the access
+    // control list of `/` still apply.
+    let mut root = accounts.clone();
+    root.admins.push(OVERFLOW_UID);
+    unix_entry("/", &root, host)?;
     let mut todo = parts(path);
     let mut current = String::from("/");
     let mut links = 0;

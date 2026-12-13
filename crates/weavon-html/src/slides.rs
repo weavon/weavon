@@ -320,7 +320,7 @@ mod tests {
     }
 
     #[test]
-    fn slide_nesting_uses_the_context_limit_on_a_two_mib_stack() {
+    fn slide_nesting_uses_the_context_limit_on_a_small_stack() {
         let nested = |count, with_pauses| {
             let mut blocks = vec![list("Leaf")];
             for index in 0..count {
@@ -339,14 +339,9 @@ mod tests {
             }
             blocks
         };
-        let stack_size = if cfg!(all(windows, debug_assertions)) {
-            8 << 20
-        } else {
-            2 << 20
-        };
         for format in FORMATS {
             std::thread::Builder::new()
-                .stack_size(stack_size)
+                .stack_size(crate::SMALL_STACK)
                 .spawn(move || {
                     let options = WriterOptions::default();
                     let valid = write(format, nested(136, false), &options, 150).unwrap();

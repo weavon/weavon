@@ -1921,12 +1921,6 @@
       "reason": "Pandoc 3.14 oracle compatibility note, kept as a record when branch fix/pandoc-3.14-proof merged"
     },
     {
-      "path": "crates/weavon-html/src/html/tests.rs",
-      "text": "/// Renders on a thread with a 2 MB stack and the default limits. The tree",
-      "class": "not-a-fact",
-      "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
-    },
-    {
       "path": "crates/weavon-core/src/shared/dimension.rs",
       "text": "/// A length from an image attribute such as `width=\"50%\"`.",
       "class": "not-a-fact",
@@ -1935,12 +1929,6 @@
     {
       "path": "crates/weavon-core/src/shared/dimension.rs",
       "text": "/// Returns the CSS form of the length, for example `50.0%` or `2.5in`.",
-      "class": "not-a-fact",
-      "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
-    },
-    {
-      "path": "crates/weavon-html/src/standalone.rs",
-      "text": "/// Writes on a thread with a 2 MB stack and the default limits, with a",
       "class": "not-a-fact",
       "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
     },
@@ -5753,18 +5741,6 @@
       "text": "/// The first line of `pandoc --version`, for example `pandoc 3.14`.",
       "class": "record",
       "reason": "Pandoc oracle provenance, compatibility note, or test fixture that names the oracle version"
-    },
-    {
-      "path": "crates/weavon-html/src/html/tests.rs",
-      "text": "/// Stack size for small-stack recursion tests: 2 MB on Unix and release",
-      "class": "not-a-fact",
-      "reason": "code comment, test fixture, or tool constant (2 MB)"
-    },
-    {
-      "path": "crates/weavon-html/src/html/tests.rs",
-      "text": "/// builds, 8 MB on unoptimized Windows MSVC debug builds where x64 frames are",
-      "class": "not-a-fact",
-      "reason": "code comment, test fixture, or tool constant (8 MB)"
     },
     {
       "path": "crates/weavon-latex-reader-core/src/parse/mod.rs",

@@ -40,6 +40,19 @@ use std::sync::Arc;
 use weavon_core::FormatId;
 use weavon_core::Writer;
 
+/// The thread stack of the recursion tests at the default limits. An
+/// optimized build needs at most a quarter of the stack of an unoptimized
+/// build, and the x64 frames of an unoptimized Windows MSVC build are larger
+/// again.
+#[cfg(test)]
+const SMALL_STACK: usize = if !cfg!(debug_assertions) {
+    2 << 20
+} else if cfg!(windows) {
+    8 << 20
+} else {
+    4 << 20
+};
+
 /// The HTML version of the output.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Version {

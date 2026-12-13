@@ -13,6 +13,7 @@ const OPS: u32 = 502;
 const MALLORY: u32 = 1002;
 const STAFF: u32 = 20;
 const ADMIN: u32 = 80;
+const NOBODY: u32 = 65534;
 
 struct FakeHost {
     accounts: Accounts,
@@ -98,6 +99,7 @@ fn name(id: u32) -> Text {
         MALLORY => "mallory",
         STAFF => "staff",
         ADMIN => "admin",
+        NOBODY => "nobody",
         _ => "other",
     }
     .into()
@@ -207,6 +209,40 @@ fn each_row_refuses_the_entry_that_another_person_can_change() {
             ("/opt/tools".to_owned(), cause)
         );
     }
+}
+
+#[test]
+fn a_root_without_an_owner_in_the_user_namespace_passes_only_when_nobody_else_can_write_it() {
+    let mut host = tools();
+    host.put("/", folder(NOBODY, NOBODY, 0o755));
+    assert_eq!(check("/opt/tools/run", &mut host), Ok(()));
+
+    for (root, cause) in [
+        (folder(NOBODY, NOBODY, 0o777), Cause::OtherUsers),
+        (folder(NOBODY, STAFF, 0o775), Cause::Group("staff".into())),
+        (
+            UnixEntry {
+                acl_writers: vec![Principal::User("mallory".into())],
+                ..folder(NOBODY, NOBODY, 0o755)
+            },
+            Cause::Acl("user mallory".into()),
+        ),
+    ] {
+        let mut host = tools();
+        host.put("/", root);
+        assert_eq!(
+            refusal(&mut host, "/opt/tools/run"),
+            ("/".to_owned(), cause)
+        );
+    }
+
+    let mut host = tools();
+    host.put("/", folder(NOBODY, NOBODY, 0o755));
+    host.put("/opt", folder(NOBODY, NOBODY, 0o755));
+    assert_eq!(
+        refusal(&mut host, "/opt/tools/run"),
+        ("/opt".to_owned(), Cause::Owner("nobody".into()))
+    );
 }
 
 #[test]

@@ -12,9 +12,11 @@ let
   inherit (pkgs) lib;
   root = ../..;
   # perl starts each program of the conformance harness, kill stops it, and
-  # the filter scripts of the cases call cat, sed, tr and python3.
+  # the scripts of the cases and of the harness tests call cat, grep, sed, tr
+  # and python3.
   harnessTools = [
     pkgs.coreutils
+    pkgs.gnugrep
     pkgs.gnused
     pkgs.perl
     pkgs.procps
@@ -52,9 +54,13 @@ pkgs.rustPlatform.buildRustPackage {
     cargo test --frozen --workspace --no-fail-fast
     runHook postCheck
   '';
+  # The bash of stdenv has no programmable completion, which the completion
+  # test needs. rustc links WebAssembly with the lld of its own LLVM.
   nativeCheckInputs = harnessTools ++ [
+    pkgs.bashInteractive
     pkgs.curl
     pkgs.git
+    pkgs.rustc.llvmPackages.lld
   ];
   env.WEAVON_HARNESS_PATH = lib.makeBinPath harnessTools;
   preCheck = ''

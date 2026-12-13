@@ -573,9 +573,12 @@ mod tests {
         std::env::temp_dir().join(format!("weavon-harness-exec-{name}-{}", std::process::id()))
     }
 
+    /// The program runs with the name `pandoc`. Bash ignores that name, but
+    /// a multi-call shell such as the BusyBox `/bin/sh` of the Nix build
+    /// sandbox looks for a tool with it.
     fn shell(timeout_ms: u64) -> Result<Program, String> {
         Ok(Program {
-            binary: "/bin/sh".into(),
+            binary: system_tool("bash", "/bin/bash"),
             timeout: Duration::from_millis(timeout_ms),
             ghcrts: None,
             launcher: Launcher::from_env()?,
@@ -584,6 +587,12 @@ mod tests {
 
     fn sh(script: &str) -> Vec<String> {
         vec!["-c".to_owned(), script.to_owned()]
+    }
+
+    /// The `env` of a multi-call coreutils also looks for a tool with the
+    /// name `pandoc`, so perl prints the environment.
+    fn print_env() -> [String; 2] {
+        ["-e", r#"print "$_=$ENV{$_}\n" for sort keys %ENV"#].map(str::to_owned)
     }
 
     #[test]
@@ -701,11 +710,13 @@ mod tests {
     fn the_launcher_adds_no_variables_to_the_child_environment() {
         let dir = work_dir("fixed-env");
         let program = Program {
-            binary: system_tool("env", "/usr/bin/env"),
+            binary: system_tool("perl", "/usr/bin/perl"),
             ..shell(20_000).unwrap()
         };
         let path = program.launcher.path.to_str().unwrap().to_owned();
-        let outcome = program.run(&[], b"", &BTreeMap::new(), &dir).unwrap();
+        let outcome = program
+            .run(&print_env(), b"", &BTreeMap::new(), &dir)
+            .unwrap();
         let stdout = String::from_utf8(outcome.stdout_bytes().unwrap()).unwrap();
         let mut variables: Vec<_> = stdout.lines().collect();
         variables.sort_unstable();
@@ -738,11 +749,13 @@ mod tests {
         );
         stage_file(&perl, script.as_bytes()).unwrap();
         let program = Program {
-            binary: system_tool("env", "/usr/bin/env"),
+            binary: system_tool("perl", "/usr/bin/perl"),
             launcher: Launcher::new(tools.0.clone().into_os_string()).unwrap(),
             ..shell(20_000).unwrap()
         };
-        let outcome = program.run(&[], b"", &BTreeMap::new(), &dir).unwrap();
+        let outcome = program
+            .run(&print_env(), b"", &BTreeMap::new(), &dir)
+            .unwrap();
         let stdout = String::from_utf8(outcome.stdout_bytes().unwrap()).unwrap();
         let path = format!("PATH={}", tools.0.display());
         assert!(stdout.lines().any(|line| line == path), "{stdout}");

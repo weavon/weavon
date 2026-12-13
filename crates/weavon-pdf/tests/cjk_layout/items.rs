@@ -561,7 +561,7 @@ fn gap6_complex_cjk_documents_zh_cn_zh_tw_ja_jp_ko_kr_real_and_synthetic() {
         let missing = ctx
             .diagnostics()
             .iter()
-            .filter(|diag| diag.code == "W_PDF_MISSING_GLYPHS")
+            .filter(|diag| diag.code == "W_PDF_GLYPH_MISSING")
             .count();
         assert_eq!(
             missing,
@@ -1305,7 +1305,7 @@ fn item7_bracket_compression_uses_gpos_and_em_box_across_default_fonts() {
         let missing = ctx
             .diagnostics()
             .iter()
-            .any(|diag| diag.code == "W_PDF_MISSING_GLYPHS");
+            .any(|diag| diag.code == "W_PDF_GLYPH_MISSING");
         if !missing {
             check_steps(&format!("default_{lang}"), &pdf, 11.0);
         }
@@ -1677,7 +1677,7 @@ fn item9_default_no_option_font_selection_for_all_four_cjk_languages() {
         let missing = ctx
             .diagnostics()
             .iter()
-            .filter(|d| d.code == "W_PDF_MISSING_GLYPHS")
+            .filter(|d| d.code == "W_PDF_GLYPH_MISSING")
             .count();
 
         if lang == "ja" && has_macos_hiragino {

@@ -521,20 +521,11 @@ fn nested(kind: &str, levels: usize) -> Vec<Block> {
     vec![para(vec![inline])]
 }
 
-/// Stack size for small-stack recursion tests: 2 MB on Unix and release
-/// builds, 8 MB on unoptimized Windows MSVC debug builds where x64 frames are
-/// larger.
-const SMALL_STACK: usize = if cfg!(all(windows, debug_assertions)) {
-    8 << 20
-} else {
-    2 << 20
-};
-
-/// Renders on a thread with a 2 MB stack and the default limits. The tree
+/// Renders on a thread with a small stack and the default limits. The tree
 /// is not dropped, so that its recursive drop does not count.
 fn render_on_small_stack(blocks: Vec<Block>) -> Result<Text> {
     std::thread::Builder::new()
-        .stack_size(SMALL_STACK)
+        .stack_size(crate::SMALL_STACK)
         .spawn(move || render_owned(blocks))
         .unwrap()
         .join()
@@ -585,7 +576,7 @@ fn the_default_limit_is_safe_on_a_small_stack() {
     // past it: the writer gives output or the depth error, never a stack overflow.
     for kind in KINDS {
         let deepest_ok = std::thread::Builder::new()
-            .stack_size(SMALL_STACK)
+            .stack_size(crate::SMALL_STACK)
             .spawn(move || {
                 let mut deepest = 0;
                 for levels in 1..=130 {
@@ -976,7 +967,7 @@ fn native_callouts_and_changes_are_safe_on_a_small_stack() {
     }
     for callouts in [true, false] {
         let (deepest_ok, deep_error) = std::thread::Builder::new()
-            .stack_size(SMALL_STACK)
+            .stack_size(crate::SMALL_STACK)
             .spawn(move || {
                 let mut deepest = 0;
                 for levels in 1..=130 {

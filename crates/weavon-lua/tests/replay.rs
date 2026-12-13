@@ -477,6 +477,10 @@ fn replay(cases: &str, expected_text: &str, minimum: usize, configure: fn(&mut F
             let record = expected
                 .get(&(name.to_string(), doc_name.to_string()))
                 .unwrap_or_else(|| panic!("{name} {doc_name}: no oracle result is recorded"));
+            if *name == "system-processes" && !cat_starts_without_a_path() {
+                eprintln!("I-SETUP-03: {name} {doc_name} skipped, no /bin/cat or /usr/bin/cat");
+                continue;
+            }
             let (exit, text) = run(name, source, doc_name, doc, configure);
             let result = (exit, normalize_platform(&text));
             runs += 1;
@@ -531,6 +535,16 @@ fn replay(cases: &str, expected_text: &str, minimum: usize, configure: fn(&mut F
         failures.len(),
         failures.join("\n")
     );
+}
+
+/// I-SETUP-03: true when a program without a `PATH` can start `cat`, as the
+/// probe `command nil input opts` of `system-processes` expects. The Nix
+/// build sandbox has no `/bin/cat` and no `/usr/bin/cat`.
+fn cat_starts_without_a_path() -> bool {
+    !cfg!(unix)
+        || ["/bin/cat", "/usr/bin/cat"]
+            .iter()
+            .any(|path| std::path::Path::new(path).exists())
 }
 
 /// LIM-283: the probes of `tests/replay/system.txt` that run POSIX shell text

@@ -683,7 +683,7 @@ mod tests {
         Block::header(1, Attr::new("h", Vec::new(), Vec::new()), content)
     }
 
-    /// Writes on a thread with a 2 MB stack and the default limits, with a
+    /// Writes on a thread with a small stack and the default limits, with a
     /// template and `--toc`. The thread builds the input and forgets it
     /// after the write: its recursive drop is not part of the writer.
     fn write_on_small_stack(
@@ -691,13 +691,8 @@ mod tests {
         levels: usize,
         version: Version,
     ) -> std::result::Result<weavon_core::Text, String> {
-        let stack_size = if cfg!(all(windows, debug_assertions)) {
-            8 << 20
-        } else {
-            2 << 20
-        };
         std::thread::Builder::new()
-            .stack_size(stack_size)
+            .stack_size(crate::SMALL_STACK)
             .spawn(move || {
                 let mut options = WriterOptions::default();
                 options.table_of_contents = true;
