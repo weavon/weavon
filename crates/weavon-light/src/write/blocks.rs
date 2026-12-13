@@ -136,6 +136,9 @@ impl<'a, 'd> State<'a, 'd> {
             Block::Para(xs) if f == Textile && self.textile_definition => {
                 literal("<p>") + self.inlines(xs)? + literal("</p>")
             }
+            Block::Plain(xs) | Block::Para(xs) if f == Muse && muse_empty(xs) => {
+                literal("<verbatim></verbatim>")
+            }
             Block::Plain(xs) | Block::Para(xs) => self.inlines(xs)?,
             Block::Header(b) => {
                 let (level, attr, xs) = &**b;
@@ -183,7 +186,12 @@ impl<'a, 'd> State<'a, 'd> {
                     let prev_line_block = std::mem::replace(&mut self.muse_line_block, true);
                     let mut docs = Vec::new();
                     for xs in lines {
-                        docs.push(literal("> ") + layout::nowrap(self.inlines(xs)?));
+                        let line = if muse_empty(xs) {
+                            literal("<verbatim></verbatim>")
+                        } else {
+                            self.inlines(xs)?
+                        };
+                        docs.push(literal("> ") + layout::nowrap(line));
                     }
                     self.muse_single_line = prev;
                     self.muse_line_block = prev_line_block;
@@ -320,7 +328,11 @@ impl<'a, 'd> State<'a, 'd> {
             self.charge_generated(markers)?;
         }
         let prev = std::mem::replace(&mut self.muse_single_line, self.format == Format::Muse);
-        let doc = self.inlines(xs)?;
+        let doc = if self.format == Format::Muse && muse_empty(xs) {
+            literal("<verbatim></verbatim>")
+        } else {
+            self.inlines(xs)?
+        };
         self.muse_single_line = prev;
         let title = if matches!(self.format, Format::Haddock | Format::Muse) {
             let mut rendered = self.render_unwrapped(&layout::nowrap(doc))?;
@@ -555,6 +567,13 @@ pub(super) fn textile_note_spacing(last: Option<&Block>, compact: bool) -> usize
         }
         _ => 2,
     }
+}
+
+/// Tells whether Muse inlines write nothing, so Pandoc marks the line with an
+/// empty `<verbatim>` tag.
+fn muse_empty(xs: &[Inline]) -> bool {
+    xs.iter()
+        .all(|x| matches!(x, Inline::Str(text) if text.is_empty()))
 }
 
 pub(super) fn textile_native_code(code: &str) -> bool {
