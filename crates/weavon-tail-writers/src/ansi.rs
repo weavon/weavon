@@ -138,7 +138,8 @@ fn ends_with_line_break(mut blocks: &[Block]) -> bool {
             | Block::OrderedList(..)
             | Block::DefinitionList(_)
             | Block::CodeBlock(..)
-            | Block::BlockQuote(_),
+            | Block::BlockQuote(_)
+            | Block::HorizontalRule,
         ) => true,
         Some(Block::Plain(items) | Block::Para(items)) => inlines_end_with_line_break(items),
         Some(Block::BulletList(items)) => {
@@ -157,18 +158,6 @@ fn ends_with_line_break(mut blocks: &[Block]) -> bool {
         Some(Block::Table(table)) => ends_with_line_break(&table.caption.long),
         _ => false,
     }
-}
-
-/// Tells whether the first block, looking inside divs, is a quote or a rule,
-/// which a bullet item starts on the line after its marker.
-fn starts_with_quote_or_rule(mut blocks: &[Block]) -> bool {
-    while let Some(Block::Div(b)) = blocks.first() {
-        blocks = &b.1;
-    }
-    matches!(
-        blocks.first(),
-        Some(Block::BlockQuote(_) | Block::HorizontalRule)
-    )
 }
 
 fn inlines_end_with_line_break(items: &[Inline]) -> bool {
@@ -281,7 +270,7 @@ impl Renderer<'_> {
         };
         self.blocks(rest)
             + match last {
-                Block::BlockQuote(inner) => prefixed("│ ", self.chomped(inner)),
+                Block::BlockQuote(inner) => cr() + prefixed("│ ", self.chomped(inner)),
                 Block::Div(b) => self.chomped(&b.1),
                 other => chomp(self.block(other)),
             }
@@ -321,8 +310,8 @@ impl Renderer<'_> {
                 let (attr, code) = &**b;
                 self.code_block(attr, code)
             }
-            Block::BlockQuote(blocks) => prefixed("│ ", self.chomped(blocks)) + blankline(),
-            Block::HorizontalRule => text("────────────────────") + blankline(),
+            Block::BlockQuote(blocks) => cr() + prefixed("│ ", self.chomped(blocks)) + blankline(),
+            Block::HorizontalRule => blankline() + text("────────────────────") + blankline(),
             Block::BulletList(items) => self.list(None, items),
             Block::OrderedList(b) => {
                 let (attrs, items) = &**b;
@@ -420,14 +409,12 @@ impl Renderer<'_> {
         hcat(items.iter().zip(markers).map(|(item, marker)| {
             let marker = rblock(width, text(marker));
             let body = chomp(self.blocks(item));
-            if matches!(item.first(), Some(Block::Plain(_) | Block::Para(_))) {
-                hang(indent, marker + space(), body) + blankline()
-            } else if !starts_with_quote_or_rule(item) {
-                // An item starts any other block on the marker line.
-                hang(indent, marker + literal(" "), body) + blankline()
+            let gap = if matches!(item.first(), Some(Block::Plain(_) | Block::Para(_))) {
+                space()
             } else {
-                marker + literal(" ") + cr() + nest(indent, body) + blankline()
-            }
+                literal(" ")
+            };
+            hang(indent, marker + gap, body) + blankline()
         }))
     }
 
