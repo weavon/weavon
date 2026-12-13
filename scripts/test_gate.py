@@ -2018,6 +2018,20 @@ class PackagePlantedFaultTests(GateTestCase):
             reason = self.assertFails(gate.check_npm_package(gate.GateContext(root=root, profile="publish-npm")))
         self.assertIn("weavon_wasm.wasm is missing", reason)
 
+    @planted_fault("npm-package")
+    def test_planted_fault_npm_package_names_the_failing_test(self) -> None:
+        stdout = "not ok 33 - works from a copy\n  error: 'cannot copy a directory'\n" + "# pass 49\n" * 100
+        failure = subprocess.CompletedProcess(["node"], 1, stdout=stdout, stderr="")
+        with tempfile.TemporaryDirectory(prefix="weavon-npm-") as tmp, \
+                mock.patch.object(shutil, "which", return_value="/bin/node"), \
+                mock.patch.object(gate.subprocess, "run", return_value=failure):
+            root = Path(tmp)
+            (root / "bindings/node").mkdir(parents=True)
+            (root / "bindings/node/weavon_wasm.wasm").write_bytes(b"")
+            reason = self.assertFails(gate.check_npm_package(gate.GateContext(root=root, profile="publish-npm")))
+        self.assertIn("not ok 33 - works from a copy", reason)
+        self.assertIn("cannot copy a directory", reason)
+
 
 class RepositoryPlantedFaultTests(GateTestCase):
     """The check runs its real code on a small copy of the repository with a seeded defect."""
