@@ -159,6 +159,18 @@ fn ends_with_line_break(mut blocks: &[Block]) -> bool {
     }
 }
 
+/// Tells whether the first block, looking inside divs, is a quote or a rule,
+/// which a bullet item starts on the line after its marker.
+fn starts_with_quote_or_rule(mut blocks: &[Block]) -> bool {
+    while let Some(Block::Div(b)) = blocks.first() {
+        blocks = &b.1;
+    }
+    matches!(
+        blocks.first(),
+        Some(Block::BlockQuote(_) | Block::HorizontalRule)
+    )
+}
+
 fn inlines_end_with_line_break(items: &[Inline]) -> bool {
     match items.last() {
         Some(Inline::LineBreak) => true,
@@ -410,16 +422,11 @@ impl Renderer<'_> {
             let body = chomp(self.blocks(item));
             if matches!(item.first(), Some(Block::Plain(_) | Block::Para(_))) {
                 hang(indent, marker + space(), body) + blankline()
+            } else if !starts_with_quote_or_rule(item) {
+                // An item starts any other block on the marker line.
+                hang(indent, marker + literal(" "), body) + blankline()
             } else {
-                marker
-                    + if attrs.is_some() {
-                        literal(" ")
-                    } else {
-                        space()
-                    }
-                    + cr()
-                    + nest(indent, body)
-                    + blankline()
+                marker + literal(" ") + cr() + nest(indent, body) + blankline()
             }
         }))
     }
