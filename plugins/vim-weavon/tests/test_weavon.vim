@@ -85,14 +85,14 @@ call s:check('convert keeps the embedded engine', s:same(s:last().args[-2:],
 unlet g:weavon_pdf_args
 
 call weavon#preview(0, '')
-call s:check('preview starts the live server', s:same(s:last().args,
-      \ ['preview', s:name, '--format', 'html', '--port', '8765', '--open']))
+call s:check('preview starts the live server on a free port', s:same(s:last().args,
+      \ ['preview', s:name, '--format', 'html', '--port', '0', '--open']))
 call s:check('preview runs in the folder of the file',
       \ s:last().opts.cwd ==# fnamemodify(s:name, ':h'))
 
 call weavon#preview(0, 'pdf')
 call s:check('preview accepts the PDF format', s:same(s:last().args,
-      \ ['preview', s:name, '--format', 'pdf', '--port', '8765', '--open']))
+      \ ['preview', s:name, '--format', 'pdf', '--port', '0', '--open']))
 
 let g:weavon_preview_port = 9000
 let g:weavon_preview_open = 0
@@ -268,6 +268,106 @@ let s:count = len(g:calls)
 call weavon#preview(0, '')
 call s:check('preview needs a file name',
       \ len(g:calls) == s:count && s:message_text() =~# 'save the buffer')
+
+function! s:wait(Ready, ms) abort
+  let start = reltime()
+  while !a:Ready() && reltimefloat(reltime(start)) * 1000.0 < a:ms
+    sleep 20m
+  endwhile
+  return a:Ready()
+endfunction
+
+function! s:log_lines(path) abort
+  return filereadable(a:path) ? readfile(a:path) : []
+endfunction
+
+function! s:logged(path, pattern) abort
+  return !empty(filter(s:log_lines(a:path), {_, line -> line =~# a:pattern}))
+endfunction
+
+if has('unix') && executable('python3')
+  execute 'source ' . fnameescape(s:root . '/autoload/weavon.vim')
+  let s:sid = getscriptinfo({'name': 'vim-weavon/autoload/weavon.vim'})[0].sid
+  let g:weavon_cmd = s:root . '/tests/fake_preview.py'
+  let g:weavon_preview_open = 0
+  let g:weavon_preview_sync = 1
+  let g:weavon_preview_args = []
+  let s:log_file = s:folder . '/preview.log'
+  let $WEAVON_FAKE_LOG = s:log_file
+  call writefile(['# Live', '', 'one', 'two', 'three', 'four', 'five'], s:folder . '/live.md')
+  execute 'edit! ' . fnameescape(s:folder . '/live.md')
+
+  let s:foreign_log = s:folder . '/foreign.log'
+  let s:foreign_err = []
+  let s:foreign = job_start([g:weavon_cmd, 'preview', 'other.md', '--port', '0'], {
+        \ 'env': {'WEAVON_FAKE_LOG': s:foreign_log},
+        \ 'err_cb': {channel, message -> add(s:foreign_err, message)},
+        \ })
+  call s:wait({-> !empty(s:foreign_err)}, 5000)
+  let s:foreign_port = str2nr(matchstr(get(s:foreign_err, 0, ''), ':\zs\d\+\ze/$'))
+
+  messages clear
+  let g:weavon_preview_port = s:foreign_port
+  call weavon#preview(0, '')
+  call s:wait({-> s:message_text() =~# 'Address already in use'}, 5000)
+  sleep 600m
+  call s:check('preview reports a port that another program holds',
+        \ s:foreign_port > 0 && s:message_text() =~# 'Address already in use')
+  call s:check('a failed preview prints no preview URL', s:message_text() !~# 'preview at')
+  call s:check('a failed preview never contacts the program on the port',
+        \ s:log_lines(s:foreign_log) ==# ['argv preview other.md --port 0'])
+  unlet g:weavon_preview_port
+
+  messages clear
+  call delete(s:log_file)
+  call weavon#preview(0, '')
+  call s:wait({-> s:logged(s:log_file, '^GET /cursor/events$')}, 5000)
+  let s:bound = str2nr(matchstr(s:message_text(), 'preview at http://127\.0\.0\.1:\zs\d\+\ze/'))
+  call s:check('preview asks weavon for a free port',
+        \ s:logged(s:log_file, '^argv preview .*live\.md --format html --port 0$'))
+  call s:check('preview prints the URL that weavon bound',
+        \ s:bound > 0 && s:bound != s:foreign_port)
+  call s:check('preview opens the event stream of its own server',
+        \ s:logged(s:log_file, '^GET /cursor/events$')
+        \ && s:log_lines(s:foreign_log) ==# ['argv preview other.md --port 0'])
+  call s:check('a preview cursor event moves the Vim cursor', s:wait({-> line('.') == 2}, 3000))
+
+  sleep 500m
+  for s:line in range(3, 7)
+    call weavon#preview_sync(s:line)
+    sleep 200m
+  endfor
+  call s:check('preview keeps each sync open until the server answers', s:wait({-> s:logged(s:log_file,
+        \ '^POST /sync {"line":7}$')}, 3000)
+        \ && len(filter(s:log_lines(s:log_file), {_, line -> line =~# '^POST /sync {"line":[3-7]}$'})) == 5)
+
+  call writefile([], s:log_file . '.exit')
+  call s:check('preview closes the event stream when weavon exits',
+        \ s:wait({-> s:logged(s:log_file, '^stream ')}, 6000)
+        \ && s:logged(s:log_file, '^stream closed by vim$'))
+  call delete(s:log_file . '.exit')
+
+  call weavon#preview_stop()
+  let s:channel = job_getchannel(s:foreign)
+  try
+    call call(printf('<SNR>%d_preview_on_sse', s:sid), [s:channel, "event: cursor\n\n"])
+    call call(printf('<SNR>%d_preview_sse_closed', s:sid), [s:channel])
+    call s:check('a late event stream callback after the preview stops is ignored', 1)
+  catch
+    call s:check('a late event stream callback after the preview stops is ignored: ' . v:exception, 0)
+  endtry
+
+  call delete(s:log_file)
+  call weavon#preview(0, '')
+  call s:wait({-> s:logged(s:log_file, '^GET /cursor/events$')}, 5000)
+  bwipeout!
+  call s:check('wiping out the buffer stops its preview',
+        \ s:wait({-> s:logged(s:log_file, '^stopped$')}, 3000))
+
+  call job_stop(s:foreign)
+else
+  call s:log('ok # skip because the preview server tests need Unix and python3')
+endif
 
 call delete(s:folder, 'rf')
 

@@ -56,7 +56,7 @@ let g:weavon_cmd = 'weavon'          " the program to run
 let g:weavon_lint_on_save = 1        " check Markdown, reStructuredText, Org, LaTeX and HTML after each write
 let g:weavon_pdf_args = []           " extra arguments for every PDF conversion
 let g:weavon_preview_args = []       " extra arguments for :WeavonPreview, for example ['-f', 'markdown+x_diagrams']
-let g:weavon_preview_port = 8765     " the local port of the preview server
+let g:weavon_preview_port = 0        " the local port of the preview server, 0 for a free port
 let g:weavon_preview_open = 1        " open the preview in the browser
 let g:weavon_preview_sync = 1        " sync the Vim cursor and window with the preview
 ```
@@ -69,7 +69,7 @@ call weavon#setup({'cmd': '/opt/weavon/bin/weavon', 'lint_on_save': 0})
 
 ## Live preview
 
-`:WeavonPreview` runs `weavon preview` for the current file in the background and opens the browser. The preview reloads when you save the file. Use `:WeavonPreview!` to write the buffer first, and `:WeavonPreviewStop` to stop the server.
+`:WeavonPreview` runs `weavon preview` for the current file in the background and opens the browser. The preview reloads when you save the file. Use `:WeavonPreview!` to write the buffer first, and `:WeavonPreviewStop` to stop the server. The server also stops when you wipe out the buffer.
 
 ```vim
 :WeavonPreview
@@ -81,7 +81,7 @@ call weavon#setup({'cmd': '/opt/weavon/bin/weavon', 'lint_on_save': 0})
 
 With `g:weavon_preview_sync` on (1 by default), a cursor move or window scroll in Vim scrolls the preview, and a preview scroll or Alt+Click moves the Vim window or cursor. `:WeavonPreviewSync` toggles it.
 
-The port is `g:weavon_preview_port` (8765 by default), and `g:weavon_preview_open` (1 by default) controls the browser. `g:weavon_preview_args` passes extra arguments to `weavon preview`. For example, Mermaid diagrams need the `x_diagrams` extension.
+The port is `g:weavon_preview_port`. The default 0 lets `weavon preview` choose a free port, and the plugin connects only to the address that the server reports. Set a port when you want a fixed address. If that port is in use, the plugin shows the error of `weavon preview` and does not connect. `g:weavon_preview_open` (1 by default) controls the browser. `g:weavon_preview_args` passes extra arguments to `weavon preview`. For example, Mermaid diagrams need the `x_diagrams` extension.
 
 ```vim
 let g:weavon_preview_args = ['-f', 'markdown+x_diagrams']
