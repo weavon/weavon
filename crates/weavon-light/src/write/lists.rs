@@ -53,11 +53,10 @@ impl<'a, 'd> State<'a, 'd> {
                     }
                 }
                 T2t => {
-                    // A t2t marker line is indented by the depth of its list,
-                    // while the lines that continue an item start at the margin.
-                    let indent = "  ".repeat(self.list.len().saturating_sub(1));
+                    let indent = 2 * (self.list.len() - 1);
+                    self.charge_generated(indent + 2)?;
                     let marker = if ordered.is_some() { "+ " } else { "- " };
-                    weavon_data::concat2(&indent, marker)
+                    format!("{:indent$}{marker}", "")
                 }
                 Opml => "- ".into(),
             };
@@ -81,13 +80,7 @@ impl<'a, 'd> State<'a, 'd> {
                 let nested = matches!(block, Block::BulletList(_) | Block::OrderedList(..));
                 if i == 0 {
                     item = if nested && self.format == T2t {
-                        // The nested list indents its own marker lines.
-                        let marker = if ordered.is_some() { "+" } else { "-" };
-                        let rendered = self.render_unwrapped(&body)?;
-                        let first = rendered.trim_start_matches(' ');
-                        let gap = rendered.len() - first.len();
-                        let start = weavon_data::concat3(marker, &" ".repeat(gap + 1), first);
-                        literal(weavon_data::concat2(&prefix[..prefix.len() - 2], &start))
+                        literal(prefix.as_str()) + body
                     } else if nested && self.format == Muse {
                         // A Muse list that opens an item starts on the marker line.
                         self.charge_generated(prefix.len())?;
@@ -136,8 +129,8 @@ impl<'a, 'd> State<'a, 'd> {
             }
             if blocks.is_empty() {
                 // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> keeps the space after the marker of an empty
-                // Textile item.
-                item = if self.format == Textile {
+                // Textile or txt2tags item.
+                item = if matches!(self.format, Textile | T2t) {
                     literal(prefix.as_str())
                 } else {
                     literal(prefix.trim_end())
@@ -150,6 +143,10 @@ impl<'a, 'd> State<'a, 'd> {
             };
         }
         self.list.pop();
+        if self.format == T2t && !self.list.is_empty() {
+            // A txt2tags list in an item ends without the space of an empty item.
+            out = layout::strip_suffix(out, " ").0;
+        }
         Ok(out)
     }
 

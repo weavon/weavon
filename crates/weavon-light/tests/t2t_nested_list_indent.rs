@@ -1,5 +1,4 @@
-//! Checks that the txt2tags writer indents the marker lines of a nested list
-//! by its depth and starts the lines that continue an item at the margin.
+//! Checks how the txt2tags writer lays out nested lists and empty items.
 
 use weavon_ast::{Attr, Block, Inline, ListAttributes, Meta, Pandoc};
 use weavon_core::{Context, WriterOptions};
@@ -78,6 +77,50 @@ fn t2t_writer_indents_a_nested_list_by_its_depth_like_pandoc() -> TestResult {
         (
             bullets(vec![vec![plain("a"), bullets(vec![vec![code]])]]),
             "- a\n  - ```\nx\n```\n",
+        ),
+    ];
+    for (block, expected) in cases {
+        assert_eq!(write(vec![block])?, expected);
+    }
+    Ok(())
+}
+
+#[test]
+fn t2t_writer_keeps_the_space_of_an_empty_item_unless_a_nested_list_ends_there() -> TestResult {
+    let div = |blocks| Block::Div(Box::new((Attr::default(), blocks)));
+    let cases = [
+        (bullets(vec![vec![]]), "- \n"),
+        (bullets(vec![vec![], vec![plain("a")]]), "- \n- a\n"),
+        (bullets(vec![vec![bullets(vec![vec![]])]]), "-   -\n"),
+        (
+            bullets(vec![vec![bullets(vec![vec![], vec![plain("a")]])]]),
+            "-   - \n  - a\n",
+        ),
+        (
+            bullets(vec![vec![plain("a"), bullets(vec![vec![], vec![]])]]),
+            "- a\n  - \n  -\n",
+        ),
+        (
+            bullets(vec![vec![bullets(vec![vec![bullets(vec![])]])]]),
+            "-   -\n",
+        ),
+        (
+            bullets(vec![vec![bullets(vec![vec![Block::Plain(vec![])]])]]),
+            "-   -\n",
+        ),
+        (
+            bullets(vec![
+                vec![bullets(vec![vec![], vec![bullets(vec![])]])],
+                vec![plain("z")],
+            ]),
+            "-   - \n  -\n- z\n",
+        ),
+        (
+            bullets(vec![
+                vec![div(vec![bullets(vec![vec![], vec![]])])],
+                vec![plain("z")],
+            ]),
+            "-   - \n  -\n- z\n",
         ),
     ];
     for (block, expected) in cases {

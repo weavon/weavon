@@ -22,6 +22,7 @@ weavon-data = { workspace = true }
 
 [dev-dependencies]
 serde_json = { workspace = true }
+weavon-alloc = { workspace = true }
 
 [lints]
 workspace = true
