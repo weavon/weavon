@@ -11,8 +11,9 @@ use weavon_core::shared::is_haskell_space;
 use weavon_core::shared::meta_context::meta_to_context;
 use weavon_core::{Context, FormatId, LogMessage, WrapOption, WriterOptions};
 use weavon_layout::{
-    Color, Doc, bg, blankline, bold, cblock, chomp, cr, fg, hang, hcat, hsep, italic, lblock, link,
-    literal, nest, nowrap, prefixed, rblock, space, strikeout, text, underlined, vcat, vfill, vsep,
+    Color, Doc, bg, blankline, blanklines, bold, cblock, chomp, cr, fg, hang, hcat, hsep, italic,
+    lblock, link, literal, nest, nowrap, prefixed, rblock, space, strikeout, text, underlined,
+    vcat, vfill, vsep,
 };
 use weavon_templates::Val;
 
@@ -380,10 +381,23 @@ impl Renderer<'_> {
                 None => {}
             }
         }
-        let lines = code
-            .split_terminator('\n')
-            .map(|line| fg(Color::Red, literal(line)));
-        nest(4, vcat(lines)) + blankline()
+        // Empty lines inside the code stay, as blank lines between the others.
+        let mut lines = Doc::default();
+        let mut empty = 0;
+        for line in code.split_terminator('\n') {
+            if line.is_empty() {
+                empty += 1;
+                continue;
+            }
+            if empty > 0 && !lines.is_empty() {
+                lines += blanklines(empty);
+            } else if !lines.is_empty() {
+                lines += cr();
+            }
+            empty = 0;
+            lines += fg(Color::Red, literal(line));
+        }
+        nest(4, lines) + blankline()
     }
 
     fn list(&mut self, attrs: Option<&ListAttributes>, items: &[Vec<Block>]) -> Doc {
