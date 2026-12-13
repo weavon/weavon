@@ -53,11 +53,11 @@ impl<'a, 'd> State<'a, 'd> {
                     }
                 }
                 T2t => {
-                    if ordered.is_some() {
-                        "+ ".into()
-                    } else {
-                        "- ".into()
-                    }
+                    // A t2t marker line is indented by the depth of its list,
+                    // while the lines that continue an item start at the margin.
+                    let indent = "  ".repeat(self.list.len().saturating_sub(1));
+                    let marker = if ordered.is_some() { "+ " } else { "- " };
+                    weavon_data::concat2(&indent, marker)
                 }
                 Opml => "- ".into(),
             };
@@ -80,7 +80,15 @@ impl<'a, 'd> State<'a, 'd> {
                 let body = self.block(block)?;
                 let nested = matches!(block, Block::BulletList(_) | Block::OrderedList(..));
                 if i == 0 {
-                    item = if nested && self.format == Muse {
+                    item = if nested && self.format == T2t {
+                        // The nested list indents its own marker lines.
+                        let marker = if ordered.is_some() { "+" } else { "-" };
+                        let rendered = self.render_unwrapped(&body)?;
+                        let first = rendered.trim_start_matches(' ');
+                        let gap = rendered.len() - first.len();
+                        let start = weavon_data::concat3(marker, &" ".repeat(gap + 1), first);
+                        literal(weavon_data::concat2(&prefix[..prefix.len() - 2], &start))
+                    } else if nested && self.format == Muse {
                         // A Muse list that opens an item starts on the marker line.
                         self.charge_generated(prefix.len())?;
                         layout::hang(prefix.len(), literal(prefix.as_str()), body)
@@ -102,7 +110,7 @@ impl<'a, 'd> State<'a, 'd> {
                         layout::hang(prefix.len(), literal(prefix.as_str()), body)
                     };
                 } else {
-                    let indent = if self.format == Textile || self.format == T2t && !nested {
+                    let indent = if matches!(self.format, Textile | T2t) {
                         0
                     } else {
                         prefix.len()
