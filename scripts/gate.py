@@ -2159,7 +2159,9 @@ def check_npm_package(ctx: GateContext) -> Result:
     ):
         proc = subprocess.run(argv, cwd=package, env=env, capture_output=True, text=True)
         if proc.returncode != 0:
-            return failed(f"{' '.join(argv[:2])} failed in bindings/node: {proc.stdout[-400:]!r} {proc.stderr[-400:]!r}")
+            failures = [line.strip() for line in proc.stdout.splitlines() if line.lstrip().startswith(("not ok ", "error: "))]
+            detail = "; ".join(failures) or proc.stdout[-400:]
+            return failed(f"{' '.join(argv[:2])} failed in bindings/node: {detail!r} {proc.stderr[-400:]!r}")
     proc = subprocess.run(["npm", "pack", "--dry-run"], cwd=package, capture_output=True, text=True)
     listing = proc.stdout + proc.stderr
     if proc.returncode != 0:
