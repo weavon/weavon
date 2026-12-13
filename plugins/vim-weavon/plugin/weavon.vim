@@ -20,6 +20,9 @@ endif
 let g:weavon_cmd = get(g:, 'weavon_cmd', 'weavon')
 let g:weavon_lint_on_save = get(g:, 'weavon_lint_on_save', 1)
 let g:weavon_pdf_args = get(g:, 'weavon_pdf_args', [])
+let g:weavon_preview_args = get(g:, 'weavon_preview_args', [])
+let g:weavon_preview_port = get(g:, 'weavon_preview_port', 8765)
+let g:weavon_preview_open = get(g:, 'weavon_preview_open', 1)
 
 call weavon#create_commands()
 call weavon#create_autocmd()

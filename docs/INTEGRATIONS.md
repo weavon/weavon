@@ -104,7 +104,7 @@ Add the plugin from `plugins/weavon.nvim` with lazy.nvim. It adds `:WeavonConver
 
 ## Vim
 
-Add the plugin from `plugins/vim-weavon` with vim-plug. It adds the same commands and shows lint findings as signs and in the quickfix list. The [plugin README](../plugins/vim-weavon/README.md) has the details. PDF styling uses `g:weavon_pdf_args`, the same options that `weavon` accepts.
+Add the plugin from `plugins/vim-weavon` with vim-plug. It adds the same commands and shows lint findings as signs and in the quickfix list. `:WeavonPreview` starts the live preview server for the current file, and `g:weavon_preview_args` passes extra arguments such as `-f markdown+x_diagrams`. The [plugin README](../plugins/vim-weavon/README.md) has the details. PDF styling uses `g:weavon_pdf_args`, the same options that `weavon` accepts.
 
 ```vim
 Plug 'weavon/weavon', {'rtp': 'plugins/vim-weavon'}

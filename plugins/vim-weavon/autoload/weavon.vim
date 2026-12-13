@@ -38,6 +38,9 @@ let s:diff_extensions = {
 let s:standalone = {'html': 1, 'latex': 1}
 let s:signs_ready = 0
 let s:engine_warned = 0
+let s:preview_job = 0
+let s:preview_token = 0
+let s:preview_stopping = 0
 
 function! s:notify(message, hl) abort
   execute 'echohl ' . (a:hl ==# '' ? 'None' : a:hl)
@@ -112,17 +115,18 @@ function! weavon#run(args, opts, on_exit) abort
   catch
     call s:error(printf('Weavon could not start %s. Install weavon or set g:weavon_cmd. %s',
           \ s:cmd(), v:exception))
-    return
+    return 0
   endtry
   if job_status(job) ==# 'fail'
     call s:error(printf('Weavon could not start %s. Install weavon or set g:weavon_cmd.', s:cmd()))
-    return
+    return 0
   endif
   let channel = job_getchannel(job)
   if type(a:opts.stdin) == type('') && a:opts.stdin !=# ''
     call ch_sendraw(channel, a:opts.stdin)
   endif
   call ch_close_in(channel)
+  return job
 endfunction
 
 function! s:failed(result) abort
@@ -289,6 +293,64 @@ function! weavon#fmt(buf) abort
         \ function('s:on_fmt', [buf, text, tick]))
 endfunction
 
+function! s:on_preview_exit(token, result) abort
+  if a:token != s:preview_token
+    return
+  endif
+  let s:preview_job = 0
+  if s:preview_stopping
+    let s:preview_stopping = 0
+    return
+  endif
+  if a:result.code != 0
+    call s:failed(a:result)
+  endif
+endfunction
+
+function! weavon#preview(buf, format) abort
+  let buf = a:buf <= 0 ? bufnr('%') : a:buf
+  let file = s:buf_file(buf)
+  if file ==# ''
+    return s:error('save the buffer before :WeavonPreview.')
+  endif
+  let format = a:format ==# '' ? 'html' : a:format
+  if index(['html', 'pdf', 'slides'], format) < 0
+    return s:error(printf('%s is not a preview format. Use html, pdf or slides.', format))
+  endif
+  if getbufvar(buf, '&modified')
+    call s:notify('the buffer has unsaved changes. The preview shows the saved file. Use :WeavonPreview! to write first.', 'WarningMsg')
+  endif
+  let path = fnamemodify(file, ':p')
+  let port = get(g:, 'weavon_preview_port', 8765)
+  let args = ['preview', path, '--format', format, '--port', string(port)]
+  if get(g:, 'weavon_preview_open', 1)
+    call add(args, '--open')
+  endif
+  call extend(args, get(g:, 'weavon_preview_args', []))
+  call weavon#preview_stop()
+  let s:preview_token += 1
+  let s:preview_stopping = 0
+  let s:preview_job = weavon#run(args, {'cwd': fnamemodify(path, ':h'), 'stdin': v:null},
+        \ function('s:on_preview_exit', [s:preview_token]))
+  if type(s:preview_job) == v:t_job
+    call s:notify(printf('preview at http://127.0.0.1:%d/', port), '')
+  endif
+endfunction
+
+function! weavon#preview_stop() abort
+  if type(s:preview_job) != v:t_job
+    let s:preview_job = 0
+    return
+  endif
+  let s:preview_stopping = 1
+  call job_stop(s:preview_job)
+  let s:preview_job = 0
+endfunction
+
+function! weavon#complete_preview(arglead, cmdline, cursorpos) abort
+  return filter(['html', 'pdf', 'slides'], 'stridx(v:val, a:arglead) == 0')
+endfunction
+
 function! s:on_convert(out, result) abort
   if a:result.code != 0
     return s:failed(a:result)
@@ -397,6 +459,17 @@ function! s:command_diff(...) abort
   endif
 endfunction
 
+function! s:command_preview(bang, ...) abort
+  let buf = bufnr('%')
+  if a:bang && getbufvar(buf, '&modified')
+    if s:buf_file(buf) ==# ''
+      return s:error('save the buffer before :WeavonPreview.')
+    endif
+    silent write
+  endif
+  call weavon#preview(buf, a:0 >= 1 ? a:1 : '')
+endfunction
+
 function! weavon#complete_convert(arglead, cmdline, cursorpos) abort
   let words = split(strpart(a:cmdline, 0, a:cursorpos), '\s\+')
   let limit = a:arglead ==# '' ? 1 : 2
@@ -413,6 +486,9 @@ function! weavon#create_commands() abort
   command! -nargs=0 WeavonLint call s:command_lint()
   command! -nargs=0 WeavonFmt call s:command_fmt()
   command! -nargs=+ -complete=file WeavonDiff call s:command_diff(<f-args>)
+  command! -nargs=? -bang -complete=customlist,weavon#complete_preview
+        \ WeavonPreview call s:command_preview(<bang>0, <f-args>)
+  command! -nargs=0 WeavonPreviewStop call weavon#preview_stop()
 endfunction
 
 function! weavon#create_autocmd() abort
@@ -425,6 +501,7 @@ function! weavon#create_autocmd() abort
             \ | call weavon#lint(str2nr(expand('<abuf>')), 0)
             \ | endif
     endif
+    autocmd VimLeavePre * call weavon#preview_stop()
   augroup END
 endfunction
 
@@ -437,6 +514,15 @@ function! weavon#setup(opts) abort
   endif
   if has_key(a:opts, 'pdf_args')
     let g:weavon_pdf_args = a:opts.pdf_args
+  endif
+  if has_key(a:opts, 'preview_args')
+    let g:weavon_preview_args = a:opts.preview_args
+  endif
+  if has_key(a:opts, 'preview_port')
+    let g:weavon_preview_port = a:opts.preview_port
+  endif
+  if has_key(a:opts, 'preview_open')
+    let g:weavon_preview_open = a:opts.preview_open
   endif
   call weavon#create_commands()
   call weavon#create_autocmd()

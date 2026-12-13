@@ -40,6 +40,9 @@ Set `encoding` to `utf-8` before you load the plugin, because the plugin refuses
 | `:WeavonLint` | Checks the buffer, shows each finding as a sign and in the quickfix list. |
 | `:WeavonFmt` | Rewrites the Markdown buffer in the canonical Weavon form. |
 | `:WeavonDiff {other_file} [format] [output]` | Compares the older file with the buffer and writes an HTML redline. The format can also be `docx`, `pdf` or `criticmarkup`. |
+| `:WeavonPreview [format]` | Starts the live preview server for the current file. The format is `html` (the default), `pdf` or `slides`. |
+| `:WeavonPreview! [format]` | Writes the buffer first, then starts the preview. |
+| `:WeavonPreviewStop` | Stops the preview server. |
 
 The output goes next to the source file, for example `notes.md` gives `notes.html`. A relative output name that you give starts at the current folder of Vim, as for `:write`. A buffer with unsaved changes works too, because the plugin sends the text of the buffer to `weavon`.
 
@@ -48,15 +51,35 @@ The output goes next to the source file, for example `notes.md` gives `notes.htm
 Set these in your `vimrc` before the plugin loads. The defaults are shown.
 
 ```vim
-let g:weavon_cmd = 'weavon'       " the program to run
-let g:weavon_lint_on_save = 1     " check Markdown, reStructuredText, Org, LaTeX and HTML after each write
-let g:weavon_pdf_args = []        " extra arguments for every PDF conversion
+let g:weavon_cmd = 'weavon'          " the program to run
+let g:weavon_lint_on_save = 1        " check Markdown, reStructuredText, Org, LaTeX and HTML after each write
+let g:weavon_pdf_args = []           " extra arguments for every PDF conversion
+let g:weavon_preview_args = []       " extra arguments for :WeavonPreview, for example ['-f', 'markdown+x_diagrams']
+let g:weavon_preview_port = 8765     " the local port of the preview server
+let g:weavon_preview_open = 1        " open the preview in the browser
 ```
 
 To change the options after the plugin loads, call `weavon#setup()`.
 
 ```vim
 call weavon#setup({'cmd': '/opt/weavon/bin/weavon', 'lint_on_save': 0})
+```
+
+## Live preview
+
+`:WeavonPreview` runs `weavon preview` for the current file in the background and opens the browser. The preview reloads when you save the file. Use `:WeavonPreview!` to write the buffer first, and `:WeavonPreviewStop` to stop the server.
+
+```vim
+:WeavonPreview
+:WeavonPreview pdf
+:WeavonPreview! slides
+:WeavonPreviewStop
+```
+
+The port is `g:weavon_preview_port` (8765 by default), and `g:weavon_preview_open` (1 by default) controls the browser. `g:weavon_preview_args` passes extra arguments to `weavon preview`. For example, Mermaid diagrams need the `x_diagrams` extension.
+
+```vim
+let g:weavon_preview_args = ['-f', 'markdown+x_diagrams']
 ```
 
 ## PDF styles

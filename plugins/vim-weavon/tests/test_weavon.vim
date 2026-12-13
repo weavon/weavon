@@ -58,6 +58,8 @@ call s:check('source reads a saved buffer by path', s:same(s:src.args, [s:name])
 call s:check('source uses no standard input for a saved buffer', s:src.stdin is v:null)
 call s:check('source runs in the folder of the file', s:src.cwd ==# fnamemodify(s:name, ':h'))
 call s:check('the plugin installs the save hook', exists('#weavon#BufWritePost'))
+call s:check('the plugin installs the preview commands',
+      \ exists(':WeavonPreview') == 2 && exists(':WeavonPreviewStop') == 2)
 
 set modified
 let s:src = weavon#source(bufnr('%'))
@@ -81,6 +83,48 @@ call weavon#convert('pdf', '')
 call s:check('convert keeps the embedded engine', s:same(s:last().args[-2:],
       \ ['--pdf-engine=embedded', '--pdf-preset=book']))
 unlet g:weavon_pdf_args
+
+call weavon#preview(0, '')
+call s:check('preview starts the live server', s:same(s:last().args,
+      \ ['preview', s:name, '--format', 'html', '--port', '8765', '--open']))
+call s:check('preview runs in the folder of the file',
+      \ s:last().opts.cwd ==# fnamemodify(s:name, ':h'))
+
+call weavon#preview(0, 'pdf')
+call s:check('preview accepts the PDF format', s:same(s:last().args,
+      \ ['preview', s:name, '--format', 'pdf', '--port', '8765', '--open']))
+
+let g:weavon_preview_port = 9000
+let g:weavon_preview_open = 0
+let g:weavon_preview_args = ['-f', 'markdown+x_diagrams']
+call weavon#preview(0, 'slides')
+call s:check('preview passes its options and extra arguments', s:same(s:last().args,
+      \ ['preview', s:name, '--format', 'slides', '--port', '9000',
+      \  '-f', 'markdown+x_diagrams']))
+unlet g:weavon_preview_port g:weavon_preview_open g:weavon_preview_args
+
+let s:count = len(g:calls)
+call weavon#preview(0, 'nope')
+call s:check('preview refuses an unknown format',
+      \ len(g:calls) == s:count && s:message_text() =~# 'preview format')
+
+set modified
+call weavon#preview(0, '')
+call s:check('preview warns about unsaved changes', s:message_text() =~# 'unsaved changes')
+set nomodified
+
+call s:check('preview completion offers the formats',
+      \ s:same(weavon#complete_preview('p', 'WeavonPreview p', 15), ['pdf']))
+
+call setline(1, '# Changed')
+set modified
+WeavonPreview! html
+call s:check('preview! writes the buffer first',
+      \ readfile(s:name)[0] ==# '# Changed' && !&modified)
+call setline(1, ['# A', '', 'text'])
+set nomodified
+call weavon#preview_stop()
+call s:check('preview_stop is safe when no server runs', 1)
 
 set modified
 call weavon#convert('html', '')
@@ -199,6 +243,12 @@ call s:check('setup changes the program and removes the save hook',
       \ g:weavon_cmd ==# 'weavon-custom' && !exists('#weavon#BufWritePost'))
 call s:check('setup sets the PDF style arguments',
       \ s:same(g:weavon_pdf_args, ['--pdf-preset=book']))
+
+enew
+let s:count = len(g:calls)
+call weavon#preview(0, '')
+call s:check('preview needs a file name',
+      \ len(g:calls) == s:count && s:message_text() =~# 'save the buffer')
 
 call delete(s:folder, 'rf')
 
