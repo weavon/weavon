@@ -80,7 +80,11 @@ impl<'a, 'd> State<'a, 'd> {
                 let body = self.block(block)?;
                 let nested = matches!(block, Block::BulletList(_) | Block::OrderedList(..));
                 if i == 0 {
-                    item = if nested {
+                    item = if nested && self.format == Muse {
+                        // A Muse list that opens an item starts on the marker line.
+                        self.charge_generated(prefix.len())?;
+                        layout::hang(prefix.len(), literal(prefix.as_str()), body)
+                    } else if nested {
                         literal(prefix.trim_end()).above(body)
                     } else if self.format == Textile {
                         literal(prefix.as_str()) + body
