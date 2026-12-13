@@ -159,26 +159,7 @@ impl<'a, 'd> State<'a, 'd> {
             }
             Block::RawBlock(b) => {
                 let (format, text) = &**b;
-                if f == Muse {
-                    let end = if text.is_empty() || text.ends_with('\n') {
-                        "</literal>"
-                    } else {
-                        "\n</literal>"
-                    };
-                    literal(weavon_data::concat5(
-                        "<literal style=\"",
-                        format.as_str(),
-                        "\">\n",
-                        text,
-                        end,
-                    ))
-                } else if format.as_str() == FormatId::Html && f == Textile
-                    || Format::get(format.as_str()) == Some(f)
-                {
-                    literal(text)
-                } else {
-                    Doc::default()
-                }
+                raw_block(f, format.as_str(), text)
             }
             Block::LineBlock(lines) => {
                 if f == Muse {
@@ -580,6 +561,31 @@ pub(super) fn textile_note_spacing(last: Option<&Block>, compact: bool) -> usize
 
 /// Tells whether Muse inlines write nothing, so Pandoc marks the line with an
 /// empty `<verbatim>` tag.
+fn raw_block(f: Format, format: &str, text: &str) -> Doc {
+    if f == Format::Muse {
+        let end = if text.is_empty() || text.ends_with('\n') {
+            "</literal>"
+        } else {
+            "\n</literal>"
+        };
+        literal(weavon_data::concat5(
+            "<literal style=\"",
+            format,
+            "\">\n",
+            text,
+            end,
+        ))
+    } else if f == Format::T2t && format.eq_ignore_ascii_case(FormatId::Html.as_str()) {
+        // Lists and definitions write their blocks one at a time, so a raw
+        // HTML block there is tagged here, with its text as is.
+        literal(weavon_data::concat3("\"\"\"\n", text, "\n\"\"\""))
+    } else if format == FormatId::Html && f == Format::Textile || Format::get(format) == Some(f) {
+        literal(text)
+    } else {
+        Doc::default()
+    }
+}
+
 fn muse_empty(xs: &[Inline]) -> bool {
     xs.iter()
         .all(|x| matches!(x, Inline::Str(text) if text.is_empty()))
