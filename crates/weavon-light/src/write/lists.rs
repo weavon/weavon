@@ -89,6 +89,9 @@ impl<'a, 'd> State<'a, 'd> {
                         literal(prefix.trim_end()).above(body)
                     } else if self.format == Textile {
                         literal(prefix.as_str()) + body
+                    } else if self.format == T2t && matches!(block, Block::HorizontalRule) {
+                        // A txt2tags rule needs a line of its own.
+                        literal(prefix.as_str()).above(body)
                     } else if self.format == T2t {
                         let rendered = self.render_unwrapped(&body)?;
                         let trimmed = rendered.trim_end_matches([' ', '\n']);
@@ -115,7 +118,8 @@ impl<'a, 'd> State<'a, 'd> {
                     let after_plain = self.format == Muse
                         && !muse_blank_before(block)
                         && blocks.get(i - 1).is_some_and(ends_plain);
-                    item = if self.format == T2t
+                    let t2t_rule = self.format == T2t && matches!(block, Block::HorizontalRule);
+                    item = if self.format == T2t && !t2t_rule
                         || after_plain
                         || nested
                             && !(matches!(self.format, Muse | Vimdoc)
