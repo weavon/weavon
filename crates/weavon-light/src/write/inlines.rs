@@ -697,8 +697,10 @@ fn muse_code(s: &str) -> String {
     }
 }
 
+/// Tells whether a Muse word needs `<verbatim>`, because it holds markup
+/// characters or a `::` that would read as a definition.
 fn muse_verbatim(text: &str) -> bool {
-    text.contains(['*', '=', '#', '<', '|'])
+    text.contains(['*', '=', '#', '<', '|']) || text.contains("::")
 }
 
 fn escape(format: Format, s: &str) -> Cow<'_, str> {
