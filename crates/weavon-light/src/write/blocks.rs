@@ -384,8 +384,6 @@ impl<'a, 'd> State<'a, 'd> {
             }
             Format::Vimdoc => {
                 self.charge_generated(self.columns.saturating_mul(2))?;
-                let default = weavon_core::shared::auto_identifier(xs, self.options.extensions);
-                let id = if id.is_empty() { &default } else { id };
                 let level = clamped_level;
                 let title = if level == 3 {
                     let mut title = Doc::default();
@@ -409,7 +407,14 @@ impl<'a, 'd> State<'a, 'd> {
                 } else {
                     title
                 };
-                let body = self.vim_tag(&title, id, false);
+                // Only an explicit id becomes a tag. Without one, the title is
+                // padded to the width a tag would end at.
+                let body = if id.is_empty() {
+                    let gap = (self.columns + 2).saturating_sub(title.chars().count());
+                    weavon_data::concat2(&title, &" ".repeat(gap.max(1)))
+                } else {
+                    self.vim_tag(&title, id, false)
+                };
                 match level {
                     1 => weavon_data::concat3(&("=".repeat(self.columns)), "\n", &body),
                     2 => weavon_data::concat3(&("-".repeat(self.columns)), "\n", &body),
