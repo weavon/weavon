@@ -650,13 +650,23 @@ mod tests {
         });
     }
 
+    /// Bash and perl write a warning to stderr when the locale that the
+    /// launcher sets is not installed, as in the Nix build sandbox. Python
+    /// does not, so this test also shows that the launcher writes nothing.
     #[test]
     fn captures_output_exit_code_and_stdin() {
         let dir = work_dir("basic");
-        let outcome = shell(20_000)
-            .unwrap()
+        let program = Program {
+            binary: system_tool("python3", "/usr/bin/python3"),
+            ..shell(20_000).unwrap()
+        };
+        let script = "import sys
+sys.stdout.buffer.write(sys.stdin.buffer.read())
+sys.stderr.write('err\\n')
+sys.exit(7)";
+        let outcome = program
             .run(
-                &sh("cat; echo err >&2; exit 7"),
+                &["-c", script].map(str::to_owned),
                 b"in\n",
                 &BTreeMap::new(),
                 &dir,
@@ -732,7 +742,6 @@ mod tests {
                 "WEAVON_COMPAT=pandoc-3.14".to_owned(),
             ]
         );
-        assert!(outcome.stderr_bytes().is_empty());
         fs::remove_dir_all(&dir).unwrap();
     }
 
