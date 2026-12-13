@@ -31,6 +31,10 @@ import published_release  # noqa: E402
 import site_data as D  # noqa: E402
 
 
+def binary_size_mb() -> str:
+    return check_facts.build_fact_tokens(D._REPO)["binary_size_mb"].value
+
+
 def _copy_file(src_root: Path, dst_root: Path, rel: str) -> None:
     src = src_root / rel
     dst = dst_root / rel
@@ -267,7 +271,7 @@ class TestSingleSourceFacts(unittest.TestCase):
         """Point 1: drifting a bound span fails check; rewrite_repo restores it from the source."""
         self._mutate_file(
             "README.md",
-            lambda text: text.replace("<!-- fact:binary_size_mb -->8.98 MB<!-- /fact -->", "<!-- fact:binary_size_mb -->9.00 MB<!-- /fact -->", 1),
+            lambda text: text.replace(f"<!-- fact:binary_size_mb -->{binary_size_mb()}<!-- /fact -->", "<!-- fact:binary_size_mb -->9.00 MB<!-- /fact -->", 1),
         )
         _, findings = check_facts.check_repo(self.tmp_root)
         stale = [f for f in findings if f.status == "stale" and f.path == "README.md" and f.fact == "binary_size_mb"]
@@ -283,7 +287,7 @@ class TestSingleSourceFacts(unittest.TestCase):
         """Point 1: unknown fact keys and unclosed markers fail check."""
         self._mutate_file(
             "docs/INTEGRATIONS.md",
-            lambda text: text + "\n<!-- fact:no_such_key -->123<!-- /fact -->\n<!-- fact:binary_size_mb -->8.98 MB\n",
+            lambda text: text + f"\n<!-- fact:no_such_key -->123<!-- /fact -->\n<!-- fact:binary_size_mb -->{binary_size_mb()}\n",
         )
         _, findings = check_facts.check_repo(self.tmp_root)
         stale = [f for f in findings if f.status == "stale" and f.path == "docs/INTEGRATIONS.md"]
@@ -466,7 +470,7 @@ class TestSingleSourceFacts(unittest.TestCase):
             ("ver_20_og_card_76_out", "site/assets/og-card.svg", "77 out", "76 out"),
             ("ver_21_readme_lua_bound", "README.md", "<!-- fact:lua_of -->468 of 468<!-- /fact -->", "<!-- fact:lua_of -->460 of 468<!-- /fact -->"),
             ("ver_22_readme_hl_bound", "README.md", "<!-- fact:highlight_languages -->194<!-- /fact -->", "<!-- fact:highlight_languages -->190<!-- /fact -->"),
-            ("ver_23_manifest_926", "site/manifest.webmanifest", "binary is 8.98 MB", "binary is 9.26 MB"),
+            ("ver_23_manifest_926", "site/manifest.webmanifest", f"binary is {binary_size_mb()}", "binary is 9.26 MB"),
             ("ver_24_feed_date", "site/feed.xml", "2026-12-07T", "2026-12-01T"),
         ]
         for label, rel, old, new in verifier_inplace:

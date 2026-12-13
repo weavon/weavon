@@ -3,7 +3,7 @@
   "growth_limit": 16000,
   "goal_from": "0.3.2",
   "reference_from": "0.4.0",
-  "reference_record": "benchmarks/results/4aad83e-macos-arm64.json",
+  "reference_record": "benchmarks/results/size-reference/4aad83e-macos-arm64.json",
   "targets": {
     "aarch64-apple-darwin": {"budget": {"default": 10455000, "next": 10455000}, "goal": 7500000, "reference": 8979200, "issue": "I-SIZE-01"},
     "x86_64-apple-darwin": {"budget": {"default": 13800000, "next": 13800000}, "goal": 11821952, "reference": 11821952, "issue": "I-SIZE-01"},

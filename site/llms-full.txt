@@ -82,29 +82,29 @@ Weavon reads born-digital PDFs in native mode. A tagged PDF gives its blocks fro
 
 ## WebAssembly
 
-The `weavon-wasm` crate builds a browser module with an ES module wrapper in `crates/weavon-wasm/js/weavon.mjs` and zero npm dependencies. The operations are `convert`, `convertBytes`, `convertWithLog`, `convertBytesWithLog`, `diff`, `chunk`, `lint`, `sniffFormat`, and `version`. With the `dist` profile, the v0.3.0 core bundle is 1,938,154 bytes (1.85 MiB) gzipped (4.53 MiB raw). In v0.3.0, adding `--features pdf` gives 2,588,958 bytes (2.47 MiB) gzipped (5.71 MiB raw). The v0.3.0 `dist` module converts 122 KB of Markdown to HTML in 5.15 ms (4.06 ms for CommonMark) in Node.js v22.14.0 on a GitHub Actions macOS ARM64 runner. The playground at https://weavon.org/playground.html runs it locally.
+The `weavon-wasm` crate builds a browser module with an ES module wrapper in `crates/weavon-wasm/js/weavon.mjs` and zero npm dependencies. The operations are `convert`, `convertBytes`, `convertWithLog`, `convertBytesWithLog`, `diff`, `chunk`, `lint`, `sniffFormat`, and `version`. With the `dist` profile, the v0.3.1 core bundle is 2,064,908 bytes (1.97 MiB) gzipped (4.83 MiB raw). In v0.3.1, adding `--features pdf` gives 2,916,979 bytes (2.78 MiB) gzipped (6.56 MiB raw). The v0.3.1 `dist` module converts 122 KB of Markdown to HTML in 6.13 ms (4.21 ms for CommonMark) in Node.js v22.14.0 on a GitHub Actions macOS ARM64 runner. The playground at https://weavon.org/playground.html runs it locally.
 
 ## Benchmarks
 
-On a GitHub Actions macos15 runner with Apple M1 (Virtual), 3 cores, and Darwin 24.6.0, measured on 2026-12-08 across 11 workloads (1 MB inputs, 106 KB DOCX), Weavon 0.3.0 is 27 to 115 times faster than Pandoc 3.14 and uses 8 to 29 times lower peak RSS, with byte-equal output in all 11 cases. Each number is the median of 15 interleaved runs after 2 warm-up runs.
+On a GitHub Actions macos15 runner with Apple M1 (Virtual), 3 cores, and Darwin 24.6.0, measured on 2026-12-13 across 11 workloads (1 MB inputs, 106 KB DOCX), Weavon 0.3.1 is 28 to 125 times faster than Pandoc 3.14 and uses 7 to 27 times lower peak RSS, with byte-equal output in all 11 cases. Each number is the median of 15 interleaved runs after 2 warm-up runs.
 
-| Conversion | Weavon 0.3.0 | Pandoc 3.14 | Speedup | Weavon peak RSS | Pandoc peak RSS |
+| Conversion | Weavon 0.3.1 | Pandoc 3.14 | Speedup | Weavon peak RSS | Pandoc peak RSS |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| CommonMark to JSON | 32.50 ms | 1,537.08 ms | 47.3x | 24.8 MiB | 235.4 MiB |
-| HTML to JSON | 17.38 ms | 1,300.73 ms | 74.8x | 18.9 MiB | 353.4 MiB |
-| JSON to JSON | 5.50 ms | 243.08 ms | 44.2x | 4.7 MiB | 138.4 MiB |
-| JSON to HTML | 15.97 ms | 437.02 ms | 27.4x | 8.7 MiB | 152.1 MiB |
-| JSON to HTML, no highlighting | 12.04 ms | 436.16 ms | 36.2x | 8.1 MiB | 146.6 MiB |
-| JSON to LaTeX | 11.96 ms | 406.07 ms | 33.9x | 8.1 MiB | 150.7 MiB |
-| JSON to LaTeX, no highlighting | 7.68 ms | 318.18 ms | 41.4x | 7.6 MiB | 148.9 MiB |
-| Markdown to HTML | 33.64 ms | 3,739.89 ms | 111.2x | 28.1 MiB | 290.4 MiB |
-| Markdown to HTML, no highlighting | 30.32 ms | 3,488.45 ms | 115.0x | 27.4 MiB | 260.8 MiB |
-| LaTeX to JSON | 22.76 ms | 1,021.19 ms | 44.9x | 18.2 MiB | 152.6 MiB |
-| DOCX (106 KB) to JSON | 25.36 ms | 1,823.84 ms | 71.9x | 14.5 MiB | 362.0 MiB |
+| CommonMark to JSON | 24.83 ms | 1,222.85 ms | 49.2x | 25.1 MiB | 235.4 MiB |
+| HTML to JSON | 13.45 ms | 1,200.35 ms | 89.2x | 19.2 MiB | 353.3 MiB |
+| JSON to JSON | 5.59 ms | 194.77 ms | 34.8x | 5.1 MiB | 138.6 MiB |
+| JSON to HTML | 9.85 ms | 406.93 ms | 41.3x | 9.1 MiB | 152.2 MiB |
+| JSON to HTML, no highlighting | 9.41 ms | 368.88 ms | 39.2x | 8.3 MiB | 146.6 MiB |
+| JSON to LaTeX | 10.17 ms | 375.16 ms | 36.9x | 8.6 MiB | 150.8 MiB |
+| JSON to LaTeX, no highlighting | 8.34 ms | 320.13 ms | 38.4x | 8.1 MiB | 149.1 MiB |
+| Markdown to HTML | 29.44 ms | 3,506.17 ms | 119.1x | 28.6 MiB | 290.4 MiB |
+| Markdown to HTML, no highlighting | 23.60 ms | 2,940.69 ms | 124.6x | 27.7 MiB | 260.7 MiB |
+| LaTeX to JSON | 34.39 ms | 953.75 ms | 27.7x | 20.6 MiB | 152.6 MiB |
+| DOCX (106 KB) to JSON | 30.85 ms | 1,917.08 ms | 62.1x | 15.2 MiB | 362.6 MiB |
 
-Cold start (`--version`) takes 8.66 ms and 2.27 MiB for Weavon 0.3.0, and 110.65 ms and 34.17 MiB for Pandoc 3.14.
+Cold start (`--version`) takes 4.46 ms and 2.34 MiB for Weavon 0.3.1, and 56.35 ms and 34.08 MiB for Pandoc 3.14.
 
-The macOS ARM64 release binary of Weavon 0.3.0 is 8,979,200 bytes (8.98 MB, 8.56 MiB), 21.9 times smaller than Pandoc 3.14 (196,964,448 bytes), and links only `/usr/lib/libSystem.B.dylib` on macOS. Published v0.3.0 CI release binaries across all 7 targets are 8.98 MB on macOS ARM64, 11.82 MB on macOS x86_64, 9.20 MB on Linux ARM64 glibc, 9.08 MB on Linux ARM64 static musl, 11.94 MB on Linux x86_64 glibc, 11.82 MB on Linux x86_64 static musl, and 12.15 MB on Windows x86_64, with compressed downloads from 6.02 MB to 6.72 MB.
+The macOS ARM64 release binary of Weavon 0.3.1 is 10,185,888 bytes (10.19 MB, 9.71 MiB), 19.3 times smaller than Pandoc 3.14 (196,964,448 bytes), and links only `/usr/lib/libSystem.B.dylib` on macOS. Published v0.3.1 CI release binaries across all 7 targets are 10.19 MB on macOS ARM64, 13.50 MB on macOS x86_64, 10.43 MB on Linux ARM64 glibc, 10.26 MB on Linux ARM64 static musl, 13.01 MB on Linux x86_64 glibc, 12.84 MB on Linux x86_64 static musl, and 13.83 MB on Windows x86_64, with compressed downloads from 6.84 MB to 7.63 MB.
 
 Weavon defaults to MathML for HTML math to match Pandoc 3.11 and later, and passing `--math-method=plain` to Weavon emits legacy `<span>` math for comparisons with Pandoc 3.10 or earlier.
 
@@ -119,7 +119,7 @@ This table preserves the release 0.1.0 CPU summary measured on 2026-11-30.
 | Corpus, 690 conversions in sequence, CPU | 5.82 s | 73.73 s | 0.079 |
 | Corpus, median peak memory of one conversion | 7.2 MiB | 109.3 MiB | 0.065 |
 
-On a GitHub Actions macOS ARM64 runner (`tools/bench/suite.py`, measured 2026-12-08), Weavon 0.3.0 embedded PDF compiles an 8-section Markdown report in 60.52 ms (11.6 MiB), compared with 271.85 ms in Pandoc 3.14 with Typst (110.2 MiB) and 1,778.77 ms in Pandoc 3.14 with Tectonic (263.2 MiB) on the same Markdown input. Native typst 0.15.1 (`.typ`, 48.1 MiB) takes 155.43 ms and native Tectonic 0.17.0 (`.tex`, 226.1 MiB) takes 372.49 ms.
+On a GitHub Actions macOS ARM64 runner (`tools/bench/suite.py`, measured 2026-12-13), Weavon 0.3.1 embedded PDF compiles an 8-section Markdown report in 77.54 ms (12.9 MiB), compared with 331.53 ms in Pandoc 3.14 with Typst (110.4 MiB) and 1,913.26 ms in Pandoc 3.14 with Tectonic (257.3 MiB) on the same Markdown input. Native typst 0.15.1 (`.typ`, 48.2 MiB) takes 169.04 ms and native Tectonic 0.17.0 (`.tex`, 226.4 MiB) takes 407.28 ms.
 
 ## Safety
 

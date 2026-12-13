@@ -3,8 +3,8 @@
 class Weavon < Formula
   desc "Convert documents between formats, compatible with Pandoc 3.14"
   homepage "https://weavon.org/"
-  url "https://github.com/weavon/weavon/archive/refs/tags/v0.3.0.tar.gz"
-  sha256 "c6b90c5f7f0954516cb3b52293c8fc09afa56de9898958610837f47253688ef5"
+  url "https://github.com/weavon/weavon/archive/refs/tags/v0.3.1.tar.gz"
+  sha256 "ebd78c74f36aa2e5ed625a768d793343d5335c052f828f2adc14a57a78ebcb60"
   license any_of: ["MIT", "Apache-2.0"]
   head "https://github.com/weavon/weavon.git", branch: "main"
 

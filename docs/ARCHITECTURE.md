@@ -393,8 +393,8 @@ embedded PDF engine, and `all-formats` adds all formats.
    export, and copies the result out. After a trap, the instance refuses
    later calls.
 
-With the `dist` profile, the module with the `pdf` feature is <!-- fact:wasm.pdf_dist_wasm.raw_mb -->5.99 MB<!-- /fact -->, or
-<!-- fact:wasm.pdf_dist_wasm.gzip_mb -->2.59 MB<!-- /fact --> with gzip. The `pdf` feature has the PDF writer and the PDF reader
+With the `dist` profile, the module with the `pdf` feature is <!-- fact:wasm.pdf_dist_wasm.raw_mb -->6.88 MB<!-- /fact -->, or
+<!-- fact:wasm.pdf_dist_wasm.gzip_mb -->2.92 MB<!-- /fact --> with gzip. The `pdf` feature has the PDF writer and the PDF reader
 (ADR 32).
 
 ## PDF reader

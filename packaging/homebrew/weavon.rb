@@ -3,28 +3,28 @@
 class Weavon < Formula
   desc "Convert documents between formats, compatible with Pandoc 3.14"
   homepage "https://weavon.org/"
-  version "0.3.0"
+  version "0.3.1"
   license any_of: ["MIT", "Apache-2.0"]
 
   on_macos do
     on_arm do
-      url "https://github.com/weavon/weavon/releases/download/v0.3.0/weavon-v0.3.0-aarch64-apple-darwin.tar.gz"
-      sha256 "c484ef1e1f6cdc925955411c83c8a1a038f051533f6641ae3374f2fde2256e08"
+      url "https://github.com/weavon/weavon/releases/download/v0.3.1/weavon-v0.3.1-aarch64-apple-darwin.tar.gz"
+      sha256 "ff06b0c17c39e03f6f21f310fca0bd9b12ad2398bc0a3d42a90e56f87545b509"
     end
     on_intel do
-      url "https://github.com/weavon/weavon/releases/download/v0.3.0/weavon-v0.3.0-x86_64-apple-darwin.tar.gz"
-      sha256 "6a24e0b82acf67e80716e3fa879cbb3ebe17904cdfe21e3af431a477aa77c79a"
+      url "https://github.com/weavon/weavon/releases/download/v0.3.1/weavon-v0.3.1-x86_64-apple-darwin.tar.gz"
+      sha256 "3055406ce4f66ff8f56af74f869391634438efdeea01f2a6aab8164b2c4ba4af"
     end
   end
 
   on_linux do
     on_arm do
-      url "https://github.com/weavon/weavon/releases/download/v0.3.0/weavon-v0.3.0-aarch64-unknown-linux-gnu.tar.gz"
-      sha256 "044bb58c7e7d47a7eb89519ab685d663a16179bf9249c5d687c67dffe672667f"
+      url "https://github.com/weavon/weavon/releases/download/v0.3.1/weavon-v0.3.1-aarch64-unknown-linux-gnu.tar.gz"
+      sha256 "7104322b87b79f492a3fc16bef8c2ebb1e57dfe3acc389c13b244eb2d8d872c6"
     end
     on_intel do
-      url "https://github.com/weavon/weavon/releases/download/v0.3.0/weavon-v0.3.0-x86_64-unknown-linux-gnu.tar.gz"
-      sha256 "ffe74a7d08e9ecf68b7690189ff8c11e1626b6caf279608a3a511109e9991712"
+      url "https://github.com/weavon/weavon/releases/download/v0.3.1/weavon-v0.3.1-x86_64-unknown-linux-gnu.tar.gz"
+      sha256 "737de0503131d3741b324823d593f6bfe07a8b92a99a1b6a376ef54831aaba6e"
     end
   end
 
