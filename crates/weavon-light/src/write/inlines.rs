@@ -593,6 +593,13 @@ fn raw_inline(f: Format, format: &RawFormat, s: &str) -> Doc {
             s,
             "</literal>",
         ))
+    } else if f == T2t
+        && format
+            .as_str()
+            .eq_ignore_ascii_case(FormatId::Html.as_str())
+    {
+        // txt2tags passes tagged text through between doubled quotes.
+        literal(weavon_data::concat3("\"\"", s, "\"\""))
     } else if format.as_str() == FormatId::Html && f == Textile
         || Format::get(format.as_str()) == Some(f)
     {
