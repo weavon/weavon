@@ -469,6 +469,8 @@ impl<'a, 'd> State<'a, 'd> {
                 return layout::prefixed("> ", literal(code));
             }
             Format::Vimdoc => {
+                // One final line break belongs to the code, not to the block.
+                let code = code.strip_suffix('\n').unwrap_or(code);
                 return literal(weavon_data::concat4(
                     ">",
                     lang,
