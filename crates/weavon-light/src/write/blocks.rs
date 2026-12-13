@@ -326,6 +326,8 @@ impl<'a, 'd> State<'a, 'd> {
         let markers = usize::try_from(level.max(0)).unwrap_or(usize::MAX);
         if matches!(self.format, Format::Haddock | Format::Muse) {
             self.charge_generated(markers)?;
+        } else if self.format == Format::T2t {
+            self.charge_generated(markers.saturating_mul(2))?;
         }
         let prev = std::mem::replace(&mut self.muse_single_line, self.format == Format::Muse);
         let doc = if self.format == Format::Muse && muse_empty(xs) {
@@ -372,7 +374,7 @@ impl<'a, 'd> State<'a, 'd> {
                 title
             }
             Format::T2t => {
-                let markers = "=".repeat(clamped_level.min(5));
+                let markers = "=".repeat(markers);
                 weavon_data::concat5(&markers, " ", &(stringify(xs)), " ", &markers)
             }
             Format::Haddock => {
