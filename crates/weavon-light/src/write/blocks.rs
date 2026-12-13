@@ -367,7 +367,8 @@ impl<'a, 'd> State<'a, 'd> {
             }
             Format::Vimdoc => {
                 self.charge_generated(self.columns.saturating_mul(2))?;
-                let level = clamped_level;
+                // A header below level one gets no rule, like a deep header.
+                let level = if level < 1 { 0 } else { clamped_level };
                 let title = if level == 3 {
                     let mut title = Doc::default();
                     for x in xs {
