@@ -126,6 +126,25 @@ set nomodified
 call weavon#preview_stop()
 call s:check('preview_stop is safe when no server runs', 1)
 
+call s:check('preview request writes a JSON POST',
+      \ weavon#preview_request('/sync', '{"line":3}', 8765) ==#
+      \ "POST /sync HTTP/1.1\r\nHost: 127.0.0.1:8765\r\nContent-Type: application/json\r\nContent-Length: 10\r\nConnection: close\r\n\r\n{\"line\":3}")
+
+let [s:events, s:rest] = weavon#preview_sse_events(
+      \ "event: cursor\ndata: {\"line\":3}\n\nevent: cursor\ndata: {\"line\":4}\n\npartial")
+call s:check('preview SSE keeps complete events',
+      \ len(s:events) == 2 && s:events[0].event ==# 'cursor'
+      \ && s:events[1].data ==# '{"line":4}' && s:rest ==# 'partial')
+let [s:events, s:rest] = weavon#preview_sse_events(
+      \ "event: cursor\r\ndata: a\r\ndata: b\r\n\r\n")
+call s:check('preview SSE joins data lines and accepts CRLF',
+      \ len(s:events) == 1 && s:events[0].data ==# "a\nb" && s:rest ==# '')
+
+call s:check('the plugin installs the preview sync command', exists(':WeavonPreviewSync') == 2)
+call s:check('the plugin installs cursor sync', exists('#weavon#CursorMoved') == 1)
+call weavon#preview_sync(1)
+call s:check('preview sync is safe when no server runs', 1)
+
 set modified
 call weavon#convert('html', '')
 call s:check('convert sends a modified buffer on standard input', s:same(s:last().args,
