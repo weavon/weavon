@@ -596,7 +596,8 @@ pub(super) fn muse_blank_before(block: &Block) -> bool {
     )
 }
 
-fn ends_plain(mut block: &Block) -> bool {
+/// Tells whether a block ends with a plain block, looking inside divs.
+pub(super) fn ends_plain(mut block: &Block) -> bool {
     while let Block::Div(b) = block {
         let (_, blocks) = &**b;
         let Some(last) = blocks.last() else {

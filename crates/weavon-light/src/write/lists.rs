@@ -4,7 +4,7 @@ use weavon_layout as layout;
 use weavon_layout::{Doc, literal};
 
 use super::State;
-use super::blocks::{muse_blank_before, textile_native_code};
+use super::blocks::{ends_plain, muse_blank_before, textile_native_code};
 use crate::Format;
 
 impl<'a, 'd> State<'a, 'd> {
@@ -105,7 +105,13 @@ impl<'a, 'd> State<'a, 'd> {
                     };
                     self.charge_generated(indent)?;
                     let body = layout::nest(indent, body);
+                    // As between top level blocks, a Muse block follows a
+                    // plain block without an empty line.
+                    let after_plain = self.format == Muse
+                        && !muse_blank_before(block)
+                        && blocks.get(i - 1).is_some_and(ends_plain);
                     item = if self.format == T2t
+                        || after_plain
                         || nested
                             && !(matches!(self.format, Muse | Vimdoc)
                                 && matches!(blocks.first(), Some(Block::Para(_))))
