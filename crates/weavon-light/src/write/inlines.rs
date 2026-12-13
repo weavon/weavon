@@ -442,6 +442,11 @@ impl<'a, 'd> State<'a, 'd> {
                 layout::nowrap(literal(weavon_data::concat3("<", url, " ")) + label + literal(">"))
             }
             Format::Vimdoc => {
+                // Only a URL with a known scheme reads as an autolink.
+                let auto = auto
+                    && url
+                        .split_once(':')
+                        .is_some_and(|(scheme, _)| weavon_core::shared::is_uri_scheme(scheme));
                 if let Some(tag) = vim_url(url) {
                     let help = literal(weavon_data::concat3("|", &tag, "|"));
                     if auto || xs.is_empty() {
