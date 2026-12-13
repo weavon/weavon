@@ -366,6 +366,74 @@ class WorkflowAuditTests(GateTestCase):
         )
         self.assertIn("a macOS job must not have `if:`", reason)
 
+    def test_planted_fault_windows_run_step_without_bash_fails(self) -> None:
+        reason = self._audit_with(
+            ".github/workflows/release.yml",
+            lambda t: t.replace(
+                "      - name: Run the unified release-build gate\n        shell: bash\n",
+                "      - name: Run the unified release-build gate\n",
+            ),
+        )
+        self.assertIn(
+            "step 'Run the unified release-build gate': a run step of a job that can run on Windows "
+            "must set `shell: bash` to use $TARGET",
+            reason,
+        )
+
+    def test_windows_shell_rule_flags_only_posix_variables_in_the_default_shell(self) -> None:
+        workflow = """name: Shells
+on: push
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - name: Bare variable
+        run: echo "$TARGET"
+      - name: Braced variable
+        run: echo "${TARGET}"
+      - name: Expression
+        run: echo "${{ matrix.target }}"
+      - name: PowerShell environment
+        run: echo $env:TARGET
+      - name: Explicit shell
+        shell: pwsh
+        run: echo $TARGET
+  matrix:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - name: Matrix variable
+        run: echo "$TARGET"
+  job-default:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Job default shell
+        run: echo "$TARGET"
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Linux variable
+        run: echo "$TARGET"
+"""
+        with tempfile.TemporaryDirectory(prefix="weavon-wf-shell-") as tmp:
+            root = Path(tmp)
+            (root / "shells.yml").write_text(workflow, encoding="utf-8")
+            problems = gate.workflow_audit.audit_workflow(root, "shells.yml", {})
+        flagged = [problem.split(":")[0] for problem in problems if "`shell: bash`" in problem]
+        self.assertEqual(
+            flagged,
+            [
+                "shells.yml job 'windows' step 'Bare variable'",
+                "shells.yml job 'windows' step 'Braced variable'",
+                "shells.yml job 'matrix' step 'Matrix variable'",
+            ],
+        )
+
     def test_planted_fault_unreadable_yaml_fails(self) -> None:
         reason = self._audit_with(".github/workflows/pages.yml", lambda t: t.replace("jobs:\n", "jobs: &anchor\n", 1))
         self.assertIn("cannot read the workflow", reason)

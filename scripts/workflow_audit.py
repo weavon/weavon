@@ -325,12 +325,12 @@ def tool_pins(root: Path, action: str, expected: Callable[[list[str]], str]) -> 
 MACOS_NEEDS = {".github/workflows/ci.yml": "check"}
 
 
-def runs_on_macos(job: dict) -> bool:
+def runs_on(job: dict, system: str) -> bool:
     labels = [str(job.get("runs-on", ""))]
     matrix = (job.get("strategy") or {}).get("matrix") or {}
     for value in matrix.values() if isinstance(matrix, dict) else ():
         labels += [str(item) for item in value] if isinstance(value, list) else [str(value)]
-    return any("macos" in label for label in labels)
+    return any(system in label for label in labels)
 
 
 def audit_macos_needs(rel: str, data: dict, problems: list[str]) -> None:
@@ -338,7 +338,7 @@ def audit_macos_needs(rel: str, data: dict, problems: list[str]) -> None:
     if gate_job is None:
         return
     for job_id, job in data["jobs"].items():
-        if job_id == gate_job or not isinstance(job, dict) or not runs_on_macos(job):
+        if job_id == gate_job or not isinstance(job, dict) or not runs_on(job, "macos"):
             continue
         needs = job.get("needs")
         needs = [needs] if isinstance(needs, str) else needs or []
@@ -346,6 +346,32 @@ def audit_macos_needs(rel: str, data: dict, problems: list[str]) -> None:
             problems.append(f"{rel} job {job_id!r}: a macOS job must have `needs: [{gate_job}]`")
         if "if" in job:
             problems.append(f"{rel} job {job_id!r}: a macOS job must not have `if:`, so each commit gets a macOS result")
+
+
+# A POSIX variable such as $TARGET or ${TARGET}. A `${{ }}` expression and a
+# PowerShell `$env:NAME` do not match.
+POSIX_VARIABLE = re.compile(r"\$(?:\{\w+\}|(?!env:)[A-Za-z_]\w*)")
+
+
+def default_shell(mapping: dict) -> object:
+    return ((mapping.get("defaults") or {}).get("run") or {}).get("shell")
+
+
+def audit_windows_shell(data: dict, steps: list[Step], problems: list[str]) -> None:
+    """PowerShell, the default shell of Windows, expands a POSIX variable to an empty string."""
+    for step in steps:
+        job = data["jobs"][step.job]
+        run = step.data.get("run")
+        if not isinstance(run, str) or not runs_on(job, "windows"):
+            continue
+        if step.data.get("shell") or default_shell(job) or default_shell(data):
+            continue
+        variable = POSIX_VARIABLE.search(run)
+        if variable:
+            problems.append(
+                f"{step.label}: a run step of a job that can run on Windows must set `shell: bash` "
+                f"to use {variable.group()}"
+            )
 
 
 # GitHub stops a hosted job after 360 minutes.
@@ -375,4 +401,5 @@ def audit_workflow(root: Path, rel: str, required: dict[str, bool]) -> list[str]
     audit_job_timeouts(rel, data, problems)
     audit_gate_steps(rel, data, steps, required, problems)
     audit_run_steps(rel, steps, problems)
+    audit_windows_shell(data, steps, problems)
     return problems

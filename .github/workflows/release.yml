@@ -159,6 +159,7 @@ jobs:
           cargo build --locked --profile dist-lib --target "$TARGET" -p weavon-c
       # The gate checks the binary and the C ABI library of this target.
       - name: Run the unified release-build gate
+        shell: bash
         env:
           PYTHONDONTWRITEBYTECODE: "1"
         run: python -B scripts/gate.py --profile release-build --target "$TARGET"

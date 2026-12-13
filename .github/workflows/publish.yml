@@ -370,6 +370,7 @@ jobs:
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
           packages-dir: dist
+          skip-existing: true
 
   publish-npm:
     needs: [verify-version]
@@ -433,6 +434,11 @@ jobs:
               grep -v '_authToken=\${NODE_AUTH_TOKEN}' "$NPM_CONFIG_USERCONFIG" > "${NPM_CONFIG_USERCONFIG}.tmp" || true
               mv "${NPM_CONFIG_USERCONFIG}.tmp" "$NPM_CONFIG_USERCONFIG"
             fi
+          fi
+          version=$(node -p "require('./package.json').version")
+          if [[ "$DRY_RUN" != true ]] && published=$(npm view "weavon@$version" version --registry=https://registry.npmjs.org 2>/dev/null) && [[ "$published" == "$version" ]]; then
+            echo "weavon@$version is already on npm. The publish step skips it."
+            exit 0
           fi
           npm publish "${flags[@]}"
 
