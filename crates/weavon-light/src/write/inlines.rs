@@ -300,11 +300,15 @@ impl<'a, 'd> State<'a, 'd> {
                 compact: f == Textile && !self.list.is_empty(),
             });
             let n = self.notes.len();
-            literal(match f {
-                Haddock => weavon_data::wrap_u64("<#notes [", (n) as u64, "]>"),
-                Vimdoc => weavon_data::wrap_u64(" |footnote", (n) as u64, "|"),
-                _ => weavon_data::wrap_u64("[", (n) as u64, "]"),
-            })
+            match f {
+                Haddock => literal(weavon_data::wrap_u64("<#notes [", (n) as u64, "]>")),
+                // The space before a Vimdoc reference merges with a space
+                // before it and goes away at the start of a line.
+                Vimdoc => {
+                    layout::space() + literal(weavon_data::wrap_u64("|footnote", (n) as u64, "|"))
+                }
+                _ => literal(weavon_data::wrap_u64("[", (n) as u64, "]")),
+            }
         })
     }
 
