@@ -99,7 +99,7 @@ class SkipIsNotPassTests(GateTestCase):
     def test_every_check_that_returned_none_on_a_skip_now_returns_a_skip(self) -> None:
         with tempfile.TemporaryDirectory(prefix="weavon-skip-") as tmp:
             root = Path(tmp)
-            with mock.patch.dict(gate.os.environ, {"WEAVON_ENV": tmp, "RELEASE_TAG": ""}), \
+            with mock.patch.dict(gate.os.environ, {"WEAVON_ENV": tmp}), \
                     mock.patch.object(shutil, "which", return_value=None):
                 self.assertSkips(gate.check_licence_scan(gate.GateContext(root=root, profile="local")))
                 self.assertSkips(gate.check_facts(gate.GateContext(root=root, profile="local")))
@@ -540,6 +540,21 @@ class ReleaseManifestsTests(GateTestCase):
             json.dumps({"version": version}),
             encoding="utf-8",
         )
+
+    def test_release_tag_reaches_the_checks_only_through_the_command_line(self) -> None:
+        seen: list[str | None] = []
+        fake = gate.Check("fake-check", lambda ctx: seen.append(ctx.tag) or gate.PASSED, gate.ALL_PROFILES, "fake")
+        with tempfile.TemporaryDirectory(prefix="weavon-tag-env-") as tmp:
+            root = Path(tmp)
+            self._seed_manifests(root, "0.3.0")
+            with mock.patch.dict(gate.os.environ, {"RELEASE_TAG": "vX.Y.Z", "CI": ""}):
+                self.assertPasses(gate.check_release_manifests(gate.GateContext(root=root, profile="ci")))
+                self.assertSkips(gate.check_release_notes(gate.GateContext(root=root, profile="ci")))
+                with mock.patch.object(gate, "CHECKS", [fake]), \
+                        mock.patch.dict(gate.CHECKS_BY_NAME, {"fake-check": fake}, clear=True), \
+                        contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual(gate.main(["--check", "fake-check"]), 0)
+        self.assertEqual(seen, ["vX.Y.Z"])
 
     def test_repo_manifests_agree(self) -> None:
         self.assertPasses(gate.check_release_manifests(gate.GateContext(root=gate.ROOT, profile="ci")))

@@ -708,7 +708,7 @@ def check_cargo_semver_checks(ctx: GateContext) -> Result:
 
 def check_release_manifests(ctx: GateContext) -> Result:
     root = ctx.root
-    tag = (ctx.tag or os.environ.get("RELEASE_TAG") or "").strip()
+    tag = (ctx.tag or "").strip()
     expected: str | None = None
     if tag:
         if ctx.publishes() and "-" in tag:
@@ -847,7 +847,7 @@ def _check_changelog_section(root: Path, version: str) -> str | None:
 
 
 def check_release_notes(ctx: GateContext) -> Result:
-    tag = (ctx.tag or os.environ.get("RELEASE_TAG") or "").strip()
+    tag = (ctx.tag or "").strip()
     notes_text: str | None = None
     if ctx.notes_file is not None:
         try:
@@ -2458,7 +2458,7 @@ def main(argv: list[str] | None = None) -> int:
         explicit_checks=set(args.checks or ()),
         update_spec=args.update_spec,
         base=args.base,
-        tag=args.tag,
+        tag=args.tag or os.environ.get("RELEASE_TAG"),
         notes_file=args.notes_file,
         write_notes=args.write_notes,
         binary=args.binary,
