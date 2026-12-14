@@ -55,9 +55,18 @@ mod os {
     /// `GetAccessControl` reads the target of a link, so the script reads the
     /// owner and the access control list of a symbolic link or a junction
     /// itself through `link!`.
+    ///
+    /// For a cmdlet of a module that is not loaded, Windows PowerShell
+    /// searches each module of `PSModulePath`. With
+    /// `$PSModuleAutoloadingPreference` at `None`, it does no such search,
+    /// and a cmdlet that is not loaded fails at once.
+    /// `[IO.File]::GetAttributes` gives the attributes of the entry itself.
+    /// Only a reparse point can be a link, and its `LinkType` tells a link
+    /// from another reparse point, such as a OneDrive file.
     const SCRIPT: &str = concat!(
         "$ErrorActionPreference='Stop';\
-        $w=New-Object IO.StreamWriter([Console]::OpenStandardOutput(),(New-Object Text.UTF8Encoding $false));\
+        $PSModuleAutoloadingPreference='None';\
+        $w=[IO.StreamWriter]::new([Console]::OpenStandardOutput(),[Text.UTF8Encoding]::new($false));\
         $w.AutoFlush=$true;\
         $t=[System.Security.Principal.SecurityIdentifier];\
         $n=[System.Security.Principal.NTAccount];\
@@ -66,15 +75,19 @@ mod os {
         "';\
         function N($s){try{$s.Translate($n).Value}catch{''}};\
         function W($s){$w.WriteLine($s)};\
-        function L($p){if(-not ('WeavonLink' -as [type])){Add-Type -TypeDefinition ($c -replace '~',[char]34)};\
-        $s=New-Object System.Security.AccessControl.FileSecurity;$s.SetSecurityDescriptorSddlForm([WeavonLink]::Sddl($p));$s};\
+        function L($p){if(-not ('WeavonLink' -as [type])){\
+        Import-Module ($PSHOME+'\\Modules\\Microsoft.PowerShell.Utility');Add-Type -TypeDefinition ($c -replace '~',[char]34)};\
+        $s=[System.Security.AccessControl.FileSecurity]::new();$s.SetSecurityDescriptorSddlForm([WeavonLink]::Sddl($p));$s};\
         try{W ('U '+[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value)}\
         catch{W ('X '+($_.Exception.Message -replace '\\s+',' '));exit 1};\
         while($null -ne ($l=[Console]::In.ReadLine())){\
         try{foreach($b in $l.Split(',')){\
         $p=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($b));\
-        $i=Get-Item -LiteralPath $p -Force;\
-        $k='F';if($i.LinkType -eq 'SymbolicLink' -or $i.LinkType -eq 'Junction'){$k='L'}elseif($i.PSIsContainer){$k='D'};\
+        $f=[IO.File]::GetAttributes($p);\
+        $k='F';if($f.HasFlag([IO.FileAttributes]::Directory)){$k='D'};\
+        if($f.HasFlag([IO.FileAttributes]::ReparsePoint)){\
+        $i=if($k -eq 'D'){[IO.DirectoryInfo]::new($p)}else{[IO.FileInfo]::new($p)};\
+        if($i.LinkType -eq 'SymbolicLink' -or $i.LinkType -eq 'Junction'){$k='L'}};\
         if($k -eq 'L'){$a=L $p}elseif($k -eq 'D'){$a=[IO.Directory]::GetAccessControl($p)}else{$a=[IO.File]::GetAccessControl($p)};\
         $o=$a.GetOwner($t);\
         W ('E '+$k+' '+$o.Value+' '+(N $o));\

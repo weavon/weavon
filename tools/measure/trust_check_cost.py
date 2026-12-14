@@ -5,15 +5,17 @@ Usage: trust_check_cost.py WEAVON [PROGRAMS] [RUNS]
 
 The check of each program reads the owner and the access list of each entry
 of its path through one Windows PowerShell session for each run of Weavon.
-The tool prints three medians of RUNS runs:
+The tool prints four medians of RUNS runs:
 
 - the start of Windows PowerShell, which limits a design with one start for
   each check;
 - `weavon trust` on a project with PROGRAMS programs;
-- `weavon trust` on the same project with no program.
+- `weavon trust` on the same project with no program;
+- `weavon trust` with no program in an environment with only `PATH` and the
+  trust folder.
 
-The difference of the last two, divided by PROGRAMS, is the cost of one
-check. The tool asserts nothing about a time.
+The difference of the second and third, divided by PROGRAMS, is the cost of
+one check. The tool asserts nothing about a time.
 """
 
 from __future__ import annotations
@@ -49,6 +51,7 @@ def main() -> int:
     with tempfile.TemporaryDirectory(prefix="weavon-trust-cost-") as folder:
         root = Path(folder)
         env = {**os.environ, "LOCALAPPDATA": str(root / "state"), "XDG_STATE_HOME": str(root / "state")}
+        cleared = {name: env[name] for name in ("PATH", "LOCALAPPDATA", "XDG_STATE_HOME")}
         projects = {}
         for name, count in (("with", programs), ("without", 0)):
             project = root / name
@@ -61,9 +64,11 @@ def main() -> int:
         start = median_seconds([str(powershell), "-NoProfile", "-NonInteractive", "-Command", "exit"], runs, root, env)
         with_programs = median_seconds([weavon, "trust"], runs, projects["with"], env)
         without = median_seconds([weavon, "trust"], runs, projects["without"], env)
+        without_cleared = median_seconds([weavon, "trust"], runs, projects["without"], cleared)
     print(f"Windows PowerShell start: median {start * 1000:.0f} ms of {runs} runs")
     print(f"weavon trust, {programs} programs: median {with_programs * 1000:.0f} ms")
     print(f"weavon trust, no program: median {without * 1000:.0f} ms")
+    print(f"weavon trust, no program, only PATH and the trust folder set: median {without_cleared * 1000:.0f} ms")
     print(f"one check, with one session start for the run: {(with_programs - without) * 1000 / programs:.0f} ms")
     return 0
 

@@ -1425,10 +1425,12 @@ and the [local licence](../third_party/licences/typst-codex.txt).
   which the musl build and the container image do not have. `nix` 0.31.3,
   already in the tree, has no extended attribute call. `rustix` 1.1.6 reads
   the extended attribute `system.posix_acl_access` through the system call,
-  with no C library. The facts of the Windows ACL come from `Get-Acl` of
-  Windows PowerShell, which each Windows system has. `Get-Acl` reads the
-  target of a link, so for a link the PowerShell session compiles a small
-  C# class with `Add-Type` that opens the link itself with
+  with no C library. The facts of the Windows ACL come from the .NET
+  security classes in a Windows PowerShell session, which each Windows
+  system has. The session calls no cmdlet of a module, so it loads no
+  module for a path with no link. `GetAccessControl` reads the target of a
+  link, so for a link the PowerShell session compiles a small C# class
+  with `Add-Type` that opens the link itself with
   `FILE_FLAG_OPEN_REPARSE_POINT` and reads its security by the handle. The
   class compiles only when a path has a link. A direct call of the
   Win32 security functions from Rust needs `unsafe`. `windows-permissions` 0.2.4
