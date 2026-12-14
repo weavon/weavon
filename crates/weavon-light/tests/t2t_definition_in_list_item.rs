@@ -41,6 +41,12 @@ fn definitions(items: &[(&str, &[&str])]) -> Block {
 #[test]
 fn t2t_writer_indents_definition_list_in_item_like_pandoc() -> TestResult {
     let td = || definitions(&[("t", &["d"])]);
+    let tl = |items| {
+        Block::DefinitionList(vec![(
+            vec![Inline::Str("t".into())],
+            vec![vec![Block::BulletList(items)]],
+        )])
+    };
     let cases = [
         (
             Block::BulletList(vec![vec![plain("a"), td()]]),
@@ -65,6 +71,20 @@ fn t2t_writer_indents_definition_list_in_item_like_pandoc() -> TestResult {
         (
             Block::ordered_list(ListAttributes::default(), vec![vec![td(), plain("z")]]),
             "+   : **t**\n    d\nz\n",
+        ),
+        (
+            Block::BulletList(vec![vec![
+                plain("a"),
+                tl(vec![vec![plain("x")], vec![plain("y")]]),
+            ]]),
+            "- a\n  : **t**\n        - x\n    - y\n",
+        ),
+        (
+            Block::BulletList(vec![vec![Block::BulletList(vec![vec![
+                plain("a"),
+                tl(vec![vec![plain("x")]]),
+            ]])]]),
+            "-   - a\n    : **t**\n            - x\n",
         ),
     ];
     for (block, expected) in cases {
