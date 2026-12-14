@@ -1,0 +1,243 @@
+use std::ops::Range;
+
+use weavon_archive::ooxml::{Dialect, extract_run_text};
+use weavon_core::locator::{BlockNo, PageNo};
+
+use crate::edit::opc::Rels;
+use crate::edit::session::Parts;
+use crate::edit::tree::{Tree, Vocab, XmlPart};
+use crate::edit::types::{EditError, EditErrorKind, EditResult, not_found, parse_error};
+
+pub(super) struct Deck {
+    pub(super) presentation: XmlPart,
+    pub(super) rels: Rels,
+    pub(super) slides: Vec<SlideRef>,
+}
+
+#[derive(Debug, Clone)]
+pub(super) struct SlideRef {
+    pub(super) id: u32,
+    pub(super) rel_id: String,
+    pub(super) path: String,
+    pub(super) node: usize,
+}
+
+impl Deck {
+    pub(super) fn open(parts: &mut Parts<'_>) -> EditResult<Self> {
+        let root = Rels::load(parts, "")?;
+        let path = root
+            .first("officeDocument")
+            .map_or_else(|| "ppt/presentation.xml".to_owned(), |(_, path)| path);
+        let presentation = parts.xml(&path)?;
+        let rels = Rels::load(parts, &path)?;
+        let tree = presentation.tree();
+        if !tree.is(0, Vocab::Presentation, "presentation") {
+            return Err(parse_error(format!(
+                "The part {path} is not a PresentationML presentation"
+            )));
+        }
+        let mut slides = Vec::new();
+        if let Some(list) = tree.child(0, Vocab::Presentation, "sldIdLst") {
+            for node in tree.children(list) {
+                if !tree.is(node, Vocab::Presentation, "sldId") {
+                    continue;
+                }
+                let bad = || parse_error(format!("A p:sldId entry of {path} is not valid"));
+                let id = tree
+                    .attr(node, "id")
+                    .and_then(|id| id.parse().ok())
+                    .ok_or_else(bad)?;
+                let rel_id = tree.rel_id(node).ok_or_else(bad)?.to_owned();
+                let slide_path = rels
+                    .get(&rel_id)
+                    .and_then(|rel| rels.target(rel))
+                    .ok_or_else(bad)?;
+                slides.push(SlideRef {
+                    id,
+                    rel_id,
+                    path: slide_path,
+                    node,
+                });
+            }
+        }
+        Ok(Deck {
+            presentation,
+            rels,
+            slides,
+        })
+    }
+
+    pub(super) fn slide(&self, page: PageNo) -> EditResult<&SlideRef> {
+        usize::try_from(page.get() - 1)
+            .ok()
+            .and_then(|idx| self.slides.get(idx))
+            .ok_or_else(|| {
+                not_found(format!(
+                    "The presentation has {} slides, so it has no slide {page}",
+                    self.slides.len()
+                ))
+            })
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Holder {
+    Slide,
+    Notes,
+}
+
+#[derive(Debug, Clone)]
+pub(super) struct Para {
+    pub(super) holder: Holder,
+    pub(super) range: Range<usize>,
+    pub(super) shape: Option<u32>,
+}
+
+pub(super) struct SlideText {
+    pub(super) slide: XmlPart,
+    pub(super) notes: Option<XmlPart>,
+    pub(super) paras: Vec<Para>,
+}
+
+impl SlideText {
+    pub(super) fn load(parts: &mut Parts<'_>, slide: &SlideRef) -> EditResult<Self> {
+        let part = parts.xml(&slide.path)?;
+        let rels = Rels::load(parts, &slide.path)?;
+        let notes = rels
+            .first("notesSlide")
+            .map(|(_, path)| parts.xml(&path))
+            .transpose()?;
+        let mut paras = paragraphs(&part.tree(), Holder::Slide);
+        if let Some(notes) = &notes {
+            paras.extend(paragraphs(&notes.tree(), Holder::Notes));
+        }
+        Ok(SlideText {
+            slide: part,
+            notes,
+            paras,
+        })
+    }
+
+    pub(super) fn part(&self, holder: Holder) -> Option<&XmlPart> {
+        match holder {
+            Holder::Slide => Some(&self.slide),
+            Holder::Notes => self.notes.as_ref(),
+        }
+    }
+
+    pub(super) fn texts(&self) -> EditResult<Vec<String>> {
+        self.paras
+            .iter()
+            .map(|para| {
+                let part = self
+                    .part(para.holder)
+                    .ok_or_else(|| parse_error("A paragraph has no part"))?;
+                paragraph_text(&part.bytes, para.range.clone())
+            })
+            .collect()
+    }
+
+    pub(super) fn shape_paragraph(
+        &self,
+        holder: Holder,
+        shape: u32,
+        paragraph: Option<BlockNo>,
+    ) -> EditResult<Vec<usize>> {
+        let part = self
+            .part(holder)
+            .ok_or_else(|| not_found("The slide has no notes"))?;
+        let shapes = shape_ids(&part.tree())
+            .into_iter()
+            .filter(|&id| id == shape)
+            .count();
+        match shapes {
+            0 => return Err(not_found(format!("No shape has the id {shape}"))),
+            1 => {}
+            count => {
+                return Err(EditError::new(
+                    EditErrorKind::AmbiguousLocator,
+                    format!("{count} shapes have the id {shape}"),
+                ));
+            }
+        }
+        let mut found = self
+            .paras
+            .iter()
+            .enumerate()
+            .filter(|(_, para)| para.holder == holder && para.shape == Some(shape))
+            .map(|(idx, _)| idx);
+        match paragraph {
+            None => Ok(found.collect()),
+            Some(number) => found
+                .nth(usize::try_from(number.get() - 1).unwrap_or(usize::MAX))
+                .map(|idx| vec![idx])
+                .ok_or_else(|| not_found(format!("The shape {shape} has no paragraph {number}"))),
+        }
+    }
+}
+
+pub(super) fn paragraph_text(bytes: &[u8], range: Range<usize>) -> EditResult<String> {
+    extract_run_text(bytes, range, Dialect::Drawing)
+        .map(|text| text.text().to_owned())
+        .map_err(|error| parse_error(format!("A paragraph is not valid: {error}")))
+}
+
+const SHAPES: [&str; 4] = ["sp", "graphicFrame", "cxnSp", "pic"];
+
+/// `mc:Fallback` holds a second form of the content of `mc:Choice` for a
+/// reader that does not support the choice, so the edit skips its elements.
+fn visible(tree: &Tree<'_>) -> Vec<usize> {
+    let mut found = Vec::new();
+    let mut idx = 0;
+    while tree.node(idx).is_some() {
+        if tree.is(idx, Vocab::Compatibility, "Fallback") {
+            idx = tree.descendants(idx).end;
+            continue;
+        }
+        found.push(idx);
+        idx += 1;
+    }
+    found
+}
+
+fn is_shape(tree: &Tree<'_>, idx: usize) -> bool {
+    tree.vocab(idx) == Vocab::Presentation && SHAPES.contains(&tree.local(idx))
+}
+
+fn paragraphs(tree: &Tree<'_>, holder: Holder) -> Vec<Para> {
+    visible(tree)
+        .into_iter()
+        .filter(|&idx| {
+            tree.is(idx, Vocab::Drawing, "p")
+                && tree
+                    .node(idx)
+                    .and_then(|node| node.parent)
+                    .is_some_and(|parent| tree.local(parent) == "txBody")
+        })
+        .map(|idx| Para {
+            holder,
+            range: tree.outer(idx),
+            shape: tree
+                .ancestors(idx)
+                .find(|&at| is_shape(tree, at))
+                .and_then(|shape| shape_id(tree, shape)),
+        })
+        .collect()
+}
+
+fn shape_id(tree: &Tree<'_>, shape: usize) -> Option<u32> {
+    let properties = tree.children(shape).find(|&child| {
+        let local = tree.local(child);
+        tree.vocab(child) == Vocab::Presentation && local.starts_with("nv") && local.ends_with("Pr")
+    })?;
+    let common = tree.child(properties, Vocab::Presentation, "cNvPr")?;
+    tree.attr(common, "id")?.parse().ok()
+}
+
+fn shape_ids(tree: &Tree<'_>) -> Vec<u32> {
+    visible(tree)
+        .into_iter()
+        .filter(|&idx| is_shape(tree, idx))
+        .filter_map(|idx| shape_id(tree, idx))
+        .collect()
+}
