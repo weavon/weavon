@@ -88,14 +88,23 @@ fn transpose(layers: &[Vec<Item>], up: &Neighbours, down: &Neighbours, place: &m
     for _ in 0..TRANSPOSE_PASSES {
         let mut improved = false;
         for (layer_index, layer) in layers.iter().enumerate() {
-            let Some(layer_place) = place.get_mut(layer_index) else {
+            let Some((above, rest)) = place.split_at_mut_checked(layer_index) else {
                 continue;
             };
+            let Some((layer_place, below)) = rest.split_first_mut() else {
+                continue;
+            };
+            let sides = [
+                (up.get(layer_index), above.last()),
+                (down.get(layer_index), below.first()),
+            ];
             let mut order: Vec<usize> = (0..layer.len()).collect();
-            order.sort_cold_by(|&a, &b| layer_place[a].total_cmp(&layer_place[b]));
+            order.sort_cold_by(|&a, &b| {
+                let at = |slot: usize| layer_place.get(slot).copied().unwrap_or(0.0);
+                at(a).total_cmp(&at(b))
+            });
             let mut index = 0;
-            while index + 1 < order.len() {
-                let (a, b) = (order[index], order[index + 1]);
+            while let (Some(&a), Some(&b)) = (order.get(index), order.get(index + 1)) {
                 let same_group =
                     layer.get(a).map(|item| item.group) == layer.get(b).map(|item| item.group);
                 if !same_group {
@@ -104,14 +113,14 @@ fn transpose(layers: &[Vec<Item>], up: &Neighbours, down: &Neighbours, place: &m
                 }
                 let mut before = 0;
                 let mut after = 0;
-                for neighbours in [up.get(layer_index), down.get(layer_index)] {
-                    let Some(neighbours) = neighbours else {
+                for (neighbours, adjacent) in sides {
+                    let (Some(neighbours), Some(adjacent)) = (neighbours, adjacent) else {
                         continue;
                     };
                     let first = neighbours.get(a).map_or(&[][..], Vec::as_slice);
                     let second = neighbours.get(b).map_or(&[][..], Vec::as_slice);
-                    before += inversions(first, second);
-                    after += inversions(second, first);
+                    before += inversions(first, second, adjacent);
+                    after += inversions(second, first, adjacent);
                 }
                 if after < before {
                     layer_place.swap(a, b);
@@ -129,11 +138,18 @@ fn transpose(layers: &[Vec<Item>], up: &Neighbours, down: &Neighbours, place: &m
     }
 }
 
-/// The number of pairs `x > y` for `x` in `first` and `y` in `second`.
-fn inversions(first: &[usize], second: &[usize]) -> usize {
+/// The number of pairs where a neighbour `x` in `first` lies after a
+/// neighbour `y` in `second`, by their places in the `adjacent` layer.
+fn inversions(first: &[usize], second: &[usize], adjacent: &[f64]) -> usize {
+    let at = |slot: usize| adjacent.get(slot).copied().unwrap_or(0.0);
     first
         .iter()
-        .map(|&x| second.iter().filter(|&&y| y < x).count())
+        .map(|&x| {
+            second
+                .iter()
+                .filter(|&&y| at(y).total_cmp(&at(x)).is_lt())
+                .count()
+        })
         .sum()
 }
 
@@ -213,23 +229,25 @@ mod tests {
         }
     }
 
-    /// The crossings of the current order, counting each layer pair once.
+    /// The crossings of the current order, from the places of the edge ends.
     fn crossings(place: &[Vec<f64>], down: &Neighbours) -> usize {
         let mut total = 0;
-        for (layer, points) in place.iter().enumerate() {
-            let mut order: Vec<usize> = (0..points.len()).collect();
-            order.sort_by(|&a, &b| points[a].total_cmp(&points[b]));
-            for (index, &a) in order.iter().enumerate() {
-                for &b in order.iter().skip(index + 1) {
-                    let first = down
-                        .get(layer)
-                        .and_then(|layer| layer.get(a))
-                        .map_or(&[][..], Vec::as_slice);
-                    let second = down
-                        .get(layer)
-                        .and_then(|layer| layer.get(b))
-                        .map_or(&[][..], Vec::as_slice);
-                    total += inversions(first, second);
+        for (layer, lists) in down.iter().enumerate() {
+            let edges: Vec<(f64, f64)> = lists
+                .iter()
+                .enumerate()
+                .flat_map(|(slot, list)| {
+                    list.iter()
+                        .map(move |&lower| (place[layer][slot], place[layer + 1][lower]))
+                })
+                .collect();
+            for (index, &(upper_a, lower_a)) in edges.iter().enumerate() {
+                for &(upper_b, lower_b) in &edges[index + 1..] {
+                    if (upper_a < upper_b && lower_a > lower_b)
+                        || (upper_a > upper_b && lower_a < lower_b)
+                    {
+                        total += 1;
+                    }
                 }
             }
         }
@@ -245,7 +263,47 @@ mod tests {
         let before = crossings(&place, &down);
         transpose(&layers, &up, &down, &mut place);
         let after = crossings(&place, &down);
-        assert!(before > 0, "the test needs a crossing");
-        assert!(after < before, "{after} is not less than {before}");
+        assert_eq!(before, 1, "the test needs a crossing");
+        assert_eq!(after, 0);
+    }
+
+    #[test]
+    fn transpose_keeps_an_order_without_crossings() {
+        let layers = vec![vec![item(0), item(1)], vec![item(2), item(3)]];
+        let chains = vec![vec![(0, 0), (1, 1)], vec![(0, 1), (1, 0)]];
+        let (up, down) = neighbours(&layers, &chains);
+        let mut place = vec![vec![0.0, 1.0], vec![1.0, 0.0]];
+        assert_eq!(crossings(&place, &down), 0, "the test needs no crossing");
+        transpose(&layers, &up, &down, &mut place);
+        assert_eq!(place, vec![vec![0.0, 1.0], vec![1.0, 0.0]]);
+    }
+
+    #[test]
+    fn transpose_reads_the_places_of_the_adjacent_layer() {
+        let mut layers = vec![vec![item(0), item(1)], vec![item(2), item(3)]];
+        layers[0][0].group = Some(0);
+        layers[0][1].group = Some(1);
+        let chains = vec![vec![(0, 0), (1, 0)], vec![(0, 1), (1, 1)]];
+        let (up, down) = neighbours(&layers, &chains);
+        let mut place = vec![vec![1.0, 0.0], vec![0.0, 1.0]];
+        assert_eq!(crossings(&place, &down), 1, "the test needs a crossing");
+        transpose(&layers, &up, &down, &mut place);
+        assert_eq!(place, vec![vec![1.0, 0.0], vec![1.0, 0.0]]);
+        assert_eq!(crossings(&place, &down), 0);
+    }
+
+    #[test]
+    fn transpose_keeps_groups_apart() {
+        let mut layers = vec![vec![item(0), item(1)], vec![item(2), item(3)]];
+        layers[0][0].group = Some(0);
+        layers[0][1].group = Some(1);
+        layers[1][0].group = Some(0);
+        layers[1][1].group = Some(1);
+        let chains = vec![vec![(0, 0), (1, 1)], vec![(0, 1), (1, 0)]];
+        let (up, down) = neighbours(&layers, &chains);
+        let mut place = vec![vec![0.0, 1.0], vec![0.0, 1.0]];
+        transpose(&layers, &up, &down, &mut place);
+        assert_eq!(place, vec![vec![0.0, 1.0], vec![0.0, 1.0]]);
+        assert_eq!(crossings(&place, &down), 1);
     }
 }
