@@ -278,6 +278,87 @@ fn a_message_over_the_frame_limit_gets_an_error_and_the_session_goes_on() {
     assert_eq!(session.replies[2]["id"], 2);
 }
 
+fn initialize(version: &str) -> String {
+    json!({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {"protocolVersion": version}})
+        .to_string()
+}
+
+fn structured(reply: &Value) -> &Value {
+    let result = &reply["result"];
+    let text = result["content"][0]["text"].as_str().unwrap_or_default();
+    let mirror: Value = serde_json::from_str(text).unwrap_or(Value::Null);
+    assert_eq!(mirror, result["structuredContent"], "{reply:.300}");
+    &result["structuredContent"]
+}
+
+#[test]
+fn a_2025_06_18_session_gets_structured_results_from_the_conversion_process() {
+    let work = Work::new("structured");
+    let paragraph = "Some *emphasis*, a [link](https://example.com) and `code` in a paragraph.\n\n";
+    work.write("big.md", paragraph.repeat(40_000).as_bytes());
+    work.write("small.md", b"A *small* document.\n");
+    let session = mcp(
+        &work,
+        &["--max-memory", "32"],
+        &[
+            initialize("2025-06-18"),
+            tool_call("convert", json!({"path": "small.md", "to": "html"})),
+            tool_call("convert", json!({"path": "small.md", "to": "docx"})),
+            tool_call("convert", json!({"path": "big.md", "to": "native"})),
+        ],
+    );
+    assert_eq!(session.code, 0, "{}", session.stderr);
+    assert_eq!(session.replies.len(), 4, "{:?}", session.replies);
+    let html = structured(&session.replies[1]);
+    assert_eq!(html["schema"], "weavon.mcp.convert");
+    assert!(
+        html["text"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("<em>small</em>"),
+        "{html}"
+    );
+    let docx = structured(&session.replies[2]);
+    assert_eq!(
+        docx["mime_type"],
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    );
+    assert!(
+        docx["base64"]
+            .as_str()
+            .is_some_and(|base64| base64.starts_with("UEsDB")),
+        "{docx:.300}"
+    );
+    let stopped = structured(&session.replies[3]);
+    assert_eq!(session.replies[3]["result"]["isError"], true);
+    assert_eq!(stopped["schema"], "weavon.diagnostics");
+    assert_eq!(stopped["diagnostics"][0]["code"], "E_LIMIT");
+    assert_eq!(
+        stopped["diagnostics"][0]["message"],
+        "The conversion needs more than 32 MiB of memory. Raise the limit with --max-memory, or raise --max-input."
+    );
+
+    let session = mcp(
+        &work,
+        &["--max-input", "1"],
+        &[
+            initialize("2025-06-18"),
+            tool_call(
+                "convert",
+                json!({"input": "a".repeat(MIB + 1), "to": "html"}),
+            ),
+        ],
+    );
+    assert_eq!(session.replies.len(), 2, "{:?}", session.replies);
+    let refused = structured(&session.replies[1]);
+    assert_eq!(session.replies[1]["result"]["isError"], true);
+    assert_eq!(refused["diagnostics"][0]["code"], "E_LIMIT");
+    assert_eq!(
+        refused["diagnostics"][0]["message"],
+        TOO_LARGE_FOR_MAX_INPUT_1
+    );
+}
+
 const LARGEST_MAX_INPUT: u64 = 2_932_031_007_402;
 
 #[test]

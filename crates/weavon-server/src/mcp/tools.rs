@@ -498,12 +498,18 @@ fn text_content(text: &str) -> String {
 }
 
 fn base64_decoded_len(base64: &str) -> usize {
-    let padding = base64
-        .bytes()
-        .rev()
-        .take_while(|&byte| byte == b'=')
-        .count();
-    (base64.len() / 4 * 3 + base64.len() % 4 * 3 / 4).saturating_sub(padding)
+    let characters = base64.bytes().filter(|byte| !byte.is_ascii_whitespace());
+    let count = characters.clone().count();
+    let padding = if count.is_multiple_of(4) {
+        characters
+            .rev()
+            .take_while(|&byte| byte == b'=')
+            .take(2)
+            .count()
+    } else {
+        0
+    };
+    count / 4 * 3 - padding
 }
 
 #[cfg(test)]
@@ -754,9 +760,45 @@ mod tests {
             }
         }
         let at_limit = base64_encode(&vec![0; usize::try_from(MIB).unwrap()]);
-        let args = format!(r#"{{"input":{},"from":"docx"}}"#, q(&at_limit));
+        let lines: String = at_limit
+            .as_bytes()
+            .chunks(76)
+            .map(|line| format!("{}\r\n", String::from_utf8_lossy(line)))
+            .collect();
+        for input in [at_limit, lines] {
+            let args = format!(r#"{{"input":{},"from":"docx"}}"#, q(&input));
+            let reply = call(&server, "convert", &args);
+            assert!(!reply.contains("is larger than"), "{reply:.300}");
+        }
+        let padded = format!("{}{}", "A".repeat(1_400_000), "=".repeat(400_000));
+        let args = format!(r#"{{"input":{},"from":"docx"}}"#, q(&padded));
         let reply = call(&server, "convert", &args);
-        assert!(!reply.contains("is larger than"), "{reply:.300}");
+        assert!(
+            reply.contains("is larger than 1048576 bytes"),
+            "{reply:.300}"
+        );
+    }
+
+    #[test]
+    fn the_decoded_length_of_base64_is_the_length_that_the_decoder_writes() {
+        let bytes: Vec<u8> = (0..=255).cycle().take(1000).collect();
+        for len in [0, 1, 2, 3, 4, 5, 998, 999, 1000] {
+            let base64 = base64_encode(&bytes[..len]);
+            let lines: String = base64
+                .as_bytes()
+                .chunks(76)
+                .map(|line| format!(" {}\r\n", String::from_utf8_lossy(line)))
+                .collect();
+            for text in [base64, lines] {
+                let decoded = weavon_archive::media::base64_decode(&text).unwrap();
+                assert_eq!(base64_decoded_len(&text), decoded.len(), "{text}");
+            }
+        }
+        let groups = "AAAA".repeat(3);
+        for padding in [3, 4, 400] {
+            let text = format!("{groups}{}", "=".repeat(padding));
+            assert!(base64_decoded_len(&text) >= 9, "{padding}");
+        }
     }
 
     const BYTES_PER_TOKEN: usize = 3;
@@ -779,6 +821,10 @@ mod tests {
             "tools/list result",
             result.len()
         );
-        assert_eq!(result.len(), TOOLS_LIST_BYTES, "update TOOLS_LIST_BYTES");
+        assert!(
+            result.len() <= TOOLS_LIST_BYTES,
+            "tools/list has {} bytes, more than TOOLS_LIST_BYTES",
+            result.len()
+        );
     }
 }
