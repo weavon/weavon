@@ -143,6 +143,7 @@ fn convert_job(markdown: &str, to: &str) -> Vec<u8> {
     });
     let mut job = 1_u64.to_le_bytes().to_vec();
     job.extend_from_slice(&60_000_u64.to_le_bytes());
+    field(&mut job, b"2025-06-18");
     field(&mut job, params.to_string().as_bytes());
     let mut out = Vec::new();
     frame(&mut out, &job);
