@@ -1,0 +1,64 @@
+{
+  "entries": [
+    {
+      "bytes": 2488,
+      "file": "flowchart-basic.mmd",
+      "sha256": "83ae7e4e6ab6f8f3cd429d139d460d46416c58e0421393c18206ebfb64f26196"
+    },
+    {
+      "bytes": 1634,
+      "file": "flowchart-cycle.mmd",
+      "sha256": "82207812ca06187af2fdb765643fff4371197581594d14984c9d7df371d83e9e"
+    },
+    {
+      "bytes": 1132,
+      "file": "flowchart-unicode.mmd",
+      "sha256": "99256ec680c2c0a7a513faefa1a52a32c9270d83f00ad7aa6f8266f97ef701e8"
+    },
+    {
+      "bytes": 2179,
+      "file": "flowchart-long-edge.mmd",
+      "sha256": "a5a224a9768953cd4730626d2f877f3ef0f60459547941c5c846dd7f58aa9c75"
+    },
+    {
+      "bytes": 3387,
+      "file": "sequence-basic.mmd",
+      "sha256": "118748fa0d9504abd28fa99ef03f082541bf00be9f5db8c30c9a10fc48cdd480"
+    },
+    {
+      "bytes": 3977,
+      "file": "er-basic.mmd",
+      "sha256": "e975a8e3faf01db4b00318d94b9bab856b78c082f11f47f362cbd1b44edf2b84"
+    },
+    {
+      "bytes": 2754,
+      "file": "class-basic.mmd",
+      "sha256": "25481c0651c5e36e0ec12edf69b9f1fe29447a18eea7d955ba46d19b75580a06"
+    },
+    {
+      "bytes": 3441,
+      "file": "state-basic.mmd",
+      "sha256": "8fecdd978df9d363b81f76ac4ee23c554eae6ee075077d8112eae739181cd17d"
+    },
+    {
+      "bytes": 3940,
+      "file": "gantt-basic.mmd",
+      "sha256": "567398724f74d04cb19c6f46211b49ddc3b07c6935de7d2a292a887a29b6bd1e"
+    },
+    {
+      "bytes": 0,
+      "file": "flowchart-invalid.mmd",
+      "sha256": "error"
+    },
+    {
+      "bytes": 0,
+      "file": "empty.mmd",
+      "sha256": "error"
+    },
+    {
+      "bytes": 0,
+      "file": "unsupported-type.mmd",
+      "sha256": "error"
+    }
+  ]
+}
