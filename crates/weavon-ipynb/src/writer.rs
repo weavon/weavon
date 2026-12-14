@@ -837,14 +837,13 @@ impl NotebookWriter<'_> {
                 weavon_core::LocalResource::Path(name)
                 | weavon_core::LocalResource::FileUri { path: name, .. } => name.as_str(),
                 weavon_core::LocalResource::InvalidFileUri => {
-                    return Err(Error::ResourceNotFound(url.into()).into());
+                    return Err(Error::ResourceNotFound(url.into()));
                 }
                 weavon_core::LocalResource::InvalidScheme => {
                     return Err(Error::Http {
                         url: url.into(),
                         message: weavon_core::invalid_scheme_message(url).into(),
-                    }
-                    .into());
+                    });
                 }
             };
             let max_bytes = usize::try_from(limit).unwrap_or(usize::MAX);
