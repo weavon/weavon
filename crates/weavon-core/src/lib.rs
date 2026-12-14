@@ -23,6 +23,7 @@ mod extensions_data;
 mod format;
 mod format_id;
 mod json;
+pub mod locator;
 mod logging;
 pub mod memory;
 pub mod office_shadow;
