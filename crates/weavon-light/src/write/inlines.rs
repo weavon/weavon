@@ -268,11 +268,6 @@ impl<'a, 'd> State<'a, 'd> {
                 }
                 span
             }
-            Inline::Span(b) if f == Vimdoc && b.0.has_class("smallcaps") => {
-                let (_, xs) = &**b;
-                let doc = self.inlines(xs)?;
-                literal(self.render_unwrapped(&doc)?.to_uppercase())
-            }
             Inline::Span(b) if f == Haddock && !b.0.id.is_empty() && b.1.is_empty() => {
                 let (attr, _) = &**b;
                 literal(weavon_data::concat3("#", &(attr.id), "#"))
