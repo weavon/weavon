@@ -81,8 +81,9 @@ impl<'a, 'd> State<'a, 'd> {
                 if i == 0 {
                     item = if nested && self.format == T2t {
                         literal(prefix.as_str()) + body
-                    } else if nested && self.format == Muse {
-                        // A Muse list that opens an item starts on the marker line.
+                    } else if nested && matches!(self.format, Muse | Vimdoc) {
+                        // A Muse or Vimdoc list that opens an item starts on the
+                        // marker line.
                         self.charge_generated(prefix.len())?;
                         layout::hang(prefix.len(), literal(prefix.as_str()), body)
                     } else if nested {
