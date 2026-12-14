@@ -1,4 +1,4 @@
-use weavon_ast::{Attr, Block, Format, Inline, Pandoc, Target};
+use weavon_ast::{Attr, Block, Format, Inline, MathType, Pandoc, Target};
 use weavon_core::{Context, Reader, ReaderOptions, Sources, WriterOptions, default_extensions};
 use weavon_templates::{Template, Val};
 
@@ -1032,4 +1032,83 @@ fn dokuwiki_code_block_after_item_text_ends_the_item() {
         String::from_utf8(text).expect("utf-8"),
         "  * a<code>\nx\n</code>\n\n  * b\n\n  * c<code>\nx\n</code>\n\n\nz\n"
     );
+}
+
+fn jira(blocks: Vec<Block>) -> String {
+    let doc = Pandoc {
+        blocks,
+        ..Pandoc::default()
+    };
+    let output = super::writer("jira")
+        .unwrap()
+        .write(&doc, &WriterOptions::default(), &mut Context::pure())
+        .unwrap();
+    String::from_utf8(output.into_bytes()).unwrap()
+}
+
+#[test]
+fn jira_display_math_ends_its_list_item_line() {
+    let math = || Inline::Math(MathType::DisplayMath, "x".into());
+    let next = || vec![Block::Plain(vec![Inline::Str("next".into())])];
+    assert_eq!(
+        jira(vec![Block::BulletList(vec![
+            vec![Block::Plain(vec![math()])],
+            next()
+        ])]),
+        "* \n_x_\n\n* next\n"
+    );
+    assert_eq!(
+        jira(vec![Block::BulletList(vec![
+            vec![Block::Para(vec![math()])],
+            vec![Block::Para(vec![Inline::Str("next".into())])],
+        ])]),
+        "* \n_x_\n\n* next\n"
+    );
+    assert_eq!(
+        jira(vec![Block::BulletList(vec![
+            vec![
+                Block::Plain(vec![Inline::Str("a".into())]),
+                Block::BulletList(vec![vec![Block::Plain(vec![math()])]]),
+            ],
+            next(),
+        ])]),
+        "* a\n** \n_x_\n\n* next\n"
+    );
+}
+
+#[test]
+fn jira_escapes_adjacent_str_items_as_one_text() {
+    assert_eq!(
+        jira(vec![Block::Para(vec![Inline::Math(
+            MathType::InlineMath,
+            "2+2=4".into()
+        )])]),
+        "2\u{2005}+\u{2005}2\u{2004}=\u{2004}4\n"
+    );
+    let text = |value: &str| Inline::Str(value.into());
+    let items = vec![
+        text("a"),
+        text("+"),
+        text("b"),
+        Inline::Space,
+        text("("),
+        text("x)"),
+    ];
+    assert_eq!(jira(vec![Block::Para(items)]), "a+b \\(x)\n");
+}
+
+#[test]
+fn jira_separates_words_only_at_the_ascii_space() {
+    for (text, expected) in [
+        ("a\t+b", "a\t+b\n"),
+        ("a\u{a0}*b*\u{a0}c", "a\u{a0}*b*\u{a0}c\n"),
+        ("a\u{3000}_b", "a\u{3000}_b\n"),
+        ("a +b", "a \\+b\n"),
+    ] {
+        assert_eq!(
+            jira(vec![Block::Para(vec![Inline::Str(text.into())])]),
+            expected,
+            "{text:?}"
+        );
+    }
 }

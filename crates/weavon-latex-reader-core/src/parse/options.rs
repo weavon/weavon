@@ -167,12 +167,10 @@ impl<'a, 'c> Parser<'a, 'c> {
             parser.option_text(inner_brackets, &mut |tok| tokens.push(tok));
             tokens
         });
-        let inlines = self.scope(|parser| {
-            parser.with_tokens(tokens, |parser| {
-                let inlines = parser.inlines(Until::Paragraph)?;
-                while parser.bump().is_some() {}
-                Ok(inlines)
-            })
+        let inlines = self.with_tokens(tokens, |parser| {
+            let inlines = parser.inlines(Until::Paragraph)?;
+            while parser.bump().is_some() {}
+            Ok(inlines)
         })?;
         if inner_brackets.is_some() {
             self.bump();

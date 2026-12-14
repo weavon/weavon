@@ -587,11 +587,11 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             self.skip_word_spaces();
             let term = if name == "description" {
                 match self.bracket_tokens() {
-                    Some(tokens) => Some(self.inlines_of(tokens)?),
+                    Some(tokens) => Some(self.unscoped_inlines_of(tokens)?),
                     None => None,
                 }
             } else {
-                self.bracket_inlines()?
+                self.scope(|parser| parser.bracket_inlines())?
             };
             if name == "description" && term.is_none() && in_item {
                 let mut gap = self.scan().peekable();

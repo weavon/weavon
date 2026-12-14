@@ -647,11 +647,13 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             .saturating_sub(2);
         let (begin, _) = substitute(&definition.begin, &arguments, limit)
             .ok_or_else(|| self.budget_spent(&name))?;
-        if !self.native_features {
-            // Pandoc puts the environment between a `\bgroup` and an
-            // `\egroup`. The parser decides if they make a group. The begin
-            // code has the position of the `\begin`, the end code has the
-            // position of the `\end`, and the body keeps its own positions.
+        // Pandoc puts the environment between a `\bgroup` and an `\egroup`,
+        // and the parser decides if they make a group. For an environment of
+        // `\NewDocumentEnvironment`, a definition of the end code comes before
+        // the begin code, so a `[` at the start of the begin code is no option
+        // of the `\bgroup`. Weavon reads that environment in braces.
+        let from_newenvironment = definition.signature.is_none();
+        if !self.native_features && from_newenvironment {
             let body_origin = self
                 .pending_origins
                 .last()

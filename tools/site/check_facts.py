@@ -1937,6 +1937,8 @@ SCOPE_OF: dict[str, str] = {"pandoc_testsuite_of": "pandoc_testsuite_units"}
 
 
 def _scope_findings(rel: str, text: str, tokens: dict[str, FactToken]) -> list[Finding]:
+    history, _ = _history_ranges(rel, text)
+    text = _mask_ranges(text, history)
     findings: list[Finding] = []
     for shown_key, scope_key in SCOPE_OF.items():
         shown, scope = tokens[shown_key].value, tokens[scope_key].value

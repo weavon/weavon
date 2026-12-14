@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use crate::CrateResult as Result;
 use weavon_ast::walk::query_inlines;
 use weavon_ast::{Attr, Block, Inline, MathType, QuoteType, Target};
@@ -22,6 +24,11 @@ impl Writer<'_> {
         trim_end: bool,
     ) -> Result<String> {
         self.depth(depth)?;
+        let items = if self.wiki == Wiki::Jira {
+            joined_strs(items)
+        } else {
+            Cow::Borrowed(items)
+        };
         let mut out = String::new();
         for (index, item) in items.iter().enumerate() {
             let adjacent = self.wiki == Wiki::Jira
@@ -624,8 +631,29 @@ fn escape_jira_math(tex: &str) -> String {
     out
 }
 
+/// Joins each run of adjacent `Str` items into one item, so that the Jira
+/// escape sees the characters on both sides of a mark, as Pandoc does.
+fn joined_strs(items: &[Inline]) -> Cow<'_, [Inline]> {
+    if !items
+        .windows(2)
+        .any(|pair| matches!(pair, [Inline::Str(_), Inline::Str(_)]))
+    {
+        return Cow::Borrowed(items);
+    }
+    let mut joined: Vec<Inline> = Vec::with_capacity(items.len());
+    for item in items {
+        match (joined.last_mut(), item) {
+            (Some(Inline::Str(text)), Inline::Str(next)) => text.push_str(next),
+            _ => joined.push(item.clone()),
+        }
+    }
+    Cow::Owned(joined)
+}
+
+/// Pandoc separates the words of Jira text only at the ASCII space. Other
+/// white space, such as a tab or a no-break space, is part of a word.
 fn jira_word_neighbor(ch: char) -> bool {
-    !ch.is_whitespace() && !"_+-^*~!&|[]{}\\(?;:".contains(ch)
+    ch != ' ' && !"_+-^*~!&|[]{}\\(?;:".contains(ch)
 }
 
 fn escape_jira(text: &str, isolated: bool) -> String {
@@ -653,8 +681,7 @@ fn escape_jira(text: &str, isolated: bool) -> String {
         let next = chars.peek().map(|&(_, ch)| ch);
         let in_word =
             previous.is_some_and(jira_word_neighbor) && next.is_some_and(jira_word_neighbor);
-        let separated = (isolated && text.len() == 1)
-            || previous.is_some_and(char::is_whitespace) && next.is_some_and(char::is_whitespace);
+        let separated = (isolated && text.len() == 1) || previous == Some(' ') && next == Some(' ');
         if ch == '\\' && !in_word && !separated {
             out.push_str("&bsol;");
         } else {

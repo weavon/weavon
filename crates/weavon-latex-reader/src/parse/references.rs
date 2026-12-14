@@ -464,7 +464,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             tokens.push(tok);
         }
         let recorders = std::mem::take(&mut self.recorders);
-        let inlines = self.inlines_of(tokens);
+        let inlines = self.unscoped_inlines_of(tokens);
         self.recorders = recorders;
         Ok(Some(inlines?))
     }

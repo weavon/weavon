@@ -6,6 +6,7 @@ use crate::CrateResult as Result;
 use weavon_archive::media::{image_size_and_mime, sanitize_media_path};
 use weavon_archive::xml::XmlElement;
 use weavon_ast::{Attr, Block, Cell, ColWidth, Inline, Pandoc, Row, Target};
+use weavon_core::shared::ascii_words_to_inlines;
 use weavon_core::{
     BinaryReader, Context, MediaItem, OfficeFamily, OfficeShadow, ReaderOptions, SlideShadow,
     SourcePackage,
@@ -535,7 +536,7 @@ impl SlideReader<'_, '_> {
                 .to_owned(),
             None => String::new(),
         };
-        let mut text: Vec<(&str, String)> = Vec::new();
+        let mut text: Vec<(&str, Vec<Inline>)> = Vec::new();
         let mut root = None;
         if let Some(list) = doc.root.child(DGM, "ptLst") {
             for pt in list.children_ns(DGM, "pt") {
@@ -546,7 +547,7 @@ impl SlideReader<'_, '_> {
                     "doc" => root = Some(id),
                     "node" => {
                         if let Some(body) = pt.child(DGM, "t") {
-                            let val = body_text(body);
+                            let val = ascii_words_to_inlines(&body_text(body));
                             if let Some((_, slot)) = text.iter_mut().find(|(k, _)| *k == id) {
                                 *slot = val;
                             } else {
@@ -596,20 +597,23 @@ impl SlideReader<'_, '_> {
                             continue;
                         }
                         seen.push(child_id);
-                        if let Some((_, val)) = text.iter().find(|&&(k, _)| k == child_id) {
-                            items.push(vec![Block::Plain(vec![Inline::Str(
-                                weavon_core::shared::text_owned(val.clone()),
-                            )])]);
+                        if let Some((_, words)) = text.iter().find(|&&(k, _)| k == child_id)
+                            && !words.is_empty()
+                        {
+                            items.push(vec![Block::Plain(words.clone())]);
                         }
                     }
                 }
-                if !self.native && items.is_empty() {
+                let title = text
+                    .iter()
+                    .find(|&&(k, _)| k == id)
+                    .map(|(_, words)| words.clone())
+                    .unwrap_or_default();
+                if !self.native && (items.is_empty() || title.is_empty()) {
                     continue;
                 }
-                if let Some((_, title)) = text.iter().find(|&&(k, _)| k == id) {
-                    blocks.push(Block::Para(vec![Inline::Strong(vec![Inline::Str(
-                        weavon_core::shared::text_owned(title.clone()),
-                    )])]));
+                if !title.is_empty() {
+                    blocks.push(Block::Para(vec![Inline::Strong(title)]));
                 }
                 if !items.is_empty() {
                     blocks.push(Block::BulletList(items));

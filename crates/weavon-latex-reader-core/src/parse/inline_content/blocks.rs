@@ -401,7 +401,7 @@ impl<'a, 'c> Parser<'a, 'c> {
 
     /// A control word may have spaces before the overlay. The overlay holds
     /// only letters, digits, spaces, tabs and the characters `, + - | @ :`,
-    /// and is not empty and not only letters.
+    /// and is not empty. An overlay of letters only is one Beamer mode name.
     pub fn overlay_len(&self, skip: usize, after_word: bool) -> Option<usize> {
         let mut tokens = self.scan().skip(skip).peekable();
         let mut spaces = 0;
@@ -413,9 +413,13 @@ impl<'a, 'c> Parser<'a, 'c> {
         tokens.next_if(|tok| tok.kind() == Kind::Other('<'))?;
         let mut inside = 0;
         let mut only_letters = true;
+        let mut word = None;
         for tok in tokens {
             match tok.kind() {
-                Kind::Other('>') if inside > 0 && !only_letters => {
+                Kind::Other('>')
+                    if inside > 0
+                        && (!only_letters || word.is_some_and(|w| BEAMER_MODES.contains(&w))) =>
+                {
                     return Some(spaces + inside + 2);
                 }
                 Kind::Letters if tok.tag() == KindTag::TextRun => {
@@ -423,8 +427,10 @@ impl<'a, 'c> Parser<'a, 'c> {
                     only_letters = false;
                 }
                 Kind::Letters => {
+                    let text = self.tok_text(tok);
+                    word = (inside == 0).then_some(text);
                     inside += 1;
-                    only_letters &= self.tok_text(tok).chars().all(char::is_alphabetic);
+                    only_letters &= text.chars().all(char::is_alphabetic);
                 }
                 Kind::Space => {
                     inside += 1;
@@ -435,6 +441,7 @@ impl<'a, 'c> Parser<'a, 'c> {
                 {
                     inside += 1;
                     only_letters &= c.is_alphabetic();
+                    word = None;
                 }
                 _ => return None,
             }
@@ -442,3 +449,12 @@ impl<'a, 'c> Parser<'a, 'c> {
         None
     }
 }
+
+const BEAMER_MODES: [&str; 6] = [
+    "article",
+    "beamer",
+    "handout",
+    "presentation",
+    "second",
+    "trans",
+];

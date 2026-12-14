@@ -432,11 +432,15 @@ impl<'a, 'c> Parser<'a, 'c> {
     }
 
     pub fn inlines_of(&mut self, tokens: Vec<Tok>) -> R<Vec<Inline>> {
-        self.scope(|parser| {
-            parser.with_tokens(tokens, |parser| {
-                let inlines = parser.inlines(Until::Close)?;
-                Ok(parser.finish_inlines_trimmed(inlines))
-            })
+        self.scope(|parser| parser.unscoped_inlines_of(tokens))
+    }
+
+    /// The inlines of `tokens` in the current group, so that a definition
+    /// among them stays after them.
+    pub fn unscoped_inlines_of(&mut self, tokens: Vec<Tok>) -> R<Vec<Inline>> {
+        self.with_tokens(tokens, |parser| {
+            let inlines = parser.inlines(Until::Close)?;
+            Ok(parser.finish_inlines_trimmed(inlines))
         })
     }
 

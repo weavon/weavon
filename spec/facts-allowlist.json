@@ -4238,7 +4238,7 @@
     },
     {
       "path": "docs/PANDOC_TESTSUITE.md",
-      "text": "| `command` | 1884 | 1884 | 1879 | 0 |",
+      "text": "| `command` | 1884 | 1884 | 1881 | 0 |",
       "class": "record",
       "reason": "upstream Pandoc 3.14 Haskell-only test group count in Pandoc testsuite breakdown"
     },
@@ -4562,7 +4562,7 @@
     },
     {
       "path": "docs/PANDOC_TESTSUITE.md",
-      "text": "| `old` | 174 | 174 | 172 | 0 |",
+      "text": "| `old` | 174 | 174 | 174 | 0 |",
       "class": "record",
       "reason": "upstream Pandoc 3.14 Haskell-only test group count in Pandoc testsuite breakdown"
     },
@@ -4592,7 +4592,7 @@
     },
     {
       "path": "docs/PANDOC_TESTSUITE.md",
-      "text": "| `readers/pptx` | 1 | 1 | 0 | 0 |",
+      "text": "| `readers/pptx` | 1 | 1 | 1 | 0 |",
       "class": "record",
       "reason": "upstream Pandoc 3.14 Haskell-only test group count in Pandoc testsuite breakdown"
     },

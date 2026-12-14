@@ -1883,4 +1883,87 @@ mod tests {
             "[ Para\n    [ Str \"|\"\n    , Span ( \"\" , [] , [] ) [ Str \"L\" ]\n    , Space\n    , Str \"x\"\n    , Space\n    , Str \"a|b\"\n    , Space\n    , Str \"|\"\n    , Span ( \"\" , [] , [] ) [ Str \"L\" ]\n    ]\n]\n",
         );
     }
+
+    #[test]
+    fn overlay_of_one_beamer_mode_name_is_skipped() {
+        assert_ok(
+            "latex",
+            "\\begin{itemize}\n\\item<article> four\n\\end{itemize}\n",
+            "[ BulletList [ [ Para [ Str \"four\" ] ] ] ]\n",
+        );
+        assert_ok(
+            "latex",
+            "\\begin{itemize}\n\\item<beamer> four\n\\end{itemize}\n",
+            "[ BulletList [ [ Para [ Str \"four\" ] ] ] ]\n",
+        );
+        assert_ok(
+            "latex",
+            "\\begin{itemize}\n\\item<handout> four\n\\end{itemize}\n",
+            "[ BulletList [ [ Para [ Str \"four\" ] ] ] ]\n",
+        );
+        assert_ok(
+            "latex",
+            "\\begin{itemize}\n\\item<presentation> four\n\\end{itemize}\n",
+            "[ BulletList [ [ Para [ Str \"four\" ] ] ] ]\n",
+        );
+        assert_ok(
+            "latex",
+            "\\begin{itemize}\n\\item<second> four\n\\end{itemize}\n",
+            "[ BulletList [ [ Para [ Str \"four\" ] ] ] ]\n",
+        );
+        assert_ok(
+            "latex",
+            "\\begin{itemize}\n\\item<trans> four\n\\end{itemize}\n",
+            "[ BulletList [ [ Para [ Str \"four\" ] ] ] ]\n",
+        );
+        assert_ok(
+            "latex",
+            "\\begin{itemize}\n\\item<all> four\n\\end{itemize}\n",
+            "[ BulletList\n    [ [ Para [ Str \"<all>\" , Space , Str \"four\" ] ] ]\n]\n",
+        );
+        assert_ok(
+            "latex",
+            "\\begin{itemize}\n\\item<handouts> four\n\\end{itemize}\n",
+            "[ BulletList\n    [ [ Para [ Str \"<handouts>\" , Space , Str \"four\" ] ] ]\n]\n",
+        );
+        assert_ok(
+            "latex",
+            "\\begin{itemize}\n\\item<Handout> four\n\\end{itemize}\n",
+            "[ BulletList\n    [ [ Para [ Str \"<Handout>\" , Space , Str \"four\" ] ] ]\n]\n",
+        );
+        assert_ok(
+            "latex",
+            "\\uncover<handout>{u} v\n",
+            "[ Para [ Str \"v\" ] ]\n",
+        );
+        assert_ok(
+            "latex",
+            "\\textbf<beamer>{x} y\n",
+            "[ Para [ Strong [ Str \"x\" ] , Space , Str \"y\" ] ]\n",
+        );
+    }
+
+    #[test]
+    fn xparse_environment_keeps_begin_code_in_brackets() {
+        assert_ok(
+            "latex",
+            "\\NewDocumentEnvironment{foo}{o}{[#1]}{}\n\\begin{foo}[x]\\end{foo}\n",
+            "[ Para [ Span ( \"\" , [] , [] ) [ Str \"[x]\" ] ] ]\n",
+        );
+        assert_ok(
+            "latex",
+            "\\NewDocumentEnvironment{foo}{O{d}}{[#1]}{}\n\\begin{foo}\\end{foo}\n",
+            "[ Para [ Span ( \"\" , [] , [] ) [ Str \"[d]\" ] ] ]\n",
+        );
+        assert_ok(
+            "latex",
+            "\\NewDocumentEnvironment{foo}{}{[x]}{}\n\\begin{foo}\\end{foo}\nnext\n",
+            "[ Para\n    [ Span ( \"\" , [] , [] ) [ Str \"[x]\" ]\n    , SoftBreak\n    , Str \"next\"\n    ]\n]\n",
+        );
+        assert_ok(
+            "latex",
+            "\\newenvironment{foo}{[x]}{}\n\\begin{foo}\\end{foo}\n",
+            "[]\n",
+        );
+    }
 }

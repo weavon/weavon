@@ -237,7 +237,6 @@ impl Writer<'_> {
                 out.push_str("</WRAP>\n");
                 continue;
             }
-            // A nested list and a raw code block end the item line themselves.
             let mut item_line_ended = false;
             for child in item {
                 // Pandoc writes a MediaWiki list that starts an item on the
@@ -279,6 +278,7 @@ impl Writer<'_> {
                         );
                     } else if self.wiki == Wiki::Jira && ends_with_display_math(child) {
                         out.push_str(&text);
+                        item_line_ended = true;
                     } else if matches!(self.wiki, Wiki::Doku | Wiki::Jira) {
                         out.push_str(self.strip_block_suffix(child, &text));
                     } else {

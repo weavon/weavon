@@ -394,15 +394,20 @@ impl<'a, 'b> Converter<'a, 'b> {
         }
 
         self.active_notes[kind as usize].push(Text::from(id));
+        let body_moved_text = std::mem::take(&mut self.moved_mark_text);
         let parsed = self.parse_body_children(
             note_el,
             &part.ns,
             &part.part_path,
             PartRels::Lazy(&part.rels),
         );
+        let note_moved_text = std::mem::replace(&mut self.moved_mark_text, body_moved_text);
         self.active_notes[kind as usize].pop();
         let mut blocks = self.build_blocks(parsed?, false, false)?;
         trim_all_block_edges(&mut blocks, self.keep_heading_edges());
+        if !note_moved_text.is_empty() {
+            blocks.push(Block::Para(note_moved_text));
+        }
         if !blocks.is_empty() {
             self.has_notes = true;
         }

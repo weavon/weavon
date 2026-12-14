@@ -373,4 +373,5 @@ fn plain_item(text: &str) -> Vec<Block> {
 }
 
 mod pptx;
+mod smartart;
 mod xlsx;

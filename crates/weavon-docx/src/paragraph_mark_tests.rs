@@ -68,6 +68,7 @@ fn text_keeping_spaces(inlines: &[Inline]) -> String {
         .iter()
         .map(|inline| match inline {
             Inline::Space => " ".to_owned(),
+            Inline::Note(blocks) => format!("N({})", shape(blocks)),
             other => stringify(std::slice::from_ref(other)).into_string(),
         })
         .collect()
@@ -78,9 +79,19 @@ fn read(body: &[String], track_changes: TrackChanges, mode: CompatMode) -> Strin
 }
 
 fn read_blocks(body: &[String], track_changes: TrackChanges, mode: CompatMode) -> Vec<Block> {
+    read_with_footnotes(body, "", track_changes, mode)
+}
+
+fn read_with_footnotes(
+    body: &[String],
+    footnotes: &str,
+    track_changes: TrackChanges,
+    mode: CompatMode,
+) -> Vec<Block> {
     let parts = Parts {
         styles: STYLES,
         numbering: NUMBERING,
+        footnotes,
         ..Parts::default()
     };
     let mut options = ReaderOptions::default();
@@ -202,6 +213,104 @@ fn compat_moves_the_text_of_a_removed_mark_to_the_next_paragraph_that_is_not_a_h
     let mut failures = Vec::new();
     for (index, (track_changes, body, want)) in cases.iter().enumerate() {
         let got = read(body, *track_changes, CompatMode::Pandoc3_14);
+        if got != *want {
+            failures.push(format!("case {index}: want {want}, got {got}"));
+        }
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
+}
+
+fn reference(id: usize) -> String {
+    format!(r#"<w:r><w:footnoteReference w:id="{id}"/></w:r>"#)
+}
+
+#[test]
+fn compat_keeps_the_text_of_a_removed_mark_in_its_note() {
+    let (a, b, c) = (text("A"), text("B"), text("C"));
+    let (n, n1, n2) = (text("N"), text("N1"), text("N2"));
+    let a_note = || {
+        [
+            para("p", "", &format!("{a}{}", reference(1))),
+            para("p", "", &b),
+        ]
+    };
+    let moved_body = || {
+        vec![
+            para("p", "del", &a),
+            para("p", "", &format!("{b}{}", reference(1))),
+            para("p", "", &c),
+        ]
+    };
+    let accept = TrackChanges::AcceptChanges;
+    let cases = [
+        (
+            accept,
+            a_note().to_vec(),
+            vec![vec![para("p", "del", &n)]],
+            "P[AN(P[N])] P[B]",
+        ),
+        (
+            TrackChanges::RejectChanges,
+            a_note().to_vec(),
+            vec![vec![para("p", "ins", &n)]],
+            "P[AN(P[N])] P[B]",
+        ),
+        (
+            accept,
+            a_note().to_vec(),
+            vec![vec![para("p", "del", &n1), para("p", "", &n2)]],
+            "P[AN(P[N1 N2])] P[B]",
+        ),
+        (
+            accept,
+            a_note().to_vec(),
+            vec![vec![para("p", "", &n1), para("p", "del", &n2)]],
+            "P[AN(P[N1] P[N2])] P[B]",
+        ),
+        (
+            accept,
+            a_note().to_vec(),
+            vec![vec![para("p", "del", &n), para("h", "", &text("H"))]],
+            "P[AN(H2#h[H] P[N])] P[B]",
+        ),
+        (
+            accept,
+            moved_body(),
+            vec![vec![para("p", "", &n1), para("p", "", &n2)]],
+            "P[A BN(P[N1] P[N2])] P[C]",
+        ),
+        (
+            accept,
+            moved_body(),
+            vec![vec![para("p", "del", &n)]],
+            "P[A BN(P[N])] P[C]",
+        ),
+        (
+            accept,
+            vec![
+                para("p", "", &format!("{a}{}", reference(1))),
+                para("p", "", &format!("{b}{}", reference(2))),
+                para("p", "", &c),
+            ],
+            vec![vec![para("p", "del", &n1)], vec![para("p", "", &n2)]],
+            "P[AN(P[N1])] P[BN(P[N2])] P[C]",
+        ),
+    ];
+    let mut failures = Vec::new();
+    for (index, (track_changes, body, notes, want)) in cases.iter().enumerate() {
+        let footnotes: String = notes
+            .iter()
+            .enumerate()
+            .map(|(id, paras)| {
+                format!(
+                    r#"<w:footnote w:id="{}">{}</w:footnote>"#,
+                    id + 1,
+                    paras.concat()
+                )
+            })
+            .collect();
+        let blocks = read_with_footnotes(body, &footnotes, *track_changes, CompatMode::Pandoc3_14);
+        let got = shape(&blocks);
         if got != *want {
             failures.push(format!("case {index}: want {want}, got {got}"));
         }
