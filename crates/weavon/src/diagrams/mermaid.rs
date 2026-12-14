@@ -5,6 +5,7 @@
 //! for styles and clicks (`classDef`, `class`, `style`, `linkStyle`,
 //! `click`) have no effect on the layout, so the parser skips them.
 
+use super::error::ParseError;
 use super::graph::{Direction, Edge, Graph, Limits, Shape};
 use super::svg::Stroke;
 
@@ -17,7 +18,7 @@ pub(crate) fn parse_flowchart(
     header: &str,
     body: &[(usize, &str)],
     limits: Limits,
-) -> crate::StrResult<Graph> {
+) -> Result<Graph, ParseError> {
     let mut graph = Graph::new(limits);
     let header_parts = split_statements(header);
     let head = header_parts.first().copied().unwrap_or("");
@@ -28,7 +29,7 @@ pub(crate) fn parse_flowchart(
             .ok_or_else(|| format!("unknown flowchart direction '{word}'"))?;
     }
     let mut open_groups: Vec<usize> = Vec::new();
-    let mut parse_statement = |line_number: usize, statement: &str| -> crate::StrResult<()> {
+    let mut parse_statement = |line_number: usize, statement: &str| -> Result<(), ParseError> {
         let statement = statement.trim();
         if statement.is_empty() {
             return Ok(());
@@ -36,7 +37,7 @@ pub(crate) fn parse_flowchart(
         let first = statement.split_whitespace().next().unwrap_or_default();
         if first == "end" && statement == "end" {
             if open_groups.pop().is_none() {
-                return Err(format!("line {line_number}: 'end' without 'subgraph'").into());
+                return Err(ParseError::syntax(line_number, "'end' without 'subgraph'"));
             }
             return Ok(());
         }
@@ -46,7 +47,7 @@ pub(crate) fn parse_flowchart(
             let depth = open_groups.len();
             let group = graph
                 .group(title.unwrap_or_else(|| id.clone()), depth)
-                .map_err(|message| format!("line {line_number}: {message}"))?;
+                .map_err(|message| ParseError::syntax(line_number, message))?;
             open_groups.push(group);
             return Ok(());
         }
@@ -54,7 +55,7 @@ pub(crate) fn parse_flowchart(
             return Ok(());
         }
         parse_chain(&mut graph, statement, &open_groups)
-            .map_err(|message| format!("line {line_number}: {message}").into())
+            .map_err(|message| ParseError::syntax(line_number, message))
     };
     for &statement in header_parts.get(1..).unwrap_or(&[]) {
         parse_statement(header_line, statement)?;
@@ -65,7 +66,7 @@ pub(crate) fn parse_flowchart(
         }
     }
     if !open_groups.is_empty() {
-        return Err("a 'subgraph' has no 'end'".to_owned().into());
+        return Err(ParseError::plain("a 'subgraph' has no 'end'"));
     }
     Ok(graph)
 }

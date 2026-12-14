@@ -27,6 +27,7 @@ mod class;
 mod d2;
 mod dot;
 mod er;
+mod error;
 mod gantt;
 mod graph;
 mod mermaid;
