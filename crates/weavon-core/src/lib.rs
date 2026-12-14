@@ -34,6 +34,7 @@ pub mod search_path;
 pub mod shared;
 pub mod sniff;
 pub mod spans;
+pub mod spine;
 
 pub use bwt::decompress_bwt;
 pub use compat::CompatMode;
