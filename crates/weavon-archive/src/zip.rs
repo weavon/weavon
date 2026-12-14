@@ -14,10 +14,12 @@ use weavon_core::{CompatMode, Error, Limits};
 use weavon_core::cfb::CompoundFile;
 
 mod directory;
+mod raw;
 mod reader;
 mod sequential;
 mod writer;
 
+pub use raw::RawEntry;
 pub use reader::Archive;
 pub use writer::ArchiveWriter;
 
@@ -53,7 +55,7 @@ const FLAG_UTF8: u16 = 1 << 11;
 const FLAG_DESCRIPTOR: u16 = 1 << 3;
 /// The flag bits that must be the same in the local and central headers.
 const FLAGS_MUST_MATCH: u16 = FLAG_ENCRYPTED | FLAG_DESCRIPTOR | FLAG_UTF8;
-const STORED: u16 = 0;
+pub(crate) const STORED: u16 = 0;
 const DEFLATED: u16 = 8;
 
 /// The 16-bit field value that means "see the ZIP64 record".
@@ -377,7 +379,7 @@ fn write_error_str(detail: &str) -> ArchiveError {
 
 /// Computes the IEEE CRC-32 checksum of `bytes` using `flate2::Crc`
 /// (hardware-accelerated via `zlib-rs`).
-fn crc32_bytes(bytes: &[u8]) -> u32 {
+pub(crate) fn crc32_bytes(bytes: &[u8]) -> u32 {
     let mut crc = flate2::Crc::new();
     crc.update(bytes);
     crc.sum()

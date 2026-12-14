@@ -1,5 +1,7 @@
 //! The end of central directory record and the central directory entries.
 
+use std::ops::Range;
+
 use weavon_ast::sort::SortCold;
 
 use super::{
@@ -11,11 +13,18 @@ use super::{
 
 /// Returns the data of the first extra field with header `id`.
 pub(super) fn extra_field(extra: &[u8], id: u16) -> Option<&[u8]> {
+    extra.get(extra_field_range(extra, id)?)
+}
+
+/// Returns the range in `extra` of the data of the first extra field with
+/// header `id`.
+pub(super) fn extra_field_range(extra: &[u8], id: u16) -> Option<Range<usize>> {
     let mut fields = Fields { rest: extra };
     while let (Some(header), Some(len)) = (fields.u16(), fields.u16()) {
+        let start = extra.len() - fields.rest.len();
         let data = fields.take(usize::from(len))?;
         if header == id {
-            return Some(data);
+            return Some(start..start + data.len());
         }
     }
     None
@@ -89,6 +98,8 @@ pub(super) fn precheck_eocd_entry_count(
 pub(super) struct Entry<'a> {
     /// Raw name bytes from the central directory.
     pub(super) raw: &'a [u8],
+    /// The whole central directory header of the entry.
+    pub(super) central: &'a [u8],
     /// The name, when the entry is addressable by its raw UTF-8 bytes.
     pub(super) name: Option<&'a str>,
     pub(super) flags: u16,
@@ -141,6 +152,7 @@ pub(super) fn parse_directory(bytes: &[u8], eocd: usize) -> Option<Directory<'_>
 }
 
 fn parse_central_entry<'a>(fields: &mut Fields<'a>, prefix: u64) -> Option<Entry<'a>> {
+    let header = fields.rest;
     if fields.u32()? != CENTRAL_SIG {
         return None;
     }
@@ -160,6 +172,7 @@ fn parse_central_entry<'a>(fields: &mut Fields<'a>, prefix: u64) -> Option<Entry
     let raw = fields.take(name_len)?;
     let extra = fields.take(extra_len)?;
     fields.take(comment_len)?;
+    let central = header.get(..header.len() - fields.rest.len())?;
 
     let sentinels = [&mut uncompressed, &mut compressed, &mut offset];
     if sentinels.iter().any(|value| **value == SENTINEL32) {
@@ -175,6 +188,7 @@ fn parse_central_entry<'a>(fields: &mut Fields<'a>, prefix: u64) -> Option<Entry
 
     Some(Entry {
         raw,
+        central,
         name: addressable_name(raw, flags, extra),
         flags,
         method,

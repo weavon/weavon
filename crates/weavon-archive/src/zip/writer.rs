@@ -7,6 +7,7 @@ use flate2::Compression;
 use flate2::write::DeflateEncoder;
 use weavon_core::shared::civil_date;
 
+use super::raw::RawEntry;
 use super::{
     ArchiveError, CENTRAL_SIG, DEFLATED, DOS_EPOCH, EOCD_SIG, FLAG_UTF8, HOST_UNIX, LOCAL_SIG,
     SENTINEL16, SENTINEL32, STORED, UNIX_FILE_MODE, ZIP64_EOCD_LEN, ZIP64_EOCD_SIG, ZIP64_EXTRA_ID,
@@ -130,7 +131,7 @@ pub struct ArchiveWriter {
     out: Vec<u8>,
     central: Vec<u8>,
     count: u64,
-    names: HashSet<String>,
+    names: HashSet<Vec<u8>>,
     remaining_input: u64,
 }
 
@@ -205,6 +206,40 @@ impl ArchiveWriter {
         self.write_entry(name, bytes, Method::Smallest, unix_seconds)
     }
 
+    /// Writes `entry` with its exact local header, compressed data, and data
+    /// descriptor, and without compressing again. The central header keeps
+    /// each byte except the offset of the local header. Returns an error when
+    /// the entry starts at 4 GiB or later and its central header has no ZIP64
+    /// offset field.
+    pub fn copy_raw(&mut self, entry: &RawEntry<'_>) -> Result<(), ArchiveError> {
+        let remaining = self.admit(entry.name(), entry.uncompressed())?;
+        let central = entry.central_header_at(self.out.len() as u64)?;
+        for part in entry.local_record() {
+            self.out.extend_from_slice(part);
+        }
+        self.central.extend_from_slice(&central);
+        self.count += 1;
+        self.names.insert(entry.name().to_vec());
+        self.remaining_input = remaining;
+        Ok(())
+    }
+
+    /// Checks that an entry `name` of `size` uncompressed bytes can follow,
+    /// and returns the input limit that remains after it.
+    fn admit(&self, name: &[u8], size: u64) -> Result<u64, ArchiveError> {
+        let remaining = self
+            .remaining_input
+            .checked_sub(size)
+            .ok_or_else(|| write_error("ZIP input exceeds the uncompressed byte limit"))?;
+        if self.names.contains(name) {
+            return Err(write_error(format!(
+                "duplicate ZIP entry name '{}'",
+                String::from_utf8_lossy(name)
+            )));
+        }
+        Ok(remaining)
+    }
+
     fn write_entry(
         &mut self,
         name: &str,
@@ -212,13 +247,7 @@ impl ArchiveWriter {
         method: Method,
         unix_seconds: Option<i64>,
     ) -> Result<(), ArchiveError> {
-        let remaining = self
-            .remaining_input
-            .checked_sub(bytes.len() as u64)
-            .ok_or_else(|| write_error("ZIP input exceeds the uncompressed byte limit"))?;
-        if self.names.contains(name) {
-            return Err(write_error(format!("duplicate ZIP entry name '{name}'")));
-        }
+        let remaining = self.admit(name.as_bytes(), bytes.len() as u64)?;
         let name_len = u16::try_from(name.len())
             .map_err(|_| write_error("ZIP entry name is longer than 65535 bytes"))?;
         let (time, date) = unix_seconds.map_or(DOS_EPOCH, unix_seconds_to_dos_datetime);
@@ -268,7 +297,7 @@ impl ArchiveWriter {
 
         record.central_header(name.as_bytes(), name_len, &mut self.central);
         self.count += 1;
-        self.names.insert(name.to_owned());
+        self.names.insert(name.as_bytes().to_vec());
         self.remaining_input = remaining;
         Ok(())
     }
