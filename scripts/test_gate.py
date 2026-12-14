@@ -1785,7 +1785,8 @@ class MockedCommandPlantedFaultTests(GateTestCase):
             self.assertIn("binary not found", reason)
 
     def _size_repo(self, root: Path, size: int, next_feature: bool) -> None:
-        for rel in ("tools/measure/size_ledger.py", "tools/measure/dist_build.py", "tools/paths.py", "spec/size-budgets.json"):
+        for rel in ("tools/measure/size_ledger.py", "tools/measure/size_breakdown.py", "tools/measure/dist_build.py",
+                    "tools/paths.py", "spec/size-budgets.json"):
             (root / rel).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(gate.ROOT / rel, root / rel)
         (root / "Cargo.toml").write_text('[workspace.package]\nversion = "0.3.0"\n', encoding="utf-8")
