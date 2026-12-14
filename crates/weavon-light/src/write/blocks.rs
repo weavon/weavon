@@ -356,7 +356,20 @@ impl<'a, 'd> State<'a, 'd> {
             }
             Format::T2t => {
                 let markers = "=".repeat(markers);
-                weavon_data::concat5(&markers, " ", &(stringify(xs)), " ", &markers)
+                // Doubled markup characters in each piece of the title read
+                // as text.
+                let mut xs = xs.to_vec();
+                weavon_ast::walk::walk_inlines_mut(&mut xs, |inline| {
+                    let text = match inline {
+                        Inline::Str(text) | Inline::Math(_, text) => text,
+                        Inline::Code(b) => &mut b.1,
+                        _ => return,
+                    };
+                    if let std::borrow::Cow::Owned(escaped) = super::inlines::t2t_escape(text) {
+                        *text = weavon_core::shared::text_owned(escaped);
+                    }
+                });
+                weavon_data::concat5(&markers, " ", &stringify(&xs), " ", &markers)
             }
             Format::Haddock => {
                 let mut title = weavon_data::concat3(&("=".repeat(markers)), " ", &title);

@@ -805,7 +805,7 @@ fn escape(format: Format, s: &str) -> Cow<'_, str> {
 
 /// Wraps each doubled txt2tags markup pair in a word in `%%` so it reads as
 /// text, scanning left to right.
-fn t2t_escape(s: &str) -> Cow<'_, str> {
+pub(super) fn t2t_escape(s: &str) -> Cow<'_, str> {
     const PAIRS: [&str; 5] = ["--", "**", "//", "__", "``"];
     let at = |i: usize| PAIRS.iter().any(|pair| s[i..].starts_with(pair));
     if !s.char_indices().any(|(i, _)| at(i)) {
