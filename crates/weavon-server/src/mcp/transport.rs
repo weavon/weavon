@@ -33,11 +33,13 @@ pub fn serve_stream(
     let mut version = ProtocolVersion::ASSUMED;
     loop {
         let reply = match reader.read_frame() {
-            Ok(Some(frame)) => {
-                let response = server.respond(rpc::parse(&frame), frame.len(), version);
-                version = response.negotiated.unwrap_or(version);
-                response.json
-            }
+            Ok(Some(frame)) => match server.respond(rpc::parse(&frame), frame.len(), version) {
+                Ok(response) => {
+                    version = response.negotiated.unwrap_or(version);
+                    response.json
+                }
+                Err(refusal) => Some(refusal),
+            },
             Ok(None) => return Ok(()),
             Err(error) if error.kind() == io::ErrorKind::FileTooLarge => {
                 let limit = u64::try_from(config.max_frame()).unwrap_or(u64::MAX);
@@ -224,10 +226,20 @@ fn serve_http(state: &HttpState, stream: &TcpStream) {
             if init && state.sessions().len() >= MAX_SESSIONS {
                 return reply(503, &[("Retry-After", "60")], b"too many sessions");
             }
+            let response = match state.server.respond(parsed, body.len(), version) {
+                Ok(response) => response,
+                Err(refusal) => {
+                    return reply(
+                        400,
+                        &[("Content-Type", "application/json")],
+                        refusal.as_bytes(),
+                    );
+                }
+            };
             let Response {
                 json: Some(json),
                 negotiated,
-            } = state.server.respond(parsed, body.len(), version)
+            } = response
             else {
                 return reply(202, &[], b"");
             };
@@ -357,6 +369,30 @@ mod tests {
                 "MCP-Protocol-Version does not match the negotiated session version"
             )
         );
+    }
+
+    #[test]
+    fn a_batch_gets_status_400_where_the_session_version_has_no_batches() {
+        let state = state();
+        let ping = r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#;
+        let init = r#"{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-03-26"}}"#;
+        let latest = initialize(&state, "2025-06-18");
+        let older = initialize(&state, "2025-03-26");
+        let cases = [
+            (&latest, format!("[{ping},{ping}]"), 400, "has no batches"),
+            (
+                &older,
+                format!("[{init},{ping}]"),
+                400,
+                "cannot be in a batch",
+            ),
+            (&older, format!("[{ping},{ping}]"), 200, r#""result":{}}]"#),
+        ];
+        for (id, batch, status, text) in cases {
+            let (got, _, body) = send(&state, "POST", &[("Mcp-Session-Id", id)], &batch);
+            assert_eq!(got, status, "{batch}: {body}");
+            assert!(body.contains(text), "{batch}: {body}");
+        }
     }
 
     #[test]

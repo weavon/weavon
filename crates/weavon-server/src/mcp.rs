@@ -194,6 +194,18 @@ impl ProtocolVersion {
     fn negotiate(requested: Option<&str>) -> Self {
         requested.and_then(Self::parse).unwrap_or(Self::LATEST)
     }
+
+    fn refusal(self, root: JsonValue<'_>) -> Option<&'static str> {
+        if !root.is_array() {
+            return None;
+        }
+        if self >= Self::V2025_06_18 {
+            return Some("protocol version 2025-06-18 has no batches");
+        }
+        root.items()
+            .any(|message| message.lookup("method").and_then(|m| m.as_str()) == Some("initialize"))
+            .then_some("an initialize request cannot be in a batch")
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -244,19 +256,25 @@ impl McpServer {
     /// Handles one JSON-RPC message or batch and returns the response, or
     /// `None` when no message needs one. All messages of a batch share one
     /// time limit, [`McpConfig::timeout`]. This call keeps no session, so a
-    /// tool call gets the results of protocol version `2025-03-26`, unless
-    /// an `initialize` request comes before it in the same batch.
+    /// tool call gets the results of protocol version `2025-03-26`.
     pub fn handle(&self, bytes: &[u8]) -> Option<String> {
-        self.respond(rpc::parse(bytes), bytes.len(), ProtocolVersion::ASSUMED)
-            .json
+        match self.respond(rpc::parse(bytes), bytes.len(), ProtocolVersion::ASSUMED) {
+            Ok(response) => response.json,
+            Err(refusal) => Some(refusal),
+        }
     }
 
     fn respond(
         &self,
         parsed: Result<JsonTape<'_>, String>,
         message_len: usize,
-        mut version: ProtocolVersion,
-    ) -> Response {
+        version: ProtocolVersion,
+    ) -> Result<Response, String> {
+        if let Ok(tape) = &parsed
+            && let Some(message) = version.refusal(tape.root())
+        {
+            return Err(rpc::error("null", rpc::INVALID_REQUEST, message));
+        }
         let deadline = Instant::now().checked_add(self.config.timeout);
         let mut negotiated = None;
         let max_response = self.config.max_response();
@@ -266,7 +284,6 @@ impl McpServer {
                     let requested = call.param("protocolVersion").and_then(|v| v.as_str());
                     let offered = ProtocolVersion::negotiate(requested);
                     if call.id.is_some() {
-                        version = offered;
                         negotiated = Some(offered);
                     }
                     Ok(initialize(offered))
@@ -286,7 +303,7 @@ impl McpServer {
                 Err((code, message)) => rpc::error(&id, code, &message),
             })
         });
-        Response { json, negotiated }
+        Ok(Response { json, negotiated })
     }
 
     fn context(&self, deadline: Option<Instant>, tool: &Tool) -> Context {
@@ -447,12 +464,41 @@ mod tests {
         }
         let alone = server.handle(fmt.to_string().as_bytes()).unwrap();
         assert!(!alone.contains("structuredContent"), "{alone}");
-        let batch = format!(
-            r#"[{{"jsonrpc":"2.0","id":0,"method":"initialize","params":{{"protocolVersion":"2025-06-18"}}}},{fmt}]"#
+    }
+
+    #[test]
+    fn only_versions_before_2025_06_18_take_batches_and_no_batch_holds_initialize() {
+        let server = McpServer::new(McpConfig::default()).unwrap();
+        let ping = json!({"jsonrpc": "2.0", "id": 1, "method": "ping"});
+        let init = json!({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}});
+        let refusal = |message: &str| json!({"jsonrpc": "2.0", "id": null, "error": {"code": -32600, "message": message}});
+        let pong = json!({"jsonrpc": "2.0", "id": 1, "result": {}});
+        let batch = json!([ping, ping]);
+        assert_eq!(
+            session(&server, "2025-06-18", &[batch.clone(), ping.clone()]),
+            [
+                refusal("protocol version 2025-06-18 has no batches"),
+                pong.clone()
+            ]
         );
-        let batched: Value =
-            serde_json::from_str(&server.handle(batch.as_bytes()).unwrap()).unwrap();
-        assert_eq!(batched[1]["result"]["structuredContent"], root);
+        for version in ["2025-03-26", "2024-11-05"] {
+            let with_init = json!([init, ping]);
+            assert_eq!(
+                session(&server, version, &[batch.clone(), with_init]),
+                [
+                    json!([pong, pong]),
+                    refusal("an initialize request cannot be in a batch")
+                ],
+                "{version}"
+            );
+        }
+        let alone: Value = serde_json::from_str(
+            &server
+                .handle(json!([init, ping]).to_string().as_bytes())
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(alone, refusal("an initialize request cannot be in a batch"));
     }
 
     #[test]
