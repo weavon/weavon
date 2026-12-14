@@ -8,13 +8,15 @@ use std::time::{Duration, Instant};
 
 use weavon::Host as _;
 
-use super::{MAX_SESSIONS, McpServer, SESSION_IDLE, too_large};
+use super::{MAX_SESSIONS, McpServer, ProtocolVersion, Response, SESSION_IDLE, too_large};
 use crate::http::{Deadline, ReadError, RequestReader};
 use crate::rpc::{self, FrameReader, Framing};
 use crate::sse::{self, ServeHandle};
 
 /// Serves MCP over a byte stream until its end. The framing comes from the
-/// first byte; each response uses the same framing.
+/// first byte; each response uses the same framing. The stream is one
+/// session. A tool call gets the results of the protocol version that the
+/// last `initialize` request negotiated.
 ///
 /// # Errors
 ///
@@ -28,9 +30,14 @@ pub fn serve_stream(
 ) -> io::Result<()> {
     let config = server.config();
     let mut reader = FrameReader::new(input, None).with_max_frame(config.max_frame());
+    let mut version = ProtocolVersion::ASSUMED;
     loop {
         let reply = match reader.read_frame() {
-            Ok(Some(frame)) => server.handle(&frame),
+            Ok(Some(frame)) => {
+                let response = server.respond(rpc::parse(&frame), frame.len(), version);
+                version = response.negotiated.unwrap_or(version);
+                response.json
+            }
             Ok(None) => return Ok(()),
             Err(error) if error.kind() == io::ErrorKind::FileTooLarge => {
                 let limit = u64::try_from(config.max_frame()).unwrap_or(u64::MAX);
@@ -57,8 +64,13 @@ pub fn run_mcp_stdio(server: &McpServer) -> io::Result<()> {
 
 struct HttpState {
     server: McpServer,
-    /// Each session id with the time of its last request.
-    sessions: Mutex<Vec<(String, Instant)>>,
+    sessions: Mutex<Vec<Session>>,
+}
+
+struct Session {
+    id: String,
+    last_request: Instant,
+    version: ProtocolVersion,
 }
 
 /// Starts the Streamable HTTP transport on `addr` and serves `/mcp`.
@@ -80,28 +92,30 @@ pub fn bind_mcp_http(server: McpServer, addr: &str) -> io::Result<ServeHandle> {
 }
 
 impl HttpState {
-    fn sessions(&self) -> std::sync::MutexGuard<'_, Vec<(String, Instant)>> {
+    fn sessions(&self) -> std::sync::MutexGuard<'_, Vec<Session>> {
         let mut sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
-        sessions.retain(|(_, last)| last.elapsed() < SESSION_IDLE);
+        sessions.retain(|session| session.last_request.elapsed() < SESSION_IDLE);
         sessions
     }
 
-    /// Returns `true` for a live session, and records the request.
-    fn has_session(&self, id: Option<&str>) -> bool {
+    fn touch_session(&self, id: Option<&str>) -> Option<ProtocolVersion> {
         let mut sessions = self.sessions();
         let found = id.and_then(|id| {
             sessions
                 .iter_mut()
-                .find(|(s, _)| sse::constant_time_eq(s.as_bytes(), id.as_bytes()))
+                .find(|session| sse::constant_time_eq(session.id.as_bytes(), id.as_bytes()))
         });
-        found.map(|(_, last)| *last = Instant::now()).is_some()
+        found.map(|session| {
+            session.last_request = Instant::now();
+            session.version
+        })
     }
 
     /// Starts a session, or returns `None` when the server has the largest
     /// number of live sessions. The id comes from the system random source
     /// (`/dev/urandom` on Unix; elsewhere the standard library hash keys,
     /// which come from the random source of the operating system).
-    fn new_session(&self) -> Option<String> {
+    fn new_session(&self, version: ProtocolVersion) -> Option<String> {
         let mut sessions = self.sessions();
         if sessions.len() >= MAX_SESSIONS {
             return None;
@@ -112,11 +126,15 @@ impl HttpState {
                 .iter()
                 .map(|b| format!("{b:02x}"))
                 .collect();
-            if !sessions.iter().any(|(s, _)| *s == id) {
+            if !sessions.iter().any(|session| session.id == id) {
                 break id;
             }
         };
-        sessions.push((id.clone(), Instant::now()));
+        sessions.push(Session {
+            id: id.clone(),
+            last_request: Instant::now(),
+            version,
+        });
         Some(id)
     }
 }
@@ -164,17 +182,33 @@ fn serve_http(state: &HttpState, stream: &TcpStream) {
             if !init && session.is_none() {
                 return reply(400, &[], b"missing Mcp-Session-Id");
             }
-            if !init && !state.has_session(session) {
-                return reply(404, &[], b"unknown session");
-            }
+            let version = if init {
+                ProtocolVersion::ASSUMED
+            } else {
+                let Some(negotiated) = state.touch_session(session) else {
+                    return reply(404, &[], b"unknown session");
+                };
+                match request
+                    .header("mcp-protocol-version")
+                    .map(ProtocolVersion::parse)
+                {
+                    None => negotiated,
+                    Some(Some(version)) => version,
+                    Some(None) => return reply(400, &[], b"unsupported MCP-Protocol-Version"),
+                }
+            };
             if init && state.sessions().len() >= MAX_SESSIONS {
                 return reply(503, &[("Retry-After", "60")], b"too many sessions");
             }
-            let (Some(json), initialized) = state.server.respond(parsed, body.len()) else {
+            let Response {
+                json: Some(json),
+                negotiated,
+            } = state.server.respond(parsed, body.len(), version)
+            else {
                 return reply(202, &[], b"");
             };
-            let id = if init && initialized {
-                match state.new_session() {
+            let id = if init && let Some(version) = negotiated {
+                match state.new_session(version) {
                     Some(id) => Some(id),
                     None => return reply(503, &[("Retry-After", "60")], b"too many sessions"),
                 }
@@ -196,10 +230,10 @@ fn serve_http(state: &HttpState, stream: &TcpStream) {
             }
             reply(200, &headers, json.as_bytes());
         }
-        "DELETE" if state.has_session(session) => {
+        "DELETE" if state.touch_session(session).is_some() => {
             state
                 .sessions()
-                .retain(|(s, _)| Some(s.as_str()) != session);
+                .retain(|live| Some(live.id.as_str()) != session);
             reply(200, &[], b"");
         }
         "DELETE" => reply(404, &[], b"unknown session"),
@@ -210,8 +244,59 @@ fn serve_http(state: &HttpState, stream: &TcpStream) {
 
 #[cfg(test)]
 mod tests {
+    use std::io::Read;
+    use std::net::SocketAddr;
+
     use super::*;
     use crate::mcp::McpConfig;
+
+    fn post(addr: SocketAddr, headers: &[(&str, &str)], body: &str) -> (u16, String, String) {
+        let mut request = format!(
+            "POST /mcp HTTP/1.1\r\nHost: {addr}\r\nAccept: application/json, text/event-stream\r\nContent-Length: {}\r\n",
+            body.len()
+        );
+        for (name, value) in headers {
+            request.push_str(&format!("{name}: {value}\r\n"));
+        }
+        request.push_str("\r\n");
+        request.push_str(body);
+        let mut stream = TcpStream::connect(addr).unwrap();
+        stream.write_all(request.as_bytes()).unwrap();
+        let mut response = String::new();
+        stream.read_to_string(&mut response).unwrap();
+        let (head, body) = response.split_once("\r\n\r\n").unwrap();
+        let status = head.split(' ').nth(1).unwrap().parse().unwrap();
+        (status, head.to_owned(), body.to_owned())
+    }
+
+    #[test]
+    fn an_http_session_keeps_its_version_and_checks_the_version_header() {
+        let server = McpServer::new(McpConfig::default()).unwrap();
+        let handle = bind_mcp_http(server, "127.0.0.1:0").unwrap();
+        let addr = handle.local_addr();
+        let init = r#"{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}"#;
+        let (status, head, body) = post(addr, &[], init);
+        assert_eq!(status, 200, "{body}");
+        assert!(body.contains(r#""protocolVersion":"2025-06-18""#), "{body}");
+        let id = head
+            .lines()
+            .find_map(|line| line.strip_prefix("Mcp-Session-Id: "))
+            .unwrap();
+        let session = ("Mcp-Session-Id", id);
+        let call = r##"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"fmt","arguments":{"input":"# A"}}}"##;
+        let (status, _, body) = post(addr, &[session], call);
+        assert_eq!(status, 200, "{body}");
+        assert!(body.contains(r#""structuredContent""#), "{body}");
+        let older = ("MCP-Protocol-Version", "2025-03-26");
+        let (status, _, body) = post(addr, &[session, older], call);
+        assert_eq!(status, 200, "{body}");
+        assert!(
+            body.contains(r#""isError":false"#) && !body.contains("structuredContent"),
+            "{body}"
+        );
+        let unknown = ("MCP-Protocol-Version", "2099-01-01");
+        assert_eq!(post(addr, &[session, unknown], call).0, 400);
+    }
 
     #[test]
     fn sessions_expire_and_a_full_table_refuses_new_ones() {
@@ -219,16 +304,17 @@ mod tests {
             server: McpServer::new(McpConfig::default()).unwrap(),
             sessions: Mutex::new(Vec::new()),
         };
+        let version = ProtocolVersion::LATEST;
         let ids: Vec<String> = (0..MAX_SESSIONS)
-            .map(|_| state.new_session().unwrap())
+            .map(|_| state.new_session(version).unwrap())
             .collect();
-        assert!(state.new_session().is_none());
-        assert!(state.has_session(Some(&ids[0])));
-        assert!(!state.has_session(Some("0")));
+        assert!(state.new_session(version).is_none());
+        assert_eq!(state.touch_session(Some(&ids[0])), Some(version));
+        assert_eq!(state.touch_session(Some("0")), None);
         if let Some(old) = Instant::now().checked_sub(SESSION_IDLE) {
-            state.sessions.lock().unwrap()[1].1 = old;
-            assert!(!state.has_session(Some(&ids[1])));
-            assert!(state.new_session().is_some());
+            state.sessions.lock().unwrap()[1].last_request = old;
+            assert_eq!(state.touch_session(Some(&ids[1])), None);
+            assert!(state.new_session(version).is_some());
         }
     }
 }

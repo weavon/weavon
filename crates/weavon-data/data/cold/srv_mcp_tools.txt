@@ -1,8 +1,8 @@
-convert	Convert a document. Provide either `input` (inline text; Base64 for binary `from`) or `path` (inside the root). `to` accepts any output format from `weavon --list-output-formats` (default html); pdf uses the built-in embedded engine; docx, odt, epub and pdf return Base64.	input:string,path:string,from:string,to:string,standalone:boolean,clean:boolean,math:string	
-extract	Extract clean text from a document. Provide either `input` or `path` (inside the root). `format` is markdown (default), json or chunks.	input:string,path:string,from:string,format:string	
-chunk	Split a document into JSON Lines chunks for retrieval. Provide either `input` or `path` (inside the root).	input:string,path:string,from:string,max_tokens:integer,overlap:integer,clean:boolean	
-diff	Semantic diff of two documents (`old` and `new` inline strings). `to` is criticmarkup (default) or a writer format.	old:string,new:string,from:string,to:string	old,new
-lint	Check a document and return diagnostics as JSON. Provide either `input` or `path` (inside the root).	input:string,path:string,from:string	
-inspect	Show the format, outline and metadata keys of a document. Provide either `input` or `path` (inside the root).	input:string,path:string,from:string	
-fmt	Format Markdown in canonical form. `input` is required; `width` wraps lines.	input:string,width:integer	input
-resolve_citations	Check the citation keys of `input` (default from markdown) against BibTeX `bibliography` text or path (mode verify), or resolve DOI, arXiv, PMID and ISBN keys into the lockfile (mode update).	input:string,from:string,bibliography:string,mode:string	input
+convert	Convert a document. Provide either `input` (inline text; Base64 for binary `from`) or `path` (inside the root). `to` accepts any output format from `weavon --list-output-formats` (default html); pdf uses the built-in embedded engine; docx, odt, epub and pdf return Base64.
+extract	Extract clean text from a document. Provide either `input` or `path` (inside the root). `format` is markdown (default), json or chunks.
+chunk	Split a document into chunks for retrieval. Provide either `input` or `path` (inside the root).
+diff	Semantic diff of two documents (`old` and `new` inline strings). `to` is criticmarkup (default) or a writer format.
+lint	Check a document and return diagnostics as JSON. Provide either `input` or `path` (inside the root).
+inspect	Show the format, outline and metadata keys of a document. Provide either `input` or `path` (inside the root).
+fmt	Format Markdown in canonical form. `input` is required; `width` wraps lines.
+resolve_citations	Check the citation keys of `input` or `path` (inside the root; default from markdown) against BibTeX `bibliography` text or path (mode verify), or resolve DOI, arXiv, PMID and ISBN keys into the lockfile (mode update).

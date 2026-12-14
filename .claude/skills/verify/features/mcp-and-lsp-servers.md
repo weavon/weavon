@@ -1,6 +1,6 @@
 # MCP and LSP servers
 
-Weavon exposes document tools over the Model Context Protocol (`weavon mcp`, protocol `2025-03-26`) on stdio and Streamable HTTP, and exposes editor diagnostics, outlines, and formatting over the Language Server Protocol (`weavon lsp`) on stdio.
+Weavon exposes document tools over the Model Context Protocol (`weavon mcp`, protocol `2025-06-18`, `2025-03-26`, or `2024-11-05`) on stdio and Streamable HTTP, and exposes editor diagnostics, outlines, and formatting over the Language Server Protocol (`weavon lsp`) on stdio.
 
 ## Sub-features
 

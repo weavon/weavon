@@ -1,5 +1,6 @@
-//! The Model Context Protocol server (`weavon mcp`), protocol version
-//! `2025-03-26`, over stdio and Streamable HTTP.
+//! The Model Context Protocol server (`weavon mcp`), protocol versions
+//! `2025-06-18`, `2025-03-26` and `2024-11-05`, over stdio and Streamable
+//! HTTP.
 //!
 //! Each tool call gets a new [`Context`] with a deadline. With a root, a
 //! [`PolicyHost`] limits reads (and writes, with `allow_write`) to the root.
@@ -16,12 +17,13 @@ use weavon::{
     CapabilityPolicy, CompatMode, ConfiguredNativeHost, Context, ConversionLimits,
     LOCAL_SERVER_INPUT, NetworkPolicy, PolicyHost, Reader, formats,
 };
-use weavon_archive::media::base64_encode;
 
 use crate::rpc::{self, Call, INVALID_PARAMS, METHOD_NOT_FOUND, quote as q};
 use crate::worker::Isolation;
+use tools::ToolError;
 mod child;
 mod handlers;
+mod tools;
 mod transport;
 
 pub(crate) use child::ChildJob;
@@ -29,8 +31,8 @@ pub use child::MAX_CHILDREN;
 pub(crate) use handlers::{pdf, standalone};
 pub use transport::{bind_mcp_http, run_mcp_stdio, serve_stream};
 
-/// The MCP protocol version of the server.
-pub const PROTOCOL_VERSION: &str = "2025-03-26";
+/// The newest MCP protocol version of the server.
+pub const PROTOCOL_VERSION: &str = ProtocolVersion::LATEST.as_str();
 const MAX_SESSIONS: usize = 256;
 /// A session that gets no request for this time ends.
 const SESSION_IDLE: Duration = Duration::from_secs(30 * 60);
@@ -124,47 +126,12 @@ fn too_large(what: &str, limit: u64, max_input: u64) -> String {
     }
 }
 
-/// The string arguments of the tools that hold a document as text, each
-/// with the noun of its refusal. Each one gets the input limit before the
-/// tool runs.
-const DOCUMENT_ARGUMENTS: &[(&str, &str)] = &[
-    ("input", "document"),
-    ("old", "document"),
-    ("new", "document"),
-    ("bibliography", "bibliography"),
-];
-
-/// The other string arguments of the tools: paths, format names and modes.
-#[cfg(test)]
-const SHORT_ARGUMENTS: &[&str] = &["path", "from", "to", "math", "format", "mode"];
-
 /// Returns `true` when `input` is Base64 because `from` names a binary
 /// format.
 fn binary_input(a: Args<'_>) -> bool {
     a.str("from")
         .and_then(|from| formats::reader_with_mode(from, CompatMode::Native))
         .is_some_and(|reader| matches!(reader, Reader::Binary(_)))
-}
-
-/// Refuses each document argument over the input limit. The size of a
-/// Base64 `input` is the size of its decoded bytes.
-fn check_documents(a: Args<'_>, cx: &Context) -> Result<(), String> {
-    let max_input = cx.limits.max_input_size;
-    for &(key, what) in DOCUMENT_ARGUMENTS {
-        let Some(value) = a.str(key) else {
-            continue;
-        };
-        let size = if key == "input" && binary_input(a) {
-            let padding = value.bytes().rev().take_while(|&byte| byte == b'=').count();
-            (value.len() / 4 * 3 + value.len() % 4 * 3 / 4).saturating_sub(padding)
-        } else {
-            value.len()
-        };
-        if u64::try_from(size).unwrap_or(u64::MAX) > max_input {
-            return Err(too_large(what, max_input, max_input));
-        }
-    }
-    Ok(())
 }
 
 impl Default for McpConfig {
@@ -192,9 +159,41 @@ pub struct McpServer {
 
 type Fail = (i64, String);
 
-enum Out {
-    Text(String),
-    Blob(Vec<u8>, &'static str),
+struct Response {
+    json: Option<String>,
+    negotiated: Option<ProtocolVersion>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum ProtocolVersion {
+    V2024_11_05,
+    V2025_03_26,
+    V2025_06_18,
+}
+
+impl ProtocolVersion {
+    const LATEST: Self = Self::V2025_06_18;
+    /// The version of a request when no `initialize` request and no
+    /// `MCP-Protocol-Version` header names one, as the specification asks.
+    const ASSUMED: Self = Self::V2025_03_26;
+
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::V2024_11_05 => "2024-11-05",
+            Self::V2025_03_26 => "2025-03-26",
+            Self::V2025_06_18 => "2025-06-18",
+        }
+    }
+
+    fn parse(text: &str) -> Option<Self> {
+        [Self::V2024_11_05, Self::V2025_03_26, Self::V2025_06_18]
+            .into_iter()
+            .find(|version| version.as_str() == text)
+    }
+
+    fn negotiate(requested: Option<&str>) -> Self {
+        requested.and_then(Self::parse).unwrap_or(Self::LATEST)
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -213,35 +212,10 @@ impl<'t> Args<'t> {
             .and_then(|value| value.as_bool())
             .unwrap_or(false)
     }
-    fn need(self, key: &str) -> Result<&'t str, String> {
+    fn need(self, key: &str) -> Result<&'t str, ToolError> {
         self.str(key)
-            .ok_or_else(|| weavon_data::concat3("missing argument `", &*key, "`"))
+            .ok_or_else(|| ToolError::option(weavon_data::concat3("missing argument `", key, "`")))
     }
-}
-
-/// Parsed tool row from `cold_text::MCP_TOOLS`:
-/// `name\tdescription\tprop:type,...\treq,...`.
-fn mcp_tool_rows() -> impl Iterator<Item = (&'static str, &'static str, &'static str, &'static str)>
-{
-    crate::cold_text::get(crate::cold_text::MCP_TOOLS)
-        .lines()
-        .filter_map(|line| {
-            let mut it = line.split('\t');
-            let name = it.next()?;
-            let desc = it.next()?;
-            let props = it.next()?;
-            let req = it.next()?;
-            if name == "resolve_citations" {
-                Some((
-                    name,
-                    "Check the citation keys of `input` or `path` (inside the root; default from markdown) against BibTeX `bibliography` text or path (mode verify), or resolve DOI, arXiv, PMID and ISBN keys into the lockfile (mode update).",
-                    "input:string,path:string,from:string,bibliography:string,mode:string",
-                    "",
-                ))
-            } else {
-                Some((name, desc, props, req))
-            }
-        })
 }
 
 impl McpServer {
@@ -269,39 +243,50 @@ impl McpServer {
 
     /// Handles one JSON-RPC message or batch and returns the response, or
     /// `None` when no message needs one. All messages of a batch share one
-    /// time limit, [`McpConfig::timeout`].
+    /// time limit, [`McpConfig::timeout`]. This call keeps no session, so a
+    /// tool call gets the results of protocol version `2025-03-26`, unless
+    /// an `initialize` request comes before it in the same batch.
     pub fn handle(&self, bytes: &[u8]) -> Option<String> {
-        self.respond(rpc::parse(bytes), bytes.len()).0
+        self.respond(rpc::parse(bytes), bytes.len(), ProtocolVersion::ASSUMED)
+            .json
     }
 
     fn respond(
         &self,
         parsed: Result<JsonTape<'_>, String>,
         message_len: usize,
-    ) -> (Option<String>, bool) {
+        mut version: ProtocolVersion,
+    ) -> Response {
         let deadline = Instant::now().checked_add(self.config.timeout);
-        let mut initialized = false;
+        let mut negotiated = None;
         let max_response = self.config.max_response();
-        let reply = rpc::dispatch_parsed(parsed, deadline, max_response, &mut |call| {
+        let json = rpc::dispatch_parsed(parsed, deadline, max_response, &mut |call| {
             let result = match call.method {
-                "initialize" => Ok(initialize(call)),
+                "initialize" => {
+                    let requested = call.param("protocolVersion").and_then(|v| v.as_str());
+                    let offered = ProtocolVersion::negotiate(requested);
+                    if call.id.is_some() {
+                        version = offered;
+                        negotiated = Some(offered);
+                    }
+                    Ok(initialize(offered))
+                }
                 "ping" => Ok("{}".to_owned()),
-                "tools/list" => Ok(tools_list()),
-                "tools/call" => self.tools_call(call, deadline, message_len),
+                "tools/list" => Ok(tools::list(version)),
+                "tools/call" => self.tools_call(call, deadline, message_len, version),
                 method => Err((
                     METHOD_NOT_FOUND,
                     weavon_data::concat2("unknown method ", method),
                 )),
             };
             call.id?;
-            initialized |= call.method == "initialize" && result.is_ok();
             let id = call.id_json();
             Some(match result {
                 Ok(result) => rpc::response(&id, &result),
                 Err((code, message)) => rpc::error(&id, code, &message),
             })
         });
-        (reply, initialized)
+        Response { json, negotiated }
     }
 
     fn context(&self, deadline: Option<Instant>) -> Context {
@@ -334,11 +319,12 @@ impl McpServer {
         call: Call<'_>,
         deadline: Option<Instant>,
         message_len: usize,
+        version: ProtocolVersion,
     ) -> Result<String, Fail> {
         match &self.config.isolation {
-            Isolation::InProcess => self.call_tool(call.params, deadline),
+            Isolation::InProcess => self.call_tool(call.params, deadline, version),
             Isolation::Children(program) => {
-                self.call_in_child(program, call.params, deadline, message_len)
+                self.call_in_child(program, call.params, deadline, message_len, version)
             }
         }
     }
@@ -347,149 +333,30 @@ impl McpServer {
         &self,
         params: Option<JsonValue<'_>>,
         deadline: Option<Instant>,
+        version: ProtocolVersion,
     ) -> Result<String, Fail> {
         let param = |key: &str| params.and_then(|params| params.lookup(key));
         let name = param("name")
             .and_then(|name| name.as_str())
             .ok_or((INVALID_PARAMS, "missing tool name".to_owned()))?;
-        let (_, _, props_spec, req_spec) = mcp_tool_rows()
-            .find(|(tool_name, ..)| *tool_name == name)
-            .ok_or_else(|| {
-                (
-                    INVALID_PARAMS,
-                    weavon_data::concat2("unknown tool: ", &*name),
-                )
-            })?;
+        let tool = tools::find(name)
+            .ok_or_else(|| (INVALID_PARAMS, weavon_data::concat2("unknown tool: ", name)))?;
         let raw_args = param("arguments");
-        validate_tool_args(props_spec, req_spec, raw_args)?;
-        let a = Args(raw_args);
+        tool.validate(raw_args)?;
         let mut cx = self.context(deadline);
-        let cx = &mut cx;
-        let out = check_documents(a, cx).and_then(|()| match name {
-            "convert" => self.convert(a, cx),
-            "extract" => self.extract(a, cx),
-            "chunk" => self.chunk(a, cx),
-            "diff" => handlers::diff(a, cx),
-            "lint" => self.lint(a, cx),
-            "inspect" => self.inspect(a, cx),
-            "fmt" => handlers::fmt(a, cx),
-            "resolve_citations" => self.citations(a, cx),
-            _ => Err(weavon_data::concat2("unknown tool: ", name)),
-        });
-        Ok(tool_result(out))
+        Ok(tool.call(self, Args(raw_args), &mut cx, version))
     }
 }
 
-fn tool_result(out: Result<Out, String>) -> String {
-    let content = match &out {
-        Ok(Out::Blob(bytes, mime)) => format!(
-            r#"{{"type":"resource","resource":{{"uri":"weavon:output","mimeType":"{mime}","blob":"{}"}}}}"#,
-            base64_encode(bytes)
-        ),
-        Ok(Out::Text(text)) | Err(text) => format!(r#"{{"type":"text","text":{}}}"#, q(text)),
-    };
-    format!(r#"{{"content":[{content}],"isError":{}}}"#, out.is_err())
-}
-
-fn validate_tool_args(
-    props_spec: &str,
-    req_spec: &str,
-    raw_args: Option<JsonValue<'_>>,
-) -> Result<(), Fail> {
-    let required: Vec<&str> = req_spec.split(',').filter(|s| !s.is_empty()).collect();
-    let Some(args) = raw_args else {
-        if let Some(&key) = required.first() {
-            return Err((
-                INVALID_PARAMS,
-                weavon_data::concat3("missing required argument `", key, "`"),
-            ));
-        }
-        return Ok(());
-    };
-    if !args.is_object() {
-        return Err((
-            INVALID_PARAMS,
-            "tool `arguments` must be a JSON object".to_owned(),
-        ));
-    }
-    let properties: Vec<(&str, &str)> = props_spec
-        .split(',')
-        .filter_map(|p| p.split_once(':'))
-        .collect();
-    for (key, value) in args.entries() {
-        let Some(&(_, expected)) = properties.iter().find(|&&(k, _)| k == key) else {
-            let suggestion = weavon::did_you_mean(key, properties.iter().map(|&(k, _)| k))
-                .map(|near| weavon_data::concat3("; did you mean `", near, "`?"))
-                .unwrap_or_default();
-            return Err((
-                INVALID_PARAMS,
-                weavon_data::concat4("unknown argument `", key, "`", &suggestion),
-            ));
-        };
-        let valid = match expected {
-            "string" => value.as_str().is_some(),
-            "boolean" => value.as_bool().is_some(),
-            "integer" => value
-                .as_u64()
-                .and_then(|n| usize::try_from(n).ok())
-                .is_some(),
-            _ => true,
-        };
-        if !valid {
-            let article = if expected == "integer" { "an" } else { "a" };
-            return Err((
-                INVALID_PARAMS,
-                format!("argument `{key}` must be {article} {expected}"),
-            ));
-        }
-    }
-    for key in required {
-        if args.lookup(key).is_none() {
-            return Err((
-                INVALID_PARAMS,
-                weavon_data::concat3("missing required argument `", key, "`"),
-            ));
-        }
-    }
-    Ok(())
-}
-
-fn initialize(call: Call<'_>) -> String {
-    let version = match call.param("protocolVersion").and_then(|v| v.as_str()) {
-        Some(v @ ("2025-03-26" | "2024-11-05")) => v,
-        _ => PROTOCOL_VERSION,
-    };
+fn initialize(version: ProtocolVersion) -> String {
     format!(
-        r#"{{"protocolVersion":"{version}","capabilities":{{"tools":{{"listChanged":false}}}},"serverInfo":{{"name":"weavon","version":"{}"}},"instructions":{}}}"#,
+        r#"{{"protocolVersion":"{}","capabilities":{{"tools":{{"listChanged":false}}}},"serverInfo":{{"name":"weavon","version":"{}"}},"instructions":{}}}"#,
+        version.as_str(),
         weavon::WEAVON_VERSION,
         q(crate::cold_text::get(crate::cold_text::MCP_INSTRUCTIONS)),
     )
 }
 
-fn tools_list() -> String {
-    let mut tools = Vec::new();
-    for (name, description, props_spec, req_spec) in mcp_tool_rows() {
-        let mut props = Vec::new();
-        for pair in props_spec.split(',') {
-            if let Some((key, kind)) = pair.split_once(':') {
-                props.push(format!(r#""{key}":{{"type":"{kind}"}}"#));
-            }
-        }
-        let mut required = Vec::new();
-        for key in req_spec.split(',').filter(|s| !s.is_empty()) {
-            required.push(format!(r#""{key}""#));
-        }
-        tools.push(format!(
-            r#"{{"name":"{name}","description":{},"inputSchema":{{"type":"object","properties":{{{}}},"required":[{}],"additionalProperties":false}}}}"#,
-            q(description),
-            props.join(","),
-            required.join(",")
-        ));
-    }
-    format!(r#"{{"tools":[{}]}}"#, tools.join(","))
-}
-
-/// Sends one `tools/call` request and returns the response.
 #[cfg(test)]
 fn call(server: &McpServer, tool: &str, args: &str) -> String {
     let message = format!(
@@ -499,51 +366,93 @@ fn call(server: &McpServer, tool: &str, args: &str) -> String {
 }
 
 #[cfg(test)]
+fn session(
+    server: &McpServer,
+    version: &str,
+    requests: &[serde_json::Value],
+) -> Vec<serde_json::Value> {
+    let init = serde_json::json!({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {"protocolVersion": version}});
+    let input: String = std::iter::once(&init)
+        .chain(requests)
+        .map(|message| format!("{message}\n"))
+        .collect();
+    let mut out = Vec::new();
+    serve_stream(server, &mut input.as_bytes(), &mut out).unwrap();
+    let out = String::from_utf8(out).unwrap();
+    let mut replies: Vec<serde_json::Value> = out
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    replies.remove(0);
+    replies
+}
+
+#[cfg(test)]
+fn tool_call(tool: &str, arguments: serde_json::Value) -> serde_json::Value {
+    serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": tool, "arguments": arguments}})
+}
+
+#[cfg(test)]
 mod tests {
+    use serde_json::{Value, json};
+
     use super::*;
 
     #[test]
-    fn each_document_argument_of_each_tool_gets_the_input_limit() {
-        let documents: Vec<&str> = DOCUMENT_ARGUMENTS.iter().map(|&(key, _)| key).collect();
-        let server = McpServer::new(McpConfig {
-            max_input: MIB,
-            ..McpConfig::default()
-        })
-        .unwrap();
-        let big = "a".repeat(usize::try_from(MIB).unwrap() + 1);
-        for (tool, _, props, _) in mcp_tool_rows() {
-            let strings: Vec<&str> = props
-                .split(',')
-                .filter_map(|prop| prop.strip_suffix(":string"))
-                .collect();
-            for key in &strings {
-                assert!(
-                    documents.contains(key) != SHORT_ARGUMENTS.contains(key),
-                    "{tool}: put `{key}` in DOCUMENT_ARGUMENTS or SHORT_ARGUMENTS"
-                );
-            }
-            for key in strings.iter().filter(|key| documents.contains(key)) {
-                let args: Vec<String> = strings
-                    .iter()
-                    .filter(|other| documents.contains(other))
-                    .map(|other| {
-                        let value = if other == key { big.as_str() } else { "a" };
-                        format!("{}:{}", q(other), q(value))
-                    })
-                    .collect();
-                let reply = call(&server, tool, &format!("{{{}}}", args.join(",")));
-                assert!(
-                    reply.contains(
-                        "is larger than 1048576 bytes, the limit that --max-input 1 sets"
-                    ),
-                    "{tool} {key}: {reply:.300}"
-                );
-            }
+    fn initialize_offers_the_requested_version_or_the_latest() {
+        let server = McpServer::new(McpConfig::default()).unwrap();
+        let offered = |params: &str| {
+            let message =
+                format!(r#"{{"jsonrpc":"2.0","id":0,"method":"initialize","params":{params}}}"#);
+            let reply: Value =
+                serde_json::from_str(&server.handle(message.as_bytes()).unwrap()).unwrap();
+            reply["result"]["protocolVersion"].clone()
+        };
+        for version in ["2025-06-18", "2025-03-26", "2024-11-05"] {
+            let params = format!(r#"{{"protocolVersion":"{version}"}}"#);
+            assert_eq!(offered(&params), version);
         }
-        let at_limit = base64_encode(&vec![0; usize::try_from(MIB).unwrap()]);
-        let args = format!(r#"{{"input":{},"from":"docx"}}"#, q(&at_limit));
-        let reply = call(&server, "convert", &args);
-        assert!(!reply.contains("is larger than"), "{reply:.300}");
+        for params in [
+            r#"{"protocolVersion":"2099-01-01"}"#,
+            r#"{"protocolVersion":20250618}"#,
+            "{}",
+        ] {
+            assert_eq!(offered(params), "2025-06-18", "{params}");
+        }
+        assert_eq!(PROTOCOL_VERSION, "2025-06-18");
+    }
+
+    #[test]
+    fn a_session_gets_the_results_of_its_version() {
+        let server = McpServer::new(McpConfig::default()).unwrap();
+        let fmt = tool_call("fmt", json!({"input": "Title\n=====\n"}));
+        let result = |version: &str| {
+            let mut reply = session(&server, version, std::slice::from_ref(&fmt)).remove(0);
+            reply["result"].take()
+        };
+        let latest = result("2025-06-18");
+        let root =
+            json!({"schema": "weavon.mcp.fmt", "schema_version": "1.0", "text": "# Title\n"});
+        assert_eq!(latest["structuredContent"], root);
+        assert_eq!(latest["content"][0]["type"], "text");
+        let text = latest["content"][0]["text"].as_str().unwrap();
+        assert_eq!(serde_json::from_str::<Value>(text).unwrap(), root);
+        assert_eq!(latest["isError"], false);
+        for version in ["2025-03-26", "2024-11-05"] {
+            assert_eq!(
+                result(version),
+                json!({"content": [{"type": "text", "text": "# Title\n"}], "isError": false}),
+                "{version}"
+            );
+        }
+        let alone = server.handle(fmt.to_string().as_bytes()).unwrap();
+        assert!(!alone.contains("structuredContent"), "{alone}");
+        let batch = format!(
+            r#"[{{"jsonrpc":"2.0","id":0,"method":"initialize","params":{{"protocolVersion":"2025-06-18"}}}},{fmt}]"#
+        );
+        let batched: Value =
+            serde_json::from_str(&server.handle(batch.as_bytes()).unwrap()).unwrap();
+        assert_eq!(batched[1]["result"]["structuredContent"], root);
     }
 
     #[test]
@@ -676,9 +585,5 @@ mod tests {
             bad_mode.contains(r#""isError":true"#) && bad_mode.contains("invalid `mode`"),
             "{bad_mode}"
         );
-        // `citations()` error matches its schema (accepts either `input` or `path`).
-        let mut cx = server.context(None);
-        let err = server.citations(Args(None), &mut cx).err().unwrap();
-        assert!(err.contains("`input`") && err.contains("`path`"), "{err}");
     }
 }

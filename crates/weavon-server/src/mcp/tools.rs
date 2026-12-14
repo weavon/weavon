@@ -1,0 +1,784 @@
+use weavon::ast::json::JsonValue;
+use weavon::{Context, Diagnostic, SourceMap, did_you_mean, render_json};
+use weavon_archive::media::base64_encode;
+
+use super::{Args, Fail, McpServer, ProtocolVersion, binary_input, handlers, too_large};
+use crate::rpc::{INVALID_PARAMS, quote as q};
+
+pub(super) struct Tool {
+    name: &'static str,
+    params: &'static [Param],
+    output: Output,
+    effect: Effect,
+    open_world: bool,
+    run: fn(&McpServer, Args<'_>, &mut Context) -> Result<Out, ToolError>,
+}
+
+struct Param {
+    name: &'static str,
+    kind: Kind,
+    required: bool,
+}
+
+#[derive(Clone, Copy)]
+enum Kind {
+    Text,
+    Document { noun: &'static str },
+    Integer,
+    Boolean,
+}
+
+/// The root object of the result of a tool that succeeds, by ADR 0003.
+struct Output {
+    schema: &'static str,
+    fields: &'static [(&'static str, Type)],
+}
+
+#[derive(Clone, Copy)]
+enum Type {
+    String,
+    Integer,
+    Array,
+}
+
+#[derive(Clone, Copy)]
+enum Effect {
+    ReadOnly,
+    AdditiveIdempotent,
+}
+
+pub(super) enum Out {
+    Text(String),
+    Blob {
+        bytes: Vec<u8>,
+        mime_type: &'static str,
+    },
+    Members(String),
+    Array {
+        key: &'static str,
+        json: String,
+    },
+    Lines {
+        key: &'static str,
+        jsonl: String,
+    },
+}
+
+/// A tool call that failed, with the stable code of ADR 0011.
+#[derive(Debug)]
+pub(super) struct ToolError {
+    code: &'static str,
+    message: String,
+}
+
+impl ToolError {
+    pub(super) fn new(code: &'static str, message: impl Into<String>) -> Self {
+        ToolError {
+            code,
+            message: message.into(),
+        }
+    }
+
+    pub(super) fn option(message: impl Into<String>) -> Self {
+        Self::new("E_OPTION", message)
+    }
+
+    pub(super) fn limit(message: impl Into<String>) -> Self {
+        Self::new("E_LIMIT", message)
+    }
+}
+
+impl From<weavon::Error> for ToolError {
+    fn from(error: weavon::Error) -> Self {
+        Self::new(error.code(), error.message())
+    }
+}
+
+const fn text(name: &'static str) -> Param {
+    Param {
+        name,
+        kind: Kind::Text,
+        required: false,
+    }
+}
+
+const fn document(name: &'static str, noun: &'static str) -> Param {
+    Param {
+        name,
+        kind: Kind::Document { noun },
+        required: false,
+    }
+}
+
+const fn integer(name: &'static str) -> Param {
+    Param {
+        name,
+        kind: Kind::Integer,
+        required: false,
+    }
+}
+
+const fn boolean(name: &'static str) -> Param {
+    Param {
+        name,
+        kind: Kind::Boolean,
+        required: false,
+    }
+}
+
+const fn required(param: Param) -> Param {
+    Param {
+        required: true,
+        ..param
+    }
+}
+
+const INPUT: Param = document("input", "document");
+const PATH: Param = text("path");
+const FROM: Param = text("from");
+const TO: Param = text("to");
+const CLEAN: Param = boolean("clean");
+const TEXT_OR_BYTES: &[(&str, Type)] = &[
+    ("text", Type::String),
+    ("mime_type", Type::String),
+    ("base64", Type::String),
+];
+
+const TOOLS: &[Tool] = &[
+    Tool {
+        name: "convert",
+        params: &[
+            INPUT,
+            PATH,
+            FROM,
+            TO,
+            boolean("standalone"),
+            CLEAN,
+            text("math"),
+        ],
+        output: Output {
+            schema: "weavon.mcp.convert",
+            fields: TEXT_OR_BYTES,
+        },
+        effect: Effect::ReadOnly,
+        open_world: false,
+        run: McpServer::convert,
+    },
+    Tool {
+        name: "extract",
+        params: &[INPUT, PATH, FROM, text("format")],
+        output: Output {
+            schema: "weavon.mcp.extract",
+            fields: &[("text", Type::String), ("chunks", Type::Array)],
+        },
+        effect: Effect::ReadOnly,
+        open_world: false,
+        run: McpServer::extract,
+    },
+    Tool {
+        name: "chunk",
+        params: &[
+            INPUT,
+            PATH,
+            FROM,
+            integer("max_tokens"),
+            integer("overlap"),
+            CLEAN,
+        ],
+        output: Output {
+            schema: "weavon.mcp.chunk",
+            fields: &[("chunks", Type::Array)],
+        },
+        effect: Effect::ReadOnly,
+        open_world: false,
+        run: McpServer::chunk,
+    },
+    Tool {
+        name: "diff",
+        params: &[
+            required(document("old", "document")),
+            required(document("new", "document")),
+            FROM,
+            TO,
+        ],
+        output: Output {
+            schema: "weavon.mcp.diff",
+            fields: TEXT_OR_BYTES,
+        },
+        effect: Effect::ReadOnly,
+        open_world: false,
+        run: |_, a, cx| handlers::diff(a, cx),
+    },
+    Tool {
+        name: "lint",
+        params: &[INPUT, PATH, FROM],
+        output: Output {
+            schema: "weavon.diagnostics",
+            fields: &[("diagnostics", Type::Array)],
+        },
+        effect: Effect::ReadOnly,
+        open_world: false,
+        run: McpServer::lint,
+    },
+    Tool {
+        name: "inspect",
+        params: &[INPUT, PATH, FROM],
+        output: Output {
+            schema: "weavon.mcp.inspect",
+            fields: &[
+                ("format", Type::String),
+                ("blocks", Type::Integer),
+                ("metadata", Type::Array),
+                ("outline", Type::Array),
+            ],
+        },
+        effect: Effect::ReadOnly,
+        open_world: false,
+        run: McpServer::inspect,
+    },
+    Tool {
+        name: "fmt",
+        params: &[required(INPUT), integer("width")],
+        output: Output {
+            schema: "weavon.mcp.fmt",
+            fields: &[("text", Type::String)],
+        },
+        effect: Effect::ReadOnly,
+        open_world: false,
+        run: |_, a, cx| handlers::fmt(a, cx),
+    },
+    Tool {
+        name: "resolve_citations",
+        params: &[
+            INPUT,
+            PATH,
+            FROM,
+            document("bibliography", "bibliography"),
+            text("mode"),
+        ],
+        output: Output {
+            schema: "weavon.mcp.resolve_citations",
+            fields: &[
+                ("cited", Type::Array),
+                ("missing", Type::Array),
+                ("persistent", Type::Array),
+                ("fetched", Type::Integer),
+                ("locked", Type::Integer),
+                ("injected", Type::Integer),
+            ],
+        },
+        effect: Effect::AdditiveIdempotent,
+        open_world: true,
+        run: McpServer::citations,
+    },
+];
+
+pub(super) fn find(name: &str) -> Option<&'static Tool> {
+    TOOLS.iter().find(|tool| tool.name == name)
+}
+
+pub(super) fn list(version: ProtocolVersion) -> String {
+    let tools: Vec<String> = TOOLS.iter().map(|tool| tool.json(version)).collect();
+    format!(r#"{{"tools":[{}]}}"#, tools.join(","))
+}
+
+impl Type {
+    fn name(self) -> &'static str {
+        match self {
+            Type::String => "string",
+            Type::Integer => "integer",
+            Type::Array => "array",
+        }
+    }
+}
+
+impl Kind {
+    fn name(self) -> &'static str {
+        match self {
+            Kind::Text | Kind::Document { .. } => "string",
+            Kind::Integer => "integer",
+            Kind::Boolean => "boolean",
+        }
+    }
+
+    fn accepts(self, value: JsonValue<'_>) -> bool {
+        match self {
+            Kind::Text | Kind::Document { .. } => value.as_str().is_some(),
+            Kind::Boolean => value.as_bool().is_some(),
+            Kind::Integer => value
+                .as_u64()
+                .and_then(|n| usize::try_from(n).ok())
+                .is_some(),
+        }
+    }
+}
+
+impl Tool {
+    fn description(&self) -> &'static str {
+        crate::cold_text::lookup(crate::cold_text::MCP_TOOLS, self.name).unwrap_or_default()
+    }
+
+    fn json(&self, version: ProtocolVersion) -> String {
+        let properties: Vec<String> = self
+            .params
+            .iter()
+            .map(|param| format!(r#""{}":{{"type":"{}"}}"#, param.name, param.kind.name()))
+            .collect();
+        let required: Vec<String> = self
+            .params
+            .iter()
+            .filter(|param| param.required)
+            .map(|param| format!(r#""{}""#, param.name))
+            .collect();
+        let mut json = format!(
+            r#"{{"name":"{}","description":{},"inputSchema":{{"type":"object","properties":{{{}}},"required":[{}],"additionalProperties":false}}"#,
+            self.name,
+            q(self.description()),
+            properties.join(","),
+            required.join(",")
+        );
+        if version >= ProtocolVersion::V2025_06_18 {
+            json.push_str(r#","outputSchema":{"type":"object","properties":{"schema":{"type":"string"},"schema_version":{"type":"string"}"#);
+            for (name, kind) in self.output.fields {
+                json.push_str(&format!(r#","{name}":{{"type":"{}"}}"#, kind.name()));
+            }
+            // A client can check the `structuredContent` of an error result
+            // against this schema too, so the schema requires only the two
+            // members that the `weavon.diagnostics` root also has.
+            json.push_str(r#"},"required":["schema","schema_version"]}"#);
+        }
+        if version >= ProtocolVersion::V2025_03_26 {
+            json.push_str(match self.effect {
+                Effect::ReadOnly => r#","annotations":{"readOnlyHint":true"#,
+                Effect::AdditiveIdempotent => {
+                    r#","annotations":{"readOnlyHint":false,"destructiveHint":false,"idempotentHint":true"#
+                }
+            });
+            json.push_str(&format!(r#","openWorldHint":{}}}"#, self.open_world));
+        }
+        json.push('}');
+        json
+    }
+
+    pub(super) fn validate(&self, raw_args: Option<JsonValue<'_>>) -> Result<(), Fail> {
+        let missing = |key: &str| {
+            (
+                INVALID_PARAMS,
+                weavon_data::concat3("missing required argument `", key, "`"),
+            )
+        };
+        let mut required = self.params.iter().filter(|param| param.required);
+        let Some(args) = raw_args else {
+            return required
+                .next()
+                .map_or(Ok(()), |param| Err(missing(param.name)));
+        };
+        if !args.is_object() {
+            return Err((
+                INVALID_PARAMS,
+                "tool `arguments` must be a JSON object".to_owned(),
+            ));
+        }
+        for (key, value) in args.entries() {
+            let Some(param) = self.params.iter().find(|param| param.name == key) else {
+                let suggestion = did_you_mean(key, self.params.iter().map(|param| param.name))
+                    .map(|near| weavon_data::concat3("; did you mean `", near, "`?"))
+                    .unwrap_or_default();
+                return Err((
+                    INVALID_PARAMS,
+                    weavon_data::concat4("unknown argument `", key, "`", &suggestion),
+                ));
+            };
+            if !param.kind.accepts(value) {
+                let kind = param.kind.name();
+                let article = if kind == "integer" { "an" } else { "a" };
+                return Err((
+                    INVALID_PARAMS,
+                    format!("argument `{key}` must be {article} {kind}"),
+                ));
+            }
+        }
+        match required.find(|param| args.lookup(param.name).is_none()) {
+            Some(param) => Err(missing(param.name)),
+            None => Ok(()),
+        }
+    }
+
+    fn check_documents(&self, a: Args<'_>, cx: &Context) -> Result<(), ToolError> {
+        let max_input = cx.limits.max_input_size;
+        for param in self.params {
+            let (Kind::Document { noun }, Some(value)) = (param.kind, a.str(param.name)) else {
+                continue;
+            };
+            let size = if param.name == "input" && binary_input(a) {
+                base64_decoded_len(value)
+            } else {
+                value.len()
+            };
+            if u64::try_from(size).unwrap_or(u64::MAX) > max_input {
+                return Err(ToolError::limit(too_large(noun, max_input, max_input)));
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn call(
+        &self,
+        server: &McpServer,
+        a: Args<'_>,
+        cx: &mut Context,
+        version: ProtocolVersion,
+    ) -> String {
+        let out = self
+            .check_documents(a, cx)
+            .and_then(|()| (self.run)(server, a, cx));
+        match out {
+            Ok(out) => success(self.output.schema, out, version),
+            Err(error) => failure(error, version),
+        }
+    }
+}
+
+/// Returns the result of a tool that succeeds. From `2025-06-18`,
+/// `structuredContent` holds the root object of ADR 0003, and `content`
+/// holds the same object as JSON text.
+fn success(schema: &str, out: Out, version: ProtocolVersion) -> String {
+    if version < ProtocolVersion::V2025_06_18 {
+        let content = match out {
+            Out::Blob { bytes, mime_type } => format!(
+                r#"{{"type":"resource","resource":{{"uri":"weavon:output","mimeType":"{mime_type}","blob":"{}"}}}}"#,
+                base64_encode(&bytes)
+            ),
+            Out::Text(text) | Out::Array { json: text, .. } | Out::Lines { jsonl: text, .. } => {
+                text_content(&text)
+            }
+            Out::Members(members) => text_content(&format!("{{{members}}}")),
+        };
+        return format!(r#"{{"content":[{content}],"isError":false}}"#);
+    }
+    let members = match out {
+        Out::Text(text) => format!(r#""text":{}"#, q(&text)),
+        Out::Blob { bytes, mime_type } => format!(
+            r#""mime_type":"{mime_type}","base64":"{}""#,
+            base64_encode(&bytes)
+        ),
+        Out::Members(members) => members,
+        Out::Array { key, json } => format!(r#""{key}":{}"#, json.trim_end()),
+        Out::Lines { key, jsonl } => {
+            let items: Vec<&str> = jsonl.lines().filter(|line| !line.is_empty()).collect();
+            format!(r#""{key}":[{}]"#, items.join(","))
+        }
+    };
+    structured(schema, &members, false)
+}
+
+/// Returns the result of a tool call that failed. From `2025-06-18`, the
+/// result holds the `weavon.diagnostics` root object of ADR 0011.
+pub(super) fn failure(error: ToolError, version: ProtocolVersion) -> String {
+    if version < ProtocolVersion::V2025_06_18 {
+        let content = text_content(&error.message);
+        return format!(r#"{{"content":[{content}],"isError":true}}"#);
+    }
+    let diagnostic = Diagnostic::error(error.code, error.message);
+    let diagnostics = render_json(&[diagnostic], &SourceMap::default());
+    let members = format!(r#""diagnostics":{}"#, diagnostics.trim_end());
+    structured("weavon.diagnostics", &members, true)
+}
+
+fn structured(schema: &str, members: &str, is_error: bool) -> String {
+    let root = format!(r#"{{"schema":"{schema}","schema_version":"1.0",{members}}}"#);
+    format!(
+        r#"{{"content":[{}],"structuredContent":{root},"isError":{is_error}}}"#,
+        text_content(&root)
+    )
+}
+
+fn text_content(text: &str) -> String {
+    format!(r#"{{"type":"text","text":{}}}"#, q(text))
+}
+
+fn base64_decoded_len(base64: &str) -> usize {
+    let padding = base64
+        .bytes()
+        .rev()
+        .take_while(|&byte| byte == b'=')
+        .count();
+    (base64.len() / 4 * 3 + base64.len() % 4 * 3 / 4).saturating_sub(padding)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+
+    use serde_json::{Value, json};
+
+    use super::*;
+    use crate::mcp::{MIB, McpConfig, PROTOCOL_VERSION, call, session, tool_call};
+
+    fn list_request() -> Value {
+        json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
+    }
+
+    fn assert_matches_schema(schema: &Value, root: &Value) {
+        for key in schema["required"].as_array().unwrap() {
+            assert!(root.get(key.as_str().unwrap()).is_some(), "{key}: {root}");
+        }
+        for (key, value) in root.as_object().unwrap() {
+            let Some(declared) = schema["properties"].get(key) else {
+                continue;
+            };
+            let kind = match value {
+                Value::String(_) => "string",
+                Value::Number(number) if number.is_u64() => "integer",
+                Value::Array(_) => "array",
+                other => panic!("{key}: {other}"),
+            };
+            assert_eq!(declared["type"], kind, "{key}");
+        }
+    }
+
+    fn assert_content_mirrors_structured_content(result: &Value) {
+        let content = result["content"].as_array().unwrap();
+        assert_eq!(content.len(), 1, "{result}");
+        assert_eq!(content[0]["type"], "text");
+        let text: Value = serde_json::from_str(content[0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(text, result["structuredContent"]);
+    }
+
+    #[test]
+    fn each_tool_has_a_description_and_annotations() {
+        let server = McpServer::new(McpConfig::default()).unwrap();
+        let cold = crate::cold_text::get(crate::cold_text::MCP_TOOLS);
+        assert_eq!(cold.lines().count(), TOOLS.len());
+        let reply = session(&server, "2025-03-26", &[list_request()]).remove(0);
+        let tools = reply["result"]["tools"].as_array().unwrap();
+        let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
+        assert_eq!(
+            names,
+            [
+                "convert",
+                "extract",
+                "chunk",
+                "diff",
+                "lint",
+                "inspect",
+                "fmt",
+                "resolve_citations"
+            ]
+        );
+        for tool in tools {
+            let name = &tool["name"];
+            assert!(!tool["description"].as_str().unwrap().is_empty(), "{name}");
+            assert!(tool.get("outputSchema").is_none(), "{name}");
+            let expected = if name == "resolve_citations" {
+                json!({"readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": true})
+            } else {
+                json!({"readOnlyHint": true, "openWorldHint": false})
+            };
+            assert_eq!(tool["annotations"], expected, "{name}");
+        }
+        let reply = session(&server, "2024-11-05", &[list_request()]).remove(0);
+        for tool in reply["result"]["tools"].as_array().unwrap() {
+            assert!(tool.get("annotations").is_none(), "{tool}");
+        }
+    }
+
+    #[test]
+    fn each_result_matches_the_output_schema_and_content_mirrors_it() {
+        let server = McpServer::new(McpConfig::default()).unwrap();
+        let calls = [
+            ("convert", json!({"input": "# Hi", "to": "html"})),
+            ("convert", json!({"input": "Hi", "to": "docx"})),
+            ("extract", json!({"input": "<p>Hi</p>", "from": "html"})),
+            ("extract", json!({"input": "# A\n\nB.", "format": "chunks"})),
+            ("chunk", json!({"input": "# A\n\nB."})),
+            (
+                "diff",
+                json!({"old": "Hello world.", "new": "Hello there world."}),
+            ),
+            ("lint", json!({"input": "[a](#nowhere)"})),
+            ("inspect", json!({"input": "---\ntitle: T\n---\n# Head"})),
+            ("fmt", json!({"input": "Title\n=====\n"})),
+            (
+                "resolve_citations",
+                json!({"input": "See [@a; @b].", "bibliography": "@book{a, title={A}}"}),
+            ),
+        ];
+        let mut requests = vec![list_request()];
+        requests.extend(
+            calls
+                .iter()
+                .map(|(tool, args)| tool_call(tool, args.clone())),
+        );
+        let replies = session(&server, "2025-06-18", &requests);
+        let tools = replies[0]["result"]["tools"].as_array().unwrap();
+        for ((name, args), reply) in calls.iter().zip(&replies[1..]) {
+            let result = &reply["result"];
+            assert_eq!(result["isError"], false, "{name} {args}: {result}");
+            let tool = tools.iter().find(|tool| tool["name"] == *name).unwrap();
+            let root = &result["structuredContent"];
+            let output_schema = &tool["outputSchema"];
+            assert_matches_schema(output_schema, root);
+            for key in root.as_object().unwrap().keys() {
+                assert!(
+                    output_schema["properties"].get(key).is_some(),
+                    "{key} of {name}"
+                );
+            }
+            let schema = match *name {
+                "lint" => "weavon.diagnostics".to_owned(),
+                name => format!("weavon.mcp.{name}"),
+            };
+            assert_eq!(root["schema"], schema);
+            assert_eq!(root["schema_version"], "1.0");
+            assert_content_mirrors_structured_content(result);
+        }
+        assert_eq!(
+            replies[2]["result"]["structuredContent"]["mime_type"],
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        );
+        assert_eq!(
+            replies[7]["result"]["structuredContent"]["diagnostics"][0]["code"],
+            "W005"
+        );
+        let called: BTreeSet<&str> = calls.iter().map(|(name, _)| *name).collect();
+        assert_eq!(called.len(), TOOLS.len());
+    }
+
+    #[test]
+    fn a_failed_call_returns_weavon_diagnostics() {
+        let server = McpServer::new(McpConfig {
+            max_input: MIB,
+            ..McpConfig::default()
+        })
+        .unwrap();
+        let big = "a".repeat(usize::try_from(MIB).unwrap() + 1);
+        let failures = [
+            (
+                "convert",
+                json!({"input": "Hi", "to": "nope"}),
+                "E_UNKNOWN_WRITER",
+            ),
+            (
+                "extract",
+                json!({"input": "https://example.com"}),
+                "E_OPTION",
+            ),
+            ("lint", json!({"path": "a.md"}), "E_OPTION"),
+            ("fmt", json!({"input": big}), "E_LIMIT"),
+            (
+                "resolve_citations",
+                json!({"input": "x", "mode": "update"}),
+                "E_OPTION",
+            ),
+        ];
+        let mut requests = vec![list_request()];
+        requests.extend(
+            failures
+                .iter()
+                .map(|(tool, args, _)| tool_call(tool, args.clone())),
+        );
+        let replies = session(&server, "2025-06-18", &requests);
+        let tools = replies[0]["result"]["tools"].as_array().unwrap();
+        for ((name, _, code), reply) in failures.iter().zip(&replies[1..]) {
+            let result = &reply["result"];
+            assert_eq!(result["isError"], true, "{name}: {result}");
+            let root = &result["structuredContent"];
+            let message = root["diagnostics"][0]["message"].as_str().unwrap();
+            assert!(
+                !message.is_empty() && !message.contains("CallStack"),
+                "{message}"
+            );
+            let diagnostic = json!({"code": code, "severity": "error", "message": message, "location": null, "secondary": [], "help": null, "suggestion": null});
+            assert_eq!(
+                *root,
+                json!({"schema": "weavon.diagnostics", "schema_version": "1.0", "diagnostics": [diagnostic]}),
+                "{name}"
+            );
+            let tool = tools.iter().find(|tool| tool["name"] == *name).unwrap();
+            assert_matches_schema(&tool["outputSchema"], root);
+            assert_content_mirrors_structured_content(result);
+        }
+        let extract = tool_call("extract", failures[1].1.clone());
+        let mut reply = session(&server, "2025-03-26", &[extract]).remove(0);
+        let result = reply["result"].take();
+        let message = result["content"][0]["text"].as_str().unwrap();
+        assert!(
+            message.starts_with("MCP `extract` does not fetch remote URLs"),
+            "{message}"
+        );
+        assert_eq!(
+            result,
+            json!({"content": [{"type": "text", "text": message}], "isError": true})
+        );
+    }
+
+    #[test]
+    fn each_document_argument_of_each_tool_gets_the_input_limit() {
+        let documents = |tool: &Tool| -> Vec<&str> {
+            tool.params
+                .iter()
+                .filter(|param| matches!(param.kind, Kind::Document { .. }))
+                .map(|param| param.name)
+                .collect()
+        };
+        let names: BTreeSet<&str> = TOOLS.iter().flat_map(documents).collect();
+        assert_eq!(
+            names,
+            BTreeSet::from(["bibliography", "input", "new", "old"])
+        );
+        let server = McpServer::new(McpConfig {
+            max_input: MIB,
+            ..McpConfig::default()
+        })
+        .unwrap();
+        let big = "a".repeat(usize::try_from(MIB).unwrap() + 1);
+        for tool in TOOLS {
+            let keys = documents(tool);
+            for key in &keys {
+                let args: Vec<String> = keys
+                    .iter()
+                    .map(|other| {
+                        let value = if other == key { big.as_str() } else { "a" };
+                        format!("{}:{}", q(other), q(value))
+                    })
+                    .collect();
+                let reply = call(&server, tool.name, &format!("{{{}}}", args.join(",")));
+                assert!(
+                    reply.contains(
+                        "is larger than 1048576 bytes, the limit that --max-input 1 sets"
+                    ),
+                    "{} {key}: {reply:.300}",
+                    tool.name
+                );
+            }
+        }
+        let at_limit = base64_encode(&vec![0; usize::try_from(MIB).unwrap()]);
+        let args = format!(r#"{{"input":{},"from":"docx"}}"#, q(&at_limit));
+        let reply = call(&server, "convert", &args);
+        assert!(!reply.contains("is larger than"), "{reply:.300}");
+    }
+
+    const BYTES_PER_TOKEN: usize = 3;
+    const TOOLS_LIST_BYTES: usize = 5318;
+
+    #[test]
+    fn mcp_tool_tokens() {
+        let version = ProtocolVersion::LATEST;
+        let result = list(version);
+        println!("tools/list at protocol version {PROTOCOL_VERSION}");
+        println!("{:<20} {:>6} {:>7}", "tool", "bytes", "tokens");
+        for tool in TOOLS {
+            let bytes = tool.json(version).len();
+            let tokens = bytes.div_ceil(BYTES_PER_TOKEN);
+            println!("{:<20} {bytes:>6} {tokens:>7}", tool.name);
+        }
+        let tokens = result.len().div_ceil(BYTES_PER_TOKEN);
+        println!(
+            "{:<20} {:>6} {tokens:>7}",
+            "tools/list result",
+            result.len()
+        );
+        assert_eq!(result.len(), TOOLS_LIST_BYTES, "update TOOLS_LIST_BYTES");
+    }
+}

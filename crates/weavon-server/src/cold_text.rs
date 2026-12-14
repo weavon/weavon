@@ -1,5 +1,5 @@
 //! Re-exports server cold static texts from `weavon_data::cold`.
-pub(crate) use weavon_data::cold::get;
+pub(crate) use weavon_data::cold::{get, lookup};
 pub(crate) const CSL_DEFAULT_STYLE: usize = weavon_data::cold::SRV_CSL_DEFAULT_STYLE;
 pub(crate) const CSL_ENGLISH: usize = weavon_data::cold::SRV_CSL_ENGLISH;
 pub(crate) const LSP_X_OPTIONS: usize = weavon_data::cold::SRV_LSP_X_OPTIONS;

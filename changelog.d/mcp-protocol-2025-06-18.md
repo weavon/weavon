@@ -1,0 +1,9 @@
+### Added
+
+- `weavon mcp` speaks MCP protocol version `2025-06-18`. A client of that version gets each tool result as a JSON object in `structuredContent`, with `schema` and `schema_version`, and the same object as text in `content`. A tool that fails returns a `weavon.diagnostics` object with a stable `E_` code.
+- `tools/list` gives an `outputSchema` for each tool to `2025-06-18` clients, and the hints `readOnlyHint`, `destructiveHint`, `idempotentHint` and `openWorldHint` to `2025-03-26` clients and later.
+
+### Changed
+
+- Over Streamable HTTP, `weavon mcp` reads the `MCP-Protocol-Version` header and refuses an unknown version with status 400. Clients of `2025-03-26` get the same tool results as before.
+- An `initialize` request with an unknown or missing `protocolVersion` now gets `2025-06-18`, not `2025-03-26`.

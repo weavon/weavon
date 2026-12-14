@@ -3,11 +3,11 @@ use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-use weavon::DEADLINE_MESSAGE;
 use weavon::ast::json::{JsonKind, JsonValue, JsonWriter};
 use weavon::memory::LimitOptions;
 
-use super::{Fail, McpConfig, McpServer, tool_result};
+use super::tools::{self, ToolError};
+use super::{Fail, McpConfig, McpServer, ProtocolVersion};
 use crate::rpc::{self, INTERNAL_ERROR, INVALID_PARAMS};
 use crate::worker::{self, Decoder, Encoder, Isolation, Outcome};
 
@@ -39,17 +39,24 @@ impl McpServer {
         params: Option<JsonValue<'_>>,
         deadline: Option<Instant>,
         message_len: usize,
+        version: ProtocolVersion,
     ) -> Result<String, Fail> {
         let limit = self.config.memory_limit();
+        let over_memory = || {
+            let error = ToolError::limit(limit.message(LimitOptions::MemoryAndInput));
+            Ok(tools::failure(error, version))
+        };
         let Some(_place) = ChildPlace::take(&self.children) else {
-            return Ok(tool_result(Err(format!(
-                "The server runs {MAX_CHILDREN} tool calls at one time. Send the call again when one ends."
-            ))));
+            let error = ToolError::new(
+                "E_BUSY",
+                format!(
+                    "The server runs {MAX_CHILDREN} tool calls at one time. Send the call again when one ends."
+                ),
+            );
+            return Ok(tools::failure(error, version));
         };
         if params.map_or(0, json_text_floor) > limit.bytes() {
-            return Ok(tool_result(
-                Err(limit.message(LimitOptions::MemoryAndInput)),
-            ));
+            return over_memory();
         }
         let params = params.map_or_else(
             || "null".to_owned(),
@@ -63,16 +70,14 @@ impl McpServer {
             deadline.saturating_duration_since(Instant::now())
         });
         let settings = ChildJob::settings(&self.config, self.root.as_deref());
-        let head = ChildJob::job_head(time_left, &params);
+        let head = ChildJob::job_head(time_left, version, &params);
         let kill_at = deadline.and_then(|deadline| deadline.checked_add(KILL_GRACE));
         let job = [head.as_slice(), params.as_bytes()];
         match worker::run_once(program, limit, "mcp", &settings, &job, kill_at) {
             Outcome::Reply { payload, .. } => ChildJob::reply(payload)
                 .unwrap_or_else(|error| Err((INTERNAL_ERROR, error.to_string()))),
-            Outcome::MemoryStop => Ok(tool_result(
-                Err(limit.message(LimitOptions::MemoryAndInput)),
-            )),
-            Outcome::Stopped => Ok(tool_result(Err(DEADLINE_MESSAGE.to_owned()))),
+            Outcome::MemoryStop => over_memory(),
+            Outcome::Stopped => Ok(tools::failure(weavon::Error::Timeout.into(), version)),
             Outcome::Failed(message) => Err((INTERNAL_ERROR, message)),
         }
     }
@@ -123,9 +128,10 @@ impl ChildJob {
         settings.0
     }
 
-    fn job_head(time_left: Duration, params: &str) -> Vec<u8> {
+    fn job_head(time_left: Duration, version: ProtocolVersion, params: &str) -> Vec<u8> {
         let mut head = Encoder::default();
         head.u64(u64::try_from(time_left.as_millis()).unwrap_or(u64::MAX));
+        head.str(version.as_str());
         head.u64(params.len() as u64);
         head.0
     }
@@ -151,8 +157,9 @@ impl crate::worker::Job for ChildJob {
         let result = (|| {
             let mut job = Decoder(payload);
             let deadline = Instant::now().checked_add(Duration::from_millis(job.u64().ok()?));
+            let version = ProtocolVersion::parse(job.str().ok()?)?;
             let tape = rpc::parse(job.bytes().ok()?).ok()?;
-            Some(self.0.call_tool(Some(tape.root()), deadline))
+            Some(self.0.call_tool(Some(tape.root()), deadline, version))
         })()
         .unwrap_or_else(|| Err((INVALID_PARAMS, "a bad job frame".to_owned())));
         let mut reply = Encoder::default();

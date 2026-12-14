@@ -427,7 +427,7 @@ impl State {
                     && let Err(error) =
                         crate::mcp::standalone(&mut options.writer_options, "revealjs", &mut cx)
                 {
-                    return error_page(&error);
+                    return error_page(&error.to_string());
                 }
                 convert_bytes(bytes, Some(name), &options, &mut cx).map(|result| {
                     let html = match result.output {
