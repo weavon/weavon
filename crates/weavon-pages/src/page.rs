@@ -646,7 +646,7 @@ impl Page {
             image_count: 0,
             annotation_count: count(self.annotations.len()),
             invisible_run_count: 0,
-            ink_bbox: None,
+            ink_bbox: ink_bbox(&self.items),
             font_sizes: Vec::new(),
         };
         let mut sizes = std::collections::BTreeMap::<u16, u32>::new();
@@ -662,10 +662,6 @@ impl Page {
                 }
                 PageItem::Path(_) => summary.path_count += 1,
                 PageItem::Image(_) => summary.image_count += 1,
-            }
-            if item.is_ink() {
-                let bbox = item.bbox();
-                summary.ink_bbox = Some(summary.ink_bbox.map_or(bbox, |ink| ink.union(bbox)));
             }
         }
         summary.font_sizes = sizes.into_iter().collect();
@@ -700,6 +696,15 @@ impl Page {
                     + vec_bytes(&node.children, |_| 0)
             })
     }
+}
+
+fn ink_bbox(items: &[PageItem]) -> Option<Rect> {
+    let mut boxes = items
+        .iter()
+        .filter(|item| item.is_ink())
+        .map(PageItem::bbox);
+    let first = boxes.next()?;
+    boxes.try_fold(first, Rect::union)
 }
 
 fn item_bytes(item: &PageItem) -> usize {
@@ -755,7 +760,9 @@ pub struct PageSummary {
     pub annotation_count: u32,
     /// The number of runs for which [`GlyphRun::is_invisible`] is true.
     pub invisible_run_count: u32,
-    /// The box of all items that put paint on the page.
+    /// The box of all items that put paint on the page. It is `None` when
+    /// no item puts paint on the page, or when the width or the height of
+    /// the box does not fit in an `f32`.
     pub ink_bbox: Option<Rect>,
     /// Each font size in tenths of a point, in ascending order, with the
     /// number of glyphs of that size. It counts each run, visible or not.

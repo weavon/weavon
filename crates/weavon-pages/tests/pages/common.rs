@@ -68,8 +68,8 @@ pub(crate) fn line(font: &str, size: f32, text: &str, origin: Point) -> GlyphRun
     let bbox = glyphs
         .iter()
         .map(|glyph| glyph.bbox)
-        .reduce(Rect::union)
-        .unwrap_or_else(|| Rect::from_points(origin, origin));
+        .reduce(|a, b| a.union(b).unwrap())
+        .unwrap_or_else(|| Rect::from_points(origin, origin).unwrap());
     let mut run = GlyphRun::new(font, size, text, bbox);
     run.glyphs = glyphs;
     run.transform = Transform2D::new([1.0, 0.0, 0.0, -1.0, origin.x(), origin.y()]).unwrap();

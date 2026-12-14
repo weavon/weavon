@@ -266,20 +266,18 @@ fn the_decoder_names_the_first_wrong_byte() {
         bytes[at..at + with.len()].copy_from_slice(with);
         Page::decode(&bytes).unwrap_err()
     };
+    let rect_reason = "rectangle is not finite, ordered and canonical";
+    let negative_zero = (-0.0f32).to_le_bytes();
+    let widest = [-f32::MAX, 0.0, f32::MAX].map(f32::to_le_bytes).concat();
     let cases = [
         (change(0, b"WVP4"), 0, "no WVP3 magic bytes"),
         (change(4, &2u16.to_le_bytes()), 4, "unknown version"),
         (change(6, &0u32.to_le_bytes()), 6, "page number 0"),
-        (
-            change(10, &f32::NAN.to_le_bytes()),
-            10,
-            "rectangle is not finite and ordered",
-        ),
-        (
-            change(18, &(-1.0f32).to_le_bytes()),
-            10,
-            "rectangle is not finite and ordered",
-        ),
+        (change(10, &f32::NAN.to_le_bytes()), 10, rect_reason),
+        (change(18, &(-1.0f32).to_le_bytes()), 10, rect_reason),
+        (change(10, &negative_zero), 10, rect_reason),
+        (change(18, &negative_zero), 10, rect_reason),
+        (change(10, &widest), 10, rect_reason),
         (change(26, &[2]), 26, "unknown tag"),
         (change(30, &[4]), 30, "unknown tag"),
     ];
@@ -291,6 +289,28 @@ fn the_decoder_names_the_first_wrong_byte() {
     let mut trailing = good.clone();
     trailing.push(0);
     assert_eq!(Page::decode(&trailing).unwrap_err().offset(), good.len());
+
+    let mut path = page.clone();
+    path.items.push(PageItem::Path(VectorPath::new(
+        vec![PathOp::MoveTo {
+            to: point(1.0, 2.0),
+        }],
+        rect(1.0, 2.0, 1.0, 2.0),
+    )));
+    let mut bytes = path.encode();
+    let to = [1.0f32, 2.0].map(f32::to_le_bytes).concat();
+    let at = bytes
+        .windows(to.len())
+        .position(|window| window == to)
+        .unwrap();
+    bytes[at..at + 4].copy_from_slice(&negative_zero);
+    let error = Page::decode(&bytes).unwrap_err();
+    assert_eq!(error.offset(), at);
+    assert!(
+        error
+            .to_string()
+            .ends_with("point is not finite and canonical")
+    );
 
     let mut text = realistic_page(0);
     text.structure[0].role = String::from("AB");

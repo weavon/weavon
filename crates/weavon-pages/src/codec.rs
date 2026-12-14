@@ -125,6 +125,10 @@ impl<'a> Input<'a> {
     }
 }
 
+fn same_bits<const N: usize>(made: [f32; N], read: [f32; N]) -> bool {
+    made.map(f32::to_bits) == read.map(f32::to_bits)
+}
+
 const fn min(a: usize, b: usize) -> usize {
     if a < b { a } else { b }
 }
@@ -269,8 +273,10 @@ impl Codec for Point {
 
     fn read(input: &mut Input<'_>) -> Result<Self> {
         let start = input.offset;
-        Self::new(f32::read(input)?, f32::read(input)?)
-            .ok_or_else(|| input.fail_at(start, "point is not finite"))
+        let [x, y] = [f32::read(input)?, f32::read(input)?];
+        Self::new(x, y)
+            .filter(|point| same_bits([point.x(), point.y()], [x, y]))
+            .ok_or_else(|| input.fail_at(start, "point is not finite and canonical"))
     }
 }
 
@@ -278,21 +284,23 @@ impl Codec for Rect {
     const LEN_FLOOR: usize = 4 * f32::LEN_FLOOR;
 
     fn write(&self, out: &mut Vec<u8>) {
-        for edge in [self.x0(), self.y0(), self.x1(), self.y1()] {
+        for edge in self.edges() {
             edge.write(out);
         }
     }
 
     fn read(input: &mut Input<'_>) -> Result<Self> {
         let start = input.offset;
-        let [x0, y0, x1, y1] = [
+        let edges = [
             f32::read(input)?,
             f32::read(input)?,
             f32::read(input)?,
             f32::read(input)?,
         ];
-        Self::ordered(x0, y0, x1, y1)
-            .ok_or_else(|| input.fail_at(start, "rectangle is not finite and ordered"))
+        let [x0, y0, x1, y1] = edges;
+        Self::new(x0, y0, x1, y1)
+            .filter(|rect| same_bits(rect.edges(), edges))
+            .ok_or_else(|| input.fail_at(start, "rectangle is not finite, ordered and canonical"))
     }
 }
 

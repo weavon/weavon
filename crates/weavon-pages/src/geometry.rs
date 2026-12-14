@@ -1,4 +1,4 @@
-/// A point with finite coordinates.
+/// A point with finite coordinates. A coordinate is never -0.0.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Point {
     x: f32,
@@ -10,8 +10,17 @@ impl Point {
     pub const ORIGIN: Self = Self { x: 0.0, y: 0.0 };
 
     /// The point (x, y), or `None` when a coordinate is NaN or infinite.
+    /// A coordinate of -0.0 becomes 0.0.
     pub fn new(x: f32, y: f32) -> Option<Self> {
-        (x.is_finite() && y.is_finite()).then_some(Self { x, y })
+        (x.is_finite() && y.is_finite()).then(|| Self::canonical(x, y))
+    }
+
+    fn canonical(x: f32, y: f32) -> Self {
+        let positive_zero = |value: f32| if value == 0.0 { 0.0 } else { value };
+        Self {
+            x: positive_zero(x),
+            y: positive_zero(y),
+        }
     }
 
     /// The horizontal coordinate.
@@ -25,7 +34,8 @@ impl Point {
     }
 }
 
-/// A rectangle with finite edges, `x0 <= x1` and `y0 <= y1`.
+/// A rectangle with finite edges, `x0 <= x1` and `y0 <= y1`, and a finite
+/// width and height. An edge is never -0.0.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Rect {
     x0: f32,
@@ -36,24 +46,25 @@ pub struct Rect {
 
 impl Rect {
     /// The rectangle between two corners in any order, or `None` when an
-    /// edge is NaN or infinite.
+    /// edge is NaN or infinite, or the width or the height does not fit in
+    /// an `f32`. An edge of -0.0 becomes 0.0.
     pub fn new(x0: f32, y0: f32, x1: f32, y1: f32) -> Option<Self> {
-        Some(Self::from_points(Point::new(x0, y0)?, Point::new(x1, y1)?))
+        Self::from_points(Point::new(x0, y0)?, Point::new(x1, y1)?)
     }
 
-    /// The rectangle between two corners in any order.
-    pub fn from_points(a: Point, b: Point) -> Self {
-        Self {
-            x0: a.x.min(b.x),
-            y0: a.y.min(b.y),
-            x1: a.x.max(b.x),
-            y1: a.y.max(b.y),
-        }
+    /// The rectangle between two corners in any order, or `None` when the
+    /// width or the height does not fit in an `f32`.
+    pub fn from_points(a: Point, b: Point) -> Option<Self> {
+        Self::spanning(a.x.min(b.x), a.y.min(b.y), a.x.max(b.x), a.y.max(b.y))
     }
 
-    pub(crate) fn ordered(x0: f32, y0: f32, x1: f32, y1: f32) -> Option<Self> {
-        let finite = [x0, y0, x1, y1].iter().all(|edge| edge.is_finite());
-        (finite && x0 <= x1 && y0 <= y1).then_some(Self { x0, y0, x1, y1 })
+    fn spanning(x0: f32, y0: f32, x1: f32, y1: f32) -> Option<Self> {
+        let rect = Self { x0, y0, x1, y1 };
+        (rect.width().is_finite() && rect.height().is_finite()).then_some(rect)
+    }
+
+    pub(crate) fn edges(self) -> [f32; 4] {
+        [self.x0, self.y0, self.x1, self.y1]
     }
 
     /// The smallest x.
@@ -97,20 +108,19 @@ impl Rect {
 
     /// The point halfway between the corners.
     pub fn center(self) -> Point {
-        Point {
-            x: self.x0 / 2.0 + self.x1 / 2.0,
-            y: self.y0 / 2.0 + self.y1 / 2.0,
-        }
+        let halfway = |a: f32, b: f32| ((f64::from(a) + f64::from(b)) * 0.5) as f32;
+        Point::canonical(halfway(self.x0, self.x1), halfway(self.y0, self.y1))
     }
 
-    /// The smallest rectangle that holds both rectangles.
-    pub fn union(self, other: Self) -> Self {
-        Self {
-            x0: self.x0.min(other.x0),
-            y0: self.y0.min(other.y0),
-            x1: self.x1.max(other.x1),
-            y1: self.y1.max(other.y1),
-        }
+    /// The smallest rectangle that holds both rectangles, or `None` when its
+    /// width or its height does not fit in an `f32`.
+    pub fn union(self, other: Self) -> Option<Self> {
+        Self::spanning(
+            self.x0.min(other.x0),
+            self.y0.min(other.y0),
+            self.x1.max(other.x1),
+            self.y1.max(other.y1),
+        )
     }
 
     /// The common part of both rectangles, or `None` when they do not
@@ -281,12 +291,13 @@ impl Transform2D {
     }
 
     /// The smallest rectangle that holds the image of each corner, or
-    /// `None` when an image is not finite.
+    /// `None` when an image is not finite or the width or the height of the
+    /// rectangle does not fit in an `f32`.
     pub fn transform_rect(self, rect: Rect) -> Option<Rect> {
         let corner = |x, y| self.transform_point(Point { x, y });
-        let diagonal = Rect::from_points(corner(rect.x0, rect.y0)?, corner(rect.x1, rect.y1)?);
-        let other = Rect::from_points(corner(rect.x1, rect.y0)?, corner(rect.x0, rect.y1)?);
-        Some(diagonal.union(other))
+        let diagonal = Rect::from_points(corner(rect.x0, rect.y0)?, corner(rect.x1, rect.y1)?)?;
+        let other = Rect::from_points(corner(rect.x1, rect.y0)?, corner(rect.x0, rect.y1)?)?;
+        diagonal.union(other)
     }
 }
 

@@ -74,23 +74,29 @@ impl PageBoxes {
     }
 
     /// The visible region, which is the crop box clipped to the media box.
-    /// It is the media box when the crop box is absent or has no area inside
-    /// the media box.
+    /// It is the media box when the crop box is absent or has no width or no
+    /// height inside the media box.
     pub fn crop(&self) -> Rect {
         self.clip(self.crop).unwrap_or(self.media)
     }
 
-    /// The bleed box clipped to the media box, or the crop box when absent.
+    /// The bleed box clipped to the media box. It is the visible region when
+    /// the bleed box is absent or has no width or no height inside the media
+    /// box.
     pub fn bleed(&self) -> Rect {
         self.clip(self.bleed).unwrap_or_else(|| self.crop())
     }
 
-    /// The trim box clipped to the media box, or the crop box when absent.
+    /// The trim box clipped to the media box. It is the visible region when
+    /// the trim box is absent or has no width or no height inside the media
+    /// box.
     pub fn trim(&self) -> Rect {
         self.clip(self.trim).unwrap_or_else(|| self.crop())
     }
 
-    /// The art box clipped to the media box, or the crop box when absent.
+    /// The art box clipped to the media box. It is the visible region when
+    /// the art box is absent or has no width or no height inside the media
+    /// box.
     pub fn art(&self) -> Rect {
         self.clip(self.art).unwrap_or_else(|| self.crop())
     }
@@ -98,7 +104,7 @@ impl PageBoxes {
     fn clip(&self, rect: Option<Rect>) -> Option<Rect> {
         rect?
             .intersect(self.media)
-            .filter(|clipped| clipped.area() > 0.0)
+            .filter(|clipped| clipped.x0() < clipped.x1() && clipped.y0() < clipped.y1())
     }
 
     /// The rotation.

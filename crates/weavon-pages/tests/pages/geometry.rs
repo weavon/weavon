@@ -44,7 +44,7 @@ fn a_rect_orders_its_corners() {
     assert_eq!(rect.center(), point(2.5, 30.0));
     assert_eq!(
         Rect::from_points(point(3.0, 1.0), point(1.0, 3.0)),
-        crate::common::rect(1.0, 1.0, 3.0, 3.0)
+        Some(crate::common::rect(1.0, 1.0, 3.0, 3.0))
     );
 }
 
@@ -52,7 +52,7 @@ fn a_rect_orders_its_corners() {
 fn rects_combine_and_compare() {
     let a = rect(0.0, 0.0, 10.0, 10.0);
     let b = rect(5.0, 0.0, 15.0, 10.0);
-    assert_eq!(a.union(b), rect(0.0, 0.0, 15.0, 10.0));
+    assert_eq!(a.union(b), Some(rect(0.0, 0.0, 15.0, 10.0)));
     assert_eq!(a.intersect(b), Some(rect(5.0, 0.0, 10.0, 10.0)));
     assert_eq!(a.iou(b), 1.0 / 3.0);
     assert_eq!(a.iou(a), 1.0);
@@ -302,4 +302,69 @@ fn pdf_and_display_space_round_trip_within_a_ten_thousandth_of_a_point() {
             }
         }
     }
+}
+
+#[test]
+fn a_rect_wider_or_taller_than_the_largest_float_does_not_exist() {
+    let max = f32::MAX;
+    assert_eq!(Rect::new(-max, 0.0, max, 1.0), None);
+    assert_eq!(Rect::new(0.0, -max, 1.0, max), None);
+    assert_eq!(Rect::from_points(point(-max, 0.0), point(max, 1.0)), None);
+    let left = rect(-max, 0.0, -1.0, 1.0);
+    assert_eq!(left.union(rect(1.0, 0.0, max, 1.0)), None);
+    let stretch = Transform2D::new([2.0, 0.0, 0.0, 1.0, -max, 0.0]).unwrap();
+    assert_eq!(stretch.transform_rect(rect(0.0, 0.0, max, 1.0)), None);
+
+    let widest = rect(-max, 0.0, 0.0, 1.0);
+    assert_eq!((widest.width(), widest.height()), (max, 1.0));
+    let boxes = PageBoxes::new(widest);
+    assert_eq!(boxes.display_size(), (max, 1.0));
+    assert_eq!(
+        boxes.pdf_to_display_transform().transform_rect(widest),
+        Some(rect(0.0, 0.0, max, 1.0))
+    );
+}
+
+#[test]
+fn a_crop_box_with_a_tiny_positive_size_is_visible() {
+    let tiny = rect(0.0, 0.0, 1e-25, 1e-25);
+    let boxes = PageBoxes::new(rect(0.0, 0.0, 612.0, 792.0))
+        .with_crop(tiny)
+        .with_bleed(tiny)
+        .with_trim(tiny)
+        .with_art(tiny);
+    assert_eq!(
+        [boxes.crop(), boxes.bleed(), boxes.trim(), boxes.art()],
+        [tiny; 4]
+    );
+    assert_eq!(boxes.display_size(), (1e-25, 1e-25));
+}
+
+#[test]
+fn the_center_of_a_subnormal_rect_is_inside_it() {
+    let tiny = f32::from_bits(1);
+    for subnormal in [
+        rect(tiny, tiny, tiny, tiny),
+        rect(-tiny, -tiny, -tiny, -tiny),
+        rect(0.0, tiny, tiny, f32::from_bits(3)),
+    ] {
+        assert!(
+            subnormal.contains_point(subnormal.center()),
+            "{subnormal:?}"
+        );
+    }
+}
+
+#[test]
+fn each_zero_coordinate_is_positive_zero() {
+    let zero = 0.0f32.to_bits();
+    let origin = Point::new(-0.0, -0.0).unwrap();
+    assert_eq!([origin.x(), origin.y()].map(f32::to_bits), [zero; 2]);
+    let flat = Rect::new(-0.0, -0.0, -0.0, 1.0).unwrap();
+    assert_eq!(
+        [flat.x0(), flat.y0(), flat.x1()].map(f32::to_bits),
+        [zero; 3]
+    );
+    let center = rect(-f32::from_bits(1), 0.0, 0.0, 0.0).center();
+    assert_eq!(center.x().to_bits(), zero);
 }
