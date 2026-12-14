@@ -1,12 +1,8 @@
-//! A copy of a ZIP package that changes some parts and keeps the bytes of
-//! each other entry.
-
 use std::borrow::Cow;
 use std::collections::HashMap;
 
 use crate::zip::{Archive, ArchiveError, ArchiveLimits, ArchiveWriter, RawEntry, STORED};
 
-/// What happens to one entry of the source archive.
 enum Change {
     Keep,
     Replace(Vec<u8>),
@@ -64,10 +60,10 @@ impl<'a> OpcOverlay<'a> {
         })
     }
 
-    /// Returns the bytes of part `name`: the new bytes of a replaced or
-    /// added part, or the decompressed bytes of a source part. Returns
-    /// `Ok(None)` when the package has no such part. A read of a source part
-    /// counts toward the limits of the archive.
+    /// Returns the bytes of part `name`. These are the new bytes of a
+    /// replaced or added part, or the decompressed bytes of a source part.
+    /// Returns `Ok(None)` when the package has no such part. A read of a
+    /// source part counts toward the limits of the archive.
     pub fn part(&mut self, name: &str) -> Result<Option<Cow<'_, [u8]>>, ArchiveError> {
         if let Some(&idx) = self.index.get(name) {
             return match self.entries.get(idx) {

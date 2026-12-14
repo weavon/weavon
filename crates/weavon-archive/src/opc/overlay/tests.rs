@@ -23,7 +23,6 @@ fn open(bytes: &[u8]) -> Archive<'_> {
     Archive::open(bytes, ArchiveLimits::default()).unwrap()
 }
 
-/// Returns the local record of each entry by name.
 fn records(bytes: &[u8]) -> Vec<(Vec<u8>, [&[u8]; 3])> {
     open(bytes)
         .raw_entries()

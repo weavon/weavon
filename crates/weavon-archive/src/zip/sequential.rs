@@ -210,11 +210,11 @@ fn central_entry<'a>(bytes: &'a [u8], pos: &mut usize) -> Result<Entry<'a>, Arch
     let (flags, method, time, date, offset, raw, extra) = header().ok_or(not_enough())?;
     check_method(method)?;
     let end = bytes.len() - fields.rest.len();
-    let central = bytes.get(*pos..end).ok_or(not_enough())?;
+    let central_header = bytes.get(*pos..end).ok_or(not_enough())?;
     *pos = end;
     Ok(Entry {
         raw,
-        central,
+        central_header,
         name: addressable_name(raw, flags, extra),
         flags,
         method,

@@ -15,8 +15,6 @@ fn run_text(part: &str, dialect: Dialect) -> RunText {
     extract_run_text(part.as_bytes(), 0..part.len(), dialect).unwrap()
 }
 
-/// Replaces `old` with `new` in the part with `body`. Checks that the new
-/// part parses, and returns its body and its logical text.
 fn replace(
     body: &str,
     dialect: Dialect,

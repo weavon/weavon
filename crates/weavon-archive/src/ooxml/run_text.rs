@@ -1,9 +1,3 @@
-//! The logical text of WordprocessingML and DrawingML runs, and text
-//! replacements that edit only the runs that they touch.
-//!
-//! The scanner reads the part bytes and keeps byte ranges. It does not build
-//! or write an XML tree, so each byte outside an edit stays the same.
-
 use std::fmt;
 use std::ops::Range;
 
@@ -18,25 +12,22 @@ use crate::zip::crc32_bytes;
 /// The XML vocabulary of a part.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Dialect {
-    /// WordprocessingML: `w:r` runs with `w:t` text, `w:tab` tabs, and `w:br`
-    /// breaks. The runs in `w:del` and `w:moveFrom` are deleted text, and
-    /// `w:delText` and `w:instrText` are not text.
+    /// WordprocessingML, with `w:r` runs that hold `w:t` text, `w:tab` tabs,
+    /// and `w:br` breaks. The runs in `w:del` and `w:moveFrom` are deleted
+    /// text, and `w:delText` and `w:instrText` are not text.
     Word,
-    /// DrawingML: `a:r` runs with `a:t` text, and `a:br` breaks between runs.
+    /// DrawingML, with `a:r` runs that hold `a:t` text, and `a:br` breaks
+    /// between runs.
     Drawing,
 }
 
-/// The element names of a [`Dialect`].
 struct Vocabulary {
     paragraph: &'static str,
     run: &'static str,
     properties: &'static str,
     text: &'static str,
-    /// The elements in a run that stand for one character.
     run_symbols: &'static [(&'static str, char)],
-    /// The elements between runs that stand for one character.
     paragraph_symbols: &'static [(&'static str, char)],
-    /// The elements whose runs are not part of the text.
     skipped: &'static [&'static str],
     /// The text element keeps leading and trailing spaces only with
     /// `xml:space="preserve"`.
@@ -76,8 +67,8 @@ impl Dialect {
     }
 }
 
-/// One piece of the logical text: the content of a text element, or one tab
-/// or break.
+/// One piece of the logical text. A piece is the content of a text element,
+/// or one tab or break.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RunPiece {
     /// The range of the piece in [`RunText::text`].
@@ -89,22 +80,18 @@ pub struct RunPiece {
     /// run, and this range is the break element.
     pub run_bytes: Range<usize>,
     kind: PieceKind,
-    /// Pieces with the same value are adjacent text of one paragraph.
     segment: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum PieceKind {
-    /// The content of a text element in run `run`. `space_fix` is the range
-    /// that an edit changes to add `xml:space="preserve"`, when the element
-    /// needs it and does not have it.
     Text {
         run: usize,
-        space_fix: Option<Range<usize>>,
+        xml_space_slot: Option<Range<usize>>,
     },
-    /// A tab or a break in run `run`.
-    RunSymbol { run: usize },
-    /// A break between runs.
+    RunSymbol {
+        run: usize,
+    },
     ParagraphSymbol,
 }
 
@@ -120,8 +107,6 @@ impl PieceKind {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Run {
     bytes: Range<usize>,
-    /// The run holds only properties, text, tabs, and breaks, so an edit can
-    /// delete the run when it deletes all of its text.
     removable: bool,
 }
 
@@ -230,11 +215,12 @@ pub struct ReplacePlan {
 
 /// Reads the logical text of the runs in `scope`, a byte range of `part`.
 ///
-/// The scope must hold well-formed XML content: each element in it ends in
-/// it. The logical text joins the text of the runs in document order. A tab
-/// is `\t`, and a break is `\n`. A `\n` also separates the text of two
-/// paragraphs. References are decoded. Text outside runs and the text of
-/// skipped elements is not part of the logical text.
+/// The scope must hold well-formed XML content, so each element that starts
+/// in the scope also ends in it. The logical text joins the text of the runs
+/// in document order. A tab is `\t`, and a break is `\n`. A `\n` also
+/// separates the text of two paragraphs. References are decoded. Text
+/// outside runs and the text of skipped elements is not part of the logical
+/// text.
 pub fn extract_run_text(
     part: &[u8],
     scope: Range<usize>,
@@ -298,13 +284,12 @@ fn syntax(offset: usize, detail: &'static str) -> RunTextError {
     RunTextError::Syntax { offset, detail }
 }
 
-/// What an open element is to the scan.
 enum Role {
     Run(usize),
     Text {
         run: usize,
         content: usize,
-        space_fix: Option<Range<usize>>,
+        xml_space_slot: Option<Range<usize>>,
         text_start: usize,
     },
     Symbol {
@@ -328,11 +313,9 @@ struct Scan<'s> {
     pieces: Vec<RunPiece>,
     runs: Vec<Run>,
     stack: Vec<Open<'s>>,
-    /// The number of open skipped elements.
-    skipped: usize,
+    skip_depth: usize,
     segment: usize,
-    /// The segment of the last piece.
-    text_segment: Option<usize>,
+    last_piece_segment: Option<usize>,
 }
 
 impl<'s> Scan<'s> {
@@ -343,20 +326,18 @@ impl<'s> Scan<'s> {
             pieces: Vec::new(),
             runs: Vec::new(),
             stack: Vec::new(),
-            skipped: 0,
+            skip_depth: 0,
             segment: 0,
-            text_segment: None,
+            last_piece_segment: None,
         }
     }
 
-    /// Returns the start of a new piece in the text. A piece in a new segment
-    /// starts after a `\n`.
     fn start_piece(&mut self) -> usize {
-        if self.text_segment != Some(self.segment) {
-            if self.text_segment.is_some() {
+        if self.last_piece_segment != Some(self.segment) {
+            if self.last_piece_segment.is_some() {
                 self.text.push('\n');
             }
-            self.text_segment = Some(self.segment);
+            self.last_piece_segment = Some(self.segment);
         }
         self.text.len()
     }
@@ -371,7 +352,6 @@ impl<'s> Scan<'s> {
         )
     }
 
-    /// Starts the element of the start tag `body` at `start..end`.
     fn open(&mut self, body: &'s str, start: usize, end: usize) -> Result<(), RunTextError> {
         let words = self.vocabulary;
         let (name, _) = xml_scan::split_name(body);
@@ -390,16 +370,16 @@ impl<'s> Scan<'s> {
             })
         );
         let run_symbol = symbol(words.run_symbols, name);
-        if self.skipped == 0
+        if self.skip_depth == 0
             && let Some(run) = parent_run.and_then(|run| self.runs.get_mut(run))
             && !(name == words.properties || name == words.text || run_symbol.is_some())
         {
             run.removable = false;
         }
         let role = if words.skipped.contains(&name) {
-            self.skipped += 1;
+            self.skip_depth += 1;
             Role::Skipped
-        } else if self.skipped > 0 {
+        } else if self.skip_depth > 0 {
             Role::Other
         } else if name == words.paragraph {
             self.segment += 1;
@@ -415,7 +395,7 @@ impl<'s> Scan<'s> {
                 Role::Text {
                     run,
                     content: end,
-                    space_fix: self.space_fix(body, name, start)?,
+                    xml_space_slot: self.xml_space_slot(body, name, start)?,
                     text_start: self.start_piece(),
                 }
             } else if let Some(ch) = run_symbol {
@@ -434,10 +414,7 @@ impl<'s> Scan<'s> {
         Ok(())
     }
 
-    /// Returns the range that an edit changes to add `xml:space="preserve"`
-    /// to the start tag `body` at `start`, or `None` when the tag does not
-    /// need it.
-    fn space_fix(
+    fn xml_space_slot(
         &self,
         body: &str,
         name: &str,
@@ -483,7 +460,6 @@ impl<'s> Scan<'s> {
         }
     }
 
-    /// Ends the open element. Its end tag is at `tag_start..end`.
     fn close(&mut self, tag_start: usize, end: usize) {
         let Some(open) = self.stack.pop() else {
             return;
@@ -496,11 +472,11 @@ impl<'s> Scan<'s> {
                 }
             }
             Role::Paragraph => self.segment += 1,
-            Role::Skipped => self.skipped = self.skipped.saturating_sub(1),
+            Role::Skipped => self.skip_depth = self.skip_depth.saturating_sub(1),
             Role::Text {
                 run,
                 content,
-                space_fix,
+                xml_space_slot,
                 text_start,
             } => {
                 if self.text.len() > text_start {
@@ -508,7 +484,10 @@ impl<'s> Scan<'s> {
                         text: text_start..self.text.len(),
                         xml_bytes: content..tag_start,
                         run_bytes: open.start..end,
-                        kind: PieceKind::Text { run, space_fix },
+                        kind: PieceKind::Text {
+                            run,
+                            xml_space_slot,
+                        },
                         segment,
                     });
                 }
@@ -571,8 +550,6 @@ fn symbol(symbols: &[(&str, char)], name: &str) -> Option<char> {
         .map(|&(_, ch)| ch)
 }
 
-/// The part of a piece that one match replaces. The new text goes in at the
-/// first piece of the match.
 #[derive(Debug, Clone)]
 struct Cut {
     range: Range<usize>,
@@ -595,11 +572,12 @@ impl RunText {
     ///
     /// A match can cross run boundaries but not paragraph boundaries. With
     /// `all` false, `old` must occur exactly once. The new text goes into the
-    /// first piece of each match, so it takes the formatting of that run. The
-    /// plan removes the rest of the match from the other pieces, and deletes
-    /// each run that it leaves with no text when the run has only properties,
-    /// text, tabs, and breaks. Each byte outside the edited runs stays the
-    /// same.
+    /// first piece of each match, so it takes the formatting of that run. When
+    /// a match starts at a DrawingML break, the new text goes into a new run
+    /// with no properties. The plan removes the rest of the match from the
+    /// other pieces, and deletes each run that it leaves with no text when the
+    /// run has only properties, text, tabs, and breaks. Each byte outside the
+    /// edited runs stays the same.
     pub fn plan_replace(
         &self,
         part: &[u8],
@@ -711,8 +689,15 @@ impl RunText {
                 ""
             };
             let element = match &piece.kind {
-                PieceKind::Text { space_fix, .. } => {
-                    self.text_splices(part, piece, cuts, new, space_fix.as_ref(), &mut splices)?;
+                PieceKind::Text { xml_space_slot, .. } => {
+                    self.text_splices(
+                        part,
+                        piece,
+                        cuts,
+                        new,
+                        xml_space_slot.as_ref(),
+                        &mut splices,
+                    )?;
                     continue;
                 }
                 PieceKind::RunSymbol { .. } if !insert.is_empty() => self.text_element(insert),
@@ -733,14 +718,13 @@ impl RunText {
         Ok(splices)
     }
 
-    /// Adds the edits of the text piece `piece` for `cuts`.
     fn text_splices(
         &self,
         part: &[u8],
         piece: &RunPiece,
         cuts: &[Cut],
         new: &str,
-        space_fix: Option<&Range<usize>>,
+        xml_space_slot: Option<&Range<usize>>,
         splices: &mut Splices,
     ) -> Result<(), SpliceError> {
         let mut edited = String::new();
@@ -771,7 +755,7 @@ impl RunText {
                 })?;
             }
         }
-        if let Some(fix) = space_fix
+        if let Some(fix) = xml_space_slot
             && (edited.starts_with(XML_SPACE) || edited.ends_with(XML_SPACE))
         {
             let bytes = if fix.is_empty() {
@@ -787,7 +771,6 @@ impl RunText {
         Ok(())
     }
 
-    /// Returns a text element with the text `text`.
     fn text_element(&self, text: &str) -> String {
         let words = self.dialect.vocabulary();
         let space =
@@ -809,9 +792,6 @@ fn escape(text: &str) -> Vec<u8> {
     out.into_bytes()
 }
 
-/// Returns the byte offset in the character data `content` of the logical
-/// offset `logical`. Each reference in `content` is one character of the
-/// logical text, and each other byte is one byte.
 fn xml_offset(content: &[u8], logical: usize) -> usize {
     let (mut xml, mut text) = (0, 0);
     while text < logical {

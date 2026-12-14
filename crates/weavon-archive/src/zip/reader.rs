@@ -433,17 +433,12 @@ impl<'a> Archive<'a> {
     }
 }
 
-/// The local header of an entry, its compressed data, and the bytes after the
-/// data up to the end of the entry.
 pub(super) struct LocalRecord<'a> {
     pub(super) header: &'a [u8],
     pub(super) data: &'a [u8],
-    pub(super) after: &'a [u8],
+    pub(super) after_data: &'a [u8],
 }
 
-/// Returns the local record of `entry`: its local header, its compressed data,
-/// and the bytes after the data.
-///
 /// The local header must agree with the central directory: the signature,
 /// the compression method, the flag bits of [`FLAGS_MUST_MATCH`], the name,
 /// and the CRC and sizes. With flag bit 3, the local CRC and sizes may be
@@ -515,7 +510,7 @@ pub(super) fn local_record<'a>(
     Ok(LocalRecord {
         header,
         data,
-        after: fields.rest,
+        after_data: fields.rest,
     })
 }
 

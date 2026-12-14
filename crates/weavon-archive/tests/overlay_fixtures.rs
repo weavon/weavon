@@ -32,9 +32,11 @@ fn packages(dir: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
     Ok(())
 }
 
-/// The local record of an entry, and its central header without the offset
-/// of the local header.
-type Record = (Vec<u8>, Vec<u8>);
+#[derive(PartialEq)]
+struct Record {
+    local_record: Vec<u8>,
+    central_header_without_offset: Vec<u8>,
+}
 
 fn record(entry: RawEntry<'_>) -> Record {
     let mut local = entry.local_header().to_vec();
@@ -46,7 +48,10 @@ fn record(entry: RawEntry<'_>) -> Record {
     {
         offset.fill(0);
     }
-    (local, central)
+    Record {
+        local_record: local,
+        central_header_without_offset: central,
+    }
 }
 
 fn records(bytes: &[u8]) -> Result<Vec<Record>, String> {
@@ -78,8 +83,6 @@ fn overlay(source: &[u8]) -> Result<OpcOverlay<'_>, String> {
     OpcOverlay::open(source, ArchiveLimits::default()).map_err(|e| e.to_string())
 }
 
-/// Replaces part `name` with `new` and checks that the copy changes only
-/// the entry of that part.
 fn check_replace(source: &[u8], name: &str, new: Vec<u8>) -> Result<(), String> {
     let mut overlay = overlay(source)?;
     overlay
@@ -116,16 +119,18 @@ fn parses(xml: &[u8]) -> bool {
         .is_ok_and(|xml| parse(xml, &XmlLimits::default(), XmlOptions::default()).is_ok())
 }
 
-/// Replaces each match of a word of the run text of part `name`, and checks
-/// the new part and the copy. Returns `false` when the package has no such
-/// part or the part has no word of five or more characters.
-fn check_text_edit(source: &[u8], name: &str, dialect: Dialect) -> Result<bool, String> {
+fn check_text_edit(
+    source: &[u8],
+    name: &str,
+    dialect: Dialect,
+    totals: &mut Totals,
+) -> Result<(), String> {
     let Some(xml) = overlay(source)?
         .part(name)
         .map_err(|e| e.to_string())?
         .map(Cow::into_owned)
     else {
-        return Ok(false);
+        return Ok(());
     };
     let fail = |error: &dyn std::fmt::Display| format!("{name}: {error}");
     let text = extract_run_text(&xml, 0..xml.len(), dialect).map_err(|e| fail(&e))?;
@@ -134,7 +139,7 @@ fn check_text_edit(source: &[u8], name: &str, dialect: Dialect) -> Result<bool, 
         .split(|c: char| !c.is_alphanumeric())
         .find(|word| word.chars().count() >= 5)
     else {
-        return Ok(false);
+        return Ok(());
     };
     let new = "Weavon & <co>";
     let plan = text
@@ -151,7 +156,8 @@ fn check_text_edit(source: &[u8], name: &str, dialect: Dialect) -> Result<bool, 
         )));
     }
     check_replace(source, name, edited)?;
-    Ok(true)
+    totals.text_edits += 1;
+    Ok(())
 }
 
 #[derive(Default)]
@@ -161,8 +167,6 @@ struct Totals {
     text_edits: usize,
 }
 
-/// Checks an overlay with no change, an overlay that replaces one XML part,
-/// and a text edit of each main text part.
 fn check(source: &[u8], totals: &mut Totals) -> Result<(), String> {
     let unchanged = overlay(source)?.write().map_err(|e| e.to_string())?;
     if records(&unchanged.bytes)? != records(source)? {
@@ -180,12 +184,11 @@ fn check(source: &[u8], totals: &mut Totals) -> Result<(), String> {
         check_replace(source, &name, xml)?;
     }
     for (name, dialect) in TEXT_PARTS {
-        totals.text_edits += usize::from(check_text_edit(source, name, dialect)?);
+        check_text_edit(source, name, dialect, totals)?;
     }
     Ok(())
 }
 
-/// Checks each package under `dirs`.
 fn check_all(dirs: &[PathBuf]) -> Result<Totals, Vec<String>> {
     let mut paths = Vec::new();
     for dir in dirs {
@@ -238,7 +241,6 @@ fn an_overlay_of_each_tracked_package_keeps_each_unchanged_entry() {
     );
 }
 
-/// Runs on the packages in the directory that `WEAVON_CORPUS` names.
 #[test]
 #[ignore = "needs the local corpus in WEAVON_CORPUS"]
 fn an_overlay_of_each_corpus_package_keeps_each_unchanged_entry() {

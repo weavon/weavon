@@ -209,8 +209,8 @@ impl ArchiveWriter {
     /// Writes `entry` with its exact local header, compressed data, and data
     /// descriptor, and without compressing again. The central header keeps
     /// each byte except the offset of the local header. Returns an error when
-    /// the entry starts at 4 GiB or later and its central header has no ZIP64
-    /// offset field.
+    /// the entry starts at offset `0xFFFFFFFF` or later and its central header
+    /// has no ZIP64 offset field.
     pub fn copy_raw(&mut self, entry: &RawEntry<'_>) -> Result<(), ArchiveError> {
         let remaining = self.admit(entry.name(), entry.uncompressed())?;
         let central = entry.central_header_at(self.out.len() as u64)?;
@@ -224,8 +224,6 @@ impl ArchiveWriter {
         Ok(())
     }
 
-    /// Checks that an entry `name` of `size` uncompressed bytes can follow,
-    /// and returns the input limit that remains after it.
     fn admit(&self, name: &[u8], size: u64) -> Result<u64, ArchiveError> {
         let remaining = self
             .remaining_input

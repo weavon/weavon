@@ -1,10 +1,8 @@
-//! Byte-range edits that copy every other input byte without a change.
-
 use std::fmt;
 use std::ops::Range;
 
-/// One edit: the input bytes in `range` become `bytes`. An empty range
-/// inserts `bytes` before the input byte at `range.start`.
+/// One edit that replaces the input bytes in `range` with `bytes`. An empty
+/// range inserts `bytes` before the input byte at `range.start`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Splice {
     /// The input bytes that the edit replaces.
@@ -22,7 +20,6 @@ pub struct Splice {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Splices {
     input_len: usize,
-    /// Sorted by range start and then range end.
     splices: Vec<Splice>,
 }
 
@@ -108,8 +105,6 @@ impl Splices {
         let at = self
             .splices
             .partition_point(|existing| key(&existing.range) <= key(&range));
-        // The edits are sorted and do not overlap, so only the neighbours of
-        // the new position can overlap the new edit.
         let neighbours = [at.checked_sub(1), Some(at)];
         if let Some(existing) = neighbours
             .into_iter()

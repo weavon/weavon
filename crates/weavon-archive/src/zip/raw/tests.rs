@@ -14,7 +14,6 @@ enum Descriptor {
     Unsigned,
 }
 
-/// A hand-built entry, for layouts that [`ArchiveWriter`] does not make.
 #[derive(Clone, Copy)]
 struct Spec<'a> {
     name: &'a str,
@@ -24,7 +23,6 @@ struct Spec<'a> {
     /// A ZIP64 extra field in the local header, so a data descriptor has
     /// 8-byte sizes.
     local_zip64: bool,
-    /// The central offset is in a ZIP64 extra field.
     central_zip64: bool,
 }
 
@@ -142,9 +140,6 @@ fn copy_all(bytes: &[u8]) -> Vec<u8> {
     writer.finish().unwrap()
 }
 
-/// Copies each entry of `bytes` and checks that the copy has the same local
-/// records, the same central headers apart from the offset, and the same
-/// content.
 fn assert_copy_keeps_each_record(bytes: &[u8]) -> Vec<u8> {
     let copy = copy_all(bytes);
     let mut source = open(bytes);
@@ -250,7 +245,7 @@ fn a_copy_writes_the_new_offset_into_a_zip64_extra_field() {
         Some(&b"first"[..])
     );
     let header = copied.raw_entry(0).unwrap().central_header();
-    assert_eq!(le_u32(header, CENTRAL_OFFSET_AT), Some(u32::MAX));
+    assert_eq!(le_u32(header, LOCAL_HEADER_OFFSET_AT), Some(u32::MAX));
     assert_eq!(&header[header.len() - 8..], &0u64.to_le_bytes());
 
     let far = 1 << 33;
@@ -289,8 +284,7 @@ fn raw_entries_with_a_bad_record_or_layout_are_corrupt() {
     wrong_crc[descriptor_at + 4] ^= 0xFF;
     corrupt_entry(&wrong_crc, 0);
 
-    // Flag bit 3 with no room for a descriptor before the next entry.
-    let missing = build(
+    let unsigned = build(
         b"",
         &[
             Spec {
@@ -300,25 +294,24 @@ fn raw_entries_with_a_bad_record_or_layout_are_corrupt() {
             spec("b.txt", b"two"),
         ],
     );
-    let central = missing.len() - 22 - 2 * (CENTRAL_LEN + 5);
-    let mut shrunk = missing.clone();
-    shrunk.drain(descriptor_at..descriptor_at + 12);
-    let second_offset = central - 12 + CENTRAL_LEN + 5 + CENTRAL_OFFSET_AT;
+    let central = unsigned.len() - 22 - 2 * (CENTRAL_LEN + 5);
+    let mut no_descriptor = unsigned.clone();
+    no_descriptor.drain(descriptor_at..descriptor_at + 12);
+    let second_offset = central - 12 + CENTRAL_LEN + 5 + LOCAL_HEADER_OFFSET_AT;
     let moved = (descriptor_at as u32).to_le_bytes();
-    shrunk[second_offset..second_offset + 4].copy_from_slice(&moved);
-    let eocd = shrunk.len() - 22;
+    no_descriptor[second_offset..second_offset + 4].copy_from_slice(&moved);
+    let eocd = no_descriptor.len() - 22;
     let start = ((central - 12) as u32).to_le_bytes();
-    shrunk[eocd + 16..eocd + 20].copy_from_slice(&start);
-    assert!(open(&shrunk).raw_entry(1).is_ok());
-    corrupt_entry(&shrunk, 0);
+    no_descriptor[eocd + 16..eocd + 20].copy_from_slice(&start);
+    assert!(open(&no_descriptor).raw_entry(1).is_ok());
+    corrupt_entry(&no_descriptor, 0);
 
-    // Two central entries that name one local header.
-    let mut shared = build(b"", &[spec("a.txt", b"one"), spec("b.txt", b"two")]);
-    let central = shared.len() - 22 - 2 * (CENTRAL_LEN + 5);
-    let second_offset = central + CENTRAL_LEN + 5 + CENTRAL_OFFSET_AT;
-    shared[second_offset..second_offset + 4].fill(0);
-    corrupt_entry(&shared, 0);
-    corrupt_entry(&shared, 1);
+    let mut shared_local_header = build(b"", &[spec("a.txt", b"one"), spec("b.txt", b"two")]);
+    let central = shared_local_header.len() - 22 - 2 * (CENTRAL_LEN + 5);
+    let second_offset = central + CENTRAL_LEN + 5 + LOCAL_HEADER_OFFSET_AT;
+    shared_local_header[second_offset..second_offset + 4].fill(0);
+    corrupt_entry(&shared_local_header, 0);
+    corrupt_entry(&shared_local_header, 1);
 
     let compat =
         Archive::open_in_mode(&bytes, ArchiveLimits::default(), CompatMode::Pandoc3_14).unwrap();
