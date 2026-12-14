@@ -286,18 +286,16 @@ pub(crate) fn fixture(name: &str) -> Vec<u8> {
 }
 
 pub(crate) fn check_fixtures(fixtures: &[(&str, Vec<u8>)]) {
+    let update = std::env::var_os("WEAVON_UPDATE_SNAPSHOTS").is_some();
     for (name, bytes) in fixtures {
+        if update {
+            let path = fixture_path(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, bytes).unwrap();
+        }
         assert!(
             fixture(name) == *bytes,
-            "tests/data/edit/{name} is not the output of its builder. Run the ignored test write_fixtures to write it again"
+            "tests/data/edit/{name} is not the output of its builder. Run the test with WEAVON_UPDATE_SNAPSHOTS=1 to write it again"
         );
-    }
-}
-
-pub(crate) fn write_fixtures(fixtures: &[(&str, Vec<u8>)]) {
-    for (name, bytes) in fixtures {
-        let path = fixture_path(name);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(&path, bytes).unwrap();
     }
 }

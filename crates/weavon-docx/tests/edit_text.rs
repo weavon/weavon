@@ -94,12 +94,6 @@ fn each_tracked_fixture_is_the_output_of_its_builder() {
     edit_support::check_fixtures(&fixtures());
 }
 
-#[test]
-#[ignore = "writes the tracked fixtures"]
-fn write_fixtures() {
-    edit_support::write_fixtures(&fixtures());
-}
-
 fn limits() -> ArchiveLimits {
     ArchiveLimits::default()
 }
