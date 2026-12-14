@@ -226,6 +226,35 @@ fn a_count_larger_than_the_input_fails_before_any_allocation() {
         error.to_string(),
         "invalid page encoding at byte 31: count larger than the remaining bytes allow"
     );
+
+    let smallest_item = 1 + 4 + 1 + 1 + 16 + 1 + 1;
+    bytes[items_count..items_count + 4].copy_from_slice(&1u32.to_le_bytes());
+    bytes.resize(items_count + 4 + smallest_item - 1, 0);
+    let error = Page::decode(&bytes).unwrap_err();
+    assert_eq!(error.offset(), items_count);
+    assert!(
+        error
+            .to_string()
+            .ends_with("count larger than the remaining bytes allow"),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_forged_path_count_fails_at_the_first_path_operator() {
+    let media = rect(0.0, 0.0, 1.0, 1.0);
+    let mut page = Page::new(PageNumber::FIRST, PageBoxes::new(media));
+    page.items
+        .push(PageItem::Path(VectorPath::new(Vec::new(), media)));
+    let mut bytes = page.encode();
+    let ops_count = 4 + 2 + 4 + 21 + 4 + 1;
+    assert_eq!(bytes[ops_count..ops_count + 4], [0, 0, 0, 0]);
+    bytes[ops_count..ops_count + 4].copy_from_slice(&1_000_000u32.to_le_bytes());
+    let first_op = ops_count + 4;
+    bytes.splice(first_op..first_op, vec![0xFF; 1_000_000]);
+    let error = Page::decode(&bytes).unwrap_err();
+    assert_eq!(error.offset(), first_op);
+    assert!(error.to_string().ends_with("unknown tag"), "{error}");
 }
 
 #[test]

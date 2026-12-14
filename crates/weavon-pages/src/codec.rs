@@ -12,6 +12,7 @@ use crate::page::{
 
 const MAGIC: [u8; 4] = *b"WVP3";
 const VERSION: u16 = 1;
+const PREALLOCATED_VALUES: usize = 1024;
 
 /// The error of [`Page::decode`].
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -124,6 +125,10 @@ impl<'a> Input<'a> {
     }
 }
 
+const fn min(a: usize, b: usize) -> usize {
+    if a < b { a } else { b }
+}
+
 trait Codec: Sized {
     const LEN_FLOOR: usize;
 
@@ -229,9 +234,13 @@ impl<T: Codec> Codec for Vec<T> {
 
     fn read(input: &mut Input<'_>) -> Result<Self> {
         let count = input.count(T::LEN_FLOOR)?;
-        let mut values = Self::with_capacity(count);
+        let mut values = Self::with_capacity(count.min(PREALLOCATED_VALUES));
         for _ in 0..count {
-            values.push(T::read(input)?);
+            let value = T::read(input)?;
+            values
+                .try_reserve(1)
+                .map_err(|_| input.fail("list does not fit in memory"))?;
+            values.push(value);
         }
         Ok(values)
     }
@@ -530,7 +539,10 @@ impl Codec for PathOp {
 }
 
 impl Codec for PageItem {
-    const LEN_FLOOR: usize = 1 + Rect::LEN_FLOOR;
+    const LEN_FLOOR: usize = 1 + min(
+        GlyphRun::LEN_FLOOR,
+        min(VectorPath::LEN_FLOOR, PageImage::LEN_FLOOR),
+    );
 
     fn write(&self, out: &mut Vec<u8>) {
         match self {
