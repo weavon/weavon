@@ -129,6 +129,36 @@
         "c7a6f9ae0b96cadcdb3334882765d2192885b1a009c38cf30bcd2c879ead349a"
       ],
       "result": "the Mermaid diagram type 'mindmap' is not supported"
+    },
+    {
+      "file": "flowchart-crossing.mmd",
+      "ids": "a0b56d85",
+      "persistent": [
+        "330a4f45a4229a112a77291a725f8a7ae69c85a278850a2dd31427ae8c5265f8",
+        "89fbe93427204e505f391aaec3d876063050191468038e3bd4616e7ddf0d6061",
+        "21ea1da48b4f6caad03685da08255d11ffb6adb32d44c770793dd3d112abf368"
+      ],
+      "result": "ok"
+    },
+    {
+      "file": "flowchart-multi-cycle.mmd",
+      "ids": "716f1407",
+      "persistent": [
+        "ffac97d58e6c398649749fd48e3634dbf3a77215635c312f28c2f6f58e42c9dd",
+        "2b2a34315937069fbd4b8b6290482b7c800d5a25dcd93d3a1f609e828638555e",
+        "c38547a15883ba648dd13146c06f9f210008aa9933679906e3c904f093124262"
+      ],
+      "result": "ok"
+    },
+    {
+      "file": "flowchart-fanout.mmd",
+      "ids": "80299ea3",
+      "persistent": [
+        "8ec0407c9d98a235aabf16ed9115d56f05c1b66c40650ccd46febdb7df6148b7",
+        "e1faf6c9103f9ab6628a5b5a3028f5cd58f4cd6a22fce387ee9a7593dbd444fd",
+        "5a4e115ba70bd55d38edac8e4caffe3fdcbf4295fb498063bffe911b7cb341df"
+      ],
+      "result": "ok"
     }
   ]
 }

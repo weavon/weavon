@@ -64,6 +64,21 @@
       "bytes": 0,
       "file": "unsupported-type.mmd",
       "sha256": "error"
+    },
+    {
+      "bytes": 6021,
+      "file": "flowchart-crossing.mmd",
+      "sha256": "421314336851d8ac8fa0b2f8a8b94830674d6a5b879b8212f19446eb78430552"
+    },
+    {
+      "bytes": 2998,
+      "file": "flowchart-multi-cycle.mmd",
+      "sha256": "b5806f838a65b51f53d81b6eaec2969e9b3a543defb6c7744ee6c5008664a0a4"
+    },
+    {
+      "bytes": 3144,
+      "file": "flowchart-fanout.mmd",
+      "sha256": "0cd211e65f90ca2a5fb74fa7f71d8684d3e126d18221e601e7b59b0671c2bcad"
     }
   ]
 }
