@@ -1,0 +1,8 @@
+flowchart LR
+  start([Start]) --> check{Ready?}
+  check -->|yes| work[Process items]
+  check -->|no| wait[(Queue)]
+  subgraph workers[Workers]
+    work --> done((Done))
+  end
+  wait --> done

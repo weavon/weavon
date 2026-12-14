@@ -1,0 +1,104 @@
+{
+  "about": "The Mermaid corpus of the diagrams tests. One entry names one file, its provenance and its expected result.",
+  "entries": [
+    {
+      "file": "flowchart-basic.mmd",
+      "kind": "mermaid",
+      "source": "Original, written for Weavon",
+      "licence": "MIT OR Apache-2.0",
+      "expect": "ok",
+      "notes": "Shapes, labelled edges, a diamond and a subgraph."
+    },
+    {
+      "file": "flowchart-cycle.mmd",
+      "kind": "mermaid",
+      "source": "Original, written for Weavon",
+      "licence": "MIT OR Apache-2.0",
+      "expect": "ok",
+      "notes": "A cycle, so the layout reverses back edges."
+    },
+    {
+      "file": "flowchart-unicode.mmd",
+      "kind": "mermaid",
+      "source": "Original, written for Weavon",
+      "licence": "MIT OR Apache-2.0",
+      "expect": "ok",
+      "notes": "CJK, Arabic and emoji labels."
+    },
+    {
+      "file": "flowchart-long-edge.mmd",
+      "kind": "mermaid",
+      "source": "Original, written for Weavon",
+      "licence": "MIT OR Apache-2.0",
+      "expect": "ok",
+      "notes": "Edges that span several ranks, so the layout inserts virtual points."
+    },
+    {
+      "file": "sequence-basic.mmd",
+      "kind": "mermaid",
+      "source": "Original, written for Weavon",
+      "licence": "MIT OR Apache-2.0",
+      "expect": "ok",
+      "notes": "Participants, messages, a note, a loop and an alt frame."
+    },
+    {
+      "file": "er-basic.mmd",
+      "kind": "mermaid",
+      "source": "Original, written for Weavon",
+      "licence": "MIT OR Apache-2.0",
+      "expect": "ok",
+      "notes": "Entities, attributes and crow's foot relations."
+    },
+    {
+      "file": "class-basic.mmd",
+      "kind": "mermaid",
+      "source": "Original, written for Weavon",
+      "licence": "MIT OR Apache-2.0",
+      "expect": "ok",
+      "notes": "Classes, members and UML relations."
+    },
+    {
+      "file": "state-basic.mmd",
+      "kind": "mermaid",
+      "source": "Original, written for Weavon",
+      "licence": "MIT OR Apache-2.0",
+      "expect": "ok",
+      "notes": "A composite state with a nested initial and final state."
+    },
+    {
+      "file": "gantt-basic.mmd",
+      "kind": "mermaid",
+      "source": "Original, written for Weavon",
+      "licence": "MIT OR Apache-2.0",
+      "expect": "ok",
+      "notes": "Sections, a dependency, a critical task and a milestone."
+    },
+    {
+      "file": "flowchart-invalid.mmd",
+      "kind": "mermaid",
+      "source": "Original, written for Weavon",
+      "licence": "MIT OR Apache-2.0",
+      "expect": "error",
+      "error_contains": "no closing",
+      "notes": "An unclosed node label."
+    },
+    {
+      "file": "empty.mmd",
+      "kind": "mermaid",
+      "source": "Original, written for Weavon",
+      "licence": "MIT OR Apache-2.0",
+      "expect": "error",
+      "error_contains": "empty",
+      "notes": "An empty source."
+    },
+    {
+      "file": "unsupported-type.mmd",
+      "kind": "mermaid",
+      "source": "Original, written for Weavon",
+      "licence": "MIT OR Apache-2.0",
+      "expect": "error",
+      "error_contains": "not supported",
+      "notes": "A diagram type that the engine does not implement."
+    }
+  ]
+}

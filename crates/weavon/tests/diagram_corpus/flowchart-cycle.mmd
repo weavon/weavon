@@ -1,0 +1,6 @@
+flowchart TD
+  read[Read] --> parse[Parse]
+  parse --> check[Check]
+  check --> parse
+  check --> write[Write]
+  write --> read

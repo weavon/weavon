@@ -1,0 +1,12 @@
+gantt
+  title Release plan
+  dateFormat YYYY-MM-DD
+  section Design
+    Requirements :a1, 2026-01-05, 5d
+    Review       :a2, after a1, 3d
+  section Build
+    Backend      :crit, b1, after a2, 10d
+    Frontend     :b2, after a2, 8d
+    Integration  :b3, after b1, 3d
+  section Ship
+    Milestone    :milestone, m1, 2026-02-01, 0d

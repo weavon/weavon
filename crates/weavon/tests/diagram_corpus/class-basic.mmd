@@ -1,0 +1,12 @@
+classDiagram
+  class Animal {
+    +int age
+    +String gender
+    +isMammal() bool
+  }
+  class Duck {
+    +String beakColor
+    +swim()
+  }
+  Animal <|-- Duck
+  Duck "1" *-- "many" Egg : has

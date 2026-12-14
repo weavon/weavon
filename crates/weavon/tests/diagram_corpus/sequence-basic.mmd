@@ -1,0 +1,14 @@
+sequenceDiagram
+  participant A as Alice
+  participant B as Bob
+  A->>B: Hello
+  B-->>A: Hi
+  Note over A,B: Both sides
+  loop Every minute
+    A->>B: Ping
+  end
+  alt ok
+    B-->>A: Pong
+  else fail
+    B-->>A: Timeout
+  end
