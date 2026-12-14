@@ -60,7 +60,6 @@ pub(crate) fn write(
     {
         state.vim_prefix = weavon_data::concat2(&prefix, "-");
     }
-    state.top_level = true;
     // Pandoc keeps the empty `>` lines that end a Haddock code block.
     let chomped = !matches!(format, Format::Textile | Format::T2t | Format::Haddock);
     let mut stream = state.body_stream();
@@ -170,7 +169,6 @@ struct State<'a, 'd> {
     notes: Vec<Note<'d>>,
     list: Vec<&'static str>,
     vim_prefix: String,
-    top_level: bool,
     textile_definition: bool,
     in_inline: bool,
     muse_single_line: bool,
@@ -204,7 +202,6 @@ impl<'a, 'd> State<'a, 'd> {
             notes: Vec::new(),
             list: Vec::new(),
             vim_prefix: String::new(),
-            top_level: false,
             textile_definition: false,
             in_inline: false,
             muse_single_line: false,

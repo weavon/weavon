@@ -19,7 +19,6 @@ impl<'a, 'd> State<'a, 'd> {
     }
 
     pub(super) fn blocks_into(&mut self, blocks: &'d [Block], out: &mut impl Parts) -> Result<()> {
-        let top_level = std::mem::take(&mut self.top_level);
         let mut previous: Option<&Block> = None;
         let mut skipped_tex = false;
         let mut blocks = blocks.iter().peekable();
@@ -104,8 +103,9 @@ impl<'a, 'd> State<'a, 'd> {
                     {
                         2
                     }
-                    (Format::T2t, Some(Block::CodeBlock(..)), _)
-                        if top_level && !matches!(block, Block::Para(_) | Block::CodeBlock(..)) =>
+                    // A div that ends in code is followed by two empty lines.
+                    (Format::T2t, Some(Block::Div(b)), _)
+                        if matches!(b.1.last(), Some(Block::CodeBlock(..))) =>
                     {
                         2
                     }
