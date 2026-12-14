@@ -1,0 +1,104 @@
+//! Coordinate assignment for the layered layout.
+
+use crate::diagrams::graph::Direction;
+
+use super::{GROUP_PAD, Item, NODE_GAP, RANK_GAP};
+use weavon_ast::SortCold as _;
+
+pub(super) struct Grid {
+    pub(super) direction: Direction,
+    pub(super) centers: Vec<Vec<(f64, f64)>>,
+    total_across: f64,
+}
+
+impl Grid {
+    pub(super) fn to_xy(&self, (along, across): (f64, f64)) -> (f64, f64) {
+        let total_across = self.total_across;
+        match self.direction {
+            Direction::TopBottom => (along, across),
+            Direction::BottomTop => (along, total_across - across),
+            Direction::LeftRight => (across, along),
+            Direction::RightLeft => (total_across - across, along),
+        }
+    }
+}
+
+pub(super) fn assign_coordinates(
+    direction: Direction,
+    has_labels: bool,
+    layers: &[Vec<Item>],
+    place: &[Vec<f64>],
+) -> Grid {
+    let rank_gap = if has_labels {
+        RANK_GAP + 24.0
+    } else {
+        RANK_GAP
+    };
+    let mut across_start = Vec::with_capacity(layers.len());
+    let mut thickness = Vec::with_capacity(layers.len());
+    let mut cursor = 0.0;
+    for layer in layers {
+        let size = layer.iter().map(|item| item.across).fold(0.0, f64::max);
+        across_start.push(cursor);
+        thickness.push(size);
+        cursor += size + rank_gap;
+    }
+    let mut centers: Vec<Vec<(f64, f64)>> = Vec::with_capacity(layers.len());
+    let mut extents = Vec::with_capacity(layers.len());
+    for (((layer, layer_place), &start), &thick) in
+        layers.iter().zip(place).zip(&across_start).zip(&thickness)
+    {
+        let mut slots: Vec<usize> = (0..layer.len()).collect();
+        let p_of = |i: usize| layer_place.get(i).copied().unwrap_or(0.0);
+        slots.sort_cold_by(|a, b| p_of(*a).total_cmp(&p_of(*b)));
+        let mut along = vec![0.0; layer.len()];
+        let mut cursor = 0.0;
+        let mut previous_group: Option<Option<usize>> = None;
+        for slot in slots {
+            let Some(&item) = layer.get(slot) else {
+                continue;
+            };
+            if let Some(previous) = previous_group {
+                cursor += NODE_GAP;
+                if previous != item.group {
+                    cursor += GROUP_PAD * 2.0;
+                }
+            }
+            if let Some(val) = along.get_mut(slot) {
+                *val = cursor + item.along / 2.0;
+            }
+            cursor += item.along;
+            previous_group = Some(item.group);
+        }
+        extents.push(cursor);
+        let middle = start + thick / 2.0;
+        centers.push(along.into_iter().map(|a| (a, middle)).collect());
+    }
+    let widest = extents.iter().copied().fold(0.0, f64::max);
+    for (layer, &extent) in centers.iter_mut().zip(&extents) {
+        let shift = (widest - extent) / 2.0;
+        for point in layer.iter_mut() {
+            point.0 += shift;
+        }
+    }
+    Grid {
+        direction,
+        centers,
+        total_across: cursor - rank_gap,
+    }
+}
+
+pub(super) fn node_centers(grid: &Grid, position: &[(usize, usize)]) -> Vec<(f64, f64)> {
+    position
+        .iter()
+        .map(|&(layer, slot)| {
+            grid.to_xy(
+                grid.centers
+                    .get(layer)
+                    .and_then(|points| points.get(slot))
+                    .copied()
+                    .unwrap_or((0.0, 0.0)),
+            )
+        })
+        .collect()
+}

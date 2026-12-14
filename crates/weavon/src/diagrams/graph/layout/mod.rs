@@ -1,9 +1,13 @@
 //! The layered layout engine that places the nodes, edges and groups of a diagram.
 
+mod coordinate;
 mod cycle;
+mod order;
 mod rank;
 
+use coordinate::{Grid, assign_coordinates, node_centers};
 use cycle::mark_back_edges;
+use order::order_layers;
 use rank::rank_nodes;
 use weavon_ast::SortCold as _;
 
@@ -243,203 +247,6 @@ fn insert_virtual_points(
         position,
         chains,
     })
-}
-
-fn order_layers(layers: &[Vec<Item>], chains: &[Vec<(usize, usize)>]) -> Vec<Vec<f64>> {
-    let mut neighbours_up: Vec<Vec<Vec<usize>>> = layers
-        .iter()
-        .map(|layer| vec![Vec::new(); layer.len()])
-        .collect();
-    let mut neighbours_down = neighbours_up.clone();
-    for chain in chains {
-        for pair in chain.windows(2) {
-            let &[(upper_layer, upper), (lower_layer, lower)] = pair else {
-                continue;
-            };
-            if upper_layer + 1 == lower_layer {
-                if let Some(list) = neighbours_down
-                    .get_mut(upper_layer)
-                    .and_then(|l| l.get_mut(upper))
-                {
-                    list.push(lower);
-                }
-                if let Some(list) = neighbours_up
-                    .get_mut(lower_layer)
-                    .and_then(|l| l.get_mut(lower))
-                {
-                    list.push(upper);
-                }
-            }
-        }
-    }
-    let mut place: Vec<Vec<f64>> = layers
-        .iter()
-        .map(|layer| (0..layer.len()).map(|slot| slot as f64).collect())
-        .collect();
-    for (layer, current) in layers.iter().zip(&mut place) {
-        let order: Vec<usize> = (0..layer.len()).collect();
-        for (new_place, slot) in group_together(order, layer).into_iter().enumerate() {
-            if let Some(value) = current.get_mut(slot) {
-                *value = new_place as f64;
-            }
-        }
-    }
-    for _ in 0..SWEEPS {
-        for layer_index in 1..layers.len() {
-            if let Some((left, right)) = place.split_at_mut_checked(layer_index)
-                && let (Some(other), Some(current), Some(neigh)) = (
-                    left.last(),
-                    right.first_mut(),
-                    neighbours_up.get(layer_index),
-                )
-            {
-                reorder(layer_index, neigh, other, current, layers);
-            }
-        }
-        for layer_index in (0..layers.len().saturating_sub(1)).rev() {
-            if let Some((left, right)) = place.split_at_mut_checked(layer_index + 1)
-                && let (Some(current), Some(other), Some(neigh)) = (
-                    left.last_mut(),
-                    right.first(),
-                    neighbours_down.get(layer_index),
-                )
-            {
-                reorder(layer_index, neigh, other, current, layers);
-            }
-        }
-    }
-    place
-}
-
-fn reorder(
-    layer_index: usize,
-    neighbours: &[Vec<usize>],
-    adjacent: &[f64],
-    place: &mut [f64],
-    layers: &[Vec<Item>],
-) {
-    let Some(layer) = layers.get(layer_index) else {
-        return;
-    };
-    let mut keys: Vec<(f64, usize)> = neighbours
-        .iter()
-        .zip(place.iter())
-        .enumerate()
-        .map(|(slot, (list, &current))| {
-            let key = if list.is_empty() {
-                current
-            } else {
-                list.iter().filter_map(|&n| adjacent.get(n)).sum::<f64>() / list.len() as f64
-            };
-            (key, slot)
-        })
-        .collect();
-    let p_of = |i: usize| place.get(i).copied().unwrap_or(0.0);
-    keys.sort_cold_by(|a, b| a.0.total_cmp(&b.0).then(p_of(a.1).total_cmp(&p_of(b.1))));
-    let sorted = group_together(keys.iter().map(|&(_, slot)| slot).collect(), layer);
-    for (new_place, slot) in sorted.into_iter().enumerate() {
-        if let Some(slot_val) = place.get_mut(slot) {
-            *slot_val = new_place as f64;
-        }
-    }
-}
-
-struct Grid {
-    direction: Direction,
-    centers: Vec<Vec<(f64, f64)>>,
-    total_across: f64,
-}
-
-impl Grid {
-    fn to_xy(&self, (along, across): (f64, f64)) -> (f64, f64) {
-        let total_across = self.total_across;
-        match self.direction {
-            Direction::TopBottom => (along, across),
-            Direction::BottomTop => (along, total_across - across),
-            Direction::LeftRight => (across, along),
-            Direction::RightLeft => (total_across - across, along),
-        }
-    }
-}
-
-fn assign_coordinates(
-    direction: Direction,
-    has_labels: bool,
-    layers: &[Vec<Item>],
-    place: &[Vec<f64>],
-) -> Grid {
-    let rank_gap = if has_labels {
-        RANK_GAP + 24.0
-    } else {
-        RANK_GAP
-    };
-    let mut across_start = Vec::with_capacity(layers.len());
-    let mut thickness = Vec::with_capacity(layers.len());
-    let mut cursor = 0.0;
-    for layer in layers {
-        let size = layer.iter().map(|item| item.across).fold(0.0, f64::max);
-        across_start.push(cursor);
-        thickness.push(size);
-        cursor += size + rank_gap;
-    }
-    let mut centers: Vec<Vec<(f64, f64)>> = Vec::with_capacity(layers.len());
-    let mut extents = Vec::with_capacity(layers.len());
-    for (((layer, layer_place), &start), &thick) in
-        layers.iter().zip(place).zip(&across_start).zip(&thickness)
-    {
-        let mut slots: Vec<usize> = (0..layer.len()).collect();
-        let p_of = |i: usize| layer_place.get(i).copied().unwrap_or(0.0);
-        slots.sort_cold_by(|a, b| p_of(*a).total_cmp(&p_of(*b)));
-        let mut along = vec![0.0; layer.len()];
-        let mut cursor = 0.0;
-        let mut previous_group: Option<Option<usize>> = None;
-        for slot in slots {
-            let Some(&item) = layer.get(slot) else {
-                continue;
-            };
-            if let Some(previous) = previous_group {
-                cursor += NODE_GAP;
-                if previous != item.group {
-                    cursor += GROUP_PAD * 2.0;
-                }
-            }
-            if let Some(val) = along.get_mut(slot) {
-                *val = cursor + item.along / 2.0;
-            }
-            cursor += item.along;
-            previous_group = Some(item.group);
-        }
-        extents.push(cursor);
-        let middle = start + thick / 2.0;
-        centers.push(along.into_iter().map(|a| (a, middle)).collect());
-    }
-    let widest = extents.iter().copied().fold(0.0, f64::max);
-    for (layer, &extent) in centers.iter_mut().zip(&extents) {
-        let shift = (widest - extent) / 2.0;
-        for point in layer.iter_mut() {
-            point.0 += shift;
-        }
-    }
-    Grid {
-        direction,
-        centers,
-        total_across: cursor - rank_gap,
-    }
-}
-
-fn node_centers(grid: &Grid, position: &[(usize, usize)]) -> Vec<(f64, f64)> {
-    position
-        .iter()
-        .map(|&(layer, slot)| {
-            grid.to_xy(
-                grid.centers
-                    .get(layer)
-                    .and_then(|points| points.get(slot))
-                    .copied()
-                    .unwrap_or((0.0, 0.0)),
-            )
-        })
-        .collect()
 }
 
 /// How the groups nest.
@@ -763,33 +570,4 @@ fn merge(
             b.3.max(other.3),
         ),
     }
-}
-
-/// Orders the slots so that the members of one group are next to each
-/// other, at the place of the first member.
-fn group_together(order: Vec<usize>, layer: &[Item]) -> Vec<usize> {
-    let mut out: Vec<usize> = Vec::with_capacity(order.len());
-    let mut done = vec![false; layer.len()];
-    for (position, &slot) in order.iter().enumerate() {
-        let Some(flag) = done.get_mut(slot) else {
-            continue;
-        };
-        if *flag {
-            continue;
-        }
-        *flag = true;
-        out.push(slot);
-        if let Some(group) = layer.get(slot).and_then(|item| item.group) {
-            for &other in order.iter().skip(position + 1) {
-                if let Some(other_flag) = done.get_mut(other)
-                    && !*other_flag
-                    && layer.get(other).and_then(|item| item.group) == Some(group)
-                {
-                    *other_flag = true;
-                    out.push(other);
-                }
-            }
-        }
-    }
-    out
 }
