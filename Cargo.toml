@@ -12,6 +12,7 @@ members = [
     "crates/weavon-alloc",
     "crates/weavon-core",
     "crates/weavon-scene",
+    "crates/weavon-pages",
     "crates/weavon-align",
     "crates/weavon",
     "crates/weavon-cli",
@@ -119,6 +120,7 @@ weavon-templates = { path = "crates/weavon-templates", version = "0.3.1" }
 weavon-data = { path = "crates/weavon-data", version = "0.3.1" }
 weavon-core = { path = "crates/weavon-core", version = "0.3.1" }
 weavon-scene = { path = "crates/weavon-scene", version = "0.3.1" }
+weavon-pages = { path = "crates/weavon-pages", version = "0.3.1" }
 weavon-align = { path = "crates/weavon-align", version = "0.3.1" }
 weavon = { path = "crates/weavon", version = "0.3.1" }
 weavon-cli = { path = "crates/weavon-cli", version = "0.3.1" }

@@ -1,0 +1,277 @@
+use weavon_pages::{
+    Annotation, AnnotationKind, Color, Fill, FillRule, Page, PageBoxes, PageImage, PageItem,
+    PageNumber, PathOp, Rotation, Stroke, StructChild, StructNode, TextRenderMode, Transform2D,
+    VectorPath, WritingDirection,
+};
+
+use crate::common::{Rng, line, page_number, point, realistic_page, rect};
+
+fn every_variant_page() -> Page {
+    let boxes = PageBoxes::new(rect(-10.0, -20.0, 600.0, 800.0))
+        .with_crop(rect(0.0, 0.0, 590.0, 790.0))
+        .with_bleed(rect(-5.0, -5.0, 595.0, 795.0))
+        .with_trim(rect(5.0, 5.0, 585.0, 785.0))
+        .with_art(rect(20.0, 20.0, 570.0, 770.0))
+        .with_rotation(Rotation::Deg270);
+    let mut page = Page::new(page_number(u32::MAX as usize), boxes);
+    let colors = [
+        Color::Transparent,
+        Color::BLACK,
+        Color::Rgba {
+            r: 1,
+            g: 2,
+            b: 3,
+            a: 4,
+        },
+        Color::Cmyk {
+            c: 5,
+            m: 6,
+            y: 7,
+            k: 8,
+        },
+    ];
+    let directions = [
+        WritingDirection::HorizontalLtr,
+        WritingDirection::HorizontalRtl,
+        WritingDirection::VerticalRl,
+        WritingDirection::VerticalLr,
+    ];
+    for mode in 0..8 {
+        let mut run = line("F", 7.5, "ﬁx \u{0}", point(1.0, 2.0 + f32::from(mode)));
+        run.render_mode = TextRenderMode::from_pdf(mode).unwrap();
+        run.color = colors[usize::from(mode) % colors.len()];
+        run.direction = directions[usize::from(mode) % directions.len()];
+        run.mcid = Some(u32::MAX);
+        run.node_id = Some(u64::MAX);
+        run.clipped_out = mode == 7;
+        run.opacity = -0.0;
+        page.items.push(PageItem::GlyphRun(run));
+    }
+    page.items
+        .push(PageItem::GlyphRun(line("", 0.0, "", point(0.0, 0.0))));
+    let mut path = VectorPath::new(
+        vec![
+            PathOp::MoveTo {
+                to: point(0.0, 0.0),
+            },
+            PathOp::LineTo {
+                to: point(1.0, 0.0),
+            },
+            PathOp::CubicTo {
+                c1: point(1.0, 1.0),
+                c2: point(0.0, 1.0),
+                to: point(0.0, 0.5),
+            },
+            PathOp::Close,
+        ],
+        rect(0.0, 0.0, 1.0, 1.0),
+    );
+    let mut fill = Fill::new(Color::Gray { level: 200 });
+    fill.rule = FillRule::EvenOdd;
+    path.fill = Some(fill);
+    path.stroke = Some(Stroke::new(Color::Transparent, 0.0));
+    path.mcid = Some(0);
+    page.items.push(PageItem::Path(path));
+    page.items.push(PageItem::Path(VectorPath::new(
+        Vec::new(),
+        rect(0.0, 0.0, 0.0, 0.0),
+    )));
+    let transform = Transform2D::new([0.0, -1.0, 1.0, 0.0, -5.5, 1e-7]).unwrap();
+    let mut image = PageImage::new("", 0, u32::MAX, rect(-1.0, -1.0, 1.0, 1.0), transform);
+    image.node_id = Some(0);
+    page.items.push(PageItem::Image(image));
+
+    let kinds = [
+        AnnotationKind::Link,
+        AnnotationKind::Widget,
+        AnnotationKind::TextNote,
+        AnnotationKind::Highlight,
+        AnnotationKind::Redaction,
+        AnnotationKind::Other {
+            subtype: String::from("3D"),
+        },
+        AnnotationKind::Other {
+            subtype: String::new(),
+        },
+    ];
+    for kind in kinds {
+        let mut annotation = Annotation::new(kind, rect(1.0, 1.0, 2.0, 2.0));
+        annotation.contents = Some(String::from("note"));
+        annotation.uri = Some(String::new());
+        annotation.dest_page = Some(PageNumber::FIRST);
+        annotation.field_name = Some(String::from("name"));
+        annotation.field_value = Some(String::from("väl"));
+        annotation.hidden = true;
+        annotation.printable = true;
+        page.annotations.push(annotation);
+    }
+    let mut node = StructNode::new("Table");
+    node.node_id = Some(7);
+    node.alt = Some(String::from("alt"));
+    node.actual_text = Some(String::from("actual"));
+    node.lang = Some(String::from("de-CH"));
+    node.children = vec![
+        StructChild::Node(usize::MAX),
+        StructChild::Content {
+            page: PageNumber::FIRST,
+            mcid: u32::MAX,
+        },
+    ];
+    page.structure.push(node);
+    page.structure.push(StructNode::new(""));
+    page
+}
+
+fn samples() -> Vec<Page> {
+    let mut pages = vec![
+        Page::new(PageNumber::FIRST, PageBoxes::new(rect(0.0, 0.0, 1.0, 1.0))),
+        every_variant_page(),
+    ];
+    pages.extend([0, 1, 2, 7, 10, 4_999].map(realistic_page));
+    pages
+}
+
+#[test]
+fn each_page_round_trips_to_the_same_page_and_the_same_bytes() {
+    for page in samples() {
+        let bytes = page.encode();
+        let decoded = Page::decode(&bytes).unwrap();
+        assert_eq!(decoded, page);
+        assert_eq!(decoded.encode(), bytes);
+    }
+}
+
+#[test]
+fn equal_pages_give_equal_bytes() {
+    let page = realistic_page(3);
+    let mut spare = page.clone();
+    spare.items.reserve(100);
+    spare.structure.shrink_to_fit();
+    assert_eq!(spare.encode(), page.encode());
+    assert_ne!(realistic_page(4).encode(), page.encode());
+}
+
+#[test]
+fn a_scalar_float_keeps_its_bits() {
+    let mut page = realistic_page(0);
+    let PageItem::GlyphRun(run) = &mut page.items[0] else {
+        panic!("the first item is the heading");
+    };
+    run.opacity = f32::NAN;
+    run.font_size = f32::NEG_INFINITY;
+    let bytes = page.encode();
+    let decoded = Page::decode(&bytes).unwrap();
+    let PageItem::GlyphRun(run) = &decoded.items[0] else {
+        panic!("the first item is the heading");
+    };
+    assert!(run.opacity.is_nan());
+    assert_eq!(run.font_size, f32::NEG_INFINITY);
+    assert_eq!(decoded.encode(), bytes);
+}
+
+#[test]
+fn each_cut_of_the_bytes_fails() {
+    let bytes = every_variant_page().encode();
+    for len in 0..bytes.len() {
+        let error = Page::decode(&bytes[..len]).unwrap_err();
+        assert!(error.offset() <= len, "{error}");
+    }
+}
+
+#[test]
+fn a_damaged_byte_gives_an_error_or_a_page_with_exactly_those_bytes() {
+    let mut rng = Rng::new(42);
+    for (sample, page) in samples().into_iter().enumerate() {
+        let bytes = page.encode();
+        let positions: Vec<usize> = if sample < 2 {
+            (0..bytes.len()).collect()
+        } else {
+            (0..100).map(|_| rng.below(bytes.len())).collect()
+        };
+        for position in positions {
+            for value in [0x00, 0xFF, rng.next() as u8, bytes[position] ^ 0x80] {
+                let mut damaged = bytes.clone();
+                damaged[position] = value;
+                if let Ok(decoded) = Page::decode(&damaged) {
+                    assert_eq!(decoded.encode(), damaged, "byte {position} = {value}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn random_bytes_after_a_valid_header_never_panic() {
+    let mut rng = Rng::new(7);
+    let header = realistic_page(0).encode()[..10].to_vec();
+    for _ in 0..20_000 {
+        let mut bytes = header.clone();
+        bytes.extend((0..rng.below(300)).map(|_| rng.next() as u8));
+        if let Ok(page) = Page::decode(&bytes) {
+            assert_eq!(page.encode(), bytes);
+        }
+    }
+}
+
+#[test]
+fn a_count_larger_than_the_input_fails_before_any_allocation() {
+    let page = Page::new(PageNumber::FIRST, PageBoxes::new(rect(0.0, 0.0, 1.0, 1.0)));
+    let mut bytes = page.encode();
+    let items_count = 4 + 2 + 4 + 16 + 4 + 1;
+    assert_eq!(bytes[items_count..items_count + 4], [0, 0, 0, 0]);
+    bytes[items_count..items_count + 4].copy_from_slice(&u32::MAX.to_le_bytes());
+    let error = Page::decode(&bytes).unwrap_err();
+    assert_eq!(error.offset(), items_count);
+    assert_eq!(
+        error.to_string(),
+        "invalid page encoding at byte 31: count larger than the remaining bytes allow"
+    );
+}
+
+#[test]
+fn the_decoder_names_the_first_wrong_byte() {
+    let page = Page::new(PageNumber::FIRST, PageBoxes::new(rect(0.0, 0.0, 1.0, 1.0)));
+    let good = page.encode();
+    let change = |at: usize, with: &[u8]| {
+        let mut bytes = good.clone();
+        bytes[at..at + with.len()].copy_from_slice(with);
+        Page::decode(&bytes).unwrap_err()
+    };
+    let cases = [
+        (change(0, b"WVP4"), 0, "no WVP3 magic bytes"),
+        (change(4, &2u16.to_le_bytes()), 4, "unknown version"),
+        (change(6, &0u32.to_le_bytes()), 6, "page number 0"),
+        (
+            change(10, &f32::NAN.to_le_bytes()),
+            10,
+            "rectangle is not finite and ordered",
+        ),
+        (
+            change(18, &(-1.0f32).to_le_bytes()),
+            10,
+            "rectangle is not finite and ordered",
+        ),
+        (change(26, &[2]), 26, "unknown tag"),
+        (change(30, &[4]), 30, "unknown tag"),
+    ];
+    for (error, offset, reason) in cases {
+        assert_eq!(error.offset(), offset, "{error}");
+        assert!(error.to_string().ends_with(reason), "{error}");
+    }
+
+    let mut trailing = good.clone();
+    trailing.push(0);
+    assert_eq!(Page::decode(&trailing).unwrap_err().offset(), good.len());
+
+    let mut text = realistic_page(0);
+    text.structure[0].role = String::from("AB");
+    let mut bytes = text.encode();
+    let at = 4 + bytes
+        .windows(6)
+        .position(|window| window == [2, 0, 0, 0, b'A', b'B'])
+        .unwrap();
+    bytes[at] = 0xC3;
+    let error = Page::decode(&bytes).unwrap_err();
+    assert_eq!(error.offset(), at);
+    assert!(error.to_string().ends_with("text is not UTF-8"));
+}

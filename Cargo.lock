@@ -1202,6 +1202,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "weavon-pages"
+version = "0.3.1"
+
+[[package]]
 name = "weavon-pdf"
 version = "0.3.1"
 dependencies = [

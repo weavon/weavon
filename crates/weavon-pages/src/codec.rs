@@ -1,0 +1,621 @@
+use std::error::Error;
+use std::fmt;
+use std::ops::Range;
+
+use crate::boxes::PageBoxes;
+use crate::geometry::{Point, Rect, Rotation, Transform2D};
+use crate::page::{
+    Annotation, AnnotationKind, Color, Fill, FillRule, Glyph, GlyphRun, MarkedContentSpan, Page,
+    PageImage, PageItem, PageNumber, PathOp, Stroke, StructChild, StructNode, TextRenderMode,
+    VectorPath, WritingDirection,
+};
+
+const MAGIC: [u8; 4] = *b"WVP3";
+const VERSION: u16 = 1;
+
+/// The error of [`Page::decode`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DecodeError {
+    offset: usize,
+    reason: &'static str,
+}
+
+impl DecodeError {
+    /// The byte offset at which the input became invalid.
+    pub fn offset(&self) -> usize {
+        self.offset
+    }
+}
+
+impl fmt::Display for DecodeError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "invalid page encoding at byte {}: {}",
+            self.offset, self.reason
+        )
+    }
+}
+
+impl Error for DecodeError {}
+
+type Result<T> = std::result::Result<T, DecodeError>;
+
+impl Page {
+    /// The binary form of the page. The bytes depend only on the field
+    /// values and not on the capacity of a list. Each float keeps its bits.
+    pub fn encode(&self) -> Vec<u8> {
+        let mut out = Vec::new();
+        out.extend_from_slice(&MAGIC);
+        VERSION.write(&mut out);
+        self.write(&mut out);
+        out
+    }
+
+    /// The page of a binary form that [`Page::encode`] made. Each other
+    /// input gives an error. A damaged or cut input never causes a panic or
+    /// a large allocation.
+    pub fn decode(bytes: &[u8]) -> Result<Self> {
+        let mut input = Input { bytes, offset: 0 };
+        if input.take(MAGIC.len())? != MAGIC {
+            return Err(input.fail_at(0, "no WVP3 magic bytes"));
+        }
+        if u16::read(&mut input)? != VERSION {
+            return Err(input.fail_at(MAGIC.len(), "unknown version"));
+        }
+        let page = Self::read(&mut input)?;
+        if input.offset != bytes.len() {
+            return Err(input.fail("bytes after the page"));
+        }
+        Ok(page)
+    }
+}
+
+struct Input<'a> {
+    bytes: &'a [u8],
+    offset: usize,
+}
+
+impl<'a> Input<'a> {
+    fn fail(&self, reason: &'static str) -> DecodeError {
+        self.fail_at(self.offset, reason)
+    }
+
+    fn fail_at(&self, offset: usize, reason: &'static str) -> DecodeError {
+        DecodeError { offset, reason }
+    }
+
+    fn remaining(&self) -> usize {
+        self.bytes.len() - self.offset
+    }
+
+    fn take(&mut self, len: usize) -> Result<&'a [u8]> {
+        let bytes = self
+            .bytes
+            .get(self.offset..)
+            .and_then(|rest| rest.get(..len))
+            .ok_or_else(|| self.fail("the input ends inside a value"))?;
+        self.offset += len;
+        Ok(bytes)
+    }
+
+    fn array<const N: usize>(&mut self) -> Result<[u8; N]> {
+        let mut array = [0; N];
+        array.copy_from_slice(self.take(N)?);
+        Ok(array)
+    }
+
+    fn tag(&mut self) -> Result<u8> {
+        Ok(self.array::<1>()?[0])
+    }
+
+    fn count(&mut self, len_floor: usize) -> Result<usize> {
+        let start = self.offset;
+        let count = usize::try_from(u32::read(self)?)
+            .map_err(|_| self.fail_at(start, "count too large"))?;
+        if count > self.remaining() / len_floor.max(1) {
+            return Err(self.fail_at(start, "count larger than the remaining bytes allow"));
+        }
+        Ok(count)
+    }
+
+    fn bad_tag(&self) -> DecodeError {
+        self.fail_at(self.offset - 1, "unknown tag")
+    }
+}
+
+trait Codec: Sized {
+    const LEN_FLOOR: usize;
+
+    fn write(&self, out: &mut Vec<u8>);
+
+    fn read(input: &mut Input<'_>) -> Result<Self>;
+}
+
+macro_rules! number {
+    ($($type:ty),*) => {$(
+        impl Codec for $type {
+            const LEN_FLOOR: usize = size_of::<$type>();
+
+            fn write(&self, out: &mut Vec<u8>) {
+                out.extend_from_slice(&self.to_le_bytes());
+            }
+
+            fn read(input: &mut Input<'_>) -> Result<Self> {
+                Ok(Self::from_le_bytes(input.array()?))
+            }
+        }
+    )*};
+}
+
+number!(u16, u32, u64, f32);
+
+impl Codec for bool {
+    const LEN_FLOOR: usize = 1;
+
+    fn write(&self, out: &mut Vec<u8>) {
+        out.push(u8::from(*self));
+    }
+
+    fn read(input: &mut Input<'_>) -> Result<Self> {
+        match input.tag()? {
+            0 => Ok(false),
+            1 => Ok(true),
+            _ => Err(input.bad_tag()),
+        }
+    }
+}
+
+impl Codec for usize {
+    const LEN_FLOOR: usize = u64::LEN_FLOOR;
+
+    fn write(&self, out: &mut Vec<u8>) {
+        (*self as u64).write(out);
+    }
+
+    fn read(input: &mut Input<'_>) -> Result<Self> {
+        let start = input.offset;
+        Self::try_from(u64::read(input)?).map_err(|_| input.fail_at(start, "index too large"))
+    }
+}
+
+impl Codec for String {
+    const LEN_FLOOR: usize = u32::LEN_FLOOR;
+
+    fn write(&self, out: &mut Vec<u8>) {
+        (self.len() as u32).write(out);
+        out.extend_from_slice(self.as_bytes());
+    }
+
+    fn read(input: &mut Input<'_>) -> Result<Self> {
+        let len = input.count(1)?;
+        let start = input.offset;
+        let bytes = input.take(len)?;
+        Self::from_utf8(bytes.to_vec()).map_err(|_| input.fail_at(start, "text is not UTF-8"))
+    }
+}
+
+impl<T: Codec> Codec for Option<T> {
+    const LEN_FLOOR: usize = 1;
+
+    fn write(&self, out: &mut Vec<u8>) {
+        match self {
+            None => out.push(0),
+            Some(value) => {
+                out.push(1);
+                value.write(out);
+            }
+        }
+    }
+
+    fn read(input: &mut Input<'_>) -> Result<Self> {
+        match input.tag()? {
+            0 => Ok(None),
+            1 => Ok(Some(T::read(input)?)),
+            _ => Err(input.bad_tag()),
+        }
+    }
+}
+
+impl<T: Codec> Codec for Vec<T> {
+    const LEN_FLOOR: usize = u32::LEN_FLOOR;
+
+    fn write(&self, out: &mut Vec<u8>) {
+        (self.len() as u32).write(out);
+        for value in self {
+            value.write(out);
+        }
+    }
+
+    fn read(input: &mut Input<'_>) -> Result<Self> {
+        let count = input.count(T::LEN_FLOOR)?;
+        let mut values = Self::with_capacity(count);
+        for _ in 0..count {
+            values.push(T::read(input)?);
+        }
+        Ok(values)
+    }
+}
+
+impl<T: Codec> Codec for Range<T> {
+    const LEN_FLOOR: usize = 2 * T::LEN_FLOOR;
+
+    fn write(&self, out: &mut Vec<u8>) {
+        self.start.write(out);
+        self.end.write(out);
+    }
+
+    fn read(input: &mut Input<'_>) -> Result<Self> {
+        Ok(T::read(input)?..T::read(input)?)
+    }
+}
+
+impl Codec for Point {
+    const LEN_FLOOR: usize = 2 * f32::LEN_FLOOR;
+
+    fn write(&self, out: &mut Vec<u8>) {
+        self.x().write(out);
+        self.y().write(out);
+    }
+
+    fn read(input: &mut Input<'_>) -> Result<Self> {
+        let start = input.offset;
+        Self::new(f32::read(input)?, f32::read(input)?)
+            .ok_or_else(|| input.fail_at(start, "point is not finite"))
+    }
+}
+
+impl Codec for Rect {
+    const LEN_FLOOR: usize = 4 * f32::LEN_FLOOR;
+
+    fn write(&self, out: &mut Vec<u8>) {
+        for edge in [self.x0(), self.y0(), self.x1(), self.y1()] {
+            edge.write(out);
+        }
+    }
+
+    fn read(input: &mut Input<'_>) -> Result<Self> {
+        let start = input.offset;
+        let [x0, y0, x1, y1] = [
+            f32::read(input)?,
+            f32::read(input)?,
+            f32::read(input)?,
+            f32::read(input)?,
+        ];
+        Self::ordered(x0, y0, x1, y1)
+            .ok_or_else(|| input.fail_at(start, "rectangle is not finite and ordered"))
+    }
+}
+
+impl Codec for Transform2D {
+    const LEN_FLOOR: usize = 6 * f32::LEN_FLOOR;
+
+    fn write(&self, out: &mut Vec<u8>) {
+        for coefficient in self.coefficients() {
+            coefficient.write(out);
+        }
+    }
+
+    fn read(input: &mut Input<'_>) -> Result<Self> {
+        let start = input.offset;
+        let mut coefficients = [0.0; 6];
+        for coefficient in &mut coefficients {
+            *coefficient = f32::read(input)?;
+        }
+        Self::new(coefficients).ok_or_else(|| input.fail_at(start, "transform is not finite"))
+    }
+}
+
+impl Codec for PageNumber {
+    const LEN_FLOOR: usize = u32::LEN_FLOOR;
+
+    fn write(&self, out: &mut Vec<u8>) {
+        self.get().write(out);
+    }
+
+    fn read(input: &mut Input<'_>) -> Result<Self> {
+        let start = input.offset;
+        Self::new(u32::read(input)?).ok_or_else(|| input.fail_at(start, "page number 0"))
+    }
+}
+
+macro_rules! unit_enum {
+    ($type:ty { $($variant:ident = $tag:literal),* $(,)? }) => {
+        impl Codec for $type {
+            const LEN_FLOOR: usize = 1;
+
+            fn write(&self, out: &mut Vec<u8>) {
+                out.push(match self {
+                    $(Self::$variant => $tag,)*
+                });
+            }
+
+            fn read(input: &mut Input<'_>) -> Result<Self> {
+                match input.tag()? {
+                    $($tag => Ok(Self::$variant),)*
+                    _ => Err(input.bad_tag()),
+                }
+            }
+        }
+    };
+}
+
+unit_enum!(Rotation { Deg0 = 0, Deg90 = 1, Deg180 = 2, Deg270 = 3 });
+unit_enum!(WritingDirection { HorizontalLtr = 0, HorizontalRtl = 1, VerticalRl = 2, VerticalLr = 3 });
+unit_enum!(FillRule { NonZero = 0, EvenOdd = 1 });
+
+impl Codec for TextRenderMode {
+    const LEN_FLOOR: usize = 1;
+
+    fn write(&self, out: &mut Vec<u8>) {
+        out.push(self.to_pdf());
+    }
+
+    fn read(input: &mut Input<'_>) -> Result<Self> {
+        let tag = input.tag()?;
+        Self::from_pdf(tag).ok_or_else(|| input.bad_tag())
+    }
+}
+
+impl Codec for Color {
+    const LEN_FLOOR: usize = 1;
+
+    fn write(&self, out: &mut Vec<u8>) {
+        match *self {
+            Self::Transparent => out.push(0),
+            Self::Gray { level } => out.extend_from_slice(&[1, level]),
+            Self::Rgba { r, g, b, a } => out.extend_from_slice(&[2, r, g, b, a]),
+            Self::Cmyk { c, m, y, k } => out.extend_from_slice(&[3, c, m, y, k]),
+        }
+    }
+
+    fn read(input: &mut Input<'_>) -> Result<Self> {
+        Ok(match input.tag()? {
+            0 => Self::Transparent,
+            1 => Self::Gray {
+                level: input.tag()?,
+            },
+            2 => {
+                let [r, g, b, a] = input.array()?;
+                Self::Rgba { r, g, b, a }
+            }
+            3 => {
+                let [c, m, y, k] = input.array()?;
+                Self::Cmyk { c, m, y, k }
+            }
+            _ => return Err(input.bad_tag()),
+        })
+    }
+}
+
+macro_rules! record {
+    ($type:ident { $($field:ident: $field_type:ty),* $(,)? }) => {
+        impl Codec for $type {
+            const LEN_FLOOR: usize = 0 $(+ <$field_type>::LEN_FLOOR)*;
+
+            fn write(&self, out: &mut Vec<u8>) {
+                $(self.$field.write(out);)*
+            }
+
+            fn read(input: &mut Input<'_>) -> Result<Self> {
+                Ok(Self { $($field: <$field_type>::read(input)?),* })
+            }
+        }
+    };
+}
+
+record!(Glyph { glyph_id: u32, text_range: Range<u32>, origin: Point, advance: f32, bbox: Rect });
+record!(GlyphRun {
+    font: String,
+    font_size: f32,
+    direction: WritingDirection,
+    color: Color,
+    opacity: f32,
+    render_mode: TextRenderMode,
+    text: String,
+    glyphs: Vec<Glyph>,
+    bbox: Rect,
+    transform: Transform2D,
+    mcid: Option<u32>,
+    node_id: Option<u64>,
+    clipped_out: bool,
+});
+record!(Fill {
+    color: Color,
+    opacity: f32,
+    rule: FillRule
+});
+record!(Stroke { color: Color, opacity: f32, width: f32, dash: Vec<f32>, dash_phase: f32 });
+record!(VectorPath {
+    ops: Vec<PathOp>,
+    fill: Option<Fill>,
+    stroke: Option<Stroke>,
+    bbox: Rect,
+    mcid: Option<u32>,
+    node_id: Option<u64>,
+});
+record!(PageImage {
+    key: String,
+    width: u32,
+    height: u32,
+    bbox: Rect,
+    transform: Transform2D,
+    mcid: Option<u32>,
+    node_id: Option<u64>,
+});
+record!(Annotation {
+    kind: AnnotationKind,
+    bbox: Rect,
+    contents: Option<String>,
+    uri: Option<String>,
+    dest_page: Option<PageNumber>,
+    field_name: Option<String>,
+    field_value: Option<String>,
+    hidden: bool,
+    printable: bool,
+});
+record!(MarkedContentSpan {
+    tag: String,
+    mcid: Option<u32>,
+    actual_text: Option<String>,
+    alt: Option<String>,
+    lang: Option<String>,
+    item_range: Range<usize>,
+});
+record!(StructNode {
+    role: String,
+    node_id: Option<u64>,
+    alt: Option<String>,
+    actual_text: Option<String>,
+    lang: Option<String>,
+    children: Vec<StructChild>,
+});
+record!(PageBoxes {
+    media: Rect,
+    crop: Option<Rect>,
+    bleed: Option<Rect>,
+    trim: Option<Rect>,
+    art: Option<Rect>,
+    rotation: Rotation,
+});
+record!(Page {
+    number: PageNumber,
+    boxes: PageBoxes,
+    items: Vec<PageItem>,
+    annotations: Vec<Annotation>,
+    marked_content: Vec<MarkedContentSpan>,
+    structure: Vec<StructNode>,
+});
+
+impl Codec for PathOp {
+    const LEN_FLOOR: usize = 1;
+
+    fn write(&self, out: &mut Vec<u8>) {
+        match self {
+            Self::MoveTo { to } => {
+                out.push(0);
+                to.write(out);
+            }
+            Self::LineTo { to } => {
+                out.push(1);
+                to.write(out);
+            }
+            Self::CubicTo { c1, c2, to } => {
+                out.push(2);
+                for point in [c1, c2, to] {
+                    point.write(out);
+                }
+            }
+            Self::Close => out.push(3),
+        }
+    }
+
+    fn read(input: &mut Input<'_>) -> Result<Self> {
+        Ok(match input.tag()? {
+            0 => Self::MoveTo {
+                to: Point::read(input)?,
+            },
+            1 => Self::LineTo {
+                to: Point::read(input)?,
+            },
+            2 => Self::CubicTo {
+                c1: Point::read(input)?,
+                c2: Point::read(input)?,
+                to: Point::read(input)?,
+            },
+            3 => Self::Close,
+            _ => return Err(input.bad_tag()),
+        })
+    }
+}
+
+impl Codec for PageItem {
+    const LEN_FLOOR: usize = 1 + Rect::LEN_FLOOR;
+
+    fn write(&self, out: &mut Vec<u8>) {
+        match self {
+            Self::GlyphRun(run) => {
+                out.push(0);
+                run.write(out);
+            }
+            Self::Path(path) => {
+                out.push(1);
+                path.write(out);
+            }
+            Self::Image(image) => {
+                out.push(2);
+                image.write(out);
+            }
+        }
+    }
+
+    fn read(input: &mut Input<'_>) -> Result<Self> {
+        Ok(match input.tag()? {
+            0 => Self::GlyphRun(GlyphRun::read(input)?),
+            1 => Self::Path(VectorPath::read(input)?),
+            2 => Self::Image(PageImage::read(input)?),
+            _ => return Err(input.bad_tag()),
+        })
+    }
+}
+
+impl Codec for AnnotationKind {
+    const LEN_FLOOR: usize = 1;
+
+    fn write(&self, out: &mut Vec<u8>) {
+        match self {
+            Self::Link => out.push(0),
+            Self::Widget => out.push(1),
+            Self::TextNote => out.push(2),
+            Self::Highlight => out.push(3),
+            Self::Redaction => out.push(4),
+            Self::Other { subtype } => {
+                out.push(5);
+                subtype.write(out);
+            }
+        }
+    }
+
+    fn read(input: &mut Input<'_>) -> Result<Self> {
+        Ok(match input.tag()? {
+            0 => Self::Link,
+            1 => Self::Widget,
+            2 => Self::TextNote,
+            3 => Self::Highlight,
+            4 => Self::Redaction,
+            5 => Self::Other {
+                subtype: String::read(input)?,
+            },
+            _ => return Err(input.bad_tag()),
+        })
+    }
+}
+
+impl Codec for StructChild {
+    const LEN_FLOOR: usize = 1 + usize::LEN_FLOOR;
+
+    fn write(&self, out: &mut Vec<u8>) {
+        match self {
+            Self::Node(index) => {
+                out.push(0);
+                index.write(out);
+            }
+            Self::Content { page, mcid } => {
+                out.push(1);
+                page.write(out);
+                mcid.write(out);
+            }
+        }
+    }
+
+    fn read(input: &mut Input<'_>) -> Result<Self> {
+        Ok(match input.tag()? {
+            0 => Self::Node(usize::read(input)?),
+            1 => Self::Content {
+                page: PageNumber::read(input)?,
+                mcid: u32::read(input)?,
+            },
+            _ => return Err(input.bad_tag()),
+        })
+    }
+}
