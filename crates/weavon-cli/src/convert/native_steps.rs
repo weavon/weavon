@@ -515,45 +515,7 @@ fn log_diagnostic(message: &LogMessage) -> Diagnostic {
 /// [`crate::native::hints::PDF_ENGINE_HINT`], and unknown formats/extensions
 /// get `"help"` and `"suggestion"` populated automatically when not provided.
 fn error_diagnostic(error: &Error, help: Option<String>, suggestion: Option<String>) -> Diagnostic {
-    let code = match error {
-        Error::Io(_) => "E_IO",
-        Error::FailOnWarning => "E_FAIL_ON_WARNING",
-        Error::App(_) => "E_APP",
-        Error::Template(_) => "E_TEMPLATE",
-        Error::Option(_) => "E_OPTION",
-        Error::Format(_) => "E_FORMAT",
-        Error::UnknownReader(_) => "E_UNKNOWN_READER",
-        Error::UnknownWriter(_) => "E_UNKNOWN_WRITER",
-        Error::UnsupportedExtension { .. } => "E_UNSUPPORTED_EXTENSION",
-        Error::Citeproc(_) => "E_CITEPROC",
-        Error::Bibliography { .. } => "E_BIBLIOGRAPHY",
-        Error::EpubSubdirectory(_) => "E_EPUB_SUBDIRECTORY",
-        Error::Pdf(_) => "E_PDF",
-        Error::Xml { .. } => "E_XML",
-        Error::PdfProgramNotFound(_) => "E_PDF_PROGRAM_NOT_FOUND",
-        Error::Http { .. } => "E_HTTP",
-        Error::ShouldNeverHappen(_) => "E_SHOULD_NEVER_HAPPEN",
-        Error::Some(_) => "E_SOME",
-        Error::Parse(_) => "E_PARSE",
-        Error::MakePdf(_) => "E_MAKE_PDF",
-        Error::SyntaxMap(_) => "E_SYNTAX_MAP",
-        Error::Filter { .. } => "E_FILTER",
-        Error::Lua(_) => "E_LUA",
-        Error::NoScriptingEngine => "E_NO_SCRIPTING_ENGINE",
-        Error::MacroLoop(_) => "E_MACRO_LOOP",
-        Error::Utf8Decoding { .. } => "E_UTF8_DECODING",
-        Error::IpynbDecoding(_) => "E_IPYNB_DECODING",
-        Error::UnsupportedCharset(_) => "E_UNSUPPORTED_CHARSET",
-        Error::InputNotText(_) => "E_INPUT_NOT_TEXT",
-        Error::CouldNotFindDataFile(_) => "E_COULD_NOT_FIND_DATA_FILE",
-        Error::CouldNotFindMetadataFile(_) => "E_COULD_NOT_FIND_METADATA_FILE",
-        Error::ResourceNotFound(_) => "E_RESOURCE_NOT_FOUND",
-        Error::NoTemplate(_) => "E_NO_TEMPLATE",
-        Error::Fatal(_) => "E_FATAL",
-        Error::Cancelled => "E_CANCELLED",
-        Error::Timeout => "E_TIMEOUT",
-    };
-    let mut diagnostic = Diagnostic::error(code, error.to_string());
+    let mut diagnostic = Diagnostic::error(error.code(), error.to_string());
     let inferred_suggestion =
         suggestion.or_else(|| crate::native::hints::error_suggestion(error, &[]));
     diagnostic.help = help.or_else(|| crate::native::hints::error_hint(error, &[]));
