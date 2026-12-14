@@ -24,7 +24,7 @@ pub struct PluginLimits {
     pub max_module_bytes: usize,
     /// The largest fuel use. Each executed instruction uses one unit, each
     /// byte that `read_at` copies uses [`PluginLimits::fuel_per_read_byte`]
-    /// units, and each 64 bytes that `write` copies use one unit.
+    /// units, and the fuel of a `write` of `len` bytes is `len >> 6`.
     pub max_fuel: u64,
     /// The fuel units of each byte that `read_at` copies.
     pub fuel_per_read_byte: u64,
