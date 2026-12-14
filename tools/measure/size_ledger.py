@@ -13,6 +13,7 @@ and optional per-crate symbol totals from a linker map (`-Wl,-map,FILE`).
     size_ledger.py --probe NAME --measurements DIR [--probes FILE] [--write]
                                                            bytes that a change adds on each target
     size_ledger.py --check [--probes FILE]                 probes with no number, and the path to each goal
+                                                           from the release sizes of measured_record
 
 tools/measure/size_compare.py writes DIR/TARGET.json, one record for each target.
 --probes FILE reads more probes from a file outside the repository. It has the
@@ -31,6 +32,7 @@ import sys
 import tempfile
 import tomllib
 from collections import defaultdict
+from collections.abc import Collection
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -74,9 +76,15 @@ class Budgets:
     growth_limit: int
     goal_from: Version
     reference_from: Version
+    measured_record: Path
     targets: dict[str, Target]
-    probe_targets: tuple[str, ...]
     probes: dict[str, Probe]
+
+
+@dataclass(frozen=True)
+class Release:
+    tag: str
+    bytes: dict[str, int]
 
 
 @dataclass(frozen=True)
@@ -124,18 +132,13 @@ def parse_budgets(raw: dict) -> Budgets:
                 goal=_int(entry["goal"], f"targets.{name}.goal"),
                 reference=_int(entry["reference"], f"targets.{name}.reference"),
             )
-        probe_targets = tuple(raw["probe_targets"])
-        unknown = sorted(set(probe_targets) - set(targets))
-        if unknown:
-            raise BudgetError(f"probe_targets names targets with no limits: {', '.join(unknown)}")
-        probes = parse_probes(raw["probes"], probe_targets)
         return Budgets(
             growth_limit=_int(raw["growth_limit"], "growth_limit"),
             goal_from=parse_version(raw["goal_from"]),
             reference_from=parse_version(raw["reference_from"]),
+            measured_record=Path(raw["measured_record"]),
             targets=targets,
-            probe_targets=probe_targets,
-            probes=probes,
+            probes=parse_probes(raw["probes"], targets),
         )
     except KeyError as missing:
         raise BudgetError(f"missing key {missing}") from None
@@ -143,14 +146,14 @@ def parse_budgets(raw: dict) -> Budgets:
         raise BudgetError(f"unexpected value: {error}") from None
 
 
-def parse_probes(entries: dict, probe_targets: tuple[str, ...]) -> dict[str, Probe]:
+def parse_probes(entries: dict, targets: Collection[str]) -> dict[str, Probe]:
     probes = {}
     for name, entry in entries.items():
         if entry["kind"] not in PROBE_KINDS:
             raise BudgetError(f"probes.{name}.kind must be one of {', '.join(PROBE_KINDS)}")
-        stray = sorted(set(entry["bytes"]) - set(probe_targets))
+        stray = sorted(set(entry["bytes"]) - set(targets))
         if stray:
-            raise BudgetError(f"probes.{name}.bytes names targets outside probe_targets: {', '.join(stray)}")
+            raise BudgetError(f"probes.{name}.bytes names targets with no limits: {', '.join(stray)}")
         for target, value in entry["bytes"].items():
             if not isinstance(value, int) or isinstance(value, bool):
                 raise BudgetError(f"probes.{name}.bytes.{target} must be a whole number, not {value!r}")
@@ -164,7 +167,7 @@ def read_probe_file(path: Path, budgets: Budgets) -> tuple[ProbeFile, dict[str, 
         extra = sorted(set(raw) - {"about", "probes"})
         if extra:
             raise BudgetError(f"unknown keys: {', '.join(extra)}")
-        probes = parse_probes(raw["probes"], budgets.probe_targets)
+        probes = parse_probes(raw["probes"], budgets.targets)
     except KeyError as missing:
         raise BudgetError(f"missing key {missing}") from None
     except (AttributeError, TypeError) as error:
@@ -173,6 +176,20 @@ def read_probe_file(path: Path, budgets: Budgets) -> tuple[ProbeFile, dict[str, 
     if again:
         raise BudgetError(f"repeats probes of {BUDGETS.as_posix()}: {', '.join(again)}")
     return ProbeFile(path, raw), probes
+
+
+def read_release(path: Path) -> Release:
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    try:
+        assets = raw["release_assets"]
+        return Release(
+            tag=str(assets["tag"]),
+            bytes={str(a["target"]): _int(a["binary_bytes"], f"{a['target']}.binary_bytes") for a in assets["targets"]},
+        )
+    except KeyError as missing:
+        raise BudgetError(f"missing key {missing}") from None
+    except TypeError as error:
+        raise BudgetError(f"unexpected value: {error}") from None
 
 
 def read_measurement(path: Path) -> Measurement:
@@ -253,28 +270,31 @@ def size_verdicts(
     return verdicts
 
 
-def record_probe(raw: dict, name: str, deltas: dict[str, int], probe_targets: tuple[str, ...]) -> None:
+def record_probe(raw: dict, name: str, deltas: dict[str, int], targets: Collection[str]) -> None:
     merged = {**raw["probes"][name]["bytes"], **deltas}
-    raw["probes"][name]["bytes"] = {t: merged[t] for t in probe_targets if t in merged}
+    raw["probes"][name]["bytes"] = {t: merged[t] for t in targets if t in merged}
 
 
 def missing_numbers(budgets: Budgets) -> dict[str, list[str]]:
     return {
         name: missing
         for name, probe in budgets.probes.items()
-        if (missing := [t for t in budgets.probe_targets if t not in probe.bytes])
+        if (missing := [t for t in budgets.targets if t not in probe.bytes])
     }
 
 
-def goal_path(budgets: Budgets) -> list[str]:
+def goal_path(budgets: Budgets, release: Release) -> list[str]:
+    absent = [t for t in budgets.targets if t not in release.bytes]
+    if absent:
+        raise BudgetError(f"has no release asset of {', '.join(absent)}")
     lines = []
-    for target in budgets.probe_targets:
-        limits = budgets.targets[target]
+    for target, limits in budgets.targets.items():
+        measured = release.bytes[target]
         steps = sum(p.bytes.get(target, 0) for p in budgets.probes.values() if p.kind == "step")
         core = sum(p.bytes.get(target, 0) for p in budgets.probes.values() if p.kind == "core")
-        after = limits.budget["default"] + steps + core
+        after = measured + steps + core
         lines.append(
-            f"{target}: budget {limits.budget['default']:,} B, steps {steps:+,} B, core {core:+,} B, "
+            f"{target}: {release.tag} {measured:,} B, steps {steps:+,} B, core {core:+,} B, "
             f"after {after:,} B, goal under {limits.goal:,} B ({after - limits.goal:+,} B)"
         )
     return lines
@@ -403,7 +423,7 @@ def run_probe(args: argparse.Namespace, files: list[ProbeFile], budgets: Budgets
         return 1
     deltas: dict[str, int] = {}
     missing = []
-    for target in budgets.probe_targets:
+    for target in budgets.targets:
         record = args.measurements / f"{target}.json"
         if not record.is_file():
             missing.append(target)
@@ -420,21 +440,27 @@ def run_probe(args: argparse.Namespace, files: list[ProbeFile], budgets: Budgets
         deltas[target] = measured.candidate - measured.base
         print(f"{name} {target}: base {measured.base:,} B, candidate {measured.candidate:,} B, {deltas[target]:+,} B")
     if args.write and deltas:
-        record_probe(owner.raw, name, deltas, budgets.probe_targets)
+        record_probe(owner.raw, name, deltas, budgets.targets)
         owner.path.write_text(dump_budgets(owner.raw), encoding="utf-8")
-        print(f"wrote probe {name} for {len(deltas)} of {len(budgets.probe_targets)} targets to {owner.path.as_posix()}")
+        print(f"wrote probe {name} for {len(deltas)} of {len(budgets.targets)} targets to {owner.path.as_posix()}")
     if missing:
-        print(f"FAIL: probe {name} has no number for {len(missing)} of {len(budgets.probe_targets)} targets", file=sys.stderr)
+        print(f"FAIL: probe {name} has no number for {len(missing)} of {len(budgets.targets)} targets", file=sys.stderr)
         return 1
     return 0
 
 
-def run_check(budgets: Budgets) -> int:
+def run_check(budgets: Budgets, root: Path) -> int:
+    record = root / budgets.measured_record
+    try:
+        path = goal_path(budgets, read_release(record))
+    except (OSError, json.JSONDecodeError, BudgetError) as error:
+        print(f"error: measured_record {record}: {error}", file=sys.stderr)
+        return 2
     missing = missing_numbers(budgets)
     for name, targets in missing.items():
         probe = budgets.probes[name]
         print(f"{name} ({probe.kind}): no number for {', '.join(targets)}")
-    for line in goal_path(budgets):
+    for line in path:
         print(line)
     if missing:
         print(f"FAIL: {len(missing)} of {len(budgets.probes)} probes have a target with no measured number", file=sys.stderr)
@@ -486,7 +512,7 @@ def main(argv: list[str] | None = None) -> int:
         files.append(private)
         budgets = replace(budgets, probes={**budgets.probes, **probes})
     if args.check:
-        return run_check(budgets)
+        return run_check(budgets, args.root)
     if args.probe:
         return run_probe(args, files, budgets)
 
