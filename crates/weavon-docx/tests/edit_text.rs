@@ -736,6 +736,75 @@ fn many_matches_in_many_paragraphs_name_each_paragraph_once_in_order() {
     assert_eq!(candidates, expected);
 }
 
+#[test]
+fn a_refused_edit_counts_only_the_matches_inside_one_segment() {
+    let two_lines = |para_id: &str| {
+        format!(
+            r#"<w:p w14:paraId="{para_id}" w14:textId="77777777"><w:r><w:t>x</w:t><w:br/><w:t>x</w:t></w:r></w:p>"#
+        )
+    };
+    let split = format!(
+        concat!(
+            r#"<w:p w14:paraId="00000003" w14:textId="77777777"><w:r><w:t>x</w:t></w:r>"#,
+            r#"<w:r><w:pict><v:shape xmlns:v="urn:schemas-microsoft-com:vml">"#,
+            r#"<v:textbox><w:txbxContent>{}</w:txbxContent></v:textbox></v:shape></w:pict></w:r>"#,
+            r#"<w:r><w:t>x</w:t></w:r></w:p>"#,
+        ),
+        paragraph("00000004", "y")
+    );
+    let body = [
+        two_lines("00000001"),
+        two_lines("00000002"),
+        split,
+        two_lines("00000005"),
+    ];
+    let source = docx(&body.concat(), &[]);
+    assert_eq!(
+        texts(&source),
+        rows(&[
+            ("deal.docx#b1", "x\nx"),
+            ("deal.docx#b2", "x\nx"),
+            ("deal.docx#b3", "x\nx"),
+            ("deal.docx#b4", "y"),
+            ("deal.docx#b5", "x\nx"),
+        ])
+    );
+    let error = edit(
+        &source,
+        &TextEdit::new(EditTarget::WholeDocument(EditScope::Body), "x\nx", "z"),
+    )
+    .unwrap_err();
+    let DocxEditError::ManyMatches { count, candidates } = error else {
+        panic!("expected many matches, got {error:?}");
+    };
+    assert_eq!(count, 3);
+    let candidates: Vec<String> = candidates.iter().map(ToString::to_string).collect();
+    assert_eq!(candidates, ["deal.docx#b1", "deal.docx#b2", "deal.docx#b5"]);
+}
+
+#[test]
+fn new_text_across_an_escape_chunk_keeps_each_character() {
+    let source = docx(&paragraph("00000001", "Clause"), &[]);
+    for length in 4_093..=4_096 {
+        for (tail, escaped) in [("]]>", "]]&gt;"), ("é]]>", "é]]&gt;"), ("<&", "&lt;&amp;")] {
+            let lead = "a".repeat(length);
+            let new = format!("{lead}{tail}");
+            let output = edit(
+                &source,
+                &TextEdit::new(EditTarget::WholeDocument(EditScope::Body), "Clause", &new),
+            )
+            .unwrap();
+            assert_eq!(texts(&output.bytes), rows(&[("deal.docx#b1", &new)]));
+            let document = read_part(&output.bytes, "word/document.xml");
+            assert!(
+                document.contains(&format!(">{lead}{escaped}</w:t>")),
+                "{length} {tail}"
+            );
+            assert!(!document.contains("]]>"), "{length} {tail}");
+        }
+    }
+}
+
 fn docx_files(dir: &Path, files: &mut Vec<PathBuf>) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;

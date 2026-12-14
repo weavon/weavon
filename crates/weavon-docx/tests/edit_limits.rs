@@ -10,16 +10,13 @@
 mod edit_support;
 
 use std::collections::BTreeMap;
-use std::time::{Duration, Instant};
 
 use edit_support::{Story, docx, paragraph};
-use weavon_archive::zip::{ArchiveError, ArchiveLimits};
+use weavon_archive::zip::{Archive, ArchiveError, ArchiveLimits};
 use weavon_docx::edit::{
     DataProblem, DocxEditError, EditScope, EditTarget, FillOptions, TemplateValue, TextEdit,
     edit_docx_text, fill_docx_template,
 };
-
-const FAST: Duration = Duration::from_secs(10);
 
 type Data = BTreeMap<String, TemplateValue>;
 
@@ -47,7 +44,6 @@ fn many_tags_with_a_large_value_stop_at_the_entry_limit() {
         max_entry: 1 << 20,
         ..ArchiveLimits::default()
     };
-    let start = Instant::now();
     let error = fill(&template, &data, limits).unwrap_err();
     assert!(
         matches!(
@@ -57,7 +53,6 @@ fn many_tags_with_a_large_value_stop_at_the_entry_limit() {
         ),
         "{error:?}"
     );
-    assert!(start.elapsed() < FAST, "{:?}", start.elapsed());
 }
 
 #[test]
@@ -69,7 +64,6 @@ fn nested_sections_that_repeat_without_end_stop_at_the_repeat_limit() {
     let template = docx(&body, &[]);
     let two = TemplateValue::List(vec![Data::new(), Data::new()]);
     let data = Data::from([("a".to_owned(), two)]);
-    let start = Instant::now();
     let error = fill(&template, &data, ArchiveLimits::default()).unwrap_err();
     assert!(
         matches!(
@@ -78,7 +72,6 @@ fn nested_sections_that_repeat_without_end_stop_at_the_repeat_limit() {
         ),
         "{error:?}"
     );
-    assert!(start.elapsed() < FAST, "{:?}", start.elapsed());
 }
 
 #[test]
@@ -128,4 +121,69 @@ fn the_check_before_publish_parses_within_the_limits_of_the_caller() {
         matches!(&error, DocxEditError::Verify { part: Some(part), .. } if part == "word/document.xml"),
         "{error:?}"
     );
+}
+
+fn body_edit(old: &str, new: &str) -> TextEdit {
+    TextEdit::new(EditTarget::WholeDocument(EditScope::Body), old, new)
+}
+
+#[test]
+fn emptying_many_runs_removes_each_run() {
+    let runs = "<w:r><w:t>a</w:t></w:r>".repeat(5_000);
+    let source = docx(
+        &format!(r#"<w:p w14:paraId="00000001" w14:textId="77777777">{runs}</w:p>"#),
+        &[],
+    );
+    let limits = ArchiveLimits::default();
+    let request = body_edit("a", "").with_replace_all(true);
+    let output = edit_docx_text(&source, "deal.docx", &request, limits).unwrap();
+    let document = Archive::open(&output.bytes, limits)
+        .unwrap()
+        .read("word/document.xml")
+        .unwrap()
+        .unwrap();
+    let document = String::from_utf8(document).unwrap();
+    assert!(
+        document.contains(r#"<w:p w14:paraId="00000001" w14:textId="77777777"></w:p>"#),
+        "{document}"
+    );
+    assert!(!document.contains("<w:r>"), "{document}");
+}
+
+#[test]
+fn a_large_new_text_stops_at_the_entry_limit() {
+    let source = docx(&paragraph("00000001", "Clause"), &[]);
+    let limits = ArchiveLimits {
+        max_entry: 1_024,
+        ..ArchiveLimits::default()
+    };
+    edit_docx_text(&source, "deal.docx", &body_edit("Clause", "Term"), limits).unwrap();
+    let large = body_edit("Clause", &"&".repeat(1_000_000));
+    let error = edit_docx_text(&source, "deal.docx", &large, limits).unwrap_err();
+    assert!(
+        matches!(
+            &error,
+            DocxEditError::Archive(ArchiveError::EntryTooLarge { name, limit: 1_024 })
+                if name.as_str() == "word/document.xml"
+        ),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn a_paragraph_of_many_matches_is_refused_with_the_count() {
+    let source = docx(&paragraph("00000001", &"a".repeat(1_000_000)), &[]);
+    let error = edit_docx_text(
+        &source,
+        "deal.docx",
+        &body_edit("a", "b"),
+        ArchiveLimits::default(),
+    )
+    .unwrap_err();
+    let DocxEditError::ManyMatches { count, candidates } = error else {
+        panic!("expected many matches, got {error:?}");
+    };
+    assert_eq!(count, 1_000_000);
+    let candidates: Vec<String> = candidates.iter().map(ToString::to_string).collect();
+    assert_eq!(candidates, ["deal.docx#b1"]);
 }

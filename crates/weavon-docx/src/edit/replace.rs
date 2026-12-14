@@ -144,7 +144,7 @@ pub fn edit_docx_text(
     }
     match found.count {
         0 => return Err(DocxEditError::NoMatch),
-        count if count > 1 && !edit.replace_all => {
+        count if found.refused(edit) => {
             return Err(DocxEditError::ManyMatches {
                 count,
                 candidates: found.candidates,
@@ -191,6 +191,12 @@ struct Found<'p, 'e> {
     count: usize,
     candidates: Vec<Locator>,
     parts: Vec<(&'p PackagePart, Vec<GroupEdit<'e>>)>,
+}
+
+impl Found<'_, '_> {
+    fn refused(&self, edit: &TextEdit) -> bool {
+        self.count > 1 && !edit.replace_all
+    }
 }
 
 fn target_loc(package: &Package<'_>, target: &EditTarget) -> Loc {
@@ -320,12 +326,18 @@ fn find<'p, 'e>(
     for group in groups(&ranges) {
         let wanted = group.paragraphs.start.max(target.paragraphs.start)
             ..group.paragraphs.end.min(target.paragraphs.end);
-        let has_match = paragraphs
-            .get(wanted.clone())
-            .unwrap_or_default()
+        let wanted_paragraphs = paragraphs.get(wanted.clone()).unwrap_or_default();
+        let has_match = wanted_paragraphs
             .iter()
             .any(|paragraph| paragraph.text.contains(edit.old.as_str()));
         if !has_match {
+            continue;
+        }
+        if found.refused(edit) && group.paragraphs.len() == 1 {
+            for paragraph in wanted_paragraphs {
+                found.count += paragraph.text.matches(edit.old.as_str()).count();
+                found.candidates.push(paragraph.locator.clone());
+            }
             continue;
         }
         let runs = Runs::read(&part.bytes, &part.path, &group)?;
@@ -341,6 +353,9 @@ fn find<'p, 'e>(
                     .match_indices(&edit.old);
                 for (start, matched) in matches {
                     found.count += 1;
+                    if found.refused(edit) {
+                        continue;
+                    }
                     let start = segment.start + start;
                     let cut = runs
                         .cut(own, start..start + matched.len(), &edit.new)
@@ -356,8 +371,7 @@ fn find<'p, 'e>(
                 found.candidates.push(paragraph.locator.clone());
             }
         }
-        let edit_can_apply = edit.replace_all || found.count == 1;
-        if !cuts.is_empty() && edit_can_apply {
+        if !cuts.is_empty() && !found.refused(edit) {
             edits.push(GroupEdit {
                 paragraphs: group.paragraphs,
                 runs,

@@ -12,6 +12,8 @@ use super::output::Sink;
 /// element without `xml:space="preserve"` (XML 1.0 sections 2.3 and 2.10).
 const XML_SPACE: [char; 4] = [' ', '\t', '\n', '\r'];
 
+const TEXT_BYTES_PER_PUSH: usize = 4 << 10;
+
 #[derive(Debug)]
 pub(super) struct Runs {
     scope: Range<usize>,
@@ -222,7 +224,7 @@ impl Runs {
             let Some(piece) = pieces.get(first.piece) else {
                 continue;
             };
-            if removed.contains(&piece.run_bytes) {
+            if removed.get(first.piece).copied().unwrap_or_default() {
                 if piece.run_bytes.start >= at {
                     sink.copy(at..piece.run_bytes.start)?;
                     at = piece.run_bytes.end;
@@ -237,7 +239,7 @@ impl Runs {
         sink.copy(at..self.scope.end)
     }
 
-    fn removed_runs(&self, part: &[u8], touched: &[PieceCut<'_>]) -> Vec<Range<usize>> {
+    fn removed_runs(&self, part: &[u8], touched: &[PieceCut<'_>]) -> Vec<bool> {
         let pieces = self.run_text.pieces();
         let mut gone = vec![false; pieces.len()];
         for (piece, cuts) in touched
@@ -252,21 +254,21 @@ impl Runs {
                 *slot = true;
             }
         }
-        let mut removed = Vec::new();
         let mut at = 0;
         for run in pieces.chunk_by(|a, b| a.run_bytes == b.run_bytes) {
-            let all_gone = gone
-                .get(at..at + run.len())
-                .is_some_and(|gone| gone.iter().all(|&gone| gone));
+            let Some(flags) = gone.get_mut(at..at + run.len()) else {
+                break;
+            };
             at += run.len();
-            if let Some(piece) = run.first()
-                && all_gone
-                && removable(part, piece.run_bytes.clone())
-            {
-                removed.push(piece.run_bytes.clone());
+            let removed = flags.iter().all(|&gone| gone)
+                && run
+                    .first()
+                    .is_some_and(|piece| removable(part, piece.run_bytes.clone()));
+            if !removed {
+                flags.fill(false);
             }
         }
-        removed
+        gone
     }
 
     fn write_piece(
@@ -465,14 +467,25 @@ fn with_preserve(tag: &[u8]) -> Option<Vec<u8>> {
 /// Writes `text` as character data. A CR is a reference, so a parser does
 /// not change it into a LF (XML 1.0 section 2.11).
 fn push_escaped(sink: &mut impl Sink, text: &str) -> Result<(), DocxEditError> {
-    let mut data = String::with_capacity(text.len());
+    let mut data = String::new();
     for (at, line) in text.split('\r').enumerate() {
         if at > 0 {
-            data.push_str("&#13;");
+            sink.push(b"&#13;")?;
         }
-        escape_xml_text(line, &mut data);
+        let mut rest = line;
+        while !rest.is_empty() {
+            let mut end = rest.len().min(TEXT_BYTES_PER_PUSH);
+            while !rest.is_char_boundary(end) {
+                end -= 1;
+            }
+            let (chunk, after) = rest.split_at(end);
+            data.clear();
+            escape_xml_text(chunk, &mut data);
+            sink.push(data.as_bytes())?;
+            rest = after;
+        }
     }
-    sink.push(data.as_bytes())
+    Ok(())
 }
 
 fn removable(part: &[u8], run: Range<usize>) -> bool {

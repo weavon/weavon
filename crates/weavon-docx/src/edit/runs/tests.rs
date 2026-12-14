@@ -141,3 +141,59 @@ fn new_text_keeps_spaces_and_references_and_splits_at_tabs_and_breaks() {
         )
     );
 }
+
+struct Limited {
+    left: usize,
+    pushes: Vec<usize>,
+    bytes: Vec<u8>,
+}
+
+impl Limited {
+    fn new(left: usize) -> Self {
+        Limited {
+            left,
+            pushes: Vec::new(),
+            bytes: Vec::new(),
+        }
+    }
+}
+
+impl Sink for Limited {
+    fn copy(&mut self, _: Range<usize>) -> Result<(), DocxEditError> {
+        Ok(())
+    }
+
+    fn push(&mut self, bytes: &[u8]) -> Result<(), DocxEditError> {
+        self.pushes.push(bytes.len());
+        self.left = self
+            .left
+            .checked_sub(bytes.len())
+            .ok_or_else(|| DocxEditError::verify(None, "the sink is full"))?;
+        self.bytes.extend_from_slice(bytes);
+        Ok(())
+    }
+}
+
+#[test]
+fn escaped_text_reaches_the_sink_in_bounded_pieces() {
+    const MAX_PUSH: usize = 32 << 10;
+    let mut sink = Limited::new(usize::MAX);
+    let text = format!("{}\r{}", "&".repeat(10_000), "é".repeat(10_000));
+    push_escaped(&mut sink, &text).unwrap();
+    assert_eq!(
+        String::from_utf8(sink.bytes).unwrap(),
+        format!("{}&#13;{}", "&amp;".repeat(10_000), "é".repeat(10_000))
+    );
+    assert!(
+        sink.pushes.iter().all(|&len| len <= MAX_PUSH),
+        "{:?}",
+        sink.pushes
+    );
+    let mut full = Limited::new(1_024);
+    assert!(push_escaped(&mut full, &"&".repeat(1_000_000)).is_err());
+    assert!(
+        matches!(full.pushes.as_slice(), [len] if *len <= MAX_PUSH),
+        "{:?}",
+        full.pushes
+    );
+}
