@@ -5,7 +5,14 @@ use weavon_archive::zip::ArchiveLimits;
 use weavon_core::locator::Locator;
 
 use super::error::DocxEditError;
+use super::index::{Package, PackagePart, PartKind};
 use super::publish::DocxEditOutput;
+
+mod tags;
+mod template;
+
+/// The source identifier of the locators of [`lint_docx_template`].
+const LINT_SOURCE: &str = "template.docx";
 
 /// A value of the data of a template fill.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -183,12 +190,20 @@ pub fn lint_docx_template(
     bytes: &[u8],
     limits: ArchiveLimits,
 ) -> Result<TemplateLint, DocxEditError> {
-    let _ = (bytes, limits);
-    Ok(TemplateLint::default())
+    let package = Package::open(bytes, LINT_SOURCE, limits)?;
+    Ok(read_template(&package).0)
 }
 
 /// Fills the tags of the template `bytes` with `data`, and returns the
 /// filled package after the check before publish.
+///
+/// A section keeps, drops, or repeats the content between its tags. When
+/// both tags are in one paragraph, the section keeps or drops the text
+/// between them. When the tags are in rows of one table, the section
+/// repeats the rows. When each tag is alone in a paragraph and the two
+/// paragraphs have the same parent, the section repeats the content between
+/// the two paragraphs. Each ZIP entry other than the filled parts is a byte
+/// copy of the source entry.
 ///
 /// # Errors
 ///
@@ -203,4 +218,36 @@ pub fn fill_docx_template(
 ) -> Result<DocxEditOutput, DocxEditError> {
     let _ = (bytes, source_id, data, options, limits);
     Err(DocxEditError::Template(Vec::new()))
+}
+
+/// Reads the tags of each template part of `package`. Returns the lint and
+/// each part that has a tag.
+fn read_template<'p>(
+    package: &'p Package<'_>,
+) -> (TemplateLint, Vec<(&'p PackagePart, template::PartTemplate)>) {
+    let mut lint = TemplateLint::default();
+    let mut templates = Vec::new();
+    for part in &package.parts {
+        let template_part = matches!(
+            part.kind,
+            PartKind::Document
+                | PartKind::Header
+                | PartKind::Footer
+                | PartKind::Footnotes
+                | PartKind::Endnotes
+        );
+        if !template_part {
+            continue;
+        }
+        let mut found = Vec::new();
+        let template =
+            template::read_part(part, package.paragraphs(part), &mut lint.keys, &mut found);
+        found.sort_by_key(|found| found.at);
+        lint.issues
+            .extend(found.into_iter().map(|found| found.issue));
+        if !template.is_empty() {
+            templates.push((part, template));
+        }
+    }
+    (lint, templates)
 }
