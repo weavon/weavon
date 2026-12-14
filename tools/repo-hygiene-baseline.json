@@ -735,7 +735,7 @@
         "reason": "an LSP language identifier, not a format name"
       },
       {
-        "path": "crates/weavon-server/src/mcp.rs",
+        "path": "crates/weavon-server/src/mcp/handlers.rs",
         "fn": "math_method",
         "name": "plain",
         "reason": "the HTML math method plain, not a format name"
