@@ -625,7 +625,6 @@ impl Renderer<'_> {
                 let label = self.inlines(items);
                 link(&target.url, fg(Color::Cyan, underlined(label)))
             }
-            Inline::Image(b) if b.1.is_empty() => text("[image]"),
             Inline::Image(b) => {
                 let (_, items, _) = &**b;
                 text("[image: ") + self.inlines(items) + text("]")
