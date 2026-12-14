@@ -1123,3 +1123,5 @@ fn a_label_depth_of_u32_max_is_invalid() {
         Err(WasmError::Invalid("unknown label".into()))
     );
 }
+
+mod plugin;

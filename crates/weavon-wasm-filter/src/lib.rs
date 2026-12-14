@@ -23,6 +23,26 @@
 //!    input is the input JSON; standard output is the output JSON. A call
 //!    of `proc_exit` sets the exit status.
 //!
+//! # Plugin interface
+//!
+//! [`run_plugin_to_writer`] runs a module of the plugin interface
+//! `weavon-plugin-1` (ADR 0013). The plugin reads its input at offsets and
+//! writes its output while it runs, so its memory does not depend on the
+//! input size. The module imports functions only from the module `weavon`:
+//!
+//! | Import | Type | Effect |
+//! | --- | --- | --- |
+//! | `input_size` | `() -> i64` | Gives the input size in bytes. |
+//! | `read_at` | `(offset: i64, ptr: i32, len: i32) -> i32` | Copies up to `len` input bytes from `offset` to `ptr`, and gives the byte count. The count is 0 at the end of the input. |
+//! | `write` | `(ptr: i32, len: i32) -> i32` | Adds `len` bytes from `ptr` to the output, and gives 0. |
+//!
+//! A call that fails a check gives a negative [`PluginErrorCode`] and moves
+//! no byte. The module exports `memory` and `weavon_plugin_run() -> i32`.
+//! The engine calls `weavon_plugin_run` once, and the status 0 is success.
+//! [`PluginLimits`] sets the read, memory and output limits and the fuel.
+//! The fuel counts each executed instruction, each byte that `read_at`
+//! copies, and the bytes that `write` copies.
+//!
 //! # Sandbox
 //!
 //! - No host file, directory, socket, environment variable, clock or random
@@ -65,8 +85,13 @@
 
 mod decode;
 mod exec;
+mod plugin;
 mod validate;
 mod wasi;
+
+pub use plugin::{
+    PluginError, PluginErrorCode, PluginLimits, PluginStats, run_plugin, run_plugin_to_writer,
+};
 
 use std::fmt;
 use std::time::Instant;
@@ -180,6 +205,14 @@ impl Poller {
         Poller {
             cancel: context.cancel_token().cloned(),
             deadline: context.deadline(),
+            ..Poller::unbounded()
+        }
+    }
+
+    pub(crate) fn unbounded() -> Self {
+        Poller {
+            cancel: None,
+            deadline: None,
             work: 0,
             next: 0,
         }

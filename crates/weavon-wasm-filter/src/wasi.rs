@@ -7,6 +7,7 @@ use weavon_core::Text;
 use crate::WasmError;
 use crate::decode::{FuncType, Res, ValType};
 use crate::exec::{Instance, slice, slice_mut};
+use crate::plugin::PluginFn;
 
 /// The WASI module name of preview 1.
 const PREVIEW1: &str = "wasi_snapshot_preview1";
@@ -41,6 +42,7 @@ pub(crate) enum HostFn {
         params: u32,
         errno: u32,
     },
+    Plugin(PluginFn),
 }
 
 /// The state of the WASI functions.
@@ -338,6 +340,7 @@ impl Instance<'_> {
                 }
                 errno
             }
+            HostFn::Plugin(function) => return self.call_plugin(function),
         };
         self.push(u64::from(errno));
         Ok(())
