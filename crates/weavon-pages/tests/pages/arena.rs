@@ -124,6 +124,62 @@ fn a_failed_spill_write_leaves_the_arena_as_it_was() {
     assert_eq!(arena.get(0).unwrap(), first);
 }
 
+struct LimitedDisk {
+    disk: Cursor<Vec<u8>>,
+    capacity: u64,
+}
+
+impl Read for LimitedDisk {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.disk.read(buf)
+    }
+}
+
+impl Write for LimitedDisk {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        if self.disk.position() + buf.len() as u64 > self.capacity {
+            return Err(io::Error::new(io::ErrorKind::StorageFull, "no space"));
+        }
+        self.disk.write(buf)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Seek for LimitedDisk {
+    fn seek(&mut self, pos: SeekFrom) -> io::Result<u64> {
+        self.disk.seek(pos)
+    }
+}
+
+#[test]
+fn a_spilled_page_stays_readable_when_the_store_is_full() {
+    let pages: Vec<_> = (0..3).map(realistic_page).collect();
+    let budget = pages
+        .iter()
+        .map(|page| page.estimated_bytes())
+        .max()
+        .unwrap();
+    let disk = LimitedDisk {
+        disk: Cursor::new(Vec::new()),
+        capacity: pages[0].encode().len() as u64,
+    };
+    let mut arena = PageArena::with_spill(budget, disk);
+    arena.push(pages[0].clone()).unwrap();
+    arena.push(pages[1].clone()).unwrap();
+    assert_eq!(arena.spilled_pages(), 1);
+    let error = arena.push(pages[2].clone()).unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::StorageFull);
+
+    let cached = arena.cached_bytes();
+    assert_eq!(arena.get(0).unwrap(), pages[0]);
+    assert_eq!(arena.cached_bytes(), cached);
+    assert_eq!(arena.get(1).unwrap(), pages[1]);
+    assert_eq!(arena.get(0).unwrap(), pages[0]);
+}
+
 #[test]
 fn the_summary_counts_the_items_and_the_hidden_text() {
     let mut page = realistic_page(7);

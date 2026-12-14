@@ -144,11 +144,11 @@ impl PageArena {
     }
 
     /// A copy of the page at this index. A page from the spill store goes
-    /// into the cache when it fits the budget. The error kind is
+    /// into the cache when it fits the budget and the arena can move older
+    /// pages to the store to make room. The error kind is
     /// [`io::ErrorKind::NotFound`] for an index with no page, and
     /// [`io::ErrorKind::InvalidData`] when the bytes in the spill store do
-    /// not decode. A failed read or write of the store gives the error of
-    /// the store.
+    /// not decode. A failed read of the store gives the error of the store.
     pub fn get(&mut self, index: usize) -> io::Result<Page> {
         let extent = match self.slots.get(index) {
             None => {
@@ -162,8 +162,7 @@ impl PageArena {
         };
         let page = self.spill()?.read(extent)?;
         let bytes = page.estimated_bytes();
-        if bytes <= self.budget {
-            self.make_room(bytes)?;
+        if bytes <= self.budget && self.make_room(bytes).is_ok() {
             self.cache(index, bytes);
             self.slots[index] = Slot::Both(
                 Cached {
