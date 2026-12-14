@@ -5,5 +5,5 @@
 
 ### Changed
 
-- Over Streamable HTTP, `weavon mcp` reads the `MCP-Protocol-Version` header and refuses an unknown version with status 400. Clients of `2025-03-26` get the same tool results as before.
+- Over Streamable HTTP, `weavon mcp` reads the `MCP-Protocol-Version` header of each request. It refuses an unknown version, a second header, and a version that is not the version of the session with status 400. Clients of `2025-03-26` get the same tool results as before.
 - An `initialize` request with an unknown or missing `protocolVersion` now gets `2025-06-18`, not `2025-03-26`.
