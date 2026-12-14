@@ -730,6 +730,9 @@ Weavon ports parts of them, including `pandoc-types`, `doclayout`,
 license. GPL-licensed Pandoc assets, such as reference Office documents and
 shell completion scripts, are excluded.
 
+[`docs/PROVENANCE.md`](docs/PROVENANCE.md) answers the common questions of
+compliance and legal reviewers.
+
 ## Build and test
 
 ```sh
