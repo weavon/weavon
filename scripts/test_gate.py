@@ -149,7 +149,8 @@ class LicenceScanTests(GateTestCase):
     def _repo(self, tmp: str, files: dict[str, str]) -> gate.GateContext:
         root = Path(tmp)
         repo_root = Path(__file__).resolve().parents[1]
-        for rel in ("tools/measure/licence_scan.py", "crates/weavon-data/src/fonts.rs", "docs/DATA_FILES_LICENCES.md"):
+        for rel in ("tools/measure/licence_scan.py", "crates/weavon-data/src/fonts.rs",
+                    "crates/weavon-data/src/fonts/office.rs", "docs/DATA_FILES_LICENCES.md"):
             files.setdefault(rel, (repo_root / rel).read_text(encoding="utf-8"))
         for rel, text in files.items():
             (root / rel).parent.mkdir(parents=True, exist_ok=True)
