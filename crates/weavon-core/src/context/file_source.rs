@@ -81,4 +81,29 @@ mod tests {
         }
         std::fs::remove_dir_all(&dir).unwrap();
     }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_source_refuses_a_fifo_with_no_writer_at_once_and_a_device() {
+        let dir =
+            std::env::temp_dir().join(format!("weavon-byte-source-fifo-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let fifo = dir.join("pipe");
+        nix::unistd::mkfifo(&fifo, nix::sys::stat::Mode::S_IRWXU).unwrap();
+        let (sender, receiver) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = sender.send(FileByteSource::open(&fifo).map(drop).map_err(|e| e.kind()));
+        });
+        let opened = receiver
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("the open of a FIFO with no writer waits");
+        assert_eq!(opened, Err(io::ErrorKind::PermissionDenied));
+        assert_eq!(
+            FileByteSource::open(Path::new("/dev/null"))
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::PermissionDenied
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

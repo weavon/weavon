@@ -1,7 +1,7 @@
-use super::{Diagnostic, diagnostic_json};
+use super::{Diagnostic, LabeledSpan, diagnostic_json, secondary_json};
 use crate::json::Json;
 use crate::locator::Loc;
-use crate::spans::SourceMap;
+use crate::spans::{ByteSpan, SourceMap};
 
 /// The change that removes the problem of a diagnostic.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -69,10 +69,16 @@ impl DiagnosticFix {
         }
     }
 
+    fn written_kind(&self, has_location: bool) -> Option<&FixKind> {
+        self.kind
+            .as_ref()
+            .filter(|kind| has_location || !matches!(kind, FixKind::Edit { .. }))
+    }
+
     fn json(&self, has_location: bool) -> Json {
         let mut fields = vec![("text", Json::string(&self.text))];
-        match &self.kind {
-            Some(FixKind::Edit { replace }) if has_location => fields.extend([
+        match self.written_kind(has_location) {
+            Some(FixKind::Edit { replace }) => fields.extend([
                 ("kind", Json::string("edit")),
                 ("replace", Json::string(replace)),
             ]),
@@ -81,10 +87,24 @@ impl DiagnosticFix {
                 ("from", Json::string(from)),
                 ("to", Json::string(to)),
             ]),
-            _ => {}
+            None => {}
         }
         Json::Object(fields)
     }
+}
+
+impl FixKind {
+    fn new_text(&self) -> &str {
+        match self {
+            FixKind::Edit { replace: new } | FixKind::Argument { to: new, .. } => new,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Secondary {
+    Span(LabeledSpan, Option<Loc>),
+    Loc(Loc, String),
 }
 
 /// A diagnostic with the `loc` and `fix` fields of version `"1.0"` of the
@@ -94,11 +114,17 @@ pub struct DiagnosticEntry {
     diagnostic: Diagnostic,
     loc: Option<Loc>,
     fix: Option<DiagnosticFix>,
+    secondary: Vec<Secondary>,
 }
 
 impl From<Diagnostic> for DiagnosticEntry {
     fn from(diagnostic: Diagnostic) -> Self {
         DiagnosticEntry {
+            secondary: diagnostic
+                .secondary
+                .iter()
+                .map(|labeled| Secondary::Span(labeled.clone(), None))
+                .collect(),
             diagnostic,
             loc: None,
             fix: None,
@@ -131,18 +157,42 @@ impl DiagnosticEntry {
     }
 
     /// Sets the change that removes the problem. Also sets the help of the
-    /// diagnostic to the text of the fix and, when the fix has a kind, the
-    /// suggestion to the new text of the kind.
+    /// diagnostic to the text of the fix, and the suggestion to the new text
+    /// of the kind. The suggestion is `None` when the fix has no kind, or
+    /// when the fix is an edit and the diagnostic has no primary span.
     #[must_use]
     pub fn with_fix(mut self, fix: DiagnosticFix) -> Self {
         self.diagnostic.help = Some(fix.text.clone());
-        match &fix.kind {
-            Some(FixKind::Edit { replace: new } | FixKind::Argument { to: new, .. }) => {
-                self.diagnostic.suggestion = Some(new.clone());
-            }
-            None => {}
-        }
+        self.diagnostic.suggestion = fix
+            .written_kind(self.diagnostic.primary.is_some())
+            .map(|kind| kind.new_text().to_owned());
         self.fix = Some(fix);
+        self
+    }
+
+    /// Adds a secondary span with a label, and the part of the input that
+    /// the span names when `loc` has one.
+    #[must_use]
+    pub fn with_secondary(
+        mut self,
+        span: ByteSpan,
+        loc: Option<Loc>,
+        label: impl Into<String>,
+    ) -> Self {
+        let labeled = LabeledSpan {
+            span,
+            label: label.into(),
+        };
+        self.diagnostic.secondary.push(labeled.clone());
+        self.secondary.push(Secondary::Span(labeled, loc));
+        self
+    }
+
+    /// Adds a secondary part of the input that has no span, for example a
+    /// block of a PDF page. Only [`render_diagnostics_envelope`] writes it.
+    #[must_use]
+    pub fn with_secondary_loc(mut self, loc: Loc, label: impl Into<String>) -> Self {
+        self.secondary.push(Secondary::Loc(loc, label.into()));
         self
     }
 
@@ -151,15 +201,35 @@ impl DiagnosticEntry {
         if let Some(loc) = &self.loc {
             after_message.push(("loc", Json::String(loc.to_string())));
         }
-        if let Some(fix) = &self.fix {
-            let has_location = self
-                .diagnostic
-                .primary
-                .and_then(|span| sources.lookup_range(span))
-                .is_some();
-            after_message.push(("fix", fix.json(has_location)));
-        }
-        diagnostic_json(&self.diagnostic, sources, after_message)
+        let suggestion = match &self.fix {
+            Some(fix) => {
+                let has_location = self
+                    .diagnostic
+                    .primary
+                    .and_then(|span| sources.lookup_range(span))
+                    .is_some();
+                after_message.push(("fix", fix.json(has_location)));
+                fix.written_kind(has_location).map(FixKind::new_text)
+            }
+            None => self.diagnostic.suggestion.as_deref(),
+        };
+        let secondary = self
+            .secondary
+            .iter()
+            .map(|item| match item {
+                Secondary::Span(labeled, loc) => {
+                    secondary_json(sources, Some(labeled.span), loc.as_ref(), &labeled.label)
+                }
+                Secondary::Loc(loc, label) => secondary_json(sources, None, Some(loc), label),
+            })
+            .collect();
+        diagnostic_json(
+            &self.diagnostic,
+            sources,
+            after_message,
+            secondary,
+            suggestion,
+        )
     }
 }
 
@@ -170,6 +240,9 @@ impl DiagnosticEntry {
 /// Each element of `diagnostics` has the keys of [`render_json`], with
 /// `loc` and then `fix` after `message` when the entry has them. A `fix`
 /// has `text`, and `kind` with `replace`, or `kind` with `from` and `to`.
+/// When the entry has a `fix`, `suggestion` is its `replace` or its `to`,
+/// or `null` when the `fix` has neither. An item of `secondary` has `loc`
+/// between `location` and `label` when the item has one.
 ///
 /// [`render_json`]: super::render_json
 pub fn render_diagnostics_envelope(entries: &[DiagnosticEntry], sources: &SourceMap) -> String {
@@ -253,6 +326,118 @@ mod tests {
         ]
         .map(|key| first.find(&format!("\"{key}\":")).unwrap());
         assert!(keys.is_sorted(), "{first}");
+    }
+
+    #[test]
+    fn a_fix_with_no_replace_and_no_to_in_the_json_has_a_null_suggestion() {
+        let mut map = SourceMap::new();
+        let file = map.add_file("notes.md", "[the title](#titel)\n");
+        let edit = DiagnosticFix::edit("Link to the identifier title.", "#title");
+        let no_span = Diagnostic::warning("W005", "No target #titel").with_fix(edit.clone());
+        let unmapped = Diagnostic::warning("W005", "No target #titel")
+            .with_span(ByteSpan::new(file, 12, 18))
+            .with_fix(edit);
+        let for_a_person = DiagnosticFix::new("Check the link.");
+        let after_a_suggestion = Diagnostic::warning("W005", "No target #titel")
+            .with_suggestion("#stale")
+            .with_fix(for_a_person.clone());
+        let after_a_fix = Diagnostic::warning("W005", "No target #titel")
+            .with_fix(DiagnosticFix::argument("Use html.", "htlm", "html"))
+            .with_fix(for_a_person);
+        let entries = [no_span, unmapped, after_a_suggestion, after_a_fix];
+        let root = parse(&render_diagnostics_envelope(&entries, &SourceMap::new()));
+        let diagnostics = root["diagnostics"].as_array().unwrap();
+        let pairs: Vec<(&Value, &Value)> = diagnostics
+            .iter()
+            .map(|item| (&item["fix"], &item["suggestion"]))
+            .collect();
+        assert_eq!(
+            pairs,
+            [
+                (
+                    &json!({"text": "Link to the identifier title."}),
+                    &Value::Null
+                ),
+                (
+                    &json!({"text": "Link to the identifier title."}),
+                    &Value::Null
+                ),
+                (&json!({"text": "Check the link."}), &Value::Null),
+                (&json!({"text": "Check the link."}), &Value::Null),
+            ]
+        );
+        for entry in [&entries[0], &entries[2], &entries[3]] {
+            assert_eq!(entry.diagnostic().suggestion, None);
+        }
+    }
+
+    #[test]
+    fn an_ambiguous_heading_number_of_a_pdf_lists_the_loc_of_each_candidate() {
+        let entry = Diagnostic::error("E_AMBIGUOUS_LOCATOR", "Two headings have the number 1.1")
+            .with_loc("contract.pdf".parse().unwrap())
+            .with_secondary_loc("contract.pdf#p2/b4".parse().unwrap(), "clause 1.1")
+            .with_secondary_loc("contract.pdf#p9/b1".parse().unwrap(), "schedule clause 1.1");
+        assert_eq!(
+            render_diagnostics_envelope(std::slice::from_ref(&entry), &SourceMap::new()),
+            concat!(
+                r#"{"schema":"weavon.diagnostics","schema_version":"1.0","diagnostics":["#,
+                r#"{"code":"E_AMBIGUOUS_LOCATOR","severity":"error","message":"Two headings have the number 1.1","#,
+                r#""loc":"contract.pdf","location":null,"secondary":["#,
+                r#"{"location":null,"loc":"contract.pdf#p2/b4","label":"clause 1.1"},"#,
+                r#"{"location":null,"loc":"contract.pdf#p9/b1","label":"schedule clause 1.1"}],"#,
+                r#""help":null,"suggestion":null}]}"#,
+                "\n"
+            )
+        );
+        assert!(entry.diagnostic().secondary.is_empty());
+    }
+
+    #[test]
+    fn secondary_items_keep_their_order_and_have_a_loc_only_when_given_one() {
+        let mut map = SourceMap::new();
+        let file = map.add_file("notes.md", "# Intro\n\n# Intro\n\n# Intro\n");
+        let entry = Diagnostic::error("E_AMBIGUOUS_LOCATOR", "Three headings are Intro")
+            .with_secondary(ByteSpan::new(file, 0, 7), "plain")
+            .with_loc("notes.md".parse().unwrap())
+            .with_secondary(
+                ByteSpan::new(file, 9, 16),
+                Some("notes.md#b2".parse().unwrap()),
+                "span and loc",
+            )
+            .with_secondary_loc("notes.md#b9".parse().unwrap(), "loc only")
+            .with_secondary(ByteSpan::new(file, 18, 25), None, "span only");
+        let line = |number: u32| {
+            json!({
+                "file": "notes.md",
+                "start_line": number,
+                "start_col": 1,
+                "end_line": number,
+                "end_col": 8,
+            })
+        };
+        let text = render_diagnostics_envelope(std::slice::from_ref(&entry), &map);
+        assert_eq!(
+            parse(&text)["diagnostics"][0]["secondary"],
+            json!([
+                {"location": line(1), "label": "plain"},
+                {"location": line(3), "loc": "notes.md#b2", "label": "span and loc"},
+                {"location": null, "loc": "notes.md#b9", "label": "loc only"},
+                {"location": line(5), "label": "span only"},
+            ])
+        );
+        assert!(
+            text.contains(r#""end_col":8},"loc":"notes.md#b2","label":"span and loc"}"#),
+            "{text}"
+        );
+        let plain = parse(&render_json(std::slice::from_ref(entry.diagnostic()), &map));
+        assert_eq!(
+            plain[0]["secondary"],
+            json!([
+                {"location": line(1), "label": "plain"},
+                {"location": line(3), "label": "span and loc"},
+                {"location": line(5), "label": "span only"},
+            ])
+        );
     }
 
     #[test]

@@ -423,4 +423,28 @@ mod tests {
             2
         );
     }
+
+    #[test]
+    fn a_receipt_escapes_quotes_backslashes_and_control_characters() {
+        let source_id = "a\"b\\c\u{0}\u{1f}\u{80}\u{9f}\n.md";
+        let segmentation_version = "v\"1\\\u{1b}\u{85}";
+        let digest = Sha256Digest::of(b"v1");
+        let revision = Revision::new(source_id, digest, AnalysisId::new(segmentation_version));
+        let text = Receipt::new(revision.clone(), revision).to_json();
+        let revision_json = format!(
+            r#"{{"source_id":"a\"b\\c\u0000\u001f\u0080\u009f\n.md","digest":"{digest}","analysis":{{"segmentation_version":"v\"1\\\u001b\u0085"}}}}"#
+        );
+        assert_eq!(
+            text,
+            format!(
+                r#"{{"schema":"weavon.receipt","schema_version":"1.0","base":{revision_json},"result":{revision_json},"changes":[],"moves":[]}}"#
+            ) + "\n"
+        );
+        let root: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(root["base"]["source_id"], source_id);
+        assert_eq!(
+            root["result"]["analysis"]["segmentation_version"],
+            segmentation_version
+        );
+    }
 }

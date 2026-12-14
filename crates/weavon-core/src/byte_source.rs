@@ -2,8 +2,8 @@
 //!
 //! A [`ByteSource`] reads bytes at an offset, so a reader can take one
 //! window of a large file at a time. [`SliceSource`] reads bytes in memory,
-//! [`FileByteSource`] reads a regular file, and [`BoundedByteSource`] stops
-//! the reads of a source after a number of bytes.
+//! `FileByteSource` reads a regular file on Unix and Windows, and
+//! [`BoundedByteSource`] stops the reads of a source after a number of bytes.
 
 use std::io;
 use std::sync::atomic::{AtomicU64, Ordering};

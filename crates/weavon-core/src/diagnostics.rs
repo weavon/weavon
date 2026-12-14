@@ -553,35 +553,52 @@ fn json_location(range: &SourceRange) -> Json {
 pub fn render_json(diagnostics: &[Diagnostic], sources: &SourceMap) -> String {
     let items = diagnostics
         .iter()
-        .map(|diagnostic| diagnostic_json(diagnostic, sources, Vec::new()))
+        .map(|diagnostic| {
+            let secondary = diagnostic
+                .secondary
+                .iter()
+                .map(|labeled| secondary_json(sources, Some(labeled.span), None, &labeled.label))
+                .collect();
+            diagnostic_json(
+                diagnostic,
+                sources,
+                Vec::new(),
+                secondary,
+                diagnostic.suggestion.as_deref(),
+            )
+        })
         .collect();
     Json::Array(items).render_line()
+}
+
+fn secondary_json(
+    sources: &SourceMap,
+    span: Option<ByteSpan>,
+    loc: Option<&Loc>,
+    label: &str,
+) -> Json {
+    let location = span
+        .and_then(|span| sources.lookup_range(span))
+        .map_or(Json::Null, |range| json_location(&range));
+    let mut fields = vec![("location", location)];
+    if let Some(loc) = loc {
+        fields.push(("loc", Json::String(loc.to_string())));
+    }
+    fields.push(("label", Json::string(label)));
+    Json::Object(fields)
 }
 
 fn diagnostic_json(
     diagnostic: &Diagnostic,
     sources: &SourceMap,
     after_message: Vec<(&'static str, Json)>,
+    secondary: Vec<Json>,
+    suggestion: Option<&str>,
 ) -> Json {
     let location = diagnostic
         .primary
         .and_then(|span| sources.lookup_range(span))
         .map_or(Json::Null, |range| json_location(&range));
-    let secondary = diagnostic
-        .secondary
-        .iter()
-        .map(|labeled| {
-            Json::Object(vec![
-                (
-                    "location",
-                    sources
-                        .lookup_range(labeled.span)
-                        .map_or(Json::Null, |range| json_location(&range)),
-                ),
-                ("label", Json::string(&labeled.label)),
-            ])
-        })
-        .collect();
     let mut fields = vec![
         ("code", Json::string(&diagnostic.code)),
         ("severity", Json::string(diagnostic.severity.as_str())),
@@ -592,10 +609,7 @@ fn diagnostic_json(
         ("location", location),
         ("secondary", Json::Array(secondary)),
         ("help", Json::optional(diagnostic.help.as_deref())),
-        (
-            "suggestion",
-            Json::optional(diagnostic.suggestion.as_deref()),
-        ),
+        ("suggestion", Json::optional(suggestion)),
     ]);
     Json::Object(fields)
 }
