@@ -167,6 +167,14 @@ impl<'a, 'd> State<'a, 'd> {
             }
             _ => false,
         };
+        // Inside a txt2tags list item, the term and the first line of each
+        // definition are indented to the depth of the item.
+        let t2t_indent = if self.format == Format::T2t {
+            " ".repeat(2 * self.list.len())
+        } else {
+            String::new()
+        };
+        self.charge_generated(t2t_indent.len().saturating_mul(2))?;
         for (term, definitions) in items {
             let term = match (self.format, term.as_slice()) {
                 (Format::Vimdoc, [Inline::Code(b)]) if !b.0.id.is_empty() => {
@@ -195,7 +203,9 @@ impl<'a, 'd> State<'a, 'd> {
             };
             let mut row = match self.format {
                 Format::Textile => literal("<dt>") + term + literal("</dt>"),
-                Format::T2t => literal(": **") + term + literal("**"),
+                Format::T2t => {
+                    literal(weavon_data::concat2(&t2t_indent, ": **")) + term + literal("**")
+                }
                 Format::Haddock => literal("[") + term + literal("]"),
                 Format::Muse => literal(" ") + term + literal(" :: "),
                 _ => term,
@@ -220,7 +230,8 @@ impl<'a, 'd> State<'a, 'd> {
                             } else {
                                 let text = self.render_unwrapped(&rendered)?;
                                 let trimmed = text.trim_end_matches([' ', '\n']);
-                                body.above(literal("  ") + literal(trimmed))
+                                let lead = weavon_data::concat2(&t2t_indent, "  ");
+                                body.above(literal(lead) + literal(trimmed))
                             }
                         } else if matches!(block, Block::BlockQuote(_)) {
                             body.above_blank(rendered)
