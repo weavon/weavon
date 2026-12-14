@@ -1,9 +1,9 @@
 use std::ops::Range;
 
-use weavon_archive::xml::{XmlBudget, XmlElement, XmlNode};
+use weavon_archive::xml::{XmlBudget, XmlElement, XmlError, XmlNode, XmlParseError};
 use weavon_core::shared::xml_scan::{Attributes, Kind, Scanner, split_name};
 
-use super::types::{EditResult, parse_error};
+use super::types::{EditResult, limit, parse_error};
 use crate::package::PartXml;
 
 /// Strict OOXML gives the vocabularies of ECMA-376 Part 1 other namespace
@@ -59,7 +59,12 @@ impl XmlPart {
         let bad = |detail: &dyn std::fmt::Display| {
             parse_error(format!("The part {name} is not valid XML: {detail}"))
         };
-        let xml = PartXml::from_bytes(&bytes, budget).map_err(|error| bad(&error))?;
+        let xml = PartXml::from_bytes(&bytes, budget).map_err(|error| match error {
+            XmlParseError::Xml(
+                XmlError::Depth(_) | XmlError::EntityBudget | XmlError::DomBudget,
+            ) => limit(format!("The part {name} is larger than a limit: {error}")),
+            _ => bad(&error),
+        })?;
         let spans = scan_spans(&bytes).map_err(|detail| bad(&detail))?;
         let part = XmlPart {
             name: name.to_owned(),

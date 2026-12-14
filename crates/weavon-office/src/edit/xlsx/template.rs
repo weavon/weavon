@@ -1,20 +1,27 @@
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 
+use weavon_core::Limits;
 use weavon_core::locator::Cell;
 
 use super::book::{Book, SheetRef};
-use super::sheet::{Grid, Shown, cell_at, number_text, show};
+use super::sheet::{Grid, MAX_TEXT_CHARS, Shown, cell_at, number_text, show};
 use crate::edit::fill::{self, Tally};
 use crate::edit::session::Parts;
-use crate::edit::types::{CellValue, EditResult, invalid_value, parse_error};
+use crate::edit::types::{Budget, CellValue, EditResult, invalid_value, limit, parse_error};
 
 pub(super) type FillPlan = Vec<(SheetRef, Vec<(Cell, CellValue)>)>;
+
+const MAX_TEXT_BYTES: usize = MAX_TEXT_CHARS * char::MAX.len_utf8();
 
 pub(super) fn plan(
     parts: &mut Parts<'_>,
     book: &Book,
     tally: &mut Tally<'_, CellValue>,
+    limits: &Limits,
 ) -> EditResult<FillPlan> {
+    let mut budget = Budget::new(limits);
+    let mut cells = 0_usize;
     let mut strings: Option<Vec<String>> = None;
     let mut plans = Vec::new();
     for sheet in book.sheets.iter().filter(|sheet| sheet.worksheet) {
@@ -41,7 +48,14 @@ pub(super) fn plan(
                 };
                 let cell = cell_at(found.col, row.number)
                     .ok_or_else(|| parse_error("A cell is off the sheet"))?;
-                if let Some(value) = filled(&text, tally)? {
+                if let Some(value) = filled(&text, tally, &mut budget)? {
+                    cells += 1;
+                    if cells > limits.max_table_cells {
+                        return Err(limit(format!(
+                            "The fill writes more than {} cells",
+                            limits.max_table_cells
+                        )));
+                    }
                     writes.push((cell, value));
                 }
             }
@@ -53,24 +67,35 @@ pub(super) fn plan(
     Ok(plans)
 }
 
-fn filled(text: &str, tally: &mut Tally<'_, CellValue>) -> EditResult<Option<CellValue>> {
+fn filled(
+    text: &str,
+    tally: &mut Tally<'_, CellValue>,
+    budget: &mut Budget,
+) -> EditResult<Option<CellValue>> {
     let found = fill::placeholders(text);
     if let [one] = found.as_slice()
         && one.range == (0..text.len())
     {
-        return Ok(tally.take(one.key).cloned());
+        let value = tally.take(one.key);
+        if let Some(CellValue::Text(text)) = value {
+            budget.take(text.len())?;
+        }
+        return Ok(value.cloned());
     }
-    let mut texts = BTreeMap::new();
+    let mut texts: BTreeMap<&str, Cow<'_, str>> = BTreeMap::new();
     for placeholder in &found {
         let Some(value) = tally.take(placeholder.key) else {
             continue;
         };
+        if texts.contains_key(placeholder.key) {
+            continue;
+        }
         let text = match value {
-            CellValue::Empty => String::new(),
-            CellValue::Text(text) => text.clone(),
-            CellValue::Number(number) => number_text(*number)?,
-            CellValue::Bool(true) => "TRUE".to_owned(),
-            CellValue::Bool(false) => "FALSE".to_owned(),
+            CellValue::Empty => Cow::Borrowed(""),
+            CellValue::Text(text) => Cow::Borrowed(text.as_str()),
+            CellValue::Number(number) => Cow::Owned(number_text(*number)?),
+            CellValue::Bool(true) => Cow::Borrowed("TRUE"),
+            CellValue::Bool(false) => Cow::Borrowed("FALSE"),
             CellValue::Formula(_) => {
                 return Err(invalid_value(format!(
                     "The value of {:?} is a formula, and a formula cannot fill part of a cell",
@@ -83,6 +108,17 @@ fn filled(text: &str, tally: &mut Tally<'_, CellValue>) -> EditResult<Option<Cel
     if texts.is_empty() {
         return Ok(None);
     }
-    let new = fill::substitute(text, &|key| texts.get(key).cloned());
+    let max_len = budget.left().min(MAX_TEXT_BYTES);
+    let new = fill::substitute(text, &|key| texts.get(key).map(AsRef::as_ref), max_len)
+        .ok_or_else(|| {
+            if max_len == MAX_TEXT_BYTES {
+                invalid_value(format!(
+                    "The text has more than {MAX_TEXT_CHARS} characters"
+                ))
+            } else {
+                budget.exceeded()
+            }
+        })?;
+    budget.take(new.len())?;
     Ok(Some(CellValue::Text(new)))
 }

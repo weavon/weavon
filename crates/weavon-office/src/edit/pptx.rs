@@ -5,8 +5,8 @@ use weavon_core::locator::{BlockNo, FormatFamily, PageNo, Part};
 use super::fill::Tally;
 use super::session::Session;
 use super::types::{
-    EditError, EditErrorKind, EditOptions, EditOutcome, EditResult, FillMode, invalid_value,
-    not_found,
+    Budget, EditError, EditErrorKind, EditOptions, EditOutcome, EditResult, FillMode,
+    invalid_value, not_found,
 };
 use crate::pptx::PptxReader;
 
@@ -14,7 +14,7 @@ mod deck;
 mod slides;
 mod text;
 
-use deck::{Deck, Holder, SlideText};
+use deck::{Deck, Holder, SlideText, block};
 use text::{SlideChange, TextOp};
 
 /// The paragraphs that a text edit of a PPTX file changes.
@@ -52,7 +52,8 @@ pub enum TextTarget {
 pub enum PptxEdit {
     /// Sets the text of one paragraph. The text goes into the first run of
     /// the paragraph and keeps its properties. A `\n` becomes a DrawingML
-    /// break.
+    /// break. The edit removes the fields of the paragraph, such as a slide
+    /// number, so that the paragraph shows only the new text.
     SetText {
         /// The paragraph.
         target: TextTarget,
@@ -134,13 +135,14 @@ pub fn fill_pptx(
 }
 
 fn apply(bytes: &[u8], edit: &PptxEdit, options: &EditOptions) -> EditResult<EditOutcome> {
-    let mut session = Session::open(bytes, options)?;
+    let mut session = Session::open(bytes, options, target_part(edit))?;
     let deck = Deck::open(&mut session.parts)?;
-    let limits = *options.limits();
+    let mut budget = Budget::new(options.limits());
     match edit {
         PptxEdit::SetText { target, text } => {
             let (page, targets) = resolve(&mut session, &deck, target, Reach::One)?;
-            let change = text::edit_slide(&mut session, &deck, page, &targets, &TextOp::Set(text))?;
+            let op = TextOp::Set(text);
+            let change = text::edit_slide(&mut session, &deck, page, &targets, &op, &mut budget)?;
             finish_text(session, bytes, vec![change])
         }
         PptxEdit::ReplaceText {
@@ -154,45 +156,69 @@ fn apply(bytes: &[u8], edit: &PptxEdit, options: &EditOptions) -> EditResult<Edi
             }
             let (page, targets) = resolve(&mut session, &deck, target, Reach::Many)?;
             let text = SlideText::load(&mut session.parts, deck.slide(page)?)?.texts()?;
-            let count: usize = targets
+            let found: Vec<(usize, usize)> = targets
                 .iter()
-                .filter_map(|&idx| text.get(idx))
-                .map(|text| text.matches(find.as_str()).count())
-                .sum();
-            match count {
+                .filter_map(|&idx| Some((idx, text.get(idx)?.matches(find.as_str()).count())))
+                .filter(|&(_, count)| count > 0)
+                .collect();
+            match found.iter().map(|&(_, count)| count).sum::<usize>() {
                 0 => return Err(not_found(format!("The text {find:?} does not occur"))),
                 1 => {}
                 _ if *all => {}
                 count => {
-                    return Err(EditError::new(
+                    let mut error = EditError::new(
                         EditErrorKind::AmbiguousLocator,
                         format!("The text {find:?} occurs {count} times, not once"),
-                    ));
+                    );
+                    for (idx, count) in found {
+                        error = error.with_secondary(
+                            session.locator(block(page, idx)?)?,
+                            format!("The block has {count} of the matches"),
+                        );
+                    }
+                    return Err(error);
                 }
             }
             let op = TextOp::Replace { find, replace };
-            let change = text::edit_slide(&mut session, &deck, page, &targets, &op)?;
+            let change = text::edit_slide(&mut session, &deck, page, &targets, &op, &mut budget)?;
             finish_text(session, bytes, vec![change])
         }
         PptxEdit::DuplicateSlide { slide, to } => {
             let page = slide_page(slide)?;
             let order = slides::duplicate(&mut session, &deck, page, *to)?;
-            session.finish(&PptxReader, bytes, |output| {
-                slides::check(output, &limits, &order)
+            session.finish(&PptxReader, bytes, |output, limits| {
+                slides::check(output, limits, &order)
             })
         }
         PptxEdit::DeleteSlide { slide } => {
             let order = slides::delete(&mut session, &deck, slide_page(slide)?)?;
-            session.finish(&PptxReader, bytes, |output| {
-                slides::check(output, &limits, &order)
+            session.finish(&PptxReader, bytes, |output, limits| {
+                slides::check(output, limits, &order)
             })
         }
         PptxEdit::MoveSlide { slide, to } => {
             let order = slides::move_slide(&mut session, &deck, slide_page(slide)?, *to)?;
-            session.finish(&PptxReader, bytes, |output| {
-                slides::check(output, &limits, &order)
+            session.finish(&PptxReader, bytes, |output, limits| {
+                slides::check(output, limits, &order)
             })
         }
+    }
+}
+
+fn target_part(edit: &PptxEdit) -> Option<&Part> {
+    match edit {
+        PptxEdit::SetText {
+            target: TextTarget::Part(part),
+            ..
+        }
+        | PptxEdit::ReplaceText {
+            target: TextTarget::Part(part),
+            ..
+        }
+        | PptxEdit::DuplicateSlide { slide: part, .. }
+        | PptxEdit::DeleteSlide { slide: part }
+        | PptxEdit::MoveSlide { slide: part, .. } => Some(part),
+        PptxEdit::SetText { .. } | PptxEdit::ReplaceText { .. } => None,
     }
 }
 
@@ -202,10 +228,11 @@ fn fill(
     mode: FillMode,
     options: &EditOptions,
 ) -> EditResult<EditOutcome> {
-    let mut session = Session::open(bytes, options)?;
+    let mut session = Session::open(bytes, options, None)?;
     let deck = Deck::open(&mut session.parts)?;
     let mut tally = Tally::new(values);
-    let changes = text::fill_deck(&mut session, &deck, values, &mut tally)?;
+    let mut budget = Budget::new(options.limits());
+    let changes = text::fill_deck(&mut session, &deck, values, &mut tally, &mut budget)?;
     session.fill = Some(tally.finish(mode)?);
     finish_text(session, bytes, changes)
 }
@@ -215,9 +242,8 @@ fn finish_text(
     bytes: &[u8],
     changes: Vec<SlideChange>,
 ) -> EditResult<EditOutcome> {
-    let limits = *session.options.limits();
-    session.finish(&PptxReader, bytes, |output| {
-        text::check(output, &limits, &changes)
+    session.finish(&PptxReader, bytes, |output, limits| {
+        text::check(output, limits, &changes)
     })
 }
 
@@ -293,7 +319,8 @@ fn resolve(
             }
             let text = SlideText::load(&mut session.parts, deck.slide(*slide)?)?;
             let holder = if *notes { Holder::Notes } else { Holder::Slide };
-            (*slide, text.shape_paragraph(holder, *shape, *paragraph)?)
+            let targets = text.shape_paragraph(session, *slide, holder, *shape, *paragraph)?;
+            (*slide, targets)
         }
     };
     if targets.is_empty() {

@@ -1,10 +1,10 @@
 use std::ops::Range;
 
 use weavon_archive::ooxml::{Dialect, extract_run_text};
-use weavon_core::locator::{BlockNo, PageNo};
+use weavon_core::locator::{BlockNo, PageNo, Part};
 
 use crate::edit::opc::Rels;
-use crate::edit::session::Parts;
+use crate::edit::session::{Parts, Session};
 use crate::edit::tree::{Tree, Vocab, XmlPart};
 use crate::edit::types::{EditError, EditErrorKind, EditResult, not_found, parse_error};
 
@@ -89,6 +89,7 @@ pub(super) enum Holder {
 #[derive(Debug, Clone)]
 pub(super) struct Para {
     pub(super) holder: Holder,
+    pub(super) node: usize,
     pub(super) range: Range<usize>,
     pub(super) shape: Option<u32>,
 }
@@ -139,6 +140,8 @@ impl SlideText {
 
     pub(super) fn shape_paragraph(
         &self,
+        session: &Session<'_>,
+        page: PageNo,
         holder: Holder,
         shape: u32,
         paragraph: Option<BlockNo>,
@@ -150,22 +153,35 @@ impl SlideText {
             .into_iter()
             .filter(|&id| id == shape)
             .count();
-        match shapes {
-            0 => return Err(not_found(format!("No shape has the id {shape}"))),
-            1 => {}
-            count => {
-                return Err(EditError::new(
-                    EditErrorKind::AmbiguousLocator,
-                    format!("{count} shapes have the id {shape}"),
-                ));
-            }
-        }
         let mut found = self
             .paras
             .iter()
             .enumerate()
             .filter(|(_, para)| para.holder == holder && para.shape == Some(shape))
             .map(|(idx, _)| idx);
+        match shapes {
+            0 => return Err(not_found(format!("No shape has the id {shape}"))),
+            1 => {}
+            count => {
+                let mut error = EditError::new(
+                    EditErrorKind::AmbiguousLocator,
+                    format!("{count} shapes have the id {shape}"),
+                );
+                for idx in found {
+                    error = error.with_secondary(
+                        session.locator(block(page, idx)?)?,
+                        format!("A shape with the id {shape} holds this block"),
+                    );
+                }
+                if error.secondary().is_empty() {
+                    error = error.with_secondary(
+                        session.locator(Part::Page { page })?,
+                        format!("The slide has {count} shapes with the id {shape}"),
+                    );
+                }
+                return Err(error);
+            }
+        }
         match paragraph {
             None => Ok(found.collect()),
             Some(number) => found
@@ -174,6 +190,15 @@ impl SlideText {
                 .ok_or_else(|| not_found(format!("The shape {shape} has no paragraph {number}"))),
         }
     }
+}
+
+pub(super) fn block(page: PageNo, idx: usize) -> EditResult<Part> {
+    let block = idx
+        .checked_add(1)
+        .and_then(|number| u32::try_from(number).ok())
+        .and_then(BlockNo::new)
+        .ok_or_else(|| parse_error("The slide has too many paragraphs"))?;
+    Ok(Part::Block { page, block })
 }
 
 pub(super) fn paragraph_text(bytes: &[u8], range: Range<usize>) -> EditResult<String> {
@@ -216,6 +241,7 @@ fn paragraphs(tree: &Tree<'_>, holder: Holder) -> Vec<Para> {
         })
         .map(|idx| Para {
             holder,
+            node: idx,
             range: tree.outer(idx),
             shape: tree
                 .ancestors(idx)

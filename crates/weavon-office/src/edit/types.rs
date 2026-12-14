@@ -214,6 +214,7 @@ pub struct EditError {
     kind: EditErrorKind,
     message: String,
     loc: Option<Loc>,
+    secondary: Vec<(Loc, String)>,
 }
 
 impl EditError {
@@ -222,12 +223,25 @@ impl EditError {
             kind,
             message: message.into(),
             loc: None,
+            secondary: Vec::new(),
         }
     }
 
     pub(super) fn at(mut self, locator: Locator) -> Self {
         self.loc = Some(Loc::Locator(locator));
         self
+    }
+
+    pub(super) fn with_secondary(mut self, locator: Locator, label: impl Into<String>) -> Self {
+        self.secondary.push((Loc::Locator(locator), label.into()));
+        self
+    }
+
+    pub(super) fn in_output(self) -> Self {
+        EditError {
+            kind: EditErrorKind::VerifyFailed,
+            ..self
+        }
     }
 
     pub(super) fn in_source(mut self, source_id: &str) -> Self {
@@ -258,12 +272,22 @@ impl EditError {
         self.loc.as_ref()
     }
 
-    /// Returns the diagnostic of the error, with `loc` and, for a stale
-    /// input, the fix.
+    /// Returns the other parts of the input that the error names, each with
+    /// a label. For `E_AMBIGUOUS_LOCATOR`, these are the parts that the
+    /// locator or the name can select.
+    pub fn secondary(&self) -> &[(Loc, String)] {
+        &self.secondary
+    }
+
+    /// Returns the diagnostic of the error, with `loc`, the secondary parts
+    /// and, for a stale input, the fix.
     pub fn to_diagnostic_entry(&self) -> DiagnosticEntry {
         let mut entry = DiagnosticEntry::from(Diagnostic::error(self.code(), &self.message));
         if let Some(loc) = &self.loc {
             entry = entry.with_loc(loc.clone());
+        }
+        for (loc, label) in &self.secondary {
+            entry = entry.with_secondary_loc(loc.clone(), label.clone());
         }
         if self.kind == EditErrorKind::Stale {
             entry = entry.with_fix(DiagnosticFix::new(
@@ -284,6 +308,40 @@ impl std::error::Error for EditError {}
 
 pub(super) type EditResult<T> = Result<T, EditError>;
 
+pub(super) struct Budget {
+    limit: usize,
+    left: usize,
+}
+
+impl Budget {
+    pub(super) fn new(limits: &Limits) -> Self {
+        let bytes = limits.max_resource_size.min(limits.max_output_size);
+        let limit = usize::try_from(bytes).unwrap_or(usize::MAX);
+        Budget { limit, left: limit }
+    }
+
+    pub(super) fn left(&self) -> usize {
+        self.left
+    }
+
+    pub(super) fn take(&mut self, len: usize) -> EditResult<()> {
+        match self.left.checked_sub(len) {
+            Some(left) => {
+                self.left = left;
+                Ok(())
+            }
+            None => Err(self.exceeded()),
+        }
+    }
+
+    pub(super) fn exceeded(&self) -> EditError {
+        limit(format!(
+            "The edit makes more than {} bytes of new text",
+            self.limit
+        ))
+    }
+}
+
 pub(super) fn not_found(message: impl Into<String>) -> EditError {
     EditError::new(EditErrorKind::NotFound, message)
 }
@@ -294,6 +352,10 @@ pub(super) fn invalid_value(message: impl Into<String>) -> EditError {
 
 pub(super) fn unsupported(message: impl Into<String>) -> EditError {
     EditError::new(EditErrorKind::Unsupported, message)
+}
+
+pub(super) fn limit(message: impl Into<String>) -> EditError {
+    EditError::new(EditErrorKind::Limit, message)
 }
 
 pub(super) fn parse_error(message: impl Into<String>) -> EditError {

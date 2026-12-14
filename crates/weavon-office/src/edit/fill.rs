@@ -35,18 +35,32 @@ pub(super) fn placeholders(text: &str) -> Vec<Placeholder<'_>> {
     found
 }
 
-pub(super) fn substitute(text: &str, values: &dyn Fn(&str) -> Option<String>) -> String {
-    let mut out = String::with_capacity(text.len());
+pub(super) fn substitute<'v>(
+    text: &str,
+    values: &dyn Fn(&str) -> Option<&'v str>,
+    max_len: usize,
+) -> Option<String> {
+    let found: Vec<(Range<usize>, &str)> = placeholders(text)
+        .into_iter()
+        .filter_map(|placeholder| Some((placeholder.range, values(placeholder.key)?)))
+        .collect();
+    let removed: usize = found.iter().map(|(range, _)| range.len()).sum();
+    let added = found
+        .iter()
+        .fold(0_usize, |sum, (_, value)| sum.saturating_add(value.len()));
+    let len = (text.len() - removed).saturating_add(added);
+    if len > max_len {
+        return None;
+    }
+    let mut out = String::with_capacity(len);
     let mut kept = 0;
-    for placeholder in placeholders(text) {
-        if let Some(value) = values(placeholder.key) {
-            out.push_str(text.get(kept..placeholder.range.start).unwrap_or_default());
-            out.push_str(&value);
-            kept = placeholder.range.end;
-        }
+    for (range, value) in found {
+        out.push_str(text.get(kept..range.start).unwrap_or_default());
+        out.push_str(value);
+        kept = range.end;
     }
     out.push_str(text.get(kept..).unwrap_or_default());
-    out
+    Some(out)
 }
 
 pub(super) struct Tally<'v, V> {

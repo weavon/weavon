@@ -56,8 +56,13 @@ impl<'a> Parts<'a> {
         XmlPart::parse(name, bytes, &self.budget)
     }
 
-    pub(super) fn replace(&mut self, name: &str, bytes: Vec<u8>) -> EditResult<()> {
-        self.overlay.replace(name, bytes).map_err(archive_error)
+    pub(super) fn replace(&mut self, part: &XmlPart, bytes: Vec<u8>) -> EditResult<()> {
+        if bytes == part.bytes {
+            return Ok(());
+        }
+        self.overlay
+            .replace(part.name.as_str(), bytes)
+            .map_err(archive_error)
     }
 
     pub(super) fn add(&mut self, name: &str, bytes: Vec<u8>) -> EditResult<()> {
@@ -95,7 +100,11 @@ pub(super) struct Session<'a> {
 }
 
 impl<'a> Session<'a> {
-    pub(super) fn open(input: &'a [u8], options: &'a EditOptions) -> EditResult<Self> {
+    pub(super) fn open(
+        input: &'a [u8],
+        options: &'a EditOptions,
+        stale_at: Option<&Part>,
+    ) -> EditResult<Self> {
         let source = options.source_id();
         if let Some(page) = PageNo::new(1) {
             Locator::new(source, Part::Page { page }).map_err(|error| {
@@ -109,10 +118,16 @@ impl<'a> Session<'a> {
         if let Some(expected) = options.expected_sha256()
             && expected != digest
         {
-            return Err(EditError::new(
+            let error = EditError::new(
                 EditErrorKind::Stale,
                 format!("The source has the SHA-256 {digest}, not the expected {expected}"),
-            ));
+            );
+            return Err(
+                match stale_at.and_then(|part| Locator::new(source, part.clone()).ok()) {
+                    Some(locator) => error.at(locator),
+                    None => error,
+                },
+            );
         }
         Ok(Session {
             parts: Parts::open(input, options.limits())?,
@@ -133,7 +148,7 @@ impl<'a> Session<'a> {
         self,
         reader: &dyn BinaryReader,
         input: &[u8],
-        check: impl FnOnce(&[u8]) -> EditResult<()>,
+        check: impl FnOnce(&[u8], &Limits) -> EditResult<()>,
     ) -> EditResult<EditOutcome> {
         let Session {
             parts,
@@ -155,8 +170,9 @@ impl<'a> Session<'a> {
                 ),
             ));
         }
+        let output_limits = verify::output_limits(limits);
         let untouched_entries = verify::package(input, &written, limits, reader)?;
-        check(&written.bytes)?;
+        check(&written.bytes, &output_limits).map_err(EditError::in_output)?;
         let mut receipt = Receipt::new(
             base,
             revision(options.source_id(), Sha256Digest::of(&written.bytes)),

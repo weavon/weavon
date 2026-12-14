@@ -11,11 +11,11 @@ use crate::edit::{
 };
 use crate::{SheetValue, extract_sheet_values};
 
-const SALES: &str = "xl/worksheets/sheet1.xml";
+pub(super) const SALES: &str = "xl/worksheets/sheet1.xml";
 const DATA: &str = "xl/worksheets/sheet2.xml";
-const REPORT: &str = "xl/worksheets/sheet3.xml";
+pub(super) const REPORT: &str = "xl/worksheets/sheet3.xml";
 
-fn options() -> EditOptions {
+pub(super) fn options() -> EditOptions {
     EditOptions::new("book.xlsx")
 }
 
@@ -30,23 +30,23 @@ fn set(target: &str, values: Vec<Vec<CellValue>>) -> XlsxEdit {
     }
 }
 
-fn one(target: &str, value: CellValue) -> XlsxEdit {
+pub(super) fn one(target: &str, value: CellValue) -> XlsxEdit {
     set(target, vec![vec![value]])
 }
 
-fn text(value: &str) -> CellValue {
+pub(super) fn text(value: &str) -> CellValue {
     CellValue::Text(value.to_owned())
 }
 
-fn edit(bytes: &[u8], edit: &XlsxEdit) -> EditOutcome {
+pub(super) fn edit(bytes: &[u8], edit: &XlsxEdit) -> EditOutcome {
     edit_xlsx(bytes, edit, &options()).unwrap()
 }
 
-fn code(bytes: &[u8], edit: &XlsxEdit) -> &'static str {
+pub(super) fn code(bytes: &[u8], edit: &XlsxEdit) -> &'static str {
     edit_xlsx(bytes, edit, &options()).unwrap_err().code()
 }
 
-fn values(bytes: &[u8], sheet: &str) -> Vec<Vec<SheetValue>> {
+pub(super) fn values(bytes: &[u8], sheet: &str) -> Vec<Vec<SheetValue>> {
     extract_sheet_values(bytes, Some(sheet), None, None, None, &mut Context::pure())
         .unwrap()
         .rows
@@ -60,7 +60,7 @@ fn cell(bytes: &[u8], sheet: &str, row: usize, col: usize) -> SheetValue {
         .unwrap_or(SheetValue::Empty)
 }
 
-fn string(value: &str) -> SheetValue {
+pub(super) fn string(value: &str) -> SheetValue {
     SheetValue::String(value.to_owned())
 }
 
@@ -68,7 +68,7 @@ fn rows(at: u32, count: u32) -> (RowNo, NonZeroU32) {
     (RowNo::new(at).unwrap(), NonZeroU32::new(count).unwrap())
 }
 
-fn insert(sheet: &str, at: u32, count: u32) -> XlsxEdit {
+pub(super) fn insert(sheet: &str, at: u32, count: u32) -> XlsxEdit {
     let (at, count) = rows(at, count);
     XlsxEdit::InsertRows {
         sheet: sheet.to_owned(),
@@ -503,7 +503,7 @@ fn row_edits_refuse_content_that_names_rows() {
     );
 }
 
-fn fill_values(pairs: &[(&str, CellValue)]) -> BTreeMap<String, CellValue> {
+pub(super) fn fill_values(pairs: &[(&str, CellValue)]) -> BTreeMap<String, CellValue> {
     pairs
         .iter()
         .map(|(key, value)| ((*key).to_owned(), value.clone()))

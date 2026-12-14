@@ -9,7 +9,7 @@ use crate::edit::tree::{Tree, Vocab};
 use crate::edit::types::{CellValue, EditResult, invalid_value, parse_error, unsupported};
 
 /// Excel stores at most 32,767 characters in a cell.
-const MAX_TEXT_CHARS: usize = 32_767;
+pub(super) const MAX_TEXT_CHARS: usize = 32_767;
 /// Excel accepts a formula of at most 8,192 characters.
 const MAX_FORMULA_CHARS: usize = 8_192;
 
@@ -581,6 +581,15 @@ fn plan_row(
         let high = new_cols.iter().copied().chain([max]).max()?;
         ((low, high) != (min, max)).then(|| ("spans", format!("{low}:{high}")))
     });
+    if let Some(ext) = tree.child(row.node, Vocab::Spreadsheet, "extLst")
+        && !appended.is_empty()
+    {
+        let at = tree.outer(ext).start;
+        splices.push(Splice {
+            range: at..at,
+            bytes: std::mem::take(&mut appended),
+        });
+    }
     if !appended.is_empty() || spans.is_some() {
         splices.extend(markup::extend(tree, row.node, spans.as_slice(), &appended)?);
     }

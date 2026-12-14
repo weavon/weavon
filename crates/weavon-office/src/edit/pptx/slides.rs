@@ -7,7 +7,7 @@ use weavon_core::revision::{AddressMove, EditChange};
 
 use super::deck::{Deck, SlideText};
 use crate::edit::markup::{self, Item};
-use crate::edit::opc::{ContentTypes, Rels, relationship, retarget};
+use crate::edit::opc::{ContentTypes, Rels, owner_of, relationship, retarget};
 use crate::edit::session::{Parts, Session, text_digest};
 use crate::edit::tree::{Tree, Vocab};
 use crate::edit::types::{EditResult, invalid_value, parse_error, unsupported, verify_failed};
@@ -22,6 +22,7 @@ enum CopyRule {
 const COPY_RULES: &[(&str, CopyRule)] = &[
     ("notesSlide", CopyRule::CopyNotes),
     ("chart", CopyRule::Refuse),
+    ("chartEx", CopyRule::Refuse),
     ("chartUserShapes", CopyRule::Refuse),
     ("diagramData", CopyRule::Refuse),
     ("diagramLayout", CopyRule::Refuse),
@@ -34,6 +35,8 @@ const COPY_RULES: &[(&str, CopyRule)] = &[
     ("control", CopyRule::Refuse),
     ("ctrlProp", CopyRule::Refuse),
     ("activeXControl", CopyRule::Refuse),
+    ("vmlDrawing", CopyRule::Refuse),
+    ("tags", CopyRule::Refuse),
 ];
 
 fn copy_rule(kind: &str) -> CopyRule {
@@ -103,16 +106,7 @@ pub(super) fn duplicate(
     }
     let parts = &mut session.parts;
     let rels = Rels::load(parts, &slide.path)?;
-    if let Some(rel) = rels
-        .list
-        .iter()
-        .find(|rel| copy_rule(&rel.kind) == CopyRule::Refuse)
-    {
-        return Err(unsupported(format!(
-            "Slide {source} has a part of the type {} that belongs to one slide",
-            rel.kind
-        )));
-    }
+    refuse_own_parts(&rels, &format!("Slide {source}"))?;
     let new_path = fresh_name(parts, &slide.path, "slide")?;
     let types = ContentTypes::load(parts)?;
     let mut type_edits: Vec<Splice> = types.add_like(&slide.path, &new_path).into_iter().collect();
@@ -138,12 +132,12 @@ pub(super) fn duplicate(
     }
     replace_types(parts, &types, type_edits)?;
 
-    let rel_id = deck.rels.fresh_id();
+    let rel_id = deck.rels.fresh_id()?;
     let source_rel = deck
         .rels
         .get(&slide.rel_id)
         .ok_or_else(|| parse_error("The slide has no relationship"))?;
-    let rels_bytes = deck.rels.edited(|tree| {
+    deck.rels.edit(parts, |tree| {
         let at = tree.outer(source_rel.node).end;
         let target = retarget(&source_rel.target, &new_path);
         vec![Splice {
@@ -151,7 +145,6 @@ pub(super) fn duplicate(
             bytes: relationship(tree, &rel_id, &source_rel.kind, &target),
         }]
     })?;
-    parts.replace(&deck.rels.path(), rels_bytes)?;
 
     let id = deck
         .slides
@@ -179,16 +172,14 @@ pub(super) fn duplicate(
     )?;
     let mut order: Vec<Item> = (0..count).map(Item::Existing).collect();
     order.insert(at, Item::New(element));
-    let mut ids: Vec<u32> = deck.slides.iter().map(|slide| slide.id).collect();
-    ids.insert(at, id);
+    let previous = at
+        .checked_sub(1)
+        .and_then(|idx| deck.slides.get(idx))
+        .map(|slide| slide.id);
     let mut edits = vec![list_edit(&tree, deck, order)];
-    edits.extend(section_edits(&tree, |section| {
-        if let Some(found) = section.iter().position(|&known| known == slide.id) {
-            section.insert(found + 1, id);
-        }
-    }));
+    edits.extend(place_in_sections(&tree, id, previous));
     let bytes = markup::apply(&deck.presentation.bytes, edits)?;
-    session.parts.replace(&deck.presentation.name, bytes)?;
+    session.parts.replace(&deck.presentation, bytes)?;
 
     let mut paths: Vec<String> = deck.slides.iter().map(|slide| slide.path.clone()).collect();
     paths.insert(at, new_path);
@@ -223,13 +214,14 @@ pub(super) fn delete(session: &mut Session<'_>, deck: &Deck, page: PageNo) -> Ed
     for name in others {
         let owner = owner_of(&name);
         let links = Rels::load(parts, &owner)?;
-        if links
+        if let Some(target) = links
             .list
             .iter()
-            .any(|rel| links.target(rel).as_deref() == Some(slide.path.as_str()))
+            .filter_map(|rel| links.target(rel))
+            .find(|target| *target == slide.path || notes.as_ref() == Some(target))
         {
             return Err(unsupported(format!(
-                "The part {owner} links to slide {page}"
+                "The part {owner} links to {target}, which goes with slide {page}"
             )));
         }
     }
@@ -250,10 +242,8 @@ pub(super) fn delete(session: &mut Session<'_>, deck: &Deck, page: PageNo) -> Ed
         .rels
         .get(&slide.rel_id)
         .ok_or_else(|| parse_error("The slide has no relationship"))?;
-    let rels_bytes = deck
-        .rels
-        .edited(|tree| vec![markup::remove(tree, rel.node)])?;
-    parts.replace(&deck.rels.path(), rels_bytes)?;
+    deck.rels
+        .edit(parts, |tree| vec![markup::remove(tree, rel.node)])?;
 
     let tree = deck.presentation.tree();
     let at = position(page);
@@ -267,7 +257,7 @@ pub(super) fn delete(session: &mut Session<'_>, deck: &Deck, page: PageNo) -> Ed
     }));
     edits.extend(custom_show_edits(&tree, &slide.rel_id));
     let bytes = markup::apply(&deck.presentation.bytes, edits)?;
-    session.parts.replace(&deck.presentation.name, bytes)?;
+    session.parts.replace(&deck.presentation, bytes)?;
 
     let locator = session.locator(Part::Page { page })?;
     session.changes.push(EditChange::Removed {
@@ -304,30 +294,19 @@ pub(super) fn move_slide(
     let mut indices: Vec<usize> = (0..deck.slides.len()).collect();
     let taken = indices.remove(from);
     indices.insert(at, taken);
-    let previous = at
-        .checked_sub(1)
-        .and_then(|idx| indices.get(idx))
-        .and_then(|&idx| deck.slides.get(idx))
-        .map(|slide| slide.id);
-    let tree = deck.presentation.tree();
-    let order: Vec<Item> = indices.iter().copied().map(Item::Existing).collect();
-    let mut edits = vec![list_edit(&tree, deck, order)];
-    let mut first = true;
-    edits.extend(section_edits(&tree, |section| {
-        section.retain(|&known| known != slide.id);
-        match previous {
-            Some(previous) => {
-                if let Some(found) = section.iter().position(|&known| known == previous) {
-                    section.insert(found + 1, slide.id);
-                }
-            }
-            None if first => section.insert(0, slide.id),
-            None => {}
-        }
-        first = false;
-    }));
-    let bytes = markup::apply(&deck.presentation.bytes, edits)?;
-    session.parts.replace(&deck.presentation.name, bytes)?;
+    if from != at {
+        let previous = at
+            .checked_sub(1)
+            .and_then(|idx| indices.get(idx))
+            .and_then(|&idx| deck.slides.get(idx))
+            .map(|slide| slide.id);
+        let tree = deck.presentation.tree();
+        let order: Vec<Item> = indices.iter().copied().map(Item::Existing).collect();
+        let mut edits = vec![list_edit(&tree, deck, order)];
+        edits.extend(place_in_sections(&tree, slide.id, previous));
+        let bytes = markup::apply(&deck.presentation.bytes, edits)?;
+        session.parts.replace(&deck.presentation, bytes)?;
+    }
     let moves = indices
         .iter()
         .enumerate()
@@ -403,6 +382,23 @@ fn section_lists(tree: &Tree<'_>) -> Vec<(usize, Vec<u32>)> {
         .collect()
 }
 
+fn place_in_sections(tree: &Tree<'_>, id: u32, previous: Option<u32>) -> Vec<Splice> {
+    let mut first = true;
+    section_edits(tree, |section| {
+        section.retain(|&known| known != id);
+        match previous {
+            Some(previous) => {
+                if let Some(found) = section.iter().position(|&known| known == previous) {
+                    section.insert(found + 1, id);
+                }
+            }
+            None if first => section.insert(0, id),
+            None => {}
+        }
+        first = false;
+    })
+}
+
 fn section_edits(tree: &Tree<'_>, mut change: impl FnMut(&mut Vec<u32>)) -> Vec<Splice> {
     let mut edits = Vec::new();
     for (list, old) in section_lists(tree) {
@@ -442,13 +438,28 @@ fn custom_show_edits(tree: &Tree<'_>, rel_id: &str) -> Vec<Splice> {
         .collect()
 }
 
+fn refuse_own_parts(rels: &Rels, what: &str) -> EditResult<()> {
+    match rels
+        .list
+        .iter()
+        .find(|rel| copy_rule(&rel.kind) == CopyRule::Refuse)
+    {
+        Some(rel) => Err(unsupported(format!(
+            "{what} has a part of the type {} that belongs to one slide",
+            rel.kind
+        ))),
+        None => Ok(()),
+    }
+}
+
 fn copy_notes(parts: &mut Parts<'_>, notes: &str, slide: &str) -> EditResult<String> {
+    let rels = Rels::load(parts, notes)?;
+    refuse_own_parts(&rels, &format!("The notes slide {notes}"))?;
     let path = fresh_name(parts, notes, "notesSlide")?;
     let bytes = parts
         .read(notes)?
         .ok_or_else(|| parse_error(format!("The package has no part {notes}")))?;
     parts.add(&path, bytes)?;
-    let rels = Rels::load(parts, notes)?;
     if let Some(rels_part) = &rels.part {
         let tree = rels_part.tree();
         let edits = rels
@@ -472,9 +483,11 @@ fn replace_types(
         return Ok(());
     }
     let bytes = markup::apply(&types.part.bytes, edits)?;
-    parts.replace(&types.part.name, bytes)
+    parts.replace(&types.part, bytes)
 }
 
+/// OPC part names do not differ only in the case of ASCII letters, so the
+/// comparison ignores it.
 fn fresh_name(parts: &Parts<'_>, like: &str, stem: &str) -> EditResult<String> {
     let folder = like.rsplit_once('/').map_or("", |(folder, _)| folder);
     let prefix = if folder.is_empty() {
@@ -482,25 +495,26 @@ fn fresh_name(parts: &Parts<'_>, like: &str, stem: &str) -> EditResult<String> {
     } else {
         format!("{folder}/{stem}")
     };
+    let lower = prefix.to_ascii_lowercase();
+    let number = |name: &String| {
+        let name = name.to_ascii_lowercase();
+        let owner = match name.strip_suffix(".rels") {
+            Some(_) => owner_of(&name),
+            None => name,
+        };
+        owner
+            .strip_prefix(&lower)?
+            .strip_suffix(".xml")?
+            .parse::<u64>()
+            .ok()
+    };
     let next = parts
         .names()
         .iter()
-        .filter_map(|name| {
-            name.strip_prefix(&prefix)?
-                .strip_suffix(".xml")?
-                .parse::<u64>()
-                .ok()
-        })
+        .filter_map(number)
         .max()
         .unwrap_or(0)
         .checked_add(1)
         .ok_or_else(|| unsupported("The package has no free part name"))?;
     Ok(format!("{prefix}{next}.xml"))
-}
-
-fn owner_of(rels: &str) -> String {
-    let (folder, file) = rels.rsplit_once('/').unwrap_or(("", rels));
-    let owner_folder = folder.strip_suffix("_rels").unwrap_or(folder);
-    let owner_file = file.strip_suffix(".rels").unwrap_or(file);
-    format!("{owner_folder}{owner_file}")
 }

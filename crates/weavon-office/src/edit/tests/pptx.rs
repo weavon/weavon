@@ -15,10 +15,10 @@ use crate::edit::{
     fill_pptx,
 };
 
-const SLIDE1: &str = "ppt/slides/slide1.xml";
-const NOTES1: &str = "ppt/notesSlides/notesSlide1.xml";
+pub(super) const SLIDE1: &str = "ppt/slides/slide1.xml";
+pub(super) const NOTES1: &str = "ppt/notesSlides/notesSlide1.xml";
 
-fn paras(bytes: &[u8], name: &str) -> Vec<String> {
+pub(super) fn paras(bytes: &[u8], name: &str) -> Vec<String> {
     let xml = part(bytes, name);
     let mut out = Vec::new();
     let mut rest = xml.as_str();
@@ -65,7 +65,7 @@ fn paras(bytes: &[u8], name: &str) -> Vec<String> {
     out
 }
 
-fn slide_ids(bytes: &[u8]) -> Vec<u32> {
+pub(super) fn slide_ids(bytes: &[u8]) -> Vec<u32> {
     let xml = part(bytes, "ppt/presentation.xml");
     let list = &xml[xml.find("<p:sldIdLst").unwrap()..xml.find("</p:sldIdLst>").unwrap()];
     list.split("<p:sldId id=\"")
@@ -74,18 +74,18 @@ fn slide_ids(bytes: &[u8]) -> Vec<u32> {
         .collect()
 }
 
-fn set(target: Part, text: &str) -> PptxEdit {
+pub(super) fn set(target: Part, text: &str) -> PptxEdit {
     PptxEdit::SetText {
         target: TextTarget::Part(target),
         text: text.to_owned(),
     }
 }
 
-fn edit(bytes: &[u8], edit: &PptxEdit) -> EditOutcome {
+pub(super) fn edit(bytes: &[u8], edit: &PptxEdit) -> EditOutcome {
     edit_pptx(bytes, edit, &options()).unwrap()
 }
 
-fn code(bytes: &[u8], edit: &PptxEdit) -> &'static str {
+pub(super) fn code(bytes: &[u8], edit: &PptxEdit) -> &'static str {
     edit_pptx(bytes, edit, &options()).unwrap_err().code()
 }
 

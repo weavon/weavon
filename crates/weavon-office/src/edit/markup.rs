@@ -1,7 +1,7 @@
 use std::ops::Range;
 
 use weavon_archive::xml::{
-    Splice, Splices, escape_xml_attr, escape_xml_text, first_invalid_xml_char,
+    Splice, Splices, escape_xml_text, escape_xml_text_apos, first_invalid_xml_char,
 };
 
 use super::tree::Tree;
@@ -20,9 +20,10 @@ pub(super) fn text(text: &str) -> String {
     out
 }
 
+/// The value can go into an attribute in either quote.
 pub(super) fn attr(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
-    escape_xml_attr(value, &mut out);
+    escape_xml_text_apos(value, &mut out);
     out
 }
 
@@ -163,18 +164,32 @@ pub(super) fn element_with(
     idx: usize,
     values: &[(&str, String)],
 ) -> EditResult<Vec<u8>> {
-    let outer = tree.outer(idx);
     let edits = values
         .iter()
-        .map(|(name, value)| {
-            let splice = set_attr(tree, idx, name, value);
-            Splice {
-                range: splice.range.start - outer.start..splice.range.end - outer.start,
-                bytes: splice.bytes,
-            }
-        })
+        .map(|(name, value)| set_attr(tree, idx, name, value))
         .collect();
-    apply(tree.slice(outer), edits)
+    apply_within(tree, tree.outer(idx), edits)
+}
+
+pub(super) fn apply_within(
+    tree: &Tree<'_>,
+    range: Range<usize>,
+    edits: Vec<Splice>,
+) -> EditResult<Vec<u8>> {
+    let shift = |at: usize| {
+        at.checked_sub(range.start)
+            .ok_or_else(|| parse_error("An edit is outside its element"))
+    };
+    let edits = edits
+        .into_iter()
+        .map(|splice| {
+            Ok(Splice {
+                range: shift(splice.range.start)?..shift(splice.range.end)?,
+                bytes: splice.bytes,
+            })
+        })
+        .collect::<EditResult<_>>()?;
+    apply(tree.slice(range), edits)
 }
 
 fn opened(tree: &Tree<'_>, idx: usize, tag: &[u8], content: &[u8]) -> Vec<u8> {

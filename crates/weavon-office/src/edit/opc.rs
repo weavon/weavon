@@ -4,7 +4,7 @@ use weavon_archive::xml::Splice;
 use super::markup;
 use super::session::Parts;
 use super::tree::{Tree, Vocab, XmlPart};
-use super::types::{EditResult, parse_error};
+use super::types::{EditResult, parse_error, unsupported};
 
 pub(super) const CONTENT_TYPES: &str = "[Content_Types].xml";
 
@@ -85,32 +85,37 @@ impl Rels {
             .find_map(|rel| Some((rel, self.target(rel)?)))
     }
 
-    pub(super) fn fresh_id(&self) -> String {
+    pub(super) fn fresh_id(&self) -> EditResult<String> {
         let next = self
             .list
             .iter()
             .filter_map(|rel| rel.id.strip_prefix("rId")?.parse::<u64>().ok())
             .max()
-            .map_or(1, |max| max.saturating_add(1));
-        let mut number = next;
-        loop {
-            let id = format!("rId{number}");
-            if self.get(&id).is_none() {
-                return id;
-            }
-            number = number.saturating_add(1);
-        }
+            .and_then(|max| max.checked_add(1))
+            .unwrap_or(1);
+        (next..=u64::MAX)
+            .chain(1..next)
+            .map(|number| format!("rId{number}"))
+            .find(|id| self.get(id).is_none())
+            .ok_or_else(|| {
+                unsupported(format!(
+                    "The part {} has no free relationship id",
+                    self.owner
+                ))
+            })
     }
 
-    pub(super) fn edited(
+    pub(super) fn edit(
         &self,
+        parts: &mut Parts<'_>,
         edit: impl FnOnce(&Tree<'_>) -> Vec<Splice>,
-    ) -> EditResult<Vec<u8>> {
+    ) -> EditResult<()> {
         let part = self
             .part
             .as_ref()
             .ok_or_else(|| parse_error(format!("The part {} has no relationships", self.owner)))?;
-        markup::apply(&part.bytes, edit(&part.tree()))
+        let bytes = markup::apply(&part.bytes, edit(&part.tree()))?;
+        parts.replace(part, bytes)
     }
 }
 
@@ -123,6 +128,13 @@ pub(super) fn relationship(tree: &Tree<'_>, id: &str, kind: &str, target: &str) 
         markup::attr(target)
     )
     .into_bytes()
+}
+
+pub(super) fn owner_of(rels: &str) -> String {
+    let (folder, file) = rels.rsplit_once('/').unwrap_or(("", rels));
+    let owner_folder = folder.strip_suffix("_rels").unwrap_or(folder);
+    let owner_file = file.strip_suffix(".rels").unwrap_or(file);
+    format!("{owner_folder}{owner_file}")
 }
 
 pub(super) fn retarget(target: &str, path: &str) -> String {

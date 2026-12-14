@@ -1,6 +1,7 @@
 use weavon_archive::xml::Splice;
+use weavon_core::locator::{ColNo, RowNo};
 
-use super::sheet::{Area, item_text};
+use super::sheet::{Area, cell_at, item_text};
 use crate::edit::markup;
 use crate::edit::opc::{ContentTypes, Rels};
 use crate::edit::session::{Parts, Session};
@@ -74,7 +75,12 @@ impl Book {
         })
     }
 
-    pub(super) fn sheet(&self, name: &str) -> EditResult<&SheetRef> {
+    pub(super) fn sheet(
+        &self,
+        session: &Session<'_>,
+        name: &str,
+        ambiguity_area: Option<Area>,
+    ) -> EditResult<&SheetRef> {
         let found = match self.sheets.iter().find(|sheet| sheet.name == name) {
             Some(sheet) => sheet,
             None => {
@@ -86,10 +92,26 @@ impl Book {
                 match (matches.next(), matches.next()) {
                     (Some(sheet), None) => sheet,
                     (Some(_), Some(_)) => {
-                        return Err(EditError::new(
+                        let mut error = EditError::new(
                             EditErrorKind::AmbiguousLocator,
                             format!("More than one sheet has the name {name:?} in other case"),
-                        ));
+                        );
+                        let area = ambiguity_area.or_else(|| {
+                            Area::new(cell_at(1, 1)?, cell_at(ColNo::MAX, RowNo::MAX)?)
+                        });
+                        for sheet in self
+                            .sheets
+                            .iter()
+                            .filter(|sheet| sheet.name.to_lowercase() == lower)
+                        {
+                            if let Some(locator) = area
+                                .and_then(|area| session.locator(area.part(&sheet.name).ok()?).ok())
+                            {
+                                error = error
+                                    .with_secondary(locator, format!("The sheet {:?}", sheet.name));
+                            }
+                        }
+                        return Err(error);
                     }
                     (None, _) => {
                         let names: Vec<&str> = self
@@ -113,7 +135,11 @@ impl Book {
         Ok(found)
     }
 
-    pub(super) fn defined(&self, name: &str) -> EditResult<(&SheetRef, Area)> {
+    pub(super) fn defined(
+        &self,
+        session: &Session<'_>,
+        name: &str,
+    ) -> EditResult<(&SheetRef, Area)> {
         let tree = self.workbook.tree();
         let names: Vec<(bool, String)> = tree
             .find(Vocab::Spreadsheet, "definedName")
@@ -131,19 +157,32 @@ impl Book {
             .filter(|(global, _)| *global)
             .map(|(_, text)| text)
             .collect();
-        let chosen = match (global.as_slice(), names.as_slice()) {
-            ([one], _) => *one,
-            ([], [(_, one)]) => one,
-            ([], []) => {
+        let candidates = if global.is_empty() {
+            names.iter().map(|(_, text)| text).collect()
+        } else {
+            global
+        };
+        let chosen = match candidates.as_slice() {
+            [one] => *one,
+            [] => {
                 return Err(not_found(format!(
                     "The workbook has no defined name {name:?}"
                 )));
             }
             _ => {
-                return Err(EditError::new(
+                let mut error = EditError::new(
                     EditErrorKind::AmbiguousLocator,
                     format!("More than one sheet defines the name {name:?}"),
-                ));
+                );
+                for text in candidates {
+                    if let Some(locator) = parse_reference(text)
+                        .and_then(|(sheet, area)| session.locator(area.part(&sheet).ok()?).ok())
+                    {
+                        error =
+                            error.with_secondary(locator, format!("The name {name:?} is {text:?}"));
+                    }
+                }
+                return Err(error);
             }
         };
         let (sheet, area) = parse_reference(chosen).ok_or_else(|| {
@@ -151,7 +190,18 @@ impl Book {
                 "The defined name {name:?} is {chosen:?}, not one cell range of one sheet"
             ))
         })?;
-        Ok((self.sheet(&sheet)?, area))
+        Ok((self.sheet(session, &sheet, Some(area))?, area))
+    }
+
+    pub(super) fn has_formulas(&self, parts: &mut Parts<'_>) -> EditResult<bool> {
+        for sheet in self.sheets.iter().filter(|sheet| sheet.worksheet) {
+            let part = parts.xml(&sheet.path)?;
+            let tree = part.tree();
+            if tree.find(Vocab::Spreadsheet, "f").next().is_some() {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     pub(super) fn strings(&self, parts: &mut Parts<'_>) -> EditResult<Vec<String>> {
@@ -196,29 +246,38 @@ fn parse_reference(text: &str) -> Option<(String, Area)> {
             (sheet.to_owned(), area)
         }
     };
-    if sheet.is_empty() || sheet.contains(['[', ']']) {
+    if sheet.is_empty() || sheet.contains([':', '\\', '/', '?', '*', '[', ']']) {
         return None;
     }
     Some((sheet, Area::parse(area)?))
 }
 
-/// The calculation chain lists the formula cells, so a formula edit makes
-/// it stale. `fullCalcOnLoad` makes a spreadsheet program compute each
-/// formula when it opens the workbook.
-pub(super) fn recalculate(session: &mut Session<'_>, book: &Book) -> EditResult<()> {
-    if let Some((rel, path)) = book.rels.first("calcChain") {
+/// A cell edit makes the cached values of formulas stale, and
+/// `fullCalcOnLoad` makes a spreadsheet program compute each formula when it
+/// opens the workbook. The calculation chain lists the formula cells, so a
+/// formula that the edit writes or removes, `formulas_changed`, also makes
+/// the chain stale.
+pub(super) fn recalculate(
+    session: &mut Session<'_>,
+    book: &Book,
+    formulas_changed: bool,
+) -> EditResult<()> {
+    let chain = book.rels.first("calcChain");
+    if !formulas_changed && chain.is_none() && !book.has_formulas(&mut session.parts)? {
+        return Ok(());
+    }
+    if let Some((rel, path)) = chain.filter(|_| formulas_changed) {
         let types = ContentTypes::load(&mut session.parts)?;
         if session.parts.has(&path) {
             session.parts.remove(&path)?;
         }
         if let Some(splice) = types.remove(&path) {
             let bytes = markup::apply(&types.part.bytes, vec![splice])?;
-            session.parts.replace(&types.part.name, bytes)?;
+            session.parts.replace(&types.part, bytes)?;
         }
-        let bytes = book
-            .rels
-            .edited(|tree| vec![markup::remove(tree, rel.node)])?;
-        session.parts.replace(&book.rels.path(), bytes)?;
+        book.rels.edit(&mut session.parts, |tree| {
+            vec![markup::remove(tree, rel.node)]
+        })?;
     }
     let tree = book.workbook.tree();
     let splice = match tree.child(0, Vocab::Spreadsheet, "calcPr") {
@@ -244,5 +303,5 @@ pub(super) fn recalculate(session: &mut Session<'_>, book: &Book) -> EditResult<
         }
     };
     let bytes = markup::apply(&book.workbook.bytes, vec![splice])?;
-    session.parts.replace(&book.workbook.name, bytes)
+    session.parts.replace(&book.workbook, bytes)
 }

@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::num::NonZeroU32;
 
-use weavon_core::locator::{Cell, FormatFamily, Part, RowNo};
+use weavon_core::locator::{Cell, FormatFamily, Locator, Part, RowNo};
 use weavon_core::revision::EditChange;
 
 use super::fill::Tally;
@@ -71,11 +71,12 @@ pub enum XlsxEdit {
 /// Applies `edit` to the XLSX file `bytes`.
 ///
 /// The edit changes only the parts that it must change, and copies each
-/// other archive entry byte for byte. A formula that the edit writes or
-/// removes also removes the calculation chain and makes a spreadsheet
-/// program compute the formulas when it opens the file. A row edit refuses
-/// a workbook with content that names cells by row, such as a formula, a
-/// table or a chart, because it does not rewrite those references.
+/// other archive entry byte for byte. A cell edit in a workbook with
+/// formulas makes a spreadsheet program compute the formulas when it opens
+/// the file. A formula that the edit writes or removes also removes the
+/// calculation chain. A row edit refuses a workbook with content that names
+/// cells by row, such as a formula, a table or a chart, because it does not
+/// rewrite those references.
 ///
 /// # Errors
 ///
@@ -111,24 +112,33 @@ pub fn fill_xlsx(
 }
 
 fn apply(bytes: &[u8], edit: &XlsxEdit, options: &EditOptions) -> EditResult<EditOutcome> {
-    let mut session = Session::open(bytes, options)?;
+    let target = match edit {
+        XlsxEdit::SetCells {
+            target: CellTarget::Part(part),
+            ..
+        } => Some(part),
+        _ => None,
+    };
+    let mut session = Session::open(bytes, options, target)?;
     let book = Book::open(&mut session.parts)?;
-    let limits = *options.limits();
     let (sheet, row_edit) = match edit {
         XlsxEdit::SetCells { target, values } => {
             let located = match target {
                 CellTarget::Part(part) => session.locator(part.clone()).ok(),
                 CellTarget::Name(_) => None,
             };
-            let at = |error: EditError| match &located {
+            let at = |error: EditError, located: &Option<Locator>| match located {
                 Some(locator) => error.at(locator.clone()),
                 None => error,
             };
-            let (sheet, area) = resolve(&book, target).map_err(at)?;
+            let (sheet, area) =
+                resolve(&session, &book, target).map_err(|error| at(error, &located))?;
             let sheet = sheet.clone();
-            let written = set_cells(&mut session, &book, &sheet, area, values).map_err(at)?;
-            return session.finish(&XlsxReader, bytes, |output| {
-                check_cells(output, &limits, &[written])
+            let located = located.or_else(|| session.locator(area.part(&sheet.name).ok()?).ok());
+            let written = set_cells(&mut session, &book, &sheet, area, values)
+                .map_err(|error| at(error, &located))?;
+            return session.finish(&XlsxReader, bytes, |output, limits| {
+                check_cells(output, limits, &[written])
             });
         }
         XlsxEdit::InsertRows { sheet, at, count } => (
@@ -146,10 +156,10 @@ fn apply(bytes: &[u8], edit: &XlsxEdit, options: &EditOptions) -> EditResult<Edi
             },
         ),
     };
-    let sheet = book.sheet(sheet)?.clone();
+    let sheet = book.sheet(&session, sheet, None)?.clone();
     let rows = rows::apply(&mut session, &book, &sheet, row_edit)?;
-    session.finish(&XlsxReader, bytes, |output| {
-        rows::check(output, &limits, &rows)
+    session.finish(&XlsxReader, bytes, |output, limits| {
+        rows::check(output, limits, &rows)
     })
 }
 
@@ -159,10 +169,10 @@ fn fill(
     mode: FillMode,
     options: &EditOptions,
 ) -> EditResult<EditOutcome> {
-    let mut session = Session::open(bytes, options)?;
+    let mut session = Session::open(bytes, options, None)?;
     let book = Book::open(&mut session.parts)?;
     let mut tally = Tally::new(values);
-    let plans = template::plan(&mut session.parts, &book, &mut tally)?;
+    let plans = template::plan(&mut session.parts, &book, &mut tally, options.limits())?;
     session.fill = Some(tally.finish(mode)?);
     let mut written = Vec::new();
     for (sheet, writes) in plans {
@@ -179,16 +189,20 @@ fn fill(
         }
         written.push(cells);
     }
-    if written.iter().any(|cells| cells.formulas) {
-        book::recalculate(&mut session, &book)?;
+    if !written.is_empty() {
+        let formulas = written.iter().any(|cells| cells.formulas);
+        book::recalculate(&mut session, &book, formulas)?;
     }
-    let limits = *options.limits();
-    session.finish(&XlsxReader, bytes, |output| {
-        check_cells(output, &limits, &written)
+    session.finish(&XlsxReader, bytes, |output, limits| {
+        check_cells(output, limits, &written)
     })
 }
 
-fn resolve<'b>(book: &'b Book, target: &CellTarget) -> EditResult<(&'b SheetRef, Area)> {
+fn resolve<'b>(
+    session: &Session<'_>,
+    book: &'b Book,
+    target: &CellTarget,
+) -> EditResult<(&'b SheetRef, Area)> {
     match target {
         CellTarget::Part(part) => {
             part.check_family(FormatFamily::Spreadsheet)
@@ -201,9 +215,13 @@ fn resolve<'b>(book: &'b Book, target: &CellTarget) -> EditResult<(&'b SheetRef,
                     format!("A cell edit takes a range `SHEET/CELL:CELL`, not `{part}`"),
                 ));
             };
-            Ok((book.sheet(range.sheet().as_str())?, Area::of(range)))
+            let area = Area::of(range);
+            Ok((
+                book.sheet(session, range.sheet().as_str(), Some(area))?,
+                area,
+            ))
         }
-        CellTarget::Name(name) => book.defined(name),
+        CellTarget::Name(name) => book.defined(session, name),
     }
 }
 
@@ -238,9 +256,7 @@ fn set_cells(
         }
     }
     let written = write_cells(session, book, sheet, &writes)?;
-    if written.formulas {
-        book::recalculate(session, book)?;
-    }
+    book::recalculate(session, book, written.formulas)?;
     let grid_text = |pick: fn(&CellChange) -> &Shown| {
         let lines: Vec<String> = written
             .cells
@@ -312,7 +328,7 @@ fn write_cells(
         });
     }
     let bytes = super::markup::apply(&part.bytes, sheet::plan(&tree, &grid, writes)?)?;
-    session.parts.replace(&sheet.path, bytes)?;
+    session.parts.replace(&part, bytes)?;
     Ok(Written {
         path: sheet.path.clone(),
         cells,

@@ -5,7 +5,11 @@ use weavon_core::locator::{BlockNo, Locator, PageNo, Part};
 
 use super::{EditOptions, EditOutcome};
 
+mod diagnostics;
 mod pptx;
+mod sheets;
+mod slides;
+mod text;
 mod verify;
 mod xlsx;
 

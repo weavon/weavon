@@ -1,11 +1,11 @@
 use weavon_archive::xml::Splice;
-use weavon_core::locator::{ColNo, Part, RowNo};
+use weavon_core::locator::{Cell, ColNo, Part, RowNo};
 use weavon_core::revision::{AddressMove, EditChange, Sha256Digest};
 
 use super::book::{Book, SheetRef};
 use super::sheet::{Area, Grid, RowAt, cell_at};
 use crate::edit::markup;
-use crate::edit::opc::Rels;
+use crate::edit::opc::{Rels, owner_of};
 use crate::edit::session::{Parts, Session, text_digest};
 use crate::edit::tree::{Tree, Vocab};
 use crate::edit::types::{EditResult, invalid_value, parse_error, unsupported, verify_failed};
@@ -37,6 +37,8 @@ const ROW_BOUND: &[&str] = &[
 const ROW_FREE_RELS: &[&str] = &["printerSettings", "image"];
 
 const FORMULAS: &[&str] = &["f", "formula", "formula1", "formula2"];
+
+const CHART_RELS: &[&str] = &["chart", "chartEx", "chartsheet"];
 
 #[derive(Debug, Clone, Copy)]
 pub(super) enum RowEdit {
@@ -179,9 +181,9 @@ pub(super) fn apply(
             ));
         }
     }
-    splices.extend(area_edits(&tree, edit));
+    splices.extend(area_edits(&tree, edit)?);
     let bytes = markup::apply(&part.bytes, splices)?;
-    session.parts.replace(&sheet.path, bytes)?;
+    session.parts.replace(&part, bytes)?;
     record(session, sheet, edit, last, &removed, &moved)?;
     Ok(NewRows {
         path: sheet.path.clone(),
@@ -189,20 +191,32 @@ pub(super) fn apply(
     })
 }
 
-fn area_edits(tree: &Tree<'_>, edit: RowEdit) -> Vec<Splice> {
+fn area_edits(tree: &Tree<'_>, edit: RowEdit) -> EditResult<Vec<Splice>> {
     let mut splices = Vec::new();
     if let Some(dimension) = tree.child(0, Vocab::Spreadsheet, "dimension")
         && let Some(old) = tree.attr(dimension, "ref").and_then(Area::parse)
     {
-        let new = edit
-            .area(old)
-            .map_or_else(|| "A1".to_owned(), |area| area.to_string());
+        let new = match edit {
+            RowEdit::Insert { .. } => {
+                let moved = |cell: Cell| {
+                    let row = edit
+                        .map(cell.row.get())
+                        .map_or(RowNo::MAX, |row| row.min(RowNo::MAX));
+                    cell_at(cell.col.get(), row)
+                };
+                moved(old.from())
+                    .zip(moved(old.to()))
+                    .and_then(|(from, to)| Area::new(from, to))
+            }
+            RowEdit::Delete { .. } => edit.area(old),
+        }
+        .map_or_else(|| "A1".to_owned(), |area| area.to_string());
         if new != old.to_string() {
             splices.push(markup::set_attr(tree, dimension, "ref", &new));
         }
     }
     let Some(list) = tree.child(0, Vocab::Spreadsheet, "mergeCells") else {
-        return splices;
+        return Ok(splices);
     };
     let merges: Vec<usize> = tree
         .children(list)
@@ -215,7 +229,14 @@ fn area_edits(tree: &Tree<'_>, edit: RowEdit) -> Vec<Splice> {
             kept += 1;
             continue;
         };
-        match edit.area(old).filter(|area| area.from() != area.to()) {
+        let new = edit.area(old);
+        if let (RowEdit::Insert { .. }, None) = (edit, new) {
+            return Err(invalid_value(format!(
+                "The merged cells {old} would move past the last row, {}",
+                RowNo::MAX
+            )));
+        }
+        match new.filter(|area| area.from() != area.to()) {
             Some(new) => {
                 kept += 1;
                 if new != old {
@@ -227,13 +248,13 @@ fn area_edits(tree: &Tree<'_>, edit: RowEdit) -> Vec<Splice> {
     }
     if kept == 0 && !merges.is_empty() {
         splices.push(markup::remove(tree, list));
-        return splices;
+        return Ok(splices);
     }
     splices.extend(edits);
     if kept != merges.len() && tree.attr(list, "count").is_some() {
         splices.push(markup::set_attr(tree, list, "count", &kept.to_string()));
     }
-    splices
+    Ok(splices)
 }
 
 fn record(
@@ -289,18 +310,32 @@ fn refuse_dependents(parts: &mut Parts<'_>, book: &Book, sheet: &SheetRef) -> Ed
         .sheets
         .iter()
         .position(|known| known.path == sheet.path);
+    let position = |name: &str| {
+        let name = name.to_lowercase();
+        book.sheets
+            .iter()
+            .position(|known| known.name.to_lowercase() == name)
+    };
+    let covers = |(first, last): &(String, String)| match (position(first), position(last), index) {
+        (Some(first), Some(last), Some(index)) => {
+            (first.min(last)..=first.max(last)).contains(&index)
+        }
+        _ => true,
+    };
     for name in tree.find(Vocab::Spreadsheet, "definedName") {
         let local = tree
             .attr(name, "localSheetId")
             .and_then(|id| id.trim().parse::<usize>().ok());
         let text = tree
             .el(name)
-            .map(|el| el.text().to_lowercase())
+            .map(|el| el.text().to_string())
             .unwrap_or_default();
+        let lower = text.to_lowercase();
         if (local.is_some() && local == index)
             || mentions
                 .iter()
-                .any(|mention| text.contains(mention.as_str()))
+                .any(|mention| lower.contains(mention.as_str()))
+            || sheet_spans(&text).iter().any(covers)
         {
             return Err(unsupported(format!(
                 "The defined name {:?} names the sheet, and a row edit does not rewrite it",
@@ -308,10 +343,33 @@ fn refuse_dependents(parts: &mut Parts<'_>, book: &Book, sheet: &SheetRef) -> Ed
             )));
         }
     }
-    if let Some(chart) = parts.names().iter().find(|name| name.contains("/charts/")) {
+    if let Some(chart) = parts
+        .names()
+        .iter()
+        .find(|name| name.to_ascii_lowercase().contains("/charts/"))
+    {
         return Err(unsupported(format!(
             "The chart {chart} can name cells, and a row edit does not rewrite it"
         )));
+    }
+    let owners: Vec<String> = parts
+        .names()
+        .iter()
+        .filter(|name| name.to_ascii_lowercase().ends_with(".rels"))
+        .map(|name| owner_of(name))
+        .collect();
+    for owner in owners {
+        let rels = Rels::load(parts, &owner)?;
+        if let Some(rel) = rels
+            .list
+            .iter()
+            .find(|rel| CHART_RELS.iter().any(|kind| rel.is(kind)))
+        {
+            return Err(unsupported(format!(
+                "The part {owner} has a part of the type {}, which can name cells, and a row edit does not rewrite it",
+                rel.kind
+            )));
+        }
     }
     let present: Vec<&SheetRef> = book
         .sheets
@@ -357,4 +415,38 @@ fn refuse_dependents(parts: &mut Parts<'_>, book: &Book, sheet: &SheetRef) -> Ed
         )));
     }
     Ok(())
+}
+
+fn sheet_spans(text: &str) -> Vec<(String, String)> {
+    let mut spans = Vec::new();
+    let mut name = String::new();
+    let mut chars = text.chars().peekable();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '\'' | '"' => {
+                name.clear();
+                while let Some(inner) = chars.next() {
+                    if inner != ch {
+                        name.push(inner);
+                    } else if chars.next_if_eq(&ch).is_some() {
+                        name.push(ch);
+                    } else {
+                        break;
+                    }
+                }
+                if ch == '"' {
+                    name.clear();
+                }
+            }
+            '!' => {
+                if let Some((first, last)) = name.split_once(':') {
+                    spans.push((first.to_owned(), last.to_owned()));
+                }
+                name.clear();
+            }
+            _ if ch.is_alphanumeric() || matches!(ch, '_' | '.' | ':') => name.push(ch),
+            _ => name.clear(),
+        }
+    }
+    spans
 }
