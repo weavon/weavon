@@ -1,10 +1,16 @@
 use std::num::NonZeroU32;
+use std::ops::Range;
 
+use weavon_archive::ooxml::{
+    Dialect, ReplaceError, ReplacePlan, RunText, RunTextError, extract_run_text,
+};
 use weavon_archive::zip::ArchiveLimits;
+use weavon_core::locator::Locator;
 use weavon_core::revision::Sha256Digest;
 
-use super::error::DocxEditError;
-use super::publish::DocxEditOutput;
+use super::error::{DocxEditError, StaleAddress};
+use super::index::{DOCUMENT, Package, PackagePart, ParaIdMatch, PartKind};
+use super::publish::{DocxEditOutput, ExpectedText, PartEdit, TextScope, publish};
 
 /// The text parts that an [`EditTarget::WholeDocument`] edit searches.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -110,6 +116,228 @@ pub fn edit_docx_text(
     edit: &TextEdit,
     limits: ArchiveLimits,
 ) -> Result<DocxEditOutput, DocxEditError> {
-    let _ = (bytes, source_id, edit, limits);
-    Err(DocxEditError::NoMatch)
+    let mut package = Package::open(bytes, source_id, limits)?;
+    let actual = package.index.revision.digest;
+    if let Some(expected) = edit.expect_source_sha256
+        && expected != actual
+        && !matches!(edit.target, EditTarget::ParaId { .. })
+    {
+        return Err(StaleAddress::SourceDigest { expected, actual }.into());
+    }
+    if let EditTarget::Part(path) = &edit.target {
+        package.part_position(path)?;
+    }
+    let found = resolve(&package, &edit.target)?
+        .into_iter()
+        .filter_map(|scope| find(scope, edit).transpose())
+        .collect::<Result<Vec<_>, _>>()?;
+    match found.iter().map(|found| found.plan.matches.len()).sum() {
+        0 => return Err(DocxEditError::NoMatch),
+        count if count > 1 && !edit.replace_all => {
+            return Err(DocxEditError::ManyMatches {
+                count,
+                candidates: candidates(&package, &found),
+            });
+        }
+        _ => {}
+    }
+    let edits = found
+        .into_iter()
+        .map(|found| part_edit(&package, found, &edit.new))
+        .collect::<Result<Vec<_>, _>>()?;
+    publish(package.source, &package.index.revision, edits, limits)
+}
+
+/// A byte range of one part that an edit searches.
+struct Scope<'p> {
+    part: &'p PackagePart,
+    range: Range<usize>,
+    text: TextScope,
+}
+
+/// The matches of an edit in one scope.
+struct Found<'p> {
+    scope: Scope<'p>,
+    run_text: RunText,
+    plan: ReplacePlan,
+}
+
+/// Returns the scopes of `target`. The package must already hold the part
+/// of an [`EditTarget::Part`] target.
+fn resolve<'p>(
+    package: &'p Package<'_>,
+    target: &EditTarget,
+) -> Result<Vec<Scope<'p>>, DocxEditError> {
+    let whole = |part: &'p PackagePart| Scope {
+        part,
+        range: 0..part.bytes.len(),
+        text: TextScope::Part,
+    };
+    match target {
+        EditTarget::WholeDocument(scope) => Ok(package
+            .parts
+            .iter()
+            .filter(|part| match scope {
+                EditScope::Body => part.kind == PartKind::Document,
+                EditScope::BodyHeadersFooters => matches!(
+                    part.kind,
+                    PartKind::Document | PartKind::Header | PartKind::Footer
+                ),
+                EditScope::AllParts => part.kind != PartKind::Other,
+            })
+            .map(whole)
+            .collect()),
+        EditTarget::Part(path) => Ok(vec![whole(part(package, path)?)]),
+        EditTarget::Block(block) => {
+            let document = part(package, DOCUMENT)?;
+            let paragraphs = package.paragraphs(document);
+            let paragraph = paragraphs
+                .iter()
+                .find(|paragraph| paragraph.block_number == *block)
+                .ok_or(StaleAddress::MissingBlock {
+                    block: *block,
+                    blocks: paragraphs.len(),
+                })?;
+            Ok(vec![Scope {
+                part: document,
+                range: paragraph.xml_range.clone(),
+                text: TextScope::Block(*block),
+            }])
+        }
+        EditTarget::ParaId {
+            para_id,
+            expect_text_sha256,
+        } => {
+            let para_id = *para_id;
+            let paragraph = match package.index.para_id(para_id) {
+                ParaIdMatch::Missing => return Err(StaleAddress::MissingParaId { para_id }.into()),
+                ParaIdMatch::Duplicate(found) => {
+                    let candidates = found.iter().map(|p| p.locator.clone()).collect();
+                    return Err(StaleAddress::DuplicateParaId {
+                        para_id,
+                        candidates,
+                    }
+                    .into());
+                }
+                ParaIdMatch::Unique(paragraph) => paragraph,
+            };
+            if paragraph.text_sha256 != *expect_text_sha256 {
+                return Err(StaleAddress::TextDigest {
+                    para_id,
+                    locator: paragraph.locator.clone(),
+                    expected: *expect_text_sha256,
+                    actual: paragraph.text_sha256,
+                }
+                .into());
+            }
+            Ok(vec![Scope {
+                part: part(package, &paragraph.part_path)?,
+                range: paragraph.xml_range.clone(),
+                text: TextScope::Block(paragraph.block_number),
+            }])
+        }
+    }
+}
+
+fn part<'p>(package: &'p Package<'_>, path: &str) -> Result<&'p PackagePart, DocxEditError> {
+    package
+        .parts
+        .iter()
+        .find(|part| part.path == path)
+        .ok_or_else(|| DocxEditError::MissingPart {
+            part: path.to_owned(),
+        })
+}
+
+/// Returns the matches of `edit` in `scope`, or `None` when the text does
+/// not occur in the scope.
+fn find<'p>(scope: Scope<'p>, edit: &TextEdit) -> Result<Option<Found<'p>>, DocxEditError> {
+    let bytes = &scope.part.bytes;
+    let run_text =
+        extract_run_text(bytes, scope.range.clone(), Dialect::Word).map_err(|error| {
+            let (offset, detail) = match error {
+                RunTextError::Syntax { offset, detail } => (offset, detail.to_owned()),
+                other => (scope.range.start, other.to_string()),
+            };
+            DocxEditError::MalformedPart {
+                part: scope.part.path.clone(),
+                offset,
+                detail,
+            }
+        })?;
+    match run_text.plan_replace(bytes, &edit.old, &edit.new, true) {
+        Ok(plan) => Ok(Some(Found {
+            scope,
+            run_text,
+            plan,
+        })),
+        Err(ReplaceError::NoMatch) => Ok(None),
+        Err(error) => Err(DocxEditError::Replace(error)),
+    }
+}
+
+/// Returns the locator of each paragraph with a match, once each, in
+/// document order. A match belongs to the innermost paragraph that holds the
+/// piece where the match starts.
+fn candidates(package: &Package<'_>, found: &[Found<'_>]) -> Vec<Locator> {
+    let mut candidates: Vec<Locator> = Vec::new();
+    for found in found {
+        let paragraphs = package.paragraphs(found.scope.part);
+        for matched in &found.plan.matches {
+            let pieces = found.run_text.pieces();
+            let Some(piece) = pieces.iter().find(|p| p.text.contains(&matched.start)) else {
+                continue;
+            };
+            let at = piece.xml_bytes.start;
+            let paragraph = paragraphs
+                .iter()
+                .filter(|paragraph| paragraph.xml_range.contains(&at))
+                .max_by_key(|paragraph| paragraph.xml_range.start);
+            if let Some(paragraph) = paragraph
+                && !candidates.contains(&paragraph.locator)
+            {
+                candidates.push(paragraph.locator.clone());
+            }
+        }
+    }
+    candidates
+}
+
+/// Returns the new bytes of the part of `found`, and the text that the check
+/// before publish expects in its scope.
+fn part_edit<'p>(
+    package: &'p Package<'_>,
+    found: Found<'p>,
+    new: &str,
+) -> Result<PartEdit<'p>, DocxEditError> {
+    let Found {
+        scope,
+        run_text,
+        plan,
+    } = found;
+    let base = package.paragraphs(scope.part);
+    let bytes = plan
+        .splices
+        .apply(&scope.part.bytes)
+        .map_err(|error| DocxEditError::Replace(ReplaceError::Conflict(error)))?;
+    let text = run_text.text();
+    let mut expected = String::with_capacity(text.len());
+    let mut copied = 0;
+    for matched in &plan.matches {
+        expected.push_str(text.get(copied..matched.start).unwrap_or_default());
+        expected.push_str(new);
+        copied = matched.end;
+    }
+    expected.push_str(text.get(copied..).unwrap_or_default());
+    Ok(PartEdit {
+        path: scope.part.path.clone(),
+        base_bytes: &scope.part.bytes,
+        base,
+        bytes,
+        origins: (0..base.len()).map(Some).collect(),
+        expected: vec![ExpectedText {
+            scope: scope.text,
+            text: expected,
+        }],
+    })
 }
