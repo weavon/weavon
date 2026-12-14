@@ -60,29 +60,71 @@ pub struct Metrics {
     pub height: f64,
 }
 
-/// Computes the metrics of one SVG drawing.
-pub fn of(svg: &str) -> Metrics {
+/// The geometry of one drawing, in SVG order.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Geometry {
+    pub width: f64,
+    pub height: f64,
+    pub boxes: Vec<Rect>,
+    pub edges: Vec<Vec<(f64, f64)>>,
+}
+
+impl Geometry {
+    /// The geometry as stable JSON with one decimal place.
+    pub fn to_json(&self) -> String {
+        let round = |value: f64| (value * 10.0).round() / 10.0;
+        let boxes: Vec<[f64; 4]> = self
+            .boxes
+            .iter()
+            .map(|b| [round(b.x), round(b.y), round(b.width), round(b.height)])
+            .collect();
+        let edges: Vec<Vec<[f64; 2]>> = self
+            .edges
+            .iter()
+            .map(|edge| edge.iter().map(|&(x, y)| [round(x), round(y)]).collect())
+            .collect();
+        let value = serde_json::json!({
+            "width": round(self.width),
+            "height": round(self.height),
+            "boxes": boxes,
+            "edges": edges,
+        });
+        serde_json::to_string_pretty(&value).expect("geometry JSON")
+    }
+}
+
+/// Reads the geometry of one SVG drawing.
+pub fn geometry(svg: &str) -> Geometry {
     let svg = without_defs(svg);
-    let boxes = boxes(&svg);
-    let edges = edges(&svg);
-    let mut metrics = Metrics {
-        boxes: boxes.len(),
-        edges: edges.len(),
+    Geometry {
         width: number(root(&svg), "width"),
         height: number(root(&svg), "height"),
+        boxes: boxes(&svg),
+        edges: edges(&svg),
+    }
+}
+
+/// Computes the metrics of one SVG drawing.
+pub fn of(svg: &str) -> Metrics {
+    let geometry = geometry(svg);
+    let mut metrics = Metrics {
+        boxes: geometry.boxes.len(),
+        edges: geometry.edges.len(),
+        width: geometry.width,
+        height: geometry.height,
         ..Metrics::default()
     };
-    for (index, first) in boxes.iter().enumerate() {
-        for second in boxes.iter().skip(index + 1) {
+    for (index, first) in geometry.boxes.iter().enumerate() {
+        for second in geometry.boxes.iter().skip(index + 1) {
             if first.collides(*second) {
                 metrics.box_overlaps += 1;
             }
         }
     }
-    for (index, first) in edges.iter().enumerate() {
+    for (index, first) in geometry.edges.iter().enumerate() {
         metrics.edge_length += length(first);
         metrics.bends += bends(first);
-        for second in edges.iter().skip(index + 1) {
+        for second in geometry.edges.iter().skip(index + 1) {
             metrics.crossings += crossings(first, second);
         }
     }
