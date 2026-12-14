@@ -3657,7 +3657,12 @@
 csv.xml
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE language>
-<language name="CSV" section="Other" version="3" kateversion="5.62" extensions="*.csv" mimetype="text/csv" priority="6" author="Weavon contributors" license="MIT">
+<!--
+SPDX-License-Identifier: MIT
+Copyright 2026 Weavon contributors, changes for the CSV highlighting of Pandoc 3.14
+Based on csv.xml of skylighting-core 0.15 by Jonathan Poelen (jonathan.poelen@gmail.com)
+-->
+<language name="CSV" section="Other" version="3" kateversion="5.62" extensions="*.csv" mimetype="text/csv" priority="6" author="Jonathan Poelen (jonathan.poelen@gmail.com), modified by Weavon contributors" license="MIT">
   <highlighting>
     <contexts>
       <context name="Detect" lineEndContext="#stay" attribute="Column 0">

@@ -4016,135 +4016,9 @@
     },
     {
       "path": "docs/DATA_FILES_LICENCES.md",
-      "text": "`9a414fca3ac94dee81fb76e0ef4f88c9e6037618` (version 0.15, the version range of",
-      "class": "not-a-fact",
-      "reason": "third-party upstream version or prose (version 0.15)"
-    },
-    {
-      "path": "docs/DATA_FILES_LICENCES.md",
-      "text": "`clean-syntaxes.zlib` plus 62 KDE language definitions and the shared Alerts",
-      "class": "not-a-fact",
-      "reason": "third-party licence attribution or upstream provenance record"
-    },
-    {
-      "path": "docs/DATA_FILES_LICENCES.md",
-      "text": "definitions from the KDE versions. The oracle lists 194 languages. The",
-      "class": "record",
-      "reason": "recorded Pandoc 3.13 data-file licence audit finding (194 languages)"
-    },
-    {
-      "path": "docs/DATA_FILES_LICENCES.md",
-      "text": "drive uses exFAT, so `du` shows 2 MB or more for each file.",
-      "class": "not-a-fact",
-      "reason": "third-party licence attribution or upstream provenance record"
-    },
-    {
-      "path": "docs/DATA_FILES_LICENCES.md",
-      "text": "helper, covering all 194 Pandoc 3.14 highlight languages) and embedded original CSL defaults (ADR 27). For 1.0 ([ADR 33](ADR.md#adr-33-original-mit-assets-and-normalized-archive-verification)),",
-      "class": "record",
-      "reason": "third-party licence attribution or upstream provenance record"
-    },
-    {
-      "path": "docs/DATA_FILES_LICENCES.md",
-      "text": "highlighting for these 34 languages. Options:",
-      "class": "not-a-fact",
-      "reason": "third-party licence attribution or upstream provenance record"
-    },
-    {
-      "path": "docs/DATA_FILES_LICENCES.md",
-      "text": "| 34 syntax definitions without a clear grant | The same as the row above, for C, JavaScript, Python, Lua, PHP, SQL and 28 other languages. | No package. See the section \"Files with no licence grant\". |",
-      "class": "not-a-fact",
-      "reason": "third-party licence attribution or upstream provenance record"
-    },
-    {
-      "path": "docs/DATA_FILES_LICENCES.md",
-      "text": "| Bash completion script (`pandoc --completion=bash`, 12 569 bytes) | Pandoc source module `Text.Pandoc.App.Completion` (`pandoc.cabal` line 739) | GPL-2.0-or-later | `COPYRIGHT` default rule | **No** | Not applicable |",
-      "class": "not-a-fact",
-      "reason": "third-party licence attribution or upstream provenance record"
-    },
-    {
-      "path": "docs/DATA_FILES_LICENCES.md",
-      "text": "| Syntax definitions (KDE XML), 194 languages in `pandoc --list-highlight-languages` | `skylighting-core` 0.15 (`pandoc.cabal` line 577), directory `xml/` | Code: BSD-3-Clause. Each XML file: its own `license=` attribute | `skylighting-core/LICENSE`, `skylighting-core.cabal` (`license: BSD3`), the `license=` attribute in each XML file | **63 of 195 files: yes. 98: copyleft. 34: no licence grant** (tables below) | The full licence text and the copyright notices of each file (section \"Licence texts for the 63 syntax definitions\") |",
-      "class": "record",
-      "reason": "recorded Pandoc 3.13 data-file licence audit row (194 languages)"
-    },
-    {
-      "path": "docs/DATA_FILES_LICENCES.md",
-      "text": "| `abbreviations` (80 English abbreviations) | 1 | 385 | GPL-2.0-or-later | No exception in `COPYRIGHT` | **No** (see decision D3) | Not applicable |",
-      "class": "not-a-fact",
-      "reason": "descriptive prose or protocol detail (385), not a tracked single-source fact"
-    },
-    {
-      "path": "docs/DATA_FILES_LICENCES.md",
-      "text": "| `citeproc/biblatex-localization/*.lbx.strings` (outside `data/`, listed in `data-files`) | 48 | 106 962 | GPL-2.0-or-later | No exception in `COPYRIGHT`; no licence file in the directory | **No** | Not applicable |",
-      "class": "not-a-fact",
-      "reason": "descriptive prose or protocol detail (106 962), not a tracked single-source fact"
-    },
-    {
-      "path": "docs/DATA_FILES_LICENCES.md",
-      "text": "| `creole.lua` (sample custom reader) | 1 | 5 395 | GPL-2.0-or-later | No exception in `COPYRIGHT`; no notice in the file | **No** | Not applicable |",
-      "class": "not-a-fact",
-      "reason": "descriptive prose or protocol detail (5 395), not a tracked single-source fact"
-    },
-    {
-      "path": "docs/DATA_FILES_LICENCES.md",
-      "text": "| `default.csl` (Chicago author-date) | 1 | 152 596 | CC BY-SA 3.0 | Line 33 of the file: `<rights license=\"http://creativecommons.org/licenses/by-sa/3.0/\">` | **Only as a separately licensed file** (see decision D2) | Keep the `<info>` block (authors, `<rights>`, link to the Zotero style repository). |",
-      "class": "not-a-fact",
-      "reason": "descriptive prose or protocol detail (152 596), not a tracked single-source fact"
-    },
-    {
-      "path": "docs/DATA_FILES_LICENCES.md",
-      "text": "| `docbook-entities.txt` (2 237 lines: entity name and code point) | 1 | 28 876 | GPL-2.0-or-later | No exception in `COPYRIGHT` | **No** as a copy. The facts come from public entity sets. | Not applicable |",
-      "class": "not-a-fact",
-      "reason": "descriptive prose or protocol detail (28 876), not a tracked single-source fact"
-    },
-    {
-      "path": "docs/DATA_FILES_LICENCES.md",
-      "text": "| `docx/*` (unpacked `reference.docx`: `styles.xml`, `numbering.xml`, `theme1.xml`, `settings.xml` and others) | 16 | 55 021 | GPL-2.0-or-later | No exception in `COPYRIGHT`; no notice in the files | **No** | Not applicable |",
-      "class": "not-a-fact",
-      "reason": "descriptive prose or protocol detail (55 021), not a tracked single-source fact"
-    },
-    {
-      "path": "docs/DATA_FILES_LICENCES.md",
-      "text": "| `dzslides/template.html` | 1 | 18 800 | WTFPL (JavaScript and CSS of Paul Rouget) | `COPYRIGHT`, dzslides paragraph | **Yes** | None necessary. Give credit to Paul Rouget in `THIRD_PARTY_NOTICES.md`. The rest of the file is a sample page; record it as part of the same WTFPL file. |",
-      "class": "not-a-fact",
-      "reason": "descriptive prose or protocol detail (18 800), not a tracked single-source fact"
-    },
-    {
-      "path": "docs/DATA_FILES_LICENCES.md",
       "text": "| `epub.css` | 1 | 4 782 | GPL-2.0-or-later | No exception in `COPYRIGHT` | **No** | Not applicable |",
       "class": "not-a-fact",
       "reason": "descriptive prose or protocol detail (4 782), not a tracked single-source fact"
-    },
-    {
-      "path": "docs/DATA_FILES_LICENCES.md",
-      "text": "| `init.lua` (3 comment lines) | 1 | 182 | GPL-2.0-or-later | No exception in `COPYRIGHT` | **No** (the file has no code, but the text is still Pandoc text) | Not applicable |",
-      "class": "not-a-fact",
-      "reason": "descriptive prose or protocol detail (182), not a tracked single-source fact"
-    },
-    {
-      "path": "docs/DATA_FILES_LICENCES.md",
-      "text": "| `odt/*` (unpacked `reference.odt`) | 6 | 69 104 | GPL-2.0-or-later | Same | **No** | Not applicable |",
-      "class": "not-a-fact",
-      "reason": "descriptive prose or protocol detail (69 104), not a tracked single-source fact"
-    },
-    {
-      "path": "docs/DATA_FILES_LICENCES.md",
-      "text": "| `pptx/*` (unpacked `reference.pptx`) | 49 | 108 140 | GPL-2.0-or-later | Same | **No** | Not applicable |",
-      "class": "not-a-fact",
-      "reason": "descriptive prose or protocol detail (108 140), not a tracked single-source fact"
-    },
-    {
-      "path": "docs/DATA_FILES_LICENCES.md",
-      "text": "| `templates/*` (all `default.*`, `styles.html`, `styles.citations.html`, the LaTeX parts, `affiliations.jats`, `article.jats_publishing`, `template.typst`) | 62 | 105 556 | GPL-2.0-or-later or BSD-3-Clause | `COPYRIGHT`, templates paragraph | **Yes**, under BSD-3-Clause | Keep \"Copyright (c) 2014--2024, John MacFarlane\" and the BSD-3-Clause text in `THIRD_PARTY_NOTICES.md` and in the distribution. Do not use the name of the author to promote Weavon. |",
-      "class": "not-a-fact",
-      "reason": "descriptive prose or protocol detail (105 556), not a tracked single-source fact"
-    },
-    {
-      "path": "docs/DATA_FILES_LICENCES.md",
-      "text": "| `translations/*.yaml` | 106 | 46 832 | GPL-2.0-or-later | No exception in `COPYRIGHT`; no comment lines in the files (`grep -l '^#'` finds none) | **No** | Not applicable |",
-      "class": "not-a-fact",
-      "reason": "descriptive prose or protocol detail (46 832), not a tracked single-source fact"
     },
     {
       "path": "docs/INTEGRATIONS.md",
@@ -6596,33 +6470,9 @@
     },
     {
       "path": "crates/weavon-data/NOTICE.md",
-      "text": "Weavon copied them from Pandoc 3.13, and COPYRIGHT of Pandoc 3.13 says that",
-      "class": "history",
-      "reason": "licence quotation of COPYRIGHT of Pandoc 3.13, the release that the data was copied from"
-    },
-    {
-      "path": "crates/weavon-data/NOTICE.md",
       "text": "equal to the file data/dzslides/template.html of Pandoc 3.14.",
       "class": "record",
       "reason": "the Pandoc version that the oracle proof of the data covers; it stays fixed when the oracle changes"
-    },
-    {
-      "path": "crates/weavon-data/NOTICE.md",
-      "text": "Weavon copied it from Pandoc 3.13, and COPYRIGHT of Pandoc 3.13 says:",
-      "class": "history",
-      "reason": "licence quotation of COPYRIGHT of Pandoc 3.13, the release that the data was copied from"
-    },
-    {
-      "path": "docs/DATA_FILES_LICENCES.md",
-      "text": "The audit in this document used Pandoc 3.13. <!-- history --> Nobody has repeated it for",
-      "class": "history",
-      "reason": "the licence audit of this document ran with Pandoc 3.13"
-    },
-    {
-      "path": "docs/DATA_FILES_LICENCES.md",
-      "text": "- The oracle `pandoc 3.13` gave the observable facts (194 highlight languages, <!-- history -->",
-      "class": "history",
-      "reason": "the licence audit of this document ran with Pandoc 3.13"
     },
     {
       "path": "docs/DATA_FILES_LICENCES.md",
@@ -6779,6 +6629,150 @@
       "text": "// Each image stores about 270 KiB, so three fit in 1 MiB.",
       "class": "not-a-fact",
       "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
+    },
+    {
+      "path": "docs/DATA_FILES_LICENCES.md",
+      "text": "`crates/weavon-data/data/templates/` (106 442 bytes) are byte-identical to",
+      "class": "not-a-fact",
+      "reason": "size or count from the Pandoc 3.14 black-box data-file audit"
+    },
+    {
+      "path": "docs/DATA_FILES_LICENCES.md",
+      "text": "the 62 files. The other 8 formats (`csljson`, `fb2`, `ipynb`, `json`,",
+      "class": "not-a-fact",
+      "reason": "size or count from the Pandoc 3.14 black-box data-file audit"
+    },
+    {
+      "path": "docs/DATA_FILES_LICENCES.md",
+      "text": "- `--bash-completion` prints a script of 12 569 bytes.",
+      "class": "not-a-fact",
+      "reason": "size or count from the Pandoc 3.14 black-box data-file audit"
+    },
+    {
+      "path": "docs/DATA_FILES_LICENCES.md",
+      "text": "| Syntax definitions (KDE XML), <!-- fact:highlight_languages -->194<!-- /fact --> languages in `--list-highlight-languages` | `skylighting-core` 0.15 series, directory `xml/` | Code BSD-3-Clause. Each XML file has its own `license=` attribute. | `skylighting-core/LICENSE`, `skylighting-core.cabal` (`license: BSD3`), the `license=` attribute in each XML file | **Yes for 63 of 195 files.** 98 files are copyleft, and 34 files have no licence grant. | The full licence text and the copyright notices of each file, in `third_party/licences/syntax-definitions.txt` and `crates/weavon-highlight/NOTICE.md` |",
+      "class": "not-a-fact",
+      "reason": "size or count from the Pandoc 3.14 black-box data-file audit"
+    },
+    {
+      "path": "docs/DATA_FILES_LICENCES.md",
+      "text": "| TeX math to MathML, OMML, and other formats | `texmath` 0.13 series | GPL-2 | `texmath/LICENSE` at <https://github.com/jgm/texmath> | **No**. It is not a data file, but the gap is the same. | Not applicable |",
+      "class": "not-a-fact",
+      "reason": "size or count from the Pandoc 3.14 black-box data-file audit"
+    },
+    {
+      "path": "docs/DATA_FILES_LICENCES.md",
+      "text": "`9a414fca3ac94dee81fb76e0ef4f88c9e6037618`, which is version 0.15. The",
+      "class": "not-a-fact",
+      "reason": "size or count from the Pandoc 3.14 black-box data-file audit"
+    },
+    {
+      "path": "docs/DATA_FILES_LICENCES.md",
+      "text": "| `templates/*` (all `default.*`, `styles.html`, `styles.citations.html`, the LaTeX parts, `affiliations.jats`, `article.jats_publishing`, `template.typst`) | 62 | 106 442 | GPL-2.0-or-later or BSD-3-Clause | `COPYRIGHT`, templates paragraph | **Yes**, under BSD-3-Clause | \"Copyright (c) 2014--2024, John MacFarlane\" and the BSD-3-Clause text, in `THIRD_PARTY_NOTICES.md` and `crates/weavon-data/data/templates/LICENSE`. Do not use the name of the author to promote Weavon. |",
+      "class": "not-a-fact",
+      "reason": "size or count from the Pandoc 3.14 black-box data-file audit"
+    },
+    {
+      "path": "docs/DATA_FILES_LICENCES.md",
+      "text": "| `dzslides/template.html` | 1 | 18 800 | WTFPL (JavaScript and CSS of Paul Rouget) | `COPYRIGHT`, dzslides paragraph | **Yes** | Credit to Paul Rouget in `THIRD_PARTY_NOTICES.md`. The rest of the file is a sample page, recorded as part of the same WTFPL file. |",
+      "class": "not-a-fact",
+      "reason": "size or count from the Pandoc 3.14 black-box data-file audit"
+    },
+    {
+      "path": "docs/DATA_FILES_LICENCES.md",
+      "text": "| `reference.docx` (from `data/docx/*`) | 16 | 10 953 | GPL-2.0-or-later | No exception in `COPYRIGHT` | **No** | Not applicable |",
+      "class": "not-a-fact",
+      "reason": "size or count from the Pandoc 3.14 black-box data-file audit"
+    },
+    {
+      "path": "docs/DATA_FILES_LICENCES.md",
+      "text": "| `reference.odt` (from `data/odt/*`) | 6 | 8 098 | GPL-2.0-or-later | Same | **No** | Not applicable |",
+      "class": "not-a-fact",
+      "reason": "size or count from the Pandoc 3.14 black-box data-file audit"
+    },
+    {
+      "path": "docs/DATA_FILES_LICENCES.md",
+      "text": "| `reference.pptx` (from `data/pptx/*`) | 49 | 35 352 | GPL-2.0-or-later | Same | **No** | Not applicable |",
+      "class": "not-a-fact",
+      "reason": "size or count from the Pandoc 3.14 black-box data-file audit"
+    },
+    {
+      "path": "docs/DATA_FILES_LICENCES.md",
+      "text": "| `creole.lua` (sample custom reader) | 1 | 5 395 | GPL-2.0-or-later | No exception in `COPYRIGHT` | **No** | Not applicable |",
+      "class": "not-a-fact",
+      "reason": "size or count from the Pandoc 3.14 black-box data-file audit"
+    },
+    {
+      "path": "docs/DATA_FILES_LICENCES.md",
+      "text": "| `init.lua` (comment lines only) | 1 | 182 | GPL-2.0-or-later | No exception in `COPYRIGHT` | **No**. The file has no code, but the text is still Pandoc text. | Not applicable |",
+      "class": "not-a-fact",
+      "reason": "size or count from the Pandoc 3.14 black-box data-file audit"
+    },
+    {
+      "path": "docs/DATA_FILES_LICENCES.md",
+      "text": "| `abbreviations` (80 English abbreviations) | 1 | 385 | GPL-2.0-or-later | No exception in `COPYRIGHT` | **No** | Not applicable |",
+      "class": "not-a-fact",
+      "reason": "size or count from the Pandoc 3.14 black-box data-file audit"
+    },
+    {
+      "path": "docs/DATA_FILES_LICENCES.md",
+      "text": "| `docbook-entities.txt` (2 237 lines of entity name and code point) | 1 | 28 876 | GPL-2.0-or-later | No exception in `COPYRIGHT` | **No** | Not applicable |",
+      "class": "not-a-fact",
+      "reason": "size or count from the Pandoc 3.14 black-box data-file audit"
+    },
+    {
+      "path": "docs/DATA_FILES_LICENCES.md",
+      "text": "| `default.csl` (Chicago author-date) | 1 | 152 596 | CC BY-SA 3.0 | The `<rights>` element of the file | **No** | Not applicable |",
+      "class": "not-a-fact",
+      "reason": "size or count from the Pandoc 3.14 black-box data-file audit"
+    },
+    {
+      "path": "crates/weavon-data/NOTICE.md",
+      "text": "COPYRIGHT of Pandoc 3.14 says that they are dual-licensed as GPL (v2 or",
+      "class": "record",
+      "reason": "licence notice that quotes COPYRIGHT of Pandoc 3.14"
+    },
+    {
+      "path": "crates/weavon-data/NOTICE.md",
+      "text": "COPYRIGHT of Pandoc 3.14 says:",
+      "class": "record",
+      "reason": "licence notice that quotes COPYRIGHT of Pandoc 3.14"
+    },
+    {
+      "path": "crates/weavon-highlight/NOTICE.md",
+      "text": "`csv.xml` for Pandoc 3.14 under MIT. The notices follow below.",
+      "class": "record",
+      "reason": "licence notice of the csv.xml change for Pandoc 3.14"
+    },
+    {
+      "path": "crates/weavon-highlight/NOTICE.md",
+      "text": "Copyright 2026 Weavon contributors, changes for the CSV highlighting of Pandoc 3.14",
+      "class": "record",
+      "reason": "licence notice of the csv.xml change for Pandoc 3.14"
+    },
+    {
+      "path": "crates/weavon-highlight/tools/data.py",
+      "text": "\"  `csv.xml` for Pandoc 3.14 under MIT. The notices follow below.\\n\\n\"",
+      "class": "record",
+      "reason": "generator text of the csv.xml licence notice for Pandoc 3.14"
+    },
+    {
+      "path": "docs/DATA_FILES_LICENCES.md",
+      "text": "| Typst reader | `typst` 0.12 series (typst-hs) | BSD-3-Clause | `typst-hs/LICENSE` | Not used. `weavon-typst` is an original reader. Its symbol and emoji table comes from `typst/codex` v0.1.1 (Apache-2.0, ADR 23). | The Apache-2.0 notice of `typst/codex` |",
+      "class": "not-a-fact",
+      "reason": "upstream release version in the licence audit"
+    },
+    {
+      "path": "docs/PROVENANCE.md",
+      "text": "- Ignored parity tests in 20 test files of 19 crates run fixtures of",
+      "class": "not-a-fact",
+      "reason": "count of tracked provenance files on the audit date"
+    },
+    {
+      "path": "docs/PROVENANCE.md",
+      "text": "that material, and `notices-check` verifies these files. 25 crates have",
+      "class": "not-a-fact",
+      "reason": "count of tracked provenance files on the audit date"
     }
   ],
   "classes": [

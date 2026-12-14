@@ -11,7 +11,7 @@ use coordinate::{assign_coordinates, node_centers};
 use cycle::mark_back_edges;
 use group::{Nesting, group_boxes, merge, separate_groups};
 use order::order_layers;
-use rank::rank_nodes;
+use rank::{rank_nodes, tighten_ranks};
 use weavon_ast::SortCold as _;
 
 use crate::diagrams::svg::{LINE_HEIGHT, label_lines, label_size};
@@ -102,6 +102,7 @@ pub(crate) fn compute_layout(
         .map(|(&(from, to), &backward)| if backward { (to, from) } else { (from, to) })
         .collect();
     let rank = rank_nodes(count, &oriented);
+    let rank = tighten_ranks(count, &oriented, &rank);
     let ranks = insert_virtual_points(direction, sizes, &oriented, groups, &rank, limits)?;
     let place = order_layers(&ranks.layers, &ranks.chains);
     let mut grid = assign_coordinates(direction, has_labels, &ranks.layers, &place, &ranks.chains);

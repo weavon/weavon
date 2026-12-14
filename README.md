@@ -423,7 +423,7 @@ These PDF rows come from <!-- fact:bench_where -->a GitHub Actions macOS ARM64 r
 number is the median of <!-- fact:pdf_runs -->11<!-- /fact --> interleaved runs. Native Typst and Tectonic compile
 their own source files, and Weavon and Pandoc convert the same Markdown file.
 
-See [the full benchmark tables](docs/BENCHMARKS.md#weavon-v030) for each
+See [the full benchmark tables](docs/BENCHMARKS.md#weavon-v031) for each
 platform, the release archive sizes, and the method.
 
 ## Plugins and integrations
@@ -729,6 +729,9 @@ Weavon ports parts of them, including `pandoc-types`, `doclayout`,
 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) lists each item and its
 license. GPL-licensed Pandoc assets, such as reference Office documents and
 shell completion scripts, are excluded.
+
+[`docs/PROVENANCE.md`](docs/PROVENANCE.md) answers the common questions of
+compliance and legal reviewers.
 
 ## Build and test
 

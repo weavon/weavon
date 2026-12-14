@@ -35,7 +35,7 @@ Material that Weavon cannot reuse:
 - **Pandoc itself** (GPL-2.0-or-later): its Haskell source, its tests and its
   data files without a permissive option. Pandoc stays the oracle: a
   black box that only tests run. Weavon never calls it.
-- **`texmath`** (GPL-2.0-or-later), the TeX math library of Pandoc.
+- **`texmath`** (GPL-2), the TeX math library of Pandoc.
 - **`pandoc-lua-engine`, `pandoc-server`, `skylighting`** (the package with
   all syntax definitions; GPL-2.0-or-later). `skylighting-core` is
   BSD-3-Clause and is permitted.

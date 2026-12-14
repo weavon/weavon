@@ -87,9 +87,9 @@ SOFTWARE.
 Copyright (c) 2014--2024, John MacFarlane
 
 These files are equal to the files of the data/templates directory of Pandoc 3.14.
-Weavon copied them from Pandoc 3.13, and COPYRIGHT of Pandoc 3.13 says that
-they are dual-licensed as GPL (v2 or higher) or, at the option of the
-recipient, the BSD 3-clause license. Weavon uses the BSD 3-clause option.
+COPYRIGHT of Pandoc 3.14 says that they are dual-licensed as GPL (v2 or
+higher) or, at the option of the recipient, the BSD 3-clause license. Weavon
+uses the BSD 3-clause option.
 
 All rights reserved.
 
@@ -128,7 +128,7 @@ The dzslides template of Pandoc contains JavaScript and CSS from Paul Rouget's
 dzslides template (https://github.com/paulrouget/dzslides). The template is
 equal to the file data/dzslides/template.html of Pandoc 3.14.
 
-Weavon copied it from Pandoc 3.13, and COPYRIGHT of Pandoc 3.13 says:
+COPYRIGHT of Pandoc 3.14 says:
 "Released under the Do What the Fuck You Want To Public License." It does not
 name a version. The text below is the WTFPL version 2 text
 (http://www.wtfpl.net/).

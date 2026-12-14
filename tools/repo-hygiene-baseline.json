@@ -2,14 +2,6 @@
   "description": "Exact-count ratchet baseline for repository hygiene findings. Counts may only go down; lower the matching entry (or remove it when it reaches 0) in the same commit that removes hits.",
   "checks": {
     "pandoc-version": {
-      "crates/weavon-data/NOTICE.md": {
-        "count": 2,
-        "reason": "licence quotation: COPYRIGHT of Pandoc 3.13, the release that the data was copied from"
-      },
-      "crates/weavon-data/data/templates/LICENSE": {
-        "count": 1,
-        "reason": "licence quotation: COPYRIGHT of Pandoc 3.13, the release that the data was copied from"
-      },
       "crates/weavon-harness/src/tests.rs": {
         "count": 1,
         "reason": "harness test: a record of an older oracle keeps its pandoc 3.13 label"
@@ -34,14 +26,6 @@
       "site/pandoc-lua-filters-rust.html": {
         "count": 3,
         "reason": "stored result of an old release, labelled with that release (0.1.0, 0.2.0 or 0.3.0)"
-      },
-      "third_party/licences/dzslides.txt": {
-        "count": 1,
-        "reason": "licence quotation: COPYRIGHT of Pandoc 3.13, the release that the data was copied from"
-      },
-      "third_party/licences/pandoc-templates.txt": {
-        "count": 1,
-        "reason": "licence quotation: COPYRIGHT of Pandoc 3.13, the release that the data was copied from"
       },
       "tools/bench/test_pdf_engines.py": {
         "count": 3,
