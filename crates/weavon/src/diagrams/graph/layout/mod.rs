@@ -1,5 +1,10 @@
 //! The layered layout engine that places the nodes, edges and groups of a diagram.
 
+mod cycle;
+mod rank;
+
+use cycle::mark_back_edges;
+use rank::rank_nodes;
 use weavon_ast::SortCold as _;
 
 use crate::diagrams::svg::{LINE_HEIGHT, label_lines, label_size};
@@ -137,89 +142,6 @@ pub(crate) fn compute_layout(
         group_order,
         bounds: overall.unwrap_or((0.0, 0.0, 0.0, 0.0)),
     })
-}
-
-fn mark_back_edges(count: usize, edges: &[(usize, usize)]) -> Vec<bool> {
-    let mut outgoing: Vec<Vec<usize>> = vec![Vec::new(); count];
-    for (index, &(from, to)) in edges.iter().enumerate() {
-        if from != to
-            && let Some(list) = outgoing.get_mut(from)
-        {
-            list.push(index);
-        }
-    }
-    let mut reversed = vec![false; edges.len()];
-    let mut state = vec![0u8; count]; // 0 new, 1 on the stack, 2 done
-    for start in 0..count {
-        if state.get(start).copied().unwrap_or(2) != 0 {
-            continue;
-        }
-        let mut stack = vec![(start, 0usize)];
-        if let Some(slot) = state.get_mut(start) {
-            *slot = 1;
-        }
-        while let Some(&mut (node, ref mut next)) = stack.last_mut() {
-            if let Some(&edge) = outgoing.get(node).and_then(|v| v.get(*next)) {
-                *next += 1;
-                let target = edges.get(edge).map_or(0, |&(_, t)| t);
-                match state.get_mut(target) {
-                    Some(slot @ 0) => {
-                        *slot = 1;
-                        stack.push((target, 0));
-                    }
-                    Some(1) => {
-                        if let Some(slot) = reversed.get_mut(edge) {
-                            *slot = true;
-                        }
-                    }
-                    _ => {}
-                }
-            } else {
-                if let Some(slot) = state.get_mut(node) {
-                    *slot = 2;
-                }
-                stack.pop();
-            }
-        }
-    }
-    reversed
-}
-
-fn rank_nodes(count: usize, oriented: &[(usize, usize)]) -> Vec<usize> {
-    let mut indegree = vec![0usize; count];
-    let mut forward: Vec<Vec<usize>> = vec![Vec::new(); count];
-    for &(from, to) in oriented {
-        if from != to {
-            if let Some(list) = forward.get_mut(from) {
-                list.push(to);
-            }
-            if let Some(deg) = indegree.get_mut(to) {
-                *deg += 1;
-            }
-        }
-    }
-    let mut rank = vec![0usize; count];
-    let mut ready = Vec::new();
-    for (node, &degree) in indegree.iter().enumerate() {
-        if degree == 0 {
-            ready.push(node);
-        }
-    }
-    while let Some(node) = ready.pop() {
-        let next_rank = rank.get(node).copied().unwrap_or(0) + 1;
-        for &next in forward.get(node).map(Vec::as_slice).unwrap_or(&[]) {
-            if let Some(r) = rank.get_mut(next) {
-                *r = (*r).max(next_rank);
-            }
-            if let Some(deg) = indegree.get_mut(next) {
-                *deg -= 1;
-                if *deg == 0 {
-                    ready.push(next);
-                }
-            }
-        }
-    }
-    rank
 }
 
 struct Ranks {
