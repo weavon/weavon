@@ -314,6 +314,14 @@ impl Kind {
 }
 
 impl Tool {
+    pub(super) fn writes(&self) -> bool {
+        !matches!(self.effect, Effect::ReadOnly)
+    }
+
+    pub(super) fn open_world(&self) -> bool {
+        self.open_world
+    }
+
     fn description(&self) -> &'static str {
         crate::cold_text::lookup(crate::cold_text::MCP_TOOLS, self.name).unwrap_or_default()
     }
@@ -587,6 +595,46 @@ mod tests {
         for tool in reply["result"]["tools"].as_array().unwrap() {
             assert!(tool.get("annotations").is_none(), "{tool}");
         }
+    }
+
+    #[test]
+    fn a_tool_gets_write_and_network_access_only_when_its_hints_permit_them() {
+        let root = std::env::temp_dir().join(format!("weavon-mcp-access-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let server = McpServer::new(McpConfig {
+            root: Some(root.clone()),
+            allow_write: true,
+            allow_network: true,
+            ..McpConfig::default()
+        })
+        .unwrap();
+        let reply = session(&server, "2025-03-26", &[list_request()]).remove(0);
+        let mut writers = Vec::new();
+        for tool in reply["result"]["tools"].as_array().unwrap() {
+            let name = tool["name"].as_str().unwrap();
+            let hints = &tool["annotations"];
+            let mut cx = server.context(None, find(name).unwrap());
+            let file = root.join(name).to_string_lossy().into_owned();
+            let wrote = cx.host().write_file(&file, b"x").is_ok();
+            assert_eq!(wrote, hints["readOnlyHint"] == false, "{name}");
+            if wrote {
+                writers.push(name);
+            }
+            if hints["openWorldHint"] == false {
+                let fetch = cx.host().fetch_url("https://api.crossref.org/works", &[]);
+                let error = fetch
+                    .err()
+                    .map(|error| error.to_string())
+                    .unwrap_or_default();
+                assert!(
+                    error.contains("does not permit this fetch"),
+                    "{name}: {error}"
+                );
+            }
+        }
+        assert_eq!(writers, ["resolve_citations"]);
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

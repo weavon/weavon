@@ -20,7 +20,7 @@ use weavon::{
 
 use crate::rpc::{self, Call, INVALID_PARAMS, METHOD_NOT_FOUND, quote as q};
 use crate::worker::Isolation;
-use tools::ToolError;
+use tools::{Tool, ToolError};
 mod child;
 mod handlers;
 mod tools;
@@ -289,16 +289,16 @@ impl McpServer {
         Response { json, negotiated }
     }
 
-    fn context(&self, deadline: Option<Instant>) -> Context {
+    fn context(&self, deadline: Option<Instant>, tool: &Tool) -> Context {
         let mut context = match &self.root {
             None => Context::pure(),
             Some(root) => {
                 let mut policy = CapabilityPolicy::deny_all().allow_read_root(root.as_str());
-                if self.config.allow_write {
+                if self.config.allow_write && tool.writes() {
                     policy = policy.allow_write_root(root.as_str());
                 }
                 let mut network = NetworkPolicy::Disabled;
-                if self.config.allow_network {
+                if self.config.allow_network && tool.open_world() {
                     network = NetworkPolicy::Enabled;
                     for host in CITATION_HOSTS {
                         policy = policy.allow_network_host(*host);
@@ -343,7 +343,7 @@ impl McpServer {
             .ok_or_else(|| (INVALID_PARAMS, weavon_data::concat2("unknown tool: ", name)))?;
         let raw_args = param("arguments");
         tool.validate(raw_args)?;
-        let mut cx = self.context(deadline);
+        let mut cx = self.context(deadline, tool);
         Ok(tool.call(self, Args(raw_args), &mut cx, version))
     }
 }

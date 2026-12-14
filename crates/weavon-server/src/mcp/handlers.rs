@@ -560,7 +560,7 @@ mod tests {
             ..McpConfig::default()
         })
         .unwrap();
-        let mut cx = server.context(None);
+        let mut cx = server.context(None, crate::mcp::tools::find("convert").unwrap());
         let (bytes, full) = server.read_file("main.md", &mut cx).unwrap();
         let mut options = server.options(Args(None), "pdf");
         options.from = Some("markdown+x_include".into());
