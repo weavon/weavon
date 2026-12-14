@@ -117,12 +117,20 @@ impl<'a, 'd> State<'a, 'd> {
                     // As between top level blocks, a Muse block follows a
                     // plain block without an empty line. So does a Vimdoc
                     // block other than a table, since a Vimdoc header brings
-                    // its own.
+                    // its own, and also after a code block or a line block.
+                    let previous = &blocks[i - 1];
                     let after_plain = match self.format {
-                        Muse => !muse_blank_before(block),
-                        Vimdoc => !matches!(block, Block::Table(_)),
+                        Muse => !muse_blank_before(block) && ends_plain(previous),
+                        Vimdoc => {
+                            !matches!(block, Block::Table(_))
+                                && (ends_plain(previous)
+                                    || matches!(
+                                        previous,
+                                        Block::CodeBlock(..) | Block::LineBlock(_)
+                                    ))
+                        }
                         _ => false,
-                    } && blocks.get(i - 1).is_some_and(ends_plain);
+                    };
                     let t2t_rule = self.format == T2t && matches!(block, Block::HorizontalRule);
                     item = if self.format == T2t && !t2t_rule
                         || after_plain
