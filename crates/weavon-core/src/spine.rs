@@ -9,90 +9,223 @@
 
 use std::collections::HashMap;
 use std::fmt;
+use std::hash::{Hash, Hasher};
 
 use crate::diagnostics::{Diagnostic, DiagnosticEntry};
 use crate::json::Json;
 use crate::locator::{Loc, Locator};
 use crate::revision::{AddressMove, Revision, Selection, Sha256Digest};
-use crate::spans::ByteSpan;
 
 /// An identifier that the source format stores in the file, by rule 10 of
 /// `docs/adr/0012-revisions-and-anchors.md`.
+///
+/// The constructors refuse an empty or malformed value. Two Excel names
+/// that differ only in ASCII case are the same anchor, because a workbook
+/// compares its defined names with no regard to case. The anchor keeps the
+/// case of the name for [`Display`](fmt::Display) and for JSON.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-#[non_exhaustive]
-pub enum NativeAnchor {
-    /// The `w14:paraId` of a Word paragraph.
+pub struct NativeAnchor(Anchor);
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+enum Anchor {
     DocxParagraph {
-        /// The paragraph identifier.
         para_id: u32,
     },
-    /// A PowerPoint shape.
     PptxShape {
-        /// The `id` of the slide in `p:sldIdLst`.
         slide_id: u32,
-        /// The `id` of the shape in `p:cNvPr`.
         shape_id: u32,
     },
-    /// The `id` attribute of an HTML or EPUB element.
     HtmlId {
-        /// The path of the EPUB content document, or `None` for one HTML
-        /// file.
         document: Option<String>,
-        /// The value of the `id` attribute.
         id: String,
     },
-    /// A defined name of an Excel workbook.
     XlsxName {
-        /// The defined name.
-        name: String,
+        name: DefinedName,
     },
 }
 
-impl NativeAnchor {
-    fn kind(&self) -> &'static str {
+#[derive(Debug, Clone)]
+struct DefinedName(String);
+
+impl PartialEq for DefinedName {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.eq_ignore_ascii_case(&other.0)
+    }
+}
+
+impl Eq for DefinedName {}
+
+impl Hash for DefinedName {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        for byte in self.0.bytes() {
+            state.write_u8(byte.to_ascii_lowercase());
+        }
+        state.write_u8(0xff);
+    }
+}
+
+/// Why a [`NativeAnchor`] constructor refused a value.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum AnchorError {
+    /// The HTML id is empty.
+    EmptyId,
+    /// The HTML id holds ASCII whitespace.
+    WhitespaceInId {
+        /// The id.
+        id: String,
+    },
+    /// The path of the EPUB content document is not a relative path with
+    /// `/` between its segments.
+    DocumentPath {
+        /// The path.
+        document: String,
+    },
+    /// The Excel name is empty.
+    EmptyName,
+}
+
+impl fmt::Display for AnchorError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            NativeAnchor::DocxParagraph { .. } => "docx_paragraph",
-            NativeAnchor::PptxShape { .. } => "pptx_shape",
-            NativeAnchor::HtmlId { .. } => "html_id",
-            NativeAnchor::XlsxName { .. } => "xlsx_name",
+            AnchorError::EmptyId => f.write_str("An HTML id must have one or more characters"),
+            AnchorError::WhitespaceInId { id } => {
+                write!(f, "The HTML id {id:?} holds ASCII whitespace")
+            }
+            AnchorError::DocumentPath { document } => write!(
+                f,
+                "The EPUB document path {document:?} is not a relative path with / between its segments"
+            ),
+            AnchorError::EmptyName => f.write_str("An Excel name must have one or more characters"),
+        }
+    }
+}
+
+impl std::error::Error for AnchorError {}
+
+impl NativeAnchor {
+    /// Returns the anchor of the Word paragraph with the `w14:paraId`
+    /// `para_id`.
+    pub fn docx_paragraph(para_id: u32) -> Self {
+        NativeAnchor(Anchor::DocxParagraph { para_id })
+    }
+
+    /// Returns the anchor of the PowerPoint shape with the `id` `shape_id`
+    /// in `p:cNvPr`, on the slide with the `id` `slide_id` in
+    /// `p:sldIdLst`.
+    pub fn pptx_shape(slide_id: u32, shape_id: u32) -> Self {
+        NativeAnchor(Anchor::PptxShape { slide_id, shape_id })
+    }
+
+    /// Returns the anchor of the element with the `id` attribute `id` in
+    /// one HTML file.
+    ///
+    /// # Errors
+    ///
+    /// `id` is empty or holds ASCII whitespace. The HTML standard does not
+    /// allow such an `id`.
+    pub fn html_id(id: impl Into<String>) -> Result<Self, AnchorError> {
+        Ok(NativeAnchor(Anchor::HtmlId {
+            document: None,
+            id: valid_html_id(id.into())?,
+        }))
+    }
+
+    /// Returns the anchor of the element with the `id` attribute `id` in
+    /// the EPUB content document at the path `document` of the container.
+    ///
+    /// # Errors
+    ///
+    /// `id` is empty or holds ASCII whitespace. Or `document` is empty,
+    /// holds `\`, starts or ends with `/`, or has an empty segment, a `.`
+    /// segment or a `..` segment.
+    pub fn epub_id(
+        document: impl Into<String>,
+        id: impl Into<String>,
+    ) -> Result<Self, AnchorError> {
+        let document = document.into();
+        let relative = !document.contains('\\')
+            && document
+                .split('/')
+                .all(|segment| !matches!(segment, "" | "." | ".."));
+        if !relative {
+            return Err(AnchorError::DocumentPath { document });
+        }
+        Ok(NativeAnchor(Anchor::HtmlId {
+            document: Some(document),
+            id: valid_html_id(id.into())?,
+        }))
+    }
+
+    /// Returns the anchor of the defined name `name` of an Excel workbook.
+    ///
+    /// # Errors
+    ///
+    /// `name` is empty.
+    pub fn xlsx_name(name: impl Into<String>) -> Result<Self, AnchorError> {
+        let name = name.into();
+        if name.is_empty() {
+            return Err(AnchorError::EmptyName);
+        }
+        Ok(NativeAnchor(Anchor::XlsxName {
+            name: DefinedName(name),
+        }))
+    }
+
+    fn kind(&self) -> &'static str {
+        match self.0 {
+            Anchor::DocxParagraph { .. } => "docx_paragraph",
+            Anchor::PptxShape { .. } => "pptx_shape",
+            Anchor::HtmlId { .. } => "html_id",
+            Anchor::XlsxName { .. } => "xlsx_name",
         }
     }
 
     fn value_json(&self) -> Json {
         let number = |id: &u32| Json::Number(u64::from(*id));
-        Json::Object(match self {
-            NativeAnchor::DocxParagraph { para_id } => vec![("para_id", number(para_id))],
-            NativeAnchor::PptxShape { slide_id, shape_id } => {
+        Json::Object(match &self.0 {
+            Anchor::DocxParagraph { para_id } => vec![("para_id", number(para_id))],
+            Anchor::PptxShape { slide_id, shape_id } => {
                 vec![
                     ("slide_id", number(slide_id)),
                     ("shape_id", number(shape_id)),
                 ]
             }
-            NativeAnchor::HtmlId { document, id } => document
+            Anchor::HtmlId { document, id } => document
                 .iter()
                 .map(|document| ("document", Json::string(document)))
                 .chain([("id", Json::string(id))])
                 .collect(),
-            NativeAnchor::XlsxName { name } => vec![("name", Json::string(name))],
+            Anchor::XlsxName { name } => vec![("name", Json::string(&name.0))],
         })
+    }
+}
+
+fn valid_html_id(id: String) -> Result<String, AnchorError> {
+    if id.is_empty() {
+        Err(AnchorError::EmptyId)
+    } else if id.contains(|c: char| c.is_ascii_whitespace()) {
+        Err(AnchorError::WhitespaceInId { id })
+    } else {
+        Ok(id)
     }
 }
 
 impl fmt::Display for NativeAnchor {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            NativeAnchor::DocxParagraph { para_id } => {
+        match &self.0 {
+            Anchor::DocxParagraph { para_id } => {
                 write!(f, "the Word paragraph with w14:paraId {para_id:08X}")
             }
-            NativeAnchor::PptxShape { slide_id, shape_id } => {
+            Anchor::PptxShape { slide_id, shape_id } => {
                 write!(f, "the PowerPoint shape {shape_id} on the slide {slide_id}")
             }
-            NativeAnchor::HtmlId { document: None, id } => write!(f, "the HTML id {id}"),
-            NativeAnchor::HtmlId {
+            Anchor::HtmlId { document: None, id } => write!(f, "the HTML id {id}"),
+            Anchor::HtmlId {
                 document: Some(document),
                 id,
             } => write!(f, "the HTML id {id} in {document}"),
-            NativeAnchor::XlsxName { name } => write!(f, "the Excel name {name}"),
+            Anchor::XlsxName { name } => write!(f, "the Excel name {}", name.0),
         }
     }
 }
@@ -155,29 +288,16 @@ pub struct SpineEntry {
     pub content_sha256: Sha256Digest,
     /// The native anchor that the source stores for the part.
     pub anchor: Option<NativeAnchor>,
-    /// The index of the node of the part in the scene of the revision.
-    pub node_index: Option<usize>,
-    /// The bytes of the part in a text source.
-    pub byte_span: Option<ByteSpan>,
-    /// The path of the archive member that holds the part, for example
-    /// `word/document.xml`.
-    pub part_path: Option<String>,
-    /// The level of the heading, when the part is a heading.
-    pub heading_level: Option<u8>,
 }
 
 impl SpineEntry {
     /// Returns the part at `locator` whose text has the SHA-256
-    /// `content_sha256`, with no anchor and no other data.
+    /// `content_sha256`, with no anchor.
     pub fn new(locator: Locator, content_sha256: Sha256Digest) -> Self {
         SpineEntry {
             locator,
             content_sha256,
             anchor: None,
-            node_index: None,
-            byte_span: None,
-            part_path: None,
-            heading_level: None,
         }
     }
 
@@ -258,16 +378,22 @@ impl fmt::Display for RevisionChange {
 
 /// Why [`Spine::resolve`] refused a selection.
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolveError(Box<ResolveErrorKind>);
+
+/// The reason of a [`ResolveError`].
+#[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
-pub enum ResolveError {
+pub enum ResolveErrorKind {
     /// The selection names a different source, or it names the revision of
     /// the spine and no part has its locator.
+    #[non_exhaustive]
     NotFound {
         /// The locator of the selection.
         locator: Locator,
     },
     /// The selection names a different revision and has no anchor hint, by
     /// rule 8.
+    #[non_exhaustive]
     StaleRevision {
         /// The locator of the selection.
         locator: Locator,
@@ -275,6 +401,7 @@ pub enum ResolveError {
         revisions: RevisionChange,
     },
     /// No part has the anchor of the hint, by rules 13 and 14.
+    #[non_exhaustive]
     AnchorMissing {
         /// The locator of the selection.
         locator: Locator,
@@ -284,6 +411,7 @@ pub enum ResolveError {
         revisions: Option<RevisionChange>,
     },
     /// Two or more parts have the anchor of the hint, by rule 13.
+    #[non_exhaustive]
     AnchorDuplicate {
         /// The locator of the selection.
         locator: Locator,
@@ -298,6 +426,7 @@ pub enum ResolveError {
     /// The text of the anchored part has a different SHA-256 than the hint.
     /// Rule 12 refuses a stale selection for this reason, and the spine also
     /// refuses a current selection for it.
+    #[non_exhaustive]
     AnchorContentChanged {
         /// The locator of the selection.
         locator: Locator,
@@ -311,73 +440,91 @@ pub enum ResolveError {
         revisions: Option<RevisionChange>,
     },
     /// The anchor names a different part than the locator, by rule 14.
+    #[non_exhaustive]
     AnchorMismatch {
         /// The locator of the selection.
         locator: Locator,
         /// The locator of the part with the anchor.
         anchored: Locator,
     },
-    /// The text of the part has a different SHA-256 than the expected
-    /// digest of the selection.
+    /// The text of the part that the selection names has a different
+    /// SHA-256 than the expected digest of the selection.
+    #[non_exhaustive]
     ContentChanged {
         /// The locator of the selection.
         locator: Locator,
+        /// The locator of the part in the revision of the spine. It differs
+        /// from `locator` when an anchor hint found the part at a new
+        /// locator.
+        resolved: Locator,
         /// The expected digest of the selection.
         expected_content: Sha256Digest,
         /// The SHA-256 of the text of the part.
         current_content: Sha256Digest,
+        /// The two revisions, when the selection names a different revision.
+        revisions: Option<RevisionChange>,
     },
 }
 
-impl ResolveError {
-    /// Returns the code of the diagnostic. It is `"E_LOCATOR_NOT_FOUND"`
-    /// for [`ResolveError::NotFound`] and `"E_ADDRESS_STALE"` for each
-    /// other refusal.
-    pub fn code(&self) -> &'static str {
+impl ResolveErrorKind {
+    fn locator(&self) -> &Locator {
         match self {
-            ResolveError::NotFound { .. } => "E_LOCATOR_NOT_FOUND",
-            _ => "E_ADDRESS_STALE",
-        }
-    }
-
-    /// Returns the locator of the selection.
-    pub fn locator(&self) -> &Locator {
-        match self {
-            ResolveError::NotFound { locator }
-            | ResolveError::StaleRevision { locator, .. }
-            | ResolveError::AnchorMissing { locator, .. }
-            | ResolveError::AnchorDuplicate { locator, .. }
-            | ResolveError::AnchorContentChanged { locator, .. }
-            | ResolveError::AnchorMismatch { locator, .. }
-            | ResolveError::ContentChanged { locator, .. } => locator,
+            ResolveErrorKind::NotFound { locator }
+            | ResolveErrorKind::StaleRevision { locator, .. }
+            | ResolveErrorKind::AnchorMissing { locator, .. }
+            | ResolveErrorKind::AnchorDuplicate { locator, .. }
+            | ResolveErrorKind::AnchorContentChanged { locator, .. }
+            | ResolveErrorKind::AnchorMismatch { locator, .. }
+            | ResolveErrorKind::ContentChanged { locator, .. } => locator,
         }
     }
 
     fn revisions(&self) -> Option<&RevisionChange> {
         match self {
-            ResolveError::StaleRevision { revisions, .. } => Some(revisions),
-            ResolveError::AnchorMissing { revisions, .. }
-            | ResolveError::AnchorDuplicate { revisions, .. }
-            | ResolveError::AnchorContentChanged { revisions, .. } => revisions.as_ref(),
-            ResolveError::NotFound { .. }
-            | ResolveError::AnchorMismatch { .. }
-            | ResolveError::ContentChanged { .. } => None,
+            ResolveErrorKind::StaleRevision { revisions, .. } => Some(revisions),
+            ResolveErrorKind::AnchorMissing { revisions, .. }
+            | ResolveErrorKind::AnchorDuplicate { revisions, .. }
+            | ResolveErrorKind::AnchorContentChanged { revisions, .. }
+            | ResolveErrorKind::ContentChanged { revisions, .. } => revisions.as_ref(),
+            ResolveErrorKind::NotFound { .. } | ResolveErrorKind::AnchorMismatch { .. } => None,
+        }
+    }
+}
+
+impl ResolveError {
+    fn new(kind: ResolveErrorKind) -> Self {
+        ResolveError(Box::new(kind))
+    }
+
+    /// Returns the reason of the refusal.
+    pub fn kind(&self) -> &ResolveErrorKind {
+        &self.0
+    }
+
+    /// Returns the code of the diagnostic. It is `"E_LOCATOR_NOT_FOUND"`
+    /// for [`ResolveErrorKind::NotFound`] and `"E_ADDRESS_STALE"` for each
+    /// other refusal.
+    pub fn code(&self) -> &'static str {
+        match self.kind() {
+            ResolveErrorKind::NotFound { .. } => "E_LOCATOR_NOT_FOUND",
+            _ => "E_ADDRESS_STALE",
         }
     }
 
     /// Returns the error diagnostic of `docs/adr/0011-errors.md`, with the
     /// locator of the selection as its `loc`.
     ///
-    /// The diagnostic of [`ResolveError::AnchorDuplicate`] has one item of
-    /// `secondary` with the `loc` of each candidate, in order. The
+    /// The diagnostic of [`ResolveErrorKind::AnchorDuplicate`] has one item
+    /// of `secondary` with the `loc` of each candidate, in order. The
     /// diagnostic of an anchored part at a different locator has one item
     /// with the `loc` of that part.
     pub fn to_diagnostic_entry(&self) -> DiagnosticEntry {
-        let locator = self.locator();
+        let kind = self.kind();
+        let locator = kind.locator();
         let entry = Diagnostic::error(self.code(), self.to_string())
             .with_loc(Loc::Locator(locator.clone()));
-        match self {
-            ResolveError::AnchorDuplicate { candidates, .. } => {
+        match kind {
+            ResolveErrorKind::AnchorDuplicate { candidates, .. } => {
                 candidates.iter().fold(entry, |entry, candidate| {
                     entry.with_secondary_loc(
                         Loc::Locator(candidate.clone()),
@@ -385,11 +532,12 @@ impl ResolveError {
                     )
                 })
             }
-            ResolveError::AnchorContentChanged { anchored, .. }
-            | ResolveError::AnchorMismatch { anchored, .. }
-                if anchored != locator =>
+            ResolveErrorKind::AnchorContentChanged { anchored: part, .. }
+            | ResolveErrorKind::AnchorMismatch { anchored: part, .. }
+            | ResolveErrorKind::ContentChanged { resolved: part, .. }
+                if part != locator =>
             {
-                entry.with_secondary_loc(Loc::Locator(anchored.clone()), "the anchored part")
+                entry.with_secondary_loc(Loc::Locator(part.clone()), "the anchored part")
             }
             _ => entry,
         }
@@ -398,19 +546,20 @@ impl ResolveError {
 
 impl fmt::Display for ResolveError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if let Some(revisions) = self.revisions() {
-            write!(f, "The locator {} is stale. {revisions} ", self.locator())?;
+        let kind = self.kind();
+        if let Some(revisions) = kind.revisions() {
+            write!(f, "The locator {} is stale. {revisions} ", kind.locator())?;
         }
-        match self {
-            ResolveError::NotFound { locator } => {
+        match kind {
+            ResolveErrorKind::NotFound { locator } => {
                 write!(f, "No part of the revision has the locator {locator}.")
             }
-            ResolveError::StaleRevision { .. } => f.write_str("Read the source again."),
-            ResolveError::AnchorMissing { anchor, .. } => write!(f, "No part has {anchor}."),
-            ResolveError::AnchorDuplicate {
+            ResolveErrorKind::StaleRevision { .. } => f.write_str("Read the source again."),
+            ResolveErrorKind::AnchorMissing { anchor, .. } => write!(f, "No part has {anchor}."),
+            ResolveErrorKind::AnchorDuplicate {
                 anchor, candidates, ..
             } => write!(f, "{} parts have {anchor}.", candidates.len()),
-            ResolveError::AnchorContentChanged {
+            ResolveErrorKind::AnchorContentChanged {
                 anchored,
                 expected_content,
                 current_content,
@@ -419,17 +568,18 @@ impl fmt::Display for ResolveError {
                 f,
                 "The text of the anchored part {anchored} has SHA-256 {current_content}, and the anchor hint expects {expected_content}."
             ),
-            ResolveError::AnchorMismatch { locator, anchored } => write!(
+            ResolveErrorKind::AnchorMismatch { locator, anchored } => write!(
                 f,
                 "The anchor hint names the part {anchored}, and the selection names {locator}."
             ),
-            ResolveError::ContentChanged {
-                locator,
+            ResolveErrorKind::ContentChanged {
+                resolved,
                 expected_content,
                 current_content,
+                ..
             } => write!(
                 f,
-                "The text of the part {locator} has SHA-256 {current_content}, and the selection expects {expected_content}."
+                "The text of the part {resolved} has SHA-256 {current_content}, and the selection expects {expected_content}."
             ),
         }
     }
@@ -462,8 +612,10 @@ impl ResolvedSelection<'_> {
 /// The addressable parts of one revision, in the order of the document.
 ///
 /// Each locator names at most one part. An anchor can be on two or more
-/// parts, for example after a copy and paste in Word. The spine keeps each
-/// of them, and it does not use such an anchor.
+/// parts, for example when an HTML file repeats an `id` value, when a
+/// program clones an XML element with its attributes, or when two parts of
+/// a Word package hold the same `w14:paraId`. The spine keeps each of those
+/// parts, and it does not use such an anchor.
 #[derive(Debug, Clone)]
 pub struct Spine {
     revision: Revision,
@@ -572,38 +724,80 @@ impl Spine {
     ///
     /// # Errors
     ///
-    /// Each [`ResolveError`] variant names one refusal.
+    /// Each [`ResolveErrorKind`] variant names one refusal.
     pub fn resolve(
         &self,
         selection: &Selection,
         hint: Option<&AnchorHint>,
-    ) -> Result<ResolvedSelection<'_>, Box<ResolveError>> {
+    ) -> Result<ResolvedSelection<'_>, ResolveError> {
         let locator = &selection.locator;
         let source_id = &self.revision.source_id;
         if selection.revision.source_id != *source_id || locator.path() != source_id {
-            return Err(Box::new(ResolveError::NotFound {
+            return Err(ResolveError::new(ResolveErrorKind::NotFound {
                 locator: locator.clone(),
             }));
         }
-        let resolved = if selection.revision == self.revision {
-            self.resolve_current(locator, hint)?
-        } else {
-            self.resolve_stale(selection, hint)?
+        let revisions = (selection.revision != self.revision).then(|| RevisionChange {
+            expected: selection.revision.clone(),
+            current: self.revision.clone(),
+        });
+        let entry = match (&revisions, hint) {
+            (Some(revisions), None) => {
+                return Err(ResolveError::new(ResolveErrorKind::StaleRevision {
+                    locator: locator.clone(),
+                    revisions: revisions.clone(),
+                }));
+            }
+            (Some(_), Some(hint)) => {
+                let anchored = self.anchored_entry(locator, hint, revisions.as_ref())?;
+                check_content(locator, anchored, hint, revisions.as_ref())?;
+                anchored
+            }
+            (None, hint) => {
+                let entry = self.get(locator).ok_or_else(|| {
+                    ResolveError::new(ResolveErrorKind::NotFound {
+                        locator: locator.clone(),
+                    })
+                })?;
+                if let Some(hint) = hint {
+                    let anchored = self.anchored_entry(locator, hint, None)?;
+                    if anchored.locator != entry.locator {
+                        return Err(ResolveError::new(ResolveErrorKind::AnchorMismatch {
+                            locator: locator.clone(),
+                            anchored: anchored.locator.clone(),
+                        }));
+                    }
+                    check_content(locator, anchored, hint, None)?;
+                }
+                entry
+            }
         };
         match selection.expected_digest {
-            Some(expected) if expected != resolved.entry.content_sha256 => {
-                Err(Box::new(ResolveError::ContentChanged {
+            Some(expected) if expected != entry.content_sha256 => {
+                Err(ResolveError::new(ResolveErrorKind::ContentChanged {
                     locator: locator.clone(),
+                    resolved: entry.locator.clone(),
                     expected_content: expected,
-                    current_content: resolved.entry.content_sha256,
+                    current_content: entry.content_sha256,
+                    revisions,
                 }))
             }
-            _ => Ok(resolved),
+            _ => Ok(ResolvedSelection {
+                entry,
+                original_locator: locator.clone(),
+                relocated: revisions.is_some(),
+            }),
         }
     }
 
-    /// Returns a move for each part that has its anchor on no other part in
-    /// this spine and in `after`, and a different locator in `after`.
+    /// Returns a move for each part that an edit did not change, but whose
+    /// position changed in `after`.
+    ///
+    /// `after` is a later revision of the same document, for example the
+    /// copy that an edit writes by default. A part has a move when its
+    /// anchor is on no other part in this spine and in `after`, its text
+    /// has the same SHA-256 in both, and the part of its locator differs.
+    /// A different path alone gives no move.
     ///
     /// The moves are in the order of this spine. They are the `moves` of a
     /// [`Receipt`](crate::revision::Receipt) from the revision of this spine
@@ -615,8 +809,9 @@ impl Spine {
                 let anchor = entry.anchor.as_ref()?;
                 self.only_entry_with(anchor)?;
                 let moved = after.only_entry_with(anchor)?;
-                (moved.locator != entry.locator)
-                    .then(|| AddressMove::new(entry.locator.clone(), moved.locator.clone()))
+                (moved.content_sha256 == entry.content_sha256
+                    && moved.locator.part() != entry.locator.part())
+                .then(|| AddressMove::new(entry.locator.clone(), moved.locator.clone()))
             })
             .collect()
     }
@@ -628,72 +823,20 @@ impl Spine {
         }
     }
 
-    fn resolve_current(
-        &self,
-        locator: &Locator,
-        hint: Option<&AnchorHint>,
-    ) -> Result<ResolvedSelection<'_>, Box<ResolveError>> {
-        let entry = self.get(locator).ok_or_else(|| {
-            Box::new(ResolveError::NotFound {
-                locator: locator.clone(),
-            })
-        })?;
-        if let Some(hint) = hint {
-            let anchored = self.anchored_entry(locator, hint, None)?;
-            if anchored.locator != entry.locator {
-                return Err(Box::new(ResolveError::AnchorMismatch {
-                    locator: locator.clone(),
-                    anchored: anchored.locator.clone(),
-                }));
-            }
-            check_content(locator, anchored, hint, None)?;
-        }
-        Ok(ResolvedSelection {
-            entry,
-            original_locator: locator.clone(),
-            relocated: false,
-        })
-    }
-
-    fn resolve_stale(
-        &self,
-        selection: &Selection,
-        hint: Option<&AnchorHint>,
-    ) -> Result<ResolvedSelection<'_>, Box<ResolveError>> {
-        let locator = &selection.locator;
-        let revisions = RevisionChange {
-            expected: selection.revision.clone(),
-            current: self.revision.clone(),
-        };
-        let Some(hint) = hint else {
-            return Err(Box::new(ResolveError::StaleRevision {
-                locator: locator.clone(),
-                revisions,
-            }));
-        };
-        let entry = self.anchored_entry(locator, hint, Some(&revisions))?;
-        check_content(locator, entry, hint, Some(revisions))?;
-        Ok(ResolvedSelection {
-            entry,
-            original_locator: locator.clone(),
-            relocated: true,
-        })
-    }
-
     fn anchored_entry(
         &self,
         locator: &Locator,
         hint: &AnchorHint,
         revisions: Option<&RevisionChange>,
-    ) -> Result<&SpineEntry, Box<ResolveError>> {
+    ) -> Result<&SpineEntry, ResolveError> {
         match self.entries_with_anchor(&hint.anchor).as_slice() {
             [entry] => Ok(entry),
-            [] => Err(Box::new(ResolveError::AnchorMissing {
+            [] => Err(ResolveError::new(ResolveErrorKind::AnchorMissing {
                 locator: locator.clone(),
                 anchor: hint.anchor.clone(),
                 revisions: revisions.cloned(),
             })),
-            entries => Err(Box::new(ResolveError::AnchorDuplicate {
+            entries => Err(ResolveError::new(ResolveErrorKind::AnchorDuplicate {
                 locator: locator.clone(),
                 anchor: hint.anchor.clone(),
                 candidates: entries.iter().map(|entry| entry.locator.clone()).collect(),
@@ -707,17 +850,17 @@ fn check_content(
     locator: &Locator,
     anchored: &SpineEntry,
     hint: &AnchorHint,
-    revisions: Option<RevisionChange>,
-) -> Result<(), Box<ResolveError>> {
+    revisions: Option<&RevisionChange>,
+) -> Result<(), ResolveError> {
     if anchored.content_sha256 == hint.content_sha256 {
         return Ok(());
     }
-    Err(Box::new(ResolveError::AnchorContentChanged {
+    Err(ResolveError::new(ResolveErrorKind::AnchorContentChanged {
         locator: locator.clone(),
         anchored: anchored.locator.clone(),
         expected_content: hint.content_sha256,
         current_content: anchored.content_sha256,
-        revisions,
+        revisions: revisions.cloned(),
     }))
 }
 

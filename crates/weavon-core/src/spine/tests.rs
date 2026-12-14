@@ -16,7 +16,7 @@ fn text_sha(text: &str) -> Sha256Digest {
 }
 
 fn paragraph(para_id: u32) -> NativeAnchor {
-    NativeAnchor::DocxParagraph { para_id }
+    NativeAnchor::docx_paragraph(para_id)
 }
 
 fn revision(source: &str, bytes: &str) -> Revision {
@@ -93,7 +93,10 @@ fn a_stale_locator_of_a_repeated_clause_is_refused_with_both_digests() {
     let error = after
         .resolve(&select_b2_of_the_first_revision(), None)
         .unwrap_err();
-    assert!(matches!(*error, ResolveError::StaleRevision { .. }));
+    assert!(matches!(
+        error.kind(),
+        ResolveErrorKind::StaleRevision { .. }
+    ));
     let diagnostic = diagnostic(&error);
     assert_eq!(diagnostic["code"], "E_ADDRESS_STALE");
     assert_eq!(diagnostic["loc"], "contract.docx#b2");
@@ -139,8 +142,8 @@ fn an_anchor_hint_is_refused_when_the_text_of_its_clause_changed() {
         .resolve(&select_b2_of_the_first_revision(), Some(&hint))
         .unwrap_err();
     assert!(matches!(
-        &*error,
-        ResolveError::AnchorContentChanged { anchored, revisions: Some(_), .. }
+        error.kind(),
+        ResolveErrorKind::AnchorContentChanged { anchored, revisions: Some(_), .. }
             if *anchored == locator("contract.docx#b3")
     ));
     let diagnostic = diagnostic(&error);
@@ -161,8 +164,8 @@ fn a_duplicate_anchor_is_refused_and_the_diagnostic_lists_each_candidate() {
         .unwrap_err();
     let expected = [locator("contract.docx#b3"), locator("contract.docx#b4")];
     assert!(matches!(
-        &*error,
-        ResolveError::AnchorDuplicate { candidates, .. } if *candidates == expected
+        error.kind(),
+        ResolveErrorKind::AnchorDuplicate { candidates, .. } if *candidates == expected
     ));
     let diagnostic = diagnostic(&error);
     assert_eq!(diagnostic["code"], "E_ADDRESS_STALE");
@@ -182,8 +185,8 @@ fn a_current_selection_is_refused_when_its_anchor_names_a_different_part() {
     let other = spine.anchor_hint(&locator("contract.docx#b3")).unwrap();
     let error = spine.resolve(&selection, Some(&other)).unwrap_err();
     assert!(matches!(
-        &*error,
-        ResolveError::AnchorMismatch { anchored, .. } if *anchored == locator("contract.docx#b3")
+        error.kind(),
+        ResolveErrorKind::AnchorMismatch { anchored, .. } if *anchored == locator("contract.docx#b3")
     ));
     assert_eq!(error.code(), "E_ADDRESS_STALE");
     assert_eq!(secondary_locs(&diagnostic(&error)), ["contract.docx#b3"]);
@@ -191,8 +194,8 @@ fn a_current_selection_is_refused_when_its_anchor_names_a_different_part() {
     let changed = AnchorHint::new(paragraph(103), text_sha("An older text."));
     let error = spine.resolve(&selection, Some(&changed)).unwrap_err();
     assert!(matches!(
-        *error,
-        ResolveError::AnchorContentChanged {
+        error.kind(),
+        ResolveErrorKind::AnchorContentChanged {
             revisions: None,
             ..
         }
@@ -215,8 +218,8 @@ fn a_missing_anchor_is_refused_and_no_neighbour_is_used() {
         .resolve(&select_b2_of_the_first_revision(), Some(&hint))
         .unwrap_err();
     assert!(matches!(
-        *error,
-        ResolveError::AnchorMissing {
+        error.kind(),
+        ResolveErrorKind::AnchorMissing {
             revisions: Some(_),
             ..
         }
@@ -226,8 +229,8 @@ fn a_missing_anchor_is_refused_and_no_neighbour_is_used() {
     let current = Selection::new(spine.revision().clone(), locator("contract.docx#b2"));
     let error = spine.resolve(&current, Some(&hint)).unwrap_err();
     assert!(matches!(
-        *error,
-        ResolveError::AnchorMissing {
+        error.kind(),
+        ResolveErrorKind::AnchorMissing {
             revisions: None,
             ..
         }
@@ -246,14 +249,20 @@ fn a_new_analysis_of_the_same_bytes_makes_the_locator_stale() {
     assert_eq!(selection.revision.digest, spine.revision().digest);
 
     let error = spine.resolve(&selection, None).unwrap_err();
-    assert!(matches!(*error, ResolveError::StaleRevision { .. }));
+    assert!(matches!(
+        error.kind(),
+        ResolveErrorKind::StaleRevision { .. }
+    ));
     let message = error.to_string();
     assert!(message.contains("analysis 1,"), "{message}");
     assert!(message.contains("analysis 2."), "{message}");
 
     let changed = AnchorHint::new(paragraph(102), text_sha("An older text."));
     let error = spine.resolve(&selection, Some(&changed)).unwrap_err();
-    assert!(matches!(*error, ResolveError::AnchorContentChanged { .. }));
+    assert!(matches!(
+        error.kind(),
+        ResolveErrorKind::AnchorContentChanged { .. }
+    ));
 
     let hint = AnchorHint::new(paragraph(102), text_sha(NOTICE));
     let resolved = spine.resolve(&selection, Some(&hint)).unwrap();
@@ -267,7 +276,7 @@ fn a_selection_of_an_unknown_locator_or_another_source_is_not_found() {
     let spine = second_revision();
     let unknown = Selection::new(spine.revision().clone(), locator("contract.docx#b9"));
     let error = spine.resolve(&unknown, None).unwrap_err();
-    assert!(matches!(*error, ResolveError::NotFound { .. }));
+    assert!(matches!(error.kind(), ResolveErrorKind::NotFound { .. }));
     let diagnostic = diagnostic(&error);
     assert_eq!(diagnostic["code"], "E_LOCATOR_NOT_FOUND");
     assert_eq!(diagnostic["loc"], "contract.docx#b9");
@@ -278,7 +287,7 @@ fn a_selection_of_an_unknown_locator_or_another_source_is_not_found() {
     );
     let hint = AnchorHint::new(paragraph(102), text_sha(NOTICE));
     let error = spine.resolve(&other, Some(&hint)).unwrap_err();
-    assert!(matches!(*error, ResolveError::NotFound { .. }));
+    assert!(matches!(error.kind(), ResolveErrorKind::NotFound { .. }));
 }
 
 #[test]
@@ -291,7 +300,10 @@ fn the_expected_digest_of_a_selection_must_match_the_text_of_its_part() {
         .clone()
         .with_expected_digest(text_sha("Other text."));
     let error = spine.resolve(&wrong, None).unwrap_err();
-    assert!(matches!(*error, ResolveError::ContentChanged { .. }));
+    assert!(matches!(
+        error.kind(),
+        ResolveErrorKind::ContentChanged { .. }
+    ));
     assert_eq!(error.code(), "E_ADDRESS_STALE");
 
     let right = selection.with_expected_digest(text_sha(NOTICE));
@@ -346,10 +358,7 @@ fn a_spine_keeps_each_part_with_a_duplicate_anchor_and_gives_it_no_hint() {
 
 #[test]
 fn an_id_in_two_documents_or_a_shape_on_two_slides_is_two_anchors() {
-    let html = |document: &str| NativeAnchor::HtmlId {
-        document: Some(document.to_owned()),
-        id: "intro".to_owned(),
-    };
+    let html = |document: &str| NativeAnchor::epub_id(document, "intro").unwrap();
     let book = spine(
         revision("book.epub", "v1"),
         vec![
@@ -360,10 +369,7 @@ fn an_id_in_two_documents_or_a_shape_on_two_slides_is_two_anchors() {
     assert!(book.anchor_hint(&locator("book.epub#b1")).is_some());
     assert!(book.anchor_hint(&locator("book.epub#b2")).is_some());
 
-    let shape = |slide_id| NativeAnchor::PptxShape {
-        slide_id,
-        shape_id: 2,
-    };
+    let shape = |slide_id| NativeAnchor::pptx_shape(slide_id, 2);
     let deck = spine(
         revision("deck.pptx", "v1"),
         vec![
@@ -385,30 +391,19 @@ fn each_anchor_kind_writes_the_same_json_with_escaped_control_characters() {
             r#"{"kind":"docx_paragraph","value":{"para_id":439041101}"#,
         ),
         (
-            NativeAnchor::PptxShape {
-                slide_id: 256,
-                shape_id: 4,
-            },
+            NativeAnchor::pptx_shape(256, 4),
             r#"{"kind":"pptx_shape","value":{"slide_id":256,"shape_id":4}"#,
         ),
         (
-            NativeAnchor::HtmlId {
-                document: Some("OEBPS/ch\u{7f}1.xhtml".to_owned()),
-                id: "a\"b\\c\u{0}\u{1f}\n".to_owned(),
-            },
-            r#"{"kind":"html_id","value":{"document":"OEBPS/ch\u007f1.xhtml","id":"a\"b\\c\u0000\u001f\n"}"#,
+            NativeAnchor::epub_id("OEBPS/ch\u{7f}1.xhtml", "a\"b\\c\u{0}\u{b}\u{1f}").unwrap(),
+            r#"{"kind":"html_id","value":{"document":"OEBPS/ch\u007f1.xhtml","id":"a\"b\\c\u0000\u000b\u001f"}"#,
         ),
         (
-            NativeAnchor::HtmlId {
-                document: None,
-                id: "intro".to_owned(),
-            },
+            NativeAnchor::html_id("intro").unwrap(),
             r#"{"kind":"html_id","value":{"id":"intro"}"#,
         ),
         (
-            NativeAnchor::XlsxName {
-                name: "Totals\u{85}".to_owned(),
-            },
+            NativeAnchor::xlsx_name("Totals\u{85}").unwrap(),
             r#"{"kind":"xlsx_name","value":{"name":"Totals\u0085"}"#,
         ),
     ];
@@ -419,25 +414,18 @@ fn each_anchor_kind_writes_the_same_json_with_escaped_control_characters() {
         assert_eq!(text, hint.clone().to_json());
         let root: Value = serde_json::from_str(&text).unwrap();
         assert_eq!(root["content_sha256"], digest.to_string());
-        if let NativeAnchor::HtmlId { id, .. } = &anchor {
-            assert_eq!(root["value"]["id"], id.as_str());
-        }
     }
+    let id = "a\"b\\c\u{0}\u{b}\u{1f}";
+    let hint = AnchorHint::new(NativeAnchor::html_id(id).unwrap(), digest);
+    let root: Value = serde_json::from_str(&hint.to_json()).unwrap();
+    assert_eq!(root["value"]["id"], id);
 }
 
 #[test]
 fn the_moves_of_each_anchor_kind_go_into_a_receipt() {
-    let html = NativeAnchor::HtmlId {
-        document: None,
-        id: "terms".to_owned(),
-    };
-    let shape = NativeAnchor::PptxShape {
-        slide_id: 256,
-        shape_id: 4,
-    };
-    let name = NativeAnchor::XlsxName {
-        name: "Totals".to_owned(),
-    };
+    let html = NativeAnchor::html_id("terms").unwrap();
+    let shape = NativeAnchor::pptx_shape(256, 4);
+    let name = NativeAnchor::xlsx_name("Totals").unwrap();
     let pairs = [
         (first_revision(), second_revision()),
         (
@@ -512,4 +500,183 @@ fn a_part_whose_anchor_is_repeated_on_either_side_has_no_move() {
             locator("contract.docx#b1")
         )]
     );
+}
+
+#[test]
+fn a_copy_gives_a_move_only_for_a_part_at_a_new_position() {
+    let before = first_revision();
+    let same_order = contract(
+        revision("contract.copy.docx", "revision 2"),
+        &[(101, NOTICE), (102, NOTICE)],
+    );
+    assert_eq!(before.diff_moves(&same_order), []);
+
+    let shifted = contract(
+        revision("contract.copy.docx", "revision 2"),
+        &[(103, NOTICE), (101, NOTICE), (102, NOTICE)],
+    );
+    assert_eq!(
+        before.diff_moves(&shifted),
+        [
+            AddressMove::new(
+                locator("contract.docx#b1"),
+                locator("contract.copy.docx#b2")
+            ),
+            AddressMove::new(
+                locator("contract.docx#b2"),
+                locator("contract.copy.docx#b3")
+            ),
+        ]
+    );
+}
+
+#[test]
+fn a_part_whose_text_changed_has_no_move() {
+    let before = first_revision();
+    let after = contract(
+        revision("contract.docx", "revision 2"),
+        &[
+            (103, NOTICE),
+            (101, NOTICE),
+            (102, "Notice may be given by email."),
+        ],
+    );
+    assert_eq!(
+        before.diff_moves(&after),
+        [AddressMove::new(
+            locator("contract.docx#b1"),
+            locator("contract.docx#b2")
+        )]
+    );
+}
+
+#[test]
+fn a_relocated_selection_with_a_wrong_expected_digest_names_both_revisions_and_the_part() {
+    let before = first_revision();
+    let after = second_revision();
+    let hint = before.anchor_hint(&locator("contract.docx#b2")).unwrap();
+    let selection = select_b2_of_the_first_revision().with_expected_digest(text_sha("Other text."));
+
+    let error = after.resolve(&selection, Some(&hint)).unwrap_err();
+    assert!(matches!(
+        error.kind(),
+        ResolveErrorKind::ContentChanged { locator: selected, resolved, revisions: Some(_), .. }
+            if *selected == locator("contract.docx#b2") && *resolved == locator("contract.docx#b3")
+    ));
+    let diagnostic = diagnostic(&error);
+    assert_eq!(diagnostic["code"], "E_ADDRESS_STALE");
+    assert_eq!(diagnostic["loc"], "contract.docx#b2");
+    assert_eq!(secondary_locs(&diagnostic), ["contract.docx#b3"]);
+    let message = diagnostic["message"].as_str().unwrap();
+    assert!(
+        message.contains(&before.revision().digest.to_string()),
+        "{message}"
+    );
+    assert!(
+        message.contains(&after.revision().digest.to_string()),
+        "{message}"
+    );
+    assert!(
+        message.contains(&format!(
+            "The text of the part contract.docx#b3 has SHA-256 {}",
+            text_sha(NOTICE)
+        )),
+        "{message}"
+    );
+}
+
+#[test]
+fn a_current_selection_is_refused_when_two_parts_have_its_anchor() {
+    let spine = contract(
+        revision("contract.docx", "revision 3"),
+        &[(102, NOTICE), (101, "Other text."), (102, NOTICE)],
+    );
+    let selection = Selection::new(spine.revision().clone(), locator("contract.docx#b1"));
+    let hint = AnchorHint::new(paragraph(102), text_sha(NOTICE));
+
+    let error = spine.resolve(&selection, Some(&hint)).unwrap_err();
+    let expected = [locator("contract.docx#b1"), locator("contract.docx#b3")];
+    assert!(matches!(
+        error.kind(),
+        ResolveErrorKind::AnchorDuplicate { candidates, revisions: None, .. }
+            if *candidates == expected
+    ));
+    let diagnostic = diagnostic(&error);
+    assert_eq!(diagnostic["code"], "E_ADDRESS_STALE");
+    assert_eq!(diagnostic["loc"], "contract.docx#b1");
+    assert_eq!(
+        secondary_locs(&diagnostic),
+        ["contract.docx#b1", "contract.docx#b3"]
+    );
+    assert!(!error.to_string().contains("stale"), "{error}");
+}
+
+#[test]
+fn an_anchor_constructor_refuses_an_empty_or_malformed_value() {
+    assert_eq!(NativeAnchor::html_id(""), Err(AnchorError::EmptyId));
+    for id in ["a b", "a\tb", "a\nb", "a\u{c}b", "a\rb", " "] {
+        assert_eq!(
+            NativeAnchor::html_id(id),
+            Err(AnchorError::WhitespaceInId { id: id.to_owned() })
+        );
+    }
+    assert!(NativeAnchor::html_id("a\u{a0}b").is_ok());
+
+    for document in [
+        "",
+        "/OEBPS/ch1.xhtml",
+        "OEBPS\\ch1.xhtml",
+        "./ch1.xhtml",
+        "OEBPS/../ch1.xhtml",
+        "OEBPS/.",
+        "OEBPS/",
+        "OEBPS//ch1.xhtml",
+    ] {
+        assert_eq!(
+            NativeAnchor::epub_id(document, "intro"),
+            Err(AnchorError::DocumentPath {
+                document: document.to_owned()
+            })
+        );
+    }
+    assert_eq!(
+        NativeAnchor::epub_id("OEBPS/ch1.xhtml", ""),
+        Err(AnchorError::EmptyId)
+    );
+    assert!(NativeAnchor::epub_id("OEBPS/.hidden/ch1.xhtml", "intro").is_ok());
+
+    assert_eq!(NativeAnchor::xlsx_name(""), Err(AnchorError::EmptyName));
+}
+
+#[test]
+fn excel_names_that_differ_only_in_ascii_case_are_one_anchor() {
+    let upper = NativeAnchor::xlsx_name("Totals").unwrap();
+    let lower = NativeAnchor::xlsx_name("totals").unwrap();
+    assert_eq!(upper, lower);
+    assert_ne!(upper, NativeAnchor::xlsx_name("Total").unwrap());
+    assert_eq!(
+        std::collections::HashSet::from([upper.clone(), lower.clone()]).len(),
+        1
+    );
+    assert_eq!(upper.to_string(), "the Excel name Totals");
+    assert_eq!(
+        AnchorHint::new(lower.clone(), text_sha("1")).to_json(),
+        format!(
+            r#"{{"kind":"xlsx_name","value":{{"name":"totals"}},"content_sha256":"{}"}}"#,
+            text_sha("1")
+        )
+    );
+
+    let book = spine(
+        revision("book.xlsx", "v1"),
+        vec![("Sales/A1:B2", upper, "1"), ("Sales/C1:D2", lower, "2")],
+    );
+    assert_eq!(book.anchor_hint(&locator("book.xlsx#Sales/A1:B2")), None);
+    let hint = AnchorHint::new(NativeAnchor::xlsx_name("TOTALS").unwrap(), text_sha("1"));
+    let selection = Selection::new(book.revision().clone(), locator("book.xlsx#Sales/A1:B2"));
+    let error = book.resolve(&selection, Some(&hint)).unwrap_err();
+    assert!(matches!(
+        error.kind(),
+        ResolveErrorKind::AnchorDuplicate { candidates, .. } if candidates.len() == 2
+    ));
 }
