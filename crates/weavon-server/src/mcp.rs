@@ -18,7 +18,7 @@ use weavon::{
     LOCAL_SERVER_INPUT, NetworkPolicy, PolicyHost, Reader, formats,
 };
 
-use crate::rpc::{self, Call, INVALID_PARAMS, METHOD_NOT_FOUND, quote as q};
+use crate::rpc::{self, Call, INTERNAL_ERROR, INVALID_PARAMS, METHOD_NOT_FOUND, quote as q};
 use crate::worker::Isolation;
 use tools::{Tool, ToolError};
 mod child;
@@ -73,6 +73,11 @@ const MIB: u64 = 1 << 20;
 const FRAME_BYTES_PER_INPUT_BYTE: u64 = 6;
 /// The frame bytes for the other members of a tool call.
 const FRAME_ROOM: u64 = MIB;
+/// The response bytes of one output byte in the worst case. From
+/// `2025-06-18`, a result holds its output in `structuredContent` and again
+/// in the JSON text of `content`. The longest escape of one byte is
+/// `\u001f` in the first copy and `\\u001f` in the second copy.
+const RESPONSE_BYTES_PER_OUTPUT_BYTE: u64 = 13;
 
 /// The largest value of `weavon mcp --max-input`, in mebibytes. With a
 /// larger value, the frame limit does not fit in a `usize`.
@@ -100,14 +105,15 @@ impl McpConfig {
         usize::try_from(bytes).unwrap_or(usize::MAX)
     }
 
-    /// Returns the largest response, in bytes. It holds one output of the
-    /// output limit of [`ConversionLimits::local_server`] in which each byte has the longest
+    /// Returns the largest response, in bytes. It holds a result of
+    /// protocol version `2025-06-18` with one output of the output limit of
+    /// [`ConversionLimits::local_server`] in which each byte has the longest
     /// JSON escape, and 1 MiB for the other members.
     pub fn max_response(&self) -> usize {
         let bytes = ConversionLimits::local_server(self.max_input)
             .limits
             .max_output_size
-            .saturating_mul(FRAME_BYTES_PER_INPUT_BYTE)
+            .saturating_mul(RESPONSE_BYTES_PER_OUTPUT_BYTE)
             .saturating_add(FRAME_ROOM);
         usize::try_from(bytes).unwrap_or(usize::MAX)
     }
@@ -361,7 +367,11 @@ impl McpServer {
         let raw_args = param("arguments");
         tool.validate(raw_args)?;
         let mut cx = self.context(deadline, tool);
-        Ok(tool.call(self, Args(raw_args), &mut cx, version))
+        let result = tool.call(self, Args(raw_args), &mut cx, version);
+        if result.len() > self.config.max_response() {
+            return Err((INTERNAL_ERROR, "the response is too large".to_owned()));
+        }
+        Ok(result)
     }
 }
 

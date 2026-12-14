@@ -73,7 +73,9 @@ impl McpServer {
         let head = ChildJob::job_head(time_left, version, &params);
         let kill_at = deadline.and_then(|deadline| deadline.checked_add(KILL_GRACE));
         let job = [head.as_slice(), params.as_bytes()];
-        match worker::run_once(program, limit, "mcp", &settings, &job, kill_at) {
+        let max_payload = u64::try_from(self.config.max_response().saturating_add(RESULT_HEAD))
+            .unwrap_or(u64::MAX);
+        match worker::run_once(program, limit, "mcp", &settings, &job, kill_at, max_payload) {
             Outcome::Reply { payload, .. } => ChildJob::reply(payload)
                 .unwrap_or_else(|error| Err((INTERNAL_ERROR, error.to_string()))),
             Outcome::MemoryStop => over_memory(),
@@ -98,6 +100,8 @@ fn json_text_floor(value: JsonValue<'_>) -> u64 {
 }
 
 pub(crate) struct ChildJob(McpServer);
+
+const RESULT_HEAD: usize = 2 * size_of::<u64>();
 
 impl ChildJob {
     pub(crate) fn new(settings: &[u8]) -> io::Result<Self> {
@@ -145,7 +149,7 @@ impl ChildJob {
         if usize::try_from(reply.u64()?).ok() != Some(reply.0.len()) {
             return Err(io::Error::other("a bad reply length"));
         }
-        payload.drain(..16);
+        payload.drain(..RESULT_HEAD);
         String::from_utf8(payload)
             .map(Ok)
             .map_err(|_| io::Error::other("a reply that is not UTF-8"))
@@ -162,17 +166,22 @@ impl crate::worker::Job for ChildJob {
             Some(self.0.call_tool(Some(tape.root()), deadline, version))
         })()
         .unwrap_or_else(|| Err((INVALID_PARAMS, "a bad job frame".to_owned())));
-        let mut reply = Encoder::default();
-        reply.flag(result.is_ok());
-        match result {
-            Ok(text) => reply.str(&text),
-            Err((code, message)) => {
-                reply.u64(code.cast_unsigned());
-                reply.str(&message);
+        let mut head = Encoder::default();
+        head.flag(result.is_ok());
+        let body = match result {
+            Ok(text) => {
+                head.u64(text.len() as u64);
+                text.into_bytes()
             }
-        }
+            Err((code, message)) => {
+                head.u64(code.cast_unsigned());
+                head.str(&message);
+                Vec::new()
+            }
+        };
         worker::Reply {
-            payload: reply.0,
+            payload: head.0,
+            body,
             last: true,
         }
     }
@@ -180,7 +189,27 @@ impl crate::worker::Job for ChildJob {
 
 #[cfg(test)]
 mod tests {
+    use crate::worker::Job as _;
+
     use super::*;
+
+    #[test]
+    fn a_child_sends_no_result_over_the_response_limit() {
+        let config = McpConfig {
+            max_input: 64 << 10,
+            ..McpConfig::default()
+        };
+        let mut job = ChildJob::new(&ChildJob::settings(&config, None)).unwrap();
+        let input = "[a](#x)\n\n".repeat(7000);
+        let params = serde_json::json!({"name": "lint", "arguments": {"input": input}}).to_string();
+        let head = ChildJob::job_head(Duration::from_secs(30), ProtocolVersion::LATEST, &params);
+        let reply = job.run(&[head, params.into_bytes()].concat());
+        let result = ChildJob::reply([reply.payload, reply.body].concat()).unwrap();
+        assert_eq!(
+            result,
+            Err((INTERNAL_ERROR, "the response is too large".to_owned()))
+        );
+    }
 
     #[test]
     fn a_server_runs_at_most_max_children_at_one_time() {

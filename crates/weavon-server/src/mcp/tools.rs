@@ -464,20 +464,29 @@ fn success(schema: &str, out: Out, version: ProtocolVersion) -> String {
         };
         return format!(r#"{{"content":[{content}],"isError":false}}"#);
     }
-    let members = match out {
-        Out::Text(text) => format!(r#""text":{}"#, q(&text)),
-        Out::Blob { bytes, mime_type } => format!(
-            r#""mime_type":"{mime_type}","base64":"{}""#,
-            base64_encode(&bytes)
-        ),
-        Out::Members(members) => members,
-        Out::Array { key, json } => format!(r#""{key}":{}"#, json.trim_end()),
-        Out::Lines { key, jsonl } => {
-            let items: Vec<&str> = jsonl.lines().filter(|line| !line.is_empty()).collect();
-            format!(r#""{key}":[{}]"#, items.join(","))
+    match out {
+        Out::Text(text) => structured(schema, &[Part::Json(r#""text":"#), Part::Str(&text)], false),
+        Out::Blob { bytes, mime_type } => {
+            let base64 = base64_encode(&bytes);
+            drop(bytes);
+            let members = [
+                Part::Json(r#""mime_type":"#),
+                Part::Str(mime_type),
+                Part::Json(r#","base64":"#),
+                Part::Str(&base64),
+            ];
+            structured(schema, &members, false)
         }
-    };
-    structured(schema, &members, false)
+        Out::Members(members) => structured(schema, &[Part::Json(&members)], false),
+        Out::Array { key, json } => {
+            let members = [Part::Str(key), Part::Json(":"), Part::Json(json.trim_end())];
+            structured(schema, &members, false)
+        }
+        Out::Lines { key, jsonl } => {
+            let members = [Part::Str(key), Part::Json(":"), Part::Lines(&jsonl)];
+            structured(schema, &members, false)
+        }
+    }
 }
 
 /// Returns the result of a tool call that failed. From `2025-06-18`, the
@@ -489,20 +498,173 @@ pub(super) fn failure(error: ToolError, version: ProtocolVersion) -> String {
     }
     let diagnostic = Diagnostic::error(error.code, error.message);
     let diagnostics = render_json(&[diagnostic], &SourceMap::default());
-    let members = format!(r#""diagnostics":{}"#, diagnostics.trim_end());
+    let members = [
+        Part::Json(r#""diagnostics":"#),
+        Part::Json(diagnostics.trim_end()),
+    ];
     structured("weavon.diagnostics", &members, true)
 }
 
-fn structured(schema: &str, members: &str, is_error: bool) -> String {
-    let root = format!(r#"{{"schema":"{schema}","schema_version":"1.0",{members}}}"#);
-    format!(
-        r#"{{"content":[{}],"structuredContent":{root},"isError":{is_error}}}"#,
-        text_content(&root)
-    )
+#[derive(Clone, Copy)]
+enum Part<'a> {
+    Json(&'a str),
+    Str(&'a str),
+    Lines(&'a str),
+}
+
+impl Part<'_> {
+    fn len(self) -> usize {
+        match self {
+            Part::Json(json) => json.len(),
+            Part::Str(text) => escaped_len(text) + 2,
+            Part::Lines(jsonl) => array_len(jsonl, str::len),
+        }
+    }
+
+    fn escaped_len(self) -> usize {
+        match self {
+            Part::Json(json) => escaped_len(json),
+            Part::Str(text) => escaped_twice_len(text) + 4,
+            Part::Lines(jsonl) => array_len(jsonl, escaped_len),
+        }
+    }
+
+    fn write(self, out: &mut String) {
+        match self {
+            Part::Json(json) => out.push_str(json),
+            Part::Str(text) => {
+                out.push('"');
+                push_escaped(out, text);
+                out.push('"');
+            }
+            Part::Lines(jsonl) => push_array(out, jsonl, |out, item| out.push_str(item)),
+        }
+    }
+
+    fn write_escaped(self, out: &mut String) {
+        match self {
+            Part::Json(json) => push_escaped(out, json),
+            Part::Str(text) => {
+                out.push_str("\\\"");
+                push_escaped_twice(out, text);
+                out.push_str("\\\"");
+            }
+            Part::Lines(jsonl) => push_array(out, jsonl, push_escaped),
+        }
+    }
+}
+
+fn structured(schema: &str, members: &[Part<'_>], is_error: bool) -> String {
+    const CONTENT: &str = r#"{"content":[{"type":"text","text":""#;
+    const STRUCTURED: &str = r#""}],"structuredContent":"#;
+    let head = [
+        Part::Json(r#"{"schema":"#),
+        Part::Str(schema),
+        Part::Json(r#","schema_version":"1.0","#),
+    ];
+    let tail = [Part::Json("}")];
+    let root = || head.iter().chain(members).chain(&tail);
+    let len: usize = root().map(|part| part.len()).sum();
+    let escaped: usize = root().map(|part| part.escaped_len()).sum();
+    let end = if is_error {
+        r#","isError":true}"#
+    } else {
+        r#","isError":false}"#
+    };
+    let size = CONTENT.len() + escaped + STRUCTURED.len() + len + end.len();
+    let mut out = String::with_capacity(size);
+    out.push_str(CONTENT);
+    root().for_each(|part| part.write_escaped(&mut out));
+    out.push_str(STRUCTURED);
+    root().for_each(|part| part.write(&mut out));
+    out.push_str(end);
+    debug_assert_eq!(out.len(), size);
+    out
 }
 
 fn text_content(text: &str) -> String {
     format!(r#"{{"type":"text","text":{}}}"#, q(text))
+}
+
+struct Escape([u8; 6], usize);
+
+impl Escape {
+    fn of(byte: u8) -> Option<Self> {
+        const HEX: &[u8; 16] = b"0123456789abcdef";
+        let short = |letter| Some(Escape([b'\\', letter, 0, 0, 0, 0], 2));
+        match byte {
+            b'"' | b'\\' => short(byte),
+            b'\n' => short(b'n'),
+            b'\r' => short(b'r'),
+            b'\t' => short(b't'),
+            0..0x20 => {
+                let hex = |nibble: u8| HEX[usize::from(nibble)];
+                Some(Escape(
+                    [b'\\', b'u', b'0', b'0', hex(byte >> 4), hex(byte & 0xf)],
+                    6,
+                ))
+            }
+            _ => None,
+        }
+    }
+
+    fn as_str(&self) -> &str {
+        std::str::from_utf8(&self.0[..self.1]).unwrap_or_default()
+    }
+}
+
+fn escaped_len(text: &str) -> usize {
+    text.bytes()
+        .map(|byte| Escape::of(byte).map_or(1, |escape| escape.1))
+        .sum()
+}
+
+fn escaped_twice_len(text: &str) -> usize {
+    text.bytes()
+        .map(|byte| Escape::of(byte).map_or(1, |escape| escaped_len(escape.as_str())))
+        .sum()
+}
+
+fn push_escaped(out: &mut String, text: &str) {
+    push_runs(out, text, |out, escape| out.push_str(escape.as_str()));
+}
+
+fn push_escaped_twice(out: &mut String, text: &str) {
+    push_runs(out, text, |out, escape| push_escaped(out, escape.as_str()));
+}
+
+fn push_runs(out: &mut String, text: &str, push_escape: fn(&mut String, Escape)) {
+    let mut start = 0;
+    for (index, byte) in text.bytes().enumerate() {
+        if let Some(escape) = Escape::of(byte) {
+            out.push_str(text.get(start..index).unwrap_or_default());
+            push_escape(out, escape);
+            start = index + 1;
+        }
+    }
+    out.push_str(text.get(start..).unwrap_or_default());
+}
+
+fn items(jsonl: &str) -> impl Iterator<Item = &str> {
+    jsonl.lines().filter(|line| !line.is_empty())
+}
+
+fn array_len(jsonl: &str, len: fn(&str) -> usize) -> usize {
+    let (count, sum) = items(jsonl).fold((0_usize, 0), |(count, sum), item| {
+        (count + 1, sum + len(item))
+    });
+    sum + count.saturating_sub(1) + 2
+}
+
+fn push_array(out: &mut String, jsonl: &str, push: fn(&mut String, &str)) {
+    out.push('[');
+    for (index, item) in items(jsonl).enumerate() {
+        if index > 0 {
+            out.push(',');
+        }
+        push(out, item);
+    }
+    out.push(']');
 }
 
 fn base64_decoded_len(base64: &str) -> usize {

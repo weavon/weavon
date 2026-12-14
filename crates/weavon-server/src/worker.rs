@@ -53,8 +53,11 @@ pub(crate) trait Job {
 
 pub(crate) struct Reply {
     pub(crate) payload: Vec<u8>,
+    pub(crate) body: Vec<u8>,
     pub(crate) last: bool,
 }
+
+const REPLY_HEAD: usize = 3 * size_of::<u64>();
 
 /// Serves the jobs of a child of `kind` on the channel that
 /// [`CHANNEL_VARIABLE`] names, until the parent closes the channel.
@@ -102,6 +105,7 @@ fn serve(new_job: &mut NewJob<'_>, guard: &dyn Guard) -> io::Result<()> {
                 &peak.to_le_bytes(),
                 &u64::from(reply.last).to_le_bytes(),
                 &reply.payload,
+                &reply.body,
             ],
         )?;
         output.flush()?;
@@ -238,6 +242,7 @@ impl Child {
         limit: MemoryLimit,
         kind: &str,
         settings: &[u8],
+        max_payload: u64,
     ) -> io::Result<Self> {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
         let key = new_key();
@@ -268,14 +273,14 @@ impl Child {
         let channel = accept(&listener, &key, program, &mut child.process)?;
         drop(listener);
         let mut reader = BufReader::new(channel.try_clone()?);
-        let max_reply = limit.ceiling();
+        let max_frame = max_payload.saturating_add(REPLY_HEAD as u64);
         let (sender, replies) = mpsc::channel();
         thread::Builder::new()
             .name("weavon-child-reply".into())
             .stack_size(64 << 10)
             .spawn(move || {
                 loop {
-                    let frame = read_frame(&mut reader, max_reply);
+                    let frame = read_frame(&mut reader, max_frame);
                     let end = !matches!(frame, Ok(Some(_)));
                     if sender.send(frame).is_err() || end {
                         break;
@@ -322,6 +327,12 @@ impl Child {
                     .min(STOP_POLL)
             });
             match replies.recv_timeout(wait) {
+                Ok(Err(error)) if error.kind() == io::ErrorKind::InvalidData => {
+                    let _ = self.end(Duration::ZERO);
+                    return Outcome::Failed(format!(
+                        "the conversion process sent a bad reply: {error}"
+                    ));
+                }
                 Ok(frame) => break frame.ok().flatten(),
                 Err(RecvTimeoutError::Disconnected) => break None,
                 Err(RecvTimeoutError::Timeout) => {
@@ -388,11 +399,12 @@ pub(crate) fn run_once(
     settings: &[u8],
     job: &[&[u8]],
     deadline: Option<Instant>,
+    max_payload: u64,
 ) -> Outcome {
     if !fits(limit, job) {
         return Outcome::MemoryStop;
     }
-    match Child::start(program, limit, kind, settings) {
+    match Child::start(program, limit, kind, settings, max_payload) {
         Ok(mut child) => child.run(job, deadline, &|| false),
         Err(error) => Outcome::Failed(format!("the conversion process did not start: {error}")),
     }
@@ -411,7 +423,7 @@ fn split_reply(mut frame: Vec<u8>) -> Option<(u64, u64, bool, Vec<u8>)> {
     let number = fields.u64().ok()?;
     let peak = fields.u64().ok()?;
     let last = fields.flag().ok()?;
-    frame.drain(..24);
+    frame.drain(..REPLY_HEAD);
     Some((number, peak, last, frame))
 }
 
@@ -579,6 +591,7 @@ mod tests {
             let _ = write_frame(&mut io::stderr(), &[&fake.0]);
             Reply {
                 payload: payload.to_vec(),
+                body: Vec::new(),
                 last: false,
             }
         }
@@ -606,12 +619,30 @@ mod tests {
     fn bytes_that_a_job_writes_to_its_standard_streams_do_not_reach_the_parent() {
         let program = std::env::current_exe().unwrap();
         let limit = MemoryLimit::from_bytes(1 << 30);
-        let mut child = Child::start(&program, limit, NOISY_CHILD, b"").unwrap();
+        let mut child = Child::start(&program, limit, NOISY_CHILD, b"", u64::MAX).unwrap();
         for job in [b"first job".as_slice(), b"second job", b"third job"] {
             match child.run(&[job], None, &|| false) {
                 Outcome::Reply { payload, .. } => assert_eq!(payload, job),
                 other => panic!("{other:?}"),
             }
+        }
+    }
+
+    #[test]
+    fn a_reply_over_its_limit_is_a_failure() {
+        let program = std::env::current_exe().unwrap();
+        let limit = MemoryLimit::from_bytes(1 << 30);
+        let mut child = Child::start(&program, limit, NOISY_CHILD, b"", 9).unwrap();
+        match child.run(&[b"nine byte"], None, &|| false) {
+            Outcome::Reply { payload, .. } => assert_eq!(payload, b"nine byte"),
+            other => panic!("{other:?}"),
+        }
+        match child.run(&[b"ten bytes."], None, &|| false) {
+            Outcome::Failed(message) => assert_eq!(
+                message,
+                "the conversion process sent a bad reply: a frame is larger than its limit"
+            ),
+            other => panic!("{other:?}"),
         }
     }
 
@@ -635,7 +666,7 @@ mod tests {
     fn a_child_of_another_version_does_not_start() {
         let program = std::env::current_exe().unwrap();
         let limit = MemoryLimit::from_bytes(1 << 30);
-        let Err(error) = Child::start(&program, limit, OTHER_VERSION_CHILD, b"") else {
+        let Err(error) = Child::start(&program, limit, OTHER_VERSION_CHILD, b"", u64::MAX) else {
             panic!("a child of another version started");
         };
         assert!(
@@ -665,7 +696,7 @@ mod tests {
     fn a_child_that_closes_its_channel_before_its_exit_gets_time_to_exit() {
         let program = std::env::current_exe().unwrap();
         let limit = MemoryLimit::from_bytes(1 << 30);
-        let mut child = Child::start(&program, limit, SLOW_EXIT_CHILD, b"").unwrap();
+        let mut child = Child::start(&program, limit, SLOW_EXIT_CHILD, b"", u64::MAX).unwrap();
         let outcome = child.run(&[b"job"], None, &|| false);
         assert!(matches!(outcome, Outcome::MemoryStop), "{outcome:?}");
     }
@@ -712,7 +743,7 @@ mod tests {
     fn an_exit_with_251_and_no_mark_of_the_watcher_is_a_failure() {
         let program = std::env::current_exe().unwrap();
         let limit = MemoryLimit::from_bytes(1 << 30);
-        let mut child = Child::start(&program, limit, EXIT_251_CHILD, b"").unwrap();
+        let mut child = Child::start(&program, limit, EXIT_251_CHILD, b"", u64::MAX).unwrap();
         match child.run(&[b"job"], None, &|| false) {
             Outcome::Failed(message) => assert_eq!(
                 message,

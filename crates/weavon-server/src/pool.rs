@@ -99,6 +99,7 @@ impl Job for HttpJob {
         let Ok((request, path, query, time_left)) = decode_job(payload) else {
             return Reply {
                 payload: encode_response(&Response::empty(500)),
+                body: Vec::new(),
                 last: false,
             };
         };
@@ -119,6 +120,7 @@ fn reply(routed: std::thread::Result<Response>, deadline: Deadline) -> Reply {
     Reply {
         last: routed.is_err() || deadline.remaining().is_zero(),
         payload: encode_response(&routed.unwrap_or_else(|_| Response::empty(500))),
+        body: Vec::new(),
     }
 }
 
@@ -209,7 +211,7 @@ impl Pool {
     ) -> io::Result<Self> {
         let settings = HttpJob::settings(config, limits);
         let idle = (0..count)
-            .map(|_| Child::start(program, limit, KIND, &settings))
+            .map(|_| Child::start(program, limit, KIND, &settings, limit.ceiling()))
             .collect::<io::Result<Vec<_>>>()?;
         Ok(Self {
             program: program.to_owned(),
@@ -233,7 +235,14 @@ impl Pool {
     }
 
     fn start_child(&self) -> io::Result<Child> {
-        Child::start(&self.program, self.limit, KIND, &self.settings).inspect_err(|error| {
+        Child::start(
+            &self.program,
+            self.limit,
+            KIND,
+            &self.settings,
+            self.limit.ceiling(),
+        )
+        .inspect_err(|error| {
             worker::log(&format!(
                 "weavon: a conversion process did not start: {error}\n"
             ));
@@ -334,7 +343,15 @@ pub(crate) fn run_cgi_request(
     let kill_at = deadline
         .instant()
         .and_then(|instant| instant.checked_add(KILL_GRACE));
-    match crate::worker::run_once(program, limit, KIND, &settings, &[&job], kill_at) {
+    match crate::worker::run_once(
+        program,
+        limit,
+        KIND,
+        &settings,
+        &[&job],
+        kill_at,
+        limit.ceiling(),
+    ) {
         Outcome::Reply { payload, .. } => {
             decode_response(&payload).unwrap_or_else(|_| Response::empty(500))
         }

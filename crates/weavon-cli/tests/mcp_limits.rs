@@ -292,6 +292,28 @@ fn structured(reply: &Value) -> &Value {
 }
 
 #[test]
+fn a_2025_06_18_result_holds_an_output_in_which_each_byte_has_the_longest_escape() {
+    let work = Work::new("escaped");
+    let escaped = "\u{1}".repeat(MIB);
+    let session = mcp(
+        &work,
+        &["--max-input", "1"],
+        &[
+            initialize("2025-06-18"),
+            tool_call("convert", json!({"input": escaped, "to": "plain"})),
+        ],
+    );
+    assert_eq!(session.code, 0, "{}", session.stderr);
+    assert_eq!(session.replies.len(), 2, "{:?}", session.replies);
+    let root = structured(&session.replies[1]);
+    assert_eq!(root["schema"], "weavon.mcp.convert", "{root:.300}");
+    assert_eq!(
+        root["text"].as_str().map(str::trim_end),
+        Some(escaped.as_str())
+    );
+}
+
+#[test]
 fn a_2025_06_18_session_gets_structured_results_from_the_conversion_process() {
     let work = Work::new("structured");
     let paragraph = "Some *emphasis*, a [link](https://example.com) and `code` in a paragraph.\n\n";
