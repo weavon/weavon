@@ -7,14 +7,31 @@ mod support;
 
 use std::collections::BTreeSet;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use support::corpus::{self, Expect};
 use support::metrics;
 use weavon::diagrams::{DiagramOptions, render_diagram_svg};
 
+const SIBLING_SNAPSHOTS: &[&str] = &["behavior.json", "svg-hashes.json"];
+
 fn snapshot_dir() -> PathBuf {
     corpus::corpus_dir().join("snapshots")
+}
+
+fn orphan_snapshots(
+    dir: &Path,
+    expected_geometry: &BTreeSet<PathBuf>,
+    actual: impl IntoIterator<Item = PathBuf>,
+) -> BTreeSet<PathBuf> {
+    let siblings: BTreeSet<PathBuf> = SIBLING_SNAPSHOTS
+        .iter()
+        .map(|name| dir.join(name))
+        .collect();
+    actual
+        .into_iter()
+        .filter(|path| !expected_geometry.contains(path) && !siblings.contains(path))
+        .collect()
 }
 
 #[test]
@@ -54,13 +71,35 @@ fn corpus_geometry_matches_its_snapshot() {
         }
     }
     if !update {
-        for file in fs::read_dir(snapshot_dir()).expect("snapshot dir") {
-            let path = file.expect("dir entry").path();
-            assert!(
-                expected.contains(&path),
-                "orphan snapshot {}",
-                path.display()
-            );
-        }
+        let dir = snapshot_dir();
+        let actual = fs::read_dir(&dir)
+            .expect("snapshot dir")
+            .map(|file| file.expect("dir entry").path());
+        let orphans = orphan_snapshots(&dir, &expected, actual);
+        assert!(
+            orphans.is_empty(),
+            "orphan snapshot {}",
+            orphans
+                .iter()
+                .map(|path| path.display().to_string())
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
     }
+}
+
+#[test]
+fn orphan_check_allows_sibling_snapshots_and_rejects_unknown_files() {
+    let dir = Path::new("snapshots");
+    let expected = BTreeSet::from([dir.join("flowchart-basic.json")]);
+    let actual = [
+        dir.join("flowchart-basic.json"),
+        dir.join("behavior.json"),
+        dir.join("svg-hashes.json"),
+        dir.join("stale.json"),
+    ];
+    assert_eq!(
+        orphan_snapshots(dir, &expected, actual),
+        BTreeSet::from([dir.join("stale.json")])
+    );
 }
