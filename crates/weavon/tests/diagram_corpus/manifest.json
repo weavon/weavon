@@ -74,6 +74,14 @@
       "notes": "Sections, a dependency, a critical task and a milestone."
     },
     {
+      "file": "flowchart-tighten.mmd",
+      "kind": "mermaid",
+      "source": "Original, written for Weavon",
+      "licence": "MIT OR Apache-2.0",
+      "expect": "ok",
+      "notes": "A fan-out node with slack, so rank tightening shortens its edges."
+    },
+    {
       "file": "flowchart-invalid.mmd",
       "kind": "mermaid",
       "source": "Original, written for Weavon",
