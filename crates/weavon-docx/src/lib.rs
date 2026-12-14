@@ -35,6 +35,8 @@ pub use fonts::{WordFonts, word_fonts};
 /// DOCX writer implementation.
 pub mod writer;
 
+pub mod edit;
+
 use std::sync::Arc;
 
 use weavon_ast::Pandoc;
