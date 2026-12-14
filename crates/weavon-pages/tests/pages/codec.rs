@@ -111,7 +111,7 @@ fn every_variant_page() -> Page {
     node.actual_text = Some(String::from("actual"));
     node.lang = Some(String::from("de-CH"));
     node.children = vec![
-        StructChild::Node(usize::MAX),
+        StructChild::Node(1),
         StructChild::Content {
             page: PageNumber::FIRST,
             mcid: u32::MAX,
@@ -134,10 +134,10 @@ fn samples() -> Vec<Page> {
 #[test]
 fn each_page_round_trips_to_the_same_page_and_the_same_bytes() {
     for page in samples() {
-        let bytes = page.encode();
+        let bytes = page.encode().unwrap();
         let decoded = Page::decode(&bytes).unwrap();
         assert_eq!(decoded, page);
-        assert_eq!(decoded.encode(), bytes);
+        assert_eq!(decoded.encode().unwrap(), bytes);
     }
 }
 
@@ -147,8 +147,8 @@ fn equal_pages_give_equal_bytes() {
     let mut spare = page.clone();
     spare.items.reserve(100);
     spare.structure.shrink_to_fit();
-    assert_eq!(spare.encode(), page.encode());
-    assert_ne!(realistic_page(4).encode(), page.encode());
+    assert_eq!(spare.encode().unwrap(), page.encode().unwrap());
+    assert_ne!(realistic_page(4).encode().unwrap(), page.encode().unwrap());
 }
 
 #[test]
@@ -159,19 +159,19 @@ fn a_scalar_float_keeps_its_bits() {
     };
     run.opacity = f32::NAN;
     run.font_size = f32::NEG_INFINITY;
-    let bytes = page.encode();
+    let bytes = page.encode().unwrap();
     let decoded = Page::decode(&bytes).unwrap();
     let PageItem::GlyphRun(run) = &decoded.items[0] else {
         panic!("the first item is the heading");
     };
     assert!(run.opacity.is_nan());
     assert_eq!(run.font_size, f32::NEG_INFINITY);
-    assert_eq!(decoded.encode(), bytes);
+    assert_eq!(decoded.encode().unwrap(), bytes);
 }
 
 #[test]
 fn each_cut_of_the_bytes_fails() {
-    let bytes = every_variant_page().encode();
+    let bytes = every_variant_page().encode().unwrap();
     for len in 0..bytes.len() {
         let error = Page::decode(&bytes[..len]).unwrap_err();
         assert!(error.offset() <= len, "{error}");
@@ -182,7 +182,7 @@ fn each_cut_of_the_bytes_fails() {
 fn a_damaged_byte_gives_an_error_or_a_page_with_exactly_those_bytes() {
     let mut rng = Rng::new(42);
     for (sample, page) in samples().into_iter().enumerate() {
-        let bytes = page.encode();
+        let bytes = page.encode().unwrap();
         let positions: Vec<usize> = if sample < 2 {
             (0..bytes.len()).collect()
         } else {
@@ -193,7 +193,11 @@ fn a_damaged_byte_gives_an_error_or_a_page_with_exactly_those_bytes() {
                 let mut damaged = bytes.clone();
                 damaged[position] = value;
                 if let Ok(decoded) = Page::decode(&damaged) {
-                    assert_eq!(decoded.encode(), damaged, "byte {position} = {value}");
+                    assert_eq!(
+                        decoded.encode().unwrap(),
+                        damaged,
+                        "byte {position} = {value}"
+                    );
                 }
             }
         }
@@ -203,12 +207,12 @@ fn a_damaged_byte_gives_an_error_or_a_page_with_exactly_those_bytes() {
 #[test]
 fn random_bytes_after_a_valid_header_never_panic() {
     let mut rng = Rng::new(7);
-    let header = realistic_page(0).encode()[..10].to_vec();
+    let header = realistic_page(0).encode().unwrap()[..10].to_vec();
     for _ in 0..20_000 {
         let mut bytes = header.clone();
         bytes.extend((0..rng.below(300)).map(|_| rng.next() as u8));
         if let Ok(page) = Page::decode(&bytes) {
-            assert_eq!(page.encode(), bytes);
+            assert_eq!(page.encode().unwrap(), bytes);
         }
     }
 }
@@ -216,7 +220,7 @@ fn random_bytes_after_a_valid_header_never_panic() {
 #[test]
 fn a_count_larger_than_the_input_fails_before_any_allocation() {
     let page = Page::new(PageNumber::FIRST, PageBoxes::new(rect(0.0, 0.0, 1.0, 1.0)));
-    let mut bytes = page.encode();
+    let mut bytes = page.encode().unwrap();
     let items_count = 4 + 2 + 4 + 16 + 4 + 1;
     assert_eq!(bytes[items_count..items_count + 4], [0, 0, 0, 0]);
     bytes[items_count..items_count + 4].copy_from_slice(&u32::MAX.to_le_bytes());
@@ -246,7 +250,7 @@ fn a_forged_path_count_fails_at_the_first_path_operator() {
     let mut page = Page::new(PageNumber::FIRST, PageBoxes::new(media));
     page.items
         .push(PageItem::Path(VectorPath::new(Vec::new(), media)));
-    let mut bytes = page.encode();
+    let mut bytes = page.encode().unwrap();
     let ops_count = 4 + 2 + 4 + 21 + 4 + 1;
     assert_eq!(bytes[ops_count..ops_count + 4], [0, 0, 0, 0]);
     bytes[ops_count..ops_count + 4].copy_from_slice(&1_000_000u32.to_le_bytes());
@@ -260,7 +264,7 @@ fn a_forged_path_count_fails_at_the_first_path_operator() {
 #[test]
 fn the_decoder_names_the_first_wrong_byte() {
     let page = Page::new(PageNumber::FIRST, PageBoxes::new(rect(0.0, 0.0, 1.0, 1.0)));
-    let good = page.encode();
+    let good = page.encode().unwrap();
     let change = |at: usize, with: &[u8]| {
         let mut bytes = good.clone();
         bytes[at..at + with.len()].copy_from_slice(with);
@@ -297,7 +301,7 @@ fn the_decoder_names_the_first_wrong_byte() {
         }],
         rect(1.0, 2.0, 1.0, 2.0),
     )));
-    let mut bytes = path.encode();
+    let mut bytes = path.encode().unwrap();
     let to = [1.0f32, 2.0].map(f32::to_le_bytes).concat();
     let at = bytes
         .windows(to.len())
@@ -314,7 +318,7 @@ fn the_decoder_names_the_first_wrong_byte() {
 
     let mut text = realistic_page(0);
     text.structure[0].role = String::from("AB");
-    let mut bytes = text.encode();
+    let mut bytes = text.encode().unwrap();
     let at = 4 + bytes
         .windows(6)
         .position(|window| window == [2, 0, 0, 0, b'A', b'B'])

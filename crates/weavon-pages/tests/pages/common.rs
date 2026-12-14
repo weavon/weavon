@@ -182,7 +182,8 @@ pub(crate) fn realistic_page(index: usize) -> Page {
         let mut figure = PageImage::new(format!("Im{index}"), 800, 600, bbox, transform);
         figure.mcid = Some(50);
         page.items.push(PageItem::Image(figure));
-        let mut span = MarkedContentSpan::new("Figure", page.items.len() - 1..page.items.len());
+        let items = u32::try_from(page.items.len()).unwrap();
+        let mut span = MarkedContentSpan::new("Figure", items - 1..items);
         span.mcid = Some(50);
         span.alt = Some(format!("Chart {index}"));
         page.marked_content.push(span);

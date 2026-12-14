@@ -534,12 +534,12 @@ pub struct MarkedContentSpan {
     /// The language (`/Lang`).
     pub lang: Option<String>,
     /// The indexes of the items in [`Page::items`] that the sequence holds.
-    pub item_range: Range<usize>,
+    pub item_range: Range<u32>,
 }
 
 impl MarkedContentSpan {
     /// A sequence with no MCID and no properties.
-    pub fn new(tag: impl Into<String>, item_range: Range<usize>) -> Self {
+    pub fn new(tag: impl Into<String>, item_range: Range<u32>) -> Self {
         Self {
             tag: tag.into(),
             mcid: None,
@@ -556,7 +556,7 @@ impl MarkedContentSpan {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum StructChild {
     /// The node at this index of [`Page::structure`].
-    Node(usize),
+    Node(u32),
     /// The marked content with this MCID on this page.
     Content {
         /// The page of the content.

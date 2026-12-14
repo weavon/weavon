@@ -59,7 +59,16 @@ struct Spill {
 
 impl Spill {
     fn write(&mut self, page: &Page) -> io::Result<Extent> {
-        let bytes = page.encode();
+        let bytes = page.encode().map_err(invalid_input)?;
+        let end = u64::try_from(bytes.len())
+            .ok()
+            .and_then(|len| self.end.checked_add(len))
+            .ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::FileTooLarge,
+                    "the spill store would pass u64::MAX bytes",
+                )
+            })?;
         self.store.seek(SeekFrom::Start(self.end))?;
         self.store.write_all(&bytes)?;
         self.store.flush()?;
@@ -67,7 +76,7 @@ impl Spill {
             offset: self.end,
             len: bytes.len(),
         };
-        self.end += bytes.len() as u64;
+        self.end = end;
         self.pages += 1;
         Ok(extent)
     }
@@ -106,9 +115,12 @@ impl PageArena {
         }
     }
 
-    /// Adds a page and returns its index. On an error, the arena does not
-    /// hold the page, and each page from before stays readable.
+    /// Adds a page and returns its index. A page that breaks a rule of
+    /// [`Page::validate`] gives an error of the kind
+    /// [`io::ErrorKind::InvalidInput`]. On an error, the arena does not hold
+    /// the page, and each page from before stays readable.
     pub fn push(&mut self, page: Page) -> io::Result<usize> {
+        page.validate().map_err(invalid_input)?;
         let summary = page.summary();
         let bytes = page.estimated_bytes();
         let slot = if bytes <= self.budget {
@@ -235,6 +247,10 @@ impl PageArena {
         }
         Ok(())
     }
+}
+
+fn invalid_input(error: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidInput, error)
 }
 
 fn no_spill_store() -> io::Error {

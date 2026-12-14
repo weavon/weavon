@@ -164,7 +164,7 @@ fn a_spilled_page_stays_readable_when_the_store_is_full() {
         .unwrap();
     let disk = LimitedDisk {
         disk: Cursor::new(Vec::new()),
-        capacity: pages[0].encode().len() as u64,
+        capacity: pages[0].encode().unwrap().len() as u64,
     };
     let mut arena = PageArena::with_spill(budget, disk);
     arena.push(pages[0].clone()).unwrap();

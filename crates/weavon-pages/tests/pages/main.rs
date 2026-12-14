@@ -12,3 +12,4 @@ mod common;
 mod geometry;
 mod scene;
 mod summary;
+mod validate;

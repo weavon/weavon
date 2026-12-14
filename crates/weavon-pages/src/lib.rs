@@ -41,13 +41,15 @@ mod boxes;
 mod codec;
 mod geometry;
 mod page;
+mod validate;
 
 pub use arena::{PageArena, SpillStore};
 pub use boxes::PageBoxes;
-pub use codec::DecodeError;
+pub use codec::{DecodeError, EncodeError};
 pub use geometry::{Point, Rect, Rotation, Transform2D};
 pub use page::{
     Annotation, AnnotationKind, Color, Fill, FillRule, Glyph, GlyphRun, MarkedContentSpan, Page,
     PageImage, PageItem, PageNumber, PageSummary, PathOp, Stroke, StructChild, StructNode,
     TextRenderMode, VectorPath, WritingDirection,
 };
+pub use validate::ValidationError;
