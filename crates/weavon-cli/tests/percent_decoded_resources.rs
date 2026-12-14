@@ -644,11 +644,6 @@ fn file_uri_authority_malformed_escapes_and_unknown_schemes() {
 
 #[test]
 fn html_embed_resources_prefers_exact_query_filename_then_falls_back() {
-    let both = Work::new(
-        "html-query-both",
-        &[("a.png", 12), ("a.png?q#f", 13)],
-        "a.png?q#f",
-    );
     let html_args = [
         "-t",
         "html",
@@ -659,10 +654,30 @@ fn html_embed_resources_prefers_exact_query_filename_then_falls_back() {
         "-o",
         "out.html",
     ];
+
+    #[cfg(unix)]
+    {
+        let query_both = Work::new(
+            "html-query-both",
+            &[("a.png", 12), ("a.png?q#f", 13)],
+            "a.png?q#f",
+        );
+        for mode in [Mode::Compat, Mode::Native] {
+            let run = query_both.run(mode, &html_args);
+            assert_eq!(run.code, Some(0), "{mode:?}:\n{}", run.stderr);
+            assert_eq!(query_both.embedded("html"), [13], "{mode:?}");
+        }
+    }
+
+    let fragment_both = Work::new(
+        "html-fragment-both",
+        &[("a.png", 12), ("a.png#f", 14)],
+        "a.png#f",
+    );
     for mode in [Mode::Compat, Mode::Native] {
-        let run = both.run(mode, &html_args);
+        let run = fragment_both.run(mode, &html_args);
         assert_eq!(run.code, Some(0), "{mode:?}:\n{}", run.stderr);
-        assert_eq!(both.embedded("html"), [13], "{mode:?}");
+        assert_eq!(fragment_both.embedded("html"), [14], "{mode:?}");
     }
 
     let only_base = Work::new("html-query-fallback", &[("a.png", 12)], "a.png?q#f");
@@ -670,6 +685,20 @@ fn html_embed_resources_prefers_exact_query_filename_then_falls_back() {
         let run = only_base.run(mode, &html_args);
         assert_eq!(run.code, Some(0), "{mode:?}:\n{}", run.stderr);
         assert_eq!(only_base.embedded("html"), [12], "{mode:?}");
+    }
+
+    let neither = Work::new("html-query-missing", &[], "a.png?q#f");
+    for mode in [Mode::Compat, Mode::Native] {
+        let run = neither.run(mode, &html_args);
+        assert_eq!(run.code, Some(0), "{mode:?}:\n{}", run.stderr);
+        assert_eq!(neither.embedded("html"), Vec::<u32>::new(), "{mode:?}");
+        assert!(
+            run.stderr
+                .lines()
+                .any(|line| line == "[WARNING] Could not fetch resource a.png"),
+            "{mode:?}:\n{}",
+            run.stderr
+        );
     }
 }
 
