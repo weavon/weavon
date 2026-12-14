@@ -6,8 +6,9 @@ use weavon_core::locator::Locator;
 
 use super::error::DocxEditError;
 use super::index::{Package, PackagePart, PartKind};
-use super::publish::DocxEditOutput;
+use super::publish::{DocxEditOutput, PartEdit, publish};
 
+mod render;
 mod tags;
 mod template;
 
@@ -216,8 +217,32 @@ pub fn fill_docx_template(
     options: &FillOptions,
     limits: ArchiveLimits,
 ) -> Result<DocxEditOutput, DocxEditError> {
-    let _ = (bytes, source_id, data, options, limits);
-    Err(DocxEditError::Template(Vec::new()))
+    let package = Package::open(bytes, source_id, limits)?;
+    let (lint, templates) = read_template(&package);
+    if !lint.is_valid() {
+        return Err(DocxEditError::Template(lint.issues));
+    }
+    let mut edits = Vec::with_capacity(templates.len());
+    for (part, template) in &templates {
+        let base = package.paragraphs(part);
+        let (filled, origins) = render::render_part(
+            part,
+            base,
+            template,
+            data,
+            options.missing,
+            limits.max_entry,
+        )?;
+        edits.push(PartEdit {
+            path: part.path.clone(),
+            base_bytes: &part.bytes,
+            base,
+            bytes: filled,
+            origins,
+            expected: Vec::new(),
+        });
+    }
+    publish(package.source, &package.index.revision, edits, limits)
 }
 
 /// Reads the tags of each template part of `package`. Returns the lint and
