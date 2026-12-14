@@ -282,9 +282,12 @@ model weights. An OpenRAIL licence, or a different licence
 that limits the use or the users, is not permitted.
 
 The gate check `licence-packs` (`python3 -I tools/measure/licence_scan.py packs`)
-compares this table with `FONT_PACKS` in `crates/weavon-data/src/fonts.rs`, and
-fails on a licence that is not in the list. The kind of a pack is `font` or
-`weights`, and the check fails on a row of a different form.
+compares this table with `FONT_PACKS` in `crates/weavon-data/src/fonts.rs` and
+`OFFICE_FONTS` in `crates/weavon-data/src/fonts/office.rs`. It fails on a
+licence that is not in the list. A pack with files under more than one licence
+has an SPDX `AND` expression, and each licence in it must be in the list. The
+kind of a pack is `font` or `weights`, and the check fails on a row of a
+different form.
 
 | Pack | Kind | Content | Licence |
 | --- | --- | --- | --- |
@@ -293,14 +296,12 @@ fails on a licence that is not in the list. The kind of a pack is `font` or
 | `korean` | font | Nanum Gothic Regular | OFL-1.1 |
 | `arabic` | font | Droid Naskh Regular | Apache-2.0 |
 | `math` | font | STIX Two Math | OFL-1.1 |
+| `office` | font | 26 files in 7 families with the widths of Office fonts | Apache-2.0 AND OFL-1.1 |
 
-`weavon setup --fonts office` installs one more pack, `office`, which
-`OFFICE_FONTS` in `crates/weavon-data/src/fonts/office.rs` defines (ADR 43).
-It has 26 font files in 7 families with the widths of Office fonts. These are
-Carlito, Caladea, Liberation Sans, Liberation Serif, Liberation Mono, Gelasio,
-and Selawik. Each file is pinned by URL and SHA-256, and its licence is OFL-1.1
-or Apache-2.0. A unit test in `office.rs` fails on any other licence. The pack
-check above reads only `FONT_PACKS`, so this pack has no row in the table.
+`weavon setup --fonts office` installs the `office` pack (ADR 43). Its 7
+families are Carlito, Caladea, Liberation Sans, Liberation Serif, Liberation
+Mono, Gelasio, and Selawik. Each file is pinned by URL and SHA-256. The
+Caladea files are Apache-2.0, and the other files are OFL-1.1.
 
 ## Decisions for the maintainers
 

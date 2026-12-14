@@ -2,7 +2,7 @@
 
 use weavon::ast::json::JsonWriter;
 use weavon::{Error, Result};
-use weavon_data::fonts::FONT_PACKS;
+use weavon_data::fonts::{FONT_PACKS, OFFICE_GROUP, OFFICE_PACK_LICENSE};
 
 static TABLE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/licenses.bwt"));
 const WEAVON_LICENSE: &str = "MIT OR Apache-2.0";
@@ -64,10 +64,12 @@ fn report(table: &str, texts: String) -> Report<'_> {
     }
     let packs = FONT_PACKS
         .iter()
-        .map(|pack| Entry {
-            name: pack.id,
+        .map(|pack| (pack.id, pack.license))
+        .chain([(OFFICE_GROUP, OFFICE_PACK_LICENSE)])
+        .map(|(name, license)| Entry {
+            name,
             version: "",
-            license: pack.license,
+            license,
         })
         .collect();
     Report {

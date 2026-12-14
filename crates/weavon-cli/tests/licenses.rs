@@ -96,11 +96,27 @@ fn each_crate_and_work_of_the_table_is_listed_with_its_licence() {
     }
     let musl = works.iter().any(|(name, _, _)| name == "musl");
     assert_eq!(musl, cfg!(target_env = "musl"));
-    let packs: Vec<(String, String, String)> = weavon_data::fonts::FONT_PACKS
+    let mut packs: Vec<(String, String, String)> = weavon_data::fonts::FONT_PACKS
         .iter()
         .map(|pack| (pack.id.to_owned(), String::new(), pack.license.to_owned()))
         .collect();
+    packs.push((
+        "office".to_owned(),
+        String::new(),
+        "Apache-2.0 AND OFL-1.1".to_owned(),
+    ));
     assert_eq!(entries(&report, "packs"), packs);
+}
+
+#[test]
+fn the_text_names_the_office_font_pack_with_its_licence() {
+    let text = stdout(&run(Path::new(WEAVON), &["help", "licenses"]));
+    let pack = text
+        .lines()
+        .find(|line| line.trim_start().starts_with("office "))
+        .unwrap_or_else(|| panic!("no line for the office pack in\n{text}"));
+    let words: Vec<&str> = pack.split_whitespace().collect();
+    assert_eq!(words, ["office", "Apache-2.0", "AND", "OFL-1.1"]);
 }
 
 #[test]

@@ -212,7 +212,7 @@ class Repo(unittest.TestCase):
 class PackScan(Repo):
     def setUp(self):
         super().setUp()
-        for name in (licence_scan.PACK_SOURCE, licence_scan.PACK_TABLE):
+        for name in (licence_scan.PACK_SOURCE, licence_scan.OFFICE_SOURCE, licence_scan.PACK_TABLE):
             self.write(name, (ROOT / name).read_text(encoding="utf-8"))
         self.table = (self.repo / licence_scan.PACK_TABLE).read_text(encoding="utf-8")
 
@@ -222,7 +222,34 @@ class PackScan(Repo):
 
     def test_the_packs_of_the_repository_pass(self):
         result = run_tool(self.repo, "packs")
-        self.assertEqual((result.returncode, result.stdout), (0, "licence_scan packs: 5 packs, 0 problems to fix\n"))
+        self.assertEqual((result.returncode, result.stdout), (0, "licence_scan packs: 6 packs, 0 problems to fix\n"))
+
+    def test_an_office_font_with_a_licence_off_the_list_fails(self):
+        office = (self.repo / licence_scan.OFFICE_SOURCE).read_text(encoding="utf-8")
+        self.write(licence_scan.OFFICE_SOURCE, office.replace('license: "Apache-2.0"', 'license: "GPL-3.0"', 1))
+        result = run_tool(self.repo, "packs")
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("the file Caladea-Regular.ttf of the pack office has the licence GPL-3.0, which is not on the pack list",
+                      result.stdout)
+
+    def test_the_office_pack_with_no_row_fails(self):
+        self.edit_table("| `office` | font | 26 files in 7 families with the widths of Office fonts | Apache-2.0 AND OFL-1.1 |\n", "")
+        result = run_tool(self.repo, "packs")
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("the pack office has no row", result.stdout)
+
+    def test_an_office_row_with_a_different_licence_fails(self):
+        self.edit_table("Office fonts | Apache-2.0 AND OFL-1.1 |", "Office fonts | OFL-1.1 |")
+        result = run_tool(self.repo, "packs")
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("the pack office has the licence Apache-2.0 AND OFL-1.1, the table OFL-1.1", result.stdout)
+
+    def test_a_row_with_one_licence_off_the_list_fails(self):
+        self.edit_table("Office fonts | Apache-2.0 AND OFL-1.1 |", "Office fonts | Apache-2.0 AND GPL-3.0 |")
+        result = run_tool(self.repo, "packs")
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("the font pack office has the licence Apache-2.0 AND GPL-3.0, which is not on the pack list",
+                      result.stdout)
 
     def test_an_openrail_weight_fails(self):
         row = "| `math` | font | STIX Two Math | OFL-1.1 |\n"

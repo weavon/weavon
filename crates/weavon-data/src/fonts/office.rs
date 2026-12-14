@@ -32,6 +32,10 @@ impl OfficeFont {
 /// The value of `weavon setup --fonts` that installs [`OFFICE_FONTS`].
 pub const OFFICE_GROUP: &str = "office";
 
+/// The SPDX licence expression of the pack [`OFFICE_GROUP`]. It names each
+/// licence of [`OFFICE_FONTS`] once, in alphabetical order, joined with `AND`.
+pub const OFFICE_PACK_LICENSE: &str = "Apache-2.0 AND OFL-1.1";
+
 /// Returns the open font for the Office family `family`, compared without
 /// case. Aptos has no open font with its widths, so it has no entry.
 pub fn office_font(family: &str) -> Option<&'static OfficeFont> {
@@ -329,13 +333,14 @@ mod tests {
     #[test]
     fn each_office_font_file_is_pinned_and_open() {
         let mut names = Vec::new();
+        let mut licenses = Vec::new();
         for font in OFFICE_FONTS {
             for file in font.files() {
                 assert_eq!(file.id, OFFICE_GROUP);
                 assert_eq!(file.sha256.len(), 64, "{}", file.filename);
                 assert!(file.sha256.bytes().all(|b| b.is_ascii_hexdigit()));
                 assert!(file.url.starts_with("https://"), "{}", file.url);
-                assert!(matches!(file.license, "OFL-1.1" | "Apache-2.0"));
+                licenses.push(file.license);
                 let named_by_url = file.url.ends_with(file.filename);
                 assert_eq!(named_by_url, file.member.is_none(), "{}", file.filename);
                 assert!(!names.contains(&file.filename), "{}", file.filename);
@@ -343,6 +348,9 @@ mod tests {
             }
         }
         assert_eq!(names.len(), 26);
+        licenses.sort_unstable();
+        licenses.dedup();
+        assert_eq!(licenses.join(" AND "), OFFICE_PACK_LICENSE);
     }
 
     #[test]

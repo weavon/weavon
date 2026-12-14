@@ -16,7 +16,7 @@ use std::sync::OnceLock;
 use crate::blob::inflate_zlib;
 
 mod office;
-pub use office::{OFFICE_FONTS, OFFICE_GROUP, OfficeFont, office_font};
+pub use office::{OFFICE_FONTS, OFFICE_GROUP, OFFICE_PACK_LICENSE, OfficeFont, office_font};
 
 static FONTS_BUNDLE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/fonts-bundle.zlib"));
 

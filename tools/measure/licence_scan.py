@@ -46,9 +46,10 @@ never gives 0 or 1.
 
 Two more scans need no index, so CI runs them:
 
-    licence_scan.py packs        each pack of FONT_PACKS has a row in the pack table
-                                 of docs/DATA_FILES_LICENCES.md with the same licence,
-                                 and each licence of that table is on PACK_LICENCES
+    licence_scan.py packs        each pack of FONT_PACKS and the pack of OFFICE_FONTS has
+                                 a row in the pack table of docs/DATA_FILES_LICENCES.md
+                                 with the same licence, and each licence of that table
+                                 and of OFFICE_FONTS is on PACK_LICENCES
     licence_scan.py clean-spec   no tracked file starts with the licence header of a
                                  project of docs/PRIOR_ART.md whose code Weavon never
                                  copies, or with a copyleft licence header
@@ -384,9 +385,12 @@ PACK_LICENCES = {
     "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "CC0-1.0", "MIT", "MIT-0", "OFL-1.1", "Unicode-3.0", "Zlib",
 }
 PACK_SOURCE = "crates/weavon-data/src/fonts.rs"
+OFFICE_SOURCE = "crates/weavon-data/src/fonts/office.rs"
+OFFICE_PACK = "office"
 PACK_TABLE = "docs/DATA_FILES_LICENCES.md"
 PACK_SECTION = "\n## Packs and model weights\n"
 FONT_PACK = re.compile(r'FontPackSpec\s*\{[^}]*?\bid:\s*"([^"]+)"[^}]*?\blicense:\s*"([^"]+)"', re.DOTALL)
+OFFICE_FILE = re.compile(r'\bfilename:\s*"([^"]+)"[^}]*?\blicense:\s*"([^"]+)"', re.DOTALL)
 PACK_ROW = re.compile(r"^\| `([^`]+)` \| (font|weights) \| [^|]+ \| ([^|]+?) \|$")
 PACK_HEADER = ("| Pack |", "| --- |")
 
@@ -405,16 +409,26 @@ CLEAN_SPEC = [
 CLEAN_SPEC_SKIP = ("third_party/licences/", "LICENSE-", "tools/measure/licence_scan.py", "tools/measure/tests/")
 
 
+def off_the_list(licence: str) -> bool:
+    return any(part not in PACK_LICENCES for part in licence.split(" AND "))
+
+
 def pack_problems(root: Path) -> tuple[int, list[str]]:
-    code = dict(FONT_PACK.findall((root / PACK_SOURCE).read_text(encoding="utf-8")))
-    if not code:
+    font_packs = FONT_PACK.findall((root / PACK_SOURCE).read_text(encoding="utf-8"))
+    if not font_packs:
         raise ToolError(f"{PACK_SOURCE} has no FontPackSpec with an id and a licence")
+    office = OFFICE_FILE.findall((root / OFFICE_SOURCE).read_text(encoding="utf-8"))
+    if not office:
+        raise ToolError(f"{OFFICE_SOURCE} has no file with a licence")
+    code = {name: (PACK_SOURCE, licence) for name, licence in font_packs}
+    code[OFFICE_PACK] = (OFFICE_SOURCE, " AND ".join(sorted({licence for _, licence in office})))
     _, found, section = (root / PACK_TABLE).read_text(encoding="utf-8").partition(PACK_SECTION)
     if not found:
         raise ToolError(f"{PACK_TABLE} has no section '{PACK_SECTION.strip()}'")
     section = section.split("\n## ", 1)[0]
     rows = {}
-    problems = []
+    problems = [f"{OFFICE_SOURCE}: the file {filename} of the pack {OFFICE_PACK} has the licence {licence}, "
+                "which is not on the pack list" for filename, licence in office if licence not in PACK_LICENCES]
     for line in section.splitlines():
         if not line.startswith("|") or line.startswith(PACK_HEADER):
             continue
@@ -423,17 +437,17 @@ def pack_problems(root: Path) -> tuple[int, list[str]]:
         else:
             problems.append(f"{PACK_TABLE}: the row {line} is not | `pack` | font or weights | content | licence |")
     for name, (kind, licence) in rows.items():
-        if licence not in PACK_LICENCES:
+        if off_the_list(licence):
             problems.append(f"{PACK_TABLE}: the {kind} pack {name} has the licence {licence}, which is not on the pack list")
         if kind == "font" and name not in code:
             problems.append(f"{PACK_TABLE}: the font pack {name} is not in FONT_PACKS")
-    for name, licence in code.items():
+    for name, (source, licence) in code.items():
         if name not in rows:
-            problems.append(f"{PACK_SOURCE}: the pack {name} has no row in {PACK_TABLE}")
+            problems.append(f"{source}: the pack {name} has no row in {PACK_TABLE}")
         elif rows[name][1] != licence:
-            problems.append(f"{PACK_SOURCE}: the pack {name} has the licence {licence}, the table {rows[name][1]}")
-        elif licence not in PACK_LICENCES:
-            problems.append(f"{PACK_SOURCE}: the pack {name} has the licence {licence}, which is not on the pack list")
+            problems.append(f"{source}: the pack {name} has the licence {licence}, the table {rows[name][1]}")
+        elif off_the_list(licence):
+            problems.append(f"{source}: the pack {name} has the licence {licence}, which is not on the pack list")
     return len(rows.keys() | code.keys()), problems
 
 
