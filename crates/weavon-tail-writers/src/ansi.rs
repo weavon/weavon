@@ -139,10 +139,11 @@ fn ends_with_line_break(mut blocks: &[Block]) -> bool {
             Block::Header(..)
             | Block::OrderedList(..)
             | Block::DefinitionList(_)
-            | Block::CodeBlock(..)
             | Block::BlockQuote(_)
             | Block::HorizontalRule,
         ) => true,
+        // Code ends with a line break only when its text does.
+        Some(Block::CodeBlock(b)) => b.1.is_empty() || b.1.ends_with('\n'),
         Some(Block::Plain(items) | Block::Para(items)) => inlines_end_with_line_break(items),
         Some(Block::BulletList(items)) => {
             items.last().is_some_and(|item| ends_with_line_break(item))
