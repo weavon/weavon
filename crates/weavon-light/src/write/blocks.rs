@@ -332,7 +332,7 @@ impl<'a, 'd> State<'a, 'd> {
             self.render_unwrapped(&doc)?
         };
         let id = &attr.id;
-        Ok(literal(match self.format {
+        let doc = literal(match self.format {
             Format::Textile => weavon_data::concat5(
                 "h",
                 &weavon_data::i64_str(level),
@@ -406,7 +406,14 @@ impl<'a, 'd> State<'a, 'd> {
                 }
             }
             Format::Opml => title,
-        }))
+        });
+        // A Vimdoc header always has an empty line above it, even after a
+        // plain block.
+        Ok(if self.format == Format::Vimdoc {
+            layout::blankline() + doc
+        } else {
+            doc
+        })
     }
 
     pub(super) fn code_block(&self, attr: &Attr, code: &str) -> Doc {
