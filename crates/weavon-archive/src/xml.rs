@@ -13,6 +13,7 @@ use weavon_core::{Context, ConversionLimits, Error, Limits, XmlMemory};
 mod chars;
 mod element;
 mod parser;
+mod splice;
 
 pub use chars::{first_invalid_xml_char, is_valid_xml_char};
 pub use element::{
@@ -21,6 +22,7 @@ pub use element::{
 };
 use parser::parse_nodes;
 pub(crate) use parser::resolve_builtin_or_char_ref;
+pub use splice::{Splice, SpliceError, Splices};
 
 /// Default maximum bytes expanded by entity references in one document (16 MiB).
 pub const DEFAULT_MAX_ENTITY_BYTES: usize = 16 << 20;
