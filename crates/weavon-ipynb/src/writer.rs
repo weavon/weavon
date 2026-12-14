@@ -685,14 +685,16 @@ impl NotebookWriter<'_> {
         };
         let mut attachments: Vec<(String, Map)> = Vec::new();
         let mut status = Ok(());
+        let native = self.context.compat_mode().is_native();
         walk_inlines_mut(&mut doc, |inline| {
             if let Inline::Image(b) = inline
                 && status.is_ok()
-                && !b
-                    .2
-                    .url
-                    .split_once(':')
-                    .is_some_and(|(scheme, _)| weavon_core::shared::is_uri_scheme(scheme))
+                && !b.2.url.split_once(':').is_some_and(|(scheme, _)| {
+                    weavon_core::shared::is_uri_scheme(scheme)
+                        && !(native
+                            && (scheme.eq_ignore_ascii_case("http")
+                                || scheme.eq_ignore_ascii_case("https")))
+                })
             {
                 let (_, _, target) = &mut **b;
                 if !attachments.iter().any(|(k, _)| k == target.url.as_str()) {
@@ -829,21 +831,49 @@ impl NotebookWriter<'_> {
                 bytes,
             )
         } else {
-            let name = weavon_core::local_resource_name(url, self.context.compat_mode());
-            let path = name.as_str();
+            let mode = self.context.compat_mode();
+            let resource = weavon_core::local_resource(url, mode);
+            let path = match &resource {
+                weavon_core::LocalResource::Path(name)
+                | weavon_core::LocalResource::FileUri { path: name, .. } => name.as_str(),
+                weavon_core::LocalResource::InvalidFileUri => {
+                    return Err(Error::ResourceNotFound(url.into()).into());
+                }
+                weavon_core::LocalResource::InvalidScheme => {
+                    return Err(Error::Http {
+                        url: url.into(),
+                        message: weavon_core::invalid_scheme_message(url).into(),
+                    }
+                    .into());
+                }
+            };
+            let max_bytes = usize::try_from(limit).unwrap_or(usize::MAX);
             let mut contents = None;
-            for folder in self.context.state.resource_path.clone() {
-                let candidate = Path::new(folder.as_str()).join(path);
-                if let Ok(bytes) = self.context.read_file_limited(
-                    &candidate.to_string_lossy(),
-                    usize::try_from(limit).unwrap_or(usize::MAX),
-                ) {
+            if path.starts_with('/')
+                || Path::new(path).is_absolute()
+                || self.context.state.resource_path.is_empty()
+            {
+                if let Ok(bytes) = self.context.read_file_limited(path, max_bytes) {
                     contents = Some(bytes);
-                    break;
+                }
+            } else {
+                for folder in self.context.state.resource_path.clone() {
+                    let candidate = if folder == "." || folder.is_empty() {
+                        path.to_owned()
+                    } else {
+                        Path::new(folder.as_str())
+                            .join(path)
+                            .to_string_lossy()
+                            .into_owned()
+                    };
+                    if let Ok(bytes) = self.context.read_file_limited(&candidate, max_bytes) {
+                        contents = Some(bytes);
+                        break;
+                    }
                 }
             }
             let contents = contents.ok_or_else(|| Error::ResourceNotFound(path.into()))?;
-            (guess_mime(path).into(), contents)
+            (guess_mime(resource.mime_source(url, mode)).into(), contents)
         };
         if contents.len() as u64 > limit {
             return Err(budget_error());
@@ -945,5 +975,62 @@ mod tests {
             fields.as_slice(),
             [(a, Json::Bool(true)), (z, Json::Bool(true))] if a == "a" && z == "z"
         ));
+    }
+
+    #[test]
+    fn native_mode_attaches_http_images_while_compat_keeps_http_urls() {
+        use weavon_ast::Target;
+        use weavon_core::{CompatMode, Host, WriterOptions};
+
+        struct FakeHttpHost {
+            fetches: usize,
+        }
+
+        impl Host for FakeHttpHost {
+            fn fetch_url(
+                &mut self,
+                url: &str,
+                _headers: &[(Text, Text)],
+            ) -> weavon_core::Result<(Vec<u8>, Option<Text>)> {
+                self.fetches += 1;
+                assert_eq!(url, "http://example.test/image.png");
+                Ok((b"\x89PNG\r\n\x1a\n".to_vec(), Some("image/png".into())))
+            }
+
+            fn read_file(&mut self, path: &str) -> std::io::Result<Vec<u8>> {
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::NotFound,
+                    path.to_owned(),
+                ))
+            }
+        }
+
+        let url = "http://example.test/image.png";
+        let doc = Pandoc {
+            meta: Meta::default(),
+            blocks: vec![Block::Para(vec![Inline::image(
+                Attr::default(),
+                vec![Inline::Str("ALT".into())],
+                Target::new(url, ""),
+            )])],
+        };
+        let options = WriterOptions::default();
+
+        let mut compat_ctx = Context::new(Box::new(FakeHttpHost { fetches: 0 }));
+        compat_ctx.set_compat_mode(CompatMode::Pandoc3_14);
+        let compat_out = write(&doc, &options, &mut compat_ctx).expect("compat ipynb");
+        assert!(compat_out.contains(url), "{compat_out}");
+        assert!(!compat_out.contains("attachment:"), "{compat_out}");
+        assert!(!compat_out.contains("\"attachments\""), "{compat_out}");
+
+        let mut native_ctx = Context::new(Box::new(FakeHttpHost { fetches: 0 }));
+        native_ctx.set_compat_mode(CompatMode::Native);
+        let native_out = write(&doc, &options, &mut native_ctx).expect("native ipynb");
+        assert!(
+            native_out.contains("attachment:http://example.test/image.png"),
+            "{native_out}"
+        );
+        assert!(native_out.contains("\"attachments\""), "{native_out}");
+        assert!(native_out.contains("\"image/png\""), "{native_out}");
     }
 }

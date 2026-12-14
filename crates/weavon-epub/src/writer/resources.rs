@@ -47,14 +47,7 @@ impl Resources {
             }
             Err(error) if matches!(*error.0, Error::ResourceNotFound(_) | Error::Http { .. }) => {
                 context.report(match *error.0 {
-                    Error::Http { url, message } => {
-                        let mut out = weavon_data::wrap_debug_str("PandocHttpError ", &url, " ");
-                        weavon_data::push_debug_str(&mut out, &message);
-                        LogMessage::CouldNotFetchResource(
-                            weavon_core::shared::text_from(source),
-                            weavon_core::shared::text_owned(out),
-                        )
-                    }
+                    Error::Http { url, message } => LogMessage::http_error(source, &url, &message),
                     Error::ResourceNotFound(path) => LogMessage::resource_not_found(source, &path),
                     _ => LogMessage::resource_not_found(source, source),
                 });
@@ -126,6 +119,7 @@ pub(super) fn fetch(source: &str, context: &mut Context) -> Result<Fetched> {
             mime: Some(item.mime_type.to_string()),
         });
     }
+    let mut mime_path: Option<String> = None;
     let (contents, mime) = if source.starts_with("data:") {
         let (mime, contents) = decode_data_uri(source, limit)
             .ok_or_else(|| Error::ResourceNotFound(weavon_core::shared::text_from(source)))?;
@@ -159,24 +153,44 @@ pub(super) fn fetch(source: &str, context: &mut Context) -> Result<Fetched> {
         let (bytes, mime) = context.host().fetch_url(&resolved, &headers)?;
         (bytes, mime.map(|m| m.into_string()))
     } else {
-        let name = weavon_core::local_resource_name(source, context.compat_mode());
-        (local(&name, context)?, None)
+        let name = match weavon_core::local_resource(source, context.compat_mode()) {
+            weavon_core::LocalResource::Path(name)
+            | weavon_core::LocalResource::FileUri { path: name, .. } => name,
+            weavon_core::LocalResource::InvalidFileUri => {
+                return Err(crate::BoxError::from(Error::ResourceNotFound(
+                    weavon_core::shared::text_from(source),
+                )));
+            }
+            weavon_core::LocalResource::InvalidScheme => {
+                return Err(crate::BoxError::from(Error::Http {
+                    url: weavon_core::shared::text_from(source),
+                    message: weavon_core::shared::text_owned(weavon_core::invalid_scheme_message(
+                        source,
+                    )),
+                }));
+            }
+        };
+        let bytes = local(&name, context)?;
+        mime_path = Some(name);
+        (bytes, None)
     };
     check_size(source, contents.len(), limit)?;
     let declared = mime.map(|mime| mime.split(';').next().unwrap_or_default().trim().to_owned());
+    let inferred = mime_path.as_deref().unwrap_or(source);
     let mime = if context.compat_mode().is_native() {
         declared
             .or_else(|| {
-                image_size_and_mime(&contents, Some(source))
+                image_size_and_mime(&contents, Some(inferred))
                     .1
                     .map(str::to_owned)
             })
-            .or_else(|| mime_from_extension(source).map(str::to_owned))
+            .or_else(|| mime_from_extension(inferred).map(str::to_owned))
             .or_else(|| Some(OCTET_STREAM.to_owned()))
     } else {
         // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> names the type of a local file from its extension.
         declared.or_else(|| {
-            let (_, ext) = path::basename(source).rsplit_once('.')?;
+            let clean = inferred.split(['?', '#']).next().unwrap_or(inferred);
+            let (_, ext) = path::basename(clean).rsplit_once('.')?;
             mime::by_extension(ext).map(str::to_owned)
         })
     };

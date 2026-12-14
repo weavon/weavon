@@ -569,6 +569,7 @@ impl DocumentState<'_, '_> {
             return Ok(media.clone());
         }
         let limit = self.context.limits.max_resource_size;
+        let mut mime_name: Option<String> = None;
         let (bytes, declared) = if let Some(item) = self.context.media.get(source) {
             if item.contents.len() as u64 > limit {
                 return Err(crate::BoxError::from(crate::app_err(
@@ -589,14 +590,43 @@ impl DocumentState<'_, '_> {
             let headers = self.context.state.request_headers.clone();
             self.context.host().fetch_url(&resolved, &headers)?
         } else {
-            let name = weavon_core::local_resource_name(source, self.context.compat_mode());
-            let path = resource_path(self.context, &name)
-                .ok_or_else(|| Error::ResourceNotFound(weavon_core::shared::text_from(&name)))?;
-            (
+            let mode = self.context.compat_mode();
+            let resource = weavon_core::local_resource(source, mode);
+            let name = match &resource {
+                weavon_core::LocalResource::Path(name)
+                | weavon_core::LocalResource::FileUri { path: name, .. } => name.as_str(),
+                weavon_core::LocalResource::InvalidFileUri => {
+                    return Err(crate::BoxError::from(Error::ResourceNotFound(
+                        weavon_core::shared::text_from(source),
+                    )));
+                }
+                weavon_core::LocalResource::InvalidScheme => {
+                    return Err(crate::BoxError::from(Error::Http {
+                        url: source.into(),
+                        message: weavon_core::invalid_scheme_message(source).into(),
+                    }));
+                }
+            };
+            mime_name = Some(resource.mime_source(source, mode).to_owned());
+            let max_bytes = usize::try_from(limit).unwrap_or(usize::MAX);
+            let absolute = name.starts_with('/') || std::path::Path::new(name).is_absolute();
+            let bytes = if absolute && !self.context.host().is_sandboxed() {
                 self.context
-                    .read_file_limited(&path, usize::try_from(limit).unwrap_or(usize::MAX))?,
-                None,
-            )
+                    .host()
+                    .read_file_limited(name, max_bytes)
+                    .map_err(|error| {
+                        crate::BoxError::from(weavon_core::error::io_error(
+                            name,
+                            "withBinaryFile",
+                            &error,
+                        ))
+                    })?
+            } else {
+                let path = resource_path(self.context, name)
+                    .ok_or_else(|| Error::ResourceNotFound(weavon_core::shared::text_from(name)))?;
+                self.context.read_file_limited(&path, max_bytes)?
+            };
+            (bytes, None)
         };
         if bytes.len() as u64 > limit {
             return Err(crate::BoxError::from(crate::app_err(
@@ -609,7 +639,8 @@ impl DocumentState<'_, '_> {
             self.media_sources.push((source.into(), media.clone()));
             return Ok(media);
         }
-        let (size, detected) = image_size_and_mime(&bytes, Some(source));
+        let (size, detected) =
+            image_size_and_mime(&bytes, Some(mime_name.as_deref().unwrap_or(source)));
         let mime = detected
             .or(declared.as_deref())
             .unwrap_or("application/octet-stream");

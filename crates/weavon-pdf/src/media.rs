@@ -346,9 +346,13 @@ fn load(
             Err(_) => Ok(None),
         };
     }
-    let path = weavon_core::local_resource_name(url, mode);
-    let candidates: Vec<Text> = if Path::new(&path).is_absolute() {
-        vec![text_from(&path)]
+    let resource = weavon_core::local_resource(url, mode);
+    let Some(path) = resource.path() else {
+        return Ok(None);
+    };
+    let mime_src = resource.mime_source(url, mode);
+    let candidates: Vec<Text> = if Path::new(path).is_absolute() {
+        vec![text_from(path)]
     } else {
         state
             .resource_path
@@ -361,7 +365,7 @@ fn load(
         match host.read_file_limited(&candidate, limit) {
             Ok(contents) => {
                 return Ok(Some(MediaItem {
-                    mime_type: mime_for(&path, &contents),
+                    mime_type: mime_for(mime_src, &contents),
                     contents,
                 }));
             }

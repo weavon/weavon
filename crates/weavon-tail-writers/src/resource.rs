@@ -36,8 +36,21 @@ pub(super) fn fetch(source: &str, context: &mut Context) -> Result<Vec<u8>> {
         let headers = context.state.request_headers.clone();
         context.host().fetch_url(&resolved, &headers)?.0
     } else {
-        let name = weavon_core::local_resource_name(source, context.compat_mode());
-        let path = name.as_str();
+        let resource = weavon_core::local_resource(source, context.compat_mode());
+        let path = match &resource {
+            weavon_core::LocalResource::Path(name)
+            | weavon_core::LocalResource::FileUri { path: name, .. } => name.as_str(),
+            weavon_core::LocalResource::InvalidFileUri => return Err(missing(source).into()),
+            weavon_core::LocalResource::InvalidScheme => {
+                return Err(Error::Http {
+                    url: weavon_core::shared::text_from(source),
+                    message: weavon_core::shared::text_owned(weavon_core::invalid_scheme_message(
+                        source,
+                    )),
+                }
+                .into());
+            }
+        };
         let directories = if path.starts_with('/') || context.state.resource_path.is_empty() {
             vec![weavon_core::Text::default()]
         } else {

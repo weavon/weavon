@@ -116,6 +116,21 @@ impl Work {
 
     fn run(&self, mode: Mode, args: &[&str]) -> Run {
         let _ = std::fs::remove_dir_all(self.dir.join("media"));
+        for stale in [
+            "out.docx",
+            "out.epub",
+            "out.odt",
+            "out.pptx",
+            "out.html",
+            "out.rtf",
+            "out.fb2",
+            "out.ipynb",
+            "out.md",
+            "out.txt",
+            "out.bin",
+        ] {
+            let _ = std::fs::remove_file(self.dir.join(stale));
+        }
         let mut command = Command::new(WEAVON);
         command.current_dir(&self.dir).arg("in.md").args(args);
         match mode {
@@ -129,17 +144,34 @@ impl Work {
         }
     }
 
-    fn embedded(&self, format: &str) -> Vec<u32> {
-        let read = |name: &str| std::fs::read(self.dir.join(name)).unwrap_or_default();
+    fn output_file(format: &str) -> &'static str {
         match format {
-            "docx" => zip_widths(&read("out.docx"), "word/media/"),
-            "epub" => zip_widths(&read("out.epub"), "EPUB/media/"),
-            "odt" => zip_widths(&read("out.odt"), "Pictures/"),
-            "pptx" => zip_widths(&read("out.pptx"), "ppt/media/"),
-            "html" => base64_widths(&read("out.html"), "data:image/png;base64,", b'"'),
-            "fb2" => base64_widths(&read("out.fb2"), "content-type=\"image/png\">", b'<'),
-            "ipynb" => base64_widths(&read("out.ipynb"), "\"image/png\": \"", b'"'),
-            "rtf" => rtf_widths(&read("out.rtf")),
+            "docx" => "out.docx",
+            "epub" => "out.epub",
+            "odt" => "out.odt",
+            "pptx" => "out.pptx",
+            "html" => "out.html",
+            "fb2" => "out.fb2",
+            "ipynb" => "out.ipynb",
+            "rtf" => "out.rtf",
+            "extract-media" => "out.md",
+            _ => panic!("no output file for {format}"),
+        }
+    }
+
+    fn embedded(&self, format: &str) -> Vec<u32> {
+        let out_name = Self::output_file(format);
+        let bytes = std::fs::read(self.dir.join(out_name))
+            .unwrap_or_else(|err| panic!("missing {out_name} for {format}: {err}"));
+        match format {
+            "docx" => zip_widths(&bytes, "word/media/"),
+            "epub" => zip_widths(&bytes, "EPUB/media/"),
+            "odt" => zip_widths(&bytes, "Pictures/"),
+            "pptx" => zip_widths(&bytes, "ppt/media/"),
+            "html" => base64_widths(&bytes, "base64,", b'"'),
+            "fb2" => base64_widths(&bytes, "content-type=\"image/png\">", b'<'),
+            "ipynb" => base64_widths(&bytes, "\"image/png\": \"", b'"'),
+            "rtf" => rtf_widths(&bytes),
             "extract-media" => folder_widths(&self.dir.join("media")),
             _ => panic!("no reader for {format}"),
         }
@@ -150,11 +182,31 @@ impl Work {
     }
 
     fn assert_embeds_by(&self, mode: Mode, widths: impl Fn(&str) -> Vec<u32>) {
-        for (format, args) in EMBEDDING {
+        for &(format, args) in EMBEDDING {
             let run = self.run(mode, args);
+            let expected = widths(format);
+            if expected.is_empty() && matches!(format, "pptx" | "ipynb") && run.code != Some(0) {
+                assert!(
+                    matches!(run.code, Some(99 | 61 | 1)),
+                    "{format} in {mode:?} mode exited unexpectedly {:?}:\n{}",
+                    run.code,
+                    run.stderr
+                );
+                assert!(
+                    !self.dir.join(Self::output_file(format)).exists(),
+                    "{format} left output file after non-zero exit"
+                );
+                continue;
+            }
+            assert_eq!(
+                run.code,
+                Some(0),
+                "{format} in {mode:?} mode failed:\n{}",
+                run.stderr
+            );
             assert_eq!(
                 self.embedded(format),
-                widths(format),
+                expected,
                 "{format} in {mode:?} mode, exit {:?}, stderr:\n{}",
                 run.code,
                 run.stderr
@@ -169,10 +221,8 @@ impl Drop for Work {
     }
 }
 
-fn zip_widths(bytes: &[u8], folder: &str) -> Vec<u32> {
-    let Ok(mut archive) = Archive::open(bytes, ArchiveLimits::default()) else {
-        return Vec::new();
-    };
+fn zip_entries(bytes: &[u8], folder: &str) -> Vec<(String, u32)> {
+    let mut archive = Archive::open(bytes, ArchiveLimits::default()).expect("open zip output");
     let names: Vec<String> = archive
         .entry_names()
         .into_iter()
@@ -180,9 +230,18 @@ fn zip_widths(bytes: &[u8], folder: &str) -> Vec<u32> {
         .map(str::to_owned)
         .collect();
     names
-        .iter()
-        .filter_map(|name| archive.read(name).ok().flatten())
-        .filter_map(|bytes| png_width(&bytes))
+        .into_iter()
+        .filter_map(|name| {
+            let data = archive.read(&name).ok().flatten()?;
+            Some((name, png_width(&data)?))
+        })
+        .collect()
+}
+
+fn zip_widths(bytes: &[u8], folder: &str) -> Vec<u32> {
+    zip_entries(bytes, folder)
+        .into_iter()
+        .map(|(_, width)| width)
         .collect()
 }
 
@@ -377,19 +436,318 @@ fn sandbox_refuses_an_encoded_traversal() {
             docx.stderr
         );
         for mode in [Mode::Compat, Mode::Native] {
-            for (format, args) in EMBEDDING {
+            for &(format, args) in EMBEDDING {
                 let mut args = args.to_vec();
                 args.push("--sandbox");
                 let run = work.run(mode, &args);
+                if matches!(format, "pptx" | "ipynb") {
+                    assert_eq!(
+                        run.code,
+                        Some(99),
+                        "{format} in {mode:?} mode on {target}:\n{}",
+                        run.stderr
+                    );
+                    assert!(
+                        run.stderr.contains("not found in resource path"),
+                        "{format} in {mode:?} mode missing diagnostic:\n{}",
+                        run.stderr
+                    );
+                    assert!(
+                        !work.dir.join(Work::output_file(format)).exists(),
+                        "{format} left output file after sandbox refusal"
+                    );
+                } else {
+                    assert_eq!(
+                        run.code,
+                        Some(0),
+                        "{format} in {mode:?} mode on {target}:\n{}",
+                        run.stderr
+                    );
+                    assert_eq!(
+                        work.embedded(format),
+                        Vec::<u32>::new(),
+                        "{format} in {mode:?} mode reads {target} under --sandbox:\n{}",
+                        run.stderr
+                    );
+                    if format != "extract-media" {
+                        assert!(
+                            run.stderr.contains("Could not fetch resource"),
+                            "{format} in {mode:?} mode missing fetch warning:\n{}",
+                            run.stderr
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn resource_path_takes_precedence_over_working_directory() {
+    let work = Work::new(
+        "resource-path-precedence",
+        &[("a b.png", 11), ("res/a b.png", 21)],
+        "a%20b.png",
+    );
+    for mode in [Mode::Compat, Mode::Native] {
+        for (format, args) in EMBEDDING {
+            let mut args = args.to_vec();
+            args.push("--resource-path=res");
+            let run = work.run(mode, &args);
+            assert_eq!(run.code, Some(0), "{format} in {mode:?}:\n{}", run.stderr);
+            assert_eq!(work.embedded(format), [21], "{format} in {mode:?}");
+        }
+    }
+}
+
+#[test]
+fn encoded_extension_infers_image_mime_and_extension() {
+    let work = Work::new("encoded-ext", &[("a.png", 12)], "a%2epng");
+    for mode in [Mode::Compat, Mode::Native] {
+        work.assert_embeds(mode, &[12]);
+
+        let run = work.run(mode, &["-t", "docx", "-o", "out.docx"]);
+        assert_eq!(run.code, Some(0), "docx in {mode:?}:\n{}", run.stderr);
+        let docx = std::fs::read(work.dir.join("out.docx")).expect("read out.docx");
+        let docx_entries = zip_entries(&docx, "word/media/");
+        assert!(
+            docx_entries
+                .iter()
+                .any(|(name, w)| name.ends_with(".png") && *w == 12),
+            "docx in {mode:?}: {docx_entries:?}"
+        );
+
+        let run = work.run(mode, &["-t", "odt", "-o", "out.odt"]);
+        assert_eq!(run.code, Some(0), "odt in {mode:?}:\n{}", run.stderr);
+        let odt = std::fs::read(work.dir.join("out.odt")).expect("read out.odt");
+        let odt_entries = zip_entries(&odt, "Pictures/");
+        assert!(
+            odt_entries
+                .iter()
+                .any(|(name, w)| name.ends_with(".png") && *w == 12),
+            "odt in {mode:?}: {odt_entries:?}"
+        );
+
+        let run = work.run(mode, &["-t", "epub", "-o", "out.epub"]);
+        assert_eq!(run.code, Some(0), "epub in {mode:?}:\n{}", run.stderr);
+        let epub = std::fs::read(work.dir.join("out.epub")).expect("read out.epub");
+        let epub_entries = zip_entries(&epub, "EPUB/media/");
+        assert!(
+            epub_entries
+                .iter()
+                .any(|(name, w)| name.ends_with(".png") && *w == 12),
+            "epub in {mode:?}: {epub_entries:?}"
+        );
+        let mut archive = Archive::open(&epub, ArchiveLimits::default()).expect("open epub");
+        let opf = String::from_utf8(
+            archive
+                .read("EPUB/content.opf")
+                .expect("read opf")
+                .expect("opf exists"),
+        )
+        .expect("utf8 opf");
+        assert!(
+            opf.contains("media-type=\"image/png\""),
+            "epub opf in {mode:?}:\n{opf}"
+        );
+
+        let run = work.run(mode, &["-t", "fb2", "-o", "out.fb2"]);
+        assert_eq!(run.code, Some(0), "fb2 in {mode:?}:\n{}", run.stderr);
+        let fb2 = std::fs::read_to_string(work.dir.join("out.fb2")).expect("read out.fb2");
+        assert!(
+            fb2.contains("content-type=\"image/png\""),
+            "fb2 in {mode:?}:\n{fb2}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn file_uri_authority_malformed_escapes_and_unknown_schemes() {
+    let unless_ipynb = |width: u32| {
+        move |format: &str| {
+            if format == "ipynb" {
+                Vec::new()
+            } else {
+                vec![width]
+            }
+        }
+    };
+
+    let remote_host = Work::new(
+        "file-remote-authority",
+        &[("a%20b.png", 18), ("a b.png", 19)],
+        "file://server.example{dir}/a%20b.png",
+    );
+    remote_host.assert_embeds_by(Mode::Compat, unless_ipynb(18));
+    remote_host.assert_embeds(Mode::Native, &[]);
+
+    let localhost = Work::new(
+        "file-localhost-authority",
+        &[("a%20b.png", 18), ("a b.png", 19)],
+        "file://LOCALHOST{dir}/a%20b.png",
+    );
+    localhost.assert_embeds_by(Mode::Compat, unless_ipynb(18));
+    localhost.assert_embeds_by(Mode::Native, unless_ipynb(19));
+
+    let malformed = Work::new(
+        "file-malformed-escape",
+        &[("%ZZ.png", 25)],
+        "file://{dir}/%ZZ.png",
+    );
+    for mode in [Mode::Compat, Mode::Native] {
+        malformed.assert_embeds(mode, &[]);
+        let pptx = malformed.run(mode, &["-t", "pptx", "-o", "out.pptx"]);
+        assert_eq!(pptx.code, Some(99), "{mode:?}:\n{}", pptx.stderr);
+        let epub = malformed.run(mode, &["-t", "epub", "-o", "out.epub"]);
+        assert!(
+            epub.stderr.contains("PandocResourceNotFound \"file://"),
+            "{mode:?}:\n{}",
+            epub.stderr
+        );
+    }
+
+    let unknown_scheme = Work::new("unknown-scheme", &[("zzz:a b.png", 18)], "zzz:a%20b.png");
+    for mode in [Mode::Compat, Mode::Native] {
+        for &(format, args) in EMBEDDING {
+            let run = unknown_scheme.run(mode, args);
+            if matches!(format, "pptx" | "ipynb") {
+                assert_eq!(run.code, Some(61), "{format} in {mode:?}:\n{}", run.stderr);
+                assert!(
+                    run.stderr
+                        .contains("InvalidUrlException \"zzz:a%20b.png\" \"Invalid scheme\""),
+                    "{format} in {mode:?}:\n{}",
+                    run.stderr
+                );
+            } else {
+                assert_eq!(run.code, Some(0), "{format} in {mode:?}:\n{}", run.stderr);
                 assert_eq!(
-                    work.embedded(format),
+                    unknown_scheme.embedded(format),
                     Vec::<u32>::new(),
-                    "{format} in {mode:?} mode reads {target} under --sandbox:\n{}",
+                    "{format} in {mode:?} embedded zzz: file:\n{}",
+                    run.stderr
+                );
+                assert!(
+                    run.stderr.contains("Invalid scheme"),
+                    "{format} in {mode:?} missing invalid-scheme warning:\n{}",
                     run.stderr
                 );
             }
         }
     }
+
+    let path_colon = Work::new("path-colon", &[("sub/a:b.png", 27)], "sub/a:b.png");
+    path_colon.assert_embeds(Mode::Compat, &[27]);
+    let one_char = Work::new("one-char-colon", &[("a:b.png", 28)], "a:b.png");
+    one_char.assert_embeds(Mode::Compat, &[28]);
+}
+
+#[test]
+fn html_embed_resources_prefers_exact_query_filename_then_falls_back() {
+    let both = Work::new(
+        "html-query-both",
+        &[("a.png", 12), ("a.png?q#f", 13)],
+        "a.png?q#f",
+    );
+    let html_args = [
+        "-t",
+        "html",
+        "-s",
+        "--embed-resources",
+        "-M",
+        "title=t",
+        "-o",
+        "out.html",
+    ];
+    for mode in [Mode::Compat, Mode::Native] {
+        let run = both.run(mode, &html_args);
+        assert_eq!(run.code, Some(0), "{mode:?}:\n{}", run.stderr);
+        assert_eq!(both.embedded("html"), [13], "{mode:?}");
+    }
+
+    let only_base = Work::new("html-query-fallback", &[("a.png", 12)], "a.png?q#f");
+    for mode in [Mode::Compat, Mode::Native] {
+        let run = only_base.run(mode, &html_args);
+        assert_eq!(run.code, Some(0), "{mode:?}:\n{}", run.stderr);
+        assert_eq!(only_base.embedded("html"), [12], "{mode:?}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn compat_file_uri_suffixes_and_missing_absolute_pptx_exit_code() {
+    let work = Work::new(
+        "file-query-suffix",
+        &[("a%20b.png", 18), ("a b.png", 19)],
+        "file://{dir}/a%20b.png?q#f",
+    );
+    let docx = work.run(Mode::Compat, &["-t", "docx", "-o", "out.docx"]);
+    assert_eq!(docx.code, Some(0), "{}", docx.stderr);
+    let docx_bytes = std::fs::read(work.dir.join("out.docx")).expect("read out.docx");
+    assert!(
+        zip_entries(&docx_bytes, "word/media/")
+            .iter()
+            .any(|(name, w)| name.ends_with(".so") && *w == 18)
+    );
+
+    let epub = work.run(Mode::Compat, &["-t", "epub", "-o", "out.epub"]);
+    assert_eq!(epub.code, Some(0), "{}", epub.stderr);
+    let epub_bytes = std::fs::read(work.dir.join("out.epub")).expect("read out.epub");
+    assert!(
+        zip_entries(&epub_bytes, "EPUB/media/")
+            .iter()
+            .any(|(name, w)| name.ends_with(".png") && *w == 18)
+    );
+
+    for fmt in ["rtf", "fb2"] {
+        let out = format!("out.{fmt}");
+        let run = work.run(Mode::Compat, &["-t", fmt, "-o", &out]);
+        assert_eq!(run.code, Some(0), "{fmt}:\n{}", run.stderr);
+        assert!(
+            run.stderr
+                .contains("Could not determine mime type for file://"),
+            "{fmt}:\n{}",
+            run.stderr
+        );
+        assert_eq!(work.embedded(fmt), Vec::<u32>::new(), "{fmt}");
+    }
+
+    let extract = work.run(
+        Mode::Compat,
+        &["-t", "markdown", "--extract-media=media", "-o", "out.md"],
+    );
+    assert_eq!(extract.code, Some(0), "{}", extract.stderr);
+    let names: Vec<String> = std::fs::read_dir(work.dir.join("media"))
+        .expect("read media")
+        .map(|entry| {
+            entry
+                .expect("entry")
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    assert!(
+        names.iter().any(|name| name.ends_with(".so")),
+        "extract compat names: {names:?}"
+    );
+
+    let fb2_native = work.run(Mode::Native, &["-t", "fb2", "-o", "out.fb2"]);
+    assert_eq!(fb2_native.code, Some(0), "{}", fb2_native.stderr);
+    assert_eq!(work.embedded("fb2"), [19]);
+
+    let missing_abs = Work::new("missing-abs-pptx", &[], "file://{dir}/missing.png");
+    let unsandboxed = missing_abs.run(Mode::Compat, &["-t", "pptx", "-o", "out.pptx"]);
+    assert_eq!(unsandboxed.code, Some(1), "{}", unsandboxed.stderr);
+    assert!(
+        unsandboxed
+            .stderr
+            .contains("withBinaryFile: does not exist"),
+        "{}",
+        unsandboxed.stderr
+    );
+    let sandboxed = missing_abs.run(Mode::Compat, &["-t", "pptx", "-o", "out.pptx", "--sandbox"]);
+    assert_eq!(sandboxed.code, Some(99), "{}", sandboxed.stderr);
 }
 
 /// Outside `--sandbox` <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> reads `../secret.png`. An encoded

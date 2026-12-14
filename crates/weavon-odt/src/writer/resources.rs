@@ -127,8 +127,8 @@ impl Renderer<'_> {
         let mut embedded = None;
         if self.format != Format::Fragment {
             match fetch(self.context, &target.url) {
-                Some((bytes, mime)) => {
-                    let (size, detected) = image_size_and_mime(&bytes, Some(&target.url));
+                FetchOutcome::Found(bytes, mime, mime_src) => {
+                    let (size, detected) = image_size_and_mime(&bytes, Some(&mime_src));
                     let svg = image_type(&bytes) == Some(ImageType::Svg);
                     let dpi = self.options.dpi.max(1);
                     let size = if svg {
@@ -153,7 +153,7 @@ impl Renderer<'_> {
                         .or_else(|| mime.map(weavon_ast::Text::into_string))
                         .or_else(|| {
                             (!native)
-                                .then(|| mime::by_path(&target.url))
+                                .then(|| mime::by_path(&mime_src))
                                 .flatten()
                                 .map(str::to_owned)
                         })
@@ -228,11 +228,21 @@ impl Renderer<'_> {
                         self.resources.add(reference.clone(), mime, bytes);
                     }
                 }
-                None => {
-                    let name =
-                        weavon_core::local_resource_name(&target.url, self.context.compat_mode());
+                FetchOutcome::NotFound(name) => {
                     self.context
                         .report(LogMessage::resource_not_found(&target.url, &name));
+                    return Ok(if alt.is_empty() {
+                        Doc::default()
+                    } else {
+                        span("Emphasis", self.inlines(alt, depth + 1)?)
+                    });
+                }
+                FetchOutcome::InvalidScheme => {
+                    self.context.report(LogMessage::http_error(
+                        &target.url,
+                        &target.url,
+                        &weavon_core::invalid_scheme_message(&target.url),
+                    ));
                     return Ok(if alt.is_empty() {
                         Doc::default()
                     } else {
@@ -611,37 +621,86 @@ fn image_density(bytes: &[u8]) -> Option<(f64, f64)> {
     (x > 0 && y > 0).then_some((x as f64, y as f64))
 }
 
-fn fetch(context: &mut Context, url: &str) -> Option<(Vec<u8>, Option<weavon_ast::Text>)> {
+enum FetchOutcome {
+    Found(Vec<u8>, Option<weavon_ast::Text>, String),
+    NotFound(String),
+    InvalidScheme,
+}
+
+fn fetch(context: &mut Context, url: &str) -> FetchOutcome {
     let max = context.limits.max_resource_size;
     if let Some(item) = context.media.get(url) {
-        return (item.contents.len() as u64 <= max)
-            .then(|| (item.contents.clone(), Some(item.mime_type.clone())));
+        return if item.contents.len() as u64 <= max {
+            FetchOutcome::Found(
+                item.contents.clone(),
+                Some(item.mime_type.clone()),
+                url.to_owned(),
+            )
+        } else {
+            FetchOutcome::NotFound(url.to_owned())
+        };
     }
     if url.starts_with("data:") {
-        let (mime, bytes) = decode_data_uri(url, max)?;
-        return Some((bytes, Some(weavon_core::shared::text_from(&mime))));
+        return match decode_data_uri(url, max) {
+            Some((mime, bytes)) => FetchOutcome::Found(
+                bytes,
+                Some(weavon_core::shared::text_from(&mime)),
+                url.to_owned(),
+            ),
+            None => FetchOutcome::NotFound(url.to_owned()),
+        };
     }
     if url.starts_with("https://") || url.starts_with("http://") {
         let headers = context.state.request_headers.clone();
-        let (body, mime) = context.host().fetch_url(url, &headers).ok()?;
-        return (body.len() as u64 <= max).then_some((body, mime));
+        return match context.host().fetch_url(url, &headers) {
+            Ok((body, mime)) if body.len() as u64 <= max => {
+                FetchOutcome::Found(body, mime, url.to_owned())
+            }
+            _ => FetchOutcome::NotFound(url.to_owned()),
+        };
     }
     if let Some(resolved) =
         weavon_core::resolve_resource_url(context.state.source_url.as_deref(), url)
     {
         let headers = context.state.request_headers.clone();
-        let (body, mime) = context.host().fetch_url(&resolved, &headers).ok()?;
-        return (body.len() as u64 <= max).then_some((body, mime));
+        return match context.host().fetch_url(&resolved, &headers) {
+            Ok((body, mime)) if body.len() as u64 <= max => {
+                FetchOutcome::Found(body, mime, resolved)
+            }
+            _ => FetchOutcome::NotFound(url.to_owned()),
+        };
     }
     let limit = usize::try_from(max).unwrap_or(usize::MAX);
-    let name = weavon_core::local_resource_name(url, context.compat_mode());
-    let path = Path::new(&name);
+    let mode = context.compat_mode();
+    let resource = weavon_core::local_resource(url, mode);
+    let name = match &resource {
+        weavon_core::LocalResource::Path(name)
+        | weavon_core::LocalResource::FileUri { path: name, .. } => name.as_str(),
+        weavon_core::LocalResource::InvalidFileUri => {
+            return FetchOutcome::NotFound(url.to_owned());
+        }
+        weavon_core::LocalResource::InvalidScheme => return FetchOutcome::InvalidScheme,
+    };
+    let mime_src = resource.mime_source(url, mode).to_owned();
+    let path = Path::new(name);
+    if name.starts_with('/') || path.is_absolute() || context.state.resource_path.is_empty() {
+        if let Ok(bytes) = context.read_file_limited(name, limit) {
+            return FetchOutcome::Found(bytes, None, mime_src);
+        }
+        return FetchOutcome::NotFound(name.to_owned());
+    }
     for dir in context.state.resource_path.clone() {
-        if let Some(path) = Path::new(&dir).join(path).to_str()
-            && let Ok(bytes) = context.read_file_limited(path, limit)
-        {
-            return Some((bytes, None));
+        let candidate = if dir == "." || dir.is_empty() {
+            name.to_owned()
+        } else {
+            let Some(joined) = Path::new(&dir).join(path).to_str().map(str::to_owned) else {
+                continue;
+            };
+            joined
+        };
+        if let Ok(bytes) = context.read_file_limited(&candidate, limit) {
+            return FetchOutcome::Found(bytes, None, mime_src);
         }
     }
-    None
+    FetchOutcome::NotFound(name.to_owned())
 }

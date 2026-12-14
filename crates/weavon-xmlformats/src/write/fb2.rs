@@ -8,6 +8,13 @@ use super::{Write, compact_tag, empty_tag, limit_error, marker, meta_items, tagg
 impl Write<'_> {
     pub(super) fn fb2_image(&mut self, target: &Target, alt: &str, block: bool) -> Result<Doc> {
         let limit = self.remaining_media;
+        let fallback = |writer: &mut Self| {
+            Ok(if block {
+                compact_tag("p", "", writer.esc(alt))
+            } else {
+                writer.esc(alt)
+            })
+        };
         let mut missing_name = None;
         let resource = if let Some(item) = self.context.media.get(&target.url) {
             if item.contents.len() > limit {
@@ -17,38 +24,72 @@ impl Write<'_> {
         } else if target.url.starts_with("data:") {
             decode_data_uri(&target.url, limit as u64)
         } else {
-            let name = weavon_core::local_resource_name(&target.url, self.context.compat_mode());
+            let mode = self.context.compat_mode();
+            let classified = weavon_core::local_resource(&target.url, mode);
+            let name = match &classified {
+                weavon_core::LocalResource::Path(name)
+                | weavon_core::LocalResource::FileUri { path: name, .. } => name.as_str(),
+                weavon_core::LocalResource::InvalidFileUri => {
+                    self.context
+                        .report(LogMessage::resource_not_found(&target.url, &target.url));
+                    return fallback(self);
+                }
+                weavon_core::LocalResource::InvalidScheme => {
+                    self.context.report(LogMessage::http_error(
+                        &target.url,
+                        &target.url,
+                        &weavon_core::invalid_scheme_message(&target.url),
+                    ));
+                    return fallback(self);
+                }
+            };
             let paths = self.context.state.resource_path.clone();
-            let candidates = std::iter::once(name.clone()).chain(
+            let candidates: Vec<String> = if name.starts_with('/')
+                || std::path::Path::new(name).is_absolute()
+                || paths.is_empty()
+            {
+                vec![name.to_owned()]
+            } else {
                 paths
                     .into_iter()
-                    .map(|base| weavon_data::concat3(&base, "/", &name)),
-            );
-            let loaded = candidates
+                    .map(|base| {
+                        if base == "." || base.is_empty() {
+                            name.to_owned()
+                        } else {
+                            weavon_data::concat3(base.trim_end_matches(['/', '\\']), "/", name)
+                        }
+                    })
+                    .collect()
+            };
+            let bytes = candidates
+                .into_iter()
                 .filter_map(|path| self.context.read_file_limited(&path, limit).ok())
-                .next()
-                .map(|bytes| {
-                    (
-                        mime_from_extension(&target.url)
-                            .unwrap_or("application/octet-stream")
-                            .to_owned(),
-                        bytes,
-                    )
-                });
-            if loaded.is_none() {
-                missing_name = Some(name);
+                .next();
+            if let Some(bytes) = bytes {
+                let mime_src = classified.mime_source(&target.url, mode);
+                let detected = mime_from_extension(mime_src);
+                if detected.is_none()
+                    && mode.is_compat()
+                    && matches!(classified, weavon_core::LocalResource::FileUri { .. })
+                {
+                    self.context
+                        .report(LogMessage::CouldNotDetermineMimeType(target.url.clone()));
+                    return fallback(self);
+                }
+                Some((
+                    detected.unwrap_or("application/octet-stream").to_owned(),
+                    bytes,
+                ))
+            } else {
+                missing_name = Some(name.to_owned());
+                None
             }
-            loaded
         };
         let Some((mime, bytes)) = resource else {
             let reported = missing_name.as_deref().unwrap_or(&target.url);
             self.context
                 .report(LogMessage::resource_not_found(&target.url, reported));
-            return Ok(if block {
-                compact_tag("p", "", self.esc(alt))
-            } else {
-                self.esc(alt)
-            });
+            return fallback(self);
         };
         let encoded_size = bytes
             .len()

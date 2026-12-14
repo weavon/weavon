@@ -200,6 +200,16 @@ impl LogMessage {
         LogMessage::CouldNotFetchResource(source.into(), detail.into())
     }
 
+    /// The warning for a resource `source` whose fetch failed with a Pandoc
+    /// HTTP error (including `InvalidUrlException` for unsupported schemes).
+    pub fn http_error(source: &str, url: &str, message: &str) -> Self {
+        let mut detail = String::from("PandocHttpError ");
+        detail.push_str(&crate::shared::show_string(url));
+        detail.push(' ');
+        detail.push_str(&crate::shared::show_string(message));
+        LogMessage::CouldNotFetchResource(source.into(), detail.into())
+    }
+
     /// Returns the level of the message.
     pub fn level(&self) -> Verbosity {
         use LogMessage::*;

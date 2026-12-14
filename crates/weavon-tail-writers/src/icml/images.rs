@@ -37,10 +37,15 @@ impl Renderer<'_> {
                 }
             }
             Err(error) => {
-                let message = if let weavon_core::Error::ResourceNotFound(name) = &*error.0 {
-                    LogMessage::resource_not_found(url, name)
-                } else {
-                    LogMessage::CouldNotFetchResource(url.into(), error.to_string().into())
+                let message = match &*error.0 {
+                    weavon_core::Error::ResourceNotFound(name) => {
+                        LogMessage::resource_not_found(url, name)
+                    }
+                    weavon_core::Error::Http {
+                        url: err_url,
+                        message,
+                    } => LogMessage::http_error(url, err_url, message),
+                    _ => LogMessage::CouldNotFetchResource(url.into(), error.to_string().into()),
                 };
                 self.context.report(message);
                 (300.0, 200.0)

@@ -154,20 +154,28 @@ impl<'a> Fetcher<'a> {
             if scheme.eq_ignore_ascii_case("data") {
                 return self.decode_data(url, rest);
             }
-            if scheme.eq_ignore_ascii_case("file") {
-                let path = weavon_core::local_resource_name(url, self.context.compat_mode());
-                if rest.starts_with("//") {
-                    return self.file_url(&path, hint);
-                }
-                return self.local(url, path, hint);
-            }
             if scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https") {
                 return self.http(url, hint);
             }
-            if self.host().is_sandboxed() {
-                return self.failed(url, "");
-            }
-            return self.invalid_url(url, "Invalid scheme");
+            return match weavon_core::local_resource(url, self.context.compat_mode()) {
+                weavon_core::LocalResource::FileUri {
+                    path,
+                    absolute: true,
+                } => self.file_url(&path, hint),
+                weavon_core::LocalResource::FileUri {
+                    path,
+                    absolute: false,
+                }
+                | weavon_core::LocalResource::Path(path) => self.local(url, path, hint),
+                weavon_core::LocalResource::InvalidFileUri => self.failed(url, ""),
+                weavon_core::LocalResource::InvalidScheme => {
+                    if self.host().is_sandboxed() {
+                        self.failed(url, "")
+                    } else {
+                        self.invalid_url(url, "Invalid scheme")
+                    }
+                }
+            };
         }
 
         if url.starts_with("//") {
@@ -185,8 +193,19 @@ impl<'a> Fetcher<'a> {
         {
             return self.http(&resolved, hint);
         }
-        let path = weavon_core::local_resource_name(path_part(url), self.context.compat_mode());
-        self.local(url, path, hint)
+        let full = weavon_core::shared::percent_decode(url);
+        let stripped = path_part(url);
+        if stripped != url {
+            let fallback = weavon_core::shared::percent_decode(stripped);
+            if self.host().is_sandboxed() {
+                return self.failed(&fallback, "");
+            }
+            if let Some(fetched) = self.try_local(url, &full, hint, false)? {
+                return Ok(fetched);
+            }
+            return self.local(url, fallback, hint);
+        }
+        self.local(url, full, hint)
     }
 
     fn decode_data(&mut self, url: &str, rest: &str) -> Result<Fetched> {
@@ -274,9 +293,22 @@ impl<'a> Fetcher<'a> {
         if self.host().is_sandboxed() {
             return self.failed(&path, "");
         }
-        let absolute = path.starts_with('/') || Path::new(&path).is_absolute();
+        if let Some(fetched) = self.try_local(url, &path, hint, true)? {
+            return Ok(fetched);
+        }
+        self.failed(&path, "")
+    }
+
+    fn try_local(
+        &mut self,
+        url: &str,
+        path: &str,
+        hint: Option<&str>,
+        fatal_on_absolute: bool,
+    ) -> Result<Option<Fetched>> {
+        let absolute = path.starts_with('/') || Path::new(path).is_absolute();
         let candidates = if absolute {
-            vec![path.clone()]
+            vec![path.to_owned()]
         } else {
             self.context
                 .state
@@ -284,7 +316,7 @@ impl<'a> Fetcher<'a> {
                 .iter()
                 .map(|dir| {
                     if dir == "." || dir.is_empty() {
-                        path.clone()
+                        path.to_owned()
                     } else {
                         let dir = dir.trim_end_matches('/');
                         format!("{dir}/{path}")
@@ -292,27 +324,27 @@ impl<'a> Fetcher<'a> {
                 })
                 .collect()
         };
-        let limit = self.read_limit(&path);
+        let limit = self.read_limit(path);
         for candidate in candidates {
             self.check_deadline()?;
             match self.host().read_file_limited(&candidate, limit) {
                 Ok(bytes) => {
                     self.context.report(LogMessage::LoadedResource(
-                        Text::new(&path),
+                        Text::new(path),
                         Text::new(&candidate),
                     ));
-                    return self.local_item(url, &path, hint, bytes);
+                    return self.local_item(url, path, hint, bytes).map(Some);
                 }
                 Err(error) if error.kind() == ErrorKind::FileTooLarge => {
-                    return self.failed(url, SIZE_LIMIT);
+                    return self.failed(url, SIZE_LIMIT).map(Some);
                 }
-                Err(error) if absolute => {
+                Err(error) if absolute && fatal_on_absolute => {
                     return Err(io_error(&candidate, "withBinaryFile", &error));
                 }
                 Err(_) => {}
             }
         }
-        self.failed(&path, "")
+        Ok(None)
     }
 
     fn local_item(

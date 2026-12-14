@@ -282,11 +282,19 @@ fn table_dyn(columns: usize, rows: &mut dyn Iterator<Item = Row>) -> Block {
 }
 
 pub(crate) fn resource_path(context: &mut Context, name: &str) -> Option<String> {
-    if context.host().path_kind(name, true).ok() == Some(PathKind::File) {
-        return Some(name.into());
+    if name.starts_with('/')
+        || std::path::Path::new(name).is_absolute()
+        || context.state.resource_path.is_empty()
+    {
+        return (context.host().path_kind(name, true).ok() == Some(PathKind::File))
+            .then(|| name.into());
     }
     for dir in context.state.resource_path.clone() {
-        let path = weavon_data::concat3(&dir, "/", name);
+        let path = if dir == "." || dir.is_empty() {
+            name.to_owned()
+        } else {
+            weavon_data::concat3(dir.trim_end_matches(['/', '\\']), "/", name)
+        };
         if context.host().path_kind(&path, true).ok() == Some(PathKind::File) {
             return Some(path);
         }

@@ -623,24 +623,42 @@ impl Renderer<'_> {
     }
 
     fn read_image_file(&mut self, url: &str, limit: usize) -> Result<Vec<u8>> {
-        let direct = self.context.read_file_limited(url, limit);
-        if direct.is_ok() || Path::new(url).is_absolute() {
-            return (direct).map_err(Into::into);
+        if url.starts_with('/')
+            || Path::new(url).is_absolute()
+            || self.context.state.resource_path.is_empty()
+        {
+            return self
+                .context
+                .read_file_limited(url, limit)
+                .map_err(Into::into);
         }
+        let mut last = None;
         for directory in self.context.state.resource_path.clone() {
-            if directory != "."
-                && let Some(path) = Path::new(&directory).join(url).to_str()
-                && let Ok(bytes) = self.context.read_file_limited(path, limit)
-            {
-                return Ok(bytes);
+            let candidate = if directory == "." || directory.is_empty() {
+                url.to_owned()
+            } else {
+                let Some(joined) = Path::new(&directory).join(url).to_str().map(str::to_owned)
+                else {
+                    continue;
+                };
+                joined
+            };
+            match self.context.read_file_limited(&candidate, limit) {
+                Ok(bytes) => return Ok(bytes),
+                Err(err) => last = Some(err),
             }
         }
-        (direct).map_err(Into::into)
+        Err(last
+            .map(Into::into)
+            .unwrap_or_else(|| Error::ResourceNotFound(url.into()).into()))
     }
 
     fn image(&mut self, out: &mut String, attr: &Attr, target: &Target) -> Result<()> {
         let max = self.context.limits.max_resource_size;
         let url = &target.url;
+        let mode = self.context.compat_mode();
+        let mut mime_src: Option<String> = None;
+        let mut compat_file_uri = false;
         let owned;
         let bytes = if let Some(item) = self.context.media.get(url) {
             &item.contents
@@ -649,16 +667,35 @@ impl Renderer<'_> {
             let result = if url.starts_with("data:") {
                 decode_data_uri(url, max)
                     .map(|(_, bytes)| bytes)
-                    .ok_or_else(|| Error::ResourceNotFound(url.clone()))
+                    .ok_or_else(|| Error::ResourceNotFound(url.clone()).into())
             } else {
-                let name = weavon_core::local_resource_name(url, self.context.compat_mode());
-                let loaded = self
-                    .read_image_file(&name, usize::try_from(max).unwrap_or(usize::MAX))
-                    .map_err(Into::into);
-                if loaded.is_err() {
-                    missing_name = Some(name);
+                let resource = weavon_core::local_resource(url, mode);
+                match &resource {
+                    weavon_core::LocalResource::Path(name)
+                    | weavon_core::LocalResource::FileUri { path: name, .. } => {
+                        compat_file_uri = mode.is_compat()
+                            && matches!(resource, weavon_core::LocalResource::FileUri { .. });
+                        mime_src = Some(resource.mime_source(url, mode).to_owned());
+                        let loaded =
+                            self.read_image_file(name, usize::try_from(max).unwrap_or(usize::MAX));
+                        if loaded.is_err() {
+                            missing_name = Some(name.clone());
+                        }
+                        loaded
+                    }
+                    weavon_core::LocalResource::InvalidFileUri => {
+                        Err(Error::ResourceNotFound(url.clone()).into())
+                    }
+                    weavon_core::LocalResource::InvalidScheme => {
+                        self.context.report(LogMessage::http_error(
+                            url,
+                            url,
+                            &weavon_core::invalid_scheme_message(url),
+                        ));
+                        image_placeholder(out, url);
+                        return Ok(());
+                    }
                 }
-                loaded
             };
             owned = match result {
                 Ok(bytes) => bytes,
@@ -677,7 +714,14 @@ impl Renderer<'_> {
                 weavon_core::shared::text_from("The RTF picture size limit was exceeded."),
             )));
         }
-        let (size, mime) = image_size_and_mime(bytes, Some(url));
+        let effective_path = mime_src.as_deref().unwrap_or(url);
+        if compat_file_uri && weavon_archive::mime::by_path(effective_path).is_none() {
+            self.context
+                .report(LogMessage::CouldNotDetermineMimeType(url.clone()));
+            image_placeholder(out, url);
+            return Ok(());
+        }
+        let (size, mime) = image_size_and_mime(bytes, Some(effective_path));
         let blip = match mime {
             Some("image/png") => "pngblip",
             Some("image/jpeg") => "jpegblip",

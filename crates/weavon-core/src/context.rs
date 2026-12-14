@@ -48,8 +48,9 @@ pub use native::{
     ConfiguredNativeHost, GuardedNativeHost, NativeHost, NetworkPolicy, set_stream_writer,
 };
 pub use net::{
-    AddressPolicy, NetworkGuard, check_address, effective_address_policy, follow_redirects,
-    local_resource_name, resolve_redirect, resolve_resource_url,
+    AddressPolicy, LocalResource, NetworkGuard, check_address, effective_address_policy,
+    follow_redirects, invalid_scheme_message, local_resource, resolve_redirect,
+    resolve_resource_url,
 };
 pub use policy::{CapabilityPolicy, PolicyHost};
 pub use recording::{DependencyLog, ReadDigest, RecordingHost};

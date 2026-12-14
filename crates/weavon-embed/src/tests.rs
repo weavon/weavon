@@ -398,6 +398,43 @@ fn invalid_utf8_and_unreadable_file_urls_are_fatal() {
     );
 }
 
+#[test]
+fn local_query_prefers_exact_filename_and_falls_back_to_stripped_path() -> Result<()> {
+    let mut both = files(&[("a.png", b"base"), ("a.png?q#f", b"exact")]);
+    let out = embed_resources("<img src='a.png?q#f'>", &mut both)?;
+    assert!(out.contains("ZXhhY3Q="), "{out}");
+
+    let mut only_base = files(&[("a.png", b"base")]);
+    let out = embed_resources("<img src='a.png?q#f'>", &mut only_base)?;
+    assert!(out.contains("data:image/png;base64,YmFzZQ=="), "{out}");
+
+    let mut neither = files(&[]);
+    let out = embed_resources("<img src='a.png?q#f'>", &mut neither)?;
+    assert_eq!(out, "<img src=\"a.png?q#f\">");
+    assert_eq!(
+        neither.log(),
+        [LogMessage::CouldNotFetchResource("a.png".into(), "".into())]
+    );
+    Ok(())
+}
+
+#[test]
+fn native_file_uri_rejects_non_local_authority_and_malformed_escapes() -> Result<()> {
+    let mut ctx = files(&[("/w/a b.png", b"x"), ("/w/%ZZ.png", b"y")]);
+    ctx.set_compat_mode(weavon_core::CompatMode::Native);
+    let out = embed_resources(
+        "<img src='file://server.example/w/a%20b.png'><img src='file:///w/%ZZ.png'><img src='file://LOCALHOST/w/a%20b.png'>",
+        &mut ctx,
+    )?;
+    assert_eq!(
+        out,
+        format!(
+            "<img src=\"file://server.example/w/a%20b.png\"><img src=\"file:///w/%ZZ.png\"><img src=\"{PNG}\">"
+        )
+    );
+    Ok(())
+}
+
 fn gzip(bytes: &[u8]) -> io::Result<Vec<u8>> {
     let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
     encoder.write_all(bytes)?;

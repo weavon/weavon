@@ -60,9 +60,15 @@ pub(super) enum SvgCopy {
 
 const SVG: &str = "image/svg+xml";
 
+#[derive(Clone, Copy)]
+pub(super) enum FetchFail {
+    Missing,
+    InvalidScheme,
+}
+
 /// The result of one image fetch in compat mode.
 pub(super) enum Fetched {
-    Failed,
+    Failed(FetchFail),
     /// The bytes and the declared type, until the first use takes them.
     Image(Vec<u8>, Option<Text>),
     Used,
@@ -156,11 +162,25 @@ impl Renderer<'_> {
         depth: usize,
     ) -> Result<()> {
         // Compat mode reports a failed fetch in `prepare_media`, before the render.
-        if self.native || !matches!(self.fetched.get(target.url.as_str()), Some(Fetched::Failed)) {
-            self.context.report(LogMessage::CouldNotFetchResource(
-                target.url.clone(),
-                "replacing image with description".into(),
-            ));
+        let cached = self.fetched.get(target.url.as_str());
+        if self.native || !matches!(cached, Some(Fetched::Failed(_))) {
+            let message = match cached {
+                Some(Fetched::Failed(FetchFail::InvalidScheme)) => {
+                    LogMessage::CouldNotFetchResource(
+                        target.url.clone(),
+                        format!(
+                            "{}\nReplacing image with description.",
+                            weavon_core::invalid_scheme_message(&target.url)
+                        )
+                        .into(),
+                    )
+                }
+                _ => LogMessage::CouldNotFetchResource(
+                    target.url.clone(),
+                    "replacing image with description".into(),
+                ),
+            };
+            self.context.report(message);
         }
         self.inlines(out, alt, run, depth)
     }
@@ -184,30 +204,42 @@ impl Renderer<'_> {
         for source in sources {
             if !self.fetched.contains_key(source.as_str()) {
                 let fetched = match fetch(self.context, &source, limit) {
-                    Some((bytes, declared)) => {
+                    Ok((bytes, declared)) => {
                         if compat_type(&source, declared.as_deref()) == SVG {
                             svgs.insert(source.to_string(), bytes.clone());
                         }
                         Fetched::Image(bytes, declared)
                     }
-                    None => Fetched::Failed,
+                    Err(fail) => Fetched::Failed(fail),
                 };
                 self.fetched.insert(source.to_string(), fetched);
             }
-            if matches!(self.fetched.get(source.as_str()), Some(Fetched::Failed)) {
-                // Under `--sandbox` Pandoc names the decoded file instead.
+            if let Some(Fetched::Failed(fail)) = self.fetched.get(source.as_str()) {
                 let message = if self.context.host().is_sandboxed() {
                     let name = if is_web_url(&source) {
                         source.to_string()
                     } else {
-                        weavon_core::local_resource_name(&source, self.context.compat_mode())
+                        weavon_core::local_resource(&source, self.context.compat_mode())
+                            .path()
+                            .unwrap_or(&source)
+                            .to_owned()
                     };
                     LogMessage::resource_not_found(&source, &name)
                 } else {
-                    LogMessage::CouldNotFetchResource(
-                        source,
-                        "replacing image with description".into(),
-                    )
+                    match fail {
+                        FetchFail::InvalidScheme => LogMessage::CouldNotFetchResource(
+                            source.clone(),
+                            format!(
+                                "{}\nReplacing image with description.",
+                                weavon_core::invalid_scheme_message(&source)
+                            )
+                            .into(),
+                        ),
+                        FetchFail::Missing => LogMessage::CouldNotFetchResource(
+                            source,
+                            "replacing image with description".into(),
+                        ),
+                    }
                 };
                 self.context.report(message);
             }
@@ -314,12 +346,19 @@ impl Renderer<'_> {
             .max_resource_size
             .min(self.budget.remaining() as u64);
         let fetched = match self.fetched.get_mut(source) {
-            Some(Fetched::Failed | Fetched::Used) => None,
+            Some(Fetched::Failed(_) | Fetched::Used) => None,
             Some(cached) => match std::mem::replace(cached, Fetched::Used) {
                 Fetched::Image(bytes, declared) => Some((bytes, declared)),
-                Fetched::Failed | Fetched::Used => None,
+                Fetched::Failed(_) | Fetched::Used => None,
             },
-            None => fetch(self.context, source, limit),
+            None => match fetch(self.context, source, limit) {
+                Ok(pair) => Some(pair),
+                Err(fail) => {
+                    self.fetched
+                        .insert(source.to_owned(), Fetched::Failed(fail));
+                    None
+                }
+            },
         };
         let Some((bytes, declared)) = fetched else {
             return Ok(false);
@@ -441,31 +480,42 @@ fn fetch(
     context: &mut Context,
     source: &str,
     limit: u64,
-) -> Option<(Vec<u8>, Option<weavon_ast::Text>)> {
+) -> std::result::Result<(Vec<u8>, Option<weavon_ast::Text>), FetchFail> {
     if let Some(item) = context.media.get(source) {
         return (item.contents.len() as u64 <= limit)
-            .then(|| (item.contents.clone(), Some(item.mime_type.clone())));
+            .then(|| (item.contents.clone(), Some(item.mime_type.clone())))
+            .ok_or(FetchFail::Missing);
     }
     if source.starts_with("data:") {
-        let (mime, bytes) = decode_data_uri(source, limit)?;
-        return Some((bytes, Some(weavon_ast::Text::new(&mime))));
+        let (mime, bytes) = decode_data_uri(source, limit).ok_or(FetchFail::Missing)?;
+        return Ok((bytes, Some(weavon_ast::Text::new(&mime))));
     }
     if is_web_url(source) {
-        return fetch_url(context, source, limit).ok();
+        return fetch_url(context, source, limit).map_err(|_| FetchFail::Missing);
     }
     if let Some(resolved) =
         weavon_core::resolve_resource_url(context.state.source_url.as_deref(), source)
     {
-        return fetch_url(context, &resolved, limit).ok();
+        return fetch_url(context, &resolved, limit).map_err(|_| FetchFail::Missing);
     }
-    let name = weavon_core::local_resource_name(source, context.compat_mode());
-    let path = find_on_resource_path(&name, context)?;
-    let bytes = context.read_file_limited(&path, limit as usize).ok()?;
+    let mode = context.compat_mode();
+    let resource = weavon_core::local_resource(source, mode);
+    let name = match &resource {
+        weavon_core::LocalResource::Path(name)
+        | weavon_core::LocalResource::FileUri { path: name, .. } => name.as_str(),
+        weavon_core::LocalResource::InvalidFileUri => return Err(FetchFail::Missing),
+        weavon_core::LocalResource::InvalidScheme => return Err(FetchFail::InvalidScheme),
+    };
+    let path = find_on_resource_path(name, context).ok_or(FetchFail::Missing)?;
+    let bytes = context
+        .read_file_limited(&path, limit as usize)
+        .map_err(|_| FetchFail::Missing)?;
     context.report(LogMessage::LoadedResource(
         weavon_ast::Text::new(source),
         weavon_ast::Text::new(&path),
     ));
-    Some((bytes, None))
+    let declared = mime::by_path(resource.mime_source(source, mode)).map(weavon_ast::Text::new);
+    Ok((bytes, declared))
 }
 
 /// Returns the MIME type and the size in inches of a WMF file with a placeable
