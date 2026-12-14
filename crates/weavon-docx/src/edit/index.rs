@@ -1,17 +1,21 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
 use std::ops::Range;
 
-use weavon_archive::ooxml::{Dialect, RunTextError, extract_run_text};
+use weavon_archive::opc::{Relationship, parse_relationships, rels_part_for, resolve_target};
+use weavon_archive::xml::{XmlLimits, XmlOptions, parse};
 use weavon_archive::zip::{Archive, ArchiveLimits};
-use weavon_core::locator::{BlockNo, Locator, LocatorError, Part};
+use weavon_core::locator::{BlockNo, Loc, Locator, LocatorError, Part, PlainPath};
 use weavon_core::revision::{AnalysisId, Revision, Sha256Digest};
 
 use super::SEGMENTATION_VERSION;
 use super::error::DocxEditError;
+use super::runs::{Runs, groups};
 use super::scan::{PartTree, ScanError, scan_part};
 
-pub(super) const DOCUMENT: &str = "word/document.xml";
+/// The main document part of a package with no `_rels/.rels`.
+const DOCUMENT: &str = "word/document.xml";
+const PACKAGE_RELATIONSHIPS: &str = "_rels/.rels";
 
 /// One `w:p` paragraph of a text part.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -27,21 +31,26 @@ pub struct DocxParagraph {
     /// The `w14:paraId` of the paragraph, when it has 8 hexadecimal digits.
     pub para_id: Option<u32>,
     /// The text of the runs of the paragraph, as
-    /// [`extract_run_text`] gives it for [`Dialect::Word`].
+    /// [`extract_run_text`](weavon_archive::ooxml::extract_run_text) gives
+    /// it for [`Dialect::Word`](weavon_archive::ooxml::Dialect::Word). The
+    /// text of a `w:p` in the paragraph, for example in a text box, is not
+    /// part of it. A `\n` separates the text before and after such a `w:p`.
     pub text: String,
     /// The SHA-256 of the UTF-8 bytes of [`DocxParagraph::text`].
     pub text_sha256: Sha256Digest,
-    /// The locator of the paragraph. A paragraph of the main document is
-    /// `SOURCE#bN`, and a paragraph of another part is `SOURCE/PART#bN`.
+    /// The locator of the paragraph. A paragraph of the main document part
+    /// is `SOURCE#bN`, and a paragraph of another part is `SOURCE/PART#bN`.
     pub locator: Locator,
 }
 
 /// The paragraphs of the text parts of a DOCX package.
 ///
-/// The text parts are `word/document.xml`, then each `word/header*.xml`,
-/// each `word/footer*.xml`, `word/footnotes.xml`, `word/endnotes.xml`, and
-/// `word/comments.xml` that the package has. Headers and footers come in the
-/// order of their numbers.
+/// The text parts are the main document part, then each header, footer,
+/// footnotes, endnotes, and comments part that a relationship of the main
+/// document part names. The `officeDocument` relationship of `_rels/.rels`
+/// names the main document part. A package with no `_rels/.rels` has the
+/// main document part `word/document.xml`. Headers and footers come in the
+/// order of the number at the end of their names.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct DocxIndex {
@@ -101,6 +110,10 @@ impl DocxIndex {
         }
     }
 
+    pub(super) fn used_para_ids(&self) -> impl Iterator<Item = u32> + '_ {
+        self.para_ids.keys().copied()
+    }
+
     /// Returns each `w14:paraId` that two or more paragraphs have, in
     /// ascending order.
     pub fn duplicate_para_ids(&self) -> Vec<u32> {
@@ -118,9 +131,9 @@ impl DocxIndex {
 ///
 /// # Errors
 ///
-/// The package is not a ZIP archive within `limits`, it has no
-/// `word/document.xml`, a text part is not well-formed XML, or `source_id`
-/// cannot be the path of a locator.
+/// The package is not a ZIP archive within `limits`, it has no main
+/// document part, a text part or a relationship part is not well-formed
+/// XML, or `source_id` cannot be the path of a locator.
 pub fn index_docx(
     bytes: &[u8],
     source_id: &str,
@@ -141,19 +154,17 @@ pub(super) enum PartKind {
 }
 
 impl PartKind {
-    fn of_path(path: &str) -> Option<(Self, Option<u64>)> {
-        let numbered = |prefix: &str| {
-            let middle = path.strip_prefix(prefix)?.strip_suffix(".xml")?;
-            (!middle.contains('/')).then(|| middle.parse::<u64>().ok())
-        };
-        match path {
-            DOCUMENT => Some((PartKind::Document, None)),
-            "word/footnotes.xml" => Some((PartKind::Footnotes, None)),
-            "word/endnotes.xml" => Some((PartKind::Endnotes, None)),
-            "word/comments.xml" => Some((PartKind::Comments, None)),
-            _ => numbered("word/header")
-                .map(|number| (PartKind::Header, number))
-                .or_else(|| numbered("word/footer").map(|number| (PartKind::Footer, number))),
+    /// Returns the kind of the target of a relationship with the type
+    /// `kind`, in the Transitional or the Strict URI.
+    fn of_relationship(kind: &str) -> Option<Self> {
+        let (_, name) = kind.rsplit_once('/')?;
+        match name {
+            "header" => Some(PartKind::Header),
+            "footer" => Some(PartKind::Footer),
+            "footnotes" => Some(PartKind::Footnotes),
+            "endnotes" => Some(PartKind::Endnotes),
+            "comments" => Some(PartKind::Comments),
+            _ => None,
         }
     }
 }
@@ -168,9 +179,12 @@ pub(super) struct PackagePart {
 
 pub(super) struct Package<'a> {
     pub(super) source: &'a [u8],
+    /// The `loc` of the whole source in a diagnostic.
+    pub(super) source_loc: Loc,
     pub(super) index: DocxIndex,
     pub(super) parts: Vec<PackagePart>,
     archive: Archive<'a>,
+    limits: ArchiveLimits,
 }
 
 impl<'a> Package<'a> {
@@ -179,20 +193,10 @@ impl<'a> Package<'a> {
         source_id: &str,
         limits: ArchiveLimits,
     ) -> Result<Self, DocxEditError> {
-        block_locator(source_id, DOCUMENT, NonZeroU32::MIN).map_err(DocxEditError::SourceId)?;
+        let first =
+            block_locator(source_id, None, NonZeroU32::MIN).map_err(DocxEditError::SourceId)?;
+        let source_loc = PlainPath::new(source_id).map_or(Loc::Locator(first), Loc::Path);
         let archive = Archive::open(bytes, limits)?;
-        let mut names: Vec<_> = archive
-            .entry_names()
-            .into_iter()
-            .filter_map(|name| {
-                PartKind::of_path(name).map(|(kind, number)| (kind, number.is_none(), number, name))
-            })
-            .collect();
-        names.sort_unstable();
-        let names: Vec<_> = names
-            .into_iter()
-            .map(|(kind, _, _, name)| (kind, name.to_owned()))
-            .collect();
         let revision = Revision::new(
             source_id,
             Sha256Digest::of(bytes),
@@ -200,19 +204,77 @@ impl<'a> Package<'a> {
         );
         let mut package = Package {
             source: bytes,
+            source_loc,
             index: DocxIndex::new(revision),
             parts: Vec::new(),
             archive,
+            limits,
         };
-        if names.first().map(|(kind, _)| *kind) != Some(PartKind::Document) {
-            return Err(DocxEditError::MissingPart {
-                part: DOCUMENT.to_owned(),
-            });
-        }
-        for (kind, name) in names {
+        for (kind, name) in package.stories()? {
             package.read_part(kind, name)?;
         }
         Ok(package)
+    }
+
+    /// Returns the main document part, then each story part that a
+    /// relationship of the main document part names (ECMA-376 Part 2).
+    fn stories(&mut self) -> Result<Vec<(PartKind, String)>, DocxEditError> {
+        let main = match self.relationships(PACKAGE_RELATIONSHIPS)? {
+            None => DOCUMENT.to_owned(),
+            Some(relationships) => relationships
+                .iter()
+                .find(|relationship| {
+                    !relationship.external && relationship.kind.ends_with("/officeDocument")
+                })
+                .and_then(|relationship| resolve_target("", &relationship.target))
+                .ok_or_else(|| {
+                    malformed(
+                        PACKAGE_RELATIONSHIPS,
+                        0,
+                        "the package has no officeDocument relationship",
+                    )
+                })?,
+        };
+        let relationships = self
+            .relationships(&rels_part_for(&main))?
+            .unwrap_or_default();
+        let names: BTreeSet<&str> = self.archive.entry_names().into_iter().collect();
+        if !names.contains(main.as_str()) {
+            return Err(DocxEditError::MissingPart { part: main });
+        }
+        let mut stories: Vec<_> = relationships
+            .into_iter()
+            .filter(|relationship| !relationship.external)
+            .filter_map(|relationship| {
+                let kind = PartKind::of_relationship(&relationship.kind)?;
+                let path = resolve_target(&main, &relationship.target)?;
+                let number = number(&path);
+                names
+                    .contains(path.as_str())
+                    .then_some((kind, number.is_none(), number, path))
+            })
+            .collect();
+        stories.sort_unstable();
+        let mut seen = BTreeSet::from([main.clone()]);
+        let mut parts = vec![(PartKind::Document, main)];
+        parts.extend(
+            stories
+                .into_iter()
+                .filter(|(_, _, _, path)| seen.insert(path.clone()))
+                .map(|(kind, _, _, path)| (kind, path)),
+        );
+        Ok(parts)
+    }
+
+    fn relationships(&mut self, path: &str) -> Result<Option<Vec<Relationship>>, DocxEditError> {
+        let Some(bytes) = self.archive.read(path)? else {
+            return Ok(None);
+        };
+        let text = std::str::from_utf8(&bytes)
+            .map_err(|error| malformed(path, error.valid_up_to(), "the bytes are not UTF-8"))?;
+        let document = parse(text, &xml_limits(self.limits), XmlOptions::default())
+            .map_err(|error| malformed(path, 0, &error.to_string()))?;
+        Ok(Some(parse_relationships(&document)))
     }
 
     pub(super) fn load_part(&mut self, path: &str) -> Result<usize, DocxEditError> {
@@ -234,7 +296,8 @@ impl<'a> Package<'a> {
             .archive
             .read(&path)?
             .ok_or_else(|| DocxEditError::MissingPart { part: path.clone() })?;
-        let (tree, paragraphs) = index_part(&self.index.revision.source_id, &path, &bytes)?;
+        let main = kind == PartKind::Document;
+        let (tree, paragraphs) = index_part(&self.index.revision.source_id, &path, main, &bytes)?;
         let paragraphs = self.index.push_part(paragraphs);
         self.parts.push(PackagePart {
             kind,
@@ -247,54 +310,83 @@ impl<'a> Package<'a> {
     }
 }
 
+/// Returns the number at the end of the name of `path` without its
+/// extension, as in `word/header12.xml`.
+fn number(path: &str) -> Option<u64> {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
+    let digits = stem.len() - stem.trim_end_matches(|ch: char| ch.is_ascii_digit()).len();
+    stem.get(stem.len() - digits..)?.parse().ok()
+}
+
+/// Returns the XML limits that keep a parse within the limits of the caller.
+/// An attribute value or the text of the entities cannot be larger than one
+/// entry, and the tree cannot be larger than all entries together.
+pub(super) fn xml_limits(limits: ArchiveLimits) -> XmlLimits {
+    let entry = usize::try_from(limits.max_entry).unwrap_or(usize::MAX);
+    let total = usize::try_from(limits.max_total).unwrap_or(usize::MAX);
+    let default = XmlLimits::default();
+    XmlLimits {
+        max_attr_bytes: default.max_attr_bytes.min(entry),
+        max_entity_bytes: default.max_entity_bytes.min(entry),
+        max_dom_bytes: default.max_dom_bytes.min(total),
+        ..default
+    }
+}
+
+/// Reads the paragraphs of the part `path`. `main` tells whether the part is
+/// the main document part.
 pub(super) fn index_part(
     source_id: &str,
     path: &str,
+    main: bool,
     bytes: &[u8],
 ) -> Result<(PartTree, Vec<DocxParagraph>), DocxEditError> {
     let tree =
         scan_part(bytes).map_err(|ScanError { offset, detail }| malformed(path, offset, detail))?;
-    let paragraphs = tree
-        .paragraphs()
-        .enumerate()
-        .map(|(at, node)| {
-            let block_number = u32::try_from(at + 1)
+    let nodes: Vec<_> = tree.paragraphs().collect();
+    let ranges: Vec<_> = nodes.iter().map(|node| node.range.clone()).collect();
+    let mut paragraphs = Vec::with_capacity(nodes.len());
+    for group in groups(&ranges) {
+        let runs = Runs::read(bytes, path, ranges.get(group.clone()).unwrap_or_default())?;
+        for (at, node) in nodes
+            .get(group.clone())
+            .unwrap_or_default()
+            .iter()
+            .enumerate()
+        {
+            let block_number = u32::try_from(group.start + at + 1)
                 .ok()
                 .and_then(NonZeroU32::new)
                 .ok_or_else(|| {
                     malformed(path, node.range.start, "the part has too many paragraphs")
                 })?;
-            let text = extract_run_text(bytes, node.range.clone(), Dialect::Word)
-                .map_err(|error| match error {
-                    RunTextError::Syntax { offset, detail } => malformed(path, offset, detail),
-                    other => malformed(path, node.range.start, &other.to_string()),
-                })?
-                .text()
-                .to_owned();
-            Ok(DocxParagraph {
+            let text = runs.text(at).to_owned();
+            paragraphs.push(DocxParagraph {
                 part_path: path.to_owned(),
                 block_number,
                 xml_range: node.range.clone(),
                 para_id: node.para_id,
                 text_sha256: Sha256Digest::of(text.as_bytes()),
                 text,
-                locator: block_locator(source_id, path, block_number)
+                locator: block_locator(source_id, (!main).then_some(path), block_number)
                     .map_err(DocxEditError::SourceId)?,
-            })
-        })
-        .collect::<Result<_, DocxEditError>>()?;
+            });
+        }
+    }
     Ok((tree, paragraphs))
 }
 
+/// Returns the locator of the block `block` of the part `part`, or of the
+/// main document part when `part` is `None`.
 pub(super) fn block_locator(
     source_id: &str,
-    part: &str,
+    part: Option<&str>,
     block: NonZeroU32,
 ) -> Result<Locator, LocatorError> {
-    let path = if part == DOCUMENT {
-        source_id.to_owned()
-    } else {
-        format!("{source_id}/{part}")
+    let path = match part {
+        None => source_id.to_owned(),
+        Some(part) => format!("{source_id}/{part}"),
     };
     let block = BlockNo::new(block.get()).ok_or(LocatorError::EmptyPart)?;
     Locator::new(path, Part::DocBlock { block })

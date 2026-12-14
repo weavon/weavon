@@ -118,3 +118,38 @@ fn ancestor_finds_the_nearest_node_of_a_kind() {
     assert_eq!(tree.ancestor(4, NodeKind::Table), Some(3));
     assert_eq!(tree.ancestor(0, NodeKind::Row), None);
 }
+
+#[test]
+fn markup_that_xml_forbids_is_an_error_at_its_offset() {
+    let cases: [(&str, usize); 11] = [
+        ("<w:p>\u{1}</w:p>", 5),
+        ("<w:p>a & b</w:p>", 7),
+        ("<w:p>a ]]> b</w:p>", 7),
+        ("<w:p>&bogus;</w:p>", 5),
+        ("<w:p>&#0;</w:p>", 5),
+        (r#"<w:p a="<"/>"#, 8),
+        (r#"<w:p a="&bogus;"/>"#, 8),
+        ("<w:p/><w:p/>", 6),
+        ("x<w:p/>", 0),
+        ("<w:p/>&amp;", 6),
+        ("", 0),
+    ];
+    for (part, offset) in cases {
+        let error = scan_part(part.as_bytes()).unwrap_err();
+        assert_eq!(error.offset, offset, "{part:?} {error:?}");
+    }
+    let spaced = "<?xml version=\"1.0\"?>\r\n<w:p/>\n<!-- end -->\n";
+    assert!(scan_part(spaced.as_bytes()).is_ok());
+}
+
+#[test]
+fn a_para_id_value_has_its_byte_range() {
+    let part = concat!(
+        r#"<w:p xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml" "#,
+        r#"w14:paraId='0000000A'/>"#
+    );
+    let tree = scan_part(part.as_bytes()).unwrap();
+    let value = tree.nodes[0].para_id_value.clone().unwrap();
+    assert_eq!(&part[value], "0000000A");
+    assert_eq!(tree.nodes[0].para_id, Some(0xA));
+}

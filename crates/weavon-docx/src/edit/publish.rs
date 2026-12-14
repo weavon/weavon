@@ -1,17 +1,13 @@
 use std::collections::BTreeSet;
-use std::num::NonZeroU32;
 
-use weavon_archive::ooxml::{Dialect, extract_run_text};
-use weavon_archive::xml::{XmlLimits, XmlOptions, parse};
-use weavon_archive::zip::{Archive, ArchiveLimits, ArchiveOverlay, RawEntry};
+use weavon_archive::xml::{XmlOptions, parse};
+use weavon_archive::zip::{Archive, ArchiveLimits, ArchiveOverlay};
 use weavon_core::revision::{AddressMove, EditChange, Receipt, Revision, Sha256Digest};
 
 use super::error::DocxEditError;
-use super::index::{DocxParagraph, index_part};
+use super::index::{DocxParagraph, index_part, xml_limits};
 
-/// The byte offset of the local header offset in a central directory header
-/// (APPNOTE.TXT 4.3.12).
-const LOCAL_HEADER_OFFSET_AT: usize = 42;
+mod central;
 
 /// The result of an edit that passed the check before publish.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -28,29 +24,34 @@ pub struct DocxEditOutput {
     pub untouched_entries: usize,
 }
 
-pub(super) enum TextScope {
-    Part,
-    Block(NonZeroU32),
-}
-
-pub(super) struct ExpectedText {
-    pub(super) scope: TextScope,
-    pub(super) text: String,
-}
-
+/// Where a paragraph of an edited part comes from, and the text that it must
+/// have.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Origin {
-    Source(usize),
-    New,
+pub(super) struct Origin {
+    /// The paragraph of the source part that the paragraph copies, or `None`
+    /// for a new paragraph.
+    pub(super) source: Option<usize>,
+    /// The SHA-256 of the text of the paragraph.
+    pub(super) text_sha256: Sha256Digest,
 }
 
 pub(super) struct PartEdit<'p> {
     pub(super) path: String,
+    pub(super) main: bool,
     pub(super) base_bytes: &'p [u8],
     pub(super) base: &'p [DocxParagraph],
     pub(super) bytes: Vec<u8>,
+    /// The origin of each paragraph of `bytes`, in document order.
     pub(super) origins: Vec<Origin>,
-    pub(super) expected: Vec<ExpectedText>,
+}
+
+/// An edited part after its bytes went into the written package.
+struct Written<'p> {
+    path: String,
+    main: bool,
+    base: &'p [DocxParagraph],
+    digest: Sha256Digest,
+    origins: Vec<Origin>,
 }
 
 pub(super) fn publish(
@@ -63,7 +64,7 @@ pub(super) fn publish(
         .into_iter()
         .filter(|edit| edit.bytes != edit.base_bytes)
         .collect();
-    let paths: BTreeSet<&str> = edits.iter().map(|edit| edit.path.as_str()).collect();
+    let paths: BTreeSet<String> = edits.iter().map(|edit| edit.path.clone()).collect();
     if paths.len() != edits.len() {
         return Err(DocxEditError::verify(
             None,
@@ -71,11 +72,29 @@ pub(super) fn publish(
         ));
     }
     let mut overlay = ArchiveOverlay::open(source, limits)?;
-    for edit in &edits {
-        overlay.replace(edit.path.clone(), edit.bytes.clone())?;
+    let mut parts = Vec::with_capacity(edits.len());
+    for edit in edits {
+        let PartEdit {
+            path,
+            main,
+            base,
+            bytes,
+            origins,
+            ..
+        } = edit;
+        let digest = Sha256Digest::of(&bytes);
+        overlay.replace(path.clone(), bytes)?;
+        parts.push(Written {
+            path,
+            main,
+            base,
+            digest,
+            origins,
+        });
     }
     let output = overlay.write()?;
     let changed: BTreeSet<&str> = output.changed_parts.iter().map(String::as_str).collect();
+    let paths: BTreeSet<&str> = paths.iter().map(String::as_str).collect();
     if changed != paths || !output.added_parts.is_empty() || !output.removed_parts.is_empty() {
         return Err(DocxEditError::verify(
             None,
@@ -96,9 +115,9 @@ pub(super) fn publish(
         base.analysis.clone(),
     );
     let mut receipt = Receipt::new(base.clone(), result);
-    for edit in &edits {
-        let paragraphs = check_part(&mut written, &base.source_id, edit)?;
-        record_changes(&mut receipt, edit.base, &paragraphs, &edit.origins);
+    for part in &parts {
+        let paragraphs = check_part(&mut written, &base.source_id, part, limits)?;
+        record_changes(&mut receipt, part.base, &paragraphs, &part.origins);
     }
     Ok(DocxEditOutput {
         bytes: output.bytes,
@@ -135,13 +154,14 @@ fn check_copies(
                 "the written entry at this position has another name",
             ));
         }
-        if changed.contains(name.as_ref()) {
+        if std::str::from_utf8(old.name()).is_ok_and(|name| changed.contains(name)) {
             continue;
         }
         let same = old.local_header() == new.local_header()
             && old.data() == new.data()
             && old.data_descriptor() == new.data_descriptor()
-            && same_central_header_except_offset(&old, &new);
+            && central::moved(old.central_header(), new.local_header_offset()).as_deref()
+                == Some(new.central_header());
         if !same {
             return Err(DocxEditError::verify(
                 Some(&name),
@@ -153,72 +173,40 @@ fn check_copies(
     Ok(untouched)
 }
 
-/// A ZIP64 extra field holds the local header offset as an 8-byte value (APPNOTE.TXT 4.5.3).
-fn same_central_header_except_offset(old: &RawEntry<'_>, new: &RawEntry<'_>) -> bool {
-    let (a, b) = (old.central_header(), new.central_header());
-    if a.len() != b.len() {
-        return false;
-    }
-    let differ: Vec<usize> = a
-        .iter()
-        .zip(b)
-        .enumerate()
-        .filter(|(_, (x, y))| x != y)
-        .map(|(at, _)| at)
-        .collect();
-    let (Some(&first), Some(&last)) = (differ.first(), differ.last()) else {
-        return true;
-    };
-    let old_offset = old.local_header_offset().to_le_bytes();
-    let new_offset = new.local_header_offset().to_le_bytes();
-    let holds_offsets = |start: usize, width: usize| {
-        first >= start
-            && last < start + width
-            && a.get(start..start + width) == old_offset.get(..width)
-            && b.get(start..start + width) == new_offset.get(..width)
-    };
-    holds_offsets(LOCAL_HEADER_OFFSET_AT, 4)
-        || (LOCAL_HEADER_OFFSET_AT + 4..a.len()).any(|start| holds_offsets(start, 8))
-}
-
+/// Checks that the written part is the edited part, that it parses as XML
+/// within `limits`, and that each paragraph has the text of its origin.
 fn check_part(
     written: &mut Archive<'_>,
     source_id: &str,
-    edit: &PartEdit<'_>,
+    part: &Written<'_>,
+    limits: ArchiveLimits,
 ) -> Result<Vec<DocxParagraph>, DocxEditError> {
-    let path = edit.path.as_str();
+    let path = part.path.as_str();
     let fail = |detail: String| DocxEditError::verify(Some(path), detail);
     let bytes = written
         .read(path)?
         .ok_or_else(|| fail("the written package has no such part".to_owned()))?;
-    if bytes != edit.bytes {
+    if Sha256Digest::of(&bytes) != part.digest {
         return Err(fail("the written part is not the edited part".to_owned()));
     }
     let text = std::str::from_utf8(&bytes).map_err(|_| fail("the part is not UTF-8".to_owned()))?;
-    parse(text, &XmlLimits::default(), XmlOptions::default())
+    parse(text, &xml_limits(limits), XmlOptions::default())
         .map_err(|error| fail(format!("the part does not parse as XML ({error})")))?;
     let (_, paragraphs) =
-        index_part(source_id, path, &bytes).map_err(|error| fail(error.to_string()))?;
-    if paragraphs.len() != edit.origins.len() {
+        index_part(source_id, path, part.main, &bytes).map_err(|error| fail(error.to_string()))?;
+    if paragraphs.len() != part.origins.len() {
         return Err(fail(format!(
             "the part has {} paragraphs, and the edit made {}",
             paragraphs.len(),
-            edit.origins.len()
+            part.origins.len()
         )));
     }
-    for expected in &edit.expected {
-        let actual = match expected.scope {
-            TextScope::Part => extract_run_text(&bytes, 0..bytes.len(), Dialect::Word)
-                .map(|run_text| run_text.text().to_owned())
-                .map_err(|error| fail(error.to_string()))?,
-            TextScope::Block(block) => paragraphs
-                .iter()
-                .find(|paragraph| paragraph.block_number == block)
-                .map(|paragraph| paragraph.text.clone())
-                .ok_or_else(|| fail(format!("the part has no block {block}")))?,
-        };
-        if actual != expected.text {
-            return Err(fail("the text of the part is not the new text".to_owned()));
+    for (paragraph, origin) in paragraphs.iter().zip(&part.origins) {
+        if paragraph.text_sha256 != origin.text_sha256 {
+            return Err(fail(format!(
+                "block {} does not have the text of the edit",
+                paragraph.block_number
+            )));
         }
     }
     Ok(paragraphs)
@@ -232,14 +220,13 @@ fn record_changes(
 ) {
     let mut kept = vec![false; base.len()];
     for (paragraph, origin) in after.iter().zip(origins) {
-        let first_copy = match *origin {
-            Origin::Source(at) => kept.get_mut(at).and_then(|seen| {
+        let first_copy = origin.source.and_then(|at| {
+            kept.get_mut(at).and_then(|seen| {
                 let first = !*seen;
                 *seen = true;
                 first.then(|| base.get(at)).flatten()
-            }),
-            Origin::New => None,
-        };
+            })
+        });
         match first_copy {
             Some(old) => {
                 if old.text_sha256 != paragraph.text_sha256 {

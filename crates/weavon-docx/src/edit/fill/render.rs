@@ -1,32 +1,48 @@
-use std::collections::BTreeMap;
+use std::borrow::Cow;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
-use weavon_archive::ooxml::{Dialect, ReplaceError, RunText, extract_run_text};
-use weavon_archive::xml::{Splice, Splices, first_invalid_xml_char};
-use weavon_archive::zip::ArchiveError;
+use weavon_archive::xml::{Splice, SpliceError, Splices, first_invalid_xml_char};
+use weavon_core::revision::Sha256Digest;
 
 use super::super::error::DocxEditError;
 use super::super::index::{DocxParagraph, PackagePart};
+use super::super::output::{Budget, PartOutput, Sink};
 use super::super::publish::Origin;
+use super::super::runs::Cut;
 use super::super::scan::{NodeKind, scan_part};
 use super::tags::{Tag, TagKind};
-use super::template::{Item, PartTemplate, Section, Shape, Unit};
+use super::template::{Item, PartTemplate, Section, Shape, TagAt, Unit};
 use super::{DataProblem, MissingKeyPolicy, TemplateValue};
 
 type Map = BTreeMap<String, TemplateValue>;
 
-const SHARED_START: char = '\u{F0001}';
-const SHARED_END: char = '\u{F0002}';
-const OWN_START: char = '\u{F0003}';
-const OWN_END: char = '\u{F0004}';
-const SENTINELS: [char; 4] = [SHARED_START, SHARED_END, OWN_START, OWN_END];
+/// The most steps of one fill. A step is one pass through the body of a
+/// section, or one item of that body.
+const MAX_STEPS: u64 = 1_000_000;
 
-fn shared(at: usize) -> String {
-    format!("{SHARED_START}{at}{SHARED_END}")
+/// The largest `w14:paraId`. ISO/IEC 29500 gives each value below
+/// `0x80000000`.
+const MAX_PARA_ID: u32 = 0x7FFF_FFFF;
+
+/// The state that the filled parts of one package share.
+pub(super) struct Shared {
+    budget: Budget,
+    para_ids: BTreeSet<u32>,
+    next_para_id: u32,
+    steps_left: u64,
 }
 
-fn own(at: usize) -> String {
-    format!("{OWN_START}{at}{OWN_END}")
+impl Shared {
+    /// `para_ids` are the `w14:paraId` values that the package uses.
+    pub(super) fn new(budget: Budget, para_ids: impl Iterator<Item = u32>) -> Self {
+        Shared {
+            budget,
+            para_ids: para_ids.collect(),
+            next_para_id: 1,
+            steps_left: MAX_STEPS,
+        }
+    }
 }
 
 enum Pass<'d> {
@@ -36,11 +52,64 @@ enum Pass<'d> {
     Each(&'d [Map]),
 }
 
-enum Action {
-    Value(String),
+enum Action<'d> {
+    Value(Cow<'d, str>),
+    Keep,
     Remove,
     RemoveThrough { close: usize },
     InsideSpan,
+}
+
+/// The output of a filled part. When a `w:p` start tag with a `w14:paraId`
+/// goes into the output again, its copy gets a new `w14:paraId`.
+struct FillOutput<'a> {
+    out: PartOutput<'a>,
+    para_ids: &'a mut BTreeSet<u32>,
+    next_para_id: &'a mut u32,
+    /// The range of each `w14:paraId` value of the part, and whether the
+    /// value went into the output.
+    values: Vec<(Range<usize>, bool)>,
+    path: &'a str,
+}
+
+impl Sink for FillOutput<'_> {
+    fn copy(&mut self, range: Range<usize>) -> Result<(), DocxEditError> {
+        let mut at = range.start;
+        let first = self
+            .values
+            .partition_point(|(value, _)| value.start < range.start);
+        for (value, written) in self.values.get_mut(first..).unwrap_or_default() {
+            if value.end > range.end {
+                break;
+            }
+            if !*written {
+                *written = true;
+                continue;
+            }
+            let id = fresh_para_id(self.para_ids, self.next_para_id).ok_or_else(|| {
+                DocxEditError::verify(Some(self.path), "the package has no free w14:paraId")
+            })?;
+            self.out.copy(at..value.start)?;
+            self.out.push(format!("{id:08X}").as_bytes())?;
+            at = value.end;
+        }
+        self.out.copy(at..range.end)
+    }
+
+    fn push(&mut self, bytes: &[u8]) -> Result<(), DocxEditError> {
+        self.out.push(bytes)
+    }
+}
+
+fn fresh_para_id(used: &mut BTreeSet<u32>, next: &mut u32) -> Option<u32> {
+    while *next <= MAX_PARA_ID {
+        let id = *next;
+        *next += 1;
+        if used.insert(id) {
+            return Some(id);
+        }
+    }
+    None
 }
 
 pub(super) fn render_part(
@@ -49,8 +118,14 @@ pub(super) fn render_part(
     template: &PartTemplate,
     data: &Map,
     missing: MissingKeyPolicy,
-    limit: u64,
+    shared: &mut Shared,
 ) -> Result<(Vec<u8>, Vec<Origin>), DocxEditError> {
+    let values = part
+        .tree
+        .paragraphs()
+        .filter_map(|node| node.para_id_value.clone())
+        .map(|value| (value, false))
+        .collect();
     let mut renderer = Renderer {
         part,
         paragraphs,
@@ -61,29 +136,34 @@ pub(super) fn render_part(
             .map(|node| node.range.start)
             .collect(),
         missing,
-        budget: limit,
-        limit,
-        out: Vec::new(),
+        steps_left: &mut shared.steps_left,
+        out: FillOutput {
+            out: shared.budget.part(&part.path, &part.bytes),
+            para_ids: &mut shared.para_ids,
+            next_para_id: &mut shared.next_para_id,
+            values,
+            path: &part.path,
+        },
         origins: Vec::new(),
     };
     let mut scope = vec![data];
     renderer.items(&template.items, 0..part.bytes.len(), &mut scope)?;
-    repair(renderer.out, renderer.origins, &part.path)
+    let Renderer { out, origins, .. } = renderer;
+    repair(out.out.into_bytes(), origins, &part.path)
 }
 
-struct Renderer<'t> {
+struct Renderer<'t, 'o> {
     part: &'t PackagePart,
     paragraphs: &'t [DocxParagraph],
     template: &'t PartTemplate,
     starts: Vec<usize>,
     missing: MissingKeyPolicy,
-    budget: u64,
-    limit: u64,
-    out: Vec<u8>,
+    steps_left: &'o mut u64,
+    out: FillOutput<'o>,
     origins: Vec<Origin>,
 }
 
-impl<'t> Renderer<'t> {
+impl<'t> Renderer<'t, '_> {
     fn items<'d>(
         &mut self,
         items: &'t [Item],
@@ -94,10 +174,10 @@ impl<'t> Renderer<'t> {
         for item in items {
             match item {
                 Item::Unit(unit) => {
-                    let source = self.unit_range(*unit)?;
-                    self.copy(at..source.start)?;
-                    self.unit(*unit, scope)?;
-                    at = source.end;
+                    let unit = self.unit_at(*unit)?;
+                    self.copy(at..unit.range.start)?;
+                    self.unit(unit, scope)?;
+                    at = unit.range.end;
                 }
                 Item::Section { section, items } => {
                     let section = self.section_at(*section)?;
@@ -126,7 +206,16 @@ impl<'t> Renderer<'t> {
         scope: &mut Vec<&'d Map>,
         map: Option<&'d Map>,
     ) -> Result<(), DocxEditError> {
-        self.charge(0)?;
+        let steps = u64::try_from(items.len())
+            .unwrap_or(u64::MAX)
+            .saturating_add(1);
+        match self.steps_left.checked_sub(steps) {
+            Some(left) => *self.steps_left = left,
+            None => {
+                let paragraph = self.paragraph_of(section.open)?;
+                return Err(self.data_error(paragraph, &section.name, DataProblem::RepeatLimit));
+            }
+        }
         scope.extend(map);
         let rendered = self.items(items, section.body.clone(), scope);
         if map.is_some() {
@@ -136,56 +225,65 @@ impl<'t> Renderer<'t> {
     }
 
     fn copy(&mut self, range: Range<usize>) -> Result<(), DocxEditError> {
-        let bytes = self.part.bytes.get(range.clone()).ok_or_else(|| {
-            DocxEditError::verify(Some(&self.part.path), "a copied range is not in the part")
-        })?;
-        self.charge(bytes.len())?;
-        self.out.extend_from_slice(bytes);
-        self.add_origins(range);
-        Ok(())
-    }
-
-    fn add_origins(&mut self, range: Range<usize>) {
+        self.out.copy(range.clone())?;
         let first = self.starts.partition_point(|&start| start < range.start);
         let end = self.starts.partition_point(|&start| start < range.end);
-        self.origins.extend((first..end).map(Origin::Source));
-    }
-
-    fn charge(&mut self, bytes: usize) -> Result<(), DocxEditError> {
-        let cost = u64::try_from(bytes).unwrap_or(u64::MAX).saturating_add(1);
-        self.budget = self
-            .budget
-            .checked_sub(cost)
-            .ok_or_else(|| ArchiveError::EntryTooLarge {
-                name: self.part.path.as_str().into(),
-                limit: self.limit,
-            })?;
+        let copied = self.paragraphs.get(first..end).unwrap_or_default();
+        self.origins
+            .extend(copied.iter().enumerate().map(|(at, paragraph)| Origin {
+                source: Some(first + at),
+                text_sha256: paragraph.text_sha256,
+            }));
         Ok(())
     }
 
-    fn unit(&mut self, at: usize, scope: &mut Vec<&Map>) -> Result<(), DocxEditError> {
-        let unit = self.unit_at(at)?;
-        let fragment = self.part.bytes.get(unit.range.clone()).unwrap_or_default();
-        let holds_sentinel =
-            std::str::from_utf8(fragment).map_or(true, |text| text.contains(SENTINELS));
-        if holds_sentinel {
-            let key = unit.tags.first().map_or("", |tag| tag.name.as_str());
-            return Err(self.data_error(unit, key, DataProblem::InvalidText));
-        }
+    fn unit(&mut self, unit: &'t Unit, scope: &mut Vec<&Map>) -> Result<(), DocxEditError> {
         let actions = self.actions(unit, scope)?;
-        let filled = fill_unit(fragment.to_vec(), unit, &actions)
-            .map_err(|detail| DocxEditError::verify(Some(&self.part.path), detail))?;
-        self.charge(filled.len())?;
-        self.out.extend_from_slice(&filled);
-        self.add_origins(unit.range.clone());
+        let mut cuts: Vec<Cut<'_>> = Vec::with_capacity(actions.len());
+        for (tag, action) in unit.tags.iter().zip(&actions) {
+            let (range, insert) = match action {
+                Action::Value(value) => (tag.text.clone(), value.as_ref()),
+                Action::Remove => (tag.text.clone(), ""),
+                Action::RemoveThrough { close } => {
+                    let end = unit
+                        .tags
+                        .get(*close)
+                        .map_or(tag.text.end, |close| close.text.end);
+                    (tag.text.start..end, "")
+                }
+                Action::Keep | Action::InsideSpan => continue,
+            };
+            let cut = unit
+                .runs
+                .cut(tag.paragraph - unit.first, range, insert)
+                .ok_or_else(|| {
+                    DocxEditError::verify(Some(&self.part.path), "a tag is not in one segment")
+                })?;
+            cuts.push(cut);
+        }
+        cuts.sort_by_key(Cut::start);
+        unit.runs.write(&self.part.bytes, &cuts, &mut self.out)?;
+        let texts = unit.runs.edited_texts(&cuts);
+        self.origins
+            .extend(texts.iter().enumerate().map(|(at, text)| Origin {
+                source: Some(unit.first + at),
+                text_sha256: Sha256Digest::of(text.as_bytes()),
+            }));
         Ok(())
     }
 
-    fn actions(&self, unit: &Unit, scope: &mut Vec<&Map>) -> Result<Vec<Action>, DocxEditError> {
+    /// Returns the action of each tag of `unit`. The new text of the unit
+    /// must fit in the part before a value is checked.
+    fn actions<'d>(
+        &self,
+        unit: &Unit,
+        scope: &mut Vec<&'d Map>,
+    ) -> Result<Vec<Action<'d>>, DocxEditError> {
         let depth = scope.len();
         let mut actions = Vec::with_capacity(unit.tags.len());
         let mut pushed: Vec<bool> = Vec::new();
         let mut skip_to: Option<usize> = None;
+        let mut inserted = 0usize;
         for (at, tag) in unit.tags.iter().enumerate() {
             if let Some(close) = skip_to {
                 actions.push(Action::InsideSpan);
@@ -199,7 +297,18 @@ impl<'t> Renderer<'t> {
                 .and_then(|section| self.template.sections.get(section))
                 .filter(|section| section.shape == Shape::Inline);
             let action = match (tag.kind, inline) {
-                (TagKind::Variable, _) => Action::Value(self.variable(scope, unit, tag)?),
+                (TagKind::Variable, _) => {
+                    let action = self.variable(scope, tag)?;
+                    if let Action::Value(value) = &action {
+                        inserted = inserted.saturating_add(value.len());
+                        self.out.out.check(inserted)?;
+                        if first_invalid_xml_char(value).is_some() {
+                            let problem = DataProblem::InvalidText;
+                            return Err(self.data_error(tag.paragraph, &tag.name, problem));
+                        }
+                    }
+                    action
+                }
                 (TagKind::Open { .. }, Some(section)) => match self.pass(scope, section, true)? {
                     Pass::Skip => {
                         skip_to = Some(section.close.tag);
@@ -217,7 +326,8 @@ impl<'t> Renderer<'t> {
                         Action::Remove
                     }
                     Pass::Each(_) => {
-                        return Err(self.data_error(unit, &tag.name, DataProblem::InlineList));
+                        let problem = DataProblem::InlineList;
+                        return Err(self.data_error(tag.paragraph, &tag.name, problem));
                     }
                 },
                 (TagKind::Close, Some(_)) => {
@@ -242,8 +352,8 @@ impl<'t> Renderer<'t> {
     ) -> Result<Pass<'d>, DocxEditError> {
         let value = lookup(scope, &section.name);
         if value.is_none() && self.missing == MissingKeyPolicy::Error {
-            let unit = self.unit_at(section.open.unit)?;
-            return Err(self.data_error(unit, &section.name, DataProblem::Missing));
+            let paragraph = self.paragraph_of(section.open)?;
+            return Err(self.data_error(paragraph, &section.name, DataProblem::Missing));
         }
         let truthy = value.is_some_and(|value| match value {
             TemplateValue::Bool(value) => *value,
@@ -262,42 +372,39 @@ impl<'t> Renderer<'t> {
         match value {
             Some(TemplateValue::Map(map)) => Ok(Pass::With(map)),
             Some(TemplateValue::List(_)) if inline => {
-                let unit = self.unit_at(section.open.unit)?;
-                Err(self.data_error(unit, &section.name, DataProblem::InlineList))
+                let paragraph = self.paragraph_of(section.open)?;
+                Err(self.data_error(paragraph, &section.name, DataProblem::InlineList))
             }
             Some(TemplateValue::List(list)) => Ok(Pass::Each(list)),
             _ => Ok(Pass::Once),
         }
     }
 
-    fn variable(&self, scope: &[&Map], unit: &Unit, tag: &Tag) -> Result<String, DocxEditError> {
+    fn variable<'d>(&self, scope: &[&'d Map], tag: &Tag) -> Result<Action<'d>, DocxEditError> {
         let text = match lookup(scope, &tag.name) {
-            Some(TemplateValue::Text(text)) => text.replace("\r\n", "\n").replace('\r', "\n"),
-            Some(TemplateValue::Bool(value)) => value.to_string(),
-            Some(TemplateValue::Null) => String::new(),
+            Some(TemplateValue::Text(text)) if text.contains('\r') => {
+                Cow::Owned(text.replace("\r\n", "\n").replace('\r', "\n"))
+            }
+            Some(TemplateValue::Text(text)) => Cow::Borrowed(text.as_str()),
+            Some(TemplateValue::Bool(true)) => Cow::Borrowed("true"),
+            Some(TemplateValue::Bool(false)) => Cow::Borrowed("false"),
+            Some(TemplateValue::Null) => Cow::Borrowed(""),
             Some(TemplateValue::List(_) | TemplateValue::Map(_)) => {
-                return Err(self.data_error(unit, &tag.name, DataProblem::NotText));
+                return Err(self.data_error(tag.paragraph, &tag.name, DataProblem::NotText));
             }
             None => match self.missing {
                 MissingKeyPolicy::Error => {
-                    return Err(self.data_error(unit, &tag.name, DataProblem::Missing));
+                    return Err(self.data_error(tag.paragraph, &tag.name, DataProblem::Missing));
                 }
-                MissingKeyPolicy::Keep => unit
-                    .text
-                    .get(tag.text.clone())
-                    .unwrap_or_default()
-                    .to_owned(),
-                MissingKeyPolicy::Empty => String::new(),
+                MissingKeyPolicy::Keep => return Ok(Action::Keep),
+                MissingKeyPolicy::Empty => Cow::Borrowed(""),
             },
         };
-        if first_invalid_xml_char(&text).is_some() || text.contains(SENTINELS) {
-            return Err(self.data_error(unit, &tag.name, DataProblem::InvalidText));
-        }
-        Ok(text)
+        Ok(Action::Value(text))
     }
 
-    fn data_error(&self, unit: &Unit, key: &str, problem: DataProblem) -> DocxEditError {
-        match self.paragraphs.get(unit.paragraph_index) {
+    fn data_error(&self, paragraph: usize, key: &str, problem: DataProblem) -> DocxEditError {
+        match self.paragraphs.get(paragraph) {
             Some(paragraph) => DocxEditError::TemplateData {
                 key: key.to_owned(),
                 locator: paragraph.locator.clone(),
@@ -307,15 +414,19 @@ impl<'t> Renderer<'t> {
         }
     }
 
+    fn paragraph_of(&self, at: TagAt) -> Result<usize, DocxEditError> {
+        self.unit_at(at.unit)?
+            .tags
+            .get(at.tag)
+            .map(|tag| tag.paragraph)
+            .ok_or_else(|| DocxEditError::verify(Some(&self.part.path), "a tag is missing"))
+    }
+
     fn unit_at(&self, at: usize) -> Result<&'t Unit, DocxEditError> {
         self.template
             .units
             .get(at)
             .ok_or_else(|| DocxEditError::verify(Some(&self.part.path), "a unit is missing"))
-    }
-
-    fn unit_range(&self, at: usize) -> Result<Range<usize>, DocxEditError> {
-        self.unit_at(at).map(|unit| unit.range.clone())
     }
 
     fn section_at(&self, at: usize) -> Result<&'t Section, DocxEditError> {
@@ -339,129 +450,6 @@ fn lookup<'d>(scope: &[&'d Map], name: &str) -> Option<&'d TemplateValue> {
     Some(value)
 }
 
-fn fill_unit(fragment: Vec<u8>, unit: &Unit, actions: &[Action]) -> Result<Vec<u8>, String> {
-    let tag_text = |tag: &Tag| unit.text.get(tag.text.clone()).unwrap_or_default();
-    let mut texts: Vec<&str> = Vec::new();
-    for tag in &unit.tags {
-        if !texts.contains(&tag_text(tag)) {
-            texts.push(tag_text(tag));
-        }
-    }
-    let mut fragment = fragment;
-    for (at, text) in texts.iter().enumerate() {
-        fragment = replace(fragment, text, &shared(at), true)?;
-    }
-    for (at, text) in texts.iter().enumerate() {
-        let owners = unit.tags.iter().enumerate();
-        let owners = owners.filter(|(_, tag)| tag_text(tag) == *text);
-        fragment = renumber(&fragment, &shared(at), owners.map(|(tag, _)| own(tag)))?;
-    }
-    for (at, action) in actions.iter().enumerate() {
-        if let Action::RemoveThrough { close } = action {
-            let run_text = extract(&fragment)?;
-            let (open, close) = (own(at), own(*close));
-            let text = run_text.text();
-            let start = text.find(&open);
-            let end = text.find(&close).map(|end| end + close.len());
-            let old = start
-                .zip(end)
-                .and_then(|(start, end)| text.get(start..end))
-                .ok_or("the tags of a section are not in the paragraph")?
-                .to_owned();
-            fragment = apply(&run_text, fragment, &old, "", false)?;
-        }
-    }
-    for (at, action) in actions.iter().enumerate() {
-        let new = match action {
-            Action::Value(value) => value.as_str(),
-            Action::Remove => "",
-            Action::RemoveThrough { .. } | Action::InsideSpan => continue,
-        };
-        fragment = replace(fragment, &own(at), new, false)?;
-    }
-    let actual = extract(&fragment)?;
-    if actual.text() != expected_text(unit, actions) {
-        return Err("the filled paragraph does not have the text of the fill".to_owned());
-    }
-    Ok(fragment)
-}
-
-fn expected_text(unit: &Unit, actions: &[Action]) -> String {
-    let text = unit.text.as_str();
-    let mut out = String::new();
-    let mut at = 0;
-    for (tag, action) in unit.tags.iter().zip(actions) {
-        let (new, end) = match action {
-            Action::InsideSpan => continue,
-            Action::Value(value) => (value.as_str(), tag.text.end),
-            Action::Remove => ("", tag.text.end),
-            Action::RemoveThrough { close } => {
-                let end = unit
-                    .tags
-                    .get(*close)
-                    .map_or(tag.text.end, |close| close.text.end);
-                ("", end)
-            }
-        };
-        out.push_str(text.get(at..tag.text.start).unwrap_or_default());
-        out.push_str(new);
-        at = end;
-    }
-    out.push_str(text.get(at..).unwrap_or_default());
-    out
-}
-
-fn extract(fragment: &[u8]) -> Result<RunText, String> {
-    extract_run_text(fragment, 0..fragment.len(), Dialect::Word).map_err(|error| error.to_string())
-}
-
-fn replace(fragment: Vec<u8>, old: &str, new: &str, all: bool) -> Result<Vec<u8>, String> {
-    let run_text = extract(&fragment)?;
-    apply(&run_text, fragment, old, new, all)
-}
-
-fn apply(
-    run_text: &RunText,
-    fragment: Vec<u8>,
-    old: &str,
-    new: &str,
-    all: bool,
-) -> Result<Vec<u8>, String> {
-    match run_text.plan_replace(&fragment, old, new, all) {
-        Ok(plan) => plan
-            .splices
-            .apply(&fragment)
-            .map_err(|error| error.to_string()),
-        Err(ReplaceError::NoMatch) => Ok(fragment),
-        Err(error) => Err(error.to_string()),
-    }
-}
-
-fn renumber(
-    fragment: &[u8],
-    from: &str,
-    mut to: impl Iterator<Item = String>,
-) -> Result<Vec<u8>, String> {
-    let from = from.as_bytes();
-    let mismatch = || "the paragraph does not have one sentinel for each tag".to_owned();
-    if from.is_empty() {
-        return Err(mismatch());
-    }
-    let mut out = Vec::with_capacity(fragment.len());
-    let mut rest = fragment;
-    while let Some(at) = rest.windows(from.len()).position(|window| window == from) {
-        let next = to.next().ok_or_else(mismatch)?;
-        out.extend_from_slice(rest.get(..at).unwrap_or_default());
-        out.extend_from_slice(next.as_bytes());
-        rest = rest.get(at + from.len()..).unwrap_or_default();
-    }
-    if to.next().is_some() {
-        return Err(mismatch());
-    }
-    out.extend_from_slice(rest);
-    Ok(out)
-}
-
 /// Makes the rendered part valid for Word. A table with no row goes away,
 /// and a cell whose last block is not a paragraph gets an empty paragraph.
 fn repair(
@@ -473,13 +461,14 @@ fn repair(
         scan_part(bytes).map_err(|error| {
             DocxEditError::verify(
                 Some(path),
-                format!("byte {} of the filled part: {}", error.offset, error.detail),
+                format!(
+                    "the filled part is not valid at byte {} ({})",
+                    error.offset, error.detail
+                ),
             )
         })
     };
-    let fail = |error: weavon_archive::xml::SpliceError| {
-        DocxEditError::verify(Some(path), error.to_string())
-    };
+    let fail = |error: SpliceError| DocxEditError::verify(Some(path), error.to_string());
     let tree = rescan(&bytes)?;
     let mut has_row = vec![false; tree.nodes.len()];
     for node in &tree.nodes {
@@ -525,10 +514,7 @@ fn repair(
             *slot = Some(node.kind);
         }
     }
-    let starts: Vec<usize> = tree.paragraphs().map(|node| node.range.start).collect();
-    let mut splices = Splices::new(bytes.len());
-    let mut origins = origins;
-    let mut added = 0;
+    let mut inserts: Vec<(usize, Vec<u8>)> = Vec::new();
     for (node, last) in tree.nodes.iter().zip(&last_block) {
         let has_end_tag = node.content.end < node.range.end;
         if node.kind != NodeKind::Cell || *last == Some(NodeKind::Paragraph) || !has_end_tag {
@@ -540,28 +526,37 @@ fn repair(
             .position(|&byte| byte == b':')
             .and_then(|colon| name.get(..=colon))
             .unwrap_or_default();
-        let at = node.content.end;
-        let paragraph = [b"<".as_slice(), prefix, b"p/>"].concat();
+        inserts.push((node.content.end, [b"<".as_slice(), prefix, b"p/>"].concat()));
+    }
+    if inserts.is_empty() {
+        return Ok((bytes, origins));
+    }
+    inserts.sort_by_key(|(at, _)| *at);
+    let starts: Vec<usize> = tree.paragraphs().map(|node| node.range.start).collect();
+    let empty = Origin {
+        source: None,
+        text_sha256: Sha256Digest::of(b""),
+    };
+    let mut merged = Vec::with_capacity(origins.len() + inserts.len());
+    let mut kept = origins.into_iter();
+    let mut splices = Splices::new(bytes.len());
+    for (at, paragraph) in inserts {
+        let before = starts.partition_point(|&start| start < at);
+        while merged.len() < before + splices.len() {
+            let origin = kept
+                .next()
+                .ok_or_else(|| DocxEditError::verify(Some(path), "a new paragraph has no place"))?;
+            merged.push(origin);
+        }
+        merged.push(empty);
         splices
             .push(Splice {
                 range: at..at,
                 bytes: paragraph,
             })
             .map_err(fail)?;
-        let position = starts.partition_point(|&start| start < at) + added;
-        if position > origins.len() {
-            return Err(DocxEditError::verify(
-                Some(path),
-                "a new paragraph has no place",
-            ));
-        }
-        origins.insert(position, Origin::New);
-        added += 1;
     }
-    let bytes = if splices.is_empty() {
-        bytes
-    } else {
-        splices.apply(&bytes).map_err(fail)?
-    };
-    Ok((bytes, origins))
+    merged.extend(kept);
+    let bytes = splices.apply(&bytes).map_err(fail)?;
+    Ok((bytes, merged))
 }

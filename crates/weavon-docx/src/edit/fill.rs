@@ -6,6 +6,7 @@ use weavon_core::locator::Locator;
 
 use super::error::DocxEditError;
 use super::index::{Package, PackagePart, PartKind};
+use super::output::Budget;
 use super::publish::{DocxEditOutput, PartEdit, publish};
 
 mod render;
@@ -163,6 +164,10 @@ pub enum DataProblem {
     InlineList,
     /// The text has a character that a DOCX part cannot hold.
     InvalidText,
+    /// The sections repeat their content too many times. The fill stops
+    /// after 1,000,000 steps, and a step is one pass through the body of a
+    /// section or one item of that body.
+    RepeatLimit,
 }
 
 impl fmt::Display for DataProblem {
@@ -172,6 +177,7 @@ impl fmt::Display for DataProblem {
             DataProblem::NotText => "has a list or a map value and not a text",
             DataProblem::InlineList => "repeats a section in one paragraph",
             DataProblem::InvalidText => "has a character that a DOCX part cannot hold",
+            DataProblem::RepeatLimit => "repeats its content more times than a fill can",
         })
     }
 }
@@ -180,8 +186,8 @@ impl fmt::Display for DataProblem {
 /// problems.
 ///
 /// The tags are `{{key}}`, `{{#key}}`, `{{^key}}`, and `{{/key}}` in the
-/// run text of `word/document.xml` and of each header, footer, footnote,
-/// and endnote part. A tag can cross run boundaries.
+/// run text of the main document part and of each header, footer,
+/// footnotes, and endnotes part. A tag can cross run boundaries.
 ///
 /// # Errors
 ///
@@ -202,13 +208,19 @@ pub fn lint_docx_template(
 /// between them. When the tags are in rows of one table, the section
 /// repeats the rows. When each tag is alone in a paragraph and the two
 /// paragraphs have the same parent, the section repeats the content between
-/// the two paragraphs. Each ZIP entry other than the filled parts is a byte
-/// copy of the source entry.
+/// the two paragraphs. A copy of a paragraph with a `w14:paraId` after the
+/// first copy gets a new `w14:paraId` that the package does not use. Each
+/// ZIP entry other than the filled parts is a byte copy of the source entry.
+///
+/// Each filled part can have `limits.max_entry` bytes, and the filled parts
+/// together can have `limits.max_total` bytes.
 ///
 /// # Errors
 ///
 /// The template has a problem that [`lint_docx_template`] reports, the data
-/// has no usable value for a tag, or the written package fails the check.
+/// has no usable value for a tag, the sections repeat their content too
+/// many times, a filled part is larger than the limits, or the written
+/// package fails the check.
 pub fn fill_docx_template(
     bytes: &[u8],
     source_id: &str,
@@ -221,24 +233,19 @@ pub fn fill_docx_template(
     if !lint.is_valid() {
         return Err(DocxEditError::Template(lint.issues));
     }
+    let mut shared = render::Shared::new(Budget::new(limits), package.index.used_para_ids());
     let mut edits = Vec::with_capacity(templates.len());
     for (part, template) in &templates {
         let base = package.paragraphs(part);
-        let (filled, origins) = render::render_part(
-            part,
-            base,
-            template,
-            data,
-            options.missing,
-            limits.max_entry,
-        )?;
+        let (filled, origins) =
+            render::render_part(part, base, template, data, options.missing, &mut shared)?;
         edits.push(PartEdit {
             path: part.path.clone(),
+            main: part.kind == PartKind::Document,
             base_bytes: &part.bytes,
             base,
             bytes: filled,
             origins,
-            expected: Vec::new(),
         });
     }
     publish(package.source, &package.index.revision, edits, limits)

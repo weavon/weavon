@@ -1,6 +1,8 @@
+use std::borrow::Cow;
 use std::ops::Range;
 
-use weavon_core::shared::xml_scan::{self, Attribute, Attributes, Kind, Scanner};
+use weavon_archive::xml::{first_invalid_xml_char, is_valid_xml_char};
+use weavon_core::shared::xml_scan::{self, Attributes, Kind, Scanner};
 
 const WORD_URIS: [&str; 2] = [
     "http://schemas.openxmlformats.org/wordprocessingml/2006/main",
@@ -66,6 +68,7 @@ pub(super) struct Node {
     pub(super) enclosing_node: Option<usize>,
     pub(super) parent_element_start: Option<usize>,
     pub(super) para_id: Option<u32>,
+    pub(super) para_id_value: Option<Range<usize>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -113,10 +116,14 @@ pub(super) fn scan_part(part: &[u8]) -> Result<PartTree, ScanError> {
         offset: error.valid_up_to(),
         detail: "the bytes are not UTF-8",
     })?;
+    if let Some((at, _)) = first_invalid_xml_char(source) {
+        return Err(fault(at, "the character is not allowed in XML 1.0"));
+    }
     let mut tree = PartTree::default();
     let mut stack: Vec<Open<'_>> = Vec::new();
-    let mut bindings: Vec<(&str, &str)> = Vec::new();
+    let mut bindings: Vec<(&str, Cow<'_, str>)> = Vec::new();
     let mut skip_depth = 0usize;
+    let mut root_seen = false;
     let mut scanner = Scanner::new(part);
     loop {
         let start = scanner.position();
@@ -125,13 +132,19 @@ pub(super) fn scan_part(part: &[u8]) -> Result<PartTree, ScanError> {
             detail: error.message(),
         })?;
         let end = scanner.position();
+        let body_start = token.body.start;
         let body = source.get(token.body).unwrap_or_default();
+        let outside = stack.is_empty();
         match token.kind {
             Kind::Eof => break,
             Kind::Start | Kind::Empty => {
+                if outside && root_seen {
+                    return Err(fault(start, "the part has a second root element"));
+                }
+                root_seen = true;
                 let (qname, _) = xml_scan::split_name(body);
                 let outer = bindings.len();
-                let attributes = bind(body, qname, start, &mut bindings)?;
+                let attributes = bind(body, body_start, qname, &mut bindings)?;
                 let (namespace, local) = resolve(&bindings, qname);
                 let skipped = matches!(
                     (namespace, local),
@@ -141,6 +154,15 @@ pub(super) fn scan_part(part: &[u8]) -> Result<PartTree, ScanError> {
                     .then(|| NodeKind::of_local(local))
                     .flatten();
                 let node = kind.map(|kind| {
+                    let para_id = (kind == NodeKind::Paragraph)
+                        .then(|| {
+                            attributes.iter().find(|attribute| {
+                                attribute.name.contains(':')
+                                    && resolve(&bindings, attribute.name)
+                                        == (Namespace::Word2010, "paraId")
+                            })
+                        })
+                        .flatten();
                     tree.nodes.push(Node {
                         kind,
                         range: start..end,
@@ -148,9 +170,8 @@ pub(super) fn scan_part(part: &[u8]) -> Result<PartTree, ScanError> {
                         name: start + 1..start + 1 + qname.len(),
                         enclosing_node: stack.iter().rev().find_map(|open| open.node),
                         parent_element_start: stack.last().map(|open| open.start),
-                        para_id: (kind == NodeKind::Paragraph)
-                            .then(|| para_id(&bindings, &attributes))
-                            .flatten(),
+                        para_id: para_id.and_then(|attribute| para_id_number(&attribute.value)),
+                        para_id_value: para_id.map(|attribute| attribute.range.clone()),
                     });
                     tree.nodes.len() - 1
                 });
@@ -180,8 +201,17 @@ pub(super) fn scan_part(part: &[u8]) -> Result<PartTree, ScanError> {
                 };
                 close(&mut tree, &mut bindings, &mut skip_depth, open, start..end);
             }
-            Kind::Text
-            | Kind::Reference
+            Kind::Text => check_text(body, start, outside)?,
+            Kind::Reference if outside || reference(body).is_none() => {
+                return Err(fault(start, "the reference is not valid here"));
+            }
+            Kind::CData if outside => {
+                return Err(fault(
+                    start,
+                    "the part has character data outside the root element",
+                ));
+            }
+            Kind::Reference
             | Kind::CData
             | Kind::Comment
             | Kind::Pi
@@ -191,13 +221,30 @@ pub(super) fn scan_part(part: &[u8]) -> Result<PartTree, ScanError> {
     }
     match stack.last() {
         Some(open) => Err(fault(open.start, "the element does not end in the part")),
+        None if !root_seen => Err(fault(0, "the part has no root element")),
         None => Ok(tree),
     }
 }
 
+fn check_text(text: &str, start: usize, outside: bool) -> Result<(), ScanError> {
+    if let Some(at) = text.find('&') {
+        return Err(fault(start + at, "the & does not start a reference"));
+    }
+    if let Some(at) = text.find("]]>") {
+        return Err(fault(
+            start + at,
+            "the text has ]]> outside a CDATA section",
+        ));
+    }
+    if outside && !text.bytes().all(xml_scan::is_space) {
+        return Err(fault(start, "the part has text outside the root element"));
+    }
+    Ok(())
+}
+
 fn close(
     tree: &mut PartTree,
-    bindings: &mut Vec<(&str, &str)>,
+    bindings: &mut Vec<(&str, Cow<'_, str>)>,
     skip_depth: &mut usize,
     open: Open<'_>,
     end_tag: Range<usize>,
@@ -214,28 +261,97 @@ fn fault(offset: usize, detail: &'static str) -> ScanError {
     ScanError { offset, detail }
 }
 
+struct Attr<'s> {
+    name: &'s str,
+    value: Cow<'s, str>,
+    range: Range<usize>,
+}
+
 fn bind<'s>(
     body: &'s str,
+    body_start: usize,
     name: &str,
-    start: usize,
-    bindings: &mut Vec<(&'s str, &'s str)>,
-) -> Result<Vec<Attribute<'s>>, ScanError> {
+    bindings: &mut Vec<(&'s str, Cow<'s, str>)>,
+) -> Result<Vec<Attr<'s>>, ScanError> {
     let mut attributes = Attributes::new(body, name.len());
     let mut others = Vec::new();
     while let Some(attribute) = attributes
         .read()
-        .map_err(|error| fault(start + 1 + error.at, "the attribute is not valid"))?
+        .map_err(|error| fault(body_start + error.at, "the attribute is not valid"))?
     {
+        let after_name = attribute.at + attribute.name.len();
+        let quote = body
+            .get(after_name..)
+            .and_then(|rest| rest.find(['"', '\'']))
+            .unwrap_or_default();
+        let value_start = body_start + after_name + quote + 1;
+        let value = decode(attribute.value)
+            .ok_or_else(|| fault(value_start, "the attribute value is not valid"))?;
         match attribute.name.split_once(':') {
-            None if attribute.name == "xmlns" => bindings.push(("", attribute.value)),
-            Some(("xmlns", prefix)) => bindings.push((prefix, attribute.value)),
-            _ => others.push(attribute),
+            None if attribute.name == "xmlns" => bindings.push(("", value)),
+            Some(("xmlns", prefix)) => bindings.push((prefix, value)),
+            _ => others.push(Attr {
+                name: attribute.name,
+                value,
+                range: value_start..value_start + attribute.value.len(),
+            }),
         }
     }
     Ok(others)
 }
 
-fn resolve<'n>(bindings: &[(&str, &str)], qname: &'n str) -> (Namespace, &'n str) {
+fn decode(value: &str) -> Option<Cow<'_, str>> {
+    if value.contains('<') {
+        return None;
+    }
+    let Some((first, mut rest)) = value.split_once('&') else {
+        return Some(Cow::Borrowed(value));
+    };
+    let mut out = first.to_owned();
+    loop {
+        let (name, after) = rest.split_once(';')?;
+        out.push(reference(name)?);
+        match after.split_once('&') {
+            Some((text, next)) => {
+                out.push_str(text);
+                rest = next;
+            }
+            None => {
+                out.push_str(after);
+                return Some(Cow::Owned(out));
+            }
+        }
+    }
+}
+
+/// Returns the character of a predefined entity or a character reference
+/// (XML 1.0 sections 4.1 and 4.6).
+fn reference(name: &str) -> Option<char> {
+    let ch = match name {
+        "amp" => '&',
+        "lt" => '<',
+        "gt" => '>',
+        "apos" => '\'',
+        "quot" => '"',
+        _ => {
+            let number = name.strip_prefix('#')?;
+            let (digits, radix) = match number.strip_prefix('x') {
+                Some(hex) => (hex, 16),
+                None => (number, 10),
+            };
+            if digits.is_empty() || !digits.chars().all(|ch| ch.is_digit(radix)) {
+                return None;
+            }
+            u32::from_str_radix(digits, radix)
+                .ok()
+                .and_then(char::from_u32)
+                .filter(|&ch| is_valid_xml_char(ch))?
+        }
+    };
+    Some(ch)
+}
+
+fn resolve<'n>(bindings: &[(&str, Cow<'_, str>)], qname: &'n str) -> (Namespace, &'n str) {
     let (prefix, local) = qname.split_once(':').unwrap_or(("", qname));
     let namespace = match bindings.iter().rev().find(|(bound, _)| *bound == prefix) {
         Some((_, uri)) => Namespace::of_uri(uri),
@@ -244,12 +360,7 @@ fn resolve<'n>(bindings: &[(&str, &str)], qname: &'n str) -> (Namespace, &'n str
     (namespace, local)
 }
 
-fn para_id(bindings: &[(&str, &str)], attributes: &[Attribute<'_>]) -> Option<u32> {
-    let value = attributes.iter().find_map(|attribute| {
-        (attribute.name.contains(':')
-            && resolve(bindings, attribute.name) == (Namespace::Word2010, "paraId"))
-            .then_some(attribute.value)
-    })?;
+fn para_id_number(value: &str) -> Option<u32> {
     if value.len() != 8 || !value.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return None;
     }

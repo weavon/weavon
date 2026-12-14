@@ -127,3 +127,62 @@ fn an_entry_with_a_name_that_is_not_utf8_is_checked_when_a_part_with_its_lossy_n
         copies(&source, &written, &[changed])
     );
 }
+
+fn document(texts: &[&str]) -> Vec<u8> {
+    let paragraphs: String = texts
+        .iter()
+        .map(|text| format!("<w:p><w:r><w:t>{text}</w:t></w:r></w:p>"))
+        .collect();
+    format!(
+        r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>{paragraphs}</w:body></w:document>"#
+    )
+    .into_bytes()
+}
+
+#[test]
+fn each_paragraph_must_have_the_text_of_its_origin() {
+    const PART: &str = "word/document.xml";
+    let before = document(&["One", "Two"]);
+    let source = zip(&[(PART, &before, TIME)]);
+    let (_, base) = index_part("deal.docx", PART, true, &before).unwrap();
+    let revision = Revision::new(
+        "deal.docx",
+        Sha256Digest::of(&source),
+        weavon_core::revision::AnalysisId::new("docx-edit-1"),
+    );
+    let publish_with = |after: &[&str], texts: [&str; 2]| {
+        let origins = texts
+            .iter()
+            .enumerate()
+            .map(|(at, text)| Origin {
+                source: Some(at),
+                text_sha256: Sha256Digest::of(text.as_bytes()),
+            })
+            .collect();
+        let edit = PartEdit {
+            path: PART.to_owned(),
+            main: true,
+            base_bytes: &before,
+            base: &base,
+            bytes: document(after),
+            origins,
+        };
+        publish(&source, &revision, vec![edit], ArchiveLimits::default())
+    };
+    let output = publish_with(&["Uno", "Two"], ["Uno", "Two"]).unwrap();
+    assert_eq!(output.receipt.changes.len(), 1);
+    let block = |block: u32| {
+        DocxEditError::verify(
+            Some(PART),
+            format!("block {block} does not have the text of the edit"),
+        )
+    };
+    assert_eq!(
+        publish_with(&["Uno", "Dos"], ["Uno", "Two"]).unwrap_err(),
+        block(2)
+    );
+    assert_eq!(
+        publish_with(&["", "Two"], ["Uno", "Two"]).unwrap_err(),
+        block(1)
+    );
+}

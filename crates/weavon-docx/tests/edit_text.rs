@@ -16,6 +16,7 @@ use edit_support::{Story, docx, fixture, paragraph, text_box_paragraph};
 use weavon_archive::ooxml::ReplaceError;
 use weavon_archive::xml::{XmlLimits, XmlOptions, parse};
 use weavon_archive::zip::{Archive, ArchiveLimits};
+use weavon_core::locator::Loc;
 use weavon_core::revision::{EditChange, Sha256Digest};
 use weavon_core::{Context, Reader, ReaderOptions, SourceMap, render_diagnostics_envelope};
 use weavon_docx::edit::{
@@ -225,6 +226,7 @@ fn a_duplicate_para_id_is_refused_with_each_candidate() {
     let StaleAddress::DuplicateParaId {
         para_id,
         candidates,
+        ..
     } = &stale
     else {
         panic!("expected a duplicate w14:paraId, got {stale:?}");
@@ -252,7 +254,13 @@ fn a_missing_para_id_is_refused() {
         expect_text_sha256: Sha256Digest::of(CLAUSE.as_bytes()),
     };
     let stale = stale(edit(&source, &TextEdit::new(target, "writing", "email")).unwrap_err());
-    assert_eq!(stale, StaleAddress::MissingParaId { para_id: 0xB0 });
+    assert_eq!(
+        stale,
+        StaleAddress::MissingParaId {
+            para_id: 0xB0,
+            loc: loc("deal.docx"),
+        }
+    );
     assert_eq!(stale.to_diagnostic().diagnostic().code, "E_ADDRESS_STALE");
 }
 
@@ -293,6 +301,7 @@ fn a_block_target_needs_the_expected_source_digest() {
         StaleAddress::SourceDigest {
             expected,
             actual: Sha256Digest::of(&source),
+            loc: loc("deal.docx#b1"),
         }
     );
     assert_eq!(stale.to_diagnostic().diagnostic().code, "E_ADDRESS_STALE");
@@ -519,6 +528,7 @@ fn a_block_target_edits_only_that_paragraph() {
         StaleAddress::MissingBlock {
             block: NonZeroU32::new(3).unwrap(),
             blocks: 2,
+            loc: loc("deal.docx#b3"),
         }
     );
 }
@@ -539,6 +549,10 @@ fn an_empty_old_text_and_a_carriage_return_are_refused() {
         edit(&source, &TextEdit::new(body, "Zeta", "Beta")).unwrap_err(),
         DocxEditError::NoMatch
     );
+}
+
+fn loc(text: &str) -> Loc {
+    text.parse().unwrap()
 }
 
 fn changed_blocks(output: &DocxEditOutput) -> Vec<String> {

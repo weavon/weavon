@@ -142,18 +142,24 @@ pub enum StaleAddress {
         expected: Sha256Digest,
         /// The SHA-256 of the source.
         actual: Sha256Digest,
+        /// The block or the part of the edit, or else the source.
+        loc: Loc,
     },
-    /// The main document has no paragraph with this block number.
+    /// The main document part has no paragraph with this block number.
     MissingBlock {
         /// The block number of the edit.
         block: NonZeroU32,
-        /// The number of paragraphs of the main document.
+        /// The number of paragraphs of the main document part.
         blocks: usize,
+        /// The locator of the block.
+        loc: Loc,
     },
     /// No paragraph has this `w14:paraId`.
     MissingParaId {
         /// The `w14:paraId` of the edit.
         para_id: u32,
+        /// The source.
+        loc: Loc,
     },
     /// Two or more paragraphs have this `w14:paraId`.
     DuplicateParaId {
@@ -161,6 +167,8 @@ pub enum StaleAddress {
         para_id: u32,
         /// The locator of each paragraph with the `w14:paraId`.
         candidates: Vec<Locator>,
+        /// The source.
+        loc: Loc,
     },
     /// The text of the paragraph with this `w14:paraId` changed.
     TextDigest {
@@ -179,23 +187,27 @@ impl StaleAddress {
     /// The diagnostic code of a stale address in `docs/adr/0011-errors.md`.
     pub const CODE: &'static str = "E_ADDRESS_STALE";
 
-    /// Returns the diagnostic of the address. Its `loc` is the paragraph
-    /// that the address names when there is one, and each candidate of a
-    /// duplicate `w14:paraId` is a secondary item.
+    /// Returns the diagnostic of the address. Its `loc` is the place that
+    /// the address names. That is the block of a block target, the part of
+    /// a part target, or the paragraph of a `w14:paraId` whose text changed.
+    /// For other addresses it is the source. Each candidate of a duplicate
+    /// `w14:paraId` is a secondary item.
     pub fn to_diagnostic(&self) -> DiagnosticEntry {
         let entry = DiagnosticEntry::from(Diagnostic::error(Self::CODE, self.to_string()));
         match self {
             StaleAddress::TextDigest { locator, .. } => {
                 entry.with_loc(Loc::Locator(locator.clone()))
             }
-            StaleAddress::DuplicateParaId { candidates, .. } => {
-                candidates.iter().fold(entry, |entry, candidate| {
+            StaleAddress::DuplicateParaId {
+                candidates, loc, ..
+            } => candidates
+                .iter()
+                .fold(entry.with_loc(loc.clone()), |entry, candidate| {
                     entry.with_secondary_loc(Loc::Locator(candidate.clone()), "candidate")
-                })
-            }
-            StaleAddress::SourceDigest { .. }
-            | StaleAddress::MissingBlock { .. }
-            | StaleAddress::MissingParaId { .. } => entry,
+                }),
+            StaleAddress::SourceDigest { loc, .. }
+            | StaleAddress::MissingBlock { loc, .. }
+            | StaleAddress::MissingParaId { loc, .. } => entry.with_loc(loc.clone()),
         }
     }
 }
@@ -203,20 +215,23 @@ impl StaleAddress {
 impl fmt::Display for StaleAddress {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            StaleAddress::SourceDigest { expected, actual } => write!(
+            StaleAddress::SourceDigest {
+                expected, actual, ..
+            } => write!(
                 f,
                 "the source has the SHA-256 {actual}, and the edit expects {expected}"
             ),
-            StaleAddress::MissingBlock { block, blocks } => write!(
+            StaleAddress::MissingBlock { block, blocks, .. } => write!(
                 f,
-                "the main document has {blocks} paragraphs and no block {block}"
+                "the main document part has {blocks} paragraphs and no block {block}"
             ),
-            StaleAddress::MissingParaId { para_id } => {
+            StaleAddress::MissingParaId { para_id, .. } => {
                 write!(f, "no paragraph has the w14:paraId {para_id:08X}")
             }
             StaleAddress::DuplicateParaId {
                 para_id,
                 candidates,
+                ..
             } => write!(
                 f,
                 "{} paragraphs have the w14:paraId {para_id:08X}",
