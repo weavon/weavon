@@ -210,7 +210,25 @@ macro_rules! number {
     )*};
 }
 
-number!(u16, u32, u64, f32);
+number!(u16, u32, u64);
+
+impl Codec for f32 {
+    const LEN_FLOOR: usize = size_of::<f32>();
+
+    fn write(&self, out: &mut Vec<u8>) -> Written {
+        out.extend_from_slice(&self.to_le_bytes());
+        Ok(())
+    }
+
+    fn read(input: &mut Input<'_>) -> Result<Self> {
+        let start = input.offset;
+        let value = Self::from_le_bytes(input.array()?);
+        if !value.is_finite() {
+            return Err(input.fail_at(start, "number is not finite"));
+        }
+        Ok(value)
+    }
+}
 
 impl Codec for bool {
     const LEN_FLOOR: usize = 1;

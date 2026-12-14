@@ -1,7 +1,7 @@
 use weavon_pages::{
-    Annotation, AnnotationKind, Color, Fill, FillRule, Page, PageBoxes, PageImage, PageItem,
-    PageNumber, PathOp, Rotation, Stroke, StructChild, StructNode, TextRenderMode, Transform2D,
-    VectorPath, WritingDirection,
+    Annotation, AnnotationKind, Color, EncodeError, Fill, FillRule, GlyphRun, Page, PageBoxes,
+    PageImage, PageItem, PageNumber, PathOp, Rotation, Stroke, StructChild, StructNode,
+    TextRenderMode, Transform2D, ValidationError, VectorPath, WritingDirection,
 };
 
 use crate::common::{Rng, line, page_number, point, realistic_page, rect};
@@ -151,22 +151,123 @@ fn equal_pages_give_equal_bytes() {
     assert_ne!(realistic_page(4).encode().unwrap(), page.encode().unwrap());
 }
 
+fn run_of(page: &mut Page) -> &mut GlyphRun {
+    match &mut page.items[0] {
+        PageItem::GlyphRun(run) => run,
+        other => panic!("item 0 is not a run: {other:?}"),
+    }
+}
+
+fn path_of(page: &mut Page) -> &mut VectorPath {
+    match &mut page.items[1] {
+        PageItem::Path(path) => path,
+        other => panic!("item 1 is not a path: {other:?}"),
+    }
+}
+
+fn stroke_of(page: &mut Page) -> &mut Stroke {
+    path_of(page).stroke.as_mut().unwrap()
+}
+
+fn painted_page() -> Page {
+    let mut page = Page::new(PageNumber::FIRST, PageBoxes::new(rect(0.0, 0.0, 1.0, 1.0)));
+    let mut path = VectorPath::new(Vec::new(), rect(0.0, 0.0, 1.0, 1.0));
+    path.fill = Some(Fill::new(Color::BLACK));
+    let mut stroke = Stroke::new(Color::BLACK, 1.0);
+    stroke.dash = vec![1.0];
+    path.stroke = Some(stroke);
+    page.items = vec![
+        PageItem::GlyphRun(line("F", 10.0, "a", point(0.0, 1.0))),
+        PageItem::Path(path),
+    ];
+    page
+}
+
+type SetFloat = fn(&mut Page, f32);
+
+const SCALARS: [(&str, usize, SetFloat); 8] = [
+    ("font size", 0, |page, value| run_of(page).font_size = value),
+    ("run opacity", 0, |page, value| run_of(page).opacity = value),
+    ("glyph advance", 0, |page, value| {
+        run_of(page).glyphs[0].advance = value;
+    }),
+    ("fill opacity", 1, |page, value| {
+        path_of(page).fill.as_mut().unwrap().opacity = value;
+    }),
+    ("stroke opacity", 1, |page, value| {
+        stroke_of(page).opacity = value;
+    }),
+    ("stroke width", 1, |page, value| {
+        stroke_of(page).width = value
+    }),
+    ("dash length", 1, |page, value| {
+        stroke_of(page).dash[0] = value
+    }),
+    ("dash phase", 1, |page, value| {
+        stroke_of(page).dash_phase = value;
+    }),
+];
+
 #[test]
-fn a_scalar_float_keeps_its_bits() {
-    let mut page = realistic_page(0);
-    let PageItem::GlyphRun(run) = &mut page.items[0] else {
-        panic!("the first item is the heading");
-    };
-    run.opacity = f32::NAN;
-    run.font_size = f32::NEG_INFINITY;
+fn a_finite_scalar_float_keeps_its_bits() {
+    let values = [
+        -0.0,
+        f32::from_bits(1),
+        f32::MAX,
+        -f32::MIN_POSITIVE,
+        f32::MIN,
+        0.1,
+        -3.5,
+        1e-40,
+    ];
+    let mut page = painted_page();
+    for ((_, _, set), value) in SCALARS.into_iter().zip(values) {
+        set(&mut page, value);
+    }
     let bytes = page.encode().unwrap();
     let decoded = Page::decode(&bytes).unwrap();
-    let PageItem::GlyphRun(run) = &decoded.items[0] else {
-        panic!("the first item is the heading");
-    };
-    assert!(run.opacity.is_nan());
-    assert_eq!(run.font_size, f32::NEG_INFINITY);
+    assert_eq!(decoded, page);
     assert_eq!(decoded.encode().unwrap(), bytes);
+    for value in values {
+        let found = bytes
+            .windows(4)
+            .filter(|window| *window == value.to_le_bytes())
+            .count();
+        assert!(found > 0, "{value:?} lost its bits");
+    }
+}
+
+#[test]
+fn a_scalar_float_that_is_not_finite_fails() {
+    for (index, (name, item, set)) in SCALARS.into_iter().enumerate() {
+        let marker = 0.25 + index as f32 / 64.0;
+        let mut page = painted_page();
+        set(&mut page, marker);
+        let good = page.encode().unwrap();
+        let at: Vec<usize> = good
+            .windows(4)
+            .enumerate()
+            .filter(|(_, window)| *window == marker.to_le_bytes())
+            .map(|(at, _)| at)
+            .collect();
+        assert_eq!(at.len(), 1, "{name}");
+        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            let mut bytes = good.clone();
+            bytes[at[0]..at[0] + 4].copy_from_slice(&bad.to_le_bytes());
+            let error = Page::decode(&bytes).unwrap_err();
+            assert_eq!(error.offset(), at[0], "{name} {bad}");
+            assert!(
+                error.to_string().ends_with("number is not finite"),
+                "{name} {bad}: {error}"
+            );
+
+            let mut broken = page.clone();
+            set(&mut broken, bad);
+            let invalid = ValidationError::NonFiniteNumber { item };
+            assert_eq!(broken.validate(), Err(invalid), "{name} {bad}");
+            assert_eq!(broken.encode(), Err(EncodeError::Invalid(invalid)));
+        }
+    }
 }
 
 #[test]
@@ -277,7 +378,11 @@ fn the_decoder_names_the_first_wrong_byte() {
         (change(0, b"WVP4"), 0, "no WVP3 magic bytes"),
         (change(4, &2u16.to_le_bytes()), 4, "unknown version"),
         (change(6, &0u32.to_le_bytes()), 6, "page number 0"),
-        (change(10, &f32::NAN.to_le_bytes()), 10, rect_reason),
+        (
+            change(10, &f32::NAN.to_le_bytes()),
+            10,
+            "number is not finite",
+        ),
         (change(18, &(-1.0f32).to_le_bytes()), 10, rect_reason),
         (change(10, &negative_zero), 10, rect_reason),
         (change(18, &negative_zero), 10, rect_reason),

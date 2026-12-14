@@ -95,3 +95,27 @@ fn a_run_with_nan_opacity_is_invisible() {
     assert_eq!(summary.invisible_run_count, 1);
     assert_eq!(summary.ink_bbox, None);
 }
+
+#[test]
+fn a_run_with_no_glyphs_or_no_usable_size_has_no_font_size_entry() {
+    let sized = |size: f32, text: &str| {
+        let mut run = line("Serif", 12.0, text, point(72.0, 72.0));
+        run.font_size = size;
+        PageItem::GlyphRun(run)
+    };
+    let page = page_of(vec![
+        sized(f32::NAN, "nan"),
+        sized(f32::INFINITY, "huge"),
+        sized(f32::NEG_INFINITY, "-huge"),
+        sized(0.0, "zero"),
+        sized(0.01, "tiny"),
+        sized(7000.0, "poster"),
+        sized(9.5, ""),
+        sized(-12.0, "mirrored"),
+        sized(12.0, "body"),
+    ]);
+    let summary = page.summary();
+    assert_eq!(summary.font_sizes, [(120, 12)]);
+    assert_eq!(summary.run_count, 9);
+    assert_eq!(summary.glyph_count, 3 + 4 + 5 + 4 + 4 + 6 + 8 + 4);
+}

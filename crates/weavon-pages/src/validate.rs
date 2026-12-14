@@ -8,6 +8,12 @@ use crate::page::{Page, PageItem, StructChild, StructNode};
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ValidationError {
+    /// A float of an item that is not a coordinate, for example a font
+    /// size, an opacity or a dash length, is NaN or infinite.
+    NonFiniteNumber {
+        /// The index of the item in [`Page::items`].
+        item: usize,
+    },
     /// The text range of a glyph is reversed, ends after the text of its
     /// run, or starts or ends inside a character.
     GlyphTextRange {
@@ -40,6 +46,9 @@ pub enum ValidationError {
 impl fmt::Display for ValidationError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match *self {
+            Self::NonFiniteNumber { item } => {
+                write!(f, "item {item} has a number that is NaN or infinite")
+            }
             Self::GlyphTextRange { item, glyph } => write!(
                 f,
                 "glyph {glyph} of item {item} has a text range that is not whole characters of its run"
@@ -64,6 +73,8 @@ impl Error for ValidationError {}
 impl Page {
     /// Checks the rules that the field types do not enforce:
     ///
+    /// - Each float of an item that is not a coordinate, for example a font
+    ///   size, an opacity or a dash length, is finite.
     /// - The text range of each glyph holds whole characters of the text of
     ///   its run.
     /// - The item range of each marked-content sequence is inside
@@ -75,6 +86,9 @@ impl Page {
     /// rule.
     pub fn validate(&self) -> Result<(), ValidationError> {
         for (item, entry) in self.items.iter().enumerate() {
+            if !numbers_are_finite(entry) {
+                return Err(ValidationError::NonFiniteNumber { item });
+            }
             let PageItem::GlyphRun(run) = entry else {
                 continue;
             };
@@ -96,6 +110,25 @@ impl Page {
             }
         }
         check_tree(&self.structure)
+    }
+}
+
+fn numbers_are_finite(item: &PageItem) -> bool {
+    match item {
+        PageItem::GlyphRun(run) => [run.font_size, run.opacity]
+            .into_iter()
+            .chain(run.glyphs.iter().map(|glyph| glyph.advance))
+            .all(f32::is_finite),
+        PageItem::Path(path) => {
+            path.fill.is_none_or(|fill| fill.opacity.is_finite())
+                && path.stroke.as_ref().is_none_or(|stroke| {
+                    [stroke.opacity, stroke.width, stroke.dash_phase]
+                        .iter()
+                        .chain(&stroke.dash)
+                        .all(|value| value.is_finite())
+                })
+        }
+        PageItem::Image(_) => true,
     }
 }
 

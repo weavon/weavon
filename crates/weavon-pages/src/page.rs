@@ -654,14 +654,18 @@ impl Page {
             match item {
                 PageItem::GlyphRun(run) => {
                     let glyphs = count(run.glyphs.len());
-                    summary.run_count += 1;
+                    summary.run_count = summary.run_count.saturating_add(1);
                     summary.glyph_count = summary.glyph_count.saturating_add(glyphs);
-                    summary.invisible_run_count += u32::from(run.is_invisible());
-                    let size = sizes.entry(tenth_points(run.font_size)).or_default();
-                    *size = size.saturating_add(glyphs);
+                    summary.invisible_run_count = summary
+                        .invisible_run_count
+                        .saturating_add(u32::from(run.is_invisible()));
+                    if let Some(size) = tenth_points(run.font_size).filter(|_| glyphs > 0) {
+                        let size = sizes.entry(size).or_default();
+                        *size = size.saturating_add(glyphs);
+                    }
                 }
-                PageItem::Path(_) => summary.path_count += 1,
-                PageItem::Image(_) => summary.image_count += 1,
+                PageItem::Path(_) => summary.path_count = summary.path_count.saturating_add(1),
+                PageItem::Image(_) => summary.image_count = summary.image_count.saturating_add(1),
             }
         }
         summary.font_sizes = sizes.into_iter().collect();
@@ -735,8 +739,11 @@ fn count(len: usize) -> u32 {
     u32::try_from(len).unwrap_or(u32::MAX)
 }
 
-fn tenth_points(size: f32) -> u16 {
-    (size.abs() * 10.0).round() as u16
+fn tenth_points(size: f32) -> Option<u16> {
+    let tenths = (size.abs() * 10.0).round();
+    (1.0..=f32::from(u16::MAX))
+        .contains(&tenths)
+        .then_some(tenths as u16)
 }
 
 /// The counts and the font sizes of one page. A [`crate::PageArena`] keeps
@@ -765,6 +772,8 @@ pub struct PageSummary {
     /// the box does not fit in an `f32`.
     pub ink_bbox: Option<Rect>,
     /// Each font size in tenths of a point, in ascending order, with the
-    /// number of glyphs of that size. It counts each run, visible or not.
+    /// number of glyphs of that size. It counts each run with glyphs,
+    /// visible or not, whose size rounds to 0.1 to 6553.5 points. A
+    /// negative size counts as its magnitude.
     pub font_sizes: Vec<(u16, u32)>,
 }
