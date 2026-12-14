@@ -630,11 +630,7 @@ impl Renderer<'_> {
                 text("[image: ") + self.inlines(items) + text("]")
             }
             Inline::Math(kind, tex) => {
-                let body = match weavon_math::to_inlines(
-                    *kind,
-                    tex,
-                    self.context.limits.max_nesting_depth,
-                ) {
+                match weavon_math::to_inlines(*kind, tex, self.context.limits.max_nesting_depth) {
                     Ok(items) => self.inlines(&items),
                     Err(error) => {
                         self.context.report(LogMessage::CouldNotConvertTexMath(
@@ -646,13 +642,8 @@ impl Renderer<'_> {
                         } else {
                             "$"
                         };
-                        return text(weavon_data::concat3(delimiter, tex, delimiter));
+                        text(weavon_data::concat3(delimiter, tex, delimiter))
                     }
-                };
-                if *kind == MathType::DisplayMath {
-                    cr() + body + cr()
-                } else {
-                    body
                 }
             }
             Inline::Note(blocks) => {
