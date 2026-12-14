@@ -9,14 +9,11 @@ use super::{TemplateIssue, TemplateIssueKind};
 
 const MAX_NESTING: usize = 64;
 
-/// An outermost `w:p` with tags, and each `w:p` in it.
 #[derive(Debug)]
 pub(super) struct Unit {
     pub(super) range: Range<usize>,
-    /// The position of the outermost `w:p` among the paragraphs of the part.
-    pub(super) first: usize,
+    pub(super) first_paragraph: usize,
     pub(super) runs: Runs,
-    /// The tags of each paragraph of the unit, in document order.
     pub(super) tags: Vec<Tag>,
     node: usize,
     lone: bool,
@@ -82,10 +79,10 @@ pub(super) fn read_part(
         ..PartTemplate::default()
     };
     let mut report = |tag: &Tag, kind: TemplateIssueKind| {
-        if let Some(paragraph) = paragraphs.get(tag.paragraph) {
+        if let Some(paragraph) = paragraphs.get(tag.paragraph_index) {
             issues.push(Found {
-                paragraph_index: tag.paragraph,
-                offset: tag.text.start,
+                paragraph_index: tag.paragraph_index,
+                offset: tag.own_range.start,
                 issue: TemplateIssue {
                     locator: paragraph.locator.clone(),
                     kind,
@@ -161,18 +158,14 @@ fn read_units(
         .collect();
     let mut units = Vec::new();
     for group in groups(&ranges) {
-        let in_group = paragraphs.get(group.clone()).unwrap_or_default();
+        let in_group = paragraphs.get(group.paragraphs.clone()).unwrap_or_default();
         if !in_group
             .iter()
             .any(|paragraph| paragraph.text.contains("{{"))
         {
             continue;
         }
-        let Ok(runs) = Runs::read(
-            &part.bytes,
-            &part.path,
-            ranges.get(group.clone()).unwrap_or_default(),
-        ) else {
+        let Ok(runs) = Runs::read(&part.bytes, &part.path, &group) else {
             continue;
         };
         let mut tags = Vec::new();
@@ -182,7 +175,7 @@ fn read_units(
             let tokens = tokenize(runs.text(own), &segments);
             for (offset, tag) in tokens.invalid {
                 issues.push(Found {
-                    paragraph_index: group.start + own,
+                    paragraph_index: group.paragraphs.start + own,
                     offset,
                     issue: TemplateIssue {
                         locator: paragraph.locator.clone(),
@@ -191,7 +184,7 @@ fn read_units(
                 });
             }
             tags.extend(tokens.tags.into_iter().map(|tag| Tag {
-                paragraph: group.start + own,
+                paragraph_index: group.paragraphs.start + own,
                 segment: segment_base + tag.segment,
                 ..tag
             }));
@@ -200,19 +193,32 @@ fn read_units(
         if tags.is_empty() {
             continue;
         }
-        tags.sort_by_key(|tag| runs.position(tag.paragraph - group.start, tag.text.start));
+        tags.sort_by_key(|tag| {
+            runs.position(
+                tag.paragraph_index - group.paragraphs.start,
+                tag.own_range.start,
+            )
+        });
         keys.extend(tags.iter().map(|tag| tag.name.clone()));
         let text = runs.text(0);
         let lone = match tags.as_slice() {
-            [tag] if group.len() == 1 => text.get(tag.text.clone()) == Some(text.trim()),
+            [tag] if group.paragraphs.len() == 1 => {
+                text.get(tag.own_range.clone()) == Some(text.trim())
+            }
             _ => false,
         };
         units.push(Unit {
-            range: ranges.get(group.start).cloned().unwrap_or_default(),
-            first: group.start,
+            range: ranges
+                .get(group.paragraphs.start)
+                .cloned()
+                .unwrap_or_default(),
+            first_paragraph: group.paragraphs.start,
             runs,
             tags,
-            node: nodes.get(group.start).copied().unwrap_or_default(),
+            node: nodes
+                .get(group.paragraphs.start)
+                .copied()
+                .unwrap_or_default(),
             lone,
         });
     }

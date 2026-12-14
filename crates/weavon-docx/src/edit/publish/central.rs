@@ -12,12 +12,9 @@ const ZIP64_ID: u16 = 0x0001;
 const ZIP64_VERSION: u16 = 45;
 const SENTINEL: u32 = u32::MAX;
 
-/// Returns the central header `old` with the local header offset `offset`,
-/// as the archive writer makes it for a copy. Only the offset changes. A
-/// header whose offset is in the ZIP64 extra field gets the new offset
-/// there. A header with a 4-byte offset gets the new offset there when it
-/// fits, and otherwise the writer moves it into the ZIP64 extra field.
-/// Returns `None` when `old` is not a valid central header.
+/// Gives a central header the new local header offset in the same way as
+/// `with_zip64_offset` in `weavon-archive/src/zip/raw.rs`. Change both
+/// functions together until the archive crate exposes that function.
 pub(super) fn moved(old: &[u8], offset: u64) -> Option<Vec<u8>> {
     let sizes = [u32_at(old, COMPRESSED_AT)?, u32_at(old, UNCOMPRESSED_AT)?];
     let sizes_in_zip64 = 8 * sizes.iter().filter(|&&size| size == SENTINEL).count();
@@ -78,7 +75,6 @@ pub(super) fn moved(old: &[u8], offset: u64) -> Option<Vec<u8>> {
     Some(header)
 }
 
-/// Returns the range of the data of the extra field `id` in `extra`.
 fn field(extra: &[u8], id: u16) -> Option<std::ops::Range<usize>> {
     let mut at = 0;
     while at + 4 <= extra.len() {

@@ -11,7 +11,7 @@ use super::error::{DocxEditError, StaleAddress};
 use super::index::{Package, PackagePart, ParaIdMatch, PartKind, block_locator};
 use super::output::{Budget, Sink};
 use super::publish::{DocxEditOutput, Origin, PartEdit, publish};
-use super::runs::{Cut, Runs, groups};
+use super::runs::{Cuts, Runs, groups};
 
 /// The text parts that an [`EditTarget::WholeDocument`] edit searches.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -175,18 +175,15 @@ fn check_texts(edit: &TextEdit) -> Result<(), DocxEditError> {
     }
 }
 
-/// The paragraphs of one part that an edit searches.
 struct Target<'p> {
     part: &'p PackagePart,
     paragraphs: Range<usize>,
 }
 
-/// The paragraphs of one outermost `w:p` with matches, their runs, and the
-/// cuts of the matches.
 struct GroupEdit<'e> {
     paragraphs: Range<usize>,
     runs: Runs,
-    cuts: Vec<Cut<'e>>,
+    cuts: Cuts<'e>,
 }
 
 #[derive(Default)]
@@ -307,9 +304,6 @@ fn part<'p>(package: &'p Package<'_>, path: &str) -> Result<&'p PackagePart, Doc
         })
 }
 
-/// Counts the matches of `edit.old` in the own text of each target
-/// paragraph. A match cannot cross a segment of the own text. The cuts of a
-/// part are kept only while the edit can still go on.
 fn find<'p, 'e>(
     package: &Package<'_>,
     target: Target<'p>,
@@ -324,7 +318,8 @@ fn find<'p, 'e>(
         .collect();
     let mut edits = Vec::new();
     for group in groups(&ranges) {
-        let wanted = group.start.max(target.paragraphs.start)..group.end.min(target.paragraphs.end);
+        let wanted = group.paragraphs.start.max(target.paragraphs.start)
+            ..group.paragraphs.end.min(target.paragraphs.end);
         let has_match = paragraphs
             .get(wanted.clone())
             .unwrap_or_default()
@@ -333,14 +328,10 @@ fn find<'p, 'e>(
         if !has_match {
             continue;
         }
-        let runs = Runs::read(
-            &part.bytes,
-            &part.path,
-            ranges.get(group.clone()).unwrap_or_default(),
-        )?;
+        let runs = Runs::read(&part.bytes, &part.path, &group)?;
         let mut cuts = Vec::new();
         for at in wanted {
-            let own = at - group.start;
+            let own = at - group.paragraphs.start;
             let text = runs.text(own);
             let before = found.count;
             for segment in runs.segments(own) {
@@ -365,12 +356,12 @@ fn find<'p, 'e>(
                 found.candidates.push(paragraph.locator.clone());
             }
         }
-        if !cuts.is_empty() && (edit.replace_all || found.count == 1) {
-            cuts.sort_by_key(Cut::start);
+        let edit_can_apply = edit.replace_all || found.count == 1;
+        if !cuts.is_empty() && edit_can_apply {
             edits.push(GroupEdit {
-                paragraphs: group,
+                paragraphs: group.paragraphs,
                 runs,
-                cuts,
+                cuts: cuts.into(),
             });
         }
     }
@@ -380,8 +371,6 @@ fn find<'p, 'e>(
     Ok(())
 }
 
-/// Writes `part` with the cuts of `groups`. Each paragraph keeps its text
-/// unless a cut changes it.
 fn write_part<'p>(
     package: &'p Package<'_>,
     part: &'p PackagePart,
@@ -393,7 +382,7 @@ fn write_part<'p>(
         .iter()
         .enumerate()
         .map(|(at, paragraph)| Origin {
-            source: Some(at),
+            source_paragraph: Some(at),
             text_sha256: paragraph.text_sha256,
         })
         .collect();
@@ -419,7 +408,7 @@ fn write_part<'p>(
     out.copy(at..part.bytes.len())?;
     Ok(PartEdit {
         path: part.path.clone(),
-        main: part.kind == PartKind::Document,
+        kind: part.kind,
         base_bytes: &part.bytes,
         base,
         bytes: out.into_bytes(),

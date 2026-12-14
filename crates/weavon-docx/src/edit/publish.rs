@@ -5,7 +5,7 @@ use weavon_archive::zip::{Archive, ArchiveLimits, ArchiveOverlay};
 use weavon_core::revision::{AddressMove, EditChange, Receipt, Revision, Sha256Digest};
 
 use super::error::DocxEditError;
-use super::index::{DocxParagraph, index_part, xml_limits};
+use super::index::{DocxParagraph, PartKind, index_part, xml_limits};
 
 mod central;
 
@@ -24,31 +24,24 @@ pub struct DocxEditOutput {
     pub untouched_entries: usize,
 }
 
-/// Where a paragraph of an edited part comes from, and the text that it must
-/// have.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Origin {
-    /// The paragraph of the source part that the paragraph copies, or `None`
-    /// for a new paragraph.
-    pub(super) source: Option<usize>,
-    /// The SHA-256 of the text of the paragraph.
+    pub(super) source_paragraph: Option<usize>,
     pub(super) text_sha256: Sha256Digest,
 }
 
 pub(super) struct PartEdit<'p> {
     pub(super) path: String,
-    pub(super) main: bool,
+    pub(super) kind: PartKind,
     pub(super) base_bytes: &'p [u8],
     pub(super) base: &'p [DocxParagraph],
     pub(super) bytes: Vec<u8>,
-    /// The origin of each paragraph of `bytes`, in document order.
     pub(super) origins: Vec<Origin>,
 }
 
-/// An edited part after its bytes went into the written package.
 struct Written<'p> {
     path: String,
-    main: bool,
+    kind: PartKind,
     base: &'p [DocxParagraph],
     digest: Sha256Digest,
     origins: Vec<Origin>,
@@ -76,7 +69,7 @@ pub(super) fn publish(
     for edit in edits {
         let PartEdit {
             path,
-            main,
+            kind,
             base,
             bytes,
             origins,
@@ -86,7 +79,7 @@ pub(super) fn publish(
         overlay.replace(path.clone(), bytes)?;
         parts.push(Written {
             path,
-            main,
+            kind,
             base,
             digest,
             origins,
@@ -173,8 +166,6 @@ fn check_copies(
     Ok(untouched)
 }
 
-/// Checks that the written part is the edited part, that it parses as XML
-/// within `limits`, and that each paragraph has the text of its origin.
 fn check_part(
     written: &mut Archive<'_>,
     source_id: &str,
@@ -193,7 +184,7 @@ fn check_part(
     parse(text, &xml_limits(limits), XmlOptions::default())
         .map_err(|error| fail(format!("the part does not parse as XML ({error})")))?;
     let (_, paragraphs) =
-        index_part(source_id, path, part.main, &bytes).map_err(|error| fail(error.to_string()))?;
+        index_part(source_id, path, part.kind, &bytes).map_err(|error| fail(error.to_string()))?;
     if paragraphs.len() != part.origins.len() {
         return Err(fail(format!(
             "the part has {} paragraphs, and the edit made {}",
@@ -220,7 +211,7 @@ fn record_changes(
 ) {
     let mut kept = vec![false; base.len()];
     for (paragraph, origin) in after.iter().zip(origins) {
-        let first_copy = origin.source.and_then(|at| {
+        let first_copy = origin.source_paragraph.and_then(|at| {
             kept.get_mut(at).and_then(|seen| {
                 let first = !*seen;
                 *seen = true;

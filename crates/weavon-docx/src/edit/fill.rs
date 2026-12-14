@@ -241,7 +241,7 @@ pub fn fill_docx_template(
             render::render_part(part, base, template, data, options.missing, &mut shared)?;
         edits.push(PartEdit {
             path: part.path.clone(),
-            main: part.kind == PartKind::Document,
+            kind: part.kind,
             base_bytes: &part.bytes,
             base,
             bytes: filled,

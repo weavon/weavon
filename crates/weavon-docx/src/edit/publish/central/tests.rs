@@ -7,8 +7,6 @@ fn extra_field(id: u16, data: &[u8]) -> Vec<u8> {
     [&id.to_le_bytes()[..], &len.to_le_bytes(), data].concat()
 }
 
-/// A central header with the version needed 20, the sizes `sizes`, the
-/// offset `offset`, the extra field `extra`, and the comment `comment`.
 fn header(sizes: [u32; 2], offset: u32, extra: &[u8], comment: &[u8]) -> Vec<u8> {
     let len = |bytes: &[u8]| u16::try_from(bytes.len()).unwrap().to_le_bytes();
     [

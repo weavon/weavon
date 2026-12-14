@@ -9,7 +9,7 @@ use super::super::error::DocxEditError;
 use super::super::index::{DocxParagraph, PackagePart};
 use super::super::output::{Budget, PartOutput, Sink};
 use super::super::publish::Origin;
-use super::super::runs::Cut;
+use super::super::runs::{Cut, Cuts};
 use super::super::scan::{NodeKind, scan_part};
 use super::tags::{Tag, TagKind};
 use super::template::{Item, PartTemplate, Section, Shape, TagAt, Unit};
@@ -17,15 +17,12 @@ use super::{DataProblem, MissingKeyPolicy, TemplateValue};
 
 type Map = BTreeMap<String, TemplateValue>;
 
-/// The most steps of one fill. A step is one pass through the body of a
-/// section, or one item of that body.
 const MAX_STEPS: u64 = 1_000_000;
 
-/// The largest `w14:paraId`. ISO/IEC 29500 gives each value below
-/// `0x80000000`.
+/// The largest `w14:paraId`. The `paraId` attribute of MS-DOCX requires a
+/// value above 0 and below `0x80000000`.
 const MAX_PARA_ID: u32 = 0x7FFF_FFFF;
 
-/// The state that the filled parts of one package share.
 pub(super) struct Shared {
     budget: Budget,
     para_ids: BTreeSet<u32>,
@@ -34,11 +31,10 @@ pub(super) struct Shared {
 }
 
 impl Shared {
-    /// `para_ids` are the `w14:paraId` values that the package uses.
-    pub(super) fn new(budget: Budget, para_ids: impl Iterator<Item = u32>) -> Self {
+    pub(super) fn new(budget: Budget, used_para_ids: impl Iterator<Item = u32>) -> Self {
         Shared {
             budget,
-            para_ids: para_ids.collect(),
+            para_ids: used_para_ids.collect(),
             next_para_id: 1,
             steps_left: MAX_STEPS,
         }
@@ -60,38 +56,39 @@ enum Action<'d> {
     InsideSpan,
 }
 
-/// The output of a filled part. When a `w:p` start tag with a `w14:paraId`
-/// goes into the output again, its copy gets a new `w14:paraId`.
-struct FillOutput<'a> {
+struct FreshParaIds<'a> {
     out: PartOutput<'a>,
     para_ids: &'a mut BTreeSet<u32>,
     next_para_id: &'a mut u32,
-    /// The range of each `w14:paraId` value of the part, and whether the
-    /// value went into the output.
-    values: Vec<(Range<usize>, bool)>,
+    para_id_values: Vec<ParaIdValue>,
     path: &'a str,
 }
 
-impl Sink for FillOutput<'_> {
+struct ParaIdValue {
+    range: Range<usize>,
+    written: bool,
+}
+
+impl Sink for FreshParaIds<'_> {
     fn copy(&mut self, range: Range<usize>) -> Result<(), DocxEditError> {
         let mut at = range.start;
         let first = self
-            .values
-            .partition_point(|(value, _)| value.start < range.start);
-        for (value, written) in self.values.get_mut(first..).unwrap_or_default() {
-            if value.end > range.end {
+            .para_id_values
+            .partition_point(|value| value.range.start < range.start);
+        for value in self.para_id_values.get_mut(first..).unwrap_or_default() {
+            if value.range.end > range.end {
                 break;
             }
-            if !*written {
-                *written = true;
+            if !value.written {
+                value.written = true;
                 continue;
             }
             let id = fresh_para_id(self.para_ids, self.next_para_id).ok_or_else(|| {
                 DocxEditError::verify(Some(self.path), "the package has no free w14:paraId")
             })?;
-            self.out.copy(at..value.start)?;
+            self.out.copy(at..value.range.start)?;
             self.out.push(format!("{id:08X}").as_bytes())?;
-            at = value.end;
+            at = value.range.end;
         }
         self.out.copy(at..range.end)
     }
@@ -120,11 +117,14 @@ pub(super) fn render_part(
     missing: MissingKeyPolicy,
     shared: &mut Shared,
 ) -> Result<(Vec<u8>, Vec<Origin>), DocxEditError> {
-    let values = part
+    let para_id_values = part
         .tree
         .paragraphs()
         .filter_map(|node| node.para_id_value.clone())
-        .map(|value| (value, false))
+        .map(|range| ParaIdValue {
+            range,
+            written: false,
+        })
         .collect();
     let mut renderer = Renderer {
         part,
@@ -137,11 +137,11 @@ pub(super) fn render_part(
             .collect(),
         missing,
         steps_left: &mut shared.steps_left,
-        out: FillOutput {
+        out: FreshParaIds {
             out: shared.budget.part(&part.path, &part.bytes),
             para_ids: &mut shared.para_ids,
             next_para_id: &mut shared.next_para_id,
-            values,
+            para_id_values,
             path: &part.path,
         },
         origins: Vec::new(),
@@ -159,7 +159,7 @@ struct Renderer<'t, 'o> {
     starts: Vec<usize>,
     missing: MissingKeyPolicy,
     steps_left: &'o mut u64,
-    out: FillOutput<'o>,
+    out: FreshParaIds<'o>,
     origins: Vec<Origin>,
 }
 
@@ -231,7 +231,7 @@ impl<'t> Renderer<'t, '_> {
         let copied = self.paragraphs.get(first..end).unwrap_or_default();
         self.origins
             .extend(copied.iter().enumerate().map(|(at, paragraph)| Origin {
-                source: Some(first + at),
+                source_paragraph: Some(first + at),
                 text_sha256: paragraph.text_sha256,
             }));
         Ok(())
@@ -242,38 +242,36 @@ impl<'t> Renderer<'t, '_> {
         let mut cuts: Vec<Cut<'_>> = Vec::with_capacity(actions.len());
         for (tag, action) in unit.tags.iter().zip(&actions) {
             let (range, insert) = match action {
-                Action::Value(value) => (tag.text.clone(), value.as_ref()),
-                Action::Remove => (tag.text.clone(), ""),
+                Action::Value(value) => (tag.own_range.clone(), value.as_ref()),
+                Action::Remove => (tag.own_range.clone(), ""),
                 Action::RemoveThrough { close } => {
                     let end = unit
                         .tags
                         .get(*close)
-                        .map_or(tag.text.end, |close| close.text.end);
-                    (tag.text.start..end, "")
+                        .map_or(tag.own_range.end, |close| close.own_range.end);
+                    (tag.own_range.start..end, "")
                 }
                 Action::Keep | Action::InsideSpan => continue,
             };
             let cut = unit
                 .runs
-                .cut(tag.paragraph - unit.first, range, insert)
+                .cut(tag.paragraph_index - unit.first_paragraph, range, insert)
                 .ok_or_else(|| {
                     DocxEditError::verify(Some(&self.part.path), "a tag is not in one segment")
                 })?;
             cuts.push(cut);
         }
-        cuts.sort_by_key(Cut::start);
+        let cuts = Cuts::from(cuts);
         unit.runs.write(&self.part.bytes, &cuts, &mut self.out)?;
         let texts = unit.runs.edited_texts(&cuts);
         self.origins
             .extend(texts.iter().enumerate().map(|(at, text)| Origin {
-                source: Some(unit.first + at),
+                source_paragraph: Some(unit.first_paragraph + at),
                 text_sha256: Sha256Digest::of(text.as_bytes()),
             }));
         Ok(())
     }
 
-    /// Returns the action of each tag of `unit`. The new text of the unit
-    /// must fit in the part before a value is checked.
     fn actions<'d>(
         &self,
         unit: &Unit,
@@ -301,10 +299,10 @@ impl<'t> Renderer<'t, '_> {
                     let action = self.variable(scope, tag)?;
                     if let Action::Value(value) = &action {
                         inserted = inserted.saturating_add(value.len());
-                        self.out.out.check(inserted)?;
+                        self.out.out.check_fits(inserted)?;
                         if first_invalid_xml_char(value).is_some() {
                             let problem = DataProblem::InvalidText;
-                            return Err(self.data_error(tag.paragraph, &tag.name, problem));
+                            return Err(self.data_error(tag.paragraph_index, &tag.name, problem));
                         }
                     }
                     action
@@ -327,7 +325,7 @@ impl<'t> Renderer<'t, '_> {
                     }
                     Pass::Each(_) => {
                         let problem = DataProblem::InlineList;
-                        return Err(self.data_error(tag.paragraph, &tag.name, problem));
+                        return Err(self.data_error(tag.paragraph_index, &tag.name, problem));
                     }
                 },
                 (TagKind::Close, Some(_)) => {
@@ -390,11 +388,15 @@ impl<'t> Renderer<'t, '_> {
             Some(TemplateValue::Bool(false)) => Cow::Borrowed("false"),
             Some(TemplateValue::Null) => Cow::Borrowed(""),
             Some(TemplateValue::List(_) | TemplateValue::Map(_)) => {
-                return Err(self.data_error(tag.paragraph, &tag.name, DataProblem::NotText));
+                return Err(self.data_error(tag.paragraph_index, &tag.name, DataProblem::NotText));
             }
             None => match self.missing {
                 MissingKeyPolicy::Error => {
-                    return Err(self.data_error(tag.paragraph, &tag.name, DataProblem::Missing));
+                    return Err(self.data_error(
+                        tag.paragraph_index,
+                        &tag.name,
+                        DataProblem::Missing,
+                    ));
                 }
                 MissingKeyPolicy::Keep => return Ok(Action::Keep),
                 MissingKeyPolicy::Empty => Cow::Borrowed(""),
@@ -418,7 +420,7 @@ impl<'t> Renderer<'t, '_> {
         self.unit_at(at.unit)?
             .tags
             .get(at.tag)
-            .map(|tag| tag.paragraph)
+            .map(|tag| tag.paragraph_index)
             .ok_or_else(|| DocxEditError::verify(Some(&self.part.path), "a tag is missing"))
     }
 
@@ -534,7 +536,7 @@ fn repair(
     inserts.sort_by_key(|(at, _)| *at);
     let starts: Vec<usize> = tree.paragraphs().map(|node| node.range.start).collect();
     let empty = Origin {
-        source: None,
+        source_paragraph: None,
         text_sha256: Sha256Digest::of(b""),
     };
     let mut merged = Vec::with_capacity(origins.len() + inserts.len());

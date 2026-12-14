@@ -11,10 +11,8 @@ pub(super) enum TagKind {
 pub(super) struct Tag {
     pub(super) kind: TagKind,
     pub(super) name: String,
-    /// The position of the paragraph among the paragraphs of the part.
-    pub(super) paragraph: usize,
-    /// The range of the tag in the own text of its paragraph.
-    pub(super) text: Range<usize>,
+    pub(super) paragraph_index: usize,
+    pub(super) own_range: Range<usize>,
     pub(super) segment: usize,
     pub(super) section: Option<usize>,
 }
@@ -49,8 +47,8 @@ pub(super) fn tokenize(text: &str, segments: &[Range<usize>]) -> Tokens {
                 Some((kind, name)) => tokens.tags.push(Tag {
                     kind,
                     name: name.to_owned(),
-                    paragraph: 0,
-                    text: start..end,
+                    paragraph_index: 0,
+                    own_range: start..end,
                     segment,
                     section: None,
                 }),
@@ -98,8 +96,8 @@ mod tests {
             .tags
             .iter()
             .map(|tag| {
-                let name = text.get(tag.text.clone()).unwrap_or_default();
-                (tag.kind, name, tag.text.clone())
+                let name = text.get(tag.own_range.clone()).unwrap_or_default();
+                (tag.kind, name, tag.own_range.clone())
             })
             .collect()
     }

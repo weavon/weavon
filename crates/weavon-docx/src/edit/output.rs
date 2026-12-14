@@ -4,16 +4,11 @@ use weavon_archive::zip::{ArchiveError, ArchiveLimits};
 
 use super::error::DocxEditError;
 
-/// Takes the bytes of an edited part as ranges of the source part and new
-/// bytes.
 pub(super) trait Sink {
     fn copy(&mut self, range: Range<usize>) -> Result<(), DocxEditError>;
     fn push(&mut self, bytes: &[u8]) -> Result<(), DocxEditError>;
 }
 
-/// The bytes that the edited parts of one package can still take. Each part
-/// can take [`ArchiveLimits::max_entry`] bytes, and all parts together
-/// [`ArchiveLimits::max_total`] bytes.
 pub(super) struct Budget {
     limits: ArchiveLimits,
     total_left: u64,
@@ -38,8 +33,6 @@ impl Budget {
     }
 }
 
-/// The bytes of one edited part. Each write takes its length from the budget
-/// before the part grows.
 pub(super) struct PartOutput<'a> {
     path: &'a str,
     source: &'a [u8],
@@ -53,9 +46,7 @@ impl PartOutput<'_> {
         self.bytes
     }
 
-    /// Returns the error of a write of `len` bytes when the budget cannot
-    /// take them.
-    pub(super) fn check(&self, len: usize) -> Result<(), DocxEditError> {
+    pub(super) fn check_fits(&self, len: usize) -> Result<(), DocxEditError> {
         let len = u64::try_from(len).unwrap_or(u64::MAX);
         let limits = self.budget.limits;
         if len > self.entry_left {
@@ -75,7 +66,7 @@ impl PartOutput<'_> {
     }
 
     fn take(&mut self, len: usize) -> Result<(), DocxEditError> {
-        self.check(len)?;
+        self.check_fits(len)?;
         let len = u64::try_from(len).unwrap_or(u64::MAX);
         self.entry_left -= len;
         self.budget.total_left -= len;

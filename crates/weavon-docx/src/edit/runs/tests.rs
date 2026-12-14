@@ -30,12 +30,18 @@ fn paragraphs(part: &str) -> Vec<Range<usize>> {
 }
 
 fn read(part: &str) -> Runs {
-    Runs::read(part.as_bytes(), "part.xml", &paragraphs(part)).unwrap()
+    let ranges = paragraphs(part);
+    let group = groups(&ranges).into_iter().next().unwrap();
+    Runs::read(part.as_bytes(), "part.xml", &group).unwrap()
 }
 
-/// Replaces `old` in the own text of the paragraph `at` with `new`, and
-/// returns the written bytes. The own text of each paragraph of the written
-/// bytes is the edited text.
+fn group_ranges(ranges: &[Range<usize>]) -> Vec<Range<usize>> {
+    groups(ranges)
+        .into_iter()
+        .map(|group| group.paragraphs)
+        .collect()
+}
+
 fn replace(part: &str, at: usize, old: &str, new: &str) -> String {
     let runs = read(part);
     let cuts: Vec<_> = runs
@@ -43,6 +49,7 @@ fn replace(part: &str, at: usize, old: &str, new: &str) -> String {
         .match_indices(old)
         .map(|(start, _)| runs.cut(at, start..start + old.len(), new).unwrap())
         .collect();
+    let cuts = Cuts::from(cuts);
     let mut output = Output {
         part: part.as_bytes(),
         bytes: Vec::new(),
@@ -76,7 +83,7 @@ fn a_paragraph_owns_the_text_around_a_text_box_and_not_the_text_in_it() {
     assert_eq!(segments, [0..6, 7..12]);
     assert!(runs.position(0, 7) > runs.position(1, 0));
     assert!(runs.cut(0, 4..9, "").is_none());
-    assert_eq!(groups(&paragraphs(&part)), vec![0..3]);
+    assert_eq!(group_ranges(&paragraphs(&part)), vec![0..3]);
     let written = replace(&part, 0, "After", "Later");
     assert!(written.contains("<w:t>Inner</w:t>"), "{written}");
     assert!(written.contains("<w:t>Later</w:t>"), "{written}");
@@ -85,7 +92,7 @@ fn a_paragraph_owns_the_text_around_a_text_box_and_not_the_text_in_it() {
 #[test]
 fn groups_split_at_each_outermost_paragraph() {
     assert_eq!(
-        groups(&[0..10, 2..5, 5..8, 10..12, 12..20, 13..14]),
+        group_ranges(&[0..10, 2..5, 5..8, 10..12, 12..20, 13..14]),
         [0..3, 3..4, 4..6]
     );
 }

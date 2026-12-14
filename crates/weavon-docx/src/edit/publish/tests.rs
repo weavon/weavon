@@ -59,9 +59,7 @@ struct File<'a> {
     data: &'a [u8],
 }
 
-/// A ZIP archive of stored entries. The CRC-32 fields are 0, because the
-/// copy check reads the raw records and not the data.
-fn stored_zip(files: &[File<'_>]) -> Vec<u8> {
+fn stored_zip_without_crc(files: &[File<'_>]) -> Vec<u8> {
     let u16_of = |len: usize| u16::try_from(len).unwrap().to_le_bytes();
     let u32_of = |len: usize| u32::try_from(len).unwrap().to_le_bytes();
     let mut out = Vec::new();
@@ -110,11 +108,11 @@ fn an_entry_with_a_name_that_is_not_utf8_is_checked_when_a_part_with_its_lossy_n
     let changed = "a\u{FFFD}.xml";
     let raw: &[u8] = b"a\xff.xml";
     let file = |name, utf8, data| File { name, utf8, data };
-    let source = stored_zip(&[
+    let source = stored_zip_without_crc(&[
         file(changed.as_bytes(), true, b"<a/>"),
         file(raw, false, b"<b/>"),
     ]);
-    let written = stored_zip(&[
+    let written = stored_zip_without_crc(&[
         file(changed.as_bytes(), true, b"<a>new</a>"),
         file(raw, false, b"<c/>"),
     ]);
@@ -144,7 +142,7 @@ fn each_paragraph_must_have_the_text_of_its_origin() {
     const PART: &str = "word/document.xml";
     let before = document(&["One", "Two"]);
     let source = zip(&[(PART, &before, TIME)]);
-    let (_, base) = index_part("deal.docx", PART, true, &before).unwrap();
+    let (_, base) = index_part("deal.docx", PART, PartKind::Document, &before).unwrap();
     let revision = Revision::new(
         "deal.docx",
         Sha256Digest::of(&source),
@@ -155,13 +153,13 @@ fn each_paragraph_must_have_the_text_of_its_origin() {
             .iter()
             .enumerate()
             .map(|(at, text)| Origin {
-                source: Some(at),
+                source_paragraph: Some(at),
                 text_sha256: Sha256Digest::of(text.as_bytes()),
             })
             .collect();
         let edit = PartEdit {
             path: PART.to_owned(),
-            main: true,
+            kind: PartKind::Document,
             base_bytes: &before,
             base: &base,
             bytes: document(after),
