@@ -234,14 +234,15 @@ impl GlyphRun {
     }
 
     /// Whether a reader of the page cannot see the run. That is so when its
-    /// mode paints nothing, its paint is transparent, its opacity is 0, or
-    /// the clip path hides it.
+    /// mode paints nothing, its paint is transparent, its opacity is not
+    /// more than 0 or is NaN, or the clip path hides it.
     pub fn is_invisible(&self) -> bool {
-        !self.render_mode.is_painted()
-            || self.color.is_transparent()
-            || self.opacity <= 0.0
-            || self.clipped_out
+        !self.render_mode.is_painted() || !paints(self.color, self.opacity) || self.clipped_out
     }
+}
+
+fn paints(color: Color, opacity: f32) -> bool {
+    !color.is_transparent() && opacity > 0.0
 }
 
 /// One segment operator of a [`VectorPath`], in display space.
@@ -441,7 +442,14 @@ impl PageItem {
     fn is_ink(&self) -> bool {
         match self {
             Self::GlyphRun(run) => !run.is_invisible(),
-            Self::Path(path) => path.fill.is_some() || path.stroke.is_some(),
+            Self::Path(path) => {
+                path.fill
+                    .is_some_and(|fill| paints(fill.color, fill.opacity))
+                    || path
+                        .stroke
+                        .as_ref()
+                        .is_some_and(|stroke| paints(stroke.color, stroke.opacity))
+            }
             Self::Image(_) => true,
         }
     }
