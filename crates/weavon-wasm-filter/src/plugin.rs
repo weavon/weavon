@@ -138,7 +138,10 @@ pub enum PluginError {
     InputTooLarge(u64),
     /// The plugin used all of its fuel.
     OutOfFuel,
-    /// The linear memory reached [`PluginLimits::max_memory_bytes`].
+    /// The initial memory is larger than [`PluginLimits::max_memory_bytes`],
+    /// or the plugin stopped at `unreachable` after a `memory.grow` failed
+    /// at that limit or for lack of host memory, with no successful
+    /// `memory.grow` after it.
     MemoryLimit,
     /// The plugin reached another sandbox limit, for example the module
     /// size, the call depth or the value stack.
@@ -319,14 +322,18 @@ impl<'m> Instance<'m> {
         }
         let cost = io.read_cost(range.len());
         self.charge(cost)?;
-        let (io, memory) = self.plugin_parts()?;
-        let buffer = memory.get_mut(range).unwrap_or_default();
-        let result = match io.source.read_at(offset, buffer) {
-            Ok(count) if count <= buffer.len() => Ok(count),
-            _ => Err(PluginErrorCode::Io),
+        let result = loop {
+            let (io, memory) = self.plugin_parts()?;
+            let buffer = memory.get_mut(range.clone()).unwrap_or_default();
+            match io.source.read_at(offset, buffer) {
+                Ok(count) if count <= buffer.len() => break Ok(count),
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => self.charge(1)?,
+                _ => break Err(PluginErrorCode::Io),
+            }
         };
+        let (io, _) = self.plugin_parts()?;
         let copied = result.unwrap_or(0);
-        io.bytes_read += copied as u64;
+        io.bytes_read = io.bytes_read.saturating_add(copied as u64);
         let refund = cost - io.read_cost(copied);
         self.fuel += refund;
         Ok(result.map(|count| count as i32))
@@ -351,6 +358,10 @@ impl<'m> Instance<'m> {
 }
 
 fn check_module(module: &decode::Module<'_>, limits: &PluginLimits) -> Result<u32, PluginError> {
+    for (index, import) in module.imports.iter().enumerate() {
+        link(import.module, import.name, module.func_type(index as u32))
+            .map_err(PluginError::InvalidModule)?;
+    }
     let abi = |message: &str| PluginError::InvalidModule(WasmError::Abi(message.into()));
     let memory = module
         .exports
@@ -398,9 +409,12 @@ pub fn run_plugin(
 ///
 /// [`PluginError::InvalidModule`] before the plugin runs, when the module
 /// is not valid, imports a function outside the interface, or does not
-/// export `memory` and `weavon_plugin_run`. [`PluginError::PluginReturned`]
-/// when `weavon_plugin_run` gives a status other than 0. The other errors
-/// name the limit, the trap or the output failure that stopped the run.
+/// export `memory` and `weavon_plugin_run`. [`PluginError::MemoryLimit`]
+/// before the plugin runs, when the module has none of these faults but its
+/// initial memory is larger than [`PluginLimits::max_memory_bytes`].
+/// [`PluginError::PluginReturned`] when `weavon_plugin_run` gives a status
+/// other than 0. The other errors name the limit, the trap or the output
+/// failure that stopped the run.
 pub fn run_plugin_to_writer(
     wasm: &[u8],
     source: &dyn ByteSource,
@@ -417,8 +431,8 @@ pub fn run_plugin_to_writer(
     }
     let mut poller = Poller::unbounded();
     let module = decode::parse(wasm, &mut poller).map_err(PluginError::from_wasm)?;
-    let run = check_module(&module, limits)?;
     let codes = validate::compile(&module, &mut poller).map_err(PluginError::from_wasm)?;
+    let run = check_module(&module, limits)?;
     let io = PluginIo {
         source,
         size,
@@ -434,12 +448,15 @@ pub fn run_plugin_to_writer(
         .initialize()
         .and_then(|()| instance.invoke(run, &[]));
     let fuel = instance.fuel;
+    let fuel_exhausted = instance.fuel_exhausted;
     let memory_limit_hit = instance.memory_limit_hit;
     let (io, _) = instance.plugin_parts().map_err(PluginError::from_wasm)?;
     let values = result.map_err(|error| match io.writer_error.take() {
         Some(failure) => PluginError::Io(failure),
-        None if fuel == 0 && matches!(error, WasmError::Limit(_)) => PluginError::OutOfFuel,
-        None if memory_limit_hit && matches!(error, WasmError::Trap(_)) => PluginError::MemoryLimit,
+        None if fuel_exhausted => PluginError::OutOfFuel,
+        None if memory_limit_hit && matches!(&error, WasmError::Trap(m) if m == "unreachable") => {
+            PluginError::MemoryLimit
+        }
         None => PluginError::from_wasm(error),
     })?;
     match values.first().copied().unwrap_or(0) as u32 as i32 {

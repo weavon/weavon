@@ -112,6 +112,7 @@ struct Builder {
     tables: Vec<Vec<u8>>,
     memory: Option<Vec<u8>>,
     exports: Vec<Vec<u8>>,
+    start: Option<u32>,
     elems: Vec<Vec<u8>>,
     codes: Vec<Vec<u8>>,
     datas: Vec<Vec<u8>>,
@@ -185,6 +186,10 @@ impl Builder {
             asm![[id], uleb(body.len() as u64), body]
         };
         let memory: Vec<Vec<u8>> = self.memory.iter().cloned().collect();
+        let start = self.start.map_or_else(Vec::new, |func| {
+            let body = uleb(u64::from(func));
+            asm![[8], uleb(body.len() as u64), body]
+        });
         asm![
             b"\0asm",
             [1, 0, 0, 0],
@@ -194,6 +199,7 @@ impl Builder {
             section(4, &self.tables),
             section(5, &memory),
             section(7, &self.exports),
+            start,
             section(9, &self.elems),
             section(10, &self.codes),
             section(11, &self.datas),

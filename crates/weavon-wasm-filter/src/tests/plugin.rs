@@ -37,7 +37,7 @@ fn imports() -> Builder {
 
 fn plugin(body: &[u8], locals: &[(u32, u8)]) -> Vec<u8> {
     let mut b = imports();
-    b.memory(1, Some(1));
+    b.memory(1, None);
     let run = b.func(&[], &[I32], locals, body);
     b.export("weavon_plugin_run", 0, run);
     b.build()
@@ -331,6 +331,43 @@ fn fuel_for_each_read_byte_stops_a_plugin_that_reads_in_a_loop() {
 }
 
 #[test]
+fn a_limit_on_the_last_fuel_unit_is_not_out_of_fuel() {
+    let mut b = imports();
+    b.memory(1, None);
+    let helper = b.func(&[], &[I32], &[], &i32c(0));
+    let run = b.func(&[], &[I32], &[], &[CALL, helper as u8]);
+    b.export("weavon_plugin_run", 0, run);
+    let limits = PluginLimits {
+        max_fuel: 1,
+        max_call_depth: 1,
+        ..PluginLimits::default()
+    };
+    let result = run_plugin(&b.build(), &Pattern::new(0), &limits);
+    assert!(
+        matches!(&result, Err(PluginError::Limit(m)) if m.contains("call depth")),
+        "{result:?}"
+    );
+
+    let wasm = plugin(&i32c(0), &[]);
+    let limits = PluginLimits {
+        max_fuel: 0,
+        max_value_stack: 0,
+        ..PluginLimits::default()
+    };
+    let result = run_plugin(&wasm, &Pattern::new(0), &limits);
+    assert!(
+        matches!(&result, Err(PluginError::Limit(m)) if m.contains("value stack")),
+        "{result:?}"
+    );
+    let limits = PluginLimits {
+        max_value_stack: 1,
+        ..limits
+    };
+    let result = run_plugin(&wasm, &Pattern::new(0), &limits);
+    assert!(matches!(result, Err(PluginError::OutOfFuel)), "{result:?}");
+}
+
+#[test]
 fn a_failed_source_read_gives_an_error_code_and_its_fuel_back() {
     struct Failing;
     impl ByteSource for Failing {
@@ -349,6 +386,58 @@ fn a_failed_source_read_gives_an_error_code_and_its_fuel_back() {
     let (stats, _) = run_checks(&[(Call::Read(0, 0, 4), IO)], &Failing, &limits);
     assert_eq!(stats.bytes_read, 0);
     assert!(stats.fuel_used < 1000, "{}", stats.fuel_used);
+}
+
+struct Interrupting {
+    interruptions: u64,
+    calls: AtomicU64,
+    source: Pattern,
+}
+
+impl Interrupting {
+    fn new(interruptions: u64) -> Self {
+        Interrupting {
+            interruptions,
+            calls: AtomicU64::new(0),
+            source: Pattern::new(64),
+        }
+    }
+}
+
+impl ByteSource for Interrupting {
+    fn len(&self) -> u64 {
+        self.source.len()
+    }
+
+    fn read_at(&self, offset: u64, buf: &mut [u8]) -> io::Result<usize> {
+        if self.calls.fetch_add(1, Ordering::Relaxed) < self.interruptions {
+            return Err(io::ErrorKind::Interrupted.into());
+        }
+        self.source.read_at(offset, buf)
+    }
+}
+
+#[test]
+fn an_interrupted_source_read_is_tried_again() {
+    let source = Interrupting::new(2);
+    let (stats, out) = run_checks(
+        &[(Call::Read(8, 0, 16), 16), (Call::Write(0, 16), 0)],
+        &source,
+        &PluginLimits::default(),
+    );
+    assert_eq!(out, source.source.bytes(8, 16));
+    assert_eq!(stats.bytes_read, 16);
+}
+
+#[test]
+fn a_source_that_is_always_interrupted_uses_all_fuel() {
+    let limits = PluginLimits {
+        max_fuel: 1000,
+        ..PluginLimits::default()
+    };
+    let wasm = checks(&[(Call::Read(0, 0, 16), 16)]);
+    let result = run_plugin(&wasm, &Interrupting::new(u64::MAX), &limits);
+    assert!(matches!(result, Err(PluginError::OutOfFuel)), "{result:?}");
 }
 
 #[test]
@@ -460,6 +549,35 @@ fn a_plugin_has_only_the_weavon_imports_and_needs_its_two_exports() {
 }
 
 #[test]
+fn an_invalid_module_is_rejected_before_its_initial_memory_is_checked() {
+    let oversized = |mut b: Builder, body: &[u8]| {
+        b.memory(1000, None);
+        let run = b.func(&[], &[I32], &[], body);
+        b.export("weavon_plugin_run", 0, run);
+        b.build()
+    };
+    let mut b = imports();
+    b.wasi("fd_write", &[I32; 4]);
+    assert!(matches!(
+        rejected(&oversized(b, &i32c(0))),
+        WasmError::Link(m) if m.contains("wasi_snapshot_preview1::fd_write")
+    ));
+    assert!(matches!(
+        rejected(&oversized(imports(), &[I32_ADD])),
+        WasmError::Invalid(_)
+    ));
+    let result = run_plugin(
+        &oversized(imports(), &i32c(0)),
+        &Pattern::new(0),
+        &PluginLimits::default(),
+    );
+    assert!(
+        matches!(result, Err(PluginError::MemoryLimit)),
+        "{result:?}"
+    );
+}
+
+#[test]
 fn a_filter_still_cannot_import_the_plugin_functions() {
     let mut b = imports();
     let start = b.func(&[], &[], &[], &[]);
@@ -527,6 +645,35 @@ fn the_memory_limit_applies_to_the_initial_memory_and_to_memory_grow() {
 }
 
 #[test]
+fn a_trap_after_a_failed_memory_grow_stays_a_trap() {
+    let limits = PluginLimits {
+        max_memory_bytes: 128 << 10,
+        ..PluginLimits::default()
+    };
+    let run = |body: &[u8]| run_plugin(&plugin(body, &[]), &Pattern::new(0), &limits);
+    let failed_grow = asm![i32c(2), [MEMORY_GROW, 0, DROP]];
+    let result = run(&asm![failed_grow, i32c(1), i32c(0), [I32_DIV_S]]);
+    assert!(
+        matches!(&result, Err(PluginError::Trap(m)) if m == "integer divide by zero"),
+        "{result:?}"
+    );
+    let result = run(&asm![
+        failed_grow,
+        i32c(1),
+        [MEMORY_GROW, 0, DROP, UNREACHABLE]
+    ]);
+    assert!(
+        matches!(&result, Err(PluginError::Trap(m)) if m == "unreachable"),
+        "{result:?}"
+    );
+    let result = run(&asm![failed_grow, [UNREACHABLE]]);
+    assert!(
+        matches!(result, Err(PluginError::MemoryLimit)),
+        "{result:?}"
+    );
+}
+
+#[test]
 fn the_limits_of_a_conversion_lower_the_output_limit() {
     let local = PluginLimits::from(ConversionLimits::local_server(1 << 20));
     assert_eq!(local.max_output_bytes, 2 << 20);
@@ -539,4 +686,45 @@ fn the_limits_of_a_conversion_lower_the_output_limit() {
         defaults
     );
     assert_eq!(PluginLimits::from(ConversionLimits::default()), defaults);
+}
+
+#[test]
+fn a_start_function_runs_under_the_plugin_limits() {
+    let with_start = |body: &[u8]| {
+        let mut b = imports();
+        b.memory(1, None);
+        let start = b.func(&[], &[], &[], body);
+        b.start = Some(start);
+        let run = b.func(&[], &[I32], &[], &asm![i32c(0), [I32_LOAD, 2, 0]]);
+        b.export("weavon_plugin_run", 0, run);
+        b.build()
+    };
+    let source = Pattern::new(0);
+    let write = with_start(&asm![
+        i32c(0),
+        i32c(0),
+        i32c(8),
+        [CALL, WRITE, I32_STORE, 2, 0]
+    ]);
+    let mut out = Vec::new();
+    run_plugin_to_writer(&write, &source, &mut out, &PluginLimits::default()).unwrap();
+    assert_eq!(out, [0; 8]);
+    let limits = PluginLimits {
+        max_output_bytes: 4,
+        ..PluginLimits::default()
+    };
+    let mut out = Vec::new();
+    let result = run_plugin_to_writer(&write, &source, &mut out, &limits);
+    assert!(
+        matches!(result, Err(PluginError::PluginReturned(OUTPUT_LIMIT))),
+        "{result:?}"
+    );
+    assert!(out.is_empty());
+
+    let limits = PluginLimits {
+        max_fuel: 1000,
+        ..PluginLimits::default()
+    };
+    let result = run_plugin(&with_start(&[LOOP, VOID, BR, 0, END]), &source, &limits);
+    assert!(matches!(result, Err(PluginError::OutOfFuel)), "{result:?}");
 }

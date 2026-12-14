@@ -75,6 +75,7 @@ pub(crate) struct Instance<'m> {
     pub(crate) memory: Vec<u8>,
     max_pages: u64,
     pub(crate) memory_limit_hit: bool,
+    pub(crate) fuel_exhausted: bool,
     globals: Vec<u64>,
     tables: Vec<Vec<u64>>,
     /// The number of elements of all tables together.
@@ -170,6 +171,7 @@ impl<'m> Instance<'m> {
             memory,
             max_pages,
             memory_limit_hit: false,
+            fuel_exhausted: false,
             globals: Vec::with_capacity(module.globals.len()),
             tables,
             table_elements,
@@ -264,7 +266,8 @@ impl<'m> Instance<'m> {
         self.stack.push(u64::from(value));
     }
 
-    fn out_of_fuel<T>(&self) -> Res<T> {
+    fn out_of_fuel<T>(&mut self) -> Res<T> {
+        self.fuel_exhausted = true;
         Err(crate::limit_error(
             "the fuel use (instructions)",
             self.limits.max_fuel,
@@ -545,6 +548,7 @@ impl<'m> Instance<'m> {
                 self.poll()?;
             }
         }
+        self.memory_limit_hit = false;
         Ok(old as u32)
     }
 
