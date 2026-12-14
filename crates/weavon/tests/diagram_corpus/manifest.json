@@ -99,6 +99,30 @@
       "expect": "error",
       "error_contains": "not supported",
       "notes": "A diagram type that the engine does not implement."
+    },
+    {
+      "file": "flowchart-crossing.mmd",
+      "kind": "mermaid",
+      "source": "Original, written for Weavon",
+      "licence": "MIT OR Apache-2.0",
+      "expect": "ok",
+      "notes": "A dense DAG with many edges between distant ranks, so the ordering has crossings to remove."
+    },
+    {
+      "file": "flowchart-multi-cycle.mmd",
+      "kind": "mermaid",
+      "source": "Original, written for Weavon",
+      "licence": "MIT OR Apache-2.0",
+      "expect": "ok",
+      "notes": "Three overlapping cycles, so cycle breaking has a choice."
+    },
+    {
+      "file": "flowchart-fanout.mmd",
+      "kind": "mermaid",
+      "source": "Original, written for Weavon",
+      "licence": "MIT OR Apache-2.0",
+      "expect": "ok",
+      "notes": "A hub with slack between its input and its three outputs."
     }
   ]
 }
