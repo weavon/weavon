@@ -6,7 +6,8 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
-sys.path.insert(0, str(ROOT / "tools/measure"))
+sys.path[:0] = [str(ROOT / "tools/measure"), str(ROOT / "scripts")]
+import release_checksums
 import size_ledger
 
 TOOL = ROOT / "tools/measure/size_ledger.py"
@@ -21,11 +22,11 @@ def budgets(**changes) -> dict:
         "goal_from": "0.3.2",
         "reference_from": "0.4.0",
         "reference_record": "none",
+        "measured_record": "measured-release.json",
         "targets": {
             TARGET: {"budget": {"default": 40000, "next": 50000}, "goal": 30000, "reference": 20000},
             WINDOWS: {"budget": {"default": 40000, "next": 40000}, "goal": 30000, "reference": 20000},
         },
-        "probe_targets": [TARGET, WINDOWS],
         "probes": {
             "trim": {"kind": "step", "about": "a saving", "bytes": {}},
             "extra": {"kind": "core", "about": "a cost", "bytes": {}},
@@ -43,6 +44,12 @@ class Checkout:
         (self.root / "Cargo.toml").write_text(f'[workspace.package]\nversion = "{version}"\n', encoding="utf-8")
         self.budgets = self.root / "spec/size-budgets.json"
         self.budgets.write_text(size_ledger.dump_budgets(raw or budgets()), encoding="utf-8")
+        self.release({TARGET: 35000, WINDOWS: 32000})
+
+    def release(self, sizes: dict[str, int]) -> None:
+        assets = [{"target": target, "binary_bytes": size} for target, size in sizes.items()]
+        record = {"release_assets": {"tag": "v-test", "targets": assets}}
+        (self.root / "measured-release.json").write_text(json.dumps(record), encoding="utf-8")
 
     def binary(self, rel: str, size: int) -> Path:
         path = self.root / rel
@@ -91,6 +98,16 @@ class RepositoryFile(unittest.TestCase):
         record = json.loads((ROOT / raw["reference_record"]).read_text(encoding="utf-8"))
         assets = {a["target"]: a["binary_bytes"] for a in record["release_assets"]["targets"]}
         self.assertEqual({t: e["reference"] for t, e in raw["targets"].items()}, assets)
+
+    def test_the_limits_cover_each_target_of_the_release_workflow(self):
+        raw = json.loads((ROOT / "spec/size-budgets.json").read_text(encoding="utf-8"))
+        released = release_checksums.release_targets(ROOT / ".github/workflows/release.yml")
+        self.assertEqual(sorted(raw["targets"]), sorted(released))
+
+    def test_the_measured_record_has_a_release_asset_of_each_target(self):
+        raw = json.loads((ROOT / "spec/size-budgets.json").read_text(encoding="utf-8"))
+        release = size_ledger.read_release(ROOT / raw["measured_record"])
+        self.assertEqual(sorted(release.bytes), sorted(raw["targets"]))
 
 
 class Limits(unittest.TestCase):
@@ -239,7 +256,7 @@ class PrivateProbes(unittest.TestCase):
             result = c.run("--check", "--probes", str(private))
             self.assertEqual(result.returncode, 1)
             self.assertIn(f"secret (core): no number for {WINDOWS}", result.stdout)
-            self.assertIn(f"{TARGET}: budget {40_000:,} B, steps {0:+,} B, core {900:+,} B", result.stdout)
+            self.assertIn(f"{TARGET}: v-test {35_000:,} B, steps {0:+,} B, core {900:+,} B", result.stdout)
 
 
 class Check(unittest.TestCase):
@@ -253,8 +270,8 @@ class Check(unittest.TestCase):
             self.assertIn(f"extra (core): no number for {WINDOWS}", result.stdout)
             self.assertNotIn("trim (step)", result.stdout)
             self.assertIn(
-                f"{TARGET}: budget {40_000:,} B, steps {-500:+,} B, core {900:+,} B, after {40_400:,} B, "
-                f"goal under {30_000:,} B ({10_400:+,} B)",
+                f"{TARGET}: v-test {35_000:,} B, steps {-500:+,} B, core {900:+,} B, after {35_400:,} B, "
+                f"goal under {30_000:,} B ({5_400:+,} B)",
                 result.stdout,
             )
 
@@ -266,6 +283,17 @@ class Check(unittest.TestCase):
             result = c.run("--check")
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn("PASS: each of 2 probes has a measured number on each target", result.stdout)
+
+    def test_check_fails_without_a_measured_size_of_each_target(self):
+        with Checkout() as c:
+            c.release({TARGET: 35000})
+            result = c.run("--check")
+            self.assertEqual(result.returncode, 2)
+            self.assertIn(f"has no release asset of {WINDOWS}", result.stderr)
+            (c.root / "measured-release.json").unlink()
+            result = c.run("--check")
+            self.assertEqual(result.returncode, 2)
+            self.assertIn("measured-release.json", result.stderr)
 
 
 if __name__ == "__main__":
