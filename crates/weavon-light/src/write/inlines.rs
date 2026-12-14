@@ -293,7 +293,16 @@ impl<'a, 'd> State<'a, 'd> {
         use Format::*;
         let f = self.format;
         Ok(if f == T2t {
-            literal("(") + layout::chomp(self.blocks(blocks)?) + literal(")")
+            let body = layout::chomp(self.blocks(blocks)?);
+            // White space at either end of a txt2tags note is dropped.
+            let text = self.render_unwrapped(&body)?;
+            let trimmed = text.trim_matches(char::is_whitespace);
+            let body = if trimmed.len() == text.len() {
+                body
+            } else {
+                literal(trimmed.to_owned())
+            };
+            literal("(") + body + literal(")")
         } else {
             self.notes.push(Note {
                 blocks,
