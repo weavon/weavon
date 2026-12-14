@@ -429,6 +429,14 @@ impl Renderer<'_> {
         let indent = width + 1;
         hcat(items.iter().zip(markers).map(|(item, marker)| {
             let marker = rblock(width, text(marker));
+            // Empty paragraphs at the start of an item leave no trace.
+            let start = item
+                .iter()
+                .position(
+                    |block| !matches!(block, Block::Plain(xs) | Block::Para(xs) if xs.is_empty()),
+                )
+                .unwrap_or(item.len());
+            let item = &item[start..];
             let body = chomp(self.blocks(item));
             // An empty item keeps the space after a bullet but not after a number.
             let gap = if body.is_empty() {
