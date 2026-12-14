@@ -115,10 +115,13 @@ impl<'a, 'd> State<'a, 'd> {
                     self.charge_generated(indent)?;
                     let body = layout::nest(indent, body);
                     // As between top level blocks, a Muse block follows a
-                    // plain block without an empty line.
-                    let after_plain = self.format == Muse
-                        && !muse_blank_before(block)
-                        && blocks.get(i - 1).is_some_and(ends_plain);
+                    // plain block without an empty line. So does any Vimdoc
+                    // block, since a Vimdoc header brings its own.
+                    let after_plain = match self.format {
+                        Muse => !muse_blank_before(block),
+                        Vimdoc => true,
+                        _ => false,
+                    } && blocks.get(i - 1).is_some_and(ends_plain);
                     let t2t_rule = self.format == T2t && matches!(block, Block::HorizontalRule);
                     item = if self.format == T2t && !t2t_rule
                         || after_plain
