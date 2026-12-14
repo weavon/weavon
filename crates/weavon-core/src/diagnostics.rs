@@ -14,7 +14,12 @@ use std::fmt::Write as _;
 use weavon_ast::SortCold as _;
 
 use crate::json::Json;
+use crate::locator::Loc;
 use crate::spans::{ByteSpan, SourceMap, SourceRange};
+
+mod envelope;
+
+pub use envelope::{DiagnosticEntry, DiagnosticFix, FixKind, render_diagnostics_envelope};
 
 /// The severity of a diagnostic.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -177,6 +182,16 @@ impl Diagnostic {
     pub fn with_suggestion(mut self, suggestion: impl Into<String>) -> Self {
         self.suggestion = Some(suggestion.into());
         self
+    }
+
+    /// Returns the diagnostic with the part of the input that it is about.
+    pub fn with_loc(self, loc: Loc) -> DiagnosticEntry {
+        DiagnosticEntry::from(self).with_loc(loc)
+    }
+
+    /// Returns the diagnostic with the change that removes the problem.
+    pub fn with_fix(self, fix: DiagnosticFix) -> DiagnosticEntry {
+        DiagnosticEntry::from(self).with_fix(fix)
     }
 }
 
@@ -538,41 +553,51 @@ fn json_location(range: &SourceRange) -> Json {
 pub fn render_json(diagnostics: &[Diagnostic], sources: &SourceMap) -> String {
     let items = diagnostics
         .iter()
-        .map(|diagnostic| {
-            let location = diagnostic
-                .primary
-                .and_then(|span| sources.lookup_range(span))
-                .map_or(Json::Null, |range| json_location(&range));
-            let secondary = diagnostic
-                .secondary
-                .iter()
-                .map(|labeled| {
-                    Json::Object(vec![
-                        (
-                            "location",
-                            sources
-                                .lookup_range(labeled.span)
-                                .map_or(Json::Null, |range| json_location(&range)),
-                        ),
-                        ("label", Json::string(&labeled.label)),
-                    ])
-                })
-                .collect();
+        .map(|diagnostic| diagnostic_json(diagnostic, sources, Vec::new()))
+        .collect();
+    Json::Array(items).render_line()
+}
+
+fn diagnostic_json(
+    diagnostic: &Diagnostic,
+    sources: &SourceMap,
+    after_message: Vec<(&'static str, Json)>,
+) -> Json {
+    let location = diagnostic
+        .primary
+        .and_then(|span| sources.lookup_range(span))
+        .map_or(Json::Null, |range| json_location(&range));
+    let secondary = diagnostic
+        .secondary
+        .iter()
+        .map(|labeled| {
             Json::Object(vec![
-                ("code", Json::string(&diagnostic.code)),
-                ("severity", Json::string(diagnostic.severity.as_str())),
-                ("message", Json::string(&diagnostic.message)),
-                ("location", location),
-                ("secondary", Json::Array(secondary)),
-                ("help", Json::optional(diagnostic.help.as_deref())),
                 (
-                    "suggestion",
-                    Json::optional(diagnostic.suggestion.as_deref()),
+                    "location",
+                    sources
+                        .lookup_range(labeled.span)
+                        .map_or(Json::Null, |range| json_location(&range)),
                 ),
+                ("label", Json::string(&labeled.label)),
             ])
         })
         .collect();
-    Json::Array(items).render_line()
+    let mut fields = vec![
+        ("code", Json::string(&diagnostic.code)),
+        ("severity", Json::string(diagnostic.severity.as_str())),
+        ("message", Json::string(&diagnostic.message)),
+    ];
+    fields.extend(after_message);
+    fields.extend([
+        ("location", location),
+        ("secondary", Json::Array(secondary)),
+        ("help", Json::optional(diagnostic.help.as_deref())),
+        (
+            "suggestion",
+            Json::optional(diagnostic.suggestion.as_deref()),
+        ),
+    ]);
+    Json::Object(fields)
 }
 
 // ---------------------------------------------------------------------------
