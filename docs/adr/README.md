@@ -15,6 +15,8 @@ Each record in this folder answers where code goes or what a public output promi
 | [0009. Scope guard](0009-scope-guard.md) | Which products does Weavon not build? |
 | [0010. CSS crates under MPL-2.0](0010-css-licence.md) | Under which rules can Weavon use `cssparser` and `lightningcss`? |
 | [0011. Errors and diagnostics](0011-errors.md) | Which fields tell a program the code, the place and the fix of a problem? |
+| [0012. Revisions and anchors](0012-revisions-and-anchors.md) | How does an edit find its target after the file changes, and what does it report? |
+| [0013. Pack signatures and the plugin interface](0013-pack-signatures.md) | How does Weavon check a pack before it uses it, and how does a plugin read a large input? |
 
 [`review-sheet.md`](review-sheet.md) has example locators and placement questions. A reviewer answers it from the records only.
 

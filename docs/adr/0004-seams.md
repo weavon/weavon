@@ -15,6 +15,7 @@ Code and data of Weavon have four homes. No fifth home is permitted.
 Rust code in the workspace crates, compiled into the `weavon` program and the libraries of [0006](0006-crates.md).
 
 - Licence rule. The code is `MIT OR Apache-2.0`. Each dependency has a licence in the `allow` list of [`deny.toml`](../../deny.toml), and the gate check `cargo-deny` enforces the list.
+- Reused code and data outside `Cargo.lock`. Some crates hold code that Weavon ports, or data tables that it copies, from permissive works. `cargo-deny` does not see this material, because it is not a dependency. Each such work has a row in [`docs/PRIOR_ART.md`](../PRIOR_ART.md) and in [`THIRD_PARTY_NOTICES.md`](../../THIRD_PARTY_NOTICES.md), its licence text in `third_party/licences/`, and an entry in the `NOTICE.md` file of the crate that holds it. [`docs/PROVENANCE.md`](../PROVENANCE.md) lists the licences.
 - Size rule. The stripped `dist` binary of each release target stays within its limits in [`spec/size-budgets.json`](../../spec/size-budgets.json): a budget for each feature set, and a growth limit over the base of each change. [`tools/measure/size_ledger.py`](../../tools/measure/size_ledger.py) checks them. The core browser module of `weavon-wasm` stays within the gzipped size budget of [ADR 32](../ADR.md#adr-32-modular-packaging-wasm-chunking-and-shared-batch-state).
 
 ### Data packs
@@ -68,4 +69,4 @@ Weavon starts a different program and exchanges data with it. The `--filter` opt
 
 ## Later records
 
-A later record decides the signature algorithm of plugin packs, which keys Weavon trusts, and how a key is replaced or revoked.
+A later record decides the signature algorithm of plugin packs, which keys Weavon trusts, and how a key is replaced or revoked. [0013](0013-pack-signatures.md) proposes these rules.
