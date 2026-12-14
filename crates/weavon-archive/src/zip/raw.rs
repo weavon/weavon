@@ -1,12 +1,16 @@
 use super::directory::{Entry, extra_field_range};
 use super::reader::{Layout, LocalRecord, local_record};
 use super::{
-    Archive, ArchiveError, CENTRAL_LEN, FLAG_DESCRIPTOR, Fields, SENTINEL32, ZIP64_EXTRA_ID,
-    corrupt, le_u16, le_u32, write_error,
+    Archive, ArchiveError, CENTRAL_LEN, FLAG_DESCRIPTOR, Fields, SENTINEL32, STORED,
+    ZIP64_EXTRA_ID, corrupt, le_u16, le_u32, put16, write_error,
 };
 
 const DESCRIPTOR_SIG: u32 = 0x0807_4b50;
+const VERSION_NEEDED_AT: usize = 6;
+const SIZES_AT: usize = 20;
+const EXTRA_LEN_AT: usize = 30;
 const LOCAL_HEADER_OFFSET_AT: usize = 42;
+const ZIP64_VERSION: u16 = 45;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum OffsetSlot {
@@ -79,8 +83,8 @@ impl<'a> RawEntry<'a> {
         self.method
     }
 
-    pub(super) fn uncompressed(&self) -> u64 {
-        self.uncompressed
+    pub(super) fn input_size(&self) -> u64 {
+        self.uncompressed.max(self.data.len() as u64)
     }
 
     pub(super) fn local_record(&self) -> [&'a [u8]; 3] {
@@ -92,20 +96,22 @@ impl<'a> RawEntry<'a> {
     }
 
     pub(super) fn central_header_at(&self, offset: u64) -> Result<Vec<u8>, ArchiveError> {
-        let (at, value) = match self.offset_slot {
-            OffsetSlot::Fixed => {
-                let offset = u32::try_from(offset)
-                    .ok()
-                    .filter(|&offset| u64::from(offset) < SENTINEL32)
-                    .ok_or_else(|| {
-                        write_error(format!(
-                            "ZIP entry '{}' starts at offset 0xFFFFFFFF or later, and its central header has no ZIP64 offset",
-                            String::from_utf8_lossy(self.name)
-                        ))
-                    })?;
+        let fixed = u32::try_from(offset)
+            .ok()
+            .filter(|&offset| u64::from(offset) < SENTINEL32);
+        let (at, value) = match (self.offset_slot, fixed) {
+            (OffsetSlot::Fixed, Some(offset)) => {
                 (LOCAL_HEADER_OFFSET_AT, offset.to_le_bytes().to_vec())
             }
-            OffsetSlot::Zip64At(at) => (at, offset.to_le_bytes().to_vec()),
+            (OffsetSlot::Zip64At(at), _) => (at, offset.to_le_bytes().to_vec()),
+            (OffsetSlot::Fixed, None) => {
+                return self.with_zip64_offset(offset).ok_or_else(|| {
+                    write_error(format!(
+                        "the central header of ZIP entry '{}' has no room for a ZIP64 offset",
+                        String::from_utf8_lossy(self.name)
+                    ))
+                });
+            }
         };
         let mut header = self.central_header.to_vec();
         header
@@ -113,6 +119,55 @@ impl<'a> RawEntry<'a> {
             .ok_or_else(|| write_error("the central header has no room for the offset"))?
             .copy_from_slice(&value);
         Ok(header)
+    }
+
+    /// The ZIP64 field order puts the offset after the size values and before
+    /// the disk number (APPNOTE.TXT 4.5.3).
+    fn with_zip64_offset(&self, offset: u64) -> Option<Vec<u8>> {
+        let central = self.central_header;
+        let mut fields = Fields::at(central, SIZES_AT)?;
+        let sizes = [fields.u32()?, fields.u32()?];
+        let name_len = usize::from(fields.u16()?);
+        let extra_len = usize::from(fields.u16()?);
+        let extra_start = CENTRAL_LEN.checked_add(name_len)?;
+        let extra_end = extra_start.checked_add(extra_len)?;
+        let extra = central.get(extra_start..extra_end)?;
+        let (before, values, after) = match extra_field_range(extra, ZIP64_EXTRA_ID) {
+            Some(range) => (
+                extra.get(..range.start.checked_sub(4)?)?,
+                extra.get(range.clone())?,
+                extra.get(range.end..)?,
+            ),
+            None => (extra, &[][..], &[][..]),
+        };
+        let size_values = 8 * sizes
+            .iter()
+            .filter(|&&size| u64::from(size) == SENTINEL32)
+            .count();
+        let mut zip64 = values.get(..size_values)?.to_vec();
+        zip64.extend_from_slice(&offset.to_le_bytes());
+        zip64.extend_from_slice(values.get(size_values..)?);
+        let zip64_len = u16::try_from(zip64.len()).ok()?;
+        let new_extra_len = u16::try_from(before.len() + 4 + zip64.len() + after.len()).ok()?;
+
+        let mut header = central.get(..extra_start)?.to_vec();
+        let needed = le_u16(central, VERSION_NEEDED_AT)?.max(ZIP64_VERSION);
+        header
+            .get_mut(VERSION_NEEDED_AT..VERSION_NEEDED_AT + 2)?
+            .copy_from_slice(&needed.to_le_bytes());
+        header
+            .get_mut(EXTRA_LEN_AT..EXTRA_LEN_AT + 2)?
+            .copy_from_slice(&new_extra_len.to_le_bytes());
+        header
+            .get_mut(LOCAL_HEADER_OFFSET_AT..LOCAL_HEADER_OFFSET_AT + 4)?
+            .copy_from_slice(&u32::MAX.to_le_bytes());
+        header.extend_from_slice(before);
+        put16(&mut header, ZIP64_EXTRA_ID);
+        put16(&mut header, zip64_len);
+        header.extend_from_slice(&zip64);
+        header.extend_from_slice(after);
+        header.extend_from_slice(central.get(extra_end..)?);
+        Some(header)
     }
 }
 
@@ -134,6 +189,12 @@ impl<'a> Archive<'a> {
             return Err(corrupt(
                 name,
                 "only an archive opened in native mode has raw entries",
+            ));
+        }
+        if entry.method == STORED && entry.compressed != entry.uncompressed {
+            return Err(corrupt(
+                name,
+                "the stored entry has a compressed size that is not its size",
             ));
         }
         let record = local_record(self.bytes, entry).map_err(|detail| corrupt(name, detail))?;
@@ -170,15 +231,17 @@ impl<'a> Archive<'a> {
     }
 }
 
-/// Returns the data descriptor at the start of the bytes after the data. It
-/// can start with a signature. Its sizes are 64-bit numbers when the local
-/// header has a ZIP64 extra field.
+/// The data descriptor can start with a signature (APPNOTE.TXT 4.3.9.3). Its
+/// sizes are 64-bit numbers when the local header has a ZIP64 extra field, or
+/// when a size does not fit in 32 bits (APPNOTE.TXT 4.3.9.2).
 fn data_descriptor<'a>(record: &LocalRecord<'a>, entry: &Entry<'_>) -> Option<&'a [u8]> {
     let extra_len = usize::from(le_u16(record.header, 28)?);
     let extra = record
         .header
         .get(record.header.len().checked_sub(extra_len)?..)?;
-    let zip64 = extra_field_range(extra, ZIP64_EXTRA_ID).is_some();
+    let zip64 = extra_field_range(extra, ZIP64_EXTRA_ID).is_some()
+        || entry.compressed >= SENTINEL32
+        || entry.uncompressed >= SENTINEL32;
     let matching_len = |start: usize| -> Option<usize> {
         let mut fields = Fields::at(record.after_data, start)?;
         let crc = fields.u32()?;

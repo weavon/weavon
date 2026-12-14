@@ -14,11 +14,13 @@ use weavon_core::{CompatMode, Error, Limits};
 use weavon_core::cfb::CompoundFile;
 
 mod directory;
+mod overlay;
 mod raw;
 mod reader;
 mod sequential;
 mod writer;
 
+pub use overlay::{ArchiveOverlay, OverlayOutput};
 pub use raw::RawEntry;
 pub use reader::Archive;
 pub use writer::ArchiveWriter;

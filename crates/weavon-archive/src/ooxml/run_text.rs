@@ -1,62 +1,119 @@
 use std::fmt;
 use std::ops::Range;
 
-use weavon_core::shared::xml_scan::{self, Attributes, Kind, Scanner};
-
-use crate::xml::{
-    Splice, SpliceError, Splices, escape_xml_text, first_invalid_xml_char,
-    resolve_builtin_or_char_ref,
-};
+use crate::xml::{SpliceError, Splices, escape_xml_attr, first_invalid_xml_char};
 use crate::zip::crc32_bytes;
+
+mod edit;
+mod scan;
+
+pub use scan::extract_run_text;
 
 /// The XML vocabulary of a part.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum Dialect {
     /// WordprocessingML, with `w:r` runs that hold `w:t` text, `w:tab` tabs,
-    /// and `w:br` breaks. The runs in `w:del` and `w:moveFrom` are deleted
-    /// text, and `w:delText` and `w:instrText` are not text.
+    /// and `w:br` and `w:cr` line breaks. A page or column break is not
+    /// text. The runs in `w:del` and `w:moveFrom` are deleted text, and
+    /// `w:delText` and `w:instrText` are not text.
     Word,
     /// DrawingML, with `a:r` runs that hold `a:t` text, and `a:br` breaks
     /// between runs.
     Drawing,
 }
 
+/// Transitional and Strict OOXML name each vocabulary with a different URI.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Namespace {
+    Word,
+    Drawing,
+    Compatibility,
+    Other,
+}
+
+impl Namespace {
+    fn of_uri(uri: &str) -> Self {
+        match uri {
+            WORD_URI | "http://purl.oclc.org/ooxml/wordprocessingml/main" => Self::Word,
+            DRAWING_URI | "http://purl.oclc.org/ooxml/drawingml/main" => Self::Drawing,
+            "http://schemas.openxmlformats.org/markup-compatibility/2006" => Self::Compatibility,
+            _ => Self::Other,
+        }
+    }
+
+    fn of_unbound(prefix: &str) -> Self {
+        match prefix {
+            "w" => Self::Word,
+            "a" => Self::Drawing,
+            "mc" => Self::Compatibility,
+            _ => Self::Other,
+        }
+    }
+}
+
+const WORD_URI: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+const DRAWING_URI: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
+
 struct Vocabulary {
+    namespace: Namespace,
+    prefix: &'static str,
+    uri: &'static str,
     paragraph: &'static str,
     run: &'static str,
     properties: &'static str,
     text: &'static str,
     run_symbols: &'static [(&'static str, char)],
+    text_wrapping_breaks: &'static [&'static str],
     paragraph_symbols: &'static [(&'static str, char)],
-    skipped: &'static [&'static str],
+    new_symbols: &'static [(char, &'static str)],
+    symbols_in_run: bool,
+    skipped: &'static [(Namespace, &'static str)],
     /// The text element keeps leading and trailing spaces only with
     /// `xml:space="preserve"`.
     preserve_space: bool,
 }
 
 const WORD: Vocabulary = Vocabulary {
-    paragraph: "w:p",
-    run: "w:r",
-    properties: "w:rPr",
-    text: "w:t",
-    run_symbols: &[("w:tab", '\t'), ("w:br", '\n')],
+    namespace: Namespace::Word,
+    prefix: "w",
+    uri: WORD_URI,
+    paragraph: "p",
+    run: "r",
+    properties: "rPr",
+    text: "t",
+    run_symbols: &[("tab", '\t'), ("br", '\n'), ("cr", '\n')],
+    text_wrapping_breaks: &["br"],
     paragraph_symbols: &[],
-    skipped: &["w:del", "w:moveFrom"],
+    new_symbols: &[('\t', "tab"), ('\n', "br")],
+    symbols_in_run: true,
+    skipped: &[
+        (Namespace::Word, "del"),
+        (Namespace::Word, "moveFrom"),
+        (Namespace::Compatibility, "Fallback"),
+    ],
     preserve_space: true,
 };
 
 const DRAWING: Vocabulary = Vocabulary {
-    paragraph: "a:p",
-    run: "a:r",
-    properties: "a:rPr",
-    text: "a:t",
+    namespace: Namespace::Drawing,
+    prefix: "a",
+    uri: DRAWING_URI,
+    paragraph: "p",
+    run: "r",
+    properties: "rPr",
+    text: "t",
     run_symbols: &[],
-    paragraph_symbols: &[("a:br", '\n')],
-    skipped: &[],
+    text_wrapping_breaks: &[],
+    paragraph_symbols: &[("br", '\n')],
+    new_symbols: &[('\n', "br")],
+    symbols_in_run: false,
+    skipped: &[(Namespace::Compatibility, "Fallback")],
     preserve_space: false,
 };
 
 const XML_SPACE: [char; 4] = [' ', '\t', '\n', '\r'];
+const TEXT_WRAPPING: &str = "textWrapping";
 
 impl Dialect {
     fn vocabulary(self) -> &'static Vocabulary {
@@ -85,28 +142,88 @@ pub struct RunPiece {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum PieceKind {
-    Text {
-        run: usize,
-        xml_space_slot: Option<Range<usize>>,
-    },
-    RunSymbol {
-        run: usize,
-    },
-    ParagraphSymbol,
+    Text(TextElement),
+    RunSymbol { run: usize },
+    ParagraphSymbol { tags: Tags },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct TextElement {
+    run: usize,
+    start_tag: Range<usize>,
+    end_tag: Range<usize>,
+    xml_space: Option<XmlSpaceSlot>,
 }
 
 impl PieceKind {
     fn run(&self) -> Option<usize> {
         match self {
-            PieceKind::Text { run, .. } | PieceKind::RunSymbol { run } => Some(*run),
-            PieceKind::ParagraphSymbol => None,
+            PieceKind::Text(TextElement { run, .. }) | PieceKind::RunSymbol { run } => Some(*run),
+            PieceKind::ParagraphSymbol { .. } => None,
         }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum XmlSpaceSlot {
+    InsertAttributeAt(usize),
+    ReplaceValue(Range<usize>),
+}
+
+impl XmlSpaceSlot {
+    fn edit(&self) -> (Range<usize>, &'static [u8]) {
+        match self {
+            XmlSpaceSlot::InsertAttributeAt(at) => (*at..*at, b" xml:space=\"preserve\""),
+            XmlSpaceSlot::ReplaceValue(value) => (value.clone(), b"preserve"),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Tags {
+    prefix: Box<str>,
+    declared_uri: Option<Box<str>>,
+}
+
+impl Tags {
+    fn name(&self, local: &str) -> String {
+        if self.prefix.is_empty() {
+            local.to_owned()
+        } else {
+            format!("{}:{local}", self.prefix)
+        }
+    }
+
+    fn open(&self, local: &str) -> String {
+        let mut tag = format!("<{}", self.name(local));
+        if let Some(uri) = &self.declared_uri {
+            tag.push_str(&format!(" xmlns:{}=\"", self.prefix));
+            escape_xml_attr(uri, &mut tag);
+            tag.push('"');
+        }
+        tag
+    }
+
+    fn start(&self, local: &str, attributes: &str) -> String {
+        format!("{}{attributes}>", self.open(local))
+    }
+
+    fn empty(&self, local: &str) -> String {
+        format!("{}/>", self.open(local))
+    }
+
+    fn end(&self, local: &str) -> String {
+        format!("</{}>", self.name(local))
     }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Run {
     bytes: Range<usize>,
+    start_tag: Range<usize>,
+    end_tag: Range<usize>,
+    properties: Option<Range<usize>>,
+    tags: Tags,
     removable: bool,
 }
 
@@ -160,8 +277,8 @@ impl std::error::Error for RunTextError {}
 pub enum ReplaceError {
     /// The text to find is empty.
     EmptyOld,
-    /// The new text has a character that XML 1.0 does not allow, at this
-    /// byte offset of the new text.
+    /// The new text has a carriage return, or a character that XML 1.0 does
+    /// not allow, at this byte offset of the new text.
     InvalidChar {
         /// The byte offset in the new text.
         offset: usize,
@@ -187,7 +304,7 @@ impl fmt::Display for ReplaceError {
             ReplaceError::EmptyOld => f.write_str("the text to find is empty"),
             ReplaceError::InvalidChar { offset } => write!(
                 f,
-                "the new text has a character that XML does not allow at byte {offset}"
+                "the new text has a carriage return or a character that XML does not allow at byte {offset}"
             ),
             ReplaceError::PartChanged => {
                 f.write_str("the part is not the part that the run text came from")
@@ -213,349 +330,6 @@ pub struct ReplacePlan {
     pub matches: Vec<Range<usize>>,
 }
 
-/// Reads the logical text of the runs in `scope`, a byte range of `part`.
-///
-/// The scope must hold well-formed XML content, so each element that starts
-/// in the scope also ends in it. The logical text joins the text of the runs
-/// in document order. A tab is `\t`, and a break is `\n`. A `\n` also
-/// separates the text of two paragraphs. References are decoded. Text
-/// outside runs and the text of skipped elements is not part of the logical
-/// text.
-pub fn extract_run_text(
-    part: &[u8],
-    scope: Range<usize>,
-    dialect: Dialect,
-) -> Result<RunText, RunTextError> {
-    let bytes = part.get(scope.clone()).ok_or(RunTextError::Scope {
-        scope: scope.clone(),
-        len: part.len(),
-    })?;
-    let source = std::str::from_utf8(bytes)
-        .map_err(|error| syntax(scope.start + error.valid_up_to(), "the bytes are not UTF-8"))?;
-    let base = scope.start;
-    let mut scan = Scan::new(dialect.vocabulary());
-    let mut scanner = Scanner::new(bytes);
-    loop {
-        let start = scanner.position();
-        let token = scanner
-            .read()
-            .map_err(|error| syntax(base + start, error.message()))?;
-        let body = source.get(token.body).unwrap_or_default();
-        let (start, end) = (base + start, base + scanner.position());
-        match token.kind {
-            Kind::Eof => break,
-            Kind::Start => scan.open(body, start, end)?,
-            Kind::Empty => {
-                scan.open(body, start, end)?;
-                scan.close(end, end);
-            }
-            Kind::End => scan.end_tag(xml_scan::end_name(body), start, end)?,
-            Kind::Text => scan.characters(body, start)?,
-            Kind::CData => scan.push_text(body),
-            Kind::Reference => scan.reference(body, start)?,
-            Kind::Comment | Kind::Pi | Kind::Declaration | Kind::Doctype => {}
-        }
-    }
-    if let Some(open) = scan.stack.last() {
-        return Err(syntax(open.start, "the element does not end in the scope"));
-    }
-    let Scan {
-        text,
-        mut pieces,
-        runs,
-        ..
-    } = scan;
-    for piece in &mut pieces {
-        if let Some(run) = piece.kind.run().and_then(|run| runs.get(run)) {
-            piece.run_bytes = run.bytes.clone();
-        }
-    }
-    Ok(RunText {
-        dialect,
-        text,
-        pieces,
-        runs,
-        scope,
-        checksum: crc32_bytes(bytes),
-    })
-}
-
-fn syntax(offset: usize, detail: &'static str) -> RunTextError {
-    RunTextError::Syntax { offset, detail }
-}
-
-enum Role {
-    Run(usize),
-    Text {
-        run: usize,
-        content: usize,
-        xml_space_slot: Option<Range<usize>>,
-        text_start: usize,
-    },
-    Symbol {
-        ch: char,
-        run: Option<usize>,
-    },
-    Paragraph,
-    Skipped,
-    Other,
-}
-
-struct Open<'s> {
-    name: &'s str,
-    start: usize,
-    role: Role,
-}
-
-struct Scan<'s> {
-    vocabulary: &'static Vocabulary,
-    text: String,
-    pieces: Vec<RunPiece>,
-    runs: Vec<Run>,
-    stack: Vec<Open<'s>>,
-    skip_depth: usize,
-    segment: usize,
-    last_piece_segment: Option<usize>,
-}
-
-impl<'s> Scan<'s> {
-    fn new(vocabulary: &'static Vocabulary) -> Self {
-        Self {
-            vocabulary,
-            text: String::new(),
-            pieces: Vec::new(),
-            runs: Vec::new(),
-            stack: Vec::new(),
-            skip_depth: 0,
-            segment: 0,
-            last_piece_segment: None,
-        }
-    }
-
-    fn start_piece(&mut self) -> usize {
-        if self.last_piece_segment != Some(self.segment) {
-            if self.last_piece_segment.is_some() {
-                self.text.push('\n');
-            }
-            self.last_piece_segment = Some(self.segment);
-        }
-        self.text.len()
-    }
-
-    fn in_text(&self) -> bool {
-        matches!(
-            self.stack.last(),
-            Some(Open {
-                role: Role::Text { .. },
-                ..
-            })
-        )
-    }
-
-    fn open(&mut self, body: &'s str, start: usize, end: usize) -> Result<(), RunTextError> {
-        let words = self.vocabulary;
-        let (name, _) = xml_scan::split_name(body);
-        let parent_run = match self.stack.last() {
-            Some(Open {
-                role: Role::Run(run),
-                ..
-            }) => Some(*run),
-            _ => None,
-        };
-        let parent_paragraph = matches!(
-            self.stack.last(),
-            Some(Open {
-                role: Role::Paragraph,
-                ..
-            })
-        );
-        let run_symbol = symbol(words.run_symbols, name);
-        if self.skip_depth == 0
-            && let Some(run) = parent_run.and_then(|run| self.runs.get_mut(run))
-            && !(name == words.properties || name == words.text || run_symbol.is_some())
-        {
-            run.removable = false;
-        }
-        let role = if words.skipped.contains(&name) {
-            self.skip_depth += 1;
-            Role::Skipped
-        } else if self.skip_depth > 0 {
-            Role::Other
-        } else if name == words.paragraph {
-            self.segment += 1;
-            Role::Paragraph
-        } else if name == words.run {
-            self.runs.push(Run {
-                bytes: start..start,
-                removable: true,
-            });
-            Role::Run(self.runs.len() - 1)
-        } else if let Some(run) = parent_run {
-            if name == words.text {
-                Role::Text {
-                    run,
-                    content: end,
-                    xml_space_slot: self.xml_space_slot(body, name, start)?,
-                    text_start: self.start_piece(),
-                }
-            } else if let Some(ch) = run_symbol {
-                Role::Symbol { ch, run: Some(run) }
-            } else {
-                Role::Other
-            }
-        } else if let Some(ch) = symbol(words.paragraph_symbols, name)
-            && parent_paragraph
-        {
-            Role::Symbol { ch, run: None }
-        } else {
-            Role::Other
-        };
-        self.stack.push(Open { name, start, role });
-        Ok(())
-    }
-
-    fn xml_space_slot(
-        &self,
-        body: &str,
-        name: &str,
-        start: usize,
-    ) -> Result<Option<Range<usize>>, RunTextError> {
-        if !self.vocabulary.preserve_space {
-            return Ok(None);
-        }
-        let body_start = start + 1;
-        let mut attributes = Attributes::new(body, name.len());
-        loop {
-            let attribute = attributes
-                .read()
-                .map_err(|error| syntax(body_start + error.at, "the attribute is not valid"))?;
-            let Some(attribute) = attribute else {
-                let at = body_start + name.len();
-                return Ok(Some(at..at));
-            };
-            if attribute.name != "xml:space" {
-                continue;
-            }
-            if attribute.value == "preserve" {
-                return Ok(None);
-            }
-            let after_name = attribute.at + attribute.name.len();
-            let quote = body
-                .get(after_name..)
-                .and_then(|rest| rest.find(['"', '\'']))
-                .unwrap_or_default();
-            let value = body_start + after_name + quote + 1;
-            return Ok(Some(value..value + attribute.value.len()));
-        }
-    }
-
-    fn end_tag(&mut self, name: &str, start: usize, end: usize) -> Result<(), RunTextError> {
-        match self.stack.last() {
-            Some(open) if open.name == name => {
-                self.close(start, end);
-                Ok(())
-            }
-            Some(_) => Err(syntax(start, "the end tag does not match the start tag")),
-            None => Err(syntax(start, "the end tag has no start tag in the scope")),
-        }
-    }
-
-    fn close(&mut self, tag_start: usize, end: usize) {
-        let Some(open) = self.stack.pop() else {
-            return;
-        };
-        let segment = self.segment;
-        match open.role {
-            Role::Run(run) => {
-                if let Some(run) = self.runs.get_mut(run) {
-                    run.bytes = open.start..end;
-                }
-            }
-            Role::Paragraph => self.segment += 1,
-            Role::Skipped => self.skip_depth = self.skip_depth.saturating_sub(1),
-            Role::Text {
-                run,
-                content,
-                xml_space_slot,
-                text_start,
-            } => {
-                if self.text.len() > text_start {
-                    self.pieces.push(RunPiece {
-                        text: text_start..self.text.len(),
-                        xml_bytes: content..tag_start,
-                        run_bytes: open.start..end,
-                        kind: PieceKind::Text {
-                            run,
-                            xml_space_slot,
-                        },
-                        segment,
-                    });
-                }
-            }
-            Role::Symbol { ch, run } => {
-                let text_start = self.start_piece();
-                self.text.push(ch);
-                self.pieces.push(RunPiece {
-                    text: text_start..self.text.len(),
-                    xml_bytes: open.start..end,
-                    run_bytes: open.start..end,
-                    kind: run.map_or(PieceKind::ParagraphSymbol, |run| PieceKind::RunSymbol {
-                        run,
-                    }),
-                    segment,
-                });
-            }
-            Role::Other => {}
-        }
-    }
-
-    fn characters(&mut self, body: &str, start: usize) -> Result<(), RunTextError> {
-        if !self.in_text() {
-            return Ok(());
-        }
-        if let Some(at) = body.find('&') {
-            return Err(syntax(start + at, "the & does not start a reference"));
-        }
-        self.text.push_str(body);
-        Ok(())
-    }
-
-    fn push_text(&mut self, body: &str) {
-        if self.in_text() {
-            self.text.push_str(body);
-        }
-    }
-
-    fn reference(&mut self, name: &str, start: usize) -> Result<(), RunTextError> {
-        if !self.in_text() {
-            return Ok(());
-        }
-        match resolve_builtin_or_char_ref(name) {
-            Some(Ok(text)) => {
-                self.text.push_str(&text);
-                Ok(())
-            }
-            _ => Err(syntax(
-                start,
-                "the reference is not a predefined entity or a character reference",
-            )),
-        }
-    }
-}
-
-fn symbol(symbols: &[(&str, char)], name: &str) -> Option<char> {
-    symbols
-        .iter()
-        .find(|(symbol, _)| *symbol == name)
-        .map(|&(_, ch)| ch)
-}
-
-#[derive(Debug, Clone)]
-struct Cut {
-    range: Range<usize>,
-    insert: bool,
-}
-
 impl RunText {
     /// Returns the logical text. A `\n` separates the text of two paragraphs.
     pub fn text(&self) -> &str {
@@ -574,10 +348,13 @@ impl RunText {
     /// `all` false, `old` must occur exactly once. The new text goes into the
     /// first piece of each match, so it takes the formatting of that run. When
     /// a match starts at a DrawingML break, the new text goes into a new run
-    /// with no properties. The plan removes the rest of the match from the
-    /// other pieces, and deletes each run that it leaves with no text when the
-    /// run has only properties, text, tabs, and breaks. Each byte outside the
-    /// edited runs stays the same.
+    /// with no properties. A `\t` of the new text is a Word tab element, and
+    /// a `\n` is a Word break element or a DrawingML break between two runs
+    /// with the same properties. The new text cannot have a carriage return.
+    /// The plan removes the rest of the match from the other pieces, and
+    /// deletes each run that it leaves with no text when the run has only
+    /// properties, text, tabs, and breaks. Each byte outside the edited runs
+    /// stays the same.
     pub fn plan_replace(
         &self,
         part: &[u8],
@@ -588,7 +365,12 @@ impl RunText {
         if old.is_empty() {
             return Err(ReplaceError::EmptyOld);
         }
-        if let Some((offset, _)) = first_invalid_xml_char(new) {
+        let invalid = first_invalid_xml_char(new)
+            .map(|(offset, _)| offset)
+            .into_iter()
+            .chain(new.find('\r'))
+            .min();
+        if let Some(offset) = invalid {
             return Err(ReplaceError::InvalidChar { offset });
         }
         if part.get(self.scope.clone()).map(crc32_bytes) != Some(self.checksum) {
@@ -624,191 +406,6 @@ impl RunText {
             })
             .collect()
     }
-
-    fn splices(
-        &self,
-        part: &[u8],
-        matches: &[Range<usize>],
-        new: &str,
-    ) -> Result<Splices, SpliceError> {
-        let mut cuts: Vec<Vec<Cut>> = vec![Vec::new(); self.pieces.len()];
-        for found in matches {
-            let first = self
-                .pieces
-                .partition_point(|piece| piece.text.end <= found.start);
-            let touched = self.pieces.iter().zip(&mut cuts).skip(first);
-            for (idx, (piece, cuts)) in touched.enumerate() {
-                if piece.text.start >= found.end {
-                    break;
-                }
-                cuts.push(Cut {
-                    range: found.start.max(piece.text.start)..found.end.min(piece.text.end),
-                    insert: idx == 0 && !new.is_empty(),
-                });
-            }
-        }
-        let mut emptied: Vec<Option<bool>> = vec![None; self.runs.len()];
-        for (piece, cuts) in self.pieces.iter().zip(&cuts) {
-            let cut: usize = cuts.iter().map(|cut| cut.range.len()).sum();
-            let gone = cut == piece.text.len() && !cuts.iter().any(|cut| cut.insert);
-            if let Some(slot) = piece.kind.run().and_then(|run| emptied.get_mut(run)) {
-                *slot = Some(slot.unwrap_or(true) && gone);
-            }
-        }
-        let deleted: Vec<bool> = self
-            .runs
-            .iter()
-            .zip(&emptied)
-            .map(|(run, emptied)| run.removable && *emptied == Some(true))
-            .collect();
-
-        let words = self.dialect.vocabulary();
-        let mut splices = Splices::new(part.len());
-        for (run, _) in self
-            .runs
-            .iter()
-            .zip(&deleted)
-            .filter(|(_, deleted)| **deleted)
-        {
-            splices.push(Splice {
-                range: run.bytes.clone(),
-                bytes: Vec::new(),
-            })?;
-        }
-        for (piece, cuts) in self.pieces.iter().zip(&cuts) {
-            let in_deleted_run = piece
-                .kind
-                .run()
-                .is_some_and(|run| deleted.get(run) == Some(&true));
-            if cuts.is_empty() || in_deleted_run {
-                continue;
-            }
-            let insert = if cuts.iter().any(|cut| cut.insert) {
-                new
-            } else {
-                ""
-            };
-            let element = match &piece.kind {
-                PieceKind::Text { xml_space_slot, .. } => {
-                    self.text_splices(
-                        part,
-                        piece,
-                        cuts,
-                        new,
-                        xml_space_slot.as_ref(),
-                        &mut splices,
-                    )?;
-                    continue;
-                }
-                PieceKind::RunSymbol { .. } if !insert.is_empty() => self.text_element(insert),
-                PieceKind::ParagraphSymbol if !insert.is_empty() => {
-                    format!(
-                        "<{run}>{}</{run}>",
-                        self.text_element(insert),
-                        run = words.run
-                    )
-                }
-                PieceKind::RunSymbol { .. } | PieceKind::ParagraphSymbol => String::new(),
-            };
-            splices.push(Splice {
-                range: piece.xml_bytes.clone(),
-                bytes: element.into_bytes(),
-            })?;
-        }
-        Ok(splices)
-    }
-
-    fn text_splices(
-        &self,
-        part: &[u8],
-        piece: &RunPiece,
-        cuts: &[Cut],
-        new: &str,
-        xml_space_slot: Option<&Range<usize>>,
-        splices: &mut Splices,
-    ) -> Result<(), SpliceError> {
-        let mut edited = String::new();
-        let mut kept = piece.text.start;
-        for cut in cuts {
-            edited.push_str(self.text.get(kept..cut.range.start).unwrap_or_default());
-            if cut.insert {
-                edited.push_str(new);
-            }
-            kept = cut.range.end;
-        }
-        edited.push_str(self.text.get(kept..piece.text.end).unwrap_or_default());
-
-        let content = part.get(piece.xml_bytes.clone()).unwrap_or_default();
-        if content.contains(&b'<') {
-            splices.push(Splice {
-                range: piece.xml_bytes.clone(),
-                bytes: escape(&edited),
-            })?;
-        } else {
-            for cut in cuts {
-                let at = |logical: usize| {
-                    piece.xml_bytes.start + xml_offset(content, logical - piece.text.start)
-                };
-                splices.push(Splice {
-                    range: at(cut.range.start)..at(cut.range.end),
-                    bytes: if cut.insert { escape(new) } else { Vec::new() },
-                })?;
-            }
-        }
-        if let Some(fix) = xml_space_slot
-            && (edited.starts_with(XML_SPACE) || edited.ends_with(XML_SPACE))
-        {
-            let bytes = if fix.is_empty() {
-                &b" xml:space=\"preserve\""[..]
-            } else {
-                b"preserve"
-            };
-            splices.push(Splice {
-                range: fix.clone(),
-                bytes: bytes.to_vec(),
-            })?;
-        }
-        Ok(())
-    }
-
-    fn text_element(&self, text: &str) -> String {
-        let words = self.dialect.vocabulary();
-        let space =
-            if words.preserve_space && (text.starts_with(XML_SPACE) || text.ends_with(XML_SPACE)) {
-                " xml:space=\"preserve\""
-            } else {
-                ""
-            };
-        let mut element = format!("<{}{space}>", words.text);
-        escape_xml_text(text, &mut element);
-        element.push_str(&format!("</{}>", words.text));
-        element
-    }
-}
-
-fn escape(text: &str) -> Vec<u8> {
-    let mut out = String::with_capacity(text.len());
-    escape_xml_text(text, &mut out);
-    out.into_bytes()
-}
-
-fn xml_offset(content: &[u8], logical: usize) -> usize {
-    let (mut xml, mut text) = (0, 0);
-    while text < logical {
-        let Some(rest) = content.get(xml..).filter(|rest| !rest.is_empty()) else {
-            break;
-        };
-        let reference = rest.strip_prefix(b"&").and_then(|after| {
-            let len = after.iter().position(|&b| b == b';')?;
-            let name = std::str::from_utf8(after.get(..len)?).ok()?;
-            let decoded = resolve_builtin_or_char_ref(name)?.ok()?;
-            Some((len + 2, decoded.len()))
-        });
-        let (xml_len, text_len) = reference.unwrap_or((1, 1));
-        xml += xml_len;
-        text += text_len;
-    }
-    xml
 }
 
 #[cfg(test)]

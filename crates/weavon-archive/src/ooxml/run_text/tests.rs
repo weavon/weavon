@@ -15,6 +15,20 @@ fn run_text(part: &str, dialect: Dialect) -> RunText {
     extract_run_text(part.as_bytes(), 0..part.len(), dialect).unwrap()
 }
 
+fn replace_in(
+    source: &str,
+    dialect: Dialect,
+    old: &str,
+    new: &str,
+    all: bool,
+) -> Result<(String, String), ReplaceError> {
+    let plan = run_text(source, dialect).plan_replace(source.as_bytes(), old, new, all)?;
+    let edited = String::from_utf8(plan.splices.apply(source.as_bytes()).unwrap()).unwrap();
+    parse(&edited, &XmlLimits::default(), XmlOptions::default()).unwrap();
+    let text = run_text(&edited, dialect).text().to_owned();
+    Ok((edited, text))
+}
+
 fn replace(
     body: &str,
     dialect: Dialect,
@@ -22,11 +36,7 @@ fn replace(
     new: &str,
     all: bool,
 ) -> Result<(String, String), ReplaceError> {
-    let source = part(body);
-    let plan = run_text(&source, dialect).plan_replace(source.as_bytes(), old, new, all)?;
-    let edited = String::from_utf8(plan.splices.apply(source.as_bytes()).unwrap()).unwrap();
-    parse(&edited, &XmlLimits::default(), XmlOptions::default()).unwrap();
-    let text = run_text(&edited, dialect).text().to_owned();
+    let (edited, text) = replace_in(&part(body), dialect, old, new, all)?;
     let inner = edited
         .strip_prefix(&part("").replace("</root>", ""))
         .and_then(|rest| rest.strip_suffix("</root>"))
@@ -251,6 +261,12 @@ fn one_match_is_required_unless_all_is_set() {
         replace(body, Dialect::Word, "a", "ok\u{1}", false),
         Err(ReplaceError::InvalidChar { offset: 2 })
     );
+    for new in ["x\ry", "x\r\ny"] {
+        assert_eq!(
+            replace(body, Dialect::Word, "-a", new, false),
+            Err(ReplaceError::InvalidChar { offset: 1 })
+        );
+    }
 }
 
 #[test]
@@ -369,6 +385,13 @@ fn a_scope_that_is_not_well_formed_is_an_error() {
         (b"<w:r><w:t>a&nbsp;b</w:t></w:r>", 11),
         (b"<w:r><w:t>AT&T</w:t></w:r>", 12),
         (b"<w:r><w:t>\xff</w:t></w:r>", 10),
+        (b"<w:r><w:t>a\x01b</w:t></w:r>", 11),
+        (b"<w:r>\x0b<w:t>a</w:t></w:r>", 5),
+        (br#"<w:r><w:t xml:space="preserve" bad>a</w:t></w:r>"#, 31),
+        (
+            br#"<w:r><w:t xml:space="default" x="1"y="2">a</w:t></w:r>"#,
+            30,
+        ),
     ] {
         assert!(
             matches!(
@@ -379,4 +402,311 @@ fn a_scope_that_is_not_well_formed_is_an_error() {
             String::from_utf8_lossy(part)
         );
     }
+}
+
+#[test]
+fn an_empty_xml_space_value_becomes_preserve() {
+    let body = r#"<w:p><w:r><w:t xml:space="">a b</w:t></w:r></w:p>"#;
+    assert_eq!(
+        word(body, "a", ""),
+        (
+            r#"<w:p><w:r><w:t xml:space="preserve"> b</w:t></w:r></w:p>"#.into(),
+            " b".into()
+        )
+    );
+}
+
+#[test]
+fn an_empty_text_element_adds_no_separator() {
+    let a = "<w:p><w:r><w:t>a</w:t></w:r></w:p>";
+    let b = "<w:p><w:r><w:t>b</w:t></w:r></w:p>";
+    for (body, text) in [
+        (format!("<w:p><w:r><w:t/></w:r></w:p>{a}"), "a"),
+        (format!("{a}<w:p><w:r><w:t></w:t></w:r></w:p>"), "a"),
+        (format!("{a}<w:p><w:r><w:t/></w:r></w:p>{b}"), "a\nb"),
+    ] {
+        assert_eq!(run_text(&part(&body), Dialect::Word).text(), text, "{body}");
+    }
+    let kept = format!("<w:p><w:r><w:t>a</w:t><w:drawing/></w:r></w:p>{b}");
+    assert_eq!(
+        word(&kept, "a", ""),
+        (
+            format!("<w:p><w:r><w:t></w:t><w:drawing/></w:r></w:p>{b}"),
+            "b".into()
+        )
+    );
+}
+
+#[test]
+fn an_edit_never_writes_a_cdata_end_in_text() {
+    for (body, old, new) in [
+        ("<w:p><w:r><w:t>]]X></w:t></w:r></w:p>", "X", ""),
+        ("<w:p><w:r><w:t>]X></w:t></w:r></w:p>", "X", "]"),
+        ("<w:p><w:r><w:t>X></w:t></w:r></w:p>", "X", "]]"),
+    ] {
+        let (inner, text) = word(body, old, new);
+        assert!(!inner.contains("]]>"), "{inner}");
+        assert_eq!(text, "]]>");
+    }
+}
+
+#[test]
+fn fallback_content_page_breaks_and_carriage_returns() {
+    let alternate = concat!(
+        "<w:p><w:r><mc:AlternateContent ",
+        r#"xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006">"#,
+        "<mc:Choice><w:drawing><w:txbxContent><w:p><w:r><w:t>Box</w:t></w:r></w:p>",
+        "</w:txbxContent></w:drawing></mc:Choice><mc:Fallback><w:pict><w:txbxContent>",
+        "<w:p><w:r><w:t>Box</w:t></w:r></w:p></w:txbxContent></w:pict></mc:Fallback>",
+        "</mc:AlternateContent></w:r><w:r><w:t>After</w:t></w:r></w:p>",
+    );
+    assert_eq!(
+        run_text(&part(alternate), Dialect::Word).text(),
+        "Box\nAfter"
+    );
+    let (inner, text) = word(alternate, "Box", "Crate");
+    assert_eq!(text, "Crate\nAfter");
+    assert_eq!(inner.matches(">Box<").count(), 1);
+
+    let slide = concat!(
+        "<a:p><mc:AlternateContent ",
+        r#"xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006">"#,
+        "<mc:Choice><a:r><a:t>x</a:t></a:r></mc:Choice>",
+        "<mc:Fallback><a:r><a:t>x</a:t></a:r></mc:Fallback></mc:AlternateContent></a:p>",
+    );
+    assert_eq!(run_text(&part(slide), Dialect::Drawing).text(), "x");
+
+    let breaks = concat!(
+        r#"<w:p><w:r><w:t>a</w:t><w:br w:type="page"/><w:t>b</w:t>"#,
+        r#"<w:br w:type="column"/><w:t>c</w:t><w:br w:type="textWrapping"/>"#,
+        "<w:t>d</w:t><w:cr/><w:t>e</w:t><w:br/><w:t>f</w:t></w:r></w:p>",
+    );
+    assert_eq!(
+        run_text(&part(breaks), Dialect::Word).text(),
+        "abc\nd\ne\nf"
+    );
+    assert_eq!(
+        replace(breaks, Dialect::Word, "\n", " ", true).unwrap(),
+        (
+            concat!(
+                r#"<w:p><w:r><w:t>a</w:t><w:br w:type="page"/><w:t>b</w:t>"#,
+                r#"<w:br w:type="column"/><w:t>c</w:t><w:t xml:space="preserve"> </w:t>"#,
+                r#"<w:t>d</w:t><w:t xml:space="preserve"> </w:t><w:t>e</w:t>"#,
+                r#"<w:t xml:space="preserve"> </w:t><w:t>f</w:t></w:r></w:p>"#,
+            )
+            .into(),
+            "abc d e f".into()
+        )
+    );
+    assert_eq!(
+        word(breaks, "abc", "x").0,
+        concat!(
+            r#"<w:p><w:r><w:t>x</w:t><w:br w:type="page"/><w:t></w:t>"#,
+            r#"<w:br w:type="column"/><w:t></w:t><w:br w:type="textWrapping"/>"#,
+            "<w:t>d</w:t><w:cr/><w:t>e</w:t><w:br/><w:t>f</w:t></w:r></w:p>",
+        )
+    );
+}
+
+#[test]
+fn an_element_in_a_text_element_or_a_break_is_an_error() {
+    for (body, dialect, nested) in [
+        (
+            "<w:p><w:r><w:t>a<w:r><w:t>b</w:t></w:r></w:t></w:r></w:p>",
+            Dialect::Word,
+            "<w:r><w:t>b",
+        ),
+        (
+            "<w:p><w:r><w:t>a<w:p/></w:t></w:r></w:p>",
+            Dialect::Word,
+            "<w:p/>",
+        ),
+        (
+            "<w:p><w:r><w:tab><w:r/></w:tab></w:r></w:p>",
+            Dialect::Word,
+            "<w:r/>",
+        ),
+        (
+            "<a:p><a:r><a:t>a<a:r><a:t>b</a:t></a:r></a:t></a:r></a:p>",
+            Dialect::Drawing,
+            "<a:r><a:t>b",
+        ),
+        (
+            "<a:p><a:br><a:r><a:t>b</a:t></a:r></a:br></a:p>",
+            Dialect::Drawing,
+            "<a:r>",
+        ),
+        ("<a:p><a:br><a:p/></a:br></a:p>", Dialect::Drawing, "<a:p/>"),
+    ] {
+        let source = part(body);
+        let offset = source.find(nested).unwrap();
+        assert!(
+            matches!(
+                extract_run_text(source.as_bytes(), 0..source.len(), dialect),
+                Err(RunTextError::Syntax { offset: at, .. }) if at == offset
+            ),
+            "{body}"
+        );
+    }
+    let properties =
+        r#"<a:p><a:br><a:rPr lang="en-US"><a:latin typeface="X"/></a:rPr></a:br></a:p>"#;
+    assert_eq!(run_text(&part(properties), Dialect::Drawing).text(), "\n");
+}
+
+#[test]
+fn elements_match_by_namespace_and_new_elements_take_the_prefix_in_scope() {
+    const W: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+    const A: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
+    let edit =
+        |source: String, dialect, old, new| replace_in(&source, dialect, old, new, false).unwrap();
+    let default = format!(
+        r#"<document xmlns="{W}"><p><r><t>Hello</t></r><r><t>World</t></r></p></document>"#
+    );
+    assert_eq!(
+        edit(default, Dialect::Word, "World", "a\tb"),
+        (
+            format!(
+                r#"<document xmlns="{W}"><p><r><t>Hello</t></r><r><t>a</t><tab/><t>b</t></r></p></document>"#
+            ),
+            "Helloa\tb".into()
+        )
+    );
+    let remapped = format!(
+        r#"<ns0:document xmlns:ns0="{W}"><ns0:p><ns0:r><ns0:t>Hi</ns0:t><ns0:tab/></ns0:r></ns0:p></ns0:document>"#
+    );
+    assert_eq!(
+        edit(remapped, Dialect::Word, "\t", "\n"),
+        (
+            format!(
+                r#"<ns0:document xmlns:ns0="{W}"><ns0:p><ns0:r><ns0:t>Hi</ns0:t><ns0:br/></ns0:r></ns0:p></ns0:document>"#
+            ),
+            "Hi\n".into()
+        )
+    );
+    let strict = r#"<w:document xmlns:w="http://purl.oclc.org/ooxml/wordprocessingml/main"><w:p><w:r><w:t>Strict</w:t></w:r></w:p></w:document>"#;
+    assert_eq!(run_text(strict, Dialect::Word).text(), "Strict");
+    let foreign = format!(
+        concat!(
+            r#"<root xmlns:w="{W}"><w:p><w:r><w:t>yes</w:t></w:r>"#,
+            r#"<x xmlns:w="http://example.com/other"><w:r><w:t>no</w:t></w:r></x></w:p></root>"#,
+        ),
+        W = W
+    );
+    assert_eq!(run_text(&foreign, Dialect::Word).text(), "yes");
+    assert_eq!(
+        replace_in(&foreign, Dialect::Word, "no", "x", false),
+        Err(ReplaceError::NoMatch)
+    );
+    let unbound = r#"<w:document xmlns:w="http://example.com/other"><w:p><w:r><w:t>no</w:t></w:r></w:p></w:document>"#;
+    assert_eq!(run_text(unbound, Dialect::Word).text(), "");
+
+    let slide = format!(
+        r#"<sld xmlns:ns1="{A}"><ns1:p><ns1:r><ns1:t>x</ns1:t></ns1:r><ns1:br/></ns1:p></sld>"#
+    );
+    assert_eq!(
+        edit(slide, Dialect::Drawing, "\n", "y"),
+        (
+            format!(
+                r#"<sld xmlns:ns1="{A}"><ns1:p><ns1:r><ns1:t>x</ns1:t></ns1:r><ns1:r><ns1:t>y</ns1:t></ns1:r></ns1:p></sld>"#
+            ),
+            "xy".into()
+        )
+    );
+    let shadowed = format!(
+        concat!(
+            r#"<root xmlns:a="{A}"><a:p><x:span xmlns:x="urn:x" xmlns:a="urn:y">"#,
+            r#"<b:r xmlns:b="{A}"><b:t>x</b:t></b:r></x:span></a:p></root>"#,
+        ),
+        A = A
+    );
+    assert_eq!(
+        edit(shadowed, Dialect::Drawing, "x", "x\ny").0,
+        format!(
+            concat!(
+                r#"<root xmlns:a="{A}"><a:p><x:span xmlns:x="urn:x" xmlns:a="urn:y">"#,
+                r#"<b:r xmlns:b="{A}"><b:t>x</b:t></b:r><a:br xmlns:a="{A}"/>"#,
+                r#"<b:r xmlns:b="{A}"><b:t>y</b:t></b:r></x:span></a:p></root>"#,
+            ),
+            A = A
+        )
+    );
+}
+
+#[test]
+fn line_ends_normalize_and_new_tabs_and_line_breaks_are_elements() {
+    let crlf = "<w:p><w:r><w:t xml:space=\"preserve\">a\r\nb\rc</w:t></w:r></w:p>";
+    assert_eq!(run_text(&part(crlf), Dialect::Word).text(), "a\nb\nc");
+    assert_eq!(
+        word(crlf, "\nb", "-"),
+        (
+            "<w:p><w:r><w:t xml:space=\"preserve\">a-\rc</w:t></w:r></w:p>".into(),
+            "a-\nc".into()
+        )
+    );
+    let reference = "<w:p><w:r><w:t>a&#13;b<![CDATA[c]]></w:t></w:r></w:p>";
+    assert_eq!(
+        word(reference, "c", "d"),
+        (
+            "<w:p><w:r><w:t>a&#13;bd</w:t></w:r></w:p>".into(),
+            "a\rbd".into()
+        )
+    );
+
+    let symbols = concat!(
+        "<w:p><w:r><w:rPr><w:b/></w:rPr><w:t>a</w:t><w:tab/><w:t>b</w:t>",
+        "<w:br/><w:t>c</w:t></w:r></w:p>",
+    );
+    assert_eq!(
+        word(symbols, "a\tb\nc", "x\ty\nz"),
+        (
+            concat!(
+                "<w:p><w:r><w:rPr><w:b/></w:rPr><w:t>x</w:t><w:tab/><w:t>y</w:t>",
+                "<w:br/><w:t>z</w:t><w:t></w:t><w:t></w:t></w:r></w:p>",
+            )
+            .into(),
+            "x\ty\nz".into()
+        )
+    );
+    let literal = "<w:p><w:r><w:t>a\tb\nc</w:t></w:r></w:p>";
+    assert_eq!(
+        word(literal, "a\tb\nc", "x\ty\nz"),
+        (
+            "<w:p><w:r><w:t>x</w:t><w:tab/><w:t>y</w:t><w:br/><w:t>z</w:t></w:r></w:p>".into(),
+            "x\ty\nz".into()
+        )
+    );
+    assert_eq!(
+        word("<w:p><w:r><w:t>c</w:t></w:r></w:p>", "c", "c\t\n d").0,
+        concat!(
+            "<w:p><w:r><w:t>c</w:t><w:tab/><w:br/>",
+            r#"<w:t xml:space="preserve"> d</w:t></w:r></w:p>"#,
+        )
+    );
+
+    let slide = concat!(
+        r#"<a:p><a:r><a:rPr b="1"/><a:t>a</a:t></a:r><a:r><a:t>&#9;b</a:t></a:r>"#,
+        "<a:br/><a:r><a:t>c</a:t></a:r></a:p>",
+    );
+    assert_eq!(
+        replace(slide, Dialect::Drawing, "a\tb\nc", "x\ty\nz", false).unwrap(),
+        (
+            concat!(
+                r#"<a:p><a:r><a:rPr b="1"/><a:t>x&#9;y</a:t></a:r><a:br/>"#,
+                r#"<a:r><a:rPr b="1"/><a:t>z</a:t></a:r></a:p>"#,
+            )
+            .replace("&#9;", "\t"),
+            "x\ty\nz".into()
+        )
+    );
+    assert_eq!(
+        replace(slide, Dialect::Drawing, "\n", "\n-\n", false).unwrap(),
+        (
+            concat!(
+                r#"<a:p><a:r><a:rPr b="1"/><a:t>a</a:t></a:r><a:r><a:t>&#9;b</a:t></a:r>"#,
+                "<a:br/><a:r><a:t>-</a:t></a:r><a:br/><a:r><a:t>c</a:t></a:r></a:p>",
+            )
+            .into(),
+            "a\tb\n-\nc".into()
+        )
+    );
 }

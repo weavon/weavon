@@ -6,9 +6,8 @@ use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
 use weavon_archive::ooxml::{Dialect, extract_run_text};
-use weavon_archive::opc::OpcOverlay;
 use weavon_archive::xml::{XmlLimits, XmlOptions, parse};
-use weavon_archive::zip::{Archive, ArchiveLimits, RawEntry};
+use weavon_archive::zip::{Archive, ArchiveLimits, ArchiveOverlay, RawEntry};
 
 const EXTENSIONS: [&str; 7] = ["docx", "pptx", "xlsx", "odt", "ods", "odp", "epub"];
 const TEXT_PARTS: [(&str, Dialect); 2] = [
@@ -79,8 +78,8 @@ fn contents(bytes: &[u8]) -> Result<Vec<(String, Vec<u8>)>, String> {
         .collect()
 }
 
-fn overlay(source: &[u8]) -> Result<OpcOverlay<'_>, String> {
-    OpcOverlay::open(source, ArchiveLimits::default()).map_err(|e| e.to_string())
+fn overlay(source: &[u8]) -> Result<ArchiveOverlay<'_>, String> {
+    ArchiveOverlay::open(source, ArchiveLimits::default()).map_err(|e| e.to_string())
 }
 
 fn check_replace(source: &[u8], name: &str, new: Vec<u8>) -> Result<(), String> {
@@ -220,7 +219,7 @@ fn check_all(dirs: &[PathBuf]) -> Result<Totals, Vec<String>> {
 }
 
 #[test]
-fn an_overlay_of_each_tracked_package_keeps_each_unchanged_entry() {
+fn an_overlay_of_each_package_keeps_each_unchanged_entry() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut dirs = vec![
         root.join("conformance/fixtures"),
@@ -232,6 +231,7 @@ fn an_overlay_of_each_tracked_package_keeps_each_unchanged_entry() {
             dirs.push(seeds);
         }
     }
+    dirs.extend(std::env::var_os("WEAVON_CORPUS").map(PathBuf::from));
     let totals = check_all(&dirs).unwrap();
     assert!(totals.packages >= 50, "only {} packages", totals.packages);
     assert!(
@@ -239,12 +239,4 @@ fn an_overlay_of_each_tracked_package_keeps_each_unchanged_entry() {
         "only {} text edits",
         totals.text_edits
     );
-}
-
-#[test]
-#[ignore = "needs the local corpus in WEAVON_CORPUS"]
-fn an_overlay_of_each_corpus_package_keeps_each_unchanged_entry() {
-    let dir = std::env::var_os("WEAVON_CORPUS").expect("WEAVON_CORPUS names the corpus");
-    let totals = check_all(&[PathBuf::from(dir)]).unwrap();
-    assert!(totals.packages > 0, "no package in the corpus");
 }

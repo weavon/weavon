@@ -156,6 +156,10 @@ impl<'a> Archive<'a> {
         self.index.contains_key(name)
     }
 
+    pub(super) fn position(&self, name: &str) -> Option<usize> {
+        self.index.get(name).copied()
+    }
+
     /// Returns all addressable entry names in archive order.
     pub fn entry_names(&self) -> Vec<&str> {
         self.entries.iter().filter_map(|entry| entry.name).collect()
@@ -180,7 +184,7 @@ impl<'a> Archive<'a> {
     /// Reads an entry by exact raw name. Returns `Ok(None)` if absent or not
     /// addressable. Enforces `max_entry`, `max_total`, and `max_ratio`.
     pub fn read(&mut self, name: &str) -> Result<Option<Vec<u8>>, ArchiveError> {
-        let Some(&idx) = self.index.get(name) else {
+        let Some(idx) = self.position(name) else {
             return Ok(None);
         };
         self.read_index(idx).map(Some)

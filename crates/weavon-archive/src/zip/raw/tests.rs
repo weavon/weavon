@@ -24,6 +24,7 @@ struct Spec<'a> {
     /// 8-byte sizes.
     local_zip64: bool,
     central_zip64: bool,
+    declared_size: Option<u64>,
 }
 
 fn spec<'a>(name: &'a str, payload: &'a [u8]) -> Spec<'a> {
@@ -34,6 +35,7 @@ fn spec<'a>(name: &'a str, payload: &'a [u8]) -> Spec<'a> {
         descriptor: Descriptor::None,
         local_zip64: false,
         central_zip64: false,
+        declared_size: None,
     }
 }
 
@@ -48,7 +50,9 @@ fn build(prefix: &[u8], entries: &[Spec<'_>]) -> Vec<u8> {
             data.extend_from_slice(entry.payload);
         }
         let crc = crc32_bytes(entry.payload);
-        let (compressed, size) = (data.len() as u64, entry.payload.len() as u64);
+        let compressed = data.len() as u64;
+        let size = entry.declared_size.unwrap_or(entry.payload.len() as u64);
+        let size_zip64 = size >= SENTINEL32;
         let flags = if entry.descriptor == Descriptor::None {
             0
         } else {
@@ -83,7 +87,7 @@ fn build(prefix: &[u8], entries: &[Spec<'_>]) -> Vec<u8> {
         }
         if entry.descriptor != Descriptor::None {
             put32(&mut out, crc);
-            if entry.local_zip64 {
+            if entry.local_zip64 || size_zip64 {
                 put64(&mut out, compressed);
                 put64(&mut out, size);
             } else {
@@ -95,11 +99,26 @@ fn build(prefix: &[u8], entries: &[Spec<'_>]) -> Vec<u8> {
         for value in [HOST_UNIX | 45, 45, flags, method, 0, 33] {
             put16(&mut central, value);
         }
-        for value in [crc, compressed as u32, size as u32] {
+        let central_size = if size_zip64 { u32::MAX } else { size as u32 };
+        for value in [crc, compressed as u32, central_size] {
             put32(&mut central, value);
         }
+        let zip64_values: Vec<u64> = [
+            size_zip64.then_some(size),
+            entry.central_zip64.then_some(offset),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
         put16(&mut central, entry.name.len() as u16);
-        put16(&mut central, if entry.central_zip64 { 12 } else { 0 });
+        put16(
+            &mut central,
+            if zip64_values.is_empty() {
+                0
+            } else {
+                4 + 8 * zip64_values.len() as u16
+            },
+        );
         central.extend_from_slice(&[0; 10]);
         put32(
             &mut central,
@@ -110,10 +129,12 @@ fn build(prefix: &[u8], entries: &[Spec<'_>]) -> Vec<u8> {
             },
         );
         central.extend_from_slice(entry.name.as_bytes());
-        if entry.central_zip64 {
+        if !zip64_values.is_empty() {
             put16(&mut central, ZIP64_EXTRA_ID);
-            put16(&mut central, 8);
-            put64(&mut central, offset);
+            put16(&mut central, 8 * zip64_values.len() as u16);
+            for value in zip64_values {
+                put64(&mut central, value);
+            }
         }
     }
     let offset = (out.len() - prefix.len()) as u32;
@@ -251,14 +272,104 @@ fn a_copy_writes_the_new_offset_into_a_zip64_extra_field() {
     let far = 1 << 33;
     let patched = second.central_header_at(far).unwrap();
     assert_eq!(&patched[patched.len() - 8..], &far.to_le_bytes());
+}
+
+fn read_central(header: &[u8]) -> (u64, u64, Vec<u8>) {
+    let mut bytes = header.to_vec();
+    put32(&mut bytes, EOCD_SIG);
+    put32(&mut bytes, 0);
+    put16(&mut bytes, 1);
+    put16(&mut bytes, 1);
+    put32(&mut bytes, header.len() as u32);
+    put32(&mut bytes, 0);
+    put16(&mut bytes, 0);
+    let directory = super::super::directory::parse_directory(&bytes, header.len()).unwrap();
+    let entry = directory.entries[0];
+    (entry.header_start, entry.uncompressed, entry.raw.to_vec())
+}
+
+#[test]
+fn a_copy_past_four_gibibytes_gets_a_zip64_offset() {
+    let big = 1 << 32;
+    let bytes = build(
+        b"",
+        &[
+            spec("plain.txt", b"plain"),
+            Spec {
+                deflate: true,
+                descriptor: Descriptor::Signed,
+                declared_size: Some(big),
+                ..spec("big.txt", b"big")
+            },
+        ],
+    );
+    let archive = open(&bytes);
+    for (idx, name, size) in [(0, "plain.txt", 5), (1, "big.txt", big)] {
+        let entry = archive.raw_entry(idx).unwrap();
+        for offset in [SENTINEL32, 1 << 33] {
+            let header = entry.central_header_at(offset).unwrap();
+            assert_eq!(
+                read_central(&header),
+                (offset, size, name.as_bytes().to_vec())
+            );
+            assert_eq!(le_u32(&header, LOCAL_HEADER_OFFSET_AT), Some(u32::MAX));
+            assert_eq!(le_u16(&header, VERSION_NEEDED_AT), Some(ZIP64_VERSION));
+        }
+        let near = entry.central_header_at(SENTINEL32 - 1).unwrap();
+        assert_eq!(near.len(), entry.central_header().len());
+        assert_eq!(read_central(&near).0, SENTINEL32 - 1);
+    }
+}
+
+#[test]
+fn a_streaming_entry_with_a_size_past_32_bits_has_a_zip64_data_descriptor() {
+    let bytes = build(
+        b"",
+        &[Spec {
+            deflate: true,
+            descriptor: Descriptor::Signed,
+            declared_size: Some(1 << 32),
+            ..spec("big.txt", b"payload")
+        }],
+    );
+    let entry = open(&bytes).raw_entry(0).unwrap();
+    assert_eq!(entry.data_descriptor().map(<[u8]>::len), Some(24));
+    assert_eq!(copy_all(&bytes), bytes);
+}
+
+#[test]
+fn a_copy_counts_the_larger_of_the_size_and_the_compressed_size() {
+    let stored = build(
+        b"",
+        &[Spec {
+            declared_size: Some(0),
+            ..spec("a.txt", b"payload")
+        }],
+    );
     assert!(matches!(
-        archive.raw_entry(0).unwrap().central_header_at(far),
+        open(&stored).raw_entry(0),
+        Err(ArchiveError::Corrupt { .. })
+    ));
+
+    let payload = [b'x'; 4096];
+    let deflated = build(
+        b"",
+        &[Spec {
+            deflate: true,
+            declared_size: Some(0),
+            ..spec("a.txt", &payload)
+        }],
+    );
+    let entry = open(&deflated).raw_entry(0).unwrap();
+    let compressed = entry.data().len() as u64;
+    let mut limited = ArchiveWriter::with_input_limit(compressed - 1);
+    assert!(matches!(
+        limited.copy_raw(&entry),
         Err(ArchiveError::Write { .. })
     ));
-    assert!(matches!(
-        archive.raw_entry(0).unwrap().central_header_at(SENTINEL32),
-        Err(ArchiveError::Write { .. })
-    ));
+    ArchiveWriter::with_input_limit(compressed)
+        .copy_raw(&entry)
+        .unwrap();
 }
 
 #[test]

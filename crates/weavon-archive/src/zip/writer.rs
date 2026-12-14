@@ -208,11 +208,11 @@ impl ArchiveWriter {
 
     /// Writes `entry` with its exact local header, compressed data, and data
     /// descriptor, and without compressing again. The central header keeps
-    /// each byte except the offset of the local header. Returns an error when
-    /// the entry starts at offset `0xFFFFFFFF` or later and its central header
-    /// has no ZIP64 offset field.
+    /// each byte except the offset of the local header. At offset
+    /// `0xFFFFFFFF` or later, the central header gets a ZIP64 offset value.
+    /// Returns an error when its extra field has no room for that value.
     pub fn copy_raw(&mut self, entry: &RawEntry<'_>) -> Result<(), ArchiveError> {
-        let remaining = self.admit(entry.name(), entry.uncompressed())?;
+        let remaining = self.admit(entry.name(), entry.input_size())?;
         let central = entry.central_header_at(self.out.len() as u64)?;
         for part in entry.local_record() {
             self.out.extend_from_slice(part);

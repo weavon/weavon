@@ -6,10 +6,6 @@ use weavon_ast::Text;
 use crate::media::sanitize_media_path;
 use crate::xml::XmlDoc;
 
-mod overlay;
-
-pub use overlay::{OpcOverlay, OverlayOutput};
-
 /// A single OPC `<Relationship>` entry.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Relationship {
