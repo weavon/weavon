@@ -11,6 +11,7 @@ use super::graph::{
     BoxLayout, Direction, EdgeLabel, Limits, MAX_GROUP_DEPTH, MAX_GROUPS, check_label,
     compute_layout, draw_edge_label, place_edge_labels, rect_boundary, self_loop_points,
 };
+use super::source::strip_comment;
 use super::svg::{
     Anchor, FONT_SIZE, LINE_HEIGHT, Marker, NODE_FILL, STROKE, Stroke, Svg, text_width,
 };
@@ -731,10 +732,6 @@ fn is_end_note(line: &str) -> bool {
     words.next().is_some_and(|w| w.eq_ignore_ascii_case("end"))
         && words.next().is_some_and(|w| w.eq_ignore_ascii_case("note"))
         && words.next().is_none()
-}
-
-fn strip_comment(line: &str) -> &str {
-    line.split_once("%%").map_or(line, |(head, _)| head)
 }
 
 fn unquote(text: &str) -> String {

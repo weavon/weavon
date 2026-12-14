@@ -31,6 +31,7 @@ mod gantt;
 mod graph;
 mod mermaid;
 mod sequence;
+mod source;
 mod state;
 pub(crate) mod svg;
 #[cfg(test)]
@@ -180,41 +181,23 @@ pub fn render_diagram_svg(
 
 /// Renders a Mermaid diagram: flowchart, sequence, ER, class, state, or Gantt.
 fn render_mermaid(source: &str, limits: graph::Limits, ids: &str) -> crate::StrResult<String> {
-    let mut lines: Vec<(usize, &str)> = Vec::new();
-    let mut in_front_matter = false;
-    for (index, line) in source.lines().enumerate() {
-        let trimmed = line.trim();
-        if index == 0 && trimmed == "---" {
-            in_front_matter = true;
-            continue;
-        }
-        if in_front_matter {
-            in_front_matter = trimmed != "---";
-            continue;
-        }
-        // `%%` starts a comment or a directive.
-        if trimmed.is_empty() || trimmed.starts_with("%%") {
-            continue;
-        }
-        lines.push((index + 1, trimmed));
-    }
-    let Some((&(header_line, header), body)) = lines.split_first() else {
-        return Err("the Mermaid diagram is empty".into());
-    };
-    let keyword = header
+    let source = source::MermaidSource::parse(source)?;
+    let keyword = source
+        .header
         .split(|c: char| c.is_whitespace() || c == ';')
         .next()
         .unwrap_or_default();
     match keyword {
         "flowchart" | "graph" | "flowchart-elk" => {
-            let graph = mermaid::parse_flowchart(header_line, header, body, limits)?;
+            let graph =
+                mermaid::parse_flowchart(source.header_line, source.header, &source.body, limits)?;
             graph::render(&graph, "Flowchart", ids)
         }
-        "sequenceDiagram" => sequence::render_sequence(body, limits, ids),
-        "erDiagram" => er::render_er(body, limits, ids),
-        "classDiagram" | "classDiagram-v2" => class::render_class(body, limits, ids),
-        "stateDiagram" | "stateDiagram-v2" => state::render_state(body, limits, ids),
-        "gantt" => gantt::render_gantt(body, limits, ids),
+        "sequenceDiagram" => sequence::render_sequence(&source.body, limits, ids),
+        "erDiagram" => er::render_er(&source.body, limits, ids),
+        "classDiagram" | "classDiagram-v2" => class::render_class(&source.body, limits, ids),
+        "stateDiagram" | "stateDiagram-v2" => state::render_state(&source.body, limits, ids),
+        "gantt" => gantt::render_gantt(&source.body, limits, ids),
         other => Err(format!("the Mermaid diagram type '{other}' is not supported").into()),
     }
 }

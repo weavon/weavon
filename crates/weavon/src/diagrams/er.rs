@@ -11,6 +11,7 @@ use super::graph::{
     Direction, Limits, check_label, compute_layout, draw_edge_label, node_boxes, place_edge_labels,
     rect_boundary, self_loop_points,
 };
+use super::source::strip_comment as strip_inline_comment;
 use super::svg::{Anchor, Marker, NODE_FILL, STROKE, Stroke, Svg, text_width};
 
 /// Maximum attributes allowed on a single entity box.
@@ -241,10 +242,6 @@ pub(crate) fn render_er(
     }
 
     layout_and_draw(&diagram, ids)
-}
-
-fn strip_inline_comment(line: &str) -> &str {
-    line.split_once("%%").map_or(line, |(before, _)| before)
 }
 
 fn unquote(text: &str) -> String {

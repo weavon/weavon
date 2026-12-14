@@ -6,6 +6,7 @@
 //! header ticks, gridlines, and horizontal task bars / milestone diamonds.
 
 use super::graph::{Limits, MAX_GROUPS, check_label};
+use super::source::strip_comment;
 use super::svg::{Anchor, FONT_SIZE, STROKE, Svg, text_width};
 
 const ROW_H: f64 = 28.0;
@@ -164,13 +165,6 @@ pub(crate) fn render_gantt(
         axis_format.as_deref(),
         ids,
     )
-}
-
-fn strip_comment(line: &str) -> &str {
-    match line.find("%%") {
-        Some(pos) => &line[..pos],
-        None => line,
-    }
 }
 
 fn parse_date_format(fmt: &str) -> DateOrder {

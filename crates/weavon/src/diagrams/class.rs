@@ -12,6 +12,7 @@ use super::graph::{
     Direction, Group, Limits, MAX_GROUPS, check_label, compute_layout, draw_edge_label, node_boxes,
     one_line, place_edge_labels, rect_boundary, self_loop_points,
 };
+use super::source::strip_comment;
 use super::svg::{
     Anchor, FONT_SIZE, GROUP_FILL, LINE_HEIGHT, Marker, NODE_FILL, STROKE, Stroke, Svg, text_width,
 };
@@ -317,10 +318,6 @@ pub(crate) fn render_class(
     }
 
     layout_and_draw(&diagram, ids)
-}
-
-fn strip_comment(line: &str) -> &str {
-    line.split_once("%%").map_or(line, |(head, _)| head)
 }
 
 fn unquote(text: &str) -> String {
