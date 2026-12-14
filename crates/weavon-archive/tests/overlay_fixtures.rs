@@ -1,12 +1,20 @@
 //! An overlay of a real Office or EPUB package keeps each entry that it does
-//! not change byte for byte.
+//! not change byte for byte. A text edit of the main text part of a real
+//! package gives a part that parses and has the expected text.
 
+use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
+use weavon_archive::ooxml::{Dialect, extract_run_text};
 use weavon_archive::opc::OpcOverlay;
+use weavon_archive::xml::{XmlLimits, XmlOptions, parse};
 use weavon_archive::zip::{Archive, ArchiveLimits, RawEntry};
 
 const EXTENSIONS: [&str; 7] = ["docx", "pptx", "xlsx", "odt", "ods", "odp", "epub"];
+const TEXT_PARTS: [(&str, Dialect); 2] = [
+    ("word/document.xml", Dialect::Word),
+    ("ppt/slides/slide1.xml", Dialect::Drawing),
+];
 
 fn packages(dir: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
     for entry in std::fs::read_dir(dir)? {
@@ -66,34 +74,20 @@ fn contents(bytes: &[u8]) -> Result<Vec<(String, Vec<u8>)>, String> {
         .collect()
 }
 
-/// Checks an overlay with no change and an overlay that replaces one XML
-/// part. Returns `true` when the copy with no change has the source bytes.
-fn check(source: &[u8]) -> Result<bool, String> {
-    let open = || OpcOverlay::open(source, ArchiveLimits::default()).map_err(|e| e.to_string());
-    let unchanged = open()?.write().map_err(|e| e.to_string())?;
-    if records(&unchanged.bytes)? != records(source)? {
-        return Err("a copy with no change has other entry records".into());
-    }
-    if contents(&unchanged.bytes)? != contents(source)? {
-        return Err("a copy with no change has other content".into());
-    }
+fn overlay(source: &[u8]) -> Result<OpcOverlay<'_>, String> {
+    OpcOverlay::open(source, ArchiveLimits::default()).map_err(|e| e.to_string())
+}
 
-    let source_contents = contents(source)?;
-    let Some((name, xml)) = source_contents
-        .iter()
-        .find(|(name, _)| name.ends_with(".xml"))
-    else {
-        return Ok(unchanged.bytes == source);
-    };
-    let mut overlay = open()?;
-    let mut new = xml.clone();
-    new.extend_from_slice(b"\n<!-- changed -->\n");
+/// Replaces part `name` with `new` and checks that the copy changes only
+/// the entry of that part.
+fn check_replace(source: &[u8], name: &str, new: Vec<u8>) -> Result<(), String> {
+    let mut overlay = overlay(source)?;
     overlay
-        .replace(name.as_str(), new.clone())
+        .replace(name, new.clone())
         .map_err(|e| e.to_string())?;
     let changed = overlay.write().map_err(|e| e.to_string())?;
-    let after = records(&changed.bytes)?;
     let before = records(source)?;
+    let after = records(&changed.bytes)?;
     let changed_records = before
         .iter()
         .zip(&after)
@@ -104,42 +98,119 @@ fn check(source: &[u8]) -> Result<bool, String> {
             "a copy that replaces {name} changes {changed_records} entry records"
         ));
     }
-    let expected: Vec<_> = source_contents
-        .iter()
+    let expected: Vec<_> = contents(source)?
+        .into_iter()
         .map(|(entry, bytes)| {
-            (
-                entry.clone(),
-                if entry == name { &new } else { bytes }.clone(),
-            )
+            let bytes = if entry == name { new.clone() } else { bytes };
+            (entry, bytes)
         })
         .collect();
     if contents(&changed.bytes)? != expected {
         return Err(format!("a copy that replaces {name} has other content"));
     }
-    Ok(unchanged.bytes == source)
+    Ok(())
 }
 
-/// Checks each package under `dirs` and returns the number of packages and
-/// the number whose copy with no change has the source bytes.
-fn check_all(dirs: &[PathBuf]) -> Result<(usize, usize), Vec<String>> {
+fn parses(xml: &[u8]) -> bool {
+    std::str::from_utf8(xml)
+        .is_ok_and(|xml| parse(xml, &XmlLimits::default(), XmlOptions::default()).is_ok())
+}
+
+/// Replaces each match of a word of the run text of part `name`, and checks
+/// the new part and the copy. Returns `false` when the package has no such
+/// part or the part has no word of five or more characters.
+fn check_text_edit(source: &[u8], name: &str, dialect: Dialect) -> Result<bool, String> {
+    let Some(xml) = overlay(source)?
+        .part(name)
+        .map_err(|e| e.to_string())?
+        .map(Cow::into_owned)
+    else {
+        return Ok(false);
+    };
+    let fail = |error: &dyn std::fmt::Display| format!("{name}: {error}");
+    let text = extract_run_text(&xml, 0..xml.len(), dialect).map_err(|e| fail(&e))?;
+    let Some(old) = text
+        .text()
+        .split(|c: char| !c.is_alphanumeric())
+        .find(|word| word.chars().count() >= 5)
+    else {
+        return Ok(false);
+    };
+    let new = "Weavon & <co>";
+    let plan = text
+        .plan_replace(&xml, old, new, true)
+        .map_err(|e| fail(&e))?;
+    let edited = plan.splices.apply(&xml).map_err(|e| fail(&e))?;
+    if parses(&xml) && !parses(&edited) {
+        return Err(fail(&"the part does not parse after the edit"));
+    }
+    let after = extract_run_text(&edited, 0..edited.len(), dialect).map_err(|e| fail(&e))?;
+    if after.text() != text.text().replace(old, new) {
+        return Err(fail(&format!(
+            "the text after replacing {old:?} is not right"
+        )));
+    }
+    check_replace(source, name, edited)?;
+    Ok(true)
+}
+
+#[derive(Default)]
+struct Totals {
+    packages: usize,
+    identical: usize,
+    text_edits: usize,
+}
+
+/// Checks an overlay with no change, an overlay that replaces one XML part,
+/// and a text edit of each main text part.
+fn check(source: &[u8], totals: &mut Totals) -> Result<(), String> {
+    let unchanged = overlay(source)?.write().map_err(|e| e.to_string())?;
+    if records(&unchanged.bytes)? != records(source)? {
+        return Err("a copy with no change has other entry records".into());
+    }
+    if contents(&unchanged.bytes)? != contents(source)? {
+        return Err("a copy with no change has other content".into());
+    }
+    totals.identical += usize::from(unchanged.bytes == source);
+    if let Some((name, mut xml)) = contents(source)?
+        .into_iter()
+        .find(|(name, _)| name.ends_with(".xml"))
+    {
+        xml.extend_from_slice(b"\n<!-- changed -->\n");
+        check_replace(source, &name, xml)?;
+    }
+    for (name, dialect) in TEXT_PARTS {
+        totals.text_edits += usize::from(check_text_edit(source, name, dialect)?);
+    }
+    Ok(())
+}
+
+/// Checks each package under `dirs`.
+fn check_all(dirs: &[PathBuf]) -> Result<Totals, Vec<String>> {
     let mut paths = Vec::new();
     for dir in dirs {
         packages(dir, &mut paths).map_err(|error| vec![format!("{}: {error}", dir.display())])?;
     }
     paths.sort();
     let mut failures = Vec::new();
-    let mut identical = 0;
+    let mut totals = Totals {
+        packages: paths.len(),
+        ..Totals::default()
+    };
     for path in &paths {
-        match std::fs::read(path)
+        let checked = std::fs::read(path)
             .map_err(|e| e.to_string())
-            .and_then(|bytes| check(&bytes))
-        {
-            Ok(same) => identical += usize::from(same),
-            Err(error) => failures.push(format!("{}: {error}", path.display())),
+            .and_then(|bytes| check(&bytes, &mut totals));
+        if let Err(error) = checked {
+            failures.push(format!("{}: {error}", path.display()));
         }
     }
     if failures.is_empty() {
-        Ok((paths.len(), identical))
+        eprintln!(
+            "{} packages, {} with the source bytes after no change, {} text edits",
+            totals.packages, totals.identical, totals.text_edits
+        );
+        Ok(totals)
     } else {
         Err(failures)
     }
@@ -158,9 +229,13 @@ fn an_overlay_of_each_tracked_package_keeps_each_unchanged_entry() {
             dirs.push(seeds);
         }
     }
-    let (count, identical) = check_all(&dirs).unwrap();
-    eprintln!("{count} packages, {identical} with the source bytes after no change");
-    assert!(count >= 50, "only {count} packages");
+    let totals = check_all(&dirs).unwrap();
+    assert!(totals.packages >= 50, "only {} packages", totals.packages);
+    assert!(
+        totals.text_edits >= 10,
+        "only {} text edits",
+        totals.text_edits
+    );
 }
 
 /// Runs on the packages in the directory that `WEAVON_CORPUS` names.
@@ -168,7 +243,6 @@ fn an_overlay_of_each_tracked_package_keeps_each_unchanged_entry() {
 #[ignore = "needs the local corpus in WEAVON_CORPUS"]
 fn an_overlay_of_each_corpus_package_keeps_each_unchanged_entry() {
     let dir = std::env::var_os("WEAVON_CORPUS").expect("WEAVON_CORPUS names the corpus");
-    let (count, identical) = check_all(&[PathBuf::from(dir)]).unwrap();
-    eprintln!("{count} packages, {identical} with the source bytes after no change");
-    assert!(count > 0, "no package in the corpus");
+    let totals = check_all(&[PathBuf::from(dir)]).unwrap();
+    assert!(totals.packages > 0, "no package in the corpus");
 }

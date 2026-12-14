@@ -16,6 +16,7 @@ pub mod media;
 pub mod mime;
 pub mod omml;
 pub mod omml_tex;
+pub mod ooxml;
 pub mod opc;
 pub mod xml;
 pub mod zip;
