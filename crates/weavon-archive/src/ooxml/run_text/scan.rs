@@ -335,7 +335,12 @@ impl<'s> Scan<'s> {
                 declared_uri: None,
             };
         }
-        if !visible.iter().any(|(prefix, _)| *prefix == words.prefix) {
+        if !visible.iter().any(|(prefix, _)| *prefix == words.prefix)
+            && !self
+                .bindings
+                .iter()
+                .any(|(_, uri)| Namespace::of_uri(uri) == words.namespace)
+        {
             return Tags {
                 prefix: words.prefix.into(),
                 declared_uri: None,
@@ -344,6 +349,7 @@ impl<'s> Scan<'s> {
         let uri = self
             .bindings
             .iter()
+            .rev()
             .map(|(_, uri)| uri.as_ref())
             .find(|uri| Namespace::of_uri(uri) == words.namespace)
             .unwrap_or(words.uri);

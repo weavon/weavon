@@ -633,6 +633,72 @@ fn elements_match_by_namespace_and_new_elements_take_the_prefix_in_scope() {
 }
 
 #[test]
+fn a_new_drawingml_break_declares_the_innermost_drawingml_namespace() {
+    const A: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
+    const STRICT: &str = "http://purl.oclc.org/ooxml/drawingml/main";
+    let edit = |source: String| replace_in(&source, Dialect::Drawing, "x", "x\ny", false).unwrap();
+    assert_eq!(
+        edit(format!(
+            r#"<root><a:r xmlns:a="{A}"><a:t>x</a:t></a:r></root>"#
+        )),
+        (
+            format!(
+                concat!(
+                    r#"<root><a:r xmlns:a="{A}"><a:t>x</a:t></a:r><a:br xmlns:a="{A}"/>"#,
+                    r#"<a:r xmlns:a="{A}"><a:t>y</a:t></a:r></root>"#,
+                ),
+                A = A
+            ),
+            "xy".into()
+        )
+    );
+    let shadowed = format!(
+        concat!(
+            r#"<root xmlns:ns1="{A}"><ns1:p><x:span xmlns:x="urn:x" xmlns:ns1="urn:y">"#,
+            r#"<b:r xmlns:b="{A}"><b:t>x</b:t></b:r></x:span></ns1:p></root>"#,
+        ),
+        A = A
+    );
+    assert_eq!(
+        edit(shadowed),
+        (
+            format!(
+                concat!(
+                    r#"<root xmlns:ns1="{A}"><ns1:p><x:span xmlns:x="urn:x" xmlns:ns1="urn:y">"#,
+                    r#"<b:r xmlns:b="{A}"><b:t>x</b:t></b:r><a:br xmlns:a="{A}"/>"#,
+                    r#"<b:r xmlns:b="{A}"><b:t>y</b:t></b:r></x:span></ns1:p></root>"#,
+                ),
+                A = A
+            ),
+            "xy".into()
+        )
+    );
+    let strict = format!(
+        concat!(
+            r#"<root xmlns:a="{A}"><a:p><x:span xmlns:x="urn:x" xmlns:a="urn:y">"#,
+            r#"<b:r xmlns:b="{STRICT}"><b:t>x</b:t></b:r></x:span></a:p></root>"#,
+        ),
+        A = A,
+        STRICT = STRICT
+    );
+    assert_eq!(
+        edit(strict),
+        (
+            format!(
+                concat!(
+                    r#"<root xmlns:a="{A}"><a:p><x:span xmlns:x="urn:x" xmlns:a="urn:y">"#,
+                    r#"<b:r xmlns:b="{STRICT}"><b:t>x</b:t></b:r><a:br xmlns:a="{STRICT}"/>"#,
+                    r#"<b:r xmlns:b="{STRICT}"><b:t>y</b:t></b:r></x:span></a:p></root>"#,
+                ),
+                A = A,
+                STRICT = STRICT
+            ),
+            "xy".into()
+        )
+    );
+}
+
+#[test]
 fn line_ends_normalize_and_new_tabs_and_line_breaks_are_elements() {
     let crlf = "<w:p><w:r><w:t xml:space=\"preserve\">a\r\nb\rc</w:t></w:r></w:p>";
     assert_eq!(run_text(&part(crlf), Dialect::Word).text(), "a\nb\nc");

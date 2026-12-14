@@ -127,8 +127,8 @@ impl<'a> ArchiveOverlay<'a> {
 
     /// Adds part `name` after the source entries. A part that
     /// [`ArchiveOverlay::remove`] removed comes back in its source position.
-    /// A new `mimetype` part goes first and is stored, as EPUB and ODF
-    /// require. Returns an error when the package already has a part `name`,
+    /// An added `mimetype` part always goes first and is stored, as EPUB and
+    /// ODF require. Returns an error when the package already has a part `name`,
     /// when `name` is not a safe relative path, or when `bytes` is larger
     /// than `max_entry`.
     ///
@@ -143,8 +143,8 @@ impl<'a> ArchiveOverlay<'a> {
             return Err(part_error(&name, "the package already has a part"));
         }
         if let Some(idx) = self.archive.position(&name)
-            && (name != MIMETYPE || idx == 0)
-            && let Some((_, change)) = self.entries.get_mut(idx)
+            && let Some((entry, change)) = self.entries.get_mut(idx)
+            && (name != MIMETYPE || (idx == 0 && entry.method() == STORED))
         {
             *change = Change::Replace(bytes);
             return Ok(());

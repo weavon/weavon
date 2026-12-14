@@ -335,6 +335,30 @@ fn an_added_mimetype_part_goes_first_and_is_stored() {
     assert_eq!(open(&output.bytes).entry_names(), ["mimetype", "a.xml"]);
 }
 
+#[test]
+fn a_deflated_first_mimetype_that_comes_back_is_stored() {
+    let mut writer = ArchiveWriter::new();
+    writer
+        .write_deflated("mimetype", b"application/epub+zip")
+        .unwrap();
+    writer.write_deflated("a.xml", b"<a/>").unwrap();
+    let source = writer.finish().unwrap();
+    assert_eq!(first_entry(&source).1, 8);
+    let mut package = overlay(&source);
+    package.remove("mimetype").unwrap();
+    package
+        .add("mimetype", b"application/epub+zip".to_vec())
+        .unwrap();
+    let output = package.write().unwrap();
+    assert_eq!(first_entry(&output.bytes), (b"mimetype".to_vec(), 0, 0));
+    let mut written = open(&output.bytes);
+    assert_eq!(written.entry_names(), ["mimetype", "a.xml"]);
+    assert_eq!(
+        written.read("mimetype").unwrap().as_deref(),
+        Some(&b"application/epub+zip"[..])
+    );
+}
+
 fn one_entry(name: &[u8], flags: u16, extra: &[u8]) -> Vec<u8> {
     use super::super::{put16, put32};
     let data = b"data";
