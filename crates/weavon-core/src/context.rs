@@ -1,6 +1,8 @@
 mod access;
 #[cfg(test)]
 mod diagnostic_tests;
+#[cfg(any(unix, windows))]
+mod file_source;
 mod files;
 mod host;
 mod lent;
@@ -34,6 +36,8 @@ pub use access::{
     Accounts, EntryAccess, Principal, UnixAccounts, UnixEntry, UnixGroup, WindowsAccount,
     WindowsAccounts, WindowsEntry, WindowsGrant,
 };
+#[cfg(any(unix, windows))]
+pub use file_source::FileByteSource;
 pub use files::{
     PureHost, canonicalize_real_path, is_safe_media_segment, open_regular_nofollow,
     read_real_file_limited, read_regular_nofollow_file, write_real_media_file,
