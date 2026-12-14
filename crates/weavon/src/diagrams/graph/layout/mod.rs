@@ -104,7 +104,7 @@ pub(crate) fn compute_layout(
     let rank = rank_nodes(count, &oriented);
     let ranks = insert_virtual_points(direction, sizes, &oriented, groups, &rank, limits)?;
     let place = order_layers(&ranks.layers, &ranks.chains);
-    let mut grid = assign_coordinates(direction, has_labels, &ranks.layers, &place);
+    let mut grid = assign_coordinates(direction, has_labels, &ranks.layers, &place, &ranks.chains);
     let mut group_order: Vec<usize> = (0..groups.len()).collect();
     group_order.sort_cold_by_key(|&index| groups.get(index).map_or(0, |g| g.depth));
     let nesting = Nesting::new(groups, count);
