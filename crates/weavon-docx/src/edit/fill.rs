@@ -12,7 +12,6 @@ mod render;
 mod tags;
 mod template;
 
-/// The source identifier of the locators of [`lint_docx_template`].
 const LINT_SOURCE: &str = "template.docx";
 
 /// A value of the data of a template fill.
@@ -245,8 +244,6 @@ pub fn fill_docx_template(
     publish(package.source, &package.index.revision, edits, limits)
 }
 
-/// Reads the tags of each template part of `package`. Returns the lint and
-/// each part that has a tag.
 fn read_template<'p>(
     package: &'p Package<'_>,
 ) -> (TemplateLint, Vec<(&'p PackagePart, template::PartTemplate)>) {
@@ -267,7 +264,7 @@ fn read_template<'p>(
         let mut found = Vec::new();
         let template =
             template::read_part(part, package.paragraphs(part), &mut lint.keys, &mut found);
-        found.sort_by_key(|found| found.at);
+        found.sort_by_key(|found| (found.paragraph_index, found.offset));
         lint.issues
             .extend(found.into_iter().map(|found| found.issue));
         if !template.is_empty() {

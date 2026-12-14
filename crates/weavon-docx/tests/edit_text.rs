@@ -116,7 +116,6 @@ fn block(number: u32) -> EditTarget {
     EditTarget::Block(NonZeroU32::new(number).unwrap())
 }
 
-/// Returns the locator and the text of each paragraph of `bytes`.
 fn texts(bytes: &[u8]) -> Vec<(String, String)> {
     index(bytes)
         .paragraphs
@@ -141,10 +140,6 @@ fn rows(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
         .collect()
 }
 
-/// Checks with the raw entries of both archives that each entry outside
-/// `modified_parts` has the local header, the data, and the data descriptor
-/// of the source entry at the same position. Returns the number of these
-/// entries.
 fn assert_raw_copies(source: &[u8], output: &DocxEditOutput) -> usize {
     let old = Archive::open(source, limits()).unwrap();
     let new = Archive::open(&output.bytes, limits()).unwrap();
@@ -199,8 +194,6 @@ fn a_para_id_edits_only_its_clause_also_after_a_clause_is_inserted_above() {
         ])
     );
 
-    // The anchor names the clause in a changed source, so a stale source
-    // SHA-256 does not refuse it.
     let inserted = fixture("text-repeated-clause-inserted.docx");
     let output = edit(
         &inserted,
@@ -554,7 +547,6 @@ fn an_empty_old_text_and_a_carriage_return_are_refused() {
     );
 }
 
-/// Returns each `.docx` file under `dir`, at any depth.
 fn docx_files(dir: &Path, files: &mut Vec<PathBuf>) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;

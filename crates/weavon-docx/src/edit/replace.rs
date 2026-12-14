@@ -9,8 +9,8 @@ use weavon_core::locator::Locator;
 use weavon_core::revision::Sha256Digest;
 
 use super::error::{DocxEditError, StaleAddress};
-use super::index::{DOCUMENT, Package, PackagePart, ParaIdMatch, PartKind};
-use super::publish::{DocxEditOutput, ExpectedText, PartEdit, TextScope, publish};
+use super::index::{DOCUMENT, DocxParagraph, Package, PackagePart, ParaIdMatch, PartKind};
+use super::publish::{DocxEditOutput, ExpectedText, Origin, PartEdit, TextScope, publish};
 
 /// The text parts that an [`EditTarget::WholeDocument`] edit searches.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -125,7 +125,7 @@ pub fn edit_docx_text(
         return Err(StaleAddress::SourceDigest { expected, actual }.into());
     }
     if let EditTarget::Part(path) = &edit.target {
-        package.part_position(path)?;
+        package.load_part(path)?;
     }
     let found = resolve(&package, &edit.target)?
         .into_iter()
@@ -148,22 +148,18 @@ pub fn edit_docx_text(
     publish(package.source, &package.index.revision, edits, limits)
 }
 
-/// A byte range of one part that an edit searches.
 struct Scope<'p> {
     part: &'p PackagePart,
     range: Range<usize>,
     text: TextScope,
 }
 
-/// The matches of an edit in one scope.
 struct Found<'p> {
     scope: Scope<'p>,
     run_text: RunText,
     plan: ReplacePlan,
 }
 
-/// Returns the scopes of `target`. The package must already hold the part
-/// of an [`EditTarget::Part`] target.
 fn resolve<'p>(
     package: &'p Package<'_>,
     target: &EditTarget,
@@ -249,8 +245,6 @@ fn part<'p>(package: &'p Package<'_>, path: &str) -> Result<&'p PackagePart, Doc
         })
 }
 
-/// Returns the matches of `edit` in `scope`, or `None` when the text does
-/// not occur in the scope.
 fn find<'p>(scope: Scope<'p>, edit: &TextEdit) -> Result<Option<Found<'p>>, DocxEditError> {
     let bytes = &scope.part.bytes;
     let run_text =
@@ -276,9 +270,6 @@ fn find<'p>(scope: Scope<'p>, edit: &TextEdit) -> Result<Option<Found<'p>>, Docx
     }
 }
 
-/// Returns the locator of each paragraph with a match, once each, in
-/// document order. A match belongs to the innermost paragraph that holds the
-/// piece where the match starts.
 fn candidates(package: &Package<'_>, found: &[Found<'_>]) -> Vec<Locator> {
     let mut candidates: Vec<Locator> = Vec::new();
     for found in found {
@@ -288,12 +279,7 @@ fn candidates(package: &Package<'_>, found: &[Found<'_>]) -> Vec<Locator> {
             let Some(piece) = pieces.iter().find(|p| p.text.contains(&matched.start)) else {
                 continue;
             };
-            let at = piece.xml_bytes.start;
-            let paragraph = paragraphs
-                .iter()
-                .filter(|paragraph| paragraph.xml_range.contains(&at))
-                .max_by_key(|paragraph| paragraph.xml_range.start);
-            if let Some(paragraph) = paragraph
+            if let Some(paragraph) = innermost_paragraph(paragraphs, piece.xml_bytes.start)
                 && !candidates.contains(&paragraph.locator)
             {
                 candidates.push(paragraph.locator.clone());
@@ -303,8 +289,13 @@ fn candidates(package: &Package<'_>, found: &[Found<'_>]) -> Vec<Locator> {
     candidates
 }
 
-/// Returns the new bytes of the part of `found`, and the text that the check
-/// before publish expects in its scope.
+fn innermost_paragraph(paragraphs: &[DocxParagraph], at: usize) -> Option<&DocxParagraph> {
+    paragraphs
+        .iter()
+        .filter(|paragraph| paragraph.xml_range.contains(&at))
+        .max_by_key(|paragraph| paragraph.xml_range.start)
+}
+
 fn part_edit<'p>(
     package: &'p Package<'_>,
     found: Found<'p>,
@@ -334,7 +325,7 @@ fn part_edit<'p>(
         base_bytes: &scope.part.bytes,
         base,
         bytes,
-        origins: (0..base.len()).map(Some).collect(),
+        origins: (0..base.len()).map(Origin::Source).collect(),
         expected: vec![ExpectedText {
             scope: scope.text,
             text: expected,

@@ -7,6 +7,7 @@ use weavon_archive::zip::ArchiveError;
 
 use super::super::error::DocxEditError;
 use super::super::index::{DocxParagraph, PackagePart};
+use super::super::publish::Origin;
 use super::super::scan::{NodeKind, scan_part};
 use super::tags::{Tag, TagKind};
 use super::template::{Item, PartTemplate, Section, Shape, Unit};
@@ -14,26 +15,20 @@ use super::{DataProblem, MissingKeyPolicy, TemplateValue};
 
 type Map = BTreeMap<String, TemplateValue>;
 
-/// The characters of the sentinels that stand for tags while a unit
-/// renders. They are private use characters, and a unit or a value with one
-/// of them cannot render.
 const SHARED_START: char = '\u{F0001}';
 const SHARED_END: char = '\u{F0002}';
 const OWN_START: char = '\u{F0003}';
 const OWN_END: char = '\u{F0004}';
 const SENTINELS: [char; 4] = [SHARED_START, SHARED_END, OWN_START, OWN_END];
 
-/// The sentinel of each tag with the same text.
 fn shared(at: usize) -> String {
     format!("{SHARED_START}{at}{SHARED_END}")
 }
 
-/// The sentinel of one tag of a unit.
 fn own(at: usize) -> String {
     format!("{OWN_START}{at}{OWN_END}")
 }
 
-/// How many times a section renders its body.
 enum Pass<'d> {
     Skip,
     Once,
@@ -41,21 +36,13 @@ enum Pass<'d> {
     Each(&'d [Map]),
 }
 
-/// What the render of a unit does with one tag.
 enum Action {
-    /// Write the text in place of the tag.
     Value(String),
-    /// Remove the tag.
     Remove,
-    /// Remove the tag, the tag at this position, and the text between them.
-    Span(usize),
-    /// Nothing, because a [`Action::Span`] removes the tag.
-    Drop,
+    RemoveThrough { close: usize },
+    InsideSpan,
 }
 
-/// Renders the items of `template` in `part` with `data`. Returns the new
-/// part and, for each of its paragraphs, the position of its source
-/// paragraph. A part larger than `limit` bytes is an error.
 pub(super) fn render_part(
     part: &PackagePart,
     paragraphs: &[DocxParagraph],
@@ -63,7 +50,7 @@ pub(super) fn render_part(
     data: &Map,
     missing: MissingKeyPolicy,
     limit: u64,
-) -> Result<(Vec<u8>, Vec<Option<usize>>), DocxEditError> {
+) -> Result<(Vec<u8>, Vec<Origin>), DocxEditError> {
     let mut renderer = Renderer {
         part,
         paragraphs,
@@ -88,14 +75,12 @@ struct Renderer<'t> {
     part: &'t PackagePart,
     paragraphs: &'t [DocxParagraph],
     template: &'t PartTemplate,
-    /// The start of each paragraph of the part, in document order.
     starts: Vec<usize>,
     missing: MissingKeyPolicy,
-    /// The bytes and the passes that the render can still make.
     budget: u64,
     limit: u64,
     out: Vec<u8>,
-    origins: Vec<Option<usize>>,
+    origins: Vec<Origin>,
 }
 
 impl<'t> Renderer<'t> {
@@ -150,7 +135,6 @@ impl<'t> Renderer<'t> {
         rendered
     }
 
-    /// Writes the bytes of `range` of the part.
     fn copy(&mut self, range: Range<usize>) -> Result<(), DocxEditError> {
         let bytes = self.part.bytes.get(range.clone()).ok_or_else(|| {
             DocxEditError::verify(Some(&self.part.path), "a copied range is not in the part")
@@ -161,11 +145,10 @@ impl<'t> Renderer<'t> {
         Ok(())
     }
 
-    /// Records the paragraphs that start in `range` of the part.
     fn add_origins(&mut self, range: Range<usize>) {
         let first = self.starts.partition_point(|&start| start < range.start);
         let end = self.starts.partition_point(|&start| start < range.end);
-        self.origins.extend((first..end).map(Some));
+        self.origins.extend((first..end).map(Origin::Source));
     }
 
     fn charge(&mut self, bytes: usize) -> Result<(), DocxEditError> {
@@ -198,9 +181,6 @@ impl<'t> Renderer<'t> {
         Ok(())
     }
 
-    /// Returns what the render of `unit` does with each of its tags. Each
-    /// value comes from the scope at its tag, so a variable in an inline
-    /// section with a map reads the map first.
     fn actions(&self, unit: &Unit, scope: &mut Vec<&Map>) -> Result<Vec<Action>, DocxEditError> {
         let depth = scope.len();
         let mut actions = Vec::with_capacity(unit.tags.len());
@@ -208,25 +188,24 @@ impl<'t> Renderer<'t> {
         let mut skip_to: Option<usize> = None;
         for (at, tag) in unit.tags.iter().enumerate() {
             if let Some(close) = skip_to {
-                actions.push(Action::Drop);
+                actions.push(Action::InsideSpan);
                 if at >= close {
                     skip_to = None;
                 }
                 continue;
             }
-            let inline = unit
-                .sections
-                .get(at)
-                .copied()
-                .flatten()
+            let inline = tag
+                .section
                 .and_then(|section| self.template.sections.get(section))
                 .filter(|section| section.shape == Shape::Inline);
             let action = match (tag.kind, inline) {
                 (TagKind::Variable, _) => Action::Value(self.variable(scope, unit, tag)?),
                 (TagKind::Open { .. }, Some(section)) => match self.pass(scope, section, true)? {
                     Pass::Skip => {
-                        skip_to = Some(section.close.1);
-                        Action::Span(section.close.1)
+                        skip_to = Some(section.close.tag);
+                        Action::RemoveThrough {
+                            close: section.close.tag,
+                        }
                     }
                     Pass::Once => {
                         pushed.push(false);
@@ -263,7 +242,7 @@ impl<'t> Renderer<'t> {
     ) -> Result<Pass<'d>, DocxEditError> {
         let value = lookup(scope, &section.name);
         if value.is_none() && self.missing == MissingKeyPolicy::Error {
-            let unit = self.unit_at(section.open.0)?;
+            let unit = self.unit_at(section.open.unit)?;
             return Err(self.data_error(unit, &section.name, DataProblem::Missing));
         }
         let truthy = value.is_some_and(|value| match value {
@@ -283,7 +262,7 @@ impl<'t> Renderer<'t> {
         match value {
             Some(TemplateValue::Map(map)) => Ok(Pass::With(map)),
             Some(TemplateValue::List(_)) if inline => {
-                let unit = self.unit_at(section.open.0)?;
+                let unit = self.unit_at(section.open.unit)?;
                 Err(self.data_error(unit, &section.name, DataProblem::InlineList))
             }
             Some(TemplateValue::List(list)) => Ok(Pass::Each(list)),
@@ -318,7 +297,7 @@ impl<'t> Renderer<'t> {
     }
 
     fn data_error(&self, unit: &Unit, key: &str, problem: DataProblem) -> DocxEditError {
-        match self.paragraphs.get(unit.block) {
+        match self.paragraphs.get(unit.paragraph_index) {
             Some(paragraph) => DocxEditError::TemplateData {
                 key: key.to_owned(),
                 locator: paragraph.locator.clone(),
@@ -347,8 +326,6 @@ impl<'t> Renderer<'t> {
     }
 }
 
-/// Returns the value of the dotted key `name`. The first segment comes
-/// from the innermost map of the scope that has it.
 fn lookup<'d>(scope: &[&'d Map], name: &str) -> Option<&'d TemplateValue> {
     let mut segments = name.split('.');
     let first = segments.next()?;
@@ -362,10 +339,6 @@ fn lookup<'d>(scope: &[&'d Map], name: &str) -> Option<&'d TemplateValue> {
     Some(value)
 }
 
-/// Fills the tags of the `w:p` element `fragment` of `unit`.
-///
-/// Each tag first becomes a sentinel of its own, so that each later step
-/// matches exactly one place and never matches the text of a value.
 fn fill_unit(fragment: Vec<u8>, unit: &Unit, actions: &[Action]) -> Result<Vec<u8>, String> {
     let tag_text = |tag: &Tag| unit.text.get(tag.text.clone()).unwrap_or_default();
     let mut texts: Vec<&str> = Vec::new();
@@ -384,7 +357,7 @@ fn fill_unit(fragment: Vec<u8>, unit: &Unit, actions: &[Action]) -> Result<Vec<u
         fragment = renumber(&fragment, &shared(at), owners.map(|(tag, _)| own(tag)))?;
     }
     for (at, action) in actions.iter().enumerate() {
-        if let Action::Span(close) = action {
+        if let Action::RemoveThrough { close } = action {
             let run_text = extract(&fragment)?;
             let (open, close) = (own(at), own(*close));
             let text = run_text.text();
@@ -402,7 +375,7 @@ fn fill_unit(fragment: Vec<u8>, unit: &Unit, actions: &[Action]) -> Result<Vec<u
         let new = match action {
             Action::Value(value) => value.as_str(),
             Action::Remove => "",
-            Action::Span(_) | Action::Drop => continue,
+            Action::RemoveThrough { .. } | Action::InsideSpan => continue,
         };
         fragment = replace(fragment, &own(at), new, false)?;
     }
@@ -413,17 +386,16 @@ fn fill_unit(fragment: Vec<u8>, unit: &Unit, actions: &[Action]) -> Result<Vec<u
     Ok(fragment)
 }
 
-/// Returns the text that `unit` has after the render of `actions`.
 fn expected_text(unit: &Unit, actions: &[Action]) -> String {
     let text = unit.text.as_str();
     let mut out = String::new();
     let mut at = 0;
     for (tag, action) in unit.tags.iter().zip(actions) {
         let (new, end) = match action {
-            Action::Drop => continue,
+            Action::InsideSpan => continue,
             Action::Value(value) => (value.as_str(), tag.text.end),
             Action::Remove => ("", tag.text.end),
-            Action::Span(close) => {
+            Action::RemoveThrough { close } => {
                 let end = unit
                     .tags
                     .get(*close)
@@ -443,8 +415,6 @@ fn extract(fragment: &[u8]) -> Result<RunText, String> {
     extract_run_text(fragment, 0..fragment.len(), Dialect::Word).map_err(|error| error.to_string())
 }
 
-/// Replaces `old` with `new` in the run text of `fragment`. A text that
-/// does not occur changes nothing.
 fn replace(fragment: Vec<u8>, old: &str, new: &str, all: bool) -> Result<Vec<u8>, String> {
     let run_text = extract(&fragment)?;
     apply(&run_text, fragment, old, new, all)
@@ -467,10 +437,6 @@ fn apply(
     }
 }
 
-/// Replaces each occurrence of the sentinel `from` in `fragment` with the
-/// next item of `to`. The sentinel is character data of a text element, so
-/// a byte replacement keeps the XML. The count of occurrences must be the
-/// count of `to`.
 fn renumber(
     fragment: &[u8],
     from: &str,
@@ -498,12 +464,11 @@ fn renumber(
 
 /// Makes the rendered part valid for Word. A table with no row goes away,
 /// and a cell whose last block is not a paragraph gets an empty paragraph.
-/// Each new paragraph has no origin.
 fn repair(
     bytes: Vec<u8>,
-    origins: Vec<Option<usize>>,
+    origins: Vec<Origin>,
     path: &str,
-) -> Result<(Vec<u8>, Vec<Option<usize>>), DocxEditError> {
+) -> Result<(Vec<u8>, Vec<Origin>), DocxEditError> {
     let rescan = |bytes: &[u8]| {
         scan_part(bytes).map_err(|error| {
             DocxEditError::verify(
@@ -518,9 +483,10 @@ fn repair(
     let tree = rescan(&bytes)?;
     let mut has_row = vec![false; tree.nodes.len()];
     for node in &tree.nodes {
-        if let (NodeKind::Row, Some(slot)) =
-            (node.kind, node.parent.and_then(|p| has_row.get_mut(p)))
-        {
+        if let (NodeKind::Row, Some(slot)) = (
+            node.kind,
+            node.enclosing_node.and_then(|p| has_row.get_mut(p)),
+        ) {
             *slot = true;
         }
     }
@@ -552,7 +518,9 @@ fn repair(
     let mut last_block: Vec<Option<NodeKind>> = vec![None; tree.nodes.len()];
     for node in &tree.nodes {
         if matches!(node.kind, NodeKind::Paragraph | NodeKind::Table)
-            && let Some(slot) = node.parent.and_then(|parent| last_block.get_mut(parent))
+            && let Some(slot) = node
+                .enclosing_node
+                .and_then(|parent| last_block.get_mut(parent))
         {
             *slot = Some(node.kind);
         }
@@ -587,7 +555,7 @@ fn repair(
                 "a new paragraph has no place",
             ));
         }
-        origins.insert(position, None);
+        origins.insert(position, Origin::New);
         added += 1;
     }
     let bytes = if splices.is_empty() {

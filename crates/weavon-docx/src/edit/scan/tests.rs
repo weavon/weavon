@@ -6,7 +6,7 @@ fn kinds(part: &str) -> Vec<(NodeKind, &str, Option<usize>)> {
     let tree = scan_part(part.as_bytes()).unwrap();
     tree.nodes
         .iter()
-        .map(|node| (node.kind, &part[node.range.clone()], node.parent))
+        .map(|node| (node.kind, &part[node.range.clone()], node.enclosing_node))
         .collect()
 }
 
@@ -52,7 +52,7 @@ fn content_and_name_ranges_bound_the_element() {
     assert_eq!(&part[full.name.clone()], "w:tc");
     let empty = &tree.nodes[1];
     assert_eq!(empty.content, empty.range.end..empty.range.end);
-    assert_eq!(full.holder, empty.holder);
+    assert_eq!(full.parent_element_start, empty.parent_element_start);
 }
 
 #[test]

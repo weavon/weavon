@@ -11,7 +11,6 @@ use super::SEGMENTATION_VERSION;
 use super::error::DocxEditError;
 use super::scan::{PartTree, ScanError, scan_part};
 
-/// The path of the main document part.
 pub(super) const DOCUMENT: &str = "word/document.xml";
 
 /// One `w:p` paragraph of a text part.
@@ -130,7 +129,6 @@ pub fn index_docx(
     Package::open(bytes, source_id, limits).map(|package| package.index)
 }
 
-/// The kinds of text parts, in the order of the index.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum PartKind {
     Document,
@@ -139,13 +137,10 @@ pub(super) enum PartKind {
     Footnotes,
     Endnotes,
     Comments,
-    /// A part that an edit names and that is not a text part.
     Other,
 }
 
 impl PartKind {
-    /// Returns the kind of a text part, and the number of a header or a
-    /// footer.
     fn of_path(path: &str) -> Option<(Self, Option<u64>)> {
         let numbered = |prefix: &str| {
             let middle = path.strip_prefix(prefix)?.strip_suffix(".xml")?;
@@ -163,18 +158,14 @@ impl PartKind {
     }
 }
 
-/// The bytes and the elements of one part of a [`Package`].
 pub(super) struct PackagePart {
     pub(super) kind: PartKind,
     pub(super) path: String,
     pub(super) bytes: Vec<u8>,
     pub(super) tree: PartTree,
-    /// The paragraphs of the part in [`DocxIndex::paragraphs`].
-    pub(super) paragraphs: Range<usize>,
+    pub(super) index_range: Range<usize>,
 }
 
-/// A DOCX package with the bytes, the elements, and the paragraphs of its
-/// text parts.
 pub(super) struct Package<'a> {
     pub(super) source: &'a [u8],
     pub(super) index: DocxIndex,
@@ -183,7 +174,6 @@ pub(super) struct Package<'a> {
 }
 
 impl<'a> Package<'a> {
-    /// Reads the text parts of `bytes`.
     pub(super) fn open(
         bytes: &'a [u8],
         source_id: &str,
@@ -225,20 +215,17 @@ impl<'a> Package<'a> {
         Ok(package)
     }
 
-    /// Returns the position in [`Package::parts`] of part `path`. Reads a
-    /// part that is not a text part when the package has it.
-    pub(super) fn part_position(&mut self, path: &str) -> Result<usize, DocxEditError> {
+    pub(super) fn load_part(&mut self, path: &str) -> Result<usize, DocxEditError> {
         match self.parts.iter().position(|part| part.path == path) {
             Some(position) => Ok(position),
             None => self.read_part(PartKind::Other, path.to_owned()),
         }
     }
 
-    /// Returns the paragraphs of `part`.
     pub(super) fn paragraphs(&self, part: &PackagePart) -> &[DocxParagraph] {
         self.index
             .paragraphs
-            .get(part.paragraphs.clone())
+            .get(part.index_range.clone())
             .unwrap_or_default()
     }
 
@@ -254,14 +241,12 @@ impl<'a> Package<'a> {
             path,
             bytes,
             tree,
-            paragraphs,
+            index_range: paragraphs,
         });
         Ok(self.parts.len() - 1)
     }
 }
 
-/// Reads the elements and the paragraphs of the part `path` with the bytes
-/// `bytes`.
 pub(super) fn index_part(
     source_id: &str,
     path: &str,
@@ -301,8 +286,6 @@ pub(super) fn index_part(
     Ok((tree, paragraphs))
 }
 
-/// Returns the locator of block `block` of part `part` of the source
-/// `source_id`.
 pub(super) fn block_locator(
     source_id: &str,
     part: &str,

@@ -9,8 +9,6 @@ const WORD_URIS: [&str; 2] = [
 const COMPATIBILITY_URI: &str = "http://schemas.openxmlformats.org/markup-compatibility/2006";
 const WORD_2010_URI: &str = "http://schemas.microsoft.com/office/word/2010/wordml";
 
-/// The namespaces that the scan tells apart. A prefix that no declaration
-/// binds keeps its usual namespace, as in `weavon_archive::ooxml`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Namespace {
     Word,
@@ -39,16 +37,11 @@ impl Namespace {
     }
 }
 
-/// The elements of a WordprocessingML part that an edit addresses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum NodeKind {
-    /// `w:p`
     Paragraph,
-    /// `w:tbl`
     Table,
-    /// `w:tr`
     Row,
-    /// `w:tc`
     Cell,
 }
 
@@ -64,63 +57,42 @@ impl NodeKind {
     }
 }
 
-/// One element of a [`PartTree`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Node {
     pub(super) kind: NodeKind,
-    /// The element, from the `<` of its start tag to the `>` of its end tag.
     pub(super) range: Range<usize>,
-    /// The bytes between the start tag and the end tag. An empty element has
-    /// an empty range at its end.
     pub(super) content: Range<usize>,
-    /// The qualified name in the start tag.
     pub(super) name: Range<usize>,
-    /// The index of the nearest node that holds this node.
-    pub(super) parent: Option<usize>,
-    /// The start of the element that directly holds this element, or
-    /// `usize::MAX` for the root element. Two nodes with the same holder are
-    /// siblings.
-    pub(super) holder: usize,
-    /// The `w14:paraId` of a paragraph, when it has 8 hexadecimal digits.
+    pub(super) enclosing_node: Option<usize>,
+    pub(super) parent_element_start: Option<usize>,
     pub(super) para_id: Option<u32>,
 }
 
-/// The paragraphs, tables, rows, and cells of a part, in the order of their
-/// start tags.
-///
-/// The scan skips the content of `mc:Fallback`, `w:del`, and `w:moveFrom`,
-/// as `weavon_archive::ooxml::Dialect::Word` does. A paragraph inside a text
-/// box is a node, and its range is inside the range of the paragraph that
-/// holds the text box.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(super) struct PartTree {
     pub(super) nodes: Vec<Node>,
 }
 
 impl PartTree {
-    /// Returns the paragraphs in document order. The position of a paragraph
-    /// in this sequence, plus one, is its block number.
     pub(super) fn paragraphs(&self) -> impl Iterator<Item = &Node> {
         self.nodes
             .iter()
             .filter(|node| node.kind == NodeKind::Paragraph)
     }
 
-    /// Returns the nearest node of kind `kind` that holds node `index`.
     pub(super) fn ancestor(&self, index: usize, kind: NodeKind) -> Option<usize> {
-        let mut at = self.nodes.get(index)?.parent;
+        let mut at = self.nodes.get(index)?.enclosing_node;
         while let Some(parent) = at {
             let node = self.nodes.get(parent)?;
             if node.kind == kind {
                 return Some(parent);
             }
-            at = node.parent;
+            at = node.enclosing_node;
         }
         None
     }
 }
 
-/// A fault in the bytes of a part.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct ScanError {
     pub(super) offset: usize,
@@ -136,7 +108,6 @@ struct Open<'s> {
     skipped: bool,
 }
 
-/// Reads the [`PartTree`] of `part`, which must be UTF-8 and well-formed XML.
 pub(super) fn scan_part(part: &[u8]) -> Result<PartTree, ScanError> {
     let source = std::str::from_utf8(part).map_err(|error| ScanError {
         offset: error.valid_up_to(),
@@ -175,8 +146,8 @@ pub(super) fn scan_part(part: &[u8]) -> Result<PartTree, ScanError> {
                         range: start..end,
                         content: end..end,
                         name: start + 1..start + 1 + qname.len(),
-                        parent: stack.iter().rev().find_map(|open| open.node),
-                        holder: stack.last().map_or(usize::MAX, |open| open.start),
+                        enclosing_node: stack.iter().rev().find_map(|open| open.node),
+                        parent_element_start: stack.last().map(|open| open.start),
                         para_id: (kind == NodeKind::Paragraph)
                             .then(|| para_id(&bindings, &attributes))
                             .flatten(),
@@ -243,9 +214,6 @@ fn fault(offset: usize, detail: &'static str) -> ScanError {
     ScanError { offset, detail }
 }
 
-/// Adds the namespace declarations of a start tag to `bindings`, and
-/// returns its other attributes. A declaration with a reference in its
-/// value binds a namespace that the scan does not tell apart.
 fn bind<'s>(
     body: &'s str,
     name: &str,
@@ -276,7 +244,6 @@ fn resolve<'n>(bindings: &[(&str, &str)], qname: &'n str) -> (Namespace, &'n str
     (namespace, local)
 }
 
-/// Reads a `w14:paraId` value of 8 hexadecimal digits.
 fn para_id(bindings: &[(&str, &str)], attributes: &[Attribute<'_>]) -> Option<u32> {
     let value = attributes.iter().find_map(|attribute| {
         (attribute.name.contains(':')

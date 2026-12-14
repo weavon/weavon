@@ -1,42 +1,29 @@
 use std::ops::Range;
 
-/// The kind of a tag.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum TagKind {
-    /// `{{name}}`
     Variable,
-    /// `{{#name}}`, or `{{^name}}` when `inverted`.
     Open { inverted: bool },
-    /// `{{/name}}`
     Close,
 }
 
-/// One valid tag in the text of a unit.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Tag {
     pub(super) kind: TagKind,
-    /// The key, for example `client.name`.
     pub(super) name: String,
-    /// The tag in the unit text, from the `{{` to the `}}`.
     pub(super) text: Range<usize>,
-    /// The paragraph of the unit that holds the tag. A text box paragraph
-    /// has its own segment.
     pub(super) segment: usize,
+    pub(super) section: Option<usize>,
 }
 
-/// The tags of the text of a unit.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(super) struct Tokens {
     pub(super) tags: Vec<Tag>,
-    /// Each tag that is not valid, with its start in the unit text.
     pub(super) invalid: Vec<(usize, String)>,
 }
 
-/// The most characters of an unterminated tag that an issue shows.
-const SHOWN: usize = 40;
+const MAX_SHOWN_CHARS: usize = 40;
 
-/// Reads the tags of `text`. `segments` are the ranges of the text of each
-/// paragraph of the unit, in order. A tag cannot cross the end of a segment.
 pub(super) fn tokenize(text: &str, segments: &[Range<usize>]) -> Tokens {
     let mut tokens = Tokens::default();
     for (segment, range) in segments.iter().enumerate() {
@@ -46,7 +33,7 @@ pub(super) fn tokenize(text: &str, segments: &[Range<usize>]) -> Tokens {
                 let rest = text.get(start..range.end).unwrap_or_default();
                 let shown = rest
                     .char_indices()
-                    .nth(SHOWN)
+                    .nth(MAX_SHOWN_CHARS)
                     .map_or(rest.len(), |(at, _)| at);
                 tokens
                     .invalid
@@ -61,6 +48,7 @@ pub(super) fn tokenize(text: &str, segments: &[Range<usize>]) -> Tokens {
                     name: name.to_owned(),
                     text: start..end,
                     segment,
+                    section: None,
                 }),
                 None => tokens.invalid.push((start, whole.to_owned())),
             }
@@ -76,7 +64,6 @@ fn find(text: &str, needle: &str, range: Range<usize>) -> Option<usize> {
         .map(|at| range.start + at)
 }
 
-/// Reads the inside of a tag.
 fn parse(inside: &str) -> Option<(TagKind, &str)> {
     let inside = inside.trim();
     let (kind, name) = match inside.as_bytes().first()? {

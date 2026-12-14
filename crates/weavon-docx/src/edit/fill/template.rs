@@ -8,69 +8,52 @@ use super::super::scan::{NodeKind, PartTree};
 use super::tags::{Tag, TagKind, tokenize};
 use super::{TemplateIssue, TemplateIssueKind};
 
-/// The most sections that can hold one another.
 const MAX_NESTING: usize = 64;
 
-/// An outermost paragraph with tags. The paragraphs of its text boxes
-/// belong to it.
 #[derive(Debug)]
 pub(super) struct Unit {
-    /// The `w:p` element in the part.
     pub(super) range: Range<usize>,
-    /// The position of the paragraph in the part.
-    pub(super) block: usize,
+    pub(super) paragraph_index: usize,
     pub(super) text: String,
     pub(super) tags: Vec<Tag>,
-    /// The section of each open and close tag, by the position of the tag.
-    pub(super) sections: Vec<Option<usize>>,
     node: usize,
-    /// The text is one tag and white space.
     lone: bool,
 }
 
-/// Where the tags of a section are.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Shape {
-    /// Both tags are in one unit.
     Inline,
-    /// The tags are in rows of one table, and the section repeats the rows.
     Rows,
-    /// Each tag is alone in a paragraph, and the section repeats the content
-    /// between the two paragraphs.
     Paragraphs,
 }
 
-/// A paired `{{#name}}` or `{{^name}}` and `{{/name}}`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct TagAt {
+    pub(super) unit: usize,
+    pub(super) tag: usize,
+}
+
 #[derive(Debug)]
 pub(super) struct Section {
     pub(super) name: String,
     pub(super) inverted: bool,
     pub(super) shape: Shape,
-    /// The unit and the tag position of the open tag.
-    pub(super) open: (usize, usize),
-    /// The unit and the tag position of the close tag.
-    pub(super) close: (usize, usize),
-    /// The bytes that the section takes the place of.
+    pub(super) open: TagAt,
+    pub(super) close: TagAt,
     pub(super) extent: Range<usize>,
-    /// The bytes that the section repeats.
     pub(super) body: Range<usize>,
 }
 
-/// A part of the content that a fill renders.
 #[derive(Debug)]
 pub(super) enum Item {
-    /// A unit outside the tag paragraphs of a section.
     Unit(usize),
-    /// A section in rows or paragraphs, with the items of its body.
     Section { section: usize, items: Vec<Item> },
 }
 
-/// The tags of one part.
 #[derive(Debug, Default)]
 pub(super) struct PartTemplate {
     pub(super) units: Vec<Unit>,
     pub(super) sections: Vec<Section>,
-    /// The items of the part, in document order.
     pub(super) items: Vec<Item>,
 }
 
@@ -80,15 +63,12 @@ impl PartTemplate {
     }
 }
 
-/// An issue with its place in the part, so that issues sort in document
-/// order.
 pub(super) struct Found {
-    pub(super) at: (usize, usize),
+    pub(super) paragraph_index: usize,
+    pub(super) offset: usize,
     pub(super) issue: TemplateIssue,
 }
 
-/// Reads the tags of `part`, and adds each key to `keys` and each issue to
-/// `issues`. `paragraphs` are the paragraphs of the part in the index.
 pub(super) fn read_part(
     part: &PackagePart,
     paragraphs: &[DocxParagraph],
@@ -100,9 +80,10 @@ pub(super) fn read_part(
         ..PartTemplate::default()
     };
     let mut report = |unit: &Unit, offset: usize, kind: TemplateIssueKind| {
-        if let Some(paragraph) = paragraphs.get(unit.block) {
+        if let Some(paragraph) = paragraphs.get(unit.paragraph_index) {
             issues.push(Found {
-                at: (unit.block, offset),
+                paragraph_index: unit.paragraph_index,
+                offset,
                 issue: TemplateIssue {
                     locator: paragraph.locator.clone(),
                     kind,
@@ -112,10 +93,10 @@ pub(super) fn read_part(
     };
     let pairs = pair(&template.units, &mut report);
     for (open, close) in pairs {
-        let Some(open_unit) = template.units.get(open.0) else {
+        let Some(open_unit) = template.units.get(open.unit) else {
             continue;
         };
-        let Some(tag) = open_unit.tags.get(open.1) else {
+        let Some(tag) = open_unit.tags.get(open.tag) else {
             continue;
         };
         let placed = place(&part.tree, &template.units, open, close);
@@ -138,13 +119,13 @@ pub(super) fn read_part(
             extent,
             body,
         });
-        for (unit, at) in [open, close] {
-            if let Some(slot) = template
+        for at in [open, close] {
+            if let Some(tag) = template
                 .units
-                .get_mut(unit)
-                .and_then(|unit| unit.sections.get_mut(at))
+                .get_mut(at.unit)
+                .and_then(|unit| unit.tags.get_mut(at.tag))
             {
-                *slot = Some(section);
+                tag.section = Some(section);
             }
         }
     }
@@ -152,8 +133,8 @@ pub(super) fn read_part(
     template.items = items;
     for section in misplaced {
         if let Some(section) = template.sections.get(section)
-            && let Some(unit) = template.units.get(section.open.0)
-            && let Some(tag) = unit.tags.get(section.open.1)
+            && let Some(unit) = template.units.get(section.open.unit)
+            && let Some(tag) = unit.tags.get(section.open.tag)
         {
             let name = section.name.clone();
             report(unit, tag.text.start, TemplateIssueKind::Placement { name });
@@ -162,7 +143,6 @@ pub(super) fn read_part(
     template
 }
 
-/// Reads the units of `part` that have `{{`, with their tags.
 fn read_units(
     part: &PackagePart,
     paragraphs: &[DocxParagraph],
@@ -191,7 +171,8 @@ fn read_units(
         for (offset, tag) in tokens.invalid {
             if let Some(paragraph) = indexed {
                 issues.push(Found {
-                    at: (at, offset),
+                    paragraph_index: at,
+                    offset,
                     issue: TemplateIssue {
                         locator: paragraph.locator.clone(),
                         kind: TemplateIssueKind::InvalidTag { tag },
@@ -209,8 +190,7 @@ fn read_units(
         };
         units.push(Unit {
             range: element.range.clone(),
-            block: at,
-            sections: vec![None; tokens.tags.len()],
+            paragraph_index: at,
             tags: tokens.tags,
             text,
             node,
@@ -220,8 +200,6 @@ fn read_units(
     units
 }
 
-/// Returns the text of each paragraph of a unit. The run text puts one
-/// `\n` between two paragraphs, outside each piece.
 fn segments(run_text: &weavon_archive::ooxml::RunText) -> Vec<Range<usize>> {
     let mut segments: Vec<Range<usize>> = Vec::new();
     for piece in run_text.pieces() {
@@ -233,26 +211,25 @@ fn segments(run_text: &weavon_archive::ooxml::RunText) -> Vec<Range<usize>> {
     segments
 }
 
-/// Pairs the section tags of the units in document order, and reports each
-/// tag that has no pair.
 fn pair(
     units: &[Unit],
     report: &mut impl FnMut(&Unit, usize, TemplateIssueKind),
-) -> Vec<((usize, usize), (usize, usize))> {
+) -> Vec<(TagAt, TagAt)> {
     let mut pairs = Vec::new();
-    let mut open: Vec<(usize, usize)> = Vec::new();
+    let mut open: Vec<TagAt> = Vec::new();
     for (u, unit) in units.iter().enumerate() {
         for (t, tag) in unit.tags.iter().enumerate() {
+            let at = TagAt { unit: u, tag: t };
             match tag.kind {
                 TagKind::Variable => {}
-                TagKind::Open { .. } => open.push((u, t)),
+                TagKind::Open { .. } => open.push(at),
                 TagKind::Close => {
                     let top = open.pop();
                     let top_name = top
-                        .and_then(|(u, t)| units.get(u)?.tags.get(t))
+                        .and_then(|top| units.get(top.unit)?.tags.get(top.tag))
                         .map(|tag| tag.name.as_str());
                     match (top, top_name) {
-                        (Some(top), Some(name)) if name == tag.name => pairs.push((top, (u, t))),
+                        (Some(top), Some(name)) if name == tag.name => pairs.push((top, at)),
                         (Some(_), Some(name)) => {
                             let kind = TemplateIssueKind::Mismatched {
                                 open: name.to_owned(),
@@ -273,9 +250,9 @@ fn pair(
             }
         }
     }
-    for (u, t) in open {
-        if let Some(unit) = units.get(u)
-            && let Some(tag) = unit.tags.get(t)
+    for at in open {
+        if let Some(unit) = units.get(at.unit)
+            && let Some(tag) = unit.tags.get(at.tag)
         {
             let name = tag.name.clone();
             report(unit, tag.text.start, TemplateIssueKind::Unclosed { name });
@@ -284,17 +261,15 @@ fn pair(
     pairs
 }
 
-/// Returns the shape, the extent, and the body of a section, or `None` when
-/// its tags are not in one of the places of a [`Shape`].
 fn place(
     tree: &PartTree,
     units: &[Unit],
-    open: (usize, usize),
-    close: (usize, usize),
+    open: TagAt,
+    close: TagAt,
 ) -> Option<(Shape, Range<usize>, Range<usize>)> {
-    let (first, last) = (units.get(open.0)?, units.get(close.0)?);
-    if open.0 == close.0 {
-        let same_segment = first.tags.get(open.1)?.segment == first.tags.get(close.1)?.segment;
+    let (first, last) = (units.get(open.unit)?, units.get(close.unit)?);
+    if open.unit == close.unit {
+        let same_segment = first.tags.get(open.tag)?.segment == first.tags.get(close.tag)?.segment;
         return same_segment.then(|| (Shape::Inline, first.range.clone(), first.range.clone()));
     }
     let row = |unit: &Unit| tree.ancestor(unit.node, NodeKind::Row);
@@ -308,21 +283,25 @@ fn place(
     {
         let (a, b) = (tree.nodes.get(a)?, tree.nodes.get(b)?);
         let extent = a.range.start..b.range.end;
-        return (a.holder == b.holder).then(|| (Shape::Rows, extent.clone(), extent));
+        return (a.parent_element_start == b.parent_element_start)
+            .then(|| (Shape::Rows, extent.clone(), extent));
     }
     let (a, b) = (tree.nodes.get(first.node)?, tree.nodes.get(last.node)?);
-    (first.lone && last.lone && a.holder == b.holder).then_some((
+    (first.lone && last.lone && a.parent_element_start == b.parent_element_start).then_some((
         Shape::Paragraphs,
         first.range.start..last.range.end,
         first.range.end..last.range.start,
     ))
 }
 
-/// One section or unit, ready to nest by its bytes.
 struct Entry {
     range: Range<usize>,
-    section: Option<usize>,
-    unit: usize,
+    kind: EntryKind,
+}
+
+enum EntryKind {
+    Section(usize),
+    Unit(usize),
 }
 
 struct Frame {
@@ -332,15 +311,12 @@ struct Frame {
     items: Vec<Item>,
 }
 
-/// Nests the sections in rows or paragraphs by their bytes, and puts each
-/// unit in the innermost section that holds it. Returns the items and each
-/// section that overlaps another section or nests too deep.
 fn build_items(template: &PartTemplate) -> (Vec<Item>, Vec<usize>) {
     let tag_paragraphs: BTreeSet<usize> = template
         .sections
         .iter()
         .filter(|section| section.shape == Shape::Paragraphs)
-        .flat_map(|section| [section.open.0, section.close.0])
+        .flat_map(|section| [section.open.unit, section.close.unit])
         .collect();
     let mut entries: Vec<Entry> = template
         .sections
@@ -349,8 +325,7 @@ fn build_items(template: &PartTemplate) -> (Vec<Item>, Vec<usize>) {
         .filter(|(_, section)| section.shape != Shape::Inline)
         .map(|(at, section)| Entry {
             range: section.extent.clone(),
-            section: Some(at),
-            unit: 0,
+            kind: EntryKind::Section(at),
         })
         .chain(
             template
@@ -360,17 +335,19 @@ fn build_items(template: &PartTemplate) -> (Vec<Item>, Vec<usize>) {
                 .filter(|(at, _)| !tag_paragraphs.contains(at))
                 .map(|(at, unit)| Entry {
                     range: unit.range.clone(),
-                    section: None,
-                    unit: at,
+                    kind: EntryKind::Unit(at),
                 }),
         )
         .collect();
     entries.sort_by_key(|entry| {
+        let sections_first = match entry.kind {
+            EntryKind::Section(section) => (0, section),
+            EntryKind::Unit(unit) => (1, unit),
+        };
         (
             entry.range.start,
             std::cmp::Reverse(entry.range.end),
-            entry.section.is_none(),
-            entry.section,
+            sections_first,
         )
     });
     let mut misplaced = Vec::new();
@@ -393,9 +370,9 @@ fn build_items(template: &PartTemplate) -> (Vec<Item>, Vec<usize>) {
             break;
         };
         let inside = top.body.start <= entry.range.start && entry.range.end <= top.body.end;
-        match entry.section {
-            Some(section) if !inside || deep => misplaced.push(section),
-            Some(section) => {
+        match entry.kind {
+            EntryKind::Section(section) if !inside || deep => misplaced.push(section),
+            EntryKind::Section(section) => {
                 let body = template
                     .sections
                     .get(section)
@@ -407,8 +384,8 @@ fn build_items(template: &PartTemplate) -> (Vec<Item>, Vec<usize>) {
                     items: Vec::new(),
                 });
             }
-            None if inside => top.items.push(Item::Unit(entry.unit)),
-            None => {}
+            EntryKind::Unit(unit) if inside => top.items.push(Item::Unit(unit)),
+            EntryKind::Unit(_) => {}
         }
     }
     while stack.len() > 1 {

@@ -4,7 +4,6 @@ use super::*;
 
 const TIME: i64 = 1_767_323_046;
 
-/// Returns a ZIP archive with one deflated entry for each name and data.
 fn zip(entries: &[(&str, &[u8], i64)]) -> Vec<u8> {
     let mut writer = ArchiveWriter::new();
     for (name, data, time) in entries {

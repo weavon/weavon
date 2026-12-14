@@ -20,8 +20,6 @@ use weavon_docx::edit::{
     TemplateValue, fill_docx_template, index_docx, lint_docx_template,
 };
 
-/// The second, third, and fourth run of the tag are the runs that Word
-/// spell check makes.
 const SPLIT_TAG: &str = concat!(
     r#"<w:p w14:paraId="00000001" w14:textId="77777777">"#,
     r#"<w:r><w:t xml:space="preserve">Dear </w:t></w:r>"#,
@@ -51,8 +49,6 @@ const LOOP_ROW: &str = concat!(
     r#"<w:p><w:pPr><w:jc w:val="right"/></w:pPr><w:r><w:rPr><w:b/></w:rPr><w:t>{{price}}{{/items}}</w:t></w:r></w:p></w:tc></w:tr>"#,
 );
 
-/// The cell of the notes loop. The loop with no item leaves the cell with
-/// no paragraph.
 const NOTES_CELL: &str = concat!(
     r#"<w:tc><w:tcPr><w:tcW w:w="5000" w:type="dxa"/></w:tcPr>"#,
     r#"<w:p><w:r><w:t>{{#notes}}</w:t></w:r></w:p>"#,
@@ -60,8 +56,6 @@ const NOTES_CELL: &str = concat!(
     r#"<w:p><w:r><w:t>{{/notes}}</w:t></w:r></w:p></w:tc>"#,
 );
 
-/// A paragraph with a text box. The text box paragraph belongs to the
-/// outer paragraph.
 const TEXT_BOX: &str = concat!(
     r#"<w:p w14:paraId="00000001" w14:textId="77777777">"#,
     r#"<w:r><w:rPr><w:i/></w:rPr><w:t xml:space="preserve">Outer {{y}} </w:t></w:r>"#,
@@ -70,8 +64,6 @@ const TEXT_BOX: &str = concat!(
     r#"</v:textbox></v:shape></w:pict></w:r></w:p>"#,
 );
 
-/// A text box paragraph with the end tag of a section that starts in the
-/// outer paragraph.
 const CROSSING_TEXT_BOX: &str = concat!(
     r#"<w:p><w:r><w:t>{{#s}}</w:t></w:r>"#,
     r#"<w:r><w:pict><v:shape xmlns:v="urn:schemas-microsoft-com:vml">"#,
@@ -228,7 +220,6 @@ fn part(bytes: &[u8], path: &str) -> String {
     String::from_utf8(archive.read(path).unwrap().unwrap()).unwrap()
 }
 
-/// Returns the text of each paragraph of the main document.
 fn texts(bytes: &[u8]) -> Vec<String> {
     index_docx(bytes, "out.docx", ArchiveLimits::default())
         .unwrap()
@@ -239,8 +230,6 @@ fn texts(bytes: &[u8]) -> Vec<String> {
         .collect()
 }
 
-/// Checks that the DOCX reader reads `output`, and that each entry outside
-/// the modified parts has the raw bytes of the source entry.
 fn check_output(template: &[u8], output: &DocxEditOutput) {
     let Reader::Binary(reader) = weavon_docx::reader("docx").unwrap() else {
         panic!("the DOCX reader reads bytes");

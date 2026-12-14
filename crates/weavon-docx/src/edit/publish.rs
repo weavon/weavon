@@ -28,44 +28,31 @@ pub struct DocxEditOutput {
     pub untouched_entries: usize,
 }
 
-/// The text that a scope of a written part must have.
 pub(super) enum TextScope {
-    /// The run text of the whole part.
     Part,
-    /// The run text of one paragraph of the part.
     Block(NonZeroU32),
 }
 
-/// The text that the check before publish expects in a written part.
 pub(super) struct ExpectedText {
     pub(super) scope: TextScope,
     pub(super) text: String,
 }
 
-/// The new bytes of one part.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Origin {
+    Source(usize),
+    New,
+}
+
 pub(super) struct PartEdit<'p> {
     pub(super) path: String,
-    /// The bytes of the part in the source.
     pub(super) base_bytes: &'p [u8],
-    /// The paragraphs of the part in the source.
     pub(super) base: &'p [DocxParagraph],
     pub(super) bytes: Vec<u8>,
-    /// For each paragraph of the new part, in document order, the position
-    /// in `base` of the paragraph that it comes from. `None` is a new
-    /// paragraph. A position that occurs again is a copy.
-    pub(super) origins: Vec<Option<usize>>,
+    pub(super) origins: Vec<Origin>,
     pub(super) expected: Vec<ExpectedText>,
 }
 
-/// Writes the parts of `edits` over a copy of `source`, checks the copy, and
-/// returns it with its receipt. An edit with the bytes of the source part
-/// changes nothing.
-///
-/// The check opens the written package again. Each entry that the edit does
-/// not change must have the local header, the data, the data descriptor, and
-/// the central header of the source entry, with only the local header offset
-/// moved. Each changed part must parse as XML, have one origin for each
-/// paragraph, and hold each expected text.
 pub(super) fn publish(
     source: &[u8],
     base: &Revision,
@@ -121,9 +108,6 @@ pub(super) fn publish(
     })
 }
 
-/// Checks that each entry of `written` outside `changed` is a byte copy of
-/// the source entry at the same position, and returns the number of these
-/// entries.
 fn check_copies(
     source: &[u8],
     written: &Archive<'_>,
@@ -157,7 +141,7 @@ fn check_copies(
         let same = old.local_header() == new.local_header()
             && old.data() == new.data()
             && old.data_descriptor() == new.data_descriptor()
-            && same_central_header(&old, &new);
+            && same_central_header_except_offset(&old, &new);
         if !same {
             return Err(DocxEditError::verify(
                 Some(&name),
@@ -169,10 +153,8 @@ fn check_copies(
     Ok(untouched)
 }
 
-/// Returns `true` when the central headers of `old` and `new` differ only in
-/// the field that holds the local header offset. That field is the 32-bit
-/// field at byte 42, or an 8-byte value of the ZIP64 extra field.
-fn same_central_header(old: &RawEntry<'_>, new: &RawEntry<'_>) -> bool {
+/// A ZIP64 extra field holds the local header offset as an 8-byte value (APPNOTE.TXT 4.5.3).
+fn same_central_header_except_offset(old: &RawEntry<'_>, new: &RawEntry<'_>) -> bool {
     let (a, b) = (old.central_header(), new.central_header());
     if a.len() != b.len() {
         return false;
@@ -199,7 +181,6 @@ fn same_central_header(old: &RawEntry<'_>, new: &RawEntry<'_>) -> bool {
         || (LOCAL_HEADER_OFFSET_AT + 4..a.len()).any(|start| holds_offsets(start, 8))
 }
 
-/// Reads the written part of `edit`, checks it, and returns its paragraphs.
 fn check_part(
     written: &mut Archive<'_>,
     source_id: &str,
@@ -243,25 +224,22 @@ fn check_part(
     Ok(paragraphs)
 }
 
-/// Adds the changes and the moves of one part to `receipt`. A paragraph that
-/// comes from a source paragraph replaces it when its text changed, and moves
-/// it when its block number changed. A second copy of a source paragraph and
-/// a paragraph with no origin are inserted. A source paragraph with no copy
-/// is removed.
 fn record_changes(
     receipt: &mut Receipt,
     base: &[DocxParagraph],
     after: &[DocxParagraph],
-    origins: &[Option<usize>],
+    origins: &[Origin],
 ) {
     let mut kept = vec![false; base.len()];
     for (paragraph, origin) in after.iter().zip(origins) {
-        let first_copy = origin.and_then(|at| {
-            let seen = kept.get_mut(at)?;
-            let first = !*seen;
-            *seen = true;
-            first.then(|| base.get(at)).flatten()
-        });
+        let first_copy = match *origin {
+            Origin::Source(at) => kept.get_mut(at).and_then(|seen| {
+                let first = !*seen;
+                *seen = true;
+                first.then(|| base.get(at)).flatten()
+            }),
+            Origin::New => None,
+        };
         match first_copy {
             Some(old) => {
                 if old.text_sha256 != paragraph.text_sha256 {

@@ -1,7 +1,3 @@
-//! A builder of small DOCX packages for the tests of `weavon_docx::edit`,
-//! and the check that each tracked fixture in `tests/data/edit` is the
-//! output of the builder.
-
 #![allow(
     dead_code,
     clippy::expect_used,
@@ -14,10 +10,8 @@ use std::path::{Path, PathBuf};
 
 use weavon_archive::zip::ArchiveWriter;
 
-/// The WordprocessingML namespace.
 pub(crate) const W: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 
-/// The namespace declarations of each part root.
 const NAMESPACES: &str = concat!(
     r#"xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" "#,
     r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" "#,
@@ -29,8 +23,7 @@ const NAMESPACES: &str = concat!(
 const RELATIONSHIPS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 const MAIN: &str = "application/vnd.openxmlformats-officedocument.wordprocessingml";
 
-/// A PNG image of one white pixel.
-const PNG: &[u8] = &[
+const WHITE_PIXEL_PNG: &[u8] = &[
     0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
     0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4,
     0x89, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0xF8, 0xFF, 0xFF, 0xFF,
@@ -38,52 +31,34 @@ const PNG: &[u8] = &[
     0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
 ];
 
-/// The time of the entries, 2026-01-02 03:04:06 UTC, so that a copy with a
-/// new time differs from the source.
-const TIME: i64 = 1_767_323_046;
+const FIXED_PAST_TIME: i64 = 1_767_323_046;
 
-/// A part of a package other than the main document.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Story<'a> {
-    /// `word/headerN.xml` with this body.
     Header(&'a str),
-    /// `word/footerN.xml` with this body.
     Footer(&'a str),
-    /// `word/footnotes.xml` with these `w:footnote` elements.
     Footnotes(&'a str),
-    /// `word/endnotes.xml` with these `w:endnote` elements.
     Endnotes(&'a str),
 }
 
+struct StoryPart {
+    path: String,
+    root: &'static str,
+    type_name: &'static str,
+}
+
 impl Story<'_> {
-    /// Returns the part name, the root element, the content type, and the
-    /// relationship type of the story.
-    fn part(&self, number: usize) -> (String, &'static str, &'static str, &'static str) {
-        match self {
-            Story::Header(_) => (
-                format!("word/header{number}.xml"),
-                "hdr",
-                "header",
-                "header",
-            ),
-            Story::Footer(_) => (
-                format!("word/footer{number}.xml"),
-                "ftr",
-                "footer",
-                "footer",
-            ),
-            Story::Footnotes(_) => (
-                "word/footnotes.xml".into(),
-                "footnotes",
-                "footnotes",
-                "footnotes",
-            ),
-            Story::Endnotes(_) => (
-                "word/endnotes.xml".into(),
-                "endnotes",
-                "endnotes",
-                "endnotes",
-            ),
+    fn part(&self, number: usize) -> StoryPart {
+        let (path, root, type_name) = match self {
+            Story::Header(_) => (format!("word/header{number}.xml"), "hdr", "header"),
+            Story::Footer(_) => (format!("word/footer{number}.xml"), "ftr", "footer"),
+            Story::Footnotes(_) => ("word/footnotes.xml".into(), "footnotes", "footnotes"),
+            Story::Endnotes(_) => ("word/endnotes.xml".into(), "endnotes", "endnotes"),
+        };
+        StoryPart {
+            path,
+            root,
+            type_name,
         }
     }
 
@@ -97,12 +72,6 @@ impl Story<'_> {
     }
 }
 
-/// Returns a DOCX package whose `word/document.xml` has the body `body`.
-///
-/// The package also has a style part, a numbering part, a theme part, a
-/// stored PNG image, a core properties part, and the parts of `stories`.
-/// Each header and each footer has a reference in the section properties.
-/// The same input always gives the same bytes.
 pub(crate) fn docx(body: &str, stories: &[Story<'_>]) -> Vec<u8> {
     let mut overrides = vec![
         (
@@ -160,7 +129,11 @@ pub(crate) fn docx(body: &str, stories: &[Story<'_>]) -> Vec<u8> {
             }
             Story::Footnotes(_) | Story::Endnotes(_) => 0,
         };
-        let (path, root, content_type, relationship) = story.part(number);
+        let StoryPart {
+            path,
+            root,
+            type_name,
+        } = story.part(number);
         let id = format!("rId{}", relationships.len() + 1);
         if matches!(story, Story::Header(_) | Story::Footer(_)) {
             let kind = ["default", "first", "even"]
@@ -168,13 +141,13 @@ pub(crate) fn docx(body: &str, stories: &[Story<'_>]) -> Vec<u8> {
                 .copied()
                 .unwrap_or("default");
             references.push_str(&format!(
-                r#"<w:{relationship}Reference w:type="{kind}" r:id="{id}"/>"#
+                r#"<w:{type_name}Reference w:type="{kind}" r:id="{id}"/>"#
             ));
         }
-        overrides.push((format!("/{path}"), format!("{MAIN}.{content_type}+xml")));
+        overrides.push((format!("/{path}"), format!("{MAIN}.{type_name}+xml")));
         relationships.push((
             id,
-            relationship.to_owned(),
+            type_name.to_owned(),
             path.trim_start_matches("word/").to_owned(),
         ));
         parts.push((path, part(root, story.body())));
@@ -188,7 +161,7 @@ pub(crate) fn docx(body: &str, stories: &[Story<'_>]) -> Vec<u8> {
     let mut writer = ArchiveWriter::new();
     let mut deflated = |name: &str, bytes: &[u8]| {
         writer
-            .write_deflated_with_time(name, bytes, Some(TIME))
+            .write_deflated_with_time(name, bytes, Some(FIXED_PAST_TIME))
             .unwrap();
     };
     deflated("[Content_Types].xml", content_types(&overrides).as_bytes());
@@ -206,13 +179,15 @@ pub(crate) fn docx(body: &str, stories: &[Story<'_>]) -> Vec<u8> {
     }
     deflated("docProps/core.xml", CORE.as_bytes());
     writer
-        .write_stored_with_time("word/media/image1.png", PNG, Some(TIME))
+        .write_stored_with_time(
+            "word/media/image1.png",
+            WHITE_PIXEL_PNG,
+            Some(FIXED_PAST_TIME),
+        )
         .unwrap();
     writer.finish().unwrap()
 }
 
-/// Returns the paragraph `<w:p>` with the `w14:paraId` `para_id` and one run
-/// with the text `text`.
 pub(crate) fn paragraph(para_id: &str, text: &str) -> String {
     format!(
         r#"<w:p w14:paraId="{para_id}" w14:textId="77777777"><w:r><w:t xml:space="preserve">{text}</w:t></w:r></w:p>"#
@@ -299,20 +274,17 @@ const CORE: &str = concat!(
     r#"xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Edit fixture</dc:title></cp:coreProperties>"#,
 );
 
-/// Returns the path of the tracked fixture `name`.
 pub(crate) fn fixture_path(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/data/edit")
         .join(name)
 }
 
-/// Returns the bytes of the tracked fixture `name`.
 pub(crate) fn fixture(name: &str) -> Vec<u8> {
     let path = fixture_path(name);
     std::fs::read(&path).unwrap_or_else(|error| panic!("read {}: {error}", path.display()))
 }
 
-/// Fails when a tracked fixture is not the bytes that its builder gives.
 pub(crate) fn check_fixtures(fixtures: &[(&str, Vec<u8>)]) {
     for (name, bytes) in fixtures {
         assert!(
@@ -322,7 +294,6 @@ pub(crate) fn check_fixtures(fixtures: &[(&str, Vec<u8>)]) {
     }
 }
 
-/// Writes each fixture to its tracked path.
 pub(crate) fn write_fixtures(fixtures: &[(&str, Vec<u8>)]) {
     for (name, bytes) in fixtures {
         let path = fixture_path(name);
