@@ -13,6 +13,7 @@ use std::borrow::Cow;
 use std::fmt::Write as _;
 use weavon_ast::SortCold as _;
 
+use crate::json::Json;
 use crate::spans::{ByteSpan, SourceMap, SourceRange};
 
 /// The severity of a diagnostic.
@@ -516,86 +517,6 @@ fn render_snippet(
 // ---------------------------------------------------------------------------
 // JSON form
 
-/// A JSON value for the writers of this module. Object keys keep their
-/// order, so the output is deterministic.
-enum Json {
-    Null,
-    Number(u64),
-    String(String),
-    Array(Vec<Json>),
-    Object(Vec<(&'static str, Json)>),
-}
-
-impl Json {
-    fn string(text: &str) -> Json {
-        Json::String(text.to_owned())
-    }
-
-    fn optional(text: Option<&str>) -> Json {
-        text.map_or(Json::Null, Json::string)
-    }
-
-    fn write(&self, out: &mut String) {
-        match self {
-            Json::Null => out.push_str("null"),
-            Json::Number(number) => {
-                let _ = write!(out, "{number}");
-            }
-            Json::String(text) => write_json_string(out, text),
-            Json::Array(items) => {
-                out.push('[');
-                for (index, item) in items.iter().enumerate() {
-                    if index > 0 {
-                        out.push(',');
-                    }
-                    item.write(out);
-                }
-                out.push(']');
-            }
-            Json::Object(fields) => {
-                out.push('{');
-                for (index, (key, value)) in fields.iter().enumerate() {
-                    if index > 0 {
-                        out.push(',');
-                    }
-                    write_json_string(out, key);
-                    out.push(':');
-                    value.write(out);
-                }
-                out.push('}');
-            }
-        }
-    }
-
-    fn render(&self) -> String {
-        let mut out = String::new();
-        self.write(&mut out);
-        out.push('\n');
-        out
-    }
-}
-
-/// Writes a JSON string literal with the escapes of RFC 8259.
-fn write_json_string(out: &mut String, text: &str) {
-    out.push('"');
-    for c in text.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            '\u{8}' => out.push_str("\\b"),
-            '\u{c}' => out.push_str("\\f"),
-            c if terminal_char(c).is_some() => {
-                let _ = write!(out, "\\u{:04x}", c as u32);
-            }
-            c => out.push(c),
-        }
-    }
-    out.push('"');
-}
-
 fn json_location(range: &SourceRange) -> Json {
     Json::Object(vec![
         ("file", Json::string(&range.file_name)),
@@ -651,7 +572,7 @@ pub fn render_json(diagnostics: &[Diagnostic], sources: &SourceMap) -> String {
             ])
         })
         .collect();
-    Json::Array(items).render()
+    Json::Array(items).render_line()
 }
 
 // ---------------------------------------------------------------------------
@@ -795,7 +716,7 @@ pub fn render_sarif(diagnostics: &[Diagnostic], sources: &SourceMap, tool_versio
             ])]),
         ),
     ])
-    .render()
+    .render_line()
 }
 
 // ---------------------------------------------------------------------------
@@ -890,6 +811,7 @@ pub fn did_you_mean<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::json::write_json_string;
     use crate::spans::FileId;
 
     fn sample() -> (SourceMap, Vec<Diagnostic>) {
