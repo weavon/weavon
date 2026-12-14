@@ -121,3 +121,44 @@ fn a_malformed_text_part_is_an_error_and_an_empty_source_id_is_refused() {
     let error = index_docx(&good, "", ArchiveLimits::default()).unwrap_err();
     assert!(matches!(error, DocxEditError::SourceId(_)));
 }
+
+#[test]
+fn markup_outside_paragraphs_that_xml_forbids_is_a_malformed_part() {
+    for body in [
+        "\u{1}<w:p/>",
+        "a & b<w:p/>",
+        "a ]]> b<w:p/>",
+        r#"<w:p/><w:tbl a="<"/>"#,
+    ] {
+        let bytes = docx(body, &[]);
+        let error = index_docx(&bytes, "deal.docx", ArchiveLimits::default()).unwrap_err();
+        assert!(
+            matches!(&error, DocxEditError::MalformedPart { part, .. } if part == "word/document.xml"),
+            "{body:?}: {error:?}"
+        );
+        let error =
+            weavon_docx::edit::lint_docx_template(&bytes, ArchiveLimits::default()).unwrap_err();
+        assert!(
+            matches!(&error, DocxEditError::MalformedPart { .. }),
+            "{body:?}: {error:?}"
+        );
+    }
+}
+
+#[test]
+fn references_in_namespace_and_para_id_values_are_decoded() {
+    let bytes = docx(
+        concat!(
+            r#"<x:p xmlns:x="http://schemas.openxmlformats.org/wordprocessingml/2006/m&#97;in" "#,
+            r#"w14:paraId="&#x30;00000A1"><x:r><x:t>Decoded</x:t></x:r></x:p>"#,
+        ),
+        &[],
+    );
+    let index = index_docx(&bytes, "deal.docx", ArchiveLimits::default()).unwrap();
+    let rows: Vec<_> = index
+        .paragraphs
+        .iter()
+        .map(|p| (p.para_id, p.text.as_str()))
+        .collect();
+    assert_eq!(rows, [(Some(0xA1), "Decoded")]);
+}

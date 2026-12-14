@@ -538,7 +538,7 @@ fn a_text_box_paragraph_fills_with_the_paragraph_that_holds_it() {
     let values = data([("x", text("X1")), ("y", text("Y1"))]);
     let output = fill(&template, &values, MissingKeyPolicy::Error).unwrap();
     check_output(&template, &output);
-    assert_eq!(texts(&output.bytes), ["Outer Y1 \nBox X1", "Box X1"]);
+    assert_eq!(texts(&output.bytes), ["Outer Y1 ", "Box X1"]);
     assert_eq!(
         changes(&output),
         ["replaced order.docx#b1", "replaced order.docx#b2"]
@@ -679,7 +679,7 @@ fn values_that_cannot_fill_a_tag_are_data_errors() {
         matches!(&error, DocxEditError::TemplateData { key, problem: DataProblem::InlineList, .. } if key == "vip"),
         "{error:?}"
     );
-    for bad in ["\u{1}", "\u{F0003}"] {
+    for bad in ["\u{1}", "\u{FFFE}"] {
         let values = data([
             ("name", text(bad)),
             ("vip", TemplateValue::Null),
@@ -700,5 +700,20 @@ fn values_that_cannot_fill_a_tag_are_data_errors() {
     assert!(
         matches!(&error, DocxEditError::TemplateData { key, problem: DataProblem::NotText, .. } if key == "name"),
         "{error:?}"
+    );
+}
+
+#[test]
+fn private_use_characters_in_the_template_and_the_data_stay_literal() {
+    let template = docx(
+        &paragraph("00000001", "Mark &#xF0003;0&#xF0004; {{x}}"),
+        &[],
+    );
+    let values = data([("x", text("\u{F0003}1\u{F0004}"))]);
+    let output = fill(&template, &values, MissingKeyPolicy::Error).unwrap();
+    check_output(&template, &output);
+    assert_eq!(
+        texts(&output.bytes),
+        ["Mark \u{F0003}0\u{F0004} \u{F0003}1\u{F0004}"]
     );
 }

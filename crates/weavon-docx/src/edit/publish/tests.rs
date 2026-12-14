@@ -52,3 +52,78 @@ fn a_written_package_with_another_entry_order_is_refused() {
         Err(DocxEditError::Verify { part: Some(part), .. }) if part == "a.xml"
     ));
 }
+
+struct File<'a> {
+    name: &'a [u8],
+    utf8: bool,
+    data: &'a [u8],
+}
+
+/// A ZIP archive of stored entries. The CRC-32 fields are 0, because the
+/// copy check reads the raw records and not the data.
+fn stored_zip(files: &[File<'_>]) -> Vec<u8> {
+    let u16_of = |len: usize| u16::try_from(len).unwrap().to_le_bytes();
+    let u32_of = |len: usize| u32::try_from(len).unwrap().to_le_bytes();
+    let mut out = Vec::new();
+    let mut central = Vec::new();
+    for file in files {
+        let flags: u16 = if file.utf8 { 0x0800 } else { 0 };
+        let offset = out.len();
+        let fields = [
+            20u16.to_le_bytes().as_slice(),
+            &flags.to_le_bytes(),
+            &0u16.to_le_bytes(),
+            &0u16.to_le_bytes(),
+            &0x21u16.to_le_bytes(),
+            &0u32.to_le_bytes(),
+            &u32_of(file.data.len()),
+            &u32_of(file.data.len()),
+            &u16_of(file.name.len()),
+            &0u16.to_le_bytes(),
+        ]
+        .concat();
+        out.extend_from_slice(&0x0403_4b50u32.to_le_bytes());
+        out.extend_from_slice(&fields);
+        out.extend_from_slice(file.name);
+        out.extend_from_slice(file.data);
+        central.extend_from_slice(&0x0201_4b50u32.to_le_bytes());
+        central.extend_from_slice(&20u16.to_le_bytes());
+        central.extend_from_slice(&fields);
+        central.extend_from_slice(&[0; 10]);
+        central.extend_from_slice(&u32_of(offset));
+        central.extend_from_slice(file.name);
+    }
+    let central_at = out.len();
+    out.extend_from_slice(&central);
+    out.extend_from_slice(&0x0605_4b50u32.to_le_bytes());
+    out.extend_from_slice(&[0; 4]);
+    out.extend_from_slice(&u16_of(files.len()));
+    out.extend_from_slice(&u16_of(files.len()));
+    out.extend_from_slice(&u32_of(central.len()));
+    out.extend_from_slice(&u32_of(central_at));
+    out.extend_from_slice(&[0; 2]);
+    out
+}
+
+#[test]
+fn an_entry_with_a_name_that_is_not_utf8_is_checked_when_a_part_with_its_lossy_name_changed() {
+    let changed = "a\u{FFFD}.xml";
+    let raw: &[u8] = b"a\xff.xml";
+    let file = |name, utf8, data| File { name, utf8, data };
+    let source = stored_zip(&[
+        file(changed.as_bytes(), true, b"<a/>"),
+        file(raw, false, b"<b/>"),
+    ]);
+    let written = stored_zip(&[
+        file(changed.as_bytes(), true, b"<a>new</a>"),
+        file(raw, false, b"<c/>"),
+    ]);
+    assert!(
+        matches!(
+            copies(&source, &written, &[changed]),
+            Err(DocxEditError::Verify { part: Some(_), .. })
+        ),
+        "{:?}",
+        copies(&source, &written, &[changed])
+    );
+}

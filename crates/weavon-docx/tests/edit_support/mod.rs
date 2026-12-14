@@ -150,9 +150,9 @@ pub(crate) fn docx(body: &str, stories: &[Story<'_>]) -> Vec<u8> {
             type_name.to_owned(),
             path.trim_start_matches("word/").to_owned(),
         ));
-        parts.push((path, part(root, story.body())));
+        parts.push((path, xml_part(root, story.body())));
     }
-    let document = part(
+    let document = xml_part(
         "document",
         &format!(
             r#"<w:body>{body}<w:sectPr>{references}<w:pgSz w:w="12240" w:h="15840"/></w:sectPr></w:body>"#
@@ -172,7 +172,7 @@ pub(crate) fn docx(body: &str, stories: &[Story<'_>]) -> Vec<u8> {
         relationship_part(&relationships).as_bytes(),
     );
     deflated("word/styles.xml", STYLES.as_bytes());
-    deflated("word/numbering.xml", part("numbering", "").as_bytes());
+    deflated("word/numbering.xml", xml_part("numbering", "").as_bytes());
     deflated("word/theme/theme1.xml", THEME.as_bytes());
     for (path, xml) in &parts {
         deflated(path, xml.as_bytes());
@@ -194,14 +194,35 @@ pub(crate) fn paragraph(para_id: &str, text: &str) -> String {
     )
 }
 
-fn part(root: &str, body: &str) -> String {
+pub(crate) fn text_box_paragraph(para_id: &str, text: &str, inner: &str) -> String {
+    format!(
+        concat!(
+            r#"<w:p w14:paraId="{}" w14:textId="77777777"><w:r><w:t xml:space="preserve">{}</w:t></w:r>"#,
+            r#"<w:r><w:pict><v:shape xmlns:v="urn:schemas-microsoft-com:vml" style="width:100pt;height:50pt">"#,
+            r#"<v:textbox><w:txbxContent>{}</w:txbxContent></v:textbox></v:shape></w:pict></w:r></w:p>"#,
+        ),
+        para_id, text, inner
+    )
+}
+
+pub(crate) fn zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut writer = ArchiveWriter::new();
+    for (name, bytes) in entries {
+        writer
+            .write_deflated_with_time(name, bytes, Some(FIXED_PAST_TIME))
+            .unwrap();
+    }
+    writer.finish().unwrap()
+}
+
+pub(crate) fn xml_part(root: &str, body: &str) -> String {
     format!(
         r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>{}<w:{root} {NAMESPACES}>{body}</w:{root}>"#,
         "\r\n"
     )
 }
 
-fn content_types(overrides: &[(String, String)]) -> String {
+pub(crate) fn content_types(overrides: &[(String, String)]) -> String {
     let mut xml = String::from(concat!(
         r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
         r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">"#,
@@ -233,7 +254,7 @@ fn package_relationships() -> String {
     ])
 }
 
-fn relationship_part(relationships: &[(String, String, String)]) -> String {
+pub(crate) fn relationship_part(relationships: &[(String, String, String)]) -> String {
     let mut xml = String::from(concat!(
         r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
         r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">"#,

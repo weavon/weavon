@@ -12,7 +12,7 @@ mod edit_support;
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 
-use edit_support::{Story, docx, fixture, paragraph};
+use edit_support::{Story, docx, fixture, paragraph, text_box_paragraph};
 use weavon_archive::ooxml::ReplaceError;
 use weavon_archive::xml::{XmlLimits, XmlOptions, parse};
 use weavon_archive::zip::{Archive, ArchiveLimits};
@@ -539,6 +539,187 @@ fn an_empty_old_text_and_a_carriage_return_are_refused() {
         edit(&source, &TextEdit::new(body, "Zeta", "Beta")).unwrap_err(),
         DocxEditError::NoMatch
     );
+}
+
+fn changed_blocks(output: &DocxEditOutput) -> Vec<String> {
+    output
+        .receipt
+        .changes
+        .iter()
+        .map(|change| match change {
+            EditChange::Replaced { locator, .. } => format!("replaced {locator}"),
+            EditChange::Inserted { locator, .. } => format!("inserted {locator}"),
+            EditChange::Removed { locator, .. } => format!("removed {locator}"),
+            _ => "other".to_owned(),
+        })
+        .collect()
+}
+
+#[test]
+fn emptying_a_paragraph_keeps_each_other_paragraph() {
+    let source = docx(
+        &[
+            paragraph("00000001", "First"),
+            paragraph("00000002", "Middle"),
+            paragraph("00000003", "Last"),
+            text_box_paragraph("00000004", "Outer", &paragraph("00000005", "Boxed")),
+        ]
+        .concat(),
+        &[],
+    );
+    let all = ["First", "Middle", "Last", "Outer", "Boxed"];
+    for target in [
+        EditTarget::WholeDocument(EditScope::Body),
+        EditTarget::Part("word/document.xml".into()),
+    ] {
+        for (at, old) in all.iter().enumerate() {
+            let output = edit(&source, &TextEdit::new(target.clone(), *old, ""))
+                .unwrap_or_else(|error| panic!("{target:?} {old}: {error}"));
+            let expected: Vec<(String, String)> = all
+                .iter()
+                .enumerate()
+                .map(|(block, text)| {
+                    let text = if block == at { "" } else { *text };
+                    (format!("deal.docx#b{}", block + 1), text.to_owned())
+                })
+                .collect();
+            assert_eq!(texts(&output.bytes), expected, "{target:?} {old}");
+            assert_eq!(
+                changed_blocks(&output),
+                [format!("replaced deal.docx#b{}", at + 1)]
+            );
+        }
+    }
+}
+
+#[test]
+fn a_paragraph_that_holds_a_text_box_has_only_its_own_text() {
+    let source = docx(
+        &text_box_paragraph(
+            "00000001",
+            "Draft outer",
+            &paragraph("00000002", "Draft box"),
+        ),
+        &[],
+    );
+    assert_eq!(
+        texts(&source),
+        rows(&[
+            ("deal.docx#b1", "Draft outer"),
+            ("deal.docx#b2", "Draft box")
+        ])
+    );
+    let target = |para_id: u32, text: &str| EditTarget::ParaId {
+        para_id,
+        expect_text_sha256: Sha256Digest::of(text.as_bytes()),
+    };
+    let once = edit(
+        &source,
+        &TextEdit::new(target(1, "Draft outer"), "Draft", "Final"),
+    )
+    .unwrap();
+    assert_eq!(
+        texts(&once.bytes),
+        rows(&[
+            ("deal.docx#b1", "Final outer"),
+            ("deal.docx#b2", "Draft box")
+        ])
+    );
+    assert_eq!(changed_blocks(&once), ["replaced deal.docx#b1"]);
+    let each = edit(
+        &source,
+        &TextEdit::new(target(1, "Draft outer"), "Draft", "Final").with_replace_all(true),
+    )
+    .unwrap();
+    assert_eq!(texts(&each.bytes), texts(&once.bytes));
+    let inner = edit(
+        &source,
+        &TextEdit::new(target(2, "Draft box"), "Draft", "Final"),
+    )
+    .unwrap();
+    assert_eq!(
+        texts(&inner.bytes),
+        rows(&[
+            ("deal.docx#b1", "Draft outer"),
+            ("deal.docx#b2", "Final box")
+        ])
+    );
+    assert_eq!(
+        index(&inner.bytes).paragraphs[0].text_sha256,
+        index(&source).paragraphs[0].text_sha256
+    );
+    assert_eq!(changed_blocks(&inner), ["replaced deal.docx#b2"]);
+}
+
+#[test]
+fn each_stale_address_has_the_loc_of_its_address() {
+    let clauses = fixture("text-repeated-clause.docx");
+    let duplicate = fixture("text-duplicate-para-id.docx");
+    let stories = fixture("text-stories.docx");
+    let other = Sha256Digest::of(b"another source");
+    let clause = Sha256Digest::of(CLAUSE.as_bytes());
+    let para_id = |para_id, expect_text_sha256| EditTarget::ParaId {
+        para_id,
+        expect_text_sha256,
+    };
+    let cases = [
+        (&clauses, block(1), Some(other), "deal.docx#b1"),
+        (
+            &clauses,
+            EditTarget::WholeDocument(EditScope::Body),
+            Some(other),
+            "deal.docx",
+        ),
+        (
+            &stories,
+            EditTarget::Part("word/header1.xml".into()),
+            Some(other),
+            "deal.docx/word/header1.xml",
+        ),
+        (&clauses, block(9), None, "deal.docx#b9"),
+        (&clauses, para_id(0xB0, clause), None, "deal.docx"),
+        (&duplicate, para_id(0xA1, clause), None, "deal.docx"),
+        (&clauses, para_id(0xA2, other), None, "deal.docx#b2"),
+    ];
+    for (bytes, target, digest, loc) in cases {
+        let mut request = TextEdit::new(target.clone(), "writing", "email");
+        if let Some(digest) = digest {
+            request = request.with_expected_source(digest);
+        }
+        let stale = stale(edit(bytes, &request).unwrap_err());
+        assert_eq!(
+            stale
+                .to_diagnostic()
+                .loc()
+                .map(ToString::to_string)
+                .as_deref(),
+            Some(loc),
+            "{target:?} {stale:?}"
+        );
+    }
+}
+
+#[test]
+fn many_matches_in_many_paragraphs_name_each_paragraph_once_in_order() {
+    const PARAGRAPHS: usize = 3_000;
+    let body: String = (1..=PARAGRAPHS)
+        .map(|at| paragraph(&format!("{at:08X}"), "x and x"))
+        .collect();
+    let source = docx(&body, &[]);
+    let error = edit(
+        &source,
+        &TextEdit::new(EditTarget::WholeDocument(EditScope::Body), "x", "y"),
+    )
+    .unwrap_err();
+    let DocxEditError::ManyMatches { count, candidates } = error else {
+        panic!("expected many matches, got {error:?}");
+    };
+    assert_eq!(count, 2 * PARAGRAPHS);
+    let expected: Vec<String> = (1..=PARAGRAPHS)
+        .map(|at| format!("deal.docx#b{at}"))
+        .collect();
+    let candidates: Vec<String> = candidates.iter().map(ToString::to_string).collect();
+    assert_eq!(candidates, expected);
 }
 
 fn docx_files(dir: &Path, files: &mut Vec<PathBuf>) {
