@@ -352,7 +352,7 @@ pub(crate) fn render(graph: &Graph, title: &str, ids: &str) -> crate::StrResult<
         let tail = edge.tail.then_some(Marker::Arrow);
         svg.polyline(&points, edge.stroke, tail, head);
         if let Some(label) = &edge.label {
-            labels.push((midpoint(&points), label.clone()));
+            labels.push((points, label.clone()));
         }
     }
     // Nodes.
@@ -362,7 +362,8 @@ pub(crate) fn render(graph: &Graph, title: &str, ids: &str) -> crate::StrResult<
         draw_node(&mut svg, node, x, y, width, height);
     }
     // Edge labels go last, so a line does not cross them.
-    for ((x, y), label) in labels {
+    let boxes = node_boxes(&layout.node_center, &sizes);
+    for ((x, y), label) in place_edge_labels(labels, &boxes) {
         draw_edge_label(&mut svg, x, y, &label);
     }
     svg.finish(title)
@@ -459,24 +460,169 @@ fn boundary(
     (center.0 + dx * scale, center.1 + dy * scale)
 }
 
-/// Returns the middle of a polyline, measured along its length.
-pub(crate) fn midpoint(points: &[(f64, f64)]) -> (f64, f64) {
-    let lengths: Vec<f64> = points
-        .windows(2)
-        .map(|pair| ((pair[1].0 - pair[0].0).powi(2) + (pair[1].1 - pair[0].1).powi(2)).sqrt())
-        .collect();
-    let mut left = lengths.iter().sum::<f64>() / 2.0;
-    for (pair, length) in points.windows(2).zip(&lengths) {
-        if left <= *length && *length > 0.0 {
-            let t = left / length;
-            return (
-                pair[0].0 + (pair[1].0 - pair[0].0) * t,
-                pair[0].1 + (pair[1].1 - pair[0].1) * t,
-            );
-        }
-        left -= length;
+/// A label of an edge and the points of that edge.
+pub(crate) type EdgeLabel = (Vec<(f64, f64)>, String);
+
+/// The fractions of an edge that a label tries, nearest to the middle first.
+const LABEL_FRACTIONS: [f64; 7] = [0.5, 0.38, 0.62, 0.26, 0.74, 0.16, 0.84];
+/// The number of steps across an edge that a label tries.
+const LABEL_ACROSS_STEPS: i32 = 4;
+
+/// Places each edge label near the middle of its edge so that no two label
+/// boxes overlap and no label box covers a box in `obstacles` (the nodes).
+///
+/// A label first slides along its edge, then moves across it, so it stays as
+/// close to the middle of the edge as the other boxes allow. Labels are
+/// placed in order, so the result is deterministic.
+pub(crate) fn place_edge_labels(
+    labels: Vec<EdgeLabel>,
+    obstacles: &[(f64, f64, f64, f64)],
+) -> Vec<((f64, f64), String)> {
+    let mut taken: Vec<(f64, f64, f64, f64)> = Vec::new();
+    let mut placed = Vec::with_capacity(labels.len());
+    for (points, label) in labels {
+        let lines = label_lines(&label);
+        let (width, height) = label_size(&lines);
+        let size = (width + 12.0, height + 4.0);
+        let anchor = free_anchor(&points, size, &taken, obstacles);
+        taken.push((
+            anchor.0 - size.0 / 2.0,
+            anchor.1 - size.1 / 2.0,
+            anchor.0 + size.0 / 2.0,
+            anchor.1 + size.1 / 2.0,
+        ));
+        placed.push((anchor, label));
     }
-    points.first().copied().unwrap_or((0.0, 0.0))
+    placed
+}
+
+/// Whether two boxes overlap.
+fn boxes_overlap(a: &(f64, f64, f64, f64), b: &(f64, f64, f64, f64)) -> bool {
+    a.2.min(b.2) > a.0.max(b.0) && a.3.min(b.3) > a.1.max(b.1)
+}
+
+/// The boxes `(x0, y0, x1, y1)` of the nodes at `centers` with `sizes`.
+pub(crate) fn node_boxes(
+    centers: &[(f64, f64)],
+    sizes: &[(f64, f64)],
+) -> Vec<(f64, f64, f64, f64)> {
+    centers
+        .iter()
+        .zip(sizes)
+        .map(|(&(x, y), &(width, height))| {
+            (
+                x - width / 2.0,
+                y - height / 2.0,
+                x + width / 2.0,
+                y + height / 2.0,
+            )
+        })
+        .collect()
+}
+
+/// Returns a place for the center of a label box of `size` near the edge
+/// `points` that overlaps no box in `taken` and no box in `obstacles`.
+fn free_anchor(
+    points: &[(f64, f64)],
+    size: (f64, f64),
+    taken: &[(f64, f64, f64, f64)],
+    obstacles: &[(f64, f64, f64, f64)],
+) -> (f64, f64) {
+    let path = EdgePath::new(points);
+    let free = |anchor: (f64, f64)| {
+        let candidate = (
+            anchor.0 - size.0 / 2.0,
+            anchor.1 - size.1 / 2.0,
+            anchor.0 + size.0 / 2.0,
+            anchor.1 + size.1 / 2.0,
+        );
+        !taken.iter().any(|other| boxes_overlap(&candidate, other))
+            && !obstacles
+                .iter()
+                .any(|other| boxes_overlap(&candidate, other))
+    };
+    let margin = ((size.1 + 8.0) / path.total).min(0.25);
+    for ring in 0..=LABEL_ACROSS_STEPS {
+        for &fraction in &LABEL_FRACTIONS {
+            let (point, direction) = path.at(fraction.clamp(margin, 1.0 - margin));
+            let normal = (-direction.1, direction.0);
+            let step = size.0 * normal.0.abs() + size.1 * normal.1.abs() + 8.0;
+            let sides = [ring, -ring];
+            let sides = if ring == 0 { &sides[..1] } else { &sides[..] };
+            for &side in sides {
+                let anchor = (
+                    point.0 + normal.0 * step * f64::from(side),
+                    point.1 + normal.1 * step * f64::from(side),
+                );
+                if free(anchor) {
+                    return anchor;
+                }
+            }
+        }
+    }
+    // Stack the label below every box, so it overlaps none.
+    let bottom = taken
+        .iter()
+        .chain(obstacles)
+        .map(|other| other.3)
+        .fold(f64::NEG_INFINITY, f64::max);
+    let ((x, _), _) = EdgePath::new(points).at(0.5);
+    let y = if bottom.is_finite() {
+        bottom + size.1 / 2.0 + 8.0
+    } else {
+        0.0
+    };
+    (x, y)
+}
+
+/// A polyline with the length of each segment, to find a place on it.
+struct EdgePath<'a> {
+    points: &'a [(f64, f64)],
+    lengths: Vec<f64>,
+    total: f64,
+}
+
+impl<'a> EdgePath<'a> {
+    fn new(points: &'a [(f64, f64)]) -> EdgePath<'a> {
+        let lengths: Vec<f64> = points
+            .windows(2)
+            .map(|pair| ((pair[1].0 - pair[0].0).powi(2) + (pair[1].1 - pair[0].1).powi(2)).sqrt())
+            .collect();
+        let total = lengths.iter().sum();
+        EdgePath {
+            points,
+            lengths,
+            total,
+        }
+    }
+
+    /// Returns the point at `fraction` of the length and the unit direction
+    /// of the segment there.
+    fn at(&self, fraction: f64) -> ((f64, f64), (f64, f64)) {
+        let first = self.points.first().copied().unwrap_or((0.0, 0.0));
+        if self.total <= 0.0 {
+            return (first, (0.0, 0.0));
+        }
+        let mut left = self.total * fraction.clamp(0.0, 1.0);
+        for (pair, &length) in self.points.windows(2).zip(&self.lengths) {
+            if left <= length && length > 0.0 {
+                let t = left / length;
+                let direction = (
+                    (pair[1].0 - pair[0].0) / length,
+                    (pair[1].1 - pair[0].1) / length,
+                );
+                return (
+                    (
+                        pair[0].0 + (pair[1].0 - pair[0].0) * t,
+                        pair[0].1 + (pair[1].1 - pair[0].1) * t,
+                    ),
+                    direction,
+                );
+            }
+            left -= length;
+        }
+        (self.points.last().copied().unwrap_or(first), (0.0, 0.0))
+    }
 }
 
 fn draw_node(svg: &mut Svg, node: &Node, x: f64, y: f64, width: f64, height: f64) {

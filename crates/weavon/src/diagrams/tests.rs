@@ -1328,3 +1328,71 @@ gantt
         "first date label should be start-aligned clear of column border: {label_tag}"
     );
 }
+
+/// The rectangles of an SVG document with the fill color `fill`.
+fn filled_boxes(svg: &str, fill: &str) -> Vec<Rect> {
+    let mut boxes = Vec::new();
+    let wanted = format!("fill=\"{fill}\"");
+    for part in svg.split("<rect").skip(1) {
+        let Some(end) = part.find("/>") else {
+            continue;
+        };
+        let tag = &part[..end];
+        if !tag.contains(&wanted) {
+            continue;
+        }
+        let attr = |name: &str| -> Option<f64> {
+            let start = tag.find(&format!(" {name}=\""))? + name.len() + 3;
+            let rest = &tag[start..];
+            rest[..rest.find('"')?].parse().ok()
+        };
+        if let (Some(x), Some(y), Some(width), Some(height)) =
+            (attr("x"), attr("y"), attr("width"), attr("height"))
+        {
+            boxes.push((x, y, x + width, y + height));
+        }
+    }
+    boxes
+}
+
+/// Checks that the edge label boxes of a drawing overlap neither each
+/// other nor a node box.
+fn assert_labels_apart(svg: &str) {
+    let labels = filled_boxes(svg, "#ffffff");
+    assert!(labels.len() >= 3, "too few labels: {svg}");
+    for (index, a) in labels.iter().enumerate() {
+        for b in &labels[index + 1..] {
+            assert!(
+                !overlap(a, b),
+                "edge label boxes overlap: {a:?} and {b:?}\n{svg}"
+            );
+        }
+        for node in filled_boxes(svg, "#eef2ff") {
+            assert!(
+                !overlap(a, &node),
+                "edge label {a:?} covers node {node:?}\n{svg}"
+            );
+        }
+    }
+}
+
+#[test]
+fn edge_labels_do_not_overlap() {
+    // Three edges fan out from one node with the same long label.
+    let fan = "Local[.git] ===|git worktree add| MainWT\n\
+               Local ===|git worktree add| LinkedWT1\n\
+               Local ===|git worktree add| LinkedWT2\n";
+    // Parallel edges have exactly the same line.
+    let parallel = "A -->|one| B\nA -->|two| B\nA -->|three| B\n";
+    for direction in ["TD", "BT", "LR", "RL"] {
+        assert_labels_apart(&render("mermaid", &format!("flowchart {direction}\n{fan}")));
+        assert_labels_apart(&render(
+            "mermaid",
+            &format!("flowchart {direction}\n{parallel}"),
+        ));
+    }
+    assert_labels_apart(&render(
+        "dot",
+        "digraph { a -> b [label=\"one\"]; a -> b [label=\"two\"]; a -> b [label=\"three\"] }",
+    ));
+}

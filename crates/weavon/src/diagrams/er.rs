@@ -8,8 +8,8 @@
 use std::collections::HashMap;
 
 use super::graph::{
-    Direction, Limits, check_label, compute_layout, draw_edge_label, midpoint, rect_boundary,
-    self_loop_points,
+    Direction, Limits, check_label, compute_layout, draw_edge_label, node_boxes, place_edge_labels,
+    rect_boundary, self_loop_points,
 };
 use super::svg::{Anchor, Marker, NODE_FILL, STROKE, Stroke, Svg, text_width};
 
@@ -493,7 +493,7 @@ fn layout_and_draw(diagram: &ErDiagram, ids: &str) -> crate::StrResult<String> {
             Some(rel.right.marker()),
         );
         if let Some(label) = &rel.label {
-            labels.push((midpoint(&points), label.clone()));
+            labels.push((points, label.clone()));
         }
     }
 
@@ -593,7 +593,8 @@ fn layout_and_draw(diagram: &ErDiagram, ids: &str) -> crate::StrResult<String> {
     }
 
     // Draw relationship labels on top.
-    for ((x, y), label) in labels {
+    let boxes = node_boxes(&layout.node_center, &sizes);
+    for ((x, y), label) in place_edge_labels(labels, &boxes) {
         draw_edge_label(&mut svg, x, y, &label);
     }
 

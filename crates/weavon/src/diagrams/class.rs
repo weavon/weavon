@@ -9,8 +9,8 @@
 use std::collections::HashMap;
 
 use super::graph::{
-    Direction, Group, Limits, MAX_GROUPS, check_label, compute_layout, draw_edge_label, midpoint,
-    one_line, rect_boundary, self_loop_points,
+    Direction, Group, Limits, MAX_GROUPS, check_label, compute_layout, draw_edge_label, node_boxes,
+    one_line, place_edge_labels, rect_boundary, self_loop_points,
 };
 use super::svg::{
     Anchor, FONT_SIZE, GROUP_FILL, LINE_HEIGHT, Marker, NODE_FILL, STROKE, Stroke, Svg, text_width,
@@ -687,7 +687,7 @@ fn layout_and_draw(diagram: &ClassDiagram, ids: &str) -> crate::StrResult<String
         points.dedup_by(|a, b| (a.0 - b.0).abs() < 0.05 && (a.1 - b.1).abs() < 0.05);
         svg.polyline(&points, edge.stroke, edge.start_marker, edge.end_marker);
         if let Some(label) = &edge.label {
-            labels.push((midpoint(&points), label.clone()));
+            labels.push((points, label.clone()));
         }
     }
 
@@ -781,7 +781,8 @@ fn layout_and_draw(diagram: &ClassDiagram, ids: &str) -> crate::StrResult<String
         }
     }
 
-    for ((x, y), label) in labels {
+    let boxes = node_boxes(&layout.node_center, &sizes);
+    for ((x, y), label) in place_edge_labels(labels, &boxes) {
         draw_edge_label(&mut svg, x, y, &label);
     }
 

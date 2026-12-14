@@ -8,8 +8,8 @@
 use std::collections::HashMap;
 
 use super::graph::{
-    BoxLayout, Direction, Limits, MAX_GROUP_DEPTH, MAX_GROUPS, check_label, compute_layout,
-    draw_edge_label, midpoint, rect_boundary, self_loop_points,
+    BoxLayout, Direction, EdgeLabel, Limits, MAX_GROUP_DEPTH, MAX_GROUPS, check_label,
+    compute_layout, draw_edge_label, place_edge_labels, rect_boundary, self_loop_points,
 };
 use super::svg::{
     Anchor, FONT_SIZE, LINE_HEIGHT, Marker, NODE_FILL, STROKE, Stroke, Svg, text_width,
@@ -312,6 +312,7 @@ pub(crate) fn render_state(
 
     let mut svg = Svg::new(ids);
     let mut edge_labels = Vec::new();
+    let mut node_boxes = Vec::new();
     draw_scope(
         &diagram,
         0,
@@ -319,8 +320,9 @@ pub(crate) fn render_state(
         (0.0, 0.0),
         &mut svg,
         &mut edge_labels,
+        &mut node_boxes,
     );
-    for ((x, y), label) in edge_labels {
+    for ((x, y), label) in place_edge_labels(edge_labels, &node_boxes) {
         draw_edge_label(&mut svg, x, y, &label);
     }
     svg.finish("State diagram")
@@ -565,7 +567,8 @@ fn draw_scope(
     layouts: &[Option<ScopeLayout>],
     offset: (f64, f64),
     svg: &mut Svg,
-    edge_labels: &mut Vec<((f64, f64), String)>,
+    edge_labels: &mut Vec<EdgeLabel>,
+    node_boxes: &mut Vec<(f64, f64, f64, f64)>,
 ) {
     let (Some(sl), Some(scope)) = (
         layouts.get(scope_idx).and_then(Option::as_ref),
@@ -585,6 +588,10 @@ fn draw_scope(
         let (cx, cy) = shift(center);
         let left = cx - w / 2.0;
         let top = cy - h / 2.0;
+        // A composite is a container, so only its children are obstacles.
+        if !matches!(node, NodeKind::Composite { .. }) {
+            node_boxes.push((left, top, left + w, top + h));
+        }
         match node {
             NodeKind::Start => {
                 svg.circle(cx, cy, START_R, STROKE, STROKE);
@@ -654,6 +661,7 @@ fn draw_scope(
                         (inner_x, inner_y),
                         svg,
                         edge_labels,
+                        node_boxes,
                     );
                 }
             }
@@ -690,7 +698,7 @@ fn draw_scope(
         points.dedup_by(|a, b| (a.0 - b.0).abs() < 0.05 && (a.1 - b.1).abs() < 0.05);
         svg.polyline(&points, Stroke::Solid, None, Some(Marker::Arrow));
         if let Some(label) = &edge.label {
-            edge_labels.push((midpoint(&points), label.clone()));
+            edge_labels.push((points, label.clone()));
         }
     }
 }
