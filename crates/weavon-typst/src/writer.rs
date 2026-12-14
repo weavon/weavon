@@ -919,7 +919,7 @@ fn dimension(text: &str, dpi: i64) -> Option<String> {
 
 fn image_source(url: &str) -> String {
     let Some((header, data)) = url.strip_prefix("data:").and_then(|s| s.split_once(',')) else {
-        return quoted(url);
+        return quoted(&weavon_core::shared::percent_decode(url));
     };
     let Some(mut bytes) = decode_percent(data, true) else {
         return quoted(url);

@@ -695,11 +695,11 @@ impl Renderer<'_> {
             }
             Inline::Image(b) => {
                 let (attr, items, target) = &**b;
-                let (base, ext) = target
-                    .url
+                let name = weavon_core::shared::image_file_name(&target.url);
+                let (base, ext) = name
                     .rsplit_once('.')
                     .filter(|(_, suffix)| !suffix.contains('/'))
-                    .unwrap_or((&target.url, ""));
+                    .unwrap_or((&name, ""));
                 let dimension = |key| {
                     attr.get(key)
                         .filter(|value| !value.ends_with('%'))

@@ -112,30 +112,7 @@ pub(crate) fn blocks_any(
 
 /// Decodes `%XX` escapes in a URI. Invalid escapes stay as they are.
 pub fn unescape_uri(text: &str) -> String {
-    let bytes = text.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut index = 0;
-    while let Some(&byte) = bytes.get(index) {
-        if byte == b'%'
-            && let (Some(high), Some(low)) = (
-                bytes.get(index + 1).and_then(|b| hex_value(*b)),
-                bytes.get(index + 2).and_then(|b| hex_value(*b)),
-            )
-        {
-            out.push(high * 16 + low);
-            index += 3;
-            continue;
-        }
-        out.push(byte);
-        index += 1;
-    }
-    String::from_utf8_lossy(&out).into_owned()
-}
-
-fn hex_value(byte: u8) -> Option<u8> {
-    char::from(byte)
-        .to_digit(16)
-        .and_then(|value| u8::try_from(value).ok())
+    weavon_core::shared::percent_decode(text)
 }
 
 /// Formats a number with at most five decimals and no trailing zeros, as

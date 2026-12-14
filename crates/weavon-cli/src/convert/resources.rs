@@ -253,7 +253,10 @@ fn fetch_media_for_url(
             }
         };
     }
-    if has_uri_scheme(&url) {
+    let file_url = url
+        .split_once(':')
+        .is_some_and(|(scheme, _)| scheme.eq_ignore_ascii_case("file"));
+    if has_uri_scheme(&url) && !file_url {
         return MediaFetch::Skipped;
     }
     let remote_from_source = context
@@ -266,7 +269,7 @@ fn fetch_media_for_url(
         return match fetch_media_url(&resolved, remaining, context) {
             Ok((bytes, response_mime)) => {
                 *fetched_total = fetched_total.saturating_add(bytes.len() as u64);
-                let path = percent_decode(&url);
+                let path = weavon::shared::percent_decode(&url);
                 let (_, sniffed_mime) =
                     weavon_archive::media::image_size_and_mime(&bytes, Some(&path));
                 let mime = response_mime
@@ -310,7 +313,7 @@ fn fetch_media_for_url(
     }
     let limit = usize::try_from(remaining).unwrap_or(usize::MAX);
     let mut loaded: Option<Vec<u8>> = None;
-    let path = percent_decode(&url);
+    let path = weavon::local_resource_name(&url, context.compat_mode());
     for candidate in resource_candidates(&path, &settings.resource_path) {
         if let Ok(bytes) = context.host().read_file_limited(&candidate, limit) {
             loaded = Some(bytes);
@@ -453,11 +456,6 @@ fn has_uri_scheme(url: &str) -> bool {
         && scheme
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
-}
-
-pub(super) fn percent_decode(url: &str) -> String {
-    let bytes = weavon_archive::media::decode_percent_bytes(url, url.len()).unwrap_or_default();
-    String::from_utf8_lossy(&bytes).into_owned()
 }
 
 fn extension_for_mime(mime: &str) -> Option<&'static str> {

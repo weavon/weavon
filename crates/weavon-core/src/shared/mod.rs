@@ -8,7 +8,8 @@
 //!   [`commonmark_auto_identifier`] and [`CommonmarkIdentifierSet`] (rules of
 //!   the CommonMark reader).
 //! - HTML character references: [`named_entity`], [`numeric_entity`].
-//! - HTML escapes and URL percent encoding: [`escape_html`], [`percent_encode`].
+//! - HTML escapes and URL percent escapes: [`escape_html`], [`percent_encode`],
+//!   [`percent_decode`].
 //! - The attribute names that HTML5 writes without a `data-` prefix: [`is_html5_attribute`].
 //! - Emoji: [`emoji_from_alias`], [`alias_from_emoji`], [`replace_emoji_with_aliases`].
 //! - The default abbreviations of the `smart` extension: [`default_abbreviations`].
@@ -69,7 +70,9 @@ pub use digest::{sha256, sha256_hex, sha256_parts};
 pub use dimension::{Dimension, Unit, show_fixed};
 pub use emoji::{alias_from_emoji, emoji_from_alias, replace_emoji_with_aliases};
 pub use entities::{entity_name, named_entity, numeric_entity};
-pub use escape::{Quotes, escape_html, escape_html_into, percent_encode};
+pub use escape::{
+    Quotes, escape_html, escape_html_into, image_file_name, percent_decode, percent_encode,
+};
 pub use fast_identifiers::{FastIdentifierSet, ascii_auto_identifier_into};
 pub use flatten::blocks_to_inlines;
 pub use fx_hash::{FastHashMap, FastHashSet, FxHasher};

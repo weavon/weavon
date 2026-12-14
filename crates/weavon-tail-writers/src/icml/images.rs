@@ -37,18 +37,12 @@ impl Renderer<'_> {
                 }
             }
             Err(error) => {
-                let detail = if matches!(*error.0, weavon_core::Error::ResourceNotFound(_)) {
-                    weavon_data::concat2(
-                        "PandocResourceNotFound ",
-                        &weavon_ast::json::show_string(url),
-                    )
+                let message = if let weavon_core::Error::ResourceNotFound(name) = &*error.0 {
+                    LogMessage::resource_not_found(url, name)
                 } else {
-                    error.to_string()
+                    LogMessage::CouldNotFetchResource(url.into(), error.to_string().into())
                 };
-                self.context.report(LogMessage::CouldNotFetchResource(
-                    weavon_core::shared::text_from(url),
-                    detail.into(),
-                ));
+                self.context.report(message);
                 (300.0, 200.0)
             }
         };

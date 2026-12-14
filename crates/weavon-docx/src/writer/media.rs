@@ -195,10 +195,21 @@ impl Renderer<'_> {
                 self.fetched.insert(source.to_string(), fetched);
             }
             if matches!(self.fetched.get(source.as_str()), Some(Fetched::Failed)) {
-                self.context.report(LogMessage::CouldNotFetchResource(
-                    source,
-                    "replacing image with description".into(),
-                ));
+                // Under `--sandbox` Pandoc names the decoded file instead.
+                let message = if self.context.host().is_sandboxed() {
+                    let name = if is_web_url(&source) {
+                        source.to_string()
+                    } else {
+                        weavon_core::local_resource_name(&source, self.context.compat_mode())
+                    };
+                    LogMessage::resource_not_found(&source, &name)
+                } else {
+                    LogMessage::CouldNotFetchResource(
+                        source,
+                        "replacing image with description".into(),
+                    )
+                };
+                self.context.report(message);
             }
         }
         for (source, svg) in svgs {
@@ -447,7 +458,8 @@ fn fetch(
     {
         return fetch_url(context, &resolved, limit).ok();
     }
-    let path = resource_path(source, context)?;
+    let name = weavon_core::local_resource_name(source, context.compat_mode());
+    let path = find_on_resource_path(&name, context)?;
     let bytes = context.read_file_limited(&path, limit as usize).ok()?;
     context.report(LogMessage::LoadedResource(
         weavon_ast::Text::new(source),
@@ -832,6 +844,10 @@ pub(super) fn resource_path(name: &str, context: &mut Context) -> Option<String>
         }
         return String::from_utf8(bytes).ok();
     }
+    find_on_resource_path(name, context)
+}
+
+fn find_on_resource_path(name: &str, context: &mut Context) -> Option<String> {
     if name.starts_with('/') || Path::new(name).is_absolute() {
         return Some(name.to_owned());
     }

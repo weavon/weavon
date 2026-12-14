@@ -190,6 +190,16 @@ impl Clone for LogMessage {
 }
 
 impl LogMessage {
+    /// The warning for an image `source` whose file `name` is on no folder of
+    /// the resource path. `name` is the decoded name that the writer looked
+    /// for, shown in the Haskell form, as in
+    /// `PandocResourceNotFound "\25130 a.png"`.
+    pub fn resource_not_found(source: &str, name: &str) -> Self {
+        let mut detail = String::from("PandocResourceNotFound ");
+        detail.push_str(&crate::shared::show_string(name));
+        LogMessage::CouldNotFetchResource(source.into(), detail.into())
+    }
+
     /// Returns the level of the message.
     pub fn level(&self) -> Verbosity {
         use LogMessage::*;
@@ -490,6 +500,14 @@ mod tests {
         assert_eq!(Verbosity::default(), Verbosity::Warning);
         assert_eq!(Verbosity::Error.label(), "ERROR");
         assert_eq!(LogMessage::Fetching("x".into()).level(), Verbosity::Info);
+    }
+
+    #[test]
+    fn a_missing_resource_shows_its_name_in_the_haskell_form() {
+        assert_eq!(
+            LogMessage::resource_not_found("%E6%88%AA%20a%00.png", "截 a\0.png").text(),
+            "Could not fetch resource %E6%88%AA%20a%00.png: PandocResourceNotFound \"\\25130 a\\NUL.png\""
+        );
     }
 
     #[test]

@@ -60,11 +60,7 @@ impl LatexWriter<'_> {
         }
         let clip = attr.get("clip").is_some();
         let alt = weavon_core::shared::stringify(description);
-        let unescaped = if url.contains("://") {
-            url.clone()
-        } else {
-            weavon_ast::Text::from(unescape_uri(url))
-        };
+        let unescaped = weavon_ast::Text::from(weavon_core::shared::image_file_name(url));
         let rasterized_png = if url.contains("://") {
             None
         } else {

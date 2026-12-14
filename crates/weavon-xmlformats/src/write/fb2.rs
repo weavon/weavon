@@ -1,9 +1,6 @@
 use weavon_archive::media::{base64_encode, decode_data_uri, mime_from_extension};
 use weavon_ast::{Block, ListAttributes, MetaValue, Pandoc, Target};
-use weavon_core::{
-    LogMessage, Result,
-    shared::{show_string, stringify_meta},
-};
+use weavon_core::{LogMessage, Result, shared::stringify_meta};
 use weavon_layout::{Doc, hcat, literal};
 
 use super::{Write, compact_tag, empty_tag, limit_error, marker, meta_items, tagged};
@@ -11,6 +8,7 @@ use super::{Write, compact_tag, empty_tag, limit_error, marker, meta_items, tagg
 impl Write<'_> {
     pub(super) fn fb2_image(&mut self, target: &Target, alt: &str, block: bool) -> Result<Doc> {
         let limit = self.remaining_media;
+        let mut missing_name = None;
         let resource = if let Some(item) = self.context.media.get(&target.url) {
             if item.contents.len() > limit {
                 return Err(limit_error("FB2 embedded media size", limit));
@@ -19,13 +17,14 @@ impl Write<'_> {
         } else if target.url.starts_with("data:") {
             decode_data_uri(&target.url, limit as u64)
         } else {
+            let name = weavon_core::local_resource_name(&target.url, self.context.compat_mode());
             let paths = self.context.state.resource_path.clone();
-            let candidates = std::iter::once(target.url.to_string()).chain(
+            let candidates = std::iter::once(name.clone()).chain(
                 paths
                     .into_iter()
-                    .map(|base| weavon_data::concat3(&base, "/", &(target.url))),
+                    .map(|base| weavon_data::concat3(&base, "/", &name)),
             );
-            candidates
+            let loaded = candidates
                 .filter_map(|path| self.context.read_file_limited(&path, limit).ok())
                 .next()
                 .map(|bytes| {
@@ -35,16 +34,16 @@ impl Write<'_> {
                             .to_owned(),
                         bytes,
                     )
-                })
+                });
+            if loaded.is_none() {
+                missing_name = Some(name);
+            }
+            loaded
         };
         let Some((mime, bytes)) = resource else {
-            self.context.report(LogMessage::CouldNotFetchResource(
-                target.url.clone(),
-                weavon_core::shared::text_owned(weavon_data::concat2(
-                    "PandocResourceNotFound ",
-                    &(show_string(&target.url)),
-                )),
-            ));
+            let reported = missing_name.as_deref().unwrap_or(&target.url);
+            self.context
+                .report(LogMessage::resource_not_found(&target.url, reported));
             return Ok(if block {
                 compact_tag("p", "", self.esc(alt))
             } else {

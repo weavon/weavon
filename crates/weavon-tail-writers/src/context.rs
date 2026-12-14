@@ -660,7 +660,7 @@ impl Renderer<'_> {
                 };
                 text(weavon_data::concat5(
                     "{\\externalfigure[",
-                    &target.url,
+                    &weavon_core::shared::image_file_name(&target.url),
                     "]",
                     &suffix,
                     "}",

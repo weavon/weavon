@@ -1,10 +1,10 @@
 use crate::CrateResult as Result;
-use weavon_archive::media::{decode_data_uri, decode_percent_bytes};
+use weavon_archive::media::decode_data_uri;
 use weavon_core::{Context, Error};
 
 pub(super) fn fetch(source: &str, context: &mut Context) -> Result<Vec<u8>> {
     let limit = context.limits.max_resource_size;
-    let missing = || Error::ResourceNotFound(weavon_core::shared::text_from(source));
+    let missing = |name: &str| Error::ResourceNotFound(weavon_core::shared::text_from(name));
     let bytes = if let Some(item) = context.media.get(source) {
         if item.contents.len() as u64 > limit {
             return Err(crate::BoxError::from(oversize(source)));
@@ -13,7 +13,7 @@ pub(super) fn fetch(source: &str, context: &mut Context) -> Result<Vec<u8>> {
     } else if source.starts_with("data:") {
         decode_data_uri(source, limit)
             .map(|(_, bytes)| bytes)
-            .ok_or_else(missing)?
+            .ok_or_else(|| missing(source))?
     } else if source.starts_with("https://")
         || source.starts_with("http://")
         || source.starts_with("//")
@@ -36,10 +36,8 @@ pub(super) fn fetch(source: &str, context: &mut Context) -> Result<Vec<u8>> {
         let headers = context.state.request_headers.clone();
         context.host().fetch_url(&resolved, &headers)?.0
     } else {
-        let path = source.strip_prefix("file://").unwrap_or(source);
-        let decoded =
-            decode_percent_bytes(path, path.len()).and_then(|bytes| String::from_utf8(bytes).ok());
-        let path = decoded.as_deref().unwrap_or(path);
+        let name = weavon_core::local_resource_name(source, context.compat_mode());
+        let path = name.as_str();
         let directories = if path.starts_with('/') || context.state.resource_path.is_empty() {
             vec![weavon_core::Text::default()]
         } else {
@@ -66,7 +64,7 @@ pub(super) fn fetch(source: &str, context: &mut Context) -> Result<Vec<u8>> {
                 Err(_) => {}
             }
         }
-        bytes.ok_or_else(missing)?
+        bytes.ok_or_else(|| missing(path))?
     };
     if bytes.len() as u64 > limit {
         return Err(crate::BoxError::from(oversize(source)));

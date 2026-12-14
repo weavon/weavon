@@ -255,6 +255,45 @@ pub fn resolve_resource_url(source_url: Option<&str>, source: &str) -> Option<St
     resolve_redirect(base, source).filter(|url| http_scheme(url).is_some())
 }
 
+/// The file name that Pandoc reads for a local resource: a reference with no
+/// web scheme, such as an image URL that [`resolve_resource_url`] leaves alone.
+///
+/// A plain reference has each `%XX` escape decoded, so `a%20b/1.png` names
+/// the file `a b/1.png`; the caller looks the name up on the resource path.
+/// The Markdown reader writes each space of a link as `%20`, so a name with
+/// a space only works with this step.
+///
+/// A `file:` URL gives its path without the authority, query and fragment.
+/// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> keeps the escapes of that path and writes each
+/// space as `%20`. Native mode decodes the path, as RFC 8089 says.
+pub fn local_resource_name(source: &str, mode: CompatMode) -> String {
+    let Some(rest) = source
+        .split_once(':')
+        .filter(|(scheme, _)| scheme.eq_ignore_ascii_case("file"))
+        .map(|(_, rest)| rest)
+    else {
+        return crate::shared::percent_decode(source);
+    };
+    let rest = rest.split(['?', '#']).next().unwrap_or(rest);
+    let path = rest.strip_prefix("//").map_or(rest, |authority| {
+        authority.find('/').map_or("", |start| &authority[start..])
+    });
+    let path = without_root_before_drive(path);
+    if mode.is_native() {
+        crate::shared::percent_decode(path)
+    } else {
+        path.replace(' ', "%20")
+    }
+}
+
+/// On Windows the path `/C:/a` of `file:///C:/a` names `C:/a`.
+fn without_root_before_drive(path: &str) -> &str {
+    match path.as_bytes() {
+        [b'/', drive, b':', ..] if cfg!(windows) && drive.is_ascii_alphabetic() => &path[1..],
+        _ => path,
+    }
+}
+
 /// Returns `true` when `policy` permits a connection to `ip`.
 ///
 /// [`AddressPolicy::Public`] refuses the unspecified, private, shared
@@ -1049,6 +1088,42 @@ mod tests {
         assert_eq!(resolve_resource_url(base, "data:image/png;base64,AA"), None);
         assert_eq!(resolve_resource_url(base, "https://x.example/a.png"), None);
         assert_eq!(resolve_resource_url(None, "img.png"), None);
+    }
+
+    #[test]
+    fn local_resource_name_decodes_a_plain_name_and_keeps_a_file_url_path() {
+        let compat = CompatMode::Pandoc3_14;
+        for (source, compat_name, native_name) in [
+            (
+                "./%E6%88%AA/Split%20Images.png",
+                "./截/Split Images.png",
+                "./截/Split Images.png",
+            ),
+            ("a+b%25.png?v=1#x", "a+b%.png?v=1#x", "a+b%.png?v=1#x"),
+            ("%2e%2e%2fsecret.png", "../secret.png", "../secret.png"),
+            ("%252e%252e%252f", "%2e%2e%2f", "%2e%2e%2f"),
+            ("file:///w/a%20b/1.png", "/w/a%20b/1.png", "/w/a b/1.png"),
+            (
+                "FILE://localhost/w/a b.png?q#f",
+                "/w/a%20b.png",
+                "/w/a b.png",
+            ),
+            ("file://host", "", ""),
+            ("file:a%20b.png", "a%20b.png", "a b.png"),
+        ] {
+            assert_eq!(local_resource_name(source, compat), compat_name, "{source}");
+            assert_eq!(
+                local_resource_name(source, CompatMode::Native),
+                native_name,
+                "{source}"
+            );
+        }
+        let drive = if cfg!(windows) {
+            "C:/a%20b"
+        } else {
+            "/C:/a%20b"
+        };
+        assert_eq!(local_resource_name("file:///C:/a%20b", compat), drive);
     }
 
     #[test]

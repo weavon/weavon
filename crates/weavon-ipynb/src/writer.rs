@@ -1,8 +1,6 @@
 use std::{collections::HashSet, path::Path};
 
-use weavon_archive::media::{
-    base64_encode, decode_data_uri, decode_percent_bytes, mime_from_extension,
-};
+use weavon_archive::media::{base64_encode, decode_data_uri, mime_from_extension};
 use weavon_ast::sort::SortCold;
 use weavon_ast::{
     Attr, Block, Inline, Meta, MetaValue, Pandoc, Text,
@@ -690,7 +688,11 @@ impl NotebookWriter<'_> {
         walk_inlines_mut(&mut doc, |inline| {
             if let Inline::Image(b) = inline
                 && status.is_ok()
-                && !b.2.url.starts_with("data:")
+                && !b
+                    .2
+                    .url
+                    .split_once(':')
+                    .is_some_and(|(scheme, _)| weavon_core::shared::is_uri_scheme(scheme))
             {
                 let (_, _, target) = &mut **b;
                 if !attachments.iter().any(|(k, _)| k == target.url.as_str()) {
@@ -827,8 +829,8 @@ impl NotebookWriter<'_> {
                 bytes,
             )
         } else {
-            let path = decode_percent_bytes(url, url.len()).and_then(|b| String::from_utf8(b).ok());
-            let path = path.as_deref().unwrap_or(url);
+            let name = weavon_core::local_resource_name(url, self.context.compat_mode());
+            let path = name.as_str();
             let mut contents = None;
             for folder in self.context.state.resource_path.clone() {
                 let candidate = Path::new(folder.as_str()).join(path);
@@ -840,7 +842,7 @@ impl NotebookWriter<'_> {
                     break;
                 }
             }
-            let contents = contents.ok_or_else(|| Error::ResourceNotFound(url.into()))?;
+            let contents = contents.ok_or_else(|| Error::ResourceNotFound(path.into()))?;
             (guess_mime(path).into(), contents)
         };
         if contents.len() as u64 > limit {

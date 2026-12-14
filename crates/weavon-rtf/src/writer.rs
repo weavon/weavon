@@ -645,21 +645,27 @@ impl Renderer<'_> {
         let bytes = if let Some(item) = self.context.media.get(url) {
             &item.contents
         } else {
+            let mut missing_name = None;
             let result = if url.starts_with("data:") {
                 decode_data_uri(url, max)
                     .map(|(_, bytes)| bytes)
                     .ok_or_else(|| Error::ResourceNotFound(url.clone()))
             } else {
-                (self.read_image_file(url, usize::try_from(max).unwrap_or(usize::MAX)))
-                    .map_err(Into::into)
+                let name = weavon_core::local_resource_name(url, self.context.compat_mode());
+                let loaded = self
+                    .read_image_file(&name, usize::try_from(max).unwrap_or(usize::MAX))
+                    .map_err(Into::into);
+                if loaded.is_err() {
+                    missing_name = Some(name);
+                }
+                loaded
             };
             owned = match result {
                 Ok(bytes) => bytes,
                 Err(_) => {
-                    self.context.report(LogMessage::CouldNotFetchResource(
-                        url.clone(),
-                        format!("PandocResourceNotFound {url:?}").into(),
-                    ));
+                    let reported = missing_name.as_deref().unwrap_or(url);
+                    self.context
+                        .report(LogMessage::resource_not_found(url, reported));
                     image_placeholder(out, url);
                     return Ok(());
                 }

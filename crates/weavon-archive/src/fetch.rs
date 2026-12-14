@@ -48,45 +48,28 @@ pub fn fetch_resource(
         weavon_core::resolve_resource_url(context.state.source_url.as_deref(), source)
     };
     let location = absolute_url.as_deref().unwrap_or(source);
-    let scheme = location.split_once(':').filter(|(scheme, _)| {
+    let web = location.split_once(':').is_some_and(|(scheme, _)| {
         let mut bytes = scheme.bytes();
         scheme.len() > 1
+            && !scheme.eq_ignore_ascii_case("file")
             && bytes.next().is_some_and(|byte| byte.is_ascii_alphabetic())
             && bytes.all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'-' | b'.'))
     });
-    let path = match scheme {
-        Some((scheme, rest)) if scheme.eq_ignore_ascii_case("file") => {
-            let rest = rest.split(['?', '#']).next().unwrap_or(rest);
-            let path = rest.strip_prefix("//").map_or(rest, |authority| {
-                authority.find('/').map_or("", |i| &authority[i..])
-            });
-            path.replace(' ', "%20")
+    if web {
+        let url = location
+            .split('#')
+            .next()
+            .unwrap_or(location)
+            .replace(' ', "%20");
+        context.report(LogMessage::Fetching(url.clone().into()));
+        let (bytes, mime) = context.host().fetch_url(&url, headers)?;
+        if bytes.len() > limit {
+            return Err(too_large());
         }
-        Some(_) => {
-            let url = location
-                .split('#')
-                .next()
-                .unwrap_or(location)
-                .replace(' ', "%20");
-            context.report(LogMessage::Fetching(url.clone().into()));
-            let (bytes, mime) = context.host().fetch_url(&url, headers)?;
-            if bytes.len() > limit {
-                return Err(too_large());
-            }
-            return Ok((bytes, mime.unwrap_or_default()));
-        }
-        None => decode_percent_bytes(source, source.len())
-            .and_then(|bytes| String::from_utf8(bytes).ok())
-            .ok_or_else(|| Error::ResourceNotFound(source.into()))?,
-    };
-    let missing = || {
-        let name = if scheme.is_some() {
-            path.as_str()
-        } else {
-            source
-        };
-        Error::ResourceNotFound(name.into())
-    };
+        return Ok((bytes, mime.unwrap_or_default()));
+    }
+    let path = weavon_core::local_resource_name(source, context.compat_mode());
+    let missing = || Error::ResourceNotFound(path.as_str().into());
     let absolute = Path::new(&path).is_absolute();
     let path_text = Text::from(path.as_str());
     let candidates = if absolute || resource_path.is_empty() {

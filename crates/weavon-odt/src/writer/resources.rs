@@ -229,13 +229,10 @@ impl Renderer<'_> {
                     }
                 }
                 None => {
-                    self.context.report(LogMessage::CouldNotFetchResource(
-                        target.url.clone(),
-                        weavon_core::shared::text_owned(weavon_data::prefix_debug_str(
-                            "PandocResourceNotFound ",
-                            &target.url,
-                        )),
-                    ));
+                    let name =
+                        weavon_core::local_resource_name(&target.url, self.context.compat_mode());
+                    self.context
+                        .report(LogMessage::resource_not_found(&target.url, &name));
                     return Ok(if alt.is_empty() {
                         Doc::default()
                     } else {
@@ -637,7 +634,8 @@ fn fetch(context: &mut Context, url: &str) -> Option<(Vec<u8>, Option<weavon_ast
         return (body.len() as u64 <= max).then_some((body, mime));
     }
     let limit = usize::try_from(max).unwrap_or(usize::MAX);
-    let path = Path::new(url);
+    let name = weavon_core::local_resource_name(url, context.compat_mode());
+    let path = Path::new(&name);
     for dir in context.state.resource_path.clone() {
         if let Some(path) = Path::new(&dir).join(path).to_str()
             && let Ok(bytes) = context.read_file_limited(path, limit)

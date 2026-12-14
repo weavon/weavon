@@ -12,7 +12,8 @@ use weavon_vector::SvgLimits;
 use crate::LatexWriter;
 use crate::escape::{StringContext, escape_code_cow, escape_url_cow, to_label_cow};
 use crate::highlight::{HighlightOutcome, highlight_escape};
-use crate::shared::{Dimension, Direction, dimension, inlines_any, show_fl, unescape_uri};
+use crate::shared::{Dimension, Direction, dimension, inlines_any, show_fl};
+use weavon_core::shared::percent_decode;
 
 mod citations;
 mod emphasis;
@@ -519,7 +520,7 @@ impl LatexWriter<'_> {
                 if !a.contains('%') && !b.contains('%') {
                     a == b
                 } else {
-                    unescape_uri(a) == unescape_uri(b)
+                    percent_decode(a) == percent_decode(b)
                 }
             };
             match inlines {

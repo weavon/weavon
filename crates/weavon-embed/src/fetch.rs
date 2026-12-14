@@ -155,11 +155,11 @@ impl<'a> Fetcher<'a> {
                 return self.decode_data(url, rest);
             }
             if scheme.eq_ignore_ascii_case("file") {
-                if let Some(authority) = path_part(rest).strip_prefix("//") {
-                    let path = authority.find('/').map_or("", |start| &authority[start..]);
-                    return self.file_url(&path.replace(' ', "%20"), hint);
+                let path = weavon_core::local_resource_name(url, self.context.compat_mode());
+                if rest.starts_with("//") {
+                    return self.file_url(&path, hint);
                 }
-                return self.local(rest, hint);
+                return self.local(url, path, hint);
             }
             if scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https") {
                 return self.http(url, hint);
@@ -185,7 +185,8 @@ impl<'a> Fetcher<'a> {
         {
             return self.http(&resolved, hint);
         }
-        self.local(url, hint)
+        let path = weavon_core::local_resource_name(path_part(url), self.context.compat_mode());
+        self.local(url, path, hint)
     }
 
     fn decode_data(&mut self, url: &str, rest: &str) -> Result<Fetched> {
@@ -269,13 +270,7 @@ impl<'a> Fetcher<'a> {
         }
     }
 
-    fn local(&mut self, url: &str, hint: Option<&str>) -> Result<Fetched> {
-        let path = path_part(url);
-        let Some(path) =
-            decode_percent_bytes(path, path.len()).and_then(|bytes| String::from_utf8(bytes).ok())
-        else {
-            return self.failed(url, "");
-        };
+    fn local(&mut self, url: &str, path: String, hint: Option<&str>) -> Result<Fetched> {
         if self.host().is_sandboxed() {
             return self.failed(&path, "");
         }

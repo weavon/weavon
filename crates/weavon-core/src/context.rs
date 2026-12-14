@@ -49,7 +49,7 @@ pub use native::{
 };
 pub use net::{
     AddressPolicy, NetworkGuard, check_address, effective_address_policy, follow_redirects,
-    resolve_redirect, resolve_resource_url,
+    local_resource_name, resolve_redirect, resolve_resource_url,
 };
 pub use policy::{CapabilityPolicy, PolicyHost};
 pub use recording::{DependencyLog, ReadDigest, RecordingHost};

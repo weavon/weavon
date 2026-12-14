@@ -8,9 +8,9 @@ use weavon::{
 };
 
 use super::format_from_extension;
-use super::resources::percent_decode;
 use crate::lua::ScriptKind;
 use crate::settings::Settings;
+use weavon::shared::percent_decode;
 
 pub(super) fn extension_of(path: &str) -> String {
     let name = path.rsplit(['/', '\\']).next().unwrap_or(path);

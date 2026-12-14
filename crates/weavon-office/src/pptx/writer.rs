@@ -589,8 +589,9 @@ impl DocumentState<'_, '_> {
             let headers = self.context.state.request_headers.clone();
             self.context.host().fetch_url(&resolved, &headers)?
         } else {
-            let path = resource_path(self.context, source)
-                .ok_or_else(|| Error::ResourceNotFound(weavon_core::shared::text_from(source)))?;
+            let name = weavon_core::local_resource_name(source, self.context.compat_mode());
+            let path = resource_path(self.context, &name)
+                .ok_or_else(|| Error::ResourceNotFound(weavon_core::shared::text_from(&name)))?;
             (
                 self.context
                     .read_file_limited(&path, usize::try_from(limit).unwrap_or(usize::MAX))?,

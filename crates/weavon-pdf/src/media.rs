@@ -3,13 +3,14 @@ use std::io;
 use std::path::Path;
 
 use weavon_archive::media::{
-    base64_encode, decode_data_uri, decode_percent_bytes, image_size_and_mime, media_key, sha1_hex,
+    base64_encode, decode_data_uri, image_size_and_mime, media_key, sha1_hex,
 };
 use weavon_ast::walk::walk_inlines_mut;
 use weavon_ast::{Attr, Inline, Pandoc};
 use weavon_core::shared::{text_from, text_owned, text_words};
 use weavon_core::{
-    CommonState, Context, Error, Host, LogMessage, MediaItem, ProcessRequest, Result, Text,
+    CommonState, CompatMode, Context, Error, Host, LogMessage, MediaItem, ProcessRequest, Result,
+    Text,
 };
 
 use crate::driver::check_process_output;
@@ -132,7 +133,8 @@ impl Media<'_, '_> {
         {
             Some(item) => item,
             None => {
-                loaded = load(self.staging.host, &self.context.state, url, limit)?;
+                let mode = self.context.compat_mode();
+                loaded = load(self.staging.host, &self.context.state, mode, url, limit)?;
                 let Some(item) = loaded.as_ref() else {
                     self.context.report(LogMessage::CouldNotFetchResource(
                         text_from(url),
@@ -308,6 +310,7 @@ fn staging_collision(path: &str) -> Error {
 fn load(
     host: &mut dyn Host,
     state: &CommonState,
+    mode: CompatMode,
     url: &str,
     limit: u64,
 ) -> Result<Option<MediaItem>> {
@@ -343,11 +346,7 @@ fn load(
             Err(_) => Ok(None),
         };
     }
-    let Some(path) =
-        decode_percent_bytes(url, url.len()).and_then(|bytes| String::from_utf8(bytes).ok())
-    else {
-        return Ok(None);
-    };
+    let path = weavon_core::local_resource_name(url, mode);
     let candidates: Vec<Text> = if Path::new(&path).is_absolute() {
         vec![text_from(&path)]
     } else {

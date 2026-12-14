@@ -46,21 +46,18 @@ impl Resources {
                 weavon_data::concat2("../", self.media.last().map_or("", |file| &file.href))
             }
             Err(error) if matches!(*error.0, Error::ResourceNotFound(_) | Error::Http { .. }) => {
-                let reason = match *error.0 {
+                context.report(match *error.0 {
                     Error::Http { url, message } => {
                         let mut out = weavon_data::wrap_debug_str("PandocHttpError ", &url, " ");
                         weavon_data::push_debug_str(&mut out, &message);
-                        out
+                        LogMessage::CouldNotFetchResource(
+                            weavon_core::shared::text_from(source),
+                            weavon_core::shared::text_owned(out),
+                        )
                     }
-                    Error::ResourceNotFound(path) => {
-                        weavon_data::prefix_debug_str("PandocResourceNotFound ", &path)
-                    }
-                    _ => weavon_data::prefix_debug_str("PandocResourceNotFound ", source),
-                };
-                context.report(LogMessage::CouldNotFetchResource(
-                    weavon_core::shared::text_from(source),
-                    weavon_core::shared::text_owned(reason),
-                ));
+                    Error::ResourceNotFound(path) => LogMessage::resource_not_found(source, &path),
+                    _ => LogMessage::resource_not_found(source, source),
+                });
                 weavon_data::concat2("../", source)
             }
             Err(error) => return Err(error),
@@ -162,8 +159,8 @@ pub(super) fn fetch(source: &str, context: &mut Context) -> Result<Fetched> {
         let (bytes, mime) = context.host().fetch_url(&resolved, &headers)?;
         (bytes, mime.map(|m| m.into_string()))
     } else {
-        let decoded = path::decode(source.strip_prefix("file://").unwrap_or(source));
-        (local(&decoded, context)?, None)
+        let name = weavon_core::local_resource_name(source, context.compat_mode());
+        (local(&name, context)?, None)
     };
     check_size(source, contents.len(), limit)?;
     let declared = mime.map(|mime| mime.split(';').next().unwrap_or_default().trim().to_owned());
