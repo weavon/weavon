@@ -1,0 +1,124 @@
+{
+  "entries": [
+    {
+      "file": "flowchart-basic.mmd",
+      "ids": "25c42eb2",
+      "persistent": [
+        "a1913053aa2c62f5262e0fd3891a4d4c208ae0f9f54d7190ac6b32a77744974f",
+        "d94b8307502f25ffa9b304d57b5d95b3ffcb21b95d9ecc3fb38d34e0d25c32d7",
+        "9caa44859dab3cd4d16c91369dfbb0aac240d6b1fd1912a467af4c79aaba20db"
+      ],
+      "result": "ok"
+    },
+    {
+      "file": "flowchart-cycle.mmd",
+      "ids": "d5eeda0e",
+      "persistent": [
+        "132b3a9f549b24cb98d6673fad1abcebb53821f524f9188afd2e8e9997938583",
+        "e012f5fcf545d37e8c68514da538d76ead22383188df37214538c8b7b64488cc",
+        "349e56658081c28e01f287019e21135e950a9431050d314529b972d17346cc98"
+      ],
+      "result": "ok"
+    },
+    {
+      "file": "flowchart-unicode.mmd",
+      "ids": "f76b2221",
+      "persistent": [
+        "08447896bbb973c10dad8f0982e37107d6c37aa7e843103c4884b3fa9480d503",
+        "cac076f63935d4e64ddae150514c03696b0c8f609fb9e8b734397b58e3cb34b4",
+        "6fb026044540a40d984b8abd53732f10cfd750fdc66c889079950f8bad64a153"
+      ],
+      "result": "ok"
+    },
+    {
+      "file": "flowchart-long-edge.mmd",
+      "ids": "9acd6aca",
+      "persistent": [
+        "cda9b29a418ff46fe8f7643ef0205a4762719a2c1a8ea82b7185507112fd16ea",
+        "f208ad240454d843715458eb55d8f17db21c462ca38256194ea4152aa3b525ce",
+        "1532891ce75daba71a723b46c5b0ea7c68ef03e1c51197f32f1a0c9c46cd329e"
+      ],
+      "result": "ok"
+    },
+    {
+      "file": "sequence-basic.mmd",
+      "ids": "d748f265",
+      "persistent": [
+        "7d8ba0ff7a695948a500943f2512d72f50b2e70a6ff81548dda545b321244200",
+        "ed8e8465bcb879a232b0a17f9960bb367f598716c89a75269e3bd98309d3a3db",
+        "c39a0ef27ff548f99b5609c59fda64ab71145e26a9d9a168c4a3c5bdfb57c71c"
+      ],
+      "result": "ok"
+    },
+    {
+      "file": "er-basic.mmd",
+      "ids": "df47bbfe",
+      "persistent": [
+        "220a3ae7118008fc4df3106949d55a7fe26f78cf0a6b48a1d0b760349fdb4b18",
+        "612b5f4325a09e5ce110e7e9cc6eb7ab1952512980e4f1b1cc02e5c530665c03",
+        "71696fe706eafc1156c8dca74137194f101837baf8fe085decef7c37f2aaa74a"
+      ],
+      "result": "ok"
+    },
+    {
+      "file": "class-basic.mmd",
+      "ids": "6e045d25",
+      "persistent": [
+        "0b8aeaea675c1402816be9374b374a5e8ebb0fc98479c8dfcb50e95d5c882b3e",
+        "7b0c7982a50fdbb00e5a363a32f6e49ee326b3d340ea1771677ef7fe8a219e86",
+        "3ac80f78220230591238e9259f756ca5f68e5d3cbd85b71182c8f70010ceaa8c"
+      ],
+      "result": "ok"
+    },
+    {
+      "file": "state-basic.mmd",
+      "ids": "e11ca373",
+      "persistent": [
+        "d35af926c04f0dabed1309234ec0c65ea7e07cb790d12b71eeb7ac3f425567e1",
+        "5f069dadb530612de5b61179c08aebf8dc7d6fcbf4e5b9c09300f46f1c72cbbc",
+        "5519c4e75d99a1f1b7fc3d37fe2c0ef5f73b443cf808f1975565fcbcf968176c"
+      ],
+      "result": "ok"
+    },
+    {
+      "file": "gantt-basic.mmd",
+      "ids": "076e5483",
+      "persistent": [
+        "796581010a1f260876472f02b4934953d2cff6ad76c8f96556626bda85bb77e9",
+        "ce881d40b37f9299e20b091af6717ecad424c65dfdfd76d9ad40f1ceea30c847",
+        "4f909d8fb35755010d5259d3891f3a8fe023c170e3752ee965bf2a1eee92a36a"
+      ],
+      "result": "ok"
+    },
+    {
+      "file": "flowchart-invalid.mmd",
+      "ids": "b231b933",
+      "persistent": [
+        "fbfdeb49dd05404ab98e68eaccd2fbe4a117ce1b7434e007c2c78ffe266a541f",
+        "b0dbc6fe7608d07c35a03c613cd2ee3cb34baa20a1a8548c1071b67ed610449d",
+        "4a532f21a83e843aa53306072d16c1899ce4bd2d8e7e45e95d7f3c1942569c4e"
+      ],
+      "result": "line 2: a node label has no closing ']'"
+    },
+    {
+      "file": "empty.mmd",
+      "ids": "ea31283b",
+      "persistent": [
+        "51e7889f29b549a78a8185e859e22b997cd028334eea40901003254531017ede",
+        "7b7922a617aab5d1d5cc8318150a54ad368dc39e27f1c8a74999d8e66c72390c",
+        "8953b1fbd278868a93ba4f2b6b5b0794848a93e9b6a337eb96521debd9ed2add"
+      ],
+      "result": "the Mermaid diagram is empty"
+    },
+    {
+      "file": "unsupported-type.mmd",
+      "ids": "541f39b3",
+      "persistent": [
+        "a549a480f4d76efbe91e7eed254fa6c7bc97fc09f01b2d42cf9ed744f1efb4e1",
+        "ff3cadd656dbababee52f24db39e9f696eb129185840b6a518e956344226a1df",
+        "cc0e712f80f9ec3ba31f228d82bd99ce64fb59faea1b62f610e27d9caa263a4d"
+      ],
+      "result": "the Mermaid diagram type 'mindmap' is not supported"
+    }
+  ]
+}
