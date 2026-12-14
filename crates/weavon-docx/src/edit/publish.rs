@@ -293,3 +293,6 @@ fn record_changes(
         }
     }
 }
+
+#[cfg(test)]
+mod tests;
