@@ -6470,21 +6470,9 @@
     },
     {
       "path": "crates/weavon-data/NOTICE.md",
-      "text": "Weavon copied them from Pandoc 3.13, and COPYRIGHT of Pandoc 3.13 says that",
-      "class": "history",
-      "reason": "licence quotation of COPYRIGHT of Pandoc 3.13, the release that the data was copied from"
-    },
-    {
-      "path": "crates/weavon-data/NOTICE.md",
       "text": "equal to the file data/dzslides/template.html of Pandoc 3.14.",
       "class": "record",
       "reason": "the Pandoc version that the oracle proof of the data covers; it stays fixed when the oracle changes"
-    },
-    {
-      "path": "crates/weavon-data/NOTICE.md",
-      "text": "Weavon copied it from Pandoc 3.13, and COPYRIGHT of Pandoc 3.13 says:",
-      "class": "history",
-      "reason": "licence quotation of COPYRIGHT of Pandoc 3.13, the release that the data was copied from"
     },
     {
       "path": "docs/DATA_FILES_LICENCES.md",
@@ -6737,6 +6725,54 @@
       "text": "| `default.csl` (Chicago author-date) | 1 | 152 596 | CC BY-SA 3.0 | The `<rights>` element of the file | **No** | Not applicable |",
       "class": "not-a-fact",
       "reason": "size or count from the Pandoc 3.14 black-box data-file audit"
+    },
+    {
+      "path": "crates/weavon-data/NOTICE.md",
+      "text": "COPYRIGHT of Pandoc 3.14 says that they are dual-licensed as GPL (v2 or",
+      "class": "record",
+      "reason": "licence notice that quotes COPYRIGHT of Pandoc 3.14"
+    },
+    {
+      "path": "crates/weavon-data/NOTICE.md",
+      "text": "COPYRIGHT of Pandoc 3.14 says:",
+      "class": "record",
+      "reason": "licence notice that quotes COPYRIGHT of Pandoc 3.14"
+    },
+    {
+      "path": "crates/weavon-highlight/NOTICE.md",
+      "text": "`csv.xml` for Pandoc 3.14 under MIT. The notices follow below.",
+      "class": "record",
+      "reason": "licence notice of the csv.xml change for Pandoc 3.14"
+    },
+    {
+      "path": "crates/weavon-highlight/NOTICE.md",
+      "text": "Copyright 2026 Weavon contributors, changes for the CSV highlighting of Pandoc 3.14",
+      "class": "record",
+      "reason": "licence notice of the csv.xml change for Pandoc 3.14"
+    },
+    {
+      "path": "crates/weavon-highlight/tools/data.py",
+      "text": "\"  `csv.xml` for Pandoc 3.14 under MIT. The notices follow below.\\n\\n\"",
+      "class": "record",
+      "reason": "generator text of the csv.xml licence notice for Pandoc 3.14"
+    },
+    {
+      "path": "docs/DATA_FILES_LICENCES.md",
+      "text": "| Typst reader | `typst` 0.12 series (typst-hs) | BSD-3-Clause | `typst-hs/LICENSE` | Not used. `weavon-typst` is an original reader. Its symbol and emoji table comes from `typst/codex` v0.1.1 (Apache-2.0, ADR 23). | The Apache-2.0 notice of `typst/codex` |",
+      "class": "not-a-fact",
+      "reason": "upstream release version in the licence audit"
+    },
+    {
+      "path": "docs/PROVENANCE.md",
+      "text": "- Ignored parity tests in 20 test files of 19 crates run fixtures of",
+      "class": "not-a-fact",
+      "reason": "count of tracked provenance files on the audit date"
+    },
+    {
+      "path": "docs/PROVENANCE.md",
+      "text": "that material, and `notices-check` verifies these files. 25 crates have",
+      "class": "not-a-fact",
+      "reason": "count of tracked provenance files on the audit date"
     }
   ],
   "classes": [

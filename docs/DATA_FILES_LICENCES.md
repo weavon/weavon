@@ -31,7 +31,7 @@ approved it.
 4. **Weavon uses, with attribution, the permissive libraries that hold data.**
    These are the emoji table (`emojis`, BSD-3-Clause, with data from `gemoji`,
    MIT), the highlight styles (`skylighting-core`, BSD-3-Clause), and the HTML
-   entity table (`commonmark`, BSD-3-Clause, or the WHATWG list).
+   entity table (`commonmark` 0.3.1 from TagSoup, BSD-3-Clause).
 5. **Weavon does not include these files.** They are the reference
    documents (`reference.docx`, `reference.odt`, `reference.pptx`), the
    translations, `epub.css`, `creole.lua`, `init.lua`, `abbreviations`,
@@ -51,7 +51,8 @@ approved it.
    licence (ADRs 24, 25, 27, and 33) and records each output difference in
    [`ISSUES.md`](ISSUES.md). A user who needs the exact Pandoc bytes can
    load the Pandoc files at run time with `--data-dir`, `--reference-doc`,
-   `--css`, `--csl`, or `--syntax-definition`. Weavon does not distribute them.
+   `--css`, `--csl`, `--abbreviations`, or `--syntax-definition`. Weavon does
+   not distribute them.
 9. **TeX math has a licence gap that is not in `data/`.** Pandoc converts TeX
    math with `texmath`, which is GPL-2. Weavon has its own converter,
    `weavon-math`, tested against the oracle as a black box.
@@ -159,12 +160,12 @@ its source code.
 | Syntax definitions (KDE XML), <!-- fact:highlight_languages -->194<!-- /fact --> languages in `--list-highlight-languages` | `skylighting-core` 0.15 series, directory `xml/` | Code BSD-3-Clause. Each XML file has its own `license=` attribute. | `skylighting-core/LICENSE`, `skylighting-core.cabal` (`license: BSD3`), the `license=` attribute in each XML file | **Yes for 63 of 195 files.** 98 files are copyleft, and 34 files have no licence grant. | The full licence text and the copyright notices of each file, in `third_party/licences/syntax-definitions.txt` and `crates/weavon-highlight/NOTICE.md` |
 | Highlight styles (`pygments`, `tango`, `espresso`, `zenburn`, `kate`, `monochrome`, `breezedark`, `haddock`) | `skylighting-core` | BSD-3-Clause | `skylighting-core/LICENSE` | **Yes** | Copyright John MacFarlane, BSD-3-Clause text |
 | Emoji names (`emoji` extension) | `emojis` 0.1 series | BSD-3-Clause. The data comes from `gemoji` (MIT) and Unicode emoji files (Unicode licence). | `emojis/LICENSE`, `github/gemoji/LICENSE` | **Yes** | BSD-3-Clause notice of `emojis`, MIT notice of `gemoji`, Unicode licence notice |
-| HTML named entities | `commonmark` 0.3 series and `tagsoup` | BSD-3-Clause | `commonmark/LICENSE` | **Yes**. The WHATWG `entities.json` list is an alternative source. | BSD-3-Clause notice |
+| HTML named entities | `commonmark` 0.3 series and `tagsoup` | BSD-3-Clause | `commonmark/LICENSE` | **Yes**. Weavon uses the table of `commonmark` 0.3.1, which comes from TagSoup. | BSD-3-Clause notice |
 | Shell completion scripts (`--bash-completion`, `--completion=SHELL`) | Pandoc source code | GPL-2.0-or-later | `COPYRIGHT` default rule | **No** | Not applicable |
 | TeX math to MathML, OMML, and other formats | `texmath` 0.13 series | GPL-2 | `texmath/LICENSE` at <https://github.com/jgm/texmath> | **No**. It is not a data file, but the gap is the same. | Not applicable |
 | CSL processing | `citeproc` 0.14 series | BSD-2-Clause | `citeproc/LICENSE` at <https://github.com/jgm/citeproc> | **Yes** (code port) | BSD-2-Clause notice |
 | Layout and template engines | `doclayout` 0.6 and `doctemplates` 0.11 series | BSD-3-Clause | The `LICENSE` file of each repository at <https://github.com/jgm> | **Yes** (code port) | BSD-3-Clause notice |
-| Typst reader | `typst` 0.12 series (typst-hs) | BSD-3-Clause | `typst-hs/LICENSE` | **Yes** (code port) | BSD-3-Clause notice |
+| Typst reader | `typst` 0.12 series (typst-hs) | BSD-3-Clause | `typst-hs/LICENSE` | Not used. `weavon-typst` is an original reader. Its symbol and emoji table comes from `typst/codex` v0.1.1 (Apache-2.0, ADR 23). | The Apache-2.0 notice of `typst/codex` |
 
 ### The syntax definitions in detail
 
@@ -182,7 +183,9 @@ for f in xml/*.xml; do grep -o -m1 'license="[^"]*"' "$f" || echo 'license=(none
 The same command gives the same counts for 0.15.0.1 and 0.15.1. In both
 releases, 7 XML files have content that differs from 0.15. Two of them,
 `csv.xml` and `raku.xml`, are in the permissive group. Weavon ships the 0.15
-copies of the 63 permissive files.
+copies of 62 permissive files. It ships a changed `csv.xml`, which Weavon
+contributors updated under MIT to match the CSV highlighting of
+<!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->. That file keeps the credit to its author, Jonathan Poelen.
 
 | `license=` value | Files | Group | Weavon includes it? |
 | --- | ---: | --- | --- |
@@ -234,15 +237,18 @@ in each copy, in source form and in binary form. `tools/data.py syntax` in
 `crates/weavon-highlight/` generates the notice file from the headers of the
 files, so the notices stay correct when the files change. The notice file is
 `third_party/licences/syntax-definitions.txt`, and
-`crates/weavon-highlight/NOTICE.md` repeats it. Each file also keeps its
-comment header and its `license=` attribute.
+`crates/weavon-highlight/NOTICE.md` repeats it. Each of the 62 unchanged files
+keeps its comment header and its `license=` attribute. The changed `csv.xml`
+has a new header that names Jonathan Poelen and the Weavon contributors, and
+`WEAVON_CHANGED` in `crates/weavon-highlight/tools/data.py` keeps that file when the command runs
+again.
 
 | Files | Licence | Text that Weavon ships | Copyright notice that Weavon ships |
 | --- | --- | --- | --- |
-| 59 MIT files | MIT | The MIT licence text | The `Copyright` lines of the file (16 files have them), the `Author:` line of its header comment, or the `author=` attribute. The `Author:` line names "Timothy E. Holy, Washington University in St. Louis" for `julia.xml`, and the authors of `haxe.xml` and `sas.xml`. `stan.xml` has none of them, so the notice names the authors of the KDE syntax-highlighting project and the source URL. |
-| `m4.xml` | BSD-3-Clause | The BSD-3-Clause text in the file header | "Copyright (c) 2011, Cybernetica AS" |
-| `purescript.xml` | BSD-3-Clause | The BSD-3-Clause text | "Copyright Gleb Popov" (from `author=`) |
-| `llvm.xml` | "LLVM Release License", which is the University of Illinois/NCSA Open Source License that LLVM used before 2019. It is not Apache-2.0 with the LLVM exception. | The NCSA licence text | "Copyright (c) LLVM Team" (from `author=`) |
+| 59 MIT files | MIT | The MIT licence text | The `Copyright` or `SPDX-FileCopyrightText` lines of the file (11 upstream files have them, and `csv.xml` has one more line for the Weavon change), the `Author:` line of its header comment, or the `author=` attribute. The `Author:` line names "Timothy E. Holy, Washington University in St. Louis" for `julia.xml`, and the authors of `haxe.xml` and `sas.xml`. `stan.xml` has none of them, so the notice names the authors of the KDE syntax-highlighting project and the source URL. |
+| `m4.xml` | BSD-3-Clause | The BSD-3-Clause text in the file header | "Copyright (c) 2011, Cybernetica AS ( http://www.cyber.ee/ )" and "Jaak Ristioja" (from `author=`) |
+| `purescript.xml` | BSD-3-Clause | The BSD-3-Clause text | "Gleb Popov (6yearold@gmail.com)" (from `author=`) |
+| `llvm.xml` | "LLVM Release License", which is the University of Illinois/NCSA Open Source License that LLVM used before 2019. It is not Apache-2.0 with the LLVM exception. | The NCSA licence text | "LLVM Team" (from `author=`) |
 | `nim.xml` | WTFPL | The WTFPL text | `author="github.com/juancarlospaco"` |
 
 ## What Weavon ships in place of each excluded file
@@ -252,9 +258,9 @@ option that loads the Pandoc file from a copy that the user has.
 
 | File or group | Gap | What Weavon ships | Run-time override |
 | --- | --- | --- | --- |
-| `reference.docx`, `reference.odt`, `reference.pptx` | The styles, numbering, theme, and slide layouts go into each output file, so the archive bytes differ. | Original MIT reference documents and package parts (ADR 33). Tests compare normalized XML and archive entries. See `I-DATA-02` and `I-DOCX-W01`. | `--reference-doc` |
+| `reference.docx`, `reference.odt`, `reference.pptx` | The styles, numbering, theme, and slide layouts go into each output file, so the archive bytes differ. | Original reference documents and package parts under `MIT OR Apache-2.0` (ADR 33). Tests compare normalized XML and archive entries. See `I-DATA-02` and `I-DOCX-W01`. | `--reference-doc` |
 | `translations/*.yaml` | Localized labels such as "Figure" and "Contents" can differ. | Original labels in `crates/weavon-data/data/terms.tsv` (ADR 24). See `I-DATA-03` and `I-TERM-02`. | `--data-dir` with `translations/TAG.yaml` |
-| `epub.css` | The default EPUB style sheet differs. | An original MIT style sheet in `weavon-data`. See `I-DATA-01`. | `--css`, or `--data-dir` |
+| `epub.css` | The default EPUB style sheet differs. | Two original style sheets in `weavon-data`. The compat-mode sheet is under `MIT OR Apache-2.0`, and the native-mode sheet is under MIT. See `I-DATA-01`. | `--css`, or `--data-dir` |
 | `creole.lua`, `init.lua` | `--print-default-data-file` for these names differs. | Neither file. See `I-DATA-04`. | `--data-dir` for `init.lua` |
 | `abbreviations` | The `smart` extension keeps a non-breaking space after each listed abbreviation. | `weavon_core::shared::default_abbreviations`, a list from black-box tests of the oracle. See `I-DATA-05` and `I-SHARED-03`. | `--abbreviations`, or `--data-dir` |
 | `docbook-entities.txt` | The DocBook reader resolves named entities. | The W3C combined XML entity set (ADR 22, W3C licence). | None needed |
@@ -288,13 +294,22 @@ fails on a licence that is not in the list. The kind of a pack is `font` or
 | `arabic` | font | Droid Naskh Regular | Apache-2.0 |
 | `math` | font | STIX Two Math | OFL-1.1 |
 
+`weavon setup --fonts office` installs one more pack, `office`, which
+`OFFICE_FONTS` in `crates/weavon-data/src/fonts/office.rs` defines (ADR 43).
+It has 26 font files in 7 families with the widths of Office fonts. These are
+Carlito, Caladea, Liberation Sans, Liberation Serif, Liberation Mono, Gelasio,
+and Selawik. Each file is pinned by URL and SHA-256, and its licence is OFL-1.1
+or Apache-2.0. A unit test in `office.rs` fails on any other licence. The pack
+check above reads only `FONT_PACKS`, so this pack has no row in the table.
+
 ## Decisions for the maintainers
 
 Each decision below records what Weavon ships today and the decision record
 that approved it.
 
 - **D1. No copyleft data package.** Weavon ships original files under
-  `MIT OR Apache-2.0` in place of the excluded Pandoc files
+  `MIT OR Apache-2.0`, or under MIT where a file says so, in place of the
+  excluded Pandoc files
   ([ADR 33](ADR.md#adr-33-original-mit-assets-and-normalized-archive-verification)).
   No Weavon package holds GPL, LGPL, FDL, or CC BY-SA files. A user who
   needs the exact Pandoc bytes loads the Pandoc files from a copy that the
@@ -324,10 +339,10 @@ A change that adds one of the "Yes" files also adds a row to
 | --- | --- | --- | --- |
 | Default templates | Pandoc 3.14 `data/templates` | BSD-3-Clause (option of the dual licence in `COPYRIGHT`) | "Copyright (c) 2014--2024, John MacFarlane" and the BSD-3-Clause text |
 | dzslides template | Pandoc 3.14 `data/dzslides/template.html`, from Paul Rouget's dzslides | WTFPL | Credit to Paul Rouget |
-| 63 syntax definitions | `skylighting-core` 0.15 `xml/` | MIT, BSD-3-Clause, WTFPL, NCSA (per file) | The full licence texts and the copyright notices in a notice file (section "Licence texts for the 63 syntax definitions"), and the header of each file |
+| 63 syntax definitions | `skylighting-core` 0.15 `xml/`, with `csv.xml` changed by Weavon contributors | MIT, BSD-3-Clause, WTFPL, NCSA (per file) | The full licence texts and the copyright notices in a notice file (section "Licence texts for the 63 syntax definitions"), and the header of each file |
 | Highlight styles | `skylighting-core` 0.15 | BSD-3-Clause | "Copyright (c) 2016-2018, John MacFarlane" and the BSD-3-Clause text |
 | Emoji table | `emojis` 0.1.5, `gemoji` | BSD-3-Clause, MIT, Unicode-3.0 | The three licence texts with their copyright notices |
-| HTML entity table | `commonmark` 0.3 or WHATWG | BSD-3-Clause | The BSD-3-Clause text with its copyright notice |
+| HTML entity table | `commonmark` 0.3.1, which takes it from TagSoup | BSD-3-Clause | The BSD-3-Clause text with its copyright notice |
 
 Each BSD and MIT row needs the full licence text and the copyright notice in
 the source package and with each binary, not only an identifier.

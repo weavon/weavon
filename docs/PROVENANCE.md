@@ -21,11 +21,19 @@ output with the output of Weavon.
 - The `weavon` program never starts Pandoc. Only `crates/weavon-harness`,
   `tools/`, and test suites run the oracle. The stored oracle results in
   `conformance/expected/` let the tests run without Pandoc.
-- Two optional runners on maintainer machines use a local Pandoc `test/`
-  folder as black-box input. `tools/pandoc-testsuite/` runs its cases
-  against Weavon and the oracle, and `crates/weavon-data/tests/check_csl.py`
-  replays its citation commands. Neither runner copies text from those files
-  into tracked files.
+- Some optional tools read a local Pandoc checkout that `WEAVON_PANDOC_SRC`
+  names, and use its files only as black-box input or as the manual. None of
+  them copies Pandoc text into tracked files.
+  - `tools/pandoc-testsuite/` runs the cases of `test/` against Weavon and
+    the oracle.
+  - `crates/weavon-data/tests/check_csl.py` replays the citation commands of
+    `test/command/*.md`.
+  - Ignored parity tests in 20 test files of 19 crates run fixtures of
+    `test/` and `data/default.csl` against Weavon and the oracle. The weekly
+    workflow `.github/workflows/ignored-tests.yml` runs them with the `test`
+    and `data` folders of the `jgm/pandoc` tag `3.14`.
+  - `crates/weavon-html/tools/classes.py` and
+    `tools/measure/suites/defaults.py` read `MANUAL.txt`, the Pandoc manual.
 
 ## Which reused material is permissively licensed?
 
@@ -33,13 +41,17 @@ Weavon ports or uses code and data from companion libraries with permissive
 licences. Examples are `pandoc-types`, `doclayout`, `doctemplates`,
 `commonmark-hs`, `citeproc`, `skylighting-core`, `tagsoup`, `hslua`, and the
 Pandoc default templates. The licences are BSD-2-Clause, BSD-3-Clause, MIT,
-Apache-2.0, Unicode-3.0, the W3C licence, OFL-1.1, and WTFPL.
+Apache-2.0, Unicode-3.0, Zlib, NCSA (`llvm.xml`), the W3C licence, OFL-1.1,
+WTFPL, and the all-permissive Kuiken and Knuth notice of the `en-us`
+hyphenation patterns of `tex-hyphen`.
 
 - [`PRIOR_ART.md`](PRIOR_ART.md) records each reused work, its licence, and
   its decision record.
 - [`THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md) gives the
-  attribution. `third_party/licences/` holds each full licence text. The
-  `NOTICE.md` file of each crate names the material in that crate.
+  attribution. `third_party/licences/` holds each full licence text. Each
+  crate that holds third-party material has a `NOTICE.md` file that names
+  that material, and `notices-check` verifies these files. 25 crates have
+  such a file.
 - `cargo-deny` checks the licence of each Rust dependency against the
   allow list in `deny.toml`. Each release archive includes
   `THIRD_PARTY_LICENSES.html`, which `cargo-about` generates.
@@ -58,8 +70,8 @@ output difference that a replacement causes.
 
 | Excluded material | Licence | What Weavon ships |
 | --- | --- | --- |
-| `reference.docx`, `reference.odt`, `reference.pptx` | GPL-2.0-or-later | Original MIT reference documents |
-| `epub.css` | GPL-2.0-or-later | An original MIT style sheet |
+| `reference.docx`, `reference.odt`, `reference.pptx` | GPL-2.0-or-later | Original reference documents under `MIT OR Apache-2.0` |
+| `epub.css` | GPL-2.0-or-later | Original style sheets under `MIT OR Apache-2.0` (compat mode) and MIT (native mode) |
 | `translations/*.yaml` | GPL-2.0-or-later | Original document labels |
 | `default.csl` | CC BY-SA 3.0 | An original Author-Date style |
 | Copyleft and unlicensed KDE syntax definitions | LGPL, GPL, FDL, or none | Original Rust syntax definitions |
@@ -71,8 +83,8 @@ output difference that a replacement causes.
 | `biblatex-localization` strings | GPL-2.0-or-later | A built-in table of terms |
 
 A user who needs the Pandoc files can load a copy that the user has at run
-time with `--data-dir`, `--reference-doc`, `--css`, `--csl`, or
-`--syntax-definition`. Weavon does not distribute these files.
+time with `--data-dir`, `--reference-doc`, `--css`, `--csl`,
+`--abbreviations`, or `--syntax-definition`. Weavon does not distribute these files.
 
 ## Which automated checks protect the boundary?
 
@@ -80,7 +92,9 @@ The gate profiles of `scripts/gate.py` run the checks below in local runs,
 CI, and releases. `scripts/gate.sh` runs the local profile, and
 `scripts/precheck.sh` runs the checks that need no build.
 
-- **`licence-scan`** runs `python3 -I tools/measure/licence_scan.py scan`. It
+- **`licence-scan`** runs `python3 -I tools/measure/licence_scan.py scan` in
+  the `local`, `maintainer`, `measure`, and `precheck` profiles. GitHub Actions
+  does not run it, because the hash index is only on maintainer machines. It
   splits each changed file into runs of 8 words and compares an 8-byte
   BLAKE2b hash of each run with a local index of copyleft reference text.
   The index holds only hashes, and it is not in the repository. The scan
@@ -89,8 +103,9 @@ CI, and releases. `scripts/gate.sh` runs the local profile, and
   only, because it holds the SHA-256 of that content.
 - **`clean-spec`** fails on a file that starts with a copyleft licence header,
   or with the header of a project whose code Weavon never copies.
-- **`no-oracle-call`** fails when a library crate refers to the Pandoc
-  oracle.
+- **`no-oracle-call`** fails when Rust code in `crates/` refers to the Pandoc
+  oracle. It skips `weavon-harness` and the `tests`, `fuzz`, and `benches`
+  folders.
 - **`record-labels`** and **`oracle-stamps`** check that each stored oracle
   result names the Pandoc version that `spec/inventory/oracle.json` declares.
   The `oracle-sha256` step of `tools/measure/gate.py` fails when the SHA-256
