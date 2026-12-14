@@ -3,7 +3,7 @@
 
 Measures the exact stripped binary size (with Apple Silicon 16 KiB ad-hoc
 codesign when on macOS ARM64), Mach-O segment/section sizes via `size -m`,
-and optional per-crate symbol totals from a linker map (`-Wl,-map,FILE`).
+and the code bytes of each crate from a linker map (see size_breakdown.py).
 `spec/size-budgets.json` holds the limits of each target.
 
     size_ledger.py BINARY                                  measure only
@@ -31,7 +31,6 @@ import subprocess
 import sys
 import tempfile
 import tomllib
-from collections import defaultdict
 from collections.abc import Collection
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -40,6 +39,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "tools/measure"), str(ROOT / "tools")]
 import dist_build  # noqa: E402
 import paths as repo_paths  # noqa: E402
+import size_breakdown  # noqa: E402
 
 BUDGETS = Path("spec/size-budgets.json")
 FEATURE_SETS = ("default", "next")
@@ -47,7 +47,6 @@ PROBE_KINDS = ("step", "core", "outside")
 
 SECTION_RE = re.compile(r"^\s*Section\s+(\S+):\s+(\d+)")
 SEGMENT_RE = re.compile(r"^Segment\s+(\S+):\s+(\d+)")
-MAP_SYM_RE = re.compile(r"^0x[0-9a-fA-F]+\s+0x([0-9a-fA-F]+)\s+\[\s*\d+\]\s+(.+)$")
 
 
 class BudgetError(ValueError):
@@ -342,55 +341,6 @@ def stripped_codesigned_size(binary: Path) -> int:
         return copy.stat().st_size
 
 
-def parse_ld_map(map_path: Path) -> dict[str, int]:
-    """Aggregates symbol bytes by crate prefix from a macOS ld64 `-map` file."""
-    totals: dict[str, int] = defaultdict(int)
-    in_symbols = False
-    for line in map_path.read_text(errors="replace").splitlines():
-        if line.startswith("# Symbols:"):
-            in_symbols = True
-            continue
-        if not in_symbols:
-            continue
-        if line.startswith("# Dead Stripped Symbols:"):
-            break
-        m = MAP_SYM_RE.match(line)
-        if not m:
-            continue
-        size = int(m.group(1), 16)
-        sym = m.group(2).strip()
-        crate = classify_symbol(sym)
-        totals[crate] += size
-    return dict(sorted(totals.items(), key=lambda kv: -kv[1]))
-
-
-def classify_symbol(sym: str) -> str:
-    """Extracts a rough crate or subsystem bucket from a mangled/raw symbol."""
-    s = sym.lstrip("_")
-    # Rust v0 mangling: _RNv... or legacy _ZN...
-    if s.startswith("ZN"):
-        parts = re.findall(r"(\d+)([A-Za-z_][A-Za-z0-9_$]*)", s[2:])
-        for length_s, ident in parts:
-            n = int(length_s)
-            name = ident[:n]
-            if name in ("core", "alloc", "std", "hashbrown", "gimli", "object", "zlib_rs"):
-                return name
-            if name.startswith("weavon"):
-                return name
-            return name
-    if s.startswith("R"):
-        m = re.search(r"(weavon_[a-z0-9_]+|weavon|core|alloc|std|hashbrown|zlib_rs|mlua|zip|serde_json)", s)
-        if m:
-            return m.group(1)
-    if s.startswith(("lua", "lpeg", "lp_", "mlua")):
-        return "lua_c_and_lpeg"
-    if "weavon" in s:
-        m = re.search(r"(weavon_[a-z0-9_]+|weavon)", s)
-        if m:
-            return m.group(1)
-    return "other"
-
-
 def probe(step: str, target: str | None, as_json: bool) -> int:
     """Builds the dist binary without and with `step`. Exit 1 when the step saves no byte."""
     triple = target or dist_build.host_triple() or ""
@@ -481,7 +431,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--probes", type=Path, metavar="FILE", help="More probes, from a file outside the repository")
     parser.add_argument("--write", action="store_true", help="Record the numbers of --probe in the file that holds the probe")
     parser.add_argument("--check", action="store_true", help="List the probes with no number and the path to each goal")
-    parser.add_argument("--map", type=Path, help="Optional ld64 -Wl,-map file")
+    parser.add_argument("--map", type=Path, help="Linker map of the binary, in a format that size_breakdown.py reads")
     parser.add_argument("--json", action="store_true", help="Emit JSON output")
     parser.add_argument("--tsv", type=Path, help="Write per-crate TSV ledger when --map is given")
     args = parser.parse_args(argv)
@@ -527,7 +477,11 @@ def main(argv: list[str] | None = None) -> int:
     raw_bytes = args.binary.stat().st_size
     stripped_bytes = stripped_codesigned_size(args.binary)
     segments, sections = parse_macho_sections(args.binary)
-    crates = parse_ld_map(args.map) if args.map and args.map.is_file() else {}
+    try:
+        crates = size_breakdown.crate_bytes(size_breakdown.parse_map(args.map.read_text(errors="replace"))) if args.map else {}
+    except (OSError, size_breakdown.BreakdownError) as error:
+        print(f"error: {args.map}: {error}", file=sys.stderr)
+        return 2
 
     if args.tsv and crates:
         lines = ["crate\tbytes"] + [f"{k}\t{v}" for k, v in crates.items()]

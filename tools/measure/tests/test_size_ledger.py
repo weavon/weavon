@@ -155,6 +155,24 @@ class Limits(unittest.TestCase):
             self.assertIn("feature sets default, next", result.stderr)
 
 
+class LinkerMap(unittest.TestCase):
+    def test_a_map_gives_the_code_bytes_of_each_crate_and_a_missing_map_is_an_error(self):
+        text = "\n".join([
+            "# Path: weavon", "# Sections:", "0x1000\t0x00000064\t__TEXT\t__text", "# Symbols:",
+            "0x1000\t0x00000040\t[  1] __ZN11weavon_core5parse17h0123456789abcdefE",
+            "0x1040\t0x00000024\t[  1] __ZN4core3fmt5write17h0123456789abcdefE",
+        ])
+        with Checkout() as c:
+            binary = str(c.binary("head/weavon", 10))
+            (c.root / "weavon.map").write_text(text, encoding="utf-8")
+            result = c.run(binary, "--map", str(c.root / "weavon.map"), "--json")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(json.loads(result.stdout)["top_crates"], {"weavon_core": 64, "core": 36})
+            missing = c.run(binary, "--map", str(c.root / "absent.map"))
+            self.assertEqual(missing.returncode, 2)
+            self.assertIn("absent.map", missing.stderr)
+
+
 class Growth(unittest.TestCase):
     def test_a_17_kb_blob_over_the_base_fails_and_16_kb_passes(self):
         with Checkout() as c:
