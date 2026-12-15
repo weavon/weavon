@@ -119,6 +119,11 @@
         "path": "crates/weavon-math/src/svg/boxes.rs",
         "name": "escape",
         "reason": "Other output: a control character gives U+FFFD, and in an attribute a tab gives `&#9;`."
+      },
+      {
+        "path": "crates/weavon-cos/src/predictor.rs",
+        "name": "paeth",
+        "reason": "The PNG Paeth predictor. weavon-cos is layer 1 and may use only weavon-core, which has no PNG predictor, so it cannot use the copy of weavon-pdf."
       }
     ],
     "format-string": [
