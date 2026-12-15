@@ -23,7 +23,7 @@ const DEFAULT_TOKENS: usize = 4000;
 const DEFAULT_MATCHES: usize = 20;
 const MAX_MATCH_TEXT: usize = 300;
 const INPUT_SOURCE: &str = "-";
-const ITEMS_PER_DEADLINE_CHECK: usize = 1024;
+pub(super) const ITEMS_PER_DEADLINE_CHECK: usize = 1024;
 
 pub(super) struct Parsed {
     revision: Revision,
@@ -43,7 +43,7 @@ impl Parsed {
         self.addressable.then(|| locator.to_string())
     }
 
-    fn block_at(&self, decoded_offset: usize) -> Option<usize> {
+    pub(super) fn block_at(&self, decoded_offset: usize) -> Option<usize> {
         let after = self
             .sorted_starts
             .partition_point(|&(start, _)| start <= decoded_offset);
@@ -141,7 +141,7 @@ fn locate(address: &str) -> Result<Locator, ToolError> {
         })
 }
 
-fn upper_token_estimate(text: &str) -> usize {
+pub(super) fn upper_token_estimate(text: &str) -> usize {
     let mut words_and_marks = 0;
     let mut in_word = false;
     for c in text.chars() {
@@ -436,7 +436,7 @@ impl McpServer {
     }
 }
 
-fn parse_bytes(
+pub(super) fn parse_bytes(
     name: Option<&str>,
     bytes: &[u8],
     a: Args<'_>,
@@ -604,7 +604,7 @@ mod tests {
     }
 
     #[test]
-    fn find_gives_the_address_of_each_of_many_blocks() {
+    fn find_and_edit_give_the_address_of_each_of_many_blocks() {
         let root = temp_root("many-blocks");
         let blocks = 20_000;
         std::fs::write(root.join("a.md"), "x\n\n".repeat(blocks)).unwrap();
@@ -620,6 +620,16 @@ mod tests {
         let found = matches(&found);
         assert_eq!(found.len(), blocks);
         assert_eq!(found[blocks - 1], ("a.md", Some("a.md#b20000"), 39_999));
+        let args =
+            json!({"path": "a.md", "old": "x", "new": "y", "replace_all": true, "dry_run": true});
+        let (failed, receipt) = structured(&server, "edit", args);
+        assert!(!failed, "{:.300}", receipt.to_string());
+        let changes = receipt["changes"].as_array().unwrap();
+        assert_eq!(changes.len(), blocks);
+        assert_eq!(
+            changes[blocks - 1],
+            json!({"line": 39_999, "address": "a.md#b20000"})
+        );
         if std::env::var_os("WEAVON_TIMING").is_some() {
             assert!(started.elapsed() < std::time::Duration::from_secs(10));
         }

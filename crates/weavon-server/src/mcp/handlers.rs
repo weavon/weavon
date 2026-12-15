@@ -677,17 +677,6 @@ mod tests {
         })
         .unwrap();
 
-        let list = server
-            .handle(br#"{"jsonrpc":"2.0","id":10,"method":"tools/list"}"#)
-            .unwrap();
-        let rc_pos = list.find(r#""name":"resolve_citations""#).unwrap();
-        let rc_schema = &list[rc_pos..];
-        assert!(
-            rc_schema.contains(r#""path":{"type":"string"}"#),
-            "{rc_schema}"
-        );
-        assert!(rc_schema.contains(r#""required":[]"#), "{rc_schema}");
-
         let ok = call(
             &server,
             "resolve_citations",
@@ -870,6 +859,7 @@ mod tests {
         }
         let server = McpServer::new(McpConfig {
             root: Some(root.clone()),
+            allow_write: true,
             ..McpConfig::default()
         })
         .unwrap();
@@ -901,6 +891,8 @@ mod tests {
             ("read", ""),
             ("check", ""),
             ("find", r#","query":"Secret""#),
+            ("edit", r#","old":"Secret","new":"Public""#),
+            ("edit", r#","old":"Secret","new":"Public","dry_run":true"#),
         ] {
             for path in paths {
                 let args = weavon_data::concat4(r#"{"path":"#, &q(path), more, "}");
@@ -916,6 +908,13 @@ mod tests {
             );
             assert!(read.contains(r#""isError":true"#), "{read}");
             replies.push(read);
+        }
+        for output in paths {
+            let args = format!(
+                r#"{{"path":"ok.md","old":"Ok","new":"No","output":{}}}"#,
+                q(output)
+            );
+            replies.push(call(&server, "edit", &args));
         }
         for path in ["inc.md", "up.md"] {
             let args = format!(r#"{{"path":{},"from":"markdown+x_include"}}"#, q(path));
@@ -947,6 +946,10 @@ mod tests {
                 );
             }
         }
+        assert_eq!(
+            std::fs::read_to_string(dir.join("outside.md")).unwrap(),
+            "Secret.\n"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

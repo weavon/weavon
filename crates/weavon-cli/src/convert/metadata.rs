@@ -631,6 +631,7 @@ pub(crate) fn citation_keys(
         &options,
         false,
         None,
+        None,
         context,
         |context, mut hooks| weavon_citeproc::filter::collect_references(context, &doc, &mut hooks),
     )?;
