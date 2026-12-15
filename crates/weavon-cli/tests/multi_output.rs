@@ -82,6 +82,12 @@ impl Work {
         fs::read(self.0.join(name)).unwrap()
     }
 
+    fn text(&self, name: &str) -> String {
+        String::from_utf8(self.read(name))
+            .unwrap()
+            .replace("\r\n", "\n")
+    }
+
     fn exists(&self, name: &str) -> bool {
         self.0.join(name).exists()
     }
@@ -204,7 +210,7 @@ fn outputs_with_the_same_reader_setup_share_one_parse() {
     let (work, parses) = counted_parses("parses", &["a.html", "b.docx", "c.md"]);
     assert_eq!(parses, 1);
     assert!(work.plain("b.docx").contains("counted"));
-    assert_eq!(String::from_utf8(work.read("c.md")).unwrap(), "counted\n");
+    assert_eq!(work.text("c.md"), "counted\n");
 }
 
 #[test]
@@ -267,7 +273,7 @@ fn compat_mode_keeps_the_last_output() {
     ]);
     assert!(run.status.success(), "{}", stderr(&run));
     assert!(!work.exists("first.html"));
-    assert_eq!(work.read("second.html"), b"<p>Text.</p>\n");
+    assert_eq!(work.text("second.html"), "<p>Text.</p>\n");
 }
 
 #[test]
@@ -512,12 +518,9 @@ end
     );
     let single = work.run(&[&options[..], &["-o", "s.md"]].concat());
     assert!(single.status.success(), "{}", stderr(&single));
-    assert_eq!(
-        String::from_utf8(work.read("m.md")).unwrap(),
-        "Text.\n\nmarkdown:Figure\n"
-    );
+    assert_eq!(work.text("m.md"), "Text.\n\nmarkdown:Figure\n");
     assert_eq!(work.read("m.md"), work.read("s.md"));
-    let log = String::from_utf8(work.read("log.json")).unwrap();
+    let log = work.text("log.json");
     assert!(
         log.contains("from html") && log.contains("from markdown"),
         "{log}"
@@ -653,8 +656,7 @@ fn an_untrusted_profile_cannot_choose_the_pdf_engine_through_a_later_output() {
     let single = work.run(&[&profile[..], &["-o", "single.pdf"]].concat());
     assert!(single.status.success(), "{}", stderr(&single));
     assert!(work.read("report.pdf") == work.read("single.pdf"));
-    let html = String::from_utf8(work.read("report.html")).unwrap();
-    assert_eq!(html.replace("\r\n", "\n"), "<p>Text.</p>\n");
+    assert_eq!(work.text("report.html"), "<p>Text.</p>\n");
 }
 
 #[test]
@@ -663,13 +665,8 @@ fn a_t2t_outfile_macro_names_the_output_of_its_own_run() {
     work.write("doc.t2t", b"\nOut %%outfile here\n");
     let run = work.run(&["--no-config", "doc.t2t", "-o", "a.html", "-o", "b.md"]);
     assert!(run.status.success(), "{}", stderr(&run));
-    let text = |name| {
-        String::from_utf8(work.read(name))
-            .unwrap()
-            .replace("\r\n", "\n")
-    };
-    assert_eq!(text("a.html"), "<p>Out a.html here</p>\n");
-    assert_eq!(text("b.md"), "Out b.md here\n");
+    assert_eq!(work.text("a.html"), "<p>Out a.html here</p>\n");
+    assert_eq!(work.text("b.md"), "Out b.md here\n");
 }
 
 #[test]
@@ -701,11 +698,7 @@ fn an_rst_title_is_read_again_for_a_standalone_output() {
             }
         }
     }
-    assert!(
-        String::from_utf8(work.read("n.html"))
-            .unwrap()
-            .contains("Alice")
-    );
+    assert!(work.text("n.html").contains("Alice"));
 }
 
 #[test]
