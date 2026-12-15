@@ -103,13 +103,19 @@ pub(crate) fn parse_d2(source: &str, limits: Limits) -> crate::StrResult<Graph> 
             continue;
         }
         let key = unquote(keys.trim());
-        if key == "direction" && prefix.is_empty() {
-            parser.graph.direction = match value.map(unquote).as_deref() {
+        if key == "direction" {
+            let direction = match value.map(unquote).as_deref() {
                 Some("right") => Direction::LeftRight,
                 Some("left") => Direction::RightLeft,
                 Some("up") => Direction::BottomTop,
                 _ => Direction::TopBottom,
             };
+            // D2 sets the direction of each container. The engine has one
+            // direction for the whole drawing, so a direction inside a
+            // container is read and dropped, and it never becomes a node.
+            if prefix.is_empty() {
+                parser.graph.direction = direction;
+            }
             continue;
         }
         if key == "shape" && !prefix.is_empty() {

@@ -37,6 +37,7 @@ mod state;
 pub(crate) mod svg;
 #[cfg(test)]
 mod tests;
+mod theme;
 
 use std::collections::HashMap;
 
@@ -47,7 +48,7 @@ use weavon_core::{ByteSpan, Context, Diagnostic, FileId, FormatId, MediaItem, Re
 
 /// The version of the renderers. A change of the output changes this value,
 /// so old cache files do not match.
-pub const RENDERER_VERSION: &str = "weavon-diagrams-9";
+pub const RENDERER_VERSION: &str = "weavon-diagrams-11";
 
 /// The code block classes that name a diagram language.
 const CLASSES: &str = "mermaid dot graphviz d2 pikchr";
@@ -166,22 +167,31 @@ pub fn render_diagram_svg(
     let limits = graph::Limits::new(options.max_nodes, options.max_edges);
     let key = cache_key(kind, source, options);
     let ids = key.get(..8).unwrap_or(&key);
+    let theme = match kind {
+        "mermaid" => theme::Theme::mermaid_default(),
+        _ => theme::Theme::weavon_default(),
+    };
     match kind {
-        "mermaid" => Ok(render_mermaid(source, limits, ids)?),
+        "mermaid" => Ok(render_mermaid(source, limits, ids, &theme)?),
         "dot" | "graphviz" => {
             let graph = dot::parse_dot(source, limits)?;
-            Ok(graph::render(&graph, "Graphviz diagram", ids)?)
+            Ok(graph::render(&graph, "Graphviz diagram", ids, &theme)?)
         }
         "d2" => {
             let graph = d2::parse_d2(source, limits)?;
-            Ok(graph::render(&graph, "D2 diagram", ids)?)
+            Ok(graph::render(&graph, "D2 diagram", ids, &theme)?)
         }
         other => Err(format!("the diagram language '{other}' is not supported")),
     }
 }
 
 /// Renders a Mermaid diagram: flowchart, sequence, ER, class, state, or Gantt.
-fn render_mermaid(source: &str, limits: graph::Limits, ids: &str) -> crate::StrResult<String> {
+fn render_mermaid(
+    source: &str,
+    limits: graph::Limits,
+    ids: &str,
+    theme: &theme::Theme,
+) -> crate::StrResult<String> {
     let source = source::MermaidSource::parse(source)?;
     let keyword = source
         .header
@@ -192,13 +202,13 @@ fn render_mermaid(source: &str, limits: graph::Limits, ids: &str) -> crate::StrR
         "flowchart" | "graph" | "flowchart-elk" => {
             let graph =
                 mermaid::parse_flowchart(source.header_line, source.header, &source.body, limits)?;
-            graph::render(&graph, "Flowchart", ids)
+            graph::render(&graph, "Flowchart", ids, theme)
         }
-        "sequenceDiagram" => sequence::render_sequence(&source.body, limits, ids),
-        "erDiagram" => er::render_er(&source.body, limits, ids),
-        "classDiagram" | "classDiagram-v2" => class::render_class(&source.body, limits, ids),
-        "stateDiagram" | "stateDiagram-v2" => state::render_state(&source.body, limits, ids),
-        "gantt" => gantt::render_gantt(&source.body, limits, ids),
+        "sequenceDiagram" => sequence::render_sequence(&source.body, limits, ids, theme),
+        "erDiagram" => er::render_er(&source.body, limits, ids, theme),
+        "classDiagram" | "classDiagram-v2" => class::render_class(&source.body, limits, ids, theme),
+        "stateDiagram" | "stateDiagram-v2" => state::render_state(&source.body, limits, ids, theme),
+        "gantt" => gantt::render_gantt(&source.body, limits, ids, theme),
         other => Err(format!("the Mermaid diagram type '{other}' is not supported").into()),
     }
 }

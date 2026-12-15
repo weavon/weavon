@@ -18,6 +18,7 @@ Each record in this folder answers where code goes or what a public output promi
 | [0012. Revisions and anchors](0012-revisions-and-anchors.md) | How does an edit find its target after the file changes, and what does it report? |
 | [0013. Pack signatures and the plugin interface](0013-pack-signatures.md) | How does Weavon check a pack before it uses it, and how does a plugin read a large input? |
 | [0014. Text measurement](0014-text-measurement.md) | How does Weavon measure the text of a diagram when the font of the viewer is unknown? |
+| [0015. The theme of diagram output](0015-theme-model.md) | Where do the colors of a diagram come from, and how does a later user theme replace them? |
 
 [`review-sheet.md`](review-sheet.md) has example locators and placement questions. A reviewer answers it from the records only.
 

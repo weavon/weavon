@@ -274,6 +274,33 @@ fn cyclic_graphs_end_and_draw_each_edge() {
 }
 
 #[test]
+fn sequence_activation_bars_are_drawn() {
+    let count = |svg: &str| svg.matches(" width=\"8\"").count();
+    let plain = render("mermaid", "sequenceDiagram\n A->>B: hi\n");
+    assert_eq!(count(&plain), 0, "{plain}");
+
+    let shorthand = render("mermaid", "sequenceDiagram\n A->>+B: hi\n B-->>-A: ok\n");
+    assert!(count(&shorthand) >= 1, "{shorthand}");
+
+    // Nested activations get one bar each.
+    let nested = render(
+        "mermaid",
+        "sequenceDiagram\n A->>+B: hi\n A->>+B: again\n B-->>-A: ok\n B-->>-A: done\n",
+    );
+    assert!(count(&nested) >= 2, "{nested}");
+
+    let explicit = render(
+        "mermaid",
+        "sequenceDiagram\n A->>B: hi\n activate B\n B->>A: ok\n deactivate B\n",
+    );
+    assert!(count(&explicit) >= 1, "{explicit}");
+
+    // An unclosed activation ends at the bottom of the drawing.
+    let unclosed = render("mermaid", "sequenceDiagram\n A->>+B: hi\n");
+    assert!(count(&unclosed) >= 1, "{unclosed}");
+}
+
+#[test]
 fn sequence_diagrams_draw_participants_messages_notes_and_frames() {
     let svg = render(
         "mermaid",
@@ -384,6 +411,15 @@ fn d2_reads_connections_labels_and_direction() {
     }
     assert!(svg.contains("marker-start=\"url(#rd-"), "<->");
     assert!(svg.contains("<path d=\"M"), "cylinder");
+}
+
+#[test]
+fn d2_container_direction_is_not_a_node() {
+    let svg = render("d2", "outer: {\n  direction: right\n  a -> b\n}\n");
+    assert_svg(&svg);
+    assert!(svg.contains(">outer<"), "{svg}");
+    assert!(!svg.contains(">direction<"), "{svg}");
+    assert!(!svg.contains(">right<"), "{svg}");
 }
 
 #[test]
@@ -1355,8 +1391,10 @@ gantt
     );
 }
 
-/// The rectangles of an SVG document with the fill color `fill`.
-fn filled_boxes(svg: &str, fill: &str) -> Vec<Rect> {
+/// The rectangles of an SVG document with the fill color `fill`. With
+/// `rounded`, only rectangles that have an `rx` attribute; without it,
+/// only rectangles that have none.
+fn filled_boxes(svg: &str, fill: &str, rounded: Option<bool>) -> Vec<Rect> {
     let mut boxes = Vec::new();
     let wanted = format!("fill=\"{fill}\"");
     for part in svg.split("<rect").skip(1) {
@@ -1365,6 +1403,11 @@ fn filled_boxes(svg: &str, fill: &str) -> Vec<Rect> {
         };
         let tag = &part[..end];
         if !tag.contains(&wanted) {
+            continue;
+        }
+        if let Some(want) = rounded
+            && tag.contains("rx=\"") != want
+        {
             continue;
         }
         let attr = |name: &str| -> Option<f64> {
@@ -1384,7 +1427,8 @@ fn filled_boxes(svg: &str, fill: &str) -> Vec<Rect> {
 /// Checks that the edge label boxes of a drawing overlap neither each
 /// other nor a node box.
 fn assert_labels_apart(svg: &str) {
-    let labels = filled_boxes(svg, "#ffffff");
+    let theme = super::theme::Theme::mermaid_default();
+    let labels = filled_boxes(svg, theme.background, Some(true));
     assert!(labels.len() >= 3, "too few labels: {svg}");
     for (index, a) in labels.iter().enumerate() {
         for b in &labels[index + 1..] {
@@ -1393,13 +1437,27 @@ fn assert_labels_apart(svg: &str) {
                 "edge label boxes overlap: {a:?} and {b:?}\n{svg}"
             );
         }
-        for node in filled_boxes(svg, "#eef2ff") {
+        for node in filled_boxes(svg, theme.node_fill, Some(false)) {
             assert!(
                 !overlap(a, &node),
                 "edge label {a:?} covers node {node:?}\n{svg}"
             );
         }
     }
+}
+
+#[test]
+fn each_diagram_language_uses_its_own_theme() {
+    let mermaid = render("mermaid", "flowchart LR\n  a --> b\n");
+    assert!(mermaid.contains("#28253D"), "{mermaid}");
+    assert!(!mermaid.contains("#eef2ff"), "{mermaid}");
+
+    let dot = render("dot", "digraph { a -> b }");
+    assert!(dot.contains("#eef2ff"), "{dot}");
+    assert!(dot.contains("#333333"), "{dot}");
+
+    let d2 = render("d2", "a -> b\n");
+    assert!(d2.contains("#eef2ff"), "{d2}");
 }
 
 #[test]

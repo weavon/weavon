@@ -227,7 +227,7 @@ pub(crate) fn render_chart(chart: &ResolvedChart) -> crate::StrResult<String> {
     });
 
     let mut out = String::with_capacity(4096);
-    push_svg_header(&mut out, 0.0, 0.0, width, height, aria);
+    push_svg_header(&mut out, 0.0, 0.0, width, height, aria, None);
     // Clean white backdrop.
     out.push_str("<rect x=\"0\" y=\"0\"");
     push_attr_num(&mut out, "width", width);

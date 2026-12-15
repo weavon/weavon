@@ -9,7 +9,7 @@ use super::types::{EditResult, invalid_value, parse_error};
 
 /// XML end-of-line handling reads a literal carriage return as a line feed,
 /// so a carriage return becomes the character reference `&#13;`.
-pub(super) fn text(text: &str) -> String {
+pub(crate) fn text(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for (idx, line) in text.split('\r').enumerate() {
         if idx > 0 {
@@ -21,10 +21,23 @@ pub(super) fn text(text: &str) -> String {
 }
 
 /// The value can go into an attribute in either quote.
-pub(super) fn attr(value: &str) -> String {
+pub(crate) fn attr(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
     escape_xml_text_apos(value, &mut out);
     out
+}
+
+const PLAIN_SIZES: Range<f64> = 1e-5..1e16;
+
+pub(crate) fn number(number: f64) -> String {
+    let size = number.abs();
+    if size == 0.0 {
+        "0".to_owned()
+    } else if PLAIN_SIZES.contains(&size) {
+        format!("{number}")
+    } else {
+        format!("{number:e}")
+    }
 }
 
 pub(super) fn check_text(text: &str) -> EditResult<()> {

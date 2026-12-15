@@ -52,7 +52,8 @@ class CheckAdrsTest(unittest.TestCase):
     def test_the_records_of_the_repository_pass(self) -> None:
         result = self.run_check(ROOT)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("14 records are in the index", result.stdout)
+        records = len(list((ROOT / "docs/adr").glob("[0-9][0-9][0-9][0-9]-*.md")))
+        self.assertIn(f"{records} records are in the index", result.stdout)
 
     def test_the_copy_passes_before_a_fault(self) -> None:
         self.assertEqual(self.run_check(self.root).returncode, 0)

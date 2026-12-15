@@ -1,15 +1,15 @@
 use weavon_archive::xml::{XmlBudget, XmlLimits};
 use weavon_archive::zip::{Archive, ArchiveError, ArchiveLimits, ArchiveOverlay};
+use weavon_core::Limits;
 use weavon_core::locator::{Locator, PageNo, Part};
 use weavon_core::revision::{AddressMove, AnalysisId, EditChange, Receipt, Revision, Sha256Digest};
-use weavon_core::{BinaryReader, Limits};
 
 use super::tree::XmlPart;
 use super::types::{
     EditError, EditErrorKind, EditOptions, EditOutcome, EditResult, FillReport,
     SEGMENTATION_VERSION, parse_error,
 };
-use super::verify;
+use super::verify::{self, ReadDocument};
 
 pub(super) struct Parts<'a> {
     overlay: ArchiveOverlay<'a>,
@@ -146,7 +146,7 @@ impl<'a> Session<'a> {
 
     pub(super) fn finish(
         self,
-        reader: &dyn BinaryReader,
+        read: ReadDocument,
         input: &[u8],
         check: impl FnOnce(&[u8], &Limits) -> EditResult<()>,
     ) -> EditResult<EditOutcome> {
@@ -171,7 +171,7 @@ impl<'a> Session<'a> {
             ));
         }
         let output_limits = verify::output_limits(limits);
-        let untouched_entries = verify::package(input, &written, limits, reader)?;
+        let untouched_entries = verify::package(input, &written, limits, read)?;
         check(&written.bytes, &output_limits).map_err(EditError::in_output)?;
         let mut receipt = Receipt::new(
             base,

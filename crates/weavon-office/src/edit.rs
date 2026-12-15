@@ -18,16 +18,16 @@
 //! `E_ADDRESS_STALE`.
 
 mod fill;
-mod markup;
+pub(crate) mod markup;
 mod opc;
-mod pptx;
+pub(crate) mod pptx;
 mod session;
 #[cfg(test)]
 mod tests;
 mod tree;
 mod types;
 mod verify;
-mod xlsx;
+pub(crate) mod xlsx;
 
 pub use pptx::{PptxEdit, TextTarget, edit_pptx, fill_pptx};
 pub use types::{

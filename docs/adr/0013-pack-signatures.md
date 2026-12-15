@@ -67,7 +67,7 @@ Today, on `origin/main`, the font packs of `weavon setup --fonts` have a pinned 
 
 ### Install
 
-12. Weavon writes a download to the file `NAME.wvpk.tmp` in the pack folder. It checks the download by rule 5 and against the size and the SHA-256 of the index. Then it renames the file to `NAME.wvpk` in one atomic step.
+12. Weavon writes each download to a new file `NAME.wvpk.PID.COUNT.RANDOM.tmp` in the pack folder. The process ID `PID`, the counter `COUNT`, and the random number `RANDOM` make the name unique, so two installs never write to the same file. Weavon checks the download by rule 5 and against the size and the SHA-256 of the index. Then it renames the file to `NAME.wvpk` in one atomic step.
 13. An install that finds an installed pack with the same SHA-256 does nothing and succeeds. An install that finds a `.tmp` file from an earlier run deletes it and starts again. So a second run after a stop gives the same result as one run.
 
 ### Plugin interface
