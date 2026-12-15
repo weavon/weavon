@@ -1,0 +1,285 @@
+use crate::shield::rules;
+use crate::shield::{Sink, Site};
+
+use super::css::Sheet;
+use super::{check_url, html, lines_with_offsets, mask};
+
+pub(super) fn scan(sink: &mut Sink<'_>, text: &str, base: &Site) {
+    let code = code_ranges(text);
+    for &(start, end) in &code {
+        if let Some(code_text) = text.get(start..end) {
+            sink.code_text(&base.sub(start, end), code_text);
+        }
+    }
+    let masked = mask(text, &code);
+    let mut hidden = Vec::new();
+    if let Some(end) = metadata_end(&masked) {
+        hidden.push((0, end));
+        if let Some(block) = masked.get(..end) {
+            sink.hidden_text(&rules::MD_HIDDEN, &base.sub(0, end), block);
+        }
+    }
+    definitions(sink, &masked, base, &mut hidden);
+    links(sink, &masked, base, &mut hidden);
+    html::scan(
+        sink,
+        &mask(&masked, &hidden),
+        html::Mode::Markdown,
+        &Sheet::default(),
+        base,
+    );
+}
+
+fn code_ranges(text: &str) -> Vec<(usize, usize)> {
+    let mut ranges = Vec::new();
+    let mut fence: Option<(usize, char, usize)> = None;
+    let mut outside = Vec::new();
+    let mut outside_start = 0;
+    for (offset, line) in lines_with_offsets(text) {
+        let indent = line.len() - line.trim_start_matches(' ').len();
+        let content = line.get(indent..).unwrap_or("").trim_end();
+        let marker = content.chars().next().filter(|&c| c == '`' || c == '~');
+        let run = marker.map_or(0, |c| content.chars().take_while(|&d| d == c).count());
+        match fence {
+            Some((start, c, length)) => {
+                if marker == Some(c) && run >= length && content.chars().all(|d| d == c) {
+                    ranges.push((start, offset + line.len()));
+                    outside_start = offset + line.len();
+                    fence = None;
+                }
+            }
+            None => {
+                let info = content.get(run..).unwrap_or("");
+                if let Some(c) = marker
+                    && indent <= 3
+                    && run >= 3
+                    && !(c == '`' && info.contains('`'))
+                {
+                    outside.push((outside_start, offset));
+                    fence = Some((offset, c, run));
+                }
+            }
+        }
+    }
+    match fence {
+        Some((start, _, _)) => ranges.push((start, text.len())),
+        None => outside.push((outside_start, text.len())),
+    }
+    for (start, end) in outside {
+        code_spans(text, start, end, &mut ranges);
+    }
+    ranges.sort_unstable();
+    ranges
+}
+
+fn code_spans(text: &str, start: usize, end: usize, ranges: &mut Vec<(usize, usize)>) {
+    let bytes = text.as_bytes();
+    let mut at = start;
+    while at < end {
+        if bytes.get(at) != Some(&b'`') {
+            at += 1;
+            continue;
+        }
+        let run = bytes
+            .get(at..end)
+            .map_or(0, |rest| rest.iter().take_while(|&&b| b == b'`').count());
+        let open_end = at + run;
+        let limit = text
+            .get(open_end..end)
+            .and_then(|rest| rest.find("\n\n"))
+            .map_or(end, |blank| open_end + blank);
+        let mut probe = open_end;
+        let mut close = None;
+        while probe < limit {
+            if bytes.get(probe) == Some(&b'`') {
+                let length = bytes
+                    .get(probe..limit)
+                    .map_or(0, |rest| rest.iter().take_while(|&&b| b == b'`').count());
+                if length == run {
+                    close = Some(probe + length);
+                    break;
+                }
+                probe += length;
+            } else {
+                probe += 1;
+            }
+        }
+        match close {
+            Some(close) => {
+                ranges.push((at, close));
+                at = close;
+            }
+            None => at = open_end,
+        }
+    }
+}
+
+fn metadata_end(text: &str) -> Option<usize> {
+    let rest = text
+        .strip_prefix("---\n")
+        .or_else(|| text.strip_prefix("---\r\n"))?;
+    let mut offset = text.len() - rest.len();
+    for line in rest.split_inclusive('\n') {
+        offset += line.len();
+        if matches!(line.trim_end(), "---" | "...") {
+            return Some(offset);
+        }
+    }
+    None
+}
+
+fn definitions(sink: &mut Sink<'_>, text: &str, base: &Site, hidden: &mut Vec<(usize, usize)>) {
+    for (offset, line) in lines_with_offsets(text) {
+        let indent = line.len() - line.trim_start_matches(' ').len();
+        let Some(rest) = line.get(indent..).and_then(|rest| rest.strip_prefix('[')) else {
+            continue;
+        };
+        if indent > 3 {
+            continue;
+        }
+        let Some(label_end) = rest.find("]:") else {
+            continue;
+        };
+        let label = rest.get(..label_end).unwrap_or("");
+        if label.trim().is_empty() || label.contains(['[', ']']) {
+            continue;
+        }
+        let after = rest.get(label_end + 2..).unwrap_or("").trim();
+        let (destination, title) = after.split_once(char::is_whitespace).unwrap_or((after, ""));
+        let title = title.trim();
+        let quoted = title.len() >= 2
+            && matches!(
+                (title.chars().next(), title.chars().last()),
+                (Some('"'), Some('"')) | (Some('\''), Some('\'')) | (Some('('), Some(')'))
+            );
+        if destination.is_empty() || !(title.is_empty() || quoted) {
+            continue;
+        }
+        let end = offset + line.trim_end().len();
+        let site = base.sub(offset, end);
+        sink.hidden_text(&rules::MD_HIDDEN, &site, line.trim());
+        let destination = destination.trim_start_matches('<').trim_end_matches('>');
+        check_url(
+            sink,
+            &site,
+            destination,
+            "address of a Markdown link reference",
+            false,
+        );
+        hidden.push((offset, end));
+    }
+}
+
+struct Inline {
+    destination: (usize, usize),
+    title: Option<(usize, usize)>,
+    end: usize,
+}
+
+fn links(sink: &mut Sink<'_>, text: &str, base: &Site, hidden: &mut Vec<(usize, usize)>) {
+    let mut at = 0;
+    while let Some(offset) = text.get(at..).and_then(|rest| rest.find("](")) {
+        let close = at + offset;
+        at = close + 2;
+        let (Some(open), Some(inline)) =
+            (matching_open(text, close), parse_inline(text, close + 2))
+        else {
+            continue;
+        };
+        at = inline.end;
+        let image = open > 0 && text.as_bytes().get(open - 1) == Some(&b'!');
+        let (dest_start, dest_end) = inline.destination;
+        let destination = text.get(dest_start..dest_end).unwrap_or("");
+        let dest_site = base.sub(dest_start, dest_end);
+        if image {
+            if let Some(alt) = text.get(open + 1..close) {
+                sink.hidden_text(&rules::MD_ATTR, &base.sub(open + 1, close), alt);
+            }
+            check_url(
+                sink,
+                &dest_site,
+                destination,
+                "address of a Markdown image",
+                true,
+            );
+            hidden.push((open - 1, inline.end));
+        } else {
+            check_url(
+                sink,
+                &dest_site,
+                destination,
+                "address of a Markdown link",
+                false,
+            );
+            hidden.push((close + 1, inline.end));
+        }
+        if let Some((start, end)) = inline.title
+            && let Some(title) = text.get(start..end)
+        {
+            sink.hidden_text(&rules::MD_ATTR, &base.sub(start, end), title);
+        }
+    }
+}
+
+fn matching_open(text: &str, close: usize) -> Option<usize> {
+    let before = text.get(..close)?;
+    let mut depth = 0usize;
+    let mut previous_newline = false;
+    for (index, c) in before.char_indices().rev() {
+        match c {
+            ']' => depth += 1,
+            '[' if depth == 0 => return Some(index),
+            '[' => depth -= 1,
+            '\n' if previous_newline => return None,
+            _ => {}
+        }
+        previous_newline = c == '\n' || (previous_newline && c.is_whitespace());
+    }
+    None
+}
+
+fn parse_inline(text: &str, from: usize) -> Option<Inline> {
+    let bytes = text.as_bytes();
+    let skip = |mut at: usize| {
+        while bytes
+            .get(at)
+            .is_some_and(|b| matches!(b, b' ' | b'\t' | b'\n' | b'\r'))
+        {
+            at += 1;
+        }
+        at
+    };
+    let start = skip(from);
+    let (destination, mut at) = if bytes.get(start) == Some(&b'<') {
+        let end = start + 1 + text.get(start + 1..)?.find(['>', '\n'])?;
+        ((start + 1, end), end + 1)
+    } else {
+        let mut depth = 0usize;
+        let mut end = start;
+        while let Some(&b) = bytes.get(end) {
+            match b {
+                b'(' => depth += 1,
+                b')' if depth == 0 => break,
+                b')' => depth -= 1,
+                b' ' | b'\t' | b'\n' | b'\r' => break,
+                _ => {}
+            }
+            end += 1;
+        }
+        ((start, end), end)
+    };
+    at = skip(at);
+    let mut title = None;
+    if let Some(&quote) = bytes.get(at).filter(|b| matches!(b, b'"' | b'\'' | b'(')) {
+        let closer = if quote == b'(' { b')' } else { quote };
+        let body = at + 1;
+        let end = body + bytes.get(body..)?.iter().position(|&b| b == closer)?;
+        title = Some((body, end));
+        at = skip(end + 1);
+    }
+    (bytes.get(at) == Some(&b')')).then_some(Inline {
+        destination,
+        title,
+        end: at + 1,
+    })
+}
