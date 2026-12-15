@@ -62,14 +62,14 @@ pub(crate) struct Excludes {
 impl Excludes {
     /// Reads one `excludes` or `weekend` list: a weekday name, `weekends`,
     /// `weekdays`, a date, or `DATE to DATE`.
-    pub(crate) fn add(&mut self, text: &str, order: DateOrder) {
+    pub(crate) fn add(&mut self, text: &str, order: DateOrder) -> crate::StrResult<()> {
         for item in text.split(',') {
             let item = item.trim();
             if item.is_empty() {
                 continue;
             }
             if let Some((start, end)) = item.split_once(" to ") {
-                let (Some(start), Some(end)) = (parse_date(start, order), parse_date(end, order))
+                let (Some(start), Some(end)) = (parse_date(start, order)?, parse_date(end, order)?)
                 else {
                     continue;
                 };
@@ -91,12 +91,13 @@ impl Excludes {
                 word => {
                     if let Some(day) = weekday_number(word) {
                         self.weekdays[day] = true;
-                    } else if let Some(day) = parse_date(item, order) {
+                    } else if let Some(day) = parse_date(item, order)? {
                         self.days.insert(day as i64);
                     }
                 }
             }
         }
+        Ok(())
     }
 
     /// Whether a day is skipped.
@@ -200,7 +201,7 @@ pub(crate) fn render_gantt(
                 continue;
             }
             "excludes" | "weekend" => {
-                excludes.add(rest, date_order);
+                excludes.add(rest, date_order).map_err(fail)?;
                 continue;
             }
             "todayMarker" | "tickInterval" | "weekday" | "accTitle" | "accDescr" | "click" => {

@@ -1251,11 +1251,11 @@ gantt
 fn gantt_excludes_skip_days_in_a_duration() {
     let mut excludes = gantt::Excludes::default();
     // 1970-01-01 was a Thursday.
-    excludes.add("weekends", gantt::DateOrder::Ymd);
+    excludes.add("weekends", gantt::DateOrder::Ymd).unwrap();
     // Five working days from Thursday: Friday, then Monday to Thursday.
     assert_eq!(excludes.advance(0.0, 5.0), 7.0);
     // One excluded Friday adds one more day.
-    excludes.add("1970-01-02", gantt::DateOrder::Ymd);
+    excludes.add("1970-01-02", gantt::DateOrder::Ymd).unwrap();
     assert_eq!(excludes.advance(0.0, 5.0), 8.0);
 
     let svg = render(
