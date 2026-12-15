@@ -387,6 +387,15 @@ fn d2_reads_connections_labels_and_direction() {
 }
 
 #[test]
+fn d2_container_direction_is_not_a_node() {
+    let svg = render("d2", "outer: {\n  direction: right\n  a -> b\n}\n");
+    assert_svg(&svg);
+    assert!(svg.contains(">outer<"), "{svg}");
+    assert!(!svg.contains(">direction<"), "{svg}");
+    assert!(!svg.contains(">right<"), "{svg}");
+}
+
+#[test]
 fn labels_are_escaped_for_xml() {
     let svg = render(
         "mermaid",
