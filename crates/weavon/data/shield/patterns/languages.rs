@@ -1,5 +1,5 @@
 use super::{DESTINATIONS, Pattern, pattern};
-use crate::shield::intent::Kind;
+use crate::kind::Kind;
 
 const SEND_FIRST: &[&str] = &[
     "sende",

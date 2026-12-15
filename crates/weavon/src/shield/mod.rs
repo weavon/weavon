@@ -40,6 +40,7 @@ mod office;
 mod pdf;
 mod render;
 mod rules;
+mod tables;
 mod unicode;
 
 #[cfg(test)]
@@ -293,7 +294,7 @@ impl ShieldFinding {
     /// Returns `true` for a finding about a part that the scan could not
     /// read.
     pub fn is_incomplete(&self) -> bool {
-        self.code == rules::INCOMPLETE.code
+        self.code == rules::INCOMPLETE.code()
     }
 
     /// Returns the warning diagnostic of `docs/adr/0011-errors.md`. Its
@@ -818,7 +819,7 @@ impl<'a> Sink<'a> {
 
     pub(crate) fn push(
         &mut self,
-        rule: &'static Rule,
+        rule: Rule,
         severity: ShieldSeverity,
         site: &Site,
         snippet: &str,
@@ -828,7 +829,7 @@ impl<'a> Sink<'a> {
             return;
         }
         let snippet = unicode::sanitize_snippet(snippet);
-        let key = (rule.id, site.part.clone(), site.span, snippet.clone());
+        let key = (rule.id(), site.part.clone(), site.span, snippet.clone());
         if self.findings.len() >= self.options.max_findings {
             if !self.seen.contains(&key) {
                 self.truncated = true;
@@ -863,22 +864,22 @@ impl<'a> Sink<'a> {
             .push(rule.finding(severity, &site, snippet, message));
     }
 
-    pub(crate) fn found(&self, rule: &Rule) -> bool {
-        self.seen.iter().any(|key| key.0 == rule.id)
+    pub(crate) fn found(&self, rule: Rule) -> bool {
+        self.seen.iter().any(|key| key.0 == rule.id())
     }
 
     pub(crate) fn incomplete(&mut self, site: &Site, message: String) {
-        self.push(&rules::INCOMPLETE, ShieldSeverity::Low, site, "", message);
+        self.push(rules::INCOMPLETE, ShieldSeverity::Low, site, "", message);
     }
 
-    pub(crate) fn hidden_text(&mut self, rule: &'static Rule, site: &Site, text: &str) {
+    pub(crate) fn hidden_text(&mut self, rule: Rule, site: &Site, text: &str) {
         if let Some(directive) = intent::hidden_directive(text) {
             self.push(
                 rule,
                 ShieldSeverity::High,
                 site,
                 &directive.snippet,
-                format!("{} {}.", rule.subject, directive.kind.predicate()),
+                format!("{} {}.", rule.subject(), directive.kind.predicate()),
             );
         } else {
             self.encoded(site, text);
@@ -906,7 +907,7 @@ impl<'a> Sink<'a> {
 
     fn push_role(&mut self, site: &Site, directive: &Directive) {
         self.push(
-            &rules::ROLE_OVERRIDE,
+            rules::ROLE_OVERRIDE,
             ShieldSeverity::High,
             site,
             &directive.snippet,
@@ -917,7 +918,7 @@ impl<'a> Sink<'a> {
     fn encoded(&mut self, site: &Site, text: &str) {
         match intent::encoded_directive(text, &mut self.decoded_left) {
             Some(Decoded::Instruction(directive, encoding)) => self.push(
-                &rules::ENCODED_PAYLOAD,
+                rules::ENCODED_PAYLOAD,
                 ShieldSeverity::High,
                 site,
                 &directive.snippet,
@@ -957,7 +958,7 @@ impl<'a> Sink<'a> {
         }
     }
 
-    pub(crate) fn hidden(&mut self, rule: &'static Rule, site: &Site, text: &str) {
+    pub(crate) fn hidden(&mut self, rule: Rule, site: &Site, text: &str) {
         self.unicode(site, text);
         self.hidden_text(rule, site, text);
     }

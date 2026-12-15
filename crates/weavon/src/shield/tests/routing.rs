@@ -251,14 +251,17 @@ fn diagnostic_loc_needs_a_source_name_and_keeps_a_hash() {
 }
 
 #[test]
-fn incomplete_diagnostic_has_no_fix_and_fixes_are_one_sentence() {
+fn incomplete_diagnostic_has_no_fix_and_each_rule_has_a_subject_and_a_one_sentence_fix() {
     let report = report(&[0, 1, 2, 3, 0, 9, 8], None);
     let entries = report.to_diagnostic_entries();
     assert!(!entries.is_empty());
     assert!(entries.iter().all(|entry| entry.fix().is_none()));
     for rule in rules::ALL {
-        let sentences = rule.fix.split(". ").count();
-        assert_eq!(sentences, 1, "{}: {}", rule.id, rule.fix);
+        assert!(rule.id().starts_with("SHIELD-"), "{rule:?}");
+        assert!(!rule.subject().is_empty(), "{}", rule.id());
+        assert!(rule.fix().ends_with('.'), "{}: {}", rule.id(), rule.fix());
+        let sentences = rule.fix().split(". ").count();
+        assert_eq!(sentences, 1, "{}: {}", rule.id(), rule.fix());
     }
 }
 
@@ -270,14 +273,14 @@ fn a_dropped_finding_is_not_found() {
     };
     let mut sink = Sink::new(&options);
     sink.push(
-        &rules::ROLE_OVERRIDE,
+        rules::ROLE_OVERRIDE,
         ShieldSeverity::High,
         &Site::default(),
         "snippet",
         "message".to_owned(),
     );
     assert!(sink.truncated);
-    assert!(!sink.found(&rules::ROLE_OVERRIDE));
+    assert!(!sink.found(rules::ROLE_OVERRIDE));
 }
 
 #[test]
@@ -289,7 +292,7 @@ fn a_repeated_finding_at_the_cap_does_not_truncate() {
     let mut sink = Sink::new(&options);
     for _ in 0..2 {
         sink.push(
-            &rules::ROLE_OVERRIDE,
+            rules::ROLE_OVERRIDE,
             ShieldSeverity::High,
             &Site::default(),
             "snippet",
@@ -298,7 +301,7 @@ fn a_repeated_finding_at_the_cap_does_not_truncate() {
     }
     assert!(!sink.truncated);
     sink.push(
-        &rules::ROLE_OVERRIDE,
+        rules::ROLE_OVERRIDE,
         ShieldSeverity::High,
         &Site::default(),
         "another snippet",

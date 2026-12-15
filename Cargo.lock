@@ -639,6 +639,7 @@ dependencies = [
  "weavon-asciidoc",
  "weavon-ast",
  "weavon-bibtex",
+ "weavon-buildutil",
  "weavon-citeproc",
  "weavon-commonmark",
  "weavon-core",

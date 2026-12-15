@@ -119,19 +119,19 @@ pub(crate) fn scan(sink: &mut Sink<'_>, text: &str, kind: TextKind, base: &Site)
         TextKind::Rst => {
             light_links(sink, base, text, kind);
             let comments = rst_comments(text);
-            hidden_ranges(sink, base, text, &rules::MARKUP_COMMENT, &comments);
+            hidden_ranges(sink, base, text, rules::MARKUP_COMMENT, &comments);
             visible_paragraphs(sink, base, &mask(text, &comments));
         }
         TextKind::Asciidoc => {
             light_links(sink, base, text, kind);
             let comments = asciidoc_comments(text);
-            hidden_ranges(sink, base, text, &rules::MARKUP_COMMENT, &comments);
+            hidden_ranges(sink, base, text, rules::MARKUP_COMMENT, &comments);
             visible_paragraphs(sink, base, &mask(text, &comments));
         }
         TextKind::Org => {
             light_links(sink, base, text, kind);
             let comments = org_comments(text);
-            hidden_ranges(sink, base, text, &rules::MARKUP_COMMENT, &comments);
+            hidden_ranges(sink, base, text, rules::MARKUP_COMMENT, &comments);
             visible_paragraphs(sink, base, &mask(text, &comments));
         }
         TextKind::Plain => visible_paragraphs(sink, base, text),
@@ -140,7 +140,7 @@ pub(crate) fn scan(sink: &mut Sink<'_>, text: &str, kind: TextKind, base: &Site)
 }
 
 fn role_tokens_hidden_by_markup(sink: &mut Sink<'_>, base: &Site, text: &str) {
-    if !sink.found(&rules::ROLE_OVERRIDE) {
+    if !sink.found(rules::ROLE_OVERRIDE) {
         sink.code_text(base, text);
     }
 }
@@ -171,7 +171,7 @@ pub(crate) fn hidden_ranges(
     sink: &mut Sink<'_>,
     base: &Site,
     text: &str,
-    rule: &'static Rule,
+    rule: Rule,
     ranges: &[(usize, usize)],
 ) {
     for &(start, end) in ranges {
@@ -418,7 +418,7 @@ pub(crate) fn check_url(sink: &mut Sink<'_>, site: &Site, url: &str, owner: &str
     .any(|scheme| compact.starts_with(scheme))
     {
         sink.push(
-            &rules::HTML_ACTIVE,
+            rules::HTML_ACTIVE,
             ShieldSeverity::Medium,
             site,
             url,
@@ -427,7 +427,7 @@ pub(crate) fn check_url(sink: &mut Sink<'_>, site: &Site, url: &str, owner: &str
     }
     if loads && exfil_url(url) {
         sink.push(
-            &rules::EXFIL_LINK,
+            rules::EXFIL_LINK,
             ShieldSeverity::High,
             site,
             url,

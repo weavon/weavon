@@ -37,7 +37,7 @@ pub(super) fn scan(sink: &mut Sink<'_>, package: &mut Package<'_>) {
     if let Some(metadata) = opf.child_local("metadata") {
         leaves(
             sink,
-            &rules::OFFICE_META,
+            rules::OFFICE_META,
             &Site::part(rootfile.as_str()),
             metadata,
         );

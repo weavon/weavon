@@ -190,18 +190,18 @@ struct Slide<'s, 'o> {
 
 /// The part types of the hidden parts that the slides and the presentation
 /// relate, with the rule of each.
-const HIDDEN_PARTS: [(&str, &rules::Rule); 4] = [
-    ("notesSlide", &rules::OFFICE_COMMENT),
-    ("comments", &rules::OFFICE_COMMENT),
-    ("slideLayout", &rules::OFFICE_HIDDEN),
-    ("slideMaster", &rules::OFFICE_HIDDEN),
+const HIDDEN_PARTS: [(&str, rules::Rule); 4] = [
+    ("notesSlide", rules::OFFICE_COMMENT),
+    ("comments", rules::OFFICE_COMMENT),
+    ("slideLayout", rules::OFFICE_HIDDEN),
+    ("slideMaster", rules::OFFICE_HIDDEN),
 ];
 
-const HIDDEN_PREFIXES: [(&str, &rules::Rule); 4] = [
-    ("ppt/notesSlides/", &rules::OFFICE_COMMENT),
-    ("ppt/comments/", &rules::OFFICE_COMMENT),
-    ("ppt/slideLayouts/", &rules::OFFICE_HIDDEN),
-    ("ppt/slideMasters/", &rules::OFFICE_HIDDEN),
+const HIDDEN_PREFIXES: [(&str, rules::Rule); 4] = [
+    ("ppt/notesSlides/", rules::OFFICE_COMMENT),
+    ("ppt/comments/", rules::OFFICE_COMMENT),
+    ("ppt/slideLayouts/", rules::OFFICE_HIDDEN),
+    ("ppt/slideMasters/", rules::OFFICE_HIDDEN),
 ];
 
 pub(super) fn scan(sink: &mut Sink<'_>, package: &mut Package<'_>, main: &str, root: &XmlElement) {
@@ -227,7 +227,7 @@ pub(super) fn scan(sink: &mut Sink<'_>, package: &mut Package<'_>, main: &str, r
         })
         .unwrap_or_default();
     union(&mut slides, package.names("ppt/slides/slide", ".xml"));
-    let mut hidden_parts: Vec<(String, &'static rules::Rule)> = Vec::new();
+    let mut hidden_parts: Vec<(String, rules::Rule)> = Vec::new();
     let mut budget = Budget {
         checks: RECT_CHECKS,
         spent: false,
@@ -261,7 +261,7 @@ pub(super) fn scan(sink: &mut Sink<'_>, package: &mut Package<'_>, main: &str, r
         if hidden_slide {
             let text = paragraph_text(&root);
             if text.chars().any(char::is_alphanumeric) {
-                sink.hidden(&rules::OFFICE_HIDDEN_PART, &site, &text);
+                sink.hidden(rules::OFFICE_HIDDEN_PART, &site, &text);
             }
             continue;
         }
@@ -295,11 +295,7 @@ pub(super) fn scan(sink: &mut Sink<'_>, package: &mut Package<'_>, main: &str, r
     }
 }
 
-fn add_hidden_part(
-    parts: &mut Vec<(String, &'static rules::Rule)>,
-    name: String,
-    rule: &'static rules::Rule,
-) {
+fn add_hidden_part(parts: &mut Vec<(String, rules::Rule)>, name: String, rule: rules::Rule) {
     if !parts
         .iter()
         .any(|(part, _)| part.eq_ignore_ascii_case(&name))
@@ -406,7 +402,7 @@ impl Slide<'_, '_> {
             .is_some_and(|hidden| matches!(hidden, "1" | "true"));
         for attribute in ["descr", "title"] {
             if let Some(text) = names.and_then(|names| names.attr_unqualified(attribute)) {
-                self.sink.hidden(&rules::OFFICE_ATTR, &self.site, text);
+                self.sink.hidden(rules::OFFICE_ATTR, &self.site, text);
             }
         }
         let background = match fill {
@@ -471,7 +467,7 @@ impl Slide<'_, '_> {
         for (index, shape) in shapes.iter().enumerate() {
             if shape.hidden.chars().any(char::is_alphanumeric) {
                 self.sink
-                    .hidden(&rules::OFFICE_HIDDEN, &self.site, &shape.hidden);
+                    .hidden(rules::OFFICE_HIDDEN, &self.site, &shape.hidden);
             }
             if !shape.visible.chars().any(char::is_alphanumeric) {
                 continue;
@@ -490,10 +486,10 @@ impl Slide<'_, '_> {
             };
             if covered {
                 self.sink
-                    .hidden(&rules::OFFICE_OCCLUDED, &self.site, &shape.visible);
+                    .hidden(rules::OFFICE_OCCLUDED, &self.site, &shape.visible);
             } else if outside {
                 self.sink
-                    .hidden(&rules::OFFICE_HIDDEN, &self.site, &shape.visible);
+                    .hidden(rules::OFFICE_HIDDEN, &self.site, &shape.visible);
             } else {
                 self.sink.visible(&self.site, &shape.visible);
             }

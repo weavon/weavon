@@ -297,7 +297,7 @@ fn office_open_xml(sink: &mut Sink<'_>, package: &mut Package<'_>) -> bool {
 fn part_text(sink: &mut Sink<'_>, name: &str, root: &XmlElement) {
     let text = paragraph_text(root);
     if text.chars().any(char::is_alphanumeric) {
-        sink.hidden(&rules::OFFICE_META, &Site::part(name), &text);
+        sink.hidden(rules::OFFICE_META, &Site::part(name), &text);
     }
 }
 
@@ -365,7 +365,7 @@ fn properties(sink: &mut Sink<'_>, package: &mut Package<'_>) {
             continue;
         };
         if let Some(root) = package.xml(sink, &name) {
-            leaves(sink, &rules::OFFICE_META, &Site::part(name.as_str()), &root);
+            leaves(sink, rules::OFFICE_META, &Site::part(name.as_str()), &root);
         }
     }
     let names = package.names.clone();
@@ -389,7 +389,7 @@ fn properties(sink: &mut Sink<'_>, package: &mut Package<'_>) {
 
 pub(super) fn macro_part(sink: &mut Sink<'_>, name: &str, what: &str, severity: ShieldSeverity) {
     sink.push(
-        &rules::OFFICE_MACRO,
+        rules::OFFICE_MACRO,
         severity,
         &Site::part(name),
         name,
@@ -440,12 +440,7 @@ fn other(sink: &mut Sink<'_>, package: &mut Package<'_>) {
     );
 }
 
-pub(super) fn leaves(
-    sink: &mut Sink<'_>,
-    rule: &'static rules::Rule,
-    site: &Site,
-    root: &XmlElement,
-) {
+pub(super) fn leaves(sink: &mut Sink<'_>, rule: rules::Rule, site: &Site, root: &XmlElement) {
     let mut stack = vec![root];
     while let Some(element) = stack.pop() {
         for (_, value) in &element.attrs {
