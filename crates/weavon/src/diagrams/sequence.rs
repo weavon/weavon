@@ -163,7 +163,11 @@ pub(crate) fn render_sequence(
             "autonumber" => {
                 let mut words = rest.split_whitespace();
                 match words.next() {
-                    Some("off" | "stop") => paused = autonumber.take(),
+                    Some("off" | "stop") => {
+                        if let Some(state) = autonumber.take() {
+                            paused = Some(state);
+                        }
+                    }
                     Some("resume") => {
                         if autonumber.is_none() {
                             autonumber = paused.take();
@@ -250,7 +254,7 @@ pub(crate) fn render_sequence(
                     && let Event::Message { text, .. } = &mut event
                 {
                     *text = format!("{next}. {text}");
-                    *next += *step;
+                    *next = next.saturating_add(*step);
                 }
                 diagram.events.push(event);
             }
@@ -372,6 +376,14 @@ struct Frame {
     depth: usize,
 }
 
+struct Band {
+    start: f64,
+    end: f64,
+    depth: usize,
+    title: String,
+    color: Option<String>,
+}
+
 const BOX_HEIGHT: f64 = 40.0;
 const ACTOR_HEIGHT: f64 = 52.0;
 const TOP: f64 = 0.0;
@@ -393,14 +405,23 @@ fn layout(diagram: &Diagram, ids: &str, theme: &Theme) -> crate::StrResult<Strin
         xs.first().copied().unwrap_or(0.0) - widths.first().copied().unwrap_or(80.0) / 2.0,
         xs.last().copied().unwrap_or(0.0) + widths.last().copied().unwrap_or(80.0) / 2.0,
     );
-    // A `box` band goes behind the frames.
-    for (start, end, title, color) in boxes {
+    for Band {
+        start,
+        end,
+        depth,
+        title,
+        color,
+    } in boxes
+    {
+        let inset = 8.0 * depth as f64;
+        let x0 = left_edge - 8.0 + inset;
+        let x1 = (right_edge + 8.0 - inset).max(x0 + 24.0);
         let fill = color.as_deref().unwrap_or(theme.group_fill);
         svg.rect_styled(
-            left_edge - 8.0,
+            x0,
             start,
-            right_edge - left_edge + 16.0,
-            (end - start).max(0.0),
+            x1 - x0,
+            end - start,
             0.0,
             fill,
             theme.group_stroke,
@@ -408,7 +429,7 @@ fn layout(diagram: &Diagram, ids: &str, theme: &Theme) -> crate::StrResult<Strin
         );
         if !title.is_empty() {
             svg.text(
-                left_edge,
+                x0 + 8.0,
                 start + LINE_HEIGHT / 2.0 + 2.0,
                 &[title],
                 Anchor::Start,
@@ -503,8 +524,7 @@ struct PlacedEvents {
     later: Svg,
     frames: Vec<Frame>,
     bottom: f64,
-    /// The `box` bands: top, bottom, title and color.
-    boxes: Vec<(f64, f64, String, Option<String>)>,
+    boxes: Vec<Band>,
     /// The activation bars: participant, nesting depth, top and bottom.
     activations: Vec<(usize, usize, f64, f64)>,
 }
@@ -514,8 +534,8 @@ fn place_events(diagram: &Diagram, xs: &[f64], ids: &str, theme: &Theme) -> Plac
     let mut frames: Vec<Frame> = Vec::new();
     let mut drawn_frames: Vec<Frame> = Vec::new();
     let mut later = Svg::new(ids, *theme);
-    let mut boxes: Vec<(f64, f64, String, Option<String>)> = Vec::new();
-    let mut box_start: Option<(f64, String, Option<String>)> = None;
+    let mut boxes: Vec<Band> = Vec::new();
+    let mut open_boxes: Vec<usize> = Vec::new();
     let mut active: Vec<Vec<(f64, usize)>> = vec![Vec::new(); diagram.participants.len()];
     let mut activations: Vec<(usize, usize, f64, f64)> = Vec::new();
     for event in &diagram.events {
@@ -622,11 +642,21 @@ fn place_events(diagram: &Diagram, xs: &[f64], ids: &str, theme: &Theme) -> Plac
                 y += height + 14.0;
             }
             Event::BoxStart { title, color } => {
-                box_start = Some((y, title.clone(), color.clone()));
+                boxes.push(Band {
+                    start: y,
+                    end: y,
+                    depth: open_boxes.len(),
+                    title: title.clone(),
+                    color: color.clone(),
+                });
+                open_boxes.push(boxes.len() - 1);
+                if !title.is_empty() {
+                    y += LINE_HEIGHT + 4.0;
+                }
             }
             Event::BoxEnd => {
-                if let Some((start, title, color)) = box_start.take() {
-                    boxes.push((start, y, title, color));
+                if let Some(band) = open_boxes.pop().and_then(|index| boxes.get_mut(index)) {
+                    band.end = y;
                 }
             }
             Event::Activate(participant) => start_activation(&mut active, *participant, y),
@@ -658,9 +688,6 @@ fn place_events(diagram: &Diagram, xs: &[f64], ids: &str, theme: &Theme) -> Plac
                 y += 16.0;
             }
         }
-    }
-    if let Some((start, title, color)) = box_start.take() {
-        boxes.push((start, y, title, color));
     }
     for (participant, stack) in active.iter_mut().enumerate() {
         while let Some((start, depth)) = stack.pop() {
@@ -774,12 +801,10 @@ fn split_box_header(rest: &str) -> (Option<String>, &str) {
             return (Some(color), title.trim());
         }
     }
-    match rest.split_once(char::is_whitespace) {
-        Some((first, title)) => match rect_color(first) {
-            Some(color) => (Some(color), title.trim()),
-            None => (None, rest),
-        },
-        None => (rect_color(rest), ""),
+    let (first, title) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
+    match rect_color(first) {
+        Some(color) => (Some(color), title.trim()),
+        None => (None, rest),
     }
 }
 
