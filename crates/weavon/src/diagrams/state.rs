@@ -36,6 +36,10 @@ enum NodeKind {
         label: String,
         scope: usize,
     },
+    /// A `<<choice>>` pseudo-state: a diamond.
+    Choice,
+    /// A `<<fork>>` or `<<join>>` pseudo-state: a thick bar.
+    Fork,
 }
 
 #[derive(Debug, Clone)]
@@ -123,7 +127,7 @@ impl StateDiagram {
                     match node {
                         NodeKind::Simple { label: cur, .. }
                         | NodeKind::Composite { label: cur, .. } => *cur = clean,
-                        NodeKind::Start | NodeKind::End => {}
+                        NodeKind::Start | NodeKind::End | NodeKind::Choice | NodeKind::Fork => {}
                     }
                 }
             }
@@ -140,6 +144,32 @@ impl StateDiagram {
                 descriptions: Vec::new(),
             },
         )?;
+        if let Some(scope) = self.scopes.get_mut(scope_idx) {
+            scope.ids.insert(key.to_owned(), idx);
+        }
+        Ok(idx)
+    }
+
+    /// Makes the node `id` of the pseudo-state kind, and returns its index.
+    fn ensure_pseudo(
+        &mut self,
+        scope_idx: usize,
+        id: &str,
+        kind: NodeKind,
+    ) -> crate::StrResult<usize> {
+        let key = id.trim();
+        if key.is_empty() {
+            return Err("a state has no name".into());
+        }
+        if let Some(scope) = self.scopes.get_mut(scope_idx)
+            && let Some(&idx) = scope.ids.get(key)
+        {
+            if let Some(node) = scope.nodes.get_mut(idx) {
+                *node = kind;
+            }
+            return Ok(idx);
+        }
+        let idx = self.alloc_node(scope_idx, kind)?;
         if let Some(scope) = self.scopes.get_mut(scope_idx) {
             scope.ids.insert(key.to_owned(), idx);
         }
@@ -291,7 +321,7 @@ pub(crate) fn render_state(
                     }
                 }
                 NodeKind::Composite { label, .. } => check_label(label)?,
-                NodeKind::Start | NodeKind::End => {}
+                NodeKind::Start | NodeKind::End | NodeKind::Choice | NodeKind::Fork => {}
             }
         }
         for edge in &scope.edges {
@@ -399,11 +429,36 @@ fn parse_state_body(body: &[(usize, &str)], limits: Limits) -> crate::StrResult<
                     continue;
                 }
                 // `state "Description" as s1` or `state s1 <<choice>>`
-                let head = rest.split("<<").next().unwrap_or(rest).trim();
+                let (head, stereotype) = match rest.split_once("<<") {
+                    Some((head, tail)) => (
+                        head.trim(),
+                        tail.split_once(">>").map(|(name, _)| name.trim()),
+                    ),
+                    None => (rest.trim(), None),
+                };
                 let (id, label) = parse_state_header(head);
-                diagram
-                    .ensure_state(current_scope, id, label)
-                    .map_err(fail)?;
+                match stereotype {
+                    Some("choice") => {
+                        diagram
+                            .ensure_pseudo(current_scope, id, NodeKind::Choice)
+                            .map_err(fail)?;
+                    }
+                    Some("fork" | "join") => {
+                        diagram
+                            .ensure_pseudo(current_scope, id, NodeKind::Fork)
+                            .map_err(fail)?;
+                    }
+                    Some("end") => {
+                        diagram
+                            .ensure_pseudo(current_scope, id, NodeKind::End)
+                            .map_err(fail)?;
+                    }
+                    _ => {
+                        diagram
+                            .ensure_state(current_scope, id, label)
+                            .map_err(fail)?;
+                    }
+                }
                 continue;
             }
             _ => {}
@@ -439,21 +494,31 @@ fn parse_state_body(body: &[(usize, &str)], limits: Limits) -> crate::StrResult<
                 let idx = diagram
                     .ensure_state(current_scope, id, None)
                     .map_err(fail)?;
-                if !desc.is_empty()
-                    && let Some(NodeKind::Simple { descriptions, .. }) = diagram
+                if !desc.is_empty() {
+                    match diagram
                         .scopes
                         .get_mut(current_scope)
                         .and_then(|s| s.nodes.get_mut(idx))
-                {
-                    if descriptions.len() >= MAX_DESCS_PER_STATE {
-                        return Err(fail(
-                            format!(
-                                "state '{id}' has more than {MAX_DESCS_PER_STATE} descriptions"
-                            )
-                            .into(),
-                        ));
+                    {
+                        Some(NodeKind::Simple { descriptions, .. }) => {
+                            if descriptions.len() >= MAX_DESCS_PER_STATE {
+                                return Err(fail(
+                                    format!(
+                                        "state '{id}' has more than {MAX_DESCS_PER_STATE} descriptions"
+                                    )
+                                    .into(),
+                                ));
+                            }
+                            descriptions.push(desc.to_owned());
+                        }
+                        // A composite has no description row, so its text
+                        // joins the header label.
+                        Some(NodeKind::Composite { label, .. }) => {
+                            label.push_str(": ");
+                            label.push_str(desc);
+                        }
+                        _ => {}
                     }
-                    descriptions.push(desc.to_owned());
                 }
                 continue;
             }
@@ -530,6 +595,8 @@ fn measure_node(node: &NodeKind, children: &[Option<ScopeLayout>]) -> (f64, f64)
     match node {
         NodeKind::Start => (START_R * 2.0 + 4.0, START_R * 2.0 + 4.0),
         NodeKind::End => (END_OUTER_R * 2.0 + 4.0, END_OUTER_R * 2.0 + 4.0),
+        NodeKind::Choice => (44.0, 44.0),
+        NodeKind::Fork => (64.0, 12.0),
         NodeKind::Simple {
             label,
             descriptions,
@@ -601,6 +668,15 @@ fn draw_scope(
             NodeKind::End => {
                 svg.circle(cx, cy, END_OUTER_R, theme.background, theme.ink);
                 svg.circle(cx, cy, END_INNER_R, theme.ink, theme.ink);
+            }
+            NodeKind::Choice => {
+                svg.polygon(
+                    &[(cx, top), (left + w, cy), (cx, top + h), (left, cy)],
+                    theme.node_fill,
+                );
+            }
+            NodeKind::Fork => {
+                svg.rect(left, cy - 4.0, w, 8.0, 2.0, theme.ink, false);
             }
             NodeKind::Simple {
                 label,

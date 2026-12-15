@@ -1175,6 +1175,28 @@ stateDiagram-v2
 }
 
 #[test]
+fn state_diagram_draws_choice_fork_and_composite_descriptions() {
+    let svg = render(
+        "mermaid",
+        "stateDiagram-v2\n\
+         [*] --> Check\n\
+         state Check <<choice>>\n\
+         Check --> Split\n\
+         state Split <<fork>>\n\
+         Split --> Left\n\
+         Split --> Right\n\
+         state Diff {\n\
+           A --> B\n\
+         }\n\
+         Diff : compared versions\n",
+    );
+    assert_svg(&svg);
+    // A choice is a diamond and a fork a bar, not a rounded state box.
+    assert!(svg.contains("<polygon "), "{svg}");
+    assert!(svg.contains("Diff: compared versions"), "{svg}");
+}
+
+#[test]
 fn gantt_chart_draws_sections_bars_dependencies_and_milestones() {
     let source = "\
 gantt
