@@ -1,7 +1,9 @@
 use std::fs::Permissions;
 use std::io::{self, Write as _};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
+#[cfg(unix)]
+use nix::errno::Errno;
 use weavon::Context;
 use weavon_core::PathKind;
 use weavon_core::revision::Sha256Digest;
@@ -144,12 +146,40 @@ impl McpServer {
         destination: &Destination,
         cx: &mut Context,
     ) -> Result<Target, ToolError> {
-        let source = self.full_path(path)?;
-        let (shown, target) = match destination {
-            Destination::NewFile(output) => (output.as_str(), self.full_path(output)?),
-            Destination::Source { .. } => (path, source.clone()),
+        let (argument, shown) = match destination {
+            Destination::NewFile(output) => ("output", output.as_str()),
+            Destination::Source { .. } => ("path", path),
         };
-        match (destination, cx.host().path_kind(&target, false)) {
+        let name = &shown[shown
+            .rfind(std::path::is_separator)
+            .map_or(0, |end| end + 1)..];
+        let full = self.full_path(shown)?;
+        let mut parts = Path::new(name).components();
+        let (Some(Component::Normal(_)), None, Some(folder)) =
+            (parts.next(), parts.next(), Path::new(&full).parent())
+        else {
+            return Err(ToolError::option(weavon_data::concat3(
+                "argument `",
+                argument,
+                "` must end with a file name",
+            )));
+        };
+        let folder = folder.to_string_lossy();
+        let folder = match cx.host().path_kind(&folder, true) {
+            Ok(PathKind::Directory) => cx
+                .host()
+                .canonical_path(&folder)
+                .map_err(|error| error.kind()),
+            Ok(PathKind::Missing) => Err(io::ErrorKind::NotFound),
+            Ok(_) => Err(io::ErrorKind::NotADirectory),
+            Err(error) => Err(error.kind()),
+        }
+        .map_err(|kind| write_error(shown, kind))?;
+        let target = Path::new(folder.as_str()).join(name);
+        match (
+            destination,
+            cx.host().path_kind(&target.to_string_lossy(), false),
+        ) {
             (Destination::NewFile(_), Ok(PathKind::Missing))
             | (Destination::Source { .. }, Ok(PathKind::File)) => {}
             (Destination::NewFile(_), Ok(_)) => return Err(exists(shown)),
@@ -161,14 +191,18 @@ impl McpServer {
             }
             (_, Err(error)) => return Err(write_error(shown, error.kind())),
         }
-        let permissions = std::fs::metadata(&source)
+        let permissions = std::fs::metadata(self.full_path(path)?)
             .map_err(|error| io_error(path, error.kind(), cx.limits.max_input_size))?
             .permissions();
-        if matches!(destination, Destination::Source { .. }) && permissions.readonly() {
+        #[cfg(unix)]
+        let read_only = std::os::unix::fs::PermissionsExt::mode(&permissions) & 0o200 == 0;
+        #[cfg(not(unix))]
+        let read_only = permissions.readonly();
+        if matches!(destination, Destination::Source { .. }) && read_only {
             return Err(write_error(path, io::ErrorKind::PermissionDenied));
         }
         Ok(Target {
-            path: PathBuf::from(target),
+            path: target,
             shown: shown.to_owned(),
             permissions: writable(permissions),
         })
@@ -188,75 +222,97 @@ impl McpServer {
         let mut name = String::from(".wv.");
         weavon_data::push_hex(&mut name, random, 16, false);
         name.push_str(".tmp");
-        let temporary = target.path.parent().unwrap_or(Path::new("")).join(name);
-        let written = create(&temporary, bytes, &target.permissions)
-            .map_err(|error| write_error(shown, error.kind()))
-            .and_then(|()| {
-                let temporary = temporary.to_string_lossy();
-                match cx
-                    .host()
-                    .read_file_limited(&temporary, bytes.len().saturating_add(1))
-                {
-                    Ok(written) if written == bytes => Ok(()),
-                    Ok(_) => Err(ToolError::new(
-                        "E_IO",
-                        weavon_data::concat2(
-                            shown,
-                            ": the written file does not read back the same",
-                        ),
-                    )),
-                    Err(error) => Err(write_error(shown, error.kind())),
+        let temporary = target.path.with_file_name(name);
+        create(&temporary, bytes, &target.permissions)
+            .map_err(|error| write_error(shown, error.kind()))?;
+        let checked = read_back(cx, &temporary, bytes, shown).and_then(|()| match destination {
+            Destination::Source { expected } => {
+                let current = Sha256Digest::of(&self.read_file(path, cx)?);
+                if current == *expected {
+                    Ok(())
+                } else {
+                    Err(stale(path, expected, &current))
                 }
-            })
-            .and_then(|()| match destination {
-                Destination::Source { expected } => {
-                    let current = Sha256Digest::of(&self.read_file(path, cx)?);
-                    if current == *expected {
-                        Ok(())
-                    } else {
-                        Err(stale(path, expected, &current))
-                    }
-                }
-                Destination::NewFile(_) => Ok(()),
-            })
-            .and_then(|()| {
-                match destination {
-                    Destination::Source { .. } => std::fs::rename(&temporary, &target.path),
-                    Destination::NewFile(_) => link_or_create(
-                        &temporary,
-                        &target.path,
-                        bytes,
-                        &target.permissions,
-                        |from, to| std::fs::hard_link(from, to),
-                    ),
-                }
-                .map_err(|error| match error.kind() {
-                    io::ErrorKind::AlreadyExists => exists(shown),
-                    kind => write_error(shown, kind),
-                })
-            });
-        if written.is_err() || matches!(destination, Destination::NewFile(_)) {
+            }
+            Destination::NewFile(_) => Ok(()),
+        });
+        if let Err(error) = checked {
             let _ = std::fs::remove_file(&temporary);
+            return Err(error);
         }
-        written
+        match destination {
+            Destination::NewFile(_) => link_or_create(cx, &temporary, target, bytes, |from, to| {
+                std::fs::hard_link(from, to)
+            }),
+            Destination::Source { .. } => {
+                std::fs::rename(&temporary, &target.path).map_err(|error| {
+                    let _ = std::fs::remove_file(&temporary);
+                    write_error(shown, error.kind())
+                })
+            }
+        }
     }
 }
 
-/// Makes `path` a hard link to `temporary`. When the link fails, for example
-/// on exFAT, which has no hard links, `path` gets a new file with the same
-/// bytes. Both ways fail when `path` exists, also as a symbolic link.
+/// Makes the new file `target` a hard link to `temporary`, then removes
+/// `temporary`. Only a file system with no hard links gets a new file in
+/// place of the link. Before that write, the host check refuses a place
+/// outside the root, also after a folder changes to a symbolic link.
 fn link_or_create(
+    cx: &mut Context,
     temporary: &Path,
-    path: &Path,
+    target: &Target,
     bytes: &[u8],
-    permissions: &Permissions,
     hard_link: fn(&Path, &Path) -> io::Result<()>,
-) -> io::Result<()> {
-    match hard_link(temporary, path) {
-        Err(error) if error.kind() != io::ErrorKind::AlreadyExists => {
-            create(path, bytes, permissions)
-        }
-        linked => linked,
+) -> Result<(), ToolError> {
+    let shown = target.shown.as_str();
+    let failed = |error: io::Error| match error.kind() {
+        io::ErrorKind::AlreadyExists => exists(shown),
+        kind => write_error(shown, kind),
+    };
+    let linked = hard_link(temporary, &target.path);
+    let _ = std::fs::remove_file(temporary);
+    match linked {
+        Err(error) if no_hard_links(&error) => {}
+        linked => return linked.map_err(failed),
+    }
+    match cx.host().path_kind(&target.path.to_string_lossy(), false) {
+        Ok(PathKind::Missing) => {}
+        Ok(_) => return Err(exists(shown)),
+        Err(error) => return Err(failed(error)),
+    }
+    create(&target.path, bytes, &target.permissions).map_err(failed)?;
+    read_back(cx, &target.path, bytes, shown).inspect_err(|_| {
+        let _ = std::fs::remove_file(&target.path);
+    })
+}
+
+/// On a file system with no hard links, such as FAT or exFAT, Linux gives
+/// `EPERM` and macOS gives `ENOTSUP`.
+fn no_hard_links(error: &io::Error) -> bool {
+    #[cfg(unix)]
+    if let Some(code) = error.raw_os_error()
+        && [Errno::EPERM, Errno::ENOTSUP, Errno::EOPNOTSUPP].contains(&Errno::from_raw(code))
+    {
+        return true;
+    }
+    matches!(
+        error.kind(),
+        io::ErrorKind::Unsupported | io::ErrorKind::InvalidInput
+    )
+}
+
+fn read_back(cx: &mut Context, file: &Path, bytes: &[u8], shown: &str) -> Result<(), ToolError> {
+    match cx
+        .host()
+        .read_file_limited(&file.to_string_lossy(), bytes.len().saturating_add(1))
+    {
+        Ok(written) if written == bytes => Ok(()),
+        Ok(_) => Err(ToolError::new(
+            "E_IO",
+            weavon_data::concat2(shown, ": the written file does not read back the same"),
+        )),
+        Err(error) => Err(write_error(shown, error.kind())),
     }
 }
 
@@ -282,12 +338,15 @@ fn writable(source: Permissions) -> Permissions {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt as _;
-        let owner_write = if source.readonly() { 0o200 } else { 0 };
-        Permissions::from_mode((source.mode() & 0o777) | owner_write)
+        Permissions::from_mode((source.mode() & 0o777) | 0o200)
     }
     #[cfg(not(unix))]
     {
         let mut permissions = source;
+        #[allow(
+            clippy::permissions_set_readonly_false,
+            reason = "Windows has no mode bits; copy outputs must stay writable"
+        )]
         permissions.set_readonly(false);
         permissions
     }
@@ -818,7 +877,7 @@ mod tests {
         })
         .unwrap();
         let no_name = "argument `output` must end with a file name";
-        let mut attempts = vec![
+        let attempts = [
             (
                 json!({"output": "../outside.md"}),
                 "../outside.md: permission denied",
@@ -837,14 +896,14 @@ mod tests {
             (json!({"output": ""}), no_name),
         ];
         #[cfg(unix)]
-        {
+        let attempts = {
             std::os::unix::fs::symlink("a.md", root.join("inner.md")).unwrap();
             let hash = sha256(TEXT.as_bytes());
-            attempts.push((
-                json!({"path": "inner.md", "in_place": true, "expect_sha256": hash}),
-                "inner.md is not a regular file",
-            ));
-        }
+            let link = json!({"path": "inner.md", "in_place": true, "expect_sha256": hash});
+            attempts
+                .into_iter()
+                .chain([(link, "inner.md is not a regular file")])
+        };
         for (extra, reason) in attempts {
             let mut args = json!({"path": "a.md", "old": "30", "new": "60", "dry_run": true});
             args.as_object_mut()
@@ -929,18 +988,22 @@ mod tests {
     #[test]
     fn only_a_file_system_with_no_hard_links_gets_a_new_file() {
         use std::os::unix::fs::PermissionsExt;
-
-        use nix::errno::Errno;
         type HardLink = fn(&Path, &Path) -> io::Result<()>;
         let dir = temp_root("edit-no-links");
-        let folder = dir.join("root/sub");
-        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::create_dir_all(dir.join("root/sub")).unwrap();
         std::fs::create_dir_all(dir.join("outside")).unwrap();
-        let make = |name: &str, hard_link: HardLink| {
+        let folder = std::fs::canonicalize(dir.join("root/sub")).unwrap();
+        let server = writer(&dir.join("root"));
+        let mut cx = server.context(None, crate::mcp::tools::find("edit").unwrap());
+        let mut make = |name: &str, hard_link: HardLink| {
             let staged = folder.join(".staged");
             std::fs::write(&staged, b"new").unwrap();
-            let permissions = Permissions::from_mode(0o640);
-            link_or_create(&staged, &folder.join(name), b"new", &permissions, hard_link).is_ok()
+            let target = Target {
+                path: folder.join(name),
+                shown: name.to_owned(),
+                permissions: Permissions::from_mode(0o640),
+            };
+            link_or_create(&mut cx, &staged, &target, b"new", hard_link).is_ok()
         };
         let no_links: [HardLink; 4] = [
             |_, _| Err(io::Error::from_raw_os_error(Errno::EPERM as i32)),

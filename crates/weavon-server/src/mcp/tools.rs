@@ -9,7 +9,6 @@ pub(super) struct Tool {
     name: &'static str,
     params: &'static [Param],
     schema: &'static str,
-    untrusted: bool,
     effect: Effect,
     open_world: bool,
     run: fn(&McpServer, Args<'_>, &mut Context) -> Result<Out, ToolError>,
@@ -143,7 +142,6 @@ const TOOLS: &[Tool] = &[
             boolean("case_sensitive"),
         ],
         schema: "weavon.mcp.find",
-        untrusted: true,
         effect: Effect::ReadOnly,
         open_world: false,
         run: McpServer::find,
@@ -152,7 +150,6 @@ const TOOLS: &[Tool] = &[
         name: "inspect",
         params: &[INPUT, PATH, FROM],
         schema: "weavon.mcp.inspect",
-        untrusted: true,
         effect: Effect::ReadOnly,
         open_world: false,
         run: McpServer::inspect,
@@ -161,7 +158,6 @@ const TOOLS: &[Tool] = &[
         name: "read",
         params: &[INPUT, PATH, text("address"), integer("tokens"), FROM],
         schema: "weavon.mcp.read",
-        untrusted: true,
         effect: Effect::ReadOnly,
         open_world: false,
         run: McpServer::read_part,
@@ -179,7 +175,6 @@ const TOOLS: &[Tool] = &[
             boolean("dry_run"),
         ],
         schema: "weavon.mcp.edit",
-        untrusted: false,
         effect: Effect::Destructive,
         open_world: false,
         run: McpServer::edit,
@@ -188,7 +183,6 @@ const TOOLS: &[Tool] = &[
         name: "check",
         params: &[INPUT, PATH, FROM],
         schema: "weavon.mcp.check",
-        untrusted: true,
         effect: Effect::ReadOnly,
         open_world: false,
         run: McpServer::check,
@@ -205,7 +199,6 @@ const TOOLS: &[Tool] = &[
             text("math"),
         ],
         schema: "weavon.mcp.convert",
-        untrusted: true,
         effect: Effect::ReadOnly,
         open_world: false,
         run: McpServer::convert,
@@ -217,7 +210,6 @@ const UNLISTED: &[Tool] = &[
         name: "extract",
         params: &[INPUT, PATH, FROM, text("format")],
         schema: "weavon.mcp.extract",
-        untrusted: true,
         effect: Effect::ReadOnly,
         open_world: false,
         run: McpServer::extract,
@@ -233,7 +225,6 @@ const UNLISTED: &[Tool] = &[
             CLEAN,
         ],
         schema: "weavon.mcp.chunk",
-        untrusted: true,
         effect: Effect::ReadOnly,
         open_world: false,
         run: McpServer::chunk,
@@ -247,7 +238,6 @@ const UNLISTED: &[Tool] = &[
             TO,
         ],
         schema: "weavon.mcp.diff",
-        untrusted: true,
         effect: Effect::ReadOnly,
         open_world: false,
         run: |_, a, cx| handlers::diff(a, cx),
@@ -256,7 +246,6 @@ const UNLISTED: &[Tool] = &[
         name: "lint",
         params: &[INPUT, PATH, FROM],
         schema: "weavon.diagnostics",
-        untrusted: true,
         effect: Effect::ReadOnly,
         open_world: false,
         run: McpServer::lint,
@@ -265,7 +254,6 @@ const UNLISTED: &[Tool] = &[
         name: "fmt",
         params: &[required(INPUT), integer("width")],
         schema: "weavon.mcp.fmt",
-        untrusted: true,
         effect: Effect::ReadOnly,
         open_world: false,
         run: |_, a, cx| handlers::fmt(a, cx),
@@ -280,7 +268,6 @@ const UNLISTED: &[Tool] = &[
             text("mode"),
         ],
         schema: "weavon.mcp.resolve_citations",
-        untrusted: true,
         effect: Effect::AdditiveIdempotent,
         open_world: true,
         run: McpServer::citations,
@@ -439,7 +426,7 @@ impl Tool {
             .check_documents(a, cx)
             .and_then(|()| (self.run)(server, a, cx));
         match out {
-            Ok(out) => success(self.schema, self.untrusted, out, version),
+            Ok(out) => success(self.schema, out, version),
             Err(mut error) => {
                 error.message = server.redact_root(&error.message);
                 failure(error, version)
@@ -451,7 +438,7 @@ impl Tool {
 /// Returns the result of a tool that succeeds. From `2025-06-18`,
 /// `structuredContent` holds the root object of ADR 0003, and `content`
 /// holds the same object as JSON text.
-fn success(schema: &str, untrusted: bool, out: Out, version: ProtocolVersion) -> String {
+fn success(schema: &str, out: Out, version: ProtocolVersion) -> String {
     if version < ProtocolVersion::V2025_06_18 {
         let content = match out {
             Out::Blob { bytes, mime_type } => format!(
@@ -463,12 +450,9 @@ fn success(schema: &str, untrusted: bool, out: Out, version: ProtocolVersion) ->
             }
             Out::Members(members) => text_content(&format!("{{{members}}}")),
         };
-        return format!(
-            r#"{{"content":[{content}],"isError":false{}}}"#,
-            meta(untrusted)
-        );
+        return format!(r#"{{"content":[{content}],"isError":false{}}}"#, meta(true));
     }
-    let structured = |members: &[Part<'_>]| structured(schema, untrusted, members, false);
+    let structured = |members: &[Part<'_>]| structured(schema, true, members, false);
     match out {
         Out::Text(text) => structured(&[Part::Json(r#""text":"#), Part::Str(&text)]),
         Out::Blob { bytes, mime_type } => {
