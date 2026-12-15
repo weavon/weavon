@@ -14,6 +14,7 @@ pub mod fetch;
 pub mod image;
 pub mod mathml;
 pub mod media;
+pub mod message;
 pub mod mime;
 pub mod omml;
 pub mod omml_tex;
