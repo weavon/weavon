@@ -72,7 +72,7 @@
       ]
     },
     "server": {
-      "recordedFor": "v0.3.0",
+      "recordedFor": "v0.3.1",
       "oracle": "Pandoc 3.14",
       "parityGroups": 97,
       "parityGroupsPass": 93,
@@ -123,7 +123,7 @@
           ]
         }
       ],
-      "measured_by": "tools/server/server.py --timeout 30 at 64b0b7a4, Apple M1 (arm64), 2026-12-12"
+      "measured_by": "tools/server/server.py --timeout 30 at 0ce19776, Apple M1 (arm64), 2026-12-15"
     },
     "lua": {
       "equal": 468,

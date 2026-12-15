@@ -166,6 +166,14 @@ def _record_server_matrix_against(mutate, old: str, new: str) -> list:
     ]
 
 
+def _record_server_matrix_for(mutate, old: str, new: str) -> list:
+    return [
+        mutate("spec/server-summary.json", lambda s: s.replace(f'"recordedFor": "v{old}"', f'"recordedFor": "v{new}"')),
+        mutate("docs/SERVER.md", lambda s: s.replace(f"recorded for <!-- fact:weavon_version_v -->v{old}<",
+                                                     f"recorded for <!-- fact:weavon_version_v -->v{new}<")),
+    ]
+
+
 class TestSingleSourceFacts(unittest.TestCase):
     _tmpdir: tempfile.TemporaryDirectory[str]
     tmp_root: Path
@@ -806,6 +814,7 @@ class TestSingleSourceFacts(unittest.TestCase):
             return [
                 mut_text("Cargo.toml", lambda s: s.replace(f'version = "{ver}"', 'version = "9.8.7"', 1)),
                 mut_text("CHANGELOG.md", lambda s: s.replace(f"## [{ver}]", "## [9.8.7]", 1)),
+                *_record_server_matrix_for(mut_text, ver, "9.8.7"),
             ]
 
         def bump_release_date():
@@ -1236,6 +1245,10 @@ class TestSingleSourceFacts(unittest.TestCase):
     def _server_summary(self) -> dict:
         return json.loads((self.tmp_root / "spec/server-summary.json").read_text(encoding="utf-8"))
 
+    def _parse_server_record(self) -> dict:
+        summary = self._server_summary()
+        return D.parse_server_record(self.tmp_root / "docs/SERVER.md", release=summary["recordedFor"], oracle=summary["oracle"])
+
     def test_server_record_follows_docs_server_and_fails_on_difference(self) -> None:
         """PR 45 defect 3: generator reads docs/SERVER.md and fails when counts drift."""
         summary = self._server_summary()
@@ -1246,7 +1259,7 @@ class TestSingleSourceFacts(unittest.TestCase):
             lambda text: text.replace(f"{equal:,} of {total:,}", f"{equal - 1:,} of {total:,}", 1).replace(f">{pct}<", f">{lower_pct}<", 1),
         )
         with self.assertRaisesRegex(ValueError, f"server deliberate unit count {total - equal + 1}"):
-            D.parse_server_record(self.tmp_root / "docs/SERVER.md")
+            self._parse_server_record()
 
     def test_server_record_of_an_older_oracle_fails(self) -> None:
         """Issue 151: a server matrix of an older oracle stops the facts until a new run."""
@@ -1256,15 +1269,25 @@ class TestSingleSourceFacts(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "recorded against Pandoc 3.13, not against the oracle"):
             D.load_repo_facts(self.tmp_root)
 
+    def test_server_record_of_an_older_release_fails(self) -> None:
+        current = self._server_summary()["recordedFor"]
+        self._mutate_file("spec/server-summary.json", lambda text: text.replace(f'"recordedFor": "{current}"', '"recordedFor": "v0.0.1"'))
+        self._mutate_file(
+            "docs/SERVER.md",
+            lambda text: text.replace(f"recorded for <!-- fact:weavon_version_v -->{current}", "recorded for <!-- fact:weavon_version_v -->v0.0.1"),
+        )
+        with self.assertRaisesRegex(ValueError, f"recorded for v0.0.1, not for the release v{D.WEAVON_VERSION} of Cargo.toml"):
+            D.load_repo_facts(self.tmp_root)
+
     def test_server_record_names_the_run_of_the_summary(self) -> None:
         """Issue 151: docs/SERVER.md names the release and the oracle of spec/server-summary.json."""
         summary = self._server_summary()
         self._mutate_file(
             "docs/SERVER.md",
-            lambda text: text.replace(f"recorded for <!-- facts:history-start -->{summary['recordedFor']}", "recorded for <!-- facts:history-start -->v0.1.0"),
+            lambda text: text.replace(f"recorded for <!-- fact:weavon_version_v -->{summary['recordedFor']}", "recorded for <!-- fact:weavon_version_v -->v0.1.0"),
         )
         with self.assertRaisesRegex(ValueError, f"server record of v0.1.0 against {summary['oracle']} disagrees"):
-            D.parse_server_record(self.tmp_root / "docs/SERVER.md")
+            self._parse_server_record()
 
     def test_missing_result_file_fails_facts_check(self) -> None:
         """Deleting any required result file makes load_repo_facts and CLI check fail."""

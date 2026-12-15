@@ -6773,6 +6773,12 @@
       "text": "that material, and `notices-check` verifies these files. 25 crates have",
       "class": "not-a-fact",
       "reason": "count of tracked provenance files on the audit date"
+    },
+    {
+      "path": "tools/site/test_site_data.py",
+      "text": "EARLIER, RELEASE = \"v0.3.0\", \"v0.3.1\"",
+      "class": "record",
+      "reason": "The server record test uses fixed release names for its sample summary."
     }
   ],
   "classes": [

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sys
 import tempfile
 import unittest
@@ -62,6 +63,33 @@ class ConformanceCountTest(unittest.TestCase):
         published = json.loads((ROOT / "site/data/latest.json").read_text(encoding="utf-8"))["summary"]["conformance"]
         baseline = json.loads((ROOT / "spec/baseline.json").read_text(encoding="utf-8"))["passing"]
         self.assertEqual(published["passing"], len(baseline))
+
+
+EARLIER, RELEASE = "v0.3.0", "v0.3.1"
+
+
+class ServerRecordReleaseTest(unittest.TestCase):
+    def parse(self, recorded_for: str, release: str) -> dict:
+        summary = json.loads((ROOT / "spec/server-summary.json").read_text(encoding="utf-8"))
+        doc = re.sub(r"<!--.*?-->", "", (ROOT / "docs/SERVER.md").read_text(encoding="utf-8"), flags=re.S)
+        sentence = f"recorded for {summary['recordedFor']},"
+        with tempfile.TemporaryDirectory() as tmp:
+            summary_path = Path(tmp) / "server-summary.json"
+            doc_path = Path(tmp) / "SERVER.md"
+            doc_path.write_text(doc.replace(sentence, f"recorded for {recorded_for},"), encoding="utf-8")
+            summary_path.write_text(json.dumps({**summary, "recordedFor": recorded_for}), encoding="utf-8")
+            return site_data.parse_server_record(doc_path, summary_path, release=release, oracle=summary["oracle"])
+
+    def test_record_of_an_earlier_release_fails(self) -> None:
+        with self.assertRaises(ValueError) as caught:
+            self.parse(EARLIER, RELEASE)
+        message = str(caught.exception)
+        self.assertIn(f"recorded for {EARLIER}, not for the release {RELEASE} of Cargo.toml", message)
+        self.assertIn("tools/server/server.py", message)
+        self.assertIn("tools/server/summary.py", message)
+
+    def test_record_of_the_release_passes(self) -> None:
+        self.assertEqual(self.parse(RELEASE, RELEASE)["recordedFor"], RELEASE)
 
 
 if __name__ == "__main__":

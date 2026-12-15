@@ -398,10 +398,19 @@ def unrecorded_result_sources(repo: dict) -> list[tuple[str, str]]:
     return out
 
 
-def parse_server_record(path: Path, summary_path: Path | None = None) -> dict:
-    """Reads and validates the recorded server parity figures from `docs/SERVER.md` and `spec/server-summary.json`."""
+def parse_server_record(path: Path, summary_path: Path | None = None, *, release: str, oracle: str) -> dict:
     summary_file = summary_path if summary_path is not None else path.parents[1] / RESULT_FILES["server_summary"]
     summary = load_result_json(summary_file, "server_summary")
+    if summary["oracle"] != oracle:
+        raise ValueError(
+            f"{summary_file}: the server matrix was recorded against {summary['oracle']}, "
+            f"not against the oracle {oracle}. Run the full server matrix again"
+        )
+    if summary["recordedFor"] != release:
+        raise ValueError(
+            f"{summary_file}: the server matrix was recorded for {summary['recordedFor']}, not for the release {release} "
+            "of Cargo.toml. Run the full matrix of tools/server/server.py on the release binary, then tools/server/summary.py"
+        )
     deliberate_groups = summary.get("deliberateGroups")
     if not isinstance(deliberate_groups, list) or not deliberate_groups:
         raise ValueError(f"{summary_file}: missing non-empty deliberateGroups list")
@@ -611,12 +620,12 @@ def load_repo_facts(root: Path = ROOT) -> dict:
     replay_cases = sum(1 for line in replay_lines if line.startswith(("m ", "s ")))
 
     lua = parse_lua_modules(root / "crates/weavon-lua/MODULES.md")
-    server = parse_server_record(root / "docs/SERVER.md", root / RESULT_FILES["server_summary"])
-    if server["oracle"] != f"Pandoc {pandoc_version}":
-        raise ValueError(
-            f"{root / RESULT_FILES['server_summary']}: the server matrix was recorded against {server['oracle']}, "
-            f"not against the oracle Pandoc {pandoc_version}. Run the full server matrix again"
-        )
+    server = parse_server_record(
+        root / "docs/SERVER.md",
+        root / RESULT_FILES["server_summary"],
+        release=f"v{weavon_version}",
+        oracle=f"Pandoc {pandoc_version}",
+    )
 
     byte_identical = int(units["byte_identical"])
     skipped_units = int(units["skipped"])

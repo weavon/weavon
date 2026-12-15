@@ -177,7 +177,7 @@
       "source": "spec/corpus.json"
     },
     {
-      "claim": "93 of 97 server parity groups pass over HTTP and CGI, and each unit of the other groups that differs is deliberate. The full server matrix has 67,885 of 67,900 equal units, and the 15 other units are deliberate, as recorded for v0.3.0 against Pandoc 3.14.",
+      "claim": "93 of 97 server parity groups pass over HTTP and CGI, and each unit of the other groups that differs is deliberate. The full server matrix has 67,885 of 67,900 equal units, and the 15 other units are deliberate, as recorded for v0.3.1 against Pandoc 3.14.",
       "source": "docs/SERVER.md"
     },
     {
