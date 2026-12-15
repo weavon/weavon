@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use weavon_ast::SortCold as _;
 
 use super::graph::{Direction, Edge, Graph, Limits, Shape};
-use super::svg::Stroke;
+use super::svg::{Marker, Stroke};
 
 /// The largest nesting depth of blocks.
 const MAX_DEPTH: usize = 32;
@@ -329,8 +329,8 @@ impl Parser {
                 to,
                 label: label.clone(),
                 stroke: Stroke::Solid,
-                head,
-                tail,
+                head: head.then_some(Marker::Arrow),
+                tail: tail.then_some(Marker::Arrow),
             })?;
         }
         Ok(())

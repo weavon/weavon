@@ -78,6 +78,15 @@ fn flowchart_top_down_draws_each_shape_and_edge_label() {
 }
 
 #[test]
+fn flowchart_cross_and_circle_arrowheads_use_their_marker() {
+    let svg = render("mermaid", "flowchart LR\n A --x B\n B --o C\n");
+    assert_svg(&svg);
+    assert!(svg.contains("-cross\""), "{svg}");
+    assert!(svg.contains("-circle\""), "{svg}");
+    assert!(svg.contains("marker-end=\"url(#rd-"), "{svg}");
+}
+
+#[test]
 fn flowchart_directions_change_the_axis() {
     let down = render("mermaid", "graph TD\nA --> B");
     let right = render("mermaid", "graph LR\nA --> B");

@@ -80,10 +80,10 @@ pub(crate) struct Edge {
     pub(crate) to: usize,
     pub(crate) label: Option<String>,
     pub(crate) stroke: Stroke,
-    /// An arrowhead at the target.
-    pub(crate) head: bool,
-    /// An arrowhead at the source.
-    pub(crate) tail: bool,
+    /// A marker at the target.
+    pub(crate) head: Option<Marker>,
+    /// A marker at the source.
+    pub(crate) tail: Option<Marker>,
 }
 
 #[derive(Debug, Clone)]
@@ -361,8 +361,8 @@ pub(crate) fn render(
             points
         };
         points.dedup_by(|a, b| (a.0 - b.0).abs() < 0.05 && (a.1 - b.1).abs() < 0.05);
-        let head = edge.head.then_some(Marker::Arrow);
-        let tail = edge.tail.then_some(Marker::Arrow);
+        let head = edge.head;
+        let tail = edge.tail;
         svg.polyline(&points, edge.stroke, tail, head);
         if let Some(label) = &edge.label {
             labels.push((points, label.clone()));
