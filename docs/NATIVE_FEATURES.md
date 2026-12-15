@@ -543,7 +543,7 @@ Give `-o` more than one time to write each output from one read of the input. Ea
 weavon report.md --citeproc -o report.html -o report.docx -o report.pdf
 ```
 
-Weavon parses the input, applies the metadata, and expands `x_include` one time for all outputs. Each output then starts from a copy of that document and of its media. A change that the filters of one output make to the document, the media, the language, or the log does not go to another output. When two outputs need a different read of the input, Weavon reads the input again for the second output. For example, a PDF output of a Word input reads the page layout of the Word file, a standalone output of an RST input moves the title to the metadata, and a notebook input gives each output the cell outputs of its format. Standard input and a URL are read one time only, so Weavon refuses such outputs for them.
+Weavon parses the input, applies the metadata, and expands `x_include` one time for all outputs. Each output then starts from a copy of that document and of its media. A change that the filters of one output make to the document, the media, the language, or the log does not go to another output. When two outputs need a different read of the input, Weavon reads the input again for the second output. For example, a PDF output of a Word input reads the page layout of the Word file, a standalone output of an RST input moves the title to the metadata, a notebook input gives each output the cell outputs of its format, and a txt2tags input gives each output its own `%%outfile`. With `x_include`, two outputs that differ in format or in standalone mode also get separate reads. Standard input and a URL are read one time only, so Weavon refuses such outputs for them.
 
 Weavon writes the files after all outputs converted. Each output goes to a temporary file first, and then the temporary file gets the name of the output. When the conversion of one output fails, Weavon writes no output and no media file. The same is true when Weavon cannot make the temporary file of one output. The lockfile of `--resolve-citations=update` is different. The first output writes a new lockfile before the outputs, as in a run with one output, and each later output reads that lockfile.
 
@@ -554,6 +554,7 @@ Weavon refuses these lists of outputs before it reads the input:
 - a list that names one file two times, for example `out/a.html` and `out/sub/../a.html`
 - a list that names standard output (`-o -`)
 - a list that names an input file or a folder
+- an output name that ends with a path separator, for example `out/`
 - an output with an extension that names no format, when you do not give `-t`
 - a defaults file that sets `output-file` after the last `-o`
 

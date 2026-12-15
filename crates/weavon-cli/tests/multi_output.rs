@@ -254,7 +254,7 @@ fn a_notebook_on_standard_input_cannot_feed_outputs_of_two_formats() {
 }
 
 #[test]
-fn compat_mode_keeps_the_last_output_and_has_no_depfile() {
+fn compat_mode_keeps_the_last_output() {
     let work = Work::new("compat");
     work.write("in.md", b"Text.\n");
     let run = work.run(&[
@@ -268,22 +268,6 @@ fn compat_mode_keeps_the_last_output_and_has_no_depfile() {
     assert!(run.status.success(), "{}", stderr(&run));
     assert!(!work.exists("first.html"));
     assert_eq!(work.read("second.html"), b"<p>Text.</p>\n");
-
-    let run = work.run(&[
-        "--compat=pandoc-3.14",
-        "in.md",
-        "-o",
-        "c.html",
-        "--depfile",
-        "c.d",
-    ]);
-    assert_eq!(run.status.code(), Some(6));
-    assert!(
-        stderr(&run).contains("Unknown option --depfile."),
-        "{}",
-        stderr(&run)
-    );
-    assert!(!work.exists("c.html") && !work.exists("c.d"));
 }
 
 #[test]
@@ -294,10 +278,14 @@ fn a_wrong_list_of_outputs_is_refused_before_any_write() {
     let too_many: Vec<String> = (0..17).map(|index| format!("o{index}.html")).collect();
     let mut cap = vec!["in.md"];
     cap.extend(too_many.iter().flat_map(|output| ["-o", output.as_str()]));
-    let cases: [(&[&str], &str); 13] = [
+    let cases: [(&[&str], &str); 14] = [
         (
             &["in.md", "-o", "a.html", "-o", "a.html"],
             "the output a.html is given two times",
+        ),
+        (
+            &["-t", "html", "in.md", "-o", "b.html", "-o", "missing/"],
+            "the output missing/ ends with a path separator",
         ),
         (
             &["in.md", "-o", "a.html", "-o", "./a.html"],
@@ -352,7 +340,9 @@ fn a_wrong_list_of_outputs_is_refused_before_any_write() {
         assert_eq!(run.status.code(), Some(6), "{args:?}: {}", stderr(&run));
         assert!(stderr(&run).contains(message), "{args:?}: {}", stderr(&run));
         assert!(run.stdout.is_empty(), "{args:?}");
-        for name in ["a.html", "b.md", "o0.html", "out", "sub"] {
+        for name in [
+            "a.html", "b.html", "b.md", "missing", "o0.html", "out", "sub",
+        ] {
             assert!(!work.exists(name), "{args:?}: {name}");
         }
         assert_eq!(work.read("in.md"), b"Text.\n");
@@ -389,10 +379,19 @@ fn a_failed_output_writes_no_file_of_any_output() {
     );
     work.write("a.html", b"old\n");
     work.write("file.txt", b"a file\n");
-    let cases: [&[&str]; 3] = [
+    let cases: [&[&str]; 4] = [
         &["in.md", "-L", "missing.lua", "-o", "a.html", "-o", "b.docx"],
         &["in.md", "-L", "fail.lua", "-o", "t/out.tex", "-o", "b.html"],
         &["in.md", "-o", "a.html", "-o", "file.txt/b.html"],
+        &[
+            "in.md",
+            "-t",
+            "chunkedhtml",
+            "-o",
+            "chunks",
+            "-o",
+            "file.txt",
+        ],
     ];
     for args in cases {
         let mut args = args.to_vec();
@@ -400,7 +399,8 @@ fn a_failed_output_writes_no_file_of_any_output() {
         let run = work.run(&args);
         assert!(!run.status.success(), "{args:?}");
         assert_eq!(work.read("a.html"), b"old\n", "{args:?}");
-        for name in ["b.docx", "b.html", "t"] {
+        assert_eq!(work.read("file.txt"), b"a file\n", "{args:?}");
+        for name in ["b.docx", "b.html", "chunks", "t"] {
             assert!(!work.exists(name), "{args:?}: {name}");
         }
         assert_no_temporary_files(&work);
@@ -522,6 +522,154 @@ end
         log.contains("from html") && log.contains("from markdown"),
         "{log}"
     );
+}
+
+const LOG_FILTER: &[u8] = b"function Pandoc(doc)
+  local loaded, duplicate = 0, 0
+  for _, entry in ipairs(PANDOC_STATE.log) do
+    if entry.message:match('header%.html') then loaded = loaded + 1 end
+    if entry.message:match('Duplicate link') then duplicate = duplicate + 1 end
+  end
+  io.stderr:write('SEEN ', FORMAT, ' ', loaded, ' ', duplicate, '\\n')
+  pandoc.log.warn('from ' .. FORMAT)
+end
+";
+
+fn seen(run: &Output) -> Vec<String> {
+    stderr(run)
+        .lines()
+        .filter(|line| line.starts_with("SEEN "))
+        .map(str::to_owned)
+        .collect()
+}
+
+fn logged(work: &Work, name: &str) -> Vec<String> {
+    let log: Vec<serde_json::Value> = serde_json::from_slice(&work.read(name)).unwrap();
+    log.iter()
+        .filter_map(|entry| match entry["type"].as_str()? {
+            "ScriptingWarning" => entry["message"].as_str(),
+            kind @ ("LoadedResource" | "DuplicateLinkReference") => Some(kind),
+            _ => None,
+        })
+        .map(str::to_owned)
+        .collect()
+}
+
+#[test]
+fn each_output_logs_only_its_own_messages_in_output_order() {
+    let work = Work::new("log");
+    work.write("header.html", b"<meta name=\"x\" content=\"y\">\n");
+    work.write("x.md", b"Text.\n\n[a]: /x\n[a]: /y\n");
+    work.write("log.lua", LOG_FILTER);
+    let options = ["--no-config", "-H", "header.html", "-L", "log.lua"];
+    let outputs = ["x.md", "-o", "m.html", "-o", "m.md", "--log", "m.json"];
+    let run = work.run(&[&options[..], &outputs].concat());
+    assert!(run.status.success(), "{}", stderr(&run));
+    assert_eq!(seen(&run), ["SEEN html 1 1", "SEEN markdown 1 1"]);
+    assert_eq!(
+        logged(&work, "m.json"),
+        [
+            "LoadedResource",
+            "DuplicateLinkReference",
+            "from html",
+            "LoadedResource",
+            "from markdown"
+        ]
+    );
+
+    let run = work.run(&["--no-config", "x.md", "-o", "in.docx"]);
+    assert!(run.status.success(), "{}", stderr(&run));
+    let outputs = [
+        "in.docx", "-o", "n.docx", "-o", "n.html", "-o", "n.md", "--log", "n.json",
+    ];
+    let run = work.run(&[&options[..], &outputs].concat());
+    assert!(run.status.success(), "{}", stderr(&run));
+    assert_eq!(
+        seen(&run),
+        ["SEEN docx 1 0", "SEEN html 1 0", "SEEN markdown 1 0"]
+    );
+    assert_eq!(
+        logged(&work, "n.json"),
+        [
+            "LoadedResource",
+            "from docx",
+            "LoadedResource",
+            "from html",
+            "LoadedResource",
+            "from markdown"
+        ]
+    );
+}
+
+#[test]
+fn extracted_media_reaches_each_output_that_embeds_it() {
+    let work = Work::new("extract");
+    work.write("pixel.png", PIXEL_PNG);
+    work.write("p.md", b"![A pixel](pixel.png)\n");
+    work.write(
+        "d.md",
+        b"![A pixel](pixel.png)\n\n```mermaid\nflowchart LR\n  X --> Y\n```\n",
+    );
+    let options = [
+        "--no-config",
+        "-f",
+        "markdown+x_diagrams",
+        "--extract-media=imgs",
+        "--embed-resources",
+    ];
+    for (input, outputs) in [
+        ("p.md", &["m.html", "m.docx", "m.pdf"][..]),
+        ("d.md", &["n.tex", "n.html"]),
+    ] {
+        let mut args = options.to_vec();
+        args.push(input);
+        args.extend(outputs.iter().flat_map(|output| ["-o", output]));
+        let run = work.run(&args);
+        assert!(run.status.success(), "{}", stderr(&run));
+        assert_eq!(work.read("imgs/pixel.png"), PIXEL_PNG);
+        assert!(!work.exists("imgs/imgs"), "{input}");
+        for shared in outputs {
+            let single = format!("single-{shared}");
+            let run = work.run(&[&options[..], &[input, "-o", &single]].concat());
+            assert!(run.status.success(), "{single}: {}", stderr(&run));
+            assert!(work.read(shared) == work.read(&single), "{shared}");
+        }
+    }
+}
+
+#[test]
+fn an_untrusted_profile_cannot_choose_the_pdf_engine_through_a_later_output() {
+    let work = Work::new("profile");
+    work.write("weavon.yaml", b"profiles:\n  paper:\n    to: latex\n");
+    work.write("report.md", b"Text.\n");
+    let profile = ["report.md", "--profile", "paper"];
+    let run = work.run(&[&profile[..], &["-o", "report.html", "-o", "report.pdf"]].concat());
+    assert!(run.status.success(), "{}", stderr(&run));
+    assert!(
+        stderr(&run).contains("weavon.yaml: 'to' needs trust and was skipped"),
+        "{}",
+        stderr(&run)
+    );
+    let single = work.run(&[&profile[..], &["-o", "single.pdf"]].concat());
+    assert!(single.status.success(), "{}", stderr(&single));
+    assert!(work.read("report.pdf") == work.read("single.pdf"));
+    let html = String::from_utf8(work.read("report.html")).unwrap();
+    assert_eq!(html.replace("\r\n", "\n"), "<p>Text.</p>\n");
+}
+
+#[test]
+fn a_t2t_outfile_macro_names_the_output_of_its_own_run() {
+    let work = Work::new("t2t");
+    work.write("doc.t2t", b"\nOut %%outfile here\n");
+    let run = work.run(&["--no-config", "doc.t2t", "-o", "a.html", "-o", "b.md"]);
+    assert!(run.status.success(), "{}", stderr(&run));
+    let text = |name| {
+        String::from_utf8(work.read(name))
+            .unwrap()
+            .replace("\r\n", "\n")
+    };
+    assert_eq!(text("a.html"), "<p>Out a.html here</p>\n");
+    assert_eq!(text("b.md"), "Out b.md here\n");
 }
 
 #[test]

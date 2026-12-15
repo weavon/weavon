@@ -18,6 +18,8 @@ pub(super) fn check(settings: &Settings, inputs: &[String]) -> Result<()> {
             "is standard output. Give a file name to each of more than one output."
         } else if Path::new(output).is_dir() {
             "is a folder. Give a file name."
+        } else if output.ends_with(std::path::is_separator) {
+            "ends with a path separator. Give a file name."
         } else if settings.to.is_none() && format_from_extension(output).is_none() {
             "has an extension that names no format. Give a known extension, or give the format with -t."
         } else if outputs[..index]
@@ -87,7 +89,7 @@ pub(super) fn convert_targets(
         let target = pipeline::convert_with_cache(
             &target, inputs, data_dir, context, captures, None, exits, false, None, None,
         );
-        messages.append(&mut context.take_log_from(shared.output_log_start));
+        messages.append(&mut shared.take_log(context));
         match target {
             Ok(target) => converted.push((output.clone(), target)),
             Err(error) => {

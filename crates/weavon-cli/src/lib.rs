@@ -890,12 +890,17 @@ fn native_settings_with_origin(
     if settings.to.is_none()
         && let Some(config_to) = config_to
     {
-        let output_format = outputs
+        let formats: Vec<&str> = outputs
             .iter()
             .chain(&settings.output_file)
             .filter(|path| *path != "-")
-            .find_map(|path| convert::format_from_extension(path));
-        settings.to = config_to.resolve(output_format);
+            .filter_map(|path| convert::format_from_extension(path))
+            .collect();
+        let output_format = formats
+            .iter()
+            .find(|format| **format == FormatId::Pdf)
+            .or(formats.first());
+        settings.to = config_to.resolve(output_format.copied());
     }
     // A defaults file can turn on the sandbox. The project file then does
     // not apply.

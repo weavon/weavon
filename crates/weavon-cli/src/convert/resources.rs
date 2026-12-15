@@ -384,16 +384,16 @@ fn write_media_entries(
     mut staged: Option<&mut Vec<super::output::StagedMedia>>,
     context: &mut Context,
 ) -> Result<HashMap<String, String>> {
-    let entries: Vec<(String, Vec<u8>)> = context
+    let entries: Vec<(String, weavon::MediaItem)> = context
         .media
         .iter()
-        .map(|(k, v)| (k.to_string(), v.contents.clone()))
+        .map(|(k, v)| (k.to_string(), v.clone()))
         .collect();
     let clean_dir = dir.trim_end_matches(is_separator);
     let mut rewrites: HashMap<String, String> = HashMap::new();
 
-    for (key, bytes) in entries {
-        let safe_key = weavon_archive::media::sanitize_media_path(&key, &bytes);
+    for (key, item) in entries {
+        let safe_key = weavon_archive::media::sanitize_media_path(&key, &item.contents);
         let ast_target = if clean_dir.is_empty() {
             weavon_data::concat2("/", &safe_key)
         } else {
@@ -401,8 +401,17 @@ fn write_media_entries(
         };
         let log_target = ast_target.strip_prefix("./").unwrap_or(ast_target.as_str());
         context.report(LogMessage::Extracting(log_target.into()));
-        super::output::write_media(staged.as_deref_mut(), dir, &safe_key, bytes, context)
-            .map_err(|err| write_error(&ast_target, "withBinaryFile", &err))?;
+        if staged.is_some() && context.media.get(&ast_target).is_none() {
+            context.media.insert(ast_target.clone(), item.clone());
+        }
+        super::output::write_media(
+            staged.as_deref_mut(),
+            dir,
+            &safe_key,
+            item.contents,
+            context,
+        )
+        .map_err(|err| write_error(&ast_target, "withBinaryFile", &err))?;
         rewrites.insert(key, ast_target.clone());
         rewrites.insert(safe_key.into_string(), ast_target);
     }

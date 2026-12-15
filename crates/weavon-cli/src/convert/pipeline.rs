@@ -78,7 +78,7 @@ struct WriterSetup {
     citeproc_enabled: bool,
 }
 
-#[derive(PartialEq)]
+#[derive(Clone, PartialEq)]
 struct ReadKey {
     options: ReaderOptions,
     east_asian_line_breaks: bool,
@@ -90,17 +90,18 @@ fn read_key(
     options: &ReaderOptions,
     east_asian_line_breaks: bool,
 ) -> Option<ReadKey> {
-    if format.needs_source_layout || format.preserves_office_shadow() {
+    let from = FormatId::from_name(&format.from_spec.name);
+    if format.needs_source_layout || format.preserves_office_shadow() || from == Some(FormatId::T2t)
+    {
         return None;
     }
-    let from = FormatId::from_name(&format.from_spec.name);
     let mut options = options.clone();
     let reads_included_files = options.extensions.contains(Extension::XInclude);
     if !reads_included_files {
         if from != Some(FormatId::Ipynb) {
             options.output_format = None;
         }
-        if reader.is_builtin() && !matches!(from, Some(FormatId::Rst | FormatId::T2t)) {
+        if reader.is_builtin() && from != Some(FormatId::Rst) {
             options.standalone = false;
         }
     }
@@ -110,12 +111,21 @@ fn read_key(
     })
 }
 
+#[derive(Clone)]
+struct KeptRead {
+    key: ReadKey,
+    doc: Pandoc,
+    media: weavon::MediaBag,
+    log: Vec<LogMessage>,
+}
+
 pub(super) struct SharedRead {
     pub(super) from: Option<String>,
     pub(super) last: bool,
-    pub(super) output_log_start: usize,
     pub(super) staged: Vec<StagedMedia>,
-    kept: Option<(ReadKey, Pandoc, weavon::MediaBag)>,
+    log_start: usize,
+    replayed: Option<std::ops::Range<usize>>,
+    kept: Option<KeptRead>,
 }
 
 impl SharedRead {
@@ -123,31 +133,50 @@ impl SharedRead {
         Self {
             from: None,
             last: false,
-            output_log_start: context.log().len(),
             staged: Vec::new(),
+            log_start: context.log().len(),
+            replayed: None,
             kept: None,
         }
     }
 
-    fn reuse(&mut self, key: Option<&ReadKey>) -> Option<(Pandoc, weavon::MediaBag)> {
-        let (kept, doc, media) = self.kept.as_ref()?;
-        if Some(kept) != key {
-            None
-        } else if self.last {
-            self.kept.take().map(|(_, doc, media)| (doc, media))
+    fn reuse(&mut self, key: Option<&ReadKey>, context: &mut Context) -> Option<Pandoc> {
+        let kept = self.kept.as_ref().filter(|kept| Some(&kept.key) == key)?;
+        let kept = if self.last {
+            self.kept.take()?
         } else {
-            Some((doc.clone(), media.clone()))
-        }
+            kept.clone()
+        };
+        let start = context.log().len();
+        context.append_log(kept.log);
+        self.replayed = Some(start..context.log().len());
+        context.media = kept.media;
+        Some(kept.doc)
     }
 
-    fn keep(&mut self, key: Option<ReadKey>, doc: &Pandoc, context: &Context) {
+    fn keep(&mut self, key: Option<ReadKey>, doc: &Pandoc, read_start: usize, context: &Context) {
         if let Some(key) = key
             && self.kept.is_none()
             && !self.last
         {
-            self.output_log_start = context.log().len();
-            self.kept = Some((key, doc.clone(), context.media.clone()));
+            self.kept = Some(KeptRead {
+                key,
+                doc: doc.clone(),
+                media: context.media.clone(),
+                log: context.log()[read_start..].to_vec(),
+            });
         }
+    }
+
+    pub(super) fn take_log(&mut self, context: &mut Context) -> Vec<LogMessage> {
+        let mut after_replay = Vec::new();
+        if let Some(replayed) = self.replayed.take() {
+            after_replay = context.take_log_from(replayed.end);
+            context.take_log_from(replayed.start);
+        }
+        let mut log = context.take_log_from(self.log_start);
+        log.append(&mut after_replay);
+        log
     }
 }
 
@@ -220,10 +249,9 @@ pub(super) fn convert_with_cache(
         .is_some_and(|shared| shared.from.replace(from).is_some());
     let reused = shared
         .as_deref_mut()
-        .and_then(|shared| shared.reuse(key.as_ref()));
+        .and_then(|shared| shared.reuse(key.as_ref(), context));
     let (mut doc, read_blocks, include_deps, audit) = match reused {
-        Some((doc, media)) => {
-            context.media = media;
+        Some(doc) => {
             context.hold_messages();
             load_translations(
                 reader_language(settings).as_deref(),
@@ -254,6 +282,7 @@ pub(super) fn convert_with_cache(
                 json_passthrough: shared.as_ref().is_none_or(|shared| shared.last),
             };
             context.report_progress(&ProgressEvent::new(Stage::Read));
+            let read_start = context.log().len();
             let ReadDocument {
                 mut doc,
                 cached,
@@ -280,7 +309,7 @@ pub(super) fn convert_with_cache(
                 context,
             )?;
             if let Some(shared) = shared.as_deref_mut() {
-                shared.keep(key, &doc, context);
+                shared.keep(key, &doc, read_start, context);
             }
             (doc, read_blocks, cached.include_deps, audit)
         }
@@ -757,7 +786,7 @@ fn write_document(
         );
     if let Some(dir) = &settings.extract_media {
         extract_media(dir, &mut doc, settings, staged.as_deref_mut(), context)?;
-        if latex_media_output {
+        if latex_media_output && staged.is_none() {
             native_steps::alias_extracted_latex_svgs(dir, context);
         }
     }

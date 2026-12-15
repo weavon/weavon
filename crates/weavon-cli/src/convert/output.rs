@@ -331,6 +331,13 @@ pub(super) fn commit(
                 Converted::Streamed | Converted::Targets { .. } => {}
             }
         }
+        if let Some((dir, _)) = folders
+            .iter()
+            .find(|(dir, _)| std::fs::symlink_metadata(dir).is_ok())
+        {
+            let exists = std::io::ErrorKind::AlreadyExists.into();
+            return Err(io_error(dir, "createDirectory", &exists));
+        }
         for StagedMedia { dir, path, bytes } in media {
             write_media(None, &dir, &path, bytes, context)
                 .map_err(|error| write_error(&path, "withBinaryFile", &error))?;
