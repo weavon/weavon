@@ -23,6 +23,7 @@ pub use input::{decode, expand_tabs};
 pub(crate) use metadata::yaml_references;
 #[cfg(feature = "lua")]
 pub(crate) use metadata::{run_lua_citeproc, with_lua_citation_hooks};
+pub(crate) use output::replace_atomically;
 pub(crate) use pipeline::apply_filters;
 pub(crate) use resources::read_syntax_definition_paths;
 pub use resources::{

@@ -2,6 +2,11 @@
 
 use super::*;
 
+use std::hash::{BuildHasher, RandomState};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::SystemTime;
+
 /// Pandoc writes the log after the conversion (so it reads its inputs first)
 /// and before the output; a failure for warnings writes no output. In
 /// native mode, a structured warning or error, for example
@@ -224,5 +229,87 @@ impl OutputWriter {
                 script.write(*kind, doc, options, names, context)
             }
         }
+    }
+}
+
+/// Returns a new temporary file name for an output path: a hidden file in
+/// the output folder, so the rename does not cross file systems. The name
+/// has a random part, so another user cannot easily guess it.
+fn temporary_path(output: &str) -> PathBuf {
+    static COUNT: AtomicU64 = AtomicU64::new(0);
+    let path = Path::new(output);
+    let name = path
+        .file_name()
+        .map_or_else(|| "output".into(), |name| name.to_string_lossy());
+    let count = COUNT.fetch_add(1, Ordering::Relaxed);
+    let random = RandomState::new().hash_one((std::process::id(), count, SystemTime::now()));
+    path.with_file_name(format!(".{name}.weavon-{random:016x}.tmp"))
+}
+
+/// Writes the bytes to a temporary file and renames it to `output`.
+pub(crate) fn replace_atomically(output: &str, bytes: &[u8]) -> Result<()> {
+    let path = Path::new(output);
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(parent).map_err(|error| {
+            weavon::error::io_error(&parent.to_string_lossy(), "createDirectory", &error)
+        })?;
+    }
+    // `create_new` fails on each existing name, also on a symbolic link, so
+    // the write cannot follow a link that another user made.
+    let mut attempts = 0;
+    let (temporary, mut file) = loop {
+        let temporary = temporary_path(output);
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temporary)
+        {
+            Ok(file) => break (temporary, file),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists && attempts < 8 => {
+                attempts += 1;
+            }
+            Err(error) => return Err(weavon::error::io_error(output, "withFile", &error)),
+        }
+    };
+    let result = file.write_all(bytes).and_then(|()| {
+        drop(file);
+        std::fs::rename(&temporary, path)
+    });
+    if let Err(error) = result {
+        let _ = std::fs::remove_file(&temporary);
+        return Err(weavon::error::io_error(output, "withFile", &error));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_output_is_replaced_by_a_rename() {
+        let dir = std::env::temp_dir().join(format!("weavon-replace-{}", std::process::id()));
+        let output = dir.join("sub/out.html");
+        let output = output.to_string_lossy();
+        replace_atomically(&output, b"one").unwrap();
+        replace_atomically(&output, b"two").unwrap();
+        assert_eq!(std::fs::read(&*output).unwrap(), b"two");
+        let names: Vec<_> = std::fs::read_dir(dir.join("sub"))
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|name| !name.starts_with("._"))
+            .collect();
+        assert_eq!(names, ["out.html"]);
+        assert_ne!(temporary_path(&output), temporary_path(&output));
+        let temp = temporary_path("x/out.html");
+        assert_eq!(temp.parent(), Some(std::path::Path::new("x")));
+        assert!(
+            temp.file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.starts_with(".out.html.weavon-"))
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
