@@ -18,6 +18,7 @@ use crate::pack::{
 
 const KEPT_INDEX: &str = "index.signed";
 const KEPT_INDEX_TMP: &str = "index.signed.tmp";
+const LOCK_FILE: &str = "index.lock";
 
 /// A pack folder on the native file system, by rules 12 and 13 of
 /// `docs/adr/0013-pack-signatures.md`.
@@ -56,9 +57,12 @@ impl FsPackStore {
     /// as the last accepted index, in one atomic rename. A second call with
     /// the same bytes writes nothing.
     ///
-    /// An exclusive lock of the operating system on the folder holds from
-    /// the read of the kept index to the rename. So of two calls at the same
-    /// time, the second one checks against the index of the first one.
+    /// An exclusive lock of the operating system holds from the read of the
+    /// kept index to the rename. So of two calls at the same time, the second
+    /// one checks against the index of the first one. On Unix the store locks
+    /// the folder. On a file system that cannot lock a folder, such as NFS,
+    /// it locks the file `index.lock` in the folder and keeps that file. On
+    /// Windows it locks the file `index.lock` and deletes it after the call.
     ///
     /// # Errors
     ///
@@ -278,8 +282,37 @@ impl Folder {
     }
 
     fn lock(&self) -> io::Result<nix::fcntl::Flock<File>> {
-        use nix::fcntl::{Flock, FlockArg};
-        Flock::lock(self.0.try_clone()?, FlockArg::LockExclusive).map_err(|(_, errno)| errno.into())
+        use nix::errno::Errno;
+        match lock_exclusive(self.0.try_clone()?) {
+            Err(Errno::EBADF | Errno::ENOTSUP | Errno::ENOLCK) => self.lock_file(),
+            locked => Ok(locked?),
+        }
+    }
+
+    fn lock_file(&self) -> io::Result<nix::fcntl::Flock<File>> {
+        use nix::fcntl::{OFlag, openat};
+        use nix::sys::stat::Mode;
+        let flags = OFlag::O_RDWR | OFlag::O_CREAT | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC;
+        let fd = openat(&self.0, LOCK_FILE, flags, Mode::from_bits_truncate(0o666))?;
+        let file = File::from(fd);
+        if !file.metadata()?.is_file() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("{LOCK_FILE}: not a regular file"),
+            ));
+        }
+        Ok(lock_exclusive(file)?)
+    }
+}
+
+#[cfg(unix)]
+fn lock_exclusive(mut file: File) -> nix::Result<nix::fcntl::Flock<File>> {
+    use nix::fcntl::{Flock, FlockArg};
+    loop {
+        match Flock::lock(file, FlockArg::LockExclusive) {
+            Err((returned, nix::errno::Errno::EINTR)) => file = returned,
+            locked => return locked.map_err(|(_, errno)| errno),
+        }
     }
 }
 
@@ -329,12 +362,11 @@ impl Folder {
         use std::os::windows::fs::OpenOptionsExt;
         use std::time::{Duration, Instant};
         const LONGEST_WAIT: Duration = Duration::from_secs(10);
-        // CreateFileW fails with ERROR_ACCESS_DENIED while a delete of the file is pending.
-        // https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-deletefilew
+        const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
         const ERROR_ACCESS_DENIED: i32 = 5;
         const ERROR_SHARING_VIOLATION: i32 = 32;
         const ERROR_LOCK_VIOLATION: i32 = 33;
-        let path = self.0.join("index.lock");
+        let path = self.0.join(LOCK_FILE);
         let deadline = Instant::now() + LONGEST_WAIT;
         let mut pause = Duration::from_millis(1);
         loop {
@@ -344,20 +376,33 @@ impl Folder {
                 .create(true)
                 .truncate(false)
                 .share_mode(0)
+                .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
                 .open(&path)
             {
-                Ok(file) => {
+                Ok(file) if is_lock_file(&file.metadata()?) => {
                     return Ok(FolderLock {
                         file: Some(file),
                         path,
                     });
                 }
+                Ok(_) => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        format!("{LOCK_FILE}: not a regular file"),
+                    ));
+                }
                 Err(error) => error,
             };
-            let held = matches!(
-                error.raw_os_error(),
-                Some(ERROR_ACCESS_DENIED | ERROR_SHARING_VIOLATION | ERROR_LOCK_VIOLATION)
-            );
+            let held = match error.raw_os_error() {
+                Some(ERROR_SHARING_VIOLATION | ERROR_LOCK_VIOLATION) => true,
+                // CreateFileW fails with ERROR_ACCESS_DENIED while a delete of the file is pending.
+                // https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-deletefilew
+                Some(ERROR_ACCESS_DENIED) => match fs::symlink_metadata(&path) {
+                    Ok(meta) => is_lock_file(&meta) && !meta.permissions().readonly(),
+                    Err(stat) => stat.kind() != io::ErrorKind::NotFound,
+                },
+                _ => false,
+            };
             if !held || Instant::now() >= deadline {
                 return Err(error);
             }
@@ -365,6 +410,13 @@ impl Folder {
             pause = (pause * 2).min(Duration::from_millis(16));
         }
     }
+}
+
+#[cfg(windows)]
+fn is_lock_file(meta: &fs::Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0000_0400;
+    meta.is_file() && meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0
 }
 
 #[cfg(windows)]
@@ -588,6 +640,54 @@ mod tests {
             two.kept_bytes()
         );
         assert_eq!(file_names(&dir), ["index.signed"]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_lock_file_excludes_a_second_lock_stays_after_release_and_must_be_regular() {
+        use nix::errno::Errno;
+        use nix::fcntl::{Flock, FlockArg};
+        let dir = temp_dir("lock-file");
+        std::fs::create_dir_all(&dir).unwrap();
+        let folder = super::Folder::open(&dir).unwrap();
+        let lock_file = dir.join("index.lock");
+        let try_lock = || {
+            let file = std::fs::File::open(&lock_file).unwrap();
+            Flock::lock(file, FlockArg::LockExclusiveNonblock)
+                .map(drop)
+                .map_err(|(_, errno)| errno)
+        };
+
+        let lock = folder.lock_file().unwrap();
+        assert_eq!(try_lock(), Err(Errno::EWOULDBLOCK));
+        drop(lock);
+        assert_eq!(try_lock(), Ok(()));
+        assert_eq!(file_names(&dir), ["index.lock"]);
+
+        std::fs::remove_file(&lock_file).unwrap();
+        std::os::unix::fs::symlink(dir.join("target"), &lock_file).unwrap();
+        assert!(folder.lock_file().is_err());
+        std::fs::remove_file(&lock_file).unwrap();
+        nix::unistd::mkfifo(&lock_file, nix::sys::stat::Mode::S_IRWXU).unwrap();
+        let error = folder.lock_file().unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidInput, "{error}");
+        assert_eq!(file_names(&dir), ["index.lock"]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_store_refuses_a_folder_at_its_lock_file_at_once() {
+        let dir = temp_dir("lock-folder");
+        std::fs::create_dir_all(dir.join("index.lock")).unwrap();
+        let started = std::time::Instant::now();
+        let error = SignedIndex::new(1, &[])
+            .accept(&FsPackStore::new(&dir))
+            .unwrap_err();
+        assert!(matches!(error, PackError::Io(_)), "{error:?}");
+        assert!(started.elapsed() < Duration::from_secs(5));
+        assert_eq!(file_names(&dir), ["index.lock"]);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
