@@ -11,15 +11,14 @@
 let
   inherit (pkgs) lib;
   root = ../..;
-  # perl starts each program of the conformance harness, kill stops it, and
-  # the scripts of the cases and of the harness tests call cat, grep, sed, tr
-  # and python3.
+  # perl starts each program of the conformance harness, the kill of
+  # coreutils stops it, and the scripts of the cases and of the harness tests
+  # call cat, grep, sed, tr and python3. The harness finds them on the PATH.
   harnessTools = [
     pkgs.coreutils
     pkgs.gnugrep
     pkgs.gnused
     pkgs.perl
-    pkgs.procps
     pkgs.python3
   ];
 in
@@ -58,14 +57,14 @@ pkgs.rustPlatform.buildRustPackage {
   '';
   # The bash of stdenv has no programmable completion, which the completion
   # test needs. rustc links WebAssembly with the lld of its own LLVM. A
-  # Nixpkgs package build has no procps, so the tests get none.
-  nativeCheckInputs = lib.remove pkgs.procps harnessTools ++ [
+  # Nixpkgs package build has no procps and sets no WEAVON_HARNESS_PATH, so
+  # the tests get neither.
+  nativeCheckInputs = harnessTools ++ [
     pkgs.bashInteractive
     pkgs.curl
     pkgs.git
     pkgs.rustc.llvmPackages.lld
   ];
-  env.WEAVON_HARNESS_PATH = lib.makeBinPath harnessTools;
   preCheck = ''
     if [ -e /usr/bin ]; then
       echo "tools/nix: /usr/bin exists, so the tests do not run in a Nix build sandbox" >&2
