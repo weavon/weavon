@@ -116,7 +116,7 @@ fn serve(new_job: &mut NewJob<'_>, guard: &dyn Guard) -> io::Result<()> {
 
 const MAX_SETTINGS: u64 = 64 << 20;
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub(crate) const SECRET_CHILD: &str = "a_child_that_writes_a_secret_to_standard_error";
 
 fn connect() -> io::Result<TcpStream> {
