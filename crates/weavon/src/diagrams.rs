@@ -41,6 +41,7 @@ mod theme;
 
 use std::collections::HashMap;
 
+use weavon_ast::source::for_each_node;
 use weavon_ast::walk::walk_blocks_mut;
 use weavon_ast::{Attr, Block, Format, Inline, Pandoc, Target};
 use weavon_core::shared::sha256_hex;
@@ -445,12 +446,16 @@ pub fn expand_diagrams_with_cache(
         .source_map()
         .file_content(FileId(0))
         .map(str::to_owned);
+    // The exact span of each code block, in document order, and the offset
+    // where the text search continues when the span table has none.
+    let mut code_spans = code_block_spans(doc, context).into_iter();
+    let mut cursor = 0usize;
     let mut stats = DiagramStats::default();
     let mut failure = None;
     #[inline(never)]
     #[allow(
         clippy::too_many_arguments,
-        reason = "the walk passes each cache, statistic and error handle as a separate argument"
+        reason = "the walk passes each cache, statistic and span handle as a separate argument"
     )]
     fn visit(
         block: &mut Block,
@@ -458,6 +463,8 @@ pub fn expand_diagrams_with_cache(
         persistent: Option<&crate::cache::PersistentCache>,
         cache: &mut Cache<'_>,
         source: Option<&str>,
+        cursor: &mut usize,
+        code_spans: &mut std::vec::IntoIter<Option<ByteSpan>>,
         stats: &mut DiagramStats,
         failure: &mut Option<weavon_core::Error>,
         context: &mut Context,
@@ -468,6 +475,7 @@ pub fn expand_diagrams_with_cache(
         let Block::CodeBlock(b) = block else {
             return;
         };
+        let own_span = code_spans.next().flatten();
         let (attr, text) = &**b;
         let Some(kind) = attr
             .classes
@@ -511,7 +519,12 @@ pub fn expand_diagrams_with_cache(
                         format!("the {kind} diagram is not drawn: {message}"),
                     )
                     .with_help("the code block stays as it is");
-                    if let Some(span) = source.and_then(|source| find_span(source, text)) {
+                    let span = own_span.or_else(|| {
+                        let (span, after) = find_span_from(source?, text, *cursor)?;
+                        *cursor = after;
+                        Some(span)
+                    });
+                    if let Some(span) = span {
                         diagnostic = diagnostic.with_span(span);
                     }
                     context.emit_diagnostic(diagnostic);
@@ -528,6 +541,8 @@ pub fn expand_diagrams_with_cache(
             persistent,
             &mut cache,
             source.as_deref(),
+            &mut cursor,
+            &mut code_spans,
             &mut stats,
             &mut failure,
             context,
@@ -539,14 +554,45 @@ pub fn expand_diagrams_with_cache(
     }
 }
 
+/// The exact source span of each code block of the document, in document
+/// order.
+///
+/// The span table of the reader has an entry only when the pipeline tracks
+/// source spans. A block without an entry gives `None`, and the caller
+/// searches the source text instead.
+fn code_block_spans(doc: &Pandoc, context: &Context) -> Vec<Option<ByteSpan>> {
+    let mut spans = Vec::new();
+    for_each_node(&doc.blocks, &mut |path, node| {
+        if matches!(node.as_block(), Some(Block::CodeBlock(_))) {
+            spans.push(
+                context
+                    .span_table()
+                    .get_or_ancestor(path)
+                    .and_then(|span| context.source_map().map_reader_span(span)),
+            );
+        }
+        true
+    });
+    spans
+}
+
 /// Returns the span of the first occurrence of `text` in the source.
 pub(crate) fn find_span(source: &str, text: &str) -> Option<ByteSpan> {
+    find_span_from(source, text, 0).map(|(span, _)| span)
+}
+
+/// Returns the span of the first occurrence of `text` at or after `from`,
+/// and the offset after it.
+fn find_span_from(source: &str, text: &str, from: usize) -> Option<(ByteSpan, usize)> {
     let needle = text.lines().find(|line| !line.trim().is_empty())?;
-    let start = source.find(needle)?;
-    Some(ByteSpan::new(
-        FileId(0),
-        u32::try_from(start).ok()?,
-        u32::try_from(start + needle.len()).ok()?,
+    let start = from + source.get(from..)?.find(needle)?;
+    Some((
+        ByteSpan::new(
+            FileId(0),
+            u32::try_from(start).ok()?,
+            u32::try_from(start + needle.len()).ok()?,
+        ),
+        start + needle.len(),
     ))
 }
 
