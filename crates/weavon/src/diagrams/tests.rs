@@ -1356,8 +1356,10 @@ gantt
     );
 }
 
-/// The rectangles of an SVG document with the fill color `fill`.
-fn filled_boxes(svg: &str, fill: &str) -> Vec<Rect> {
+/// The rectangles of an SVG document with the fill color `fill`. With
+/// `rounded`, only rectangles that have an `rx` attribute; without it,
+/// only rectangles that have none.
+fn filled_boxes(svg: &str, fill: &str, rounded: Option<bool>) -> Vec<Rect> {
     let mut boxes = Vec::new();
     let wanted = format!("fill=\"{fill}\"");
     for part in svg.split("<rect").skip(1) {
@@ -1366,6 +1368,11 @@ fn filled_boxes(svg: &str, fill: &str) -> Vec<Rect> {
         };
         let tag = &part[..end];
         if !tag.contains(&wanted) {
+            continue;
+        }
+        if let Some(want) = rounded
+            && tag.contains("rx=\"") != want
+        {
             continue;
         }
         let attr = |name: &str| -> Option<f64> {
@@ -1385,7 +1392,8 @@ fn filled_boxes(svg: &str, fill: &str) -> Vec<Rect> {
 /// Checks that the edge label boxes of a drawing overlap neither each
 /// other nor a node box.
 fn assert_labels_apart(svg: &str) {
-    let labels = filled_boxes(svg, "#ffffff");
+    let theme = super::theme::Theme::mermaid_default();
+    let labels = filled_boxes(svg, theme.background, Some(true));
     assert!(labels.len() >= 3, "too few labels: {svg}");
     for (index, a) in labels.iter().enumerate() {
         for b in &labels[index + 1..] {
@@ -1394,13 +1402,27 @@ fn assert_labels_apart(svg: &str) {
                 "edge label boxes overlap: {a:?} and {b:?}\n{svg}"
             );
         }
-        for node in filled_boxes(svg, "#eef2ff") {
+        for node in filled_boxes(svg, theme.node_fill, Some(false)) {
             assert!(
                 !overlap(a, &node),
                 "edge label {a:?} covers node {node:?}\n{svg}"
             );
         }
     }
+}
+
+#[test]
+fn each_diagram_language_uses_its_own_theme() {
+    let mermaid = render("mermaid", "flowchart LR\n  a --> b\n");
+    assert!(mermaid.contains("#28253D"), "{mermaid}");
+    assert!(!mermaid.contains("#eef2ff"), "{mermaid}");
+
+    let dot = render("dot", "digraph { a -> b }");
+    assert!(dot.contains("#eef2ff"), "{dot}");
+    assert!(dot.contains("#333333"), "{dot}");
+
+    let d2 = render("d2", "a -> b\n");
+    assert!(d2.contains("#eef2ff"), "{d2}");
 }
 
 #[test]

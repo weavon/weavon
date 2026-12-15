@@ -13,9 +13,8 @@ use super::graph::{
     one_line, place_edge_labels, rect_boundary, self_loop_points,
 };
 use super::source::strip_comment;
-use super::svg::{
-    Anchor, FONT_SIZE, GROUP_FILL, LINE_HEIGHT, Marker, NODE_FILL, STROKE, Stroke, Svg, text_width,
-};
+use super::svg::{Anchor, FONT_SIZE, LINE_HEIGHT, Marker, Stroke, Svg, text_width};
+use super::theme::Theme;
 
 /// Maximum fields or methods allowed on a single class box.
 const MAX_MEMBERS_PER_CLASS: usize = 64;
@@ -147,6 +146,7 @@ pub(crate) fn render_class(
     body: &[(usize, &str)],
     limits: Limits,
     ids: &str,
+    theme: &Theme,
 ) -> crate::StrResult<String> {
     let mut diagram = ClassDiagram::new(limits);
     let mut open_class: Option<usize> = None;
@@ -317,7 +317,7 @@ pub(crate) fn render_class(
         }
     }
 
-    layout_and_draw(&diagram, ids)
+    layout_and_draw(&diagram, ids, theme)
 }
 
 fn unquote(text: &str) -> String {
@@ -622,7 +622,7 @@ fn measure_class(cls: &ClassBox) -> ClassMetrics {
     }
 }
 
-fn layout_and_draw(diagram: &ClassDiagram, ids: &str) -> crate::StrResult<String> {
+fn layout_and_draw(diagram: &ClassDiagram, ids: &str, theme: &Theme) -> crate::StrResult<String> {
     let metrics: Vec<ClassMetrics> = diagram.classes.iter().map(measure_class).collect();
     let sizes: Vec<(f64, f64)> = metrics.iter().map(|m| (m.width, m.height)).collect();
     let edge_pairs: Vec<(usize, usize)> = diagram.edges.iter().map(|e| (e.from, e.to)).collect();
@@ -637,12 +637,21 @@ fn layout_and_draw(diagram: &ClassDiagram, ids: &str) -> crate::StrResult<String
         diagram.limits,
     )?;
 
-    let mut svg = Svg::new(ids);
+    let mut svg = Svg::new(ids, *theme);
 
     // Namespace boxes behind classes.
     for &idx in &layout.group_order {
         if let Some((x0, y0, x1, y1)) = layout.group_boxes.get(idx).copied().flatten() {
-            svg.rect(x0, y0, x1 - x0, y1 - y0, 6.0, GROUP_FILL, true);
+            svg.rect_styled(
+                x0,
+                y0,
+                x1 - x0,
+                y1 - y0,
+                6.0,
+                theme.group_fill,
+                theme.group_stroke,
+                true,
+            );
             if let Some(g) = diagram.groups.get(idx) {
                 let title = one_line(&g.title);
                 if !title.is_empty() {
@@ -698,8 +707,8 @@ fn layout_and_draw(diagram: &ClassDiagram, ids: &str) -> crate::StrResult<String
         let left = cx - m.width / 2.0;
         let top = cy - m.height / 2.0;
 
-        svg.rect(left, top, m.width, m.height, 4.0, "#ffffff", false);
-        svg.rect(left, top, m.width, m.header_h, 4.0, NODE_FILL, false);
+        svg.rect(left, top, m.width, m.height, 4.0, theme.background, false);
+        svg.rect(left, top, m.width, m.header_h, 4.0, theme.node_fill, false);
         if !cls.fields.is_empty() || !cls.methods.is_empty() {
             svg.line(
                 (left, top + m.header_h),
@@ -716,7 +725,7 @@ fn layout_and_draw(diagram: &ClassDiagram, ids: &str) -> crate::StrResult<String
                 &ann_text,
                 Anchor::Middle,
                 ANN_FONT,
-                "#475569",
+                theme.muted,
                 false,
                 true,
             );
@@ -749,7 +758,7 @@ fn layout_and_draw(diagram: &ClassDiagram, ids: &str) -> crate::StrResult<String
                     display,
                     Anchor::Start,
                     MEMBER_FONT,
-                    STROKE,
+                    theme.ink,
                     false,
                     italic,
                 );
@@ -770,7 +779,7 @@ fn layout_and_draw(diagram: &ClassDiagram, ids: &str) -> crate::StrResult<String
                     display,
                     Anchor::Start,
                     MEMBER_FONT,
-                    STROKE,
+                    theme.ink,
                     false,
                     italic,
                 );

@@ -18,9 +18,8 @@ pub(crate) use layout::{BoxLayout, compute_layout};
 
 use std::collections::HashMap;
 
-use super::svg::{
-    Anchor, GROUP_FILL, LINE_HEIGHT, Marker, NODE_FILL, Stroke, Svg, label_lines, label_size,
-};
+use super::svg::{Anchor, LINE_HEIGHT, Marker, Stroke, Svg, label_lines, label_size};
+use super::theme::Theme;
 use layout::node_size;
 
 /// The direction of the ranks.
@@ -274,7 +273,12 @@ impl Graph {
 /// A label over the label limit, more than 16 virtual points for each
 /// permitted edge and a drawing over the size limit of [`Svg::finish`]
 /// give an error.
-pub(crate) fn render(graph: &Graph, title: &str, ids: &str) -> crate::StrResult<String> {
+pub(crate) fn render(
+    graph: &Graph,
+    title: &str,
+    ids: &str,
+    theme: &Theme,
+) -> crate::StrResult<String> {
     for label in graph
         .nodes
         .iter()
@@ -296,10 +300,19 @@ pub(crate) fn render(graph: &Graph, title: &str, ids: &str) -> crate::StrResult<
         graph.limits,
     )?;
 
-    let mut svg = Svg::new(ids);
+    let mut svg = Svg::new(ids, *theme);
     for &index in &layout.group_order {
         if let Some((x0, y0, x1, y1)) = layout.group_boxes.get(index).copied().flatten() {
-            svg.rect(x0, y0, x1 - x0, y1 - y0, 6.0, GROUP_FILL, true);
+            svg.rect_styled(
+                x0,
+                y0,
+                x1 - x0,
+                y1 - y0,
+                6.0,
+                theme.group_fill,
+                theme.group_stroke,
+                true,
+            );
             if let Some(group) = graph.groups.get(index) {
                 let title = one_line(&group.title);
                 if !title.is_empty() {
@@ -385,6 +398,7 @@ pub(crate) fn self_loop_points(center: (f64, f64), (width, height): (f64, f64)) 
 
 /// Draws an edge label centered at `(x, y)` inside a rounded white pill.
 pub(crate) fn draw_edge_label(svg: &mut Svg, x: f64, y: f64, label: &str) {
+    let theme = svg.theme();
     let lines = label_lines(label);
     let (width, height) = label_size(&lines);
     svg.rect(
@@ -393,7 +407,7 @@ pub(crate) fn draw_edge_label(svg: &mut Svg, x: f64, y: f64, label: &str) {
         width + 12.0,
         height + 4.0,
         (height + 4.0) / 2.0,
-        "#ffffff",
+        theme.background,
         false,
     );
     svg.text(x, y, &lines, Anchor::Middle, false);
@@ -626,17 +640,19 @@ impl<'a> EdgePath<'a> {
 }
 
 fn draw_node(svg: &mut Svg, node: &Node, x: f64, y: f64, width: f64, height: f64) {
+    let theme = svg.theme();
+    let fill = theme.node_fill;
     let (left, top) = (x - width / 2.0, y - height / 2.0);
     match node.shape {
-        Shape::Box => svg.rect(left, top, width, height, 0.0, NODE_FILL, false),
-        Shape::Rounded => svg.rect(left, top, width, height, 8.0, NODE_FILL, false),
-        Shape::Stadium => svg.rect(left, top, width, height, height / 2.0, NODE_FILL, false),
+        Shape::Box => svg.rect(left, top, width, height, 0.0, fill, false),
+        Shape::Rounded => svg.rect(left, top, width, height, 8.0, fill, false),
+        Shape::Stadium => svg.rect(left, top, width, height, height / 2.0, fill, false),
         Shape::Plain => {}
         Shape::Diamond => svg.polygon(
             &[(x, top), (left + width, y), (x, top + height), (left, y)],
-            NODE_FILL,
+            fill,
         ),
-        Shape::Circle | Shape::Ellipse => svg.ellipse(x, y, width / 2.0, height / 2.0, NODE_FILL),
+        Shape::Circle | Shape::Ellipse => svg.ellipse(x, y, width / 2.0, height / 2.0, fill),
         Shape::Database => {
             let ry = 6.0;
             let right = left + width;
@@ -660,7 +676,7 @@ fn draw_node(svg: &mut Svg, node: &Node, x: f64, y: f64, width: f64, height: f64
             push_pt(" Z M", left, t1);
             push_pt(" A", rx, ry);
             push_pt(" 0 0 0 ", right, t1);
-            svg.raw_path(&data, NODE_FILL, (left, top, width, height));
+            svg.raw_path(&data, fill, (left, top, width, height));
         }
     }
     let lines = label_lines(&node.label);

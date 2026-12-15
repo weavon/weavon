@@ -12,9 +12,8 @@ use super::graph::{
     compute_layout, draw_edge_label, place_edge_labels, rect_boundary, self_loop_points,
 };
 use super::source::strip_comment;
-use super::svg::{
-    Anchor, FONT_SIZE, LINE_HEIGHT, Marker, NODE_FILL, STROKE, Stroke, Svg, text_width,
-};
+use super::svg::{Anchor, FONT_SIZE, LINE_HEIGHT, Marker, Stroke, Svg, text_width};
+use super::theme::Theme;
 
 const MAX_DESCS_PER_STATE: usize = 16;
 const COMP_HEADER_H: f64 = 28.0;
@@ -274,6 +273,7 @@ pub(crate) fn render_state(
     body: &[(usize, &str)],
     limits: Limits,
     ids: &str,
+    theme: &Theme,
 ) -> crate::StrResult<String> {
     let diagram = parse_state_body(body, limits)?;
 
@@ -311,7 +311,7 @@ pub(crate) fn render_state(
         }
     }
 
-    let mut svg = Svg::new(ids);
+    let mut svg = Svg::new(ids, *theme);
     let mut edge_labels = Vec::new();
     let mut node_boxes = Vec::new();
     draw_scope(
@@ -571,6 +571,7 @@ fn draw_scope(
     edge_labels: &mut Vec<EdgeLabel>,
     node_boxes: &mut Vec<(f64, f64, f64, f64)>,
 ) {
+    let theme = svg.theme();
     let (Some(sl), Some(scope)) = (
         layouts.get(scope_idx).and_then(Option::as_ref),
         diagram.scopes.get(scope_idx),
@@ -595,17 +596,17 @@ fn draw_scope(
         }
         match node {
             NodeKind::Start => {
-                svg.circle(cx, cy, START_R, STROKE, STROKE);
+                svg.circle(cx, cy, START_R, theme.ink, theme.ink);
             }
             NodeKind::End => {
-                svg.circle(cx, cy, END_OUTER_R, "#ffffff", STROKE);
-                svg.circle(cx, cy, END_INNER_R, STROKE, STROKE);
+                svg.circle(cx, cy, END_OUTER_R, theme.background, theme.ink);
+                svg.circle(cx, cy, END_INNER_R, theme.ink, theme.ink);
             }
             NodeKind::Simple {
                 label,
                 descriptions,
             } => {
-                svg.rect(left, top, w, h, 10.0, NODE_FILL, false);
+                svg.rect(left, top, w, h, 10.0, theme.node_fill, false);
                 if descriptions.is_empty() {
                     svg.text(cx, cy, std::slice::from_ref(label), Anchor::Middle, true);
                 } else {
@@ -626,7 +627,7 @@ fn draw_scope(
                             desc,
                             Anchor::Start,
                             DESC_FONT,
-                            STROKE,
+                            theme.ink,
                             false,
                             false,
                         );
@@ -637,8 +638,8 @@ fn draw_scope(
                 label,
                 scope: child,
             } => {
-                svg.rect(left, top, w, h, 10.0, "#f8fafc", false);
-                svg.rect(left, top, w, COMP_HEADER_H, 10.0, NODE_FILL, false);
+                svg.rect(left, top, w, h, 10.0, theme.surface_alt, false);
+                svg.rect(left, top, w, COMP_HEADER_H, 10.0, theme.node_fill, false);
                 svg.line(
                     (left, top + COMP_HEADER_H),
                     (left + w, top + COMP_HEADER_H),
