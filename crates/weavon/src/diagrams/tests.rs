@@ -1240,6 +1240,32 @@ gantt
 }
 
 #[test]
+fn gantt_rejects_metadata_that_the_oracle_rejects() {
+    // A second duration and an invalid time of day are errors in Mermaid
+    // 12.4.1, so Weavon must not drop them silently.
+    for source in [
+        "gantt\n  dateFormat YYYY-MM-DD\n  A : 2024-01-01, 3d, 5d\n",
+        "gantt\n  dateFormat YYYY-MM-DD\n  A : 2024-01-01 25:99, 3d\n",
+        "gantt\n  dateFormat YYYY-MM-DD\n  A : 2024-01-01 10:xx, 3d\n",
+    ] {
+        let err = render_diagram_svg("mermaid", source, &DiagramOptions::default()).unwrap_err();
+        assert!(!err.is_empty(), "{source}");
+    }
+
+    // An end before the start is not clamped to a different timeline.
+    let source = "gantt\n  dateFormat YYYY-MM-DD\n  A : 2024-01-05, 2024-01-01\n";
+    let err = render_diagram_svg("mermaid", source, &DiagramOptions::default()).unwrap_err();
+    assert!(err.contains("ends before it starts"), "{err}");
+
+    // A valid time of day still renders.
+    let svg = render(
+        "mermaid",
+        "gantt\n  dateFormat YYYY-MM-DD\n  A : 2024-01-01 10:30, 3d\n",
+    );
+    assert_svg(&svg);
+}
+
+#[test]
 fn svg_escape_strips_xml_1_0_forbidden_characters() {
     let escaped = svg::escape("ok\u{FFFE}\u{FFFF}\x00\x08\x0B\x0C\x1F\t!");
     assert_eq!(escaped, "ok\t!");
