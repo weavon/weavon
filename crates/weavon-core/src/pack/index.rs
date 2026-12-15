@@ -217,7 +217,7 @@ fn parse_key(value: JsonValue<'_>) -> Result<SigningKeyInfo, String> {
     let key = PublicKey::from_hex(public_key).ok_or_else(|| {
         format!("The public_key {public_key:?} is not 64 lowercase hexadecimal digits.")
     })?;
-    if !key.is_point_of_large_order() {
+    if !key.is_valid() {
         return Err(format!(
             "The public_key {public_key:?} is not a point of the curve, or is a point of small order."
         ));

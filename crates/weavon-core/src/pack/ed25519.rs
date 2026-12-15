@@ -334,7 +334,11 @@ impl PublicKey {
         Some(PublicKey(bytes))
     }
 
-    pub(super) fn is_point_of_large_order(&self) -> bool {
+    /// Returns `true` when the key is a point of the curve that is not of
+    /// small order. [`PublicKey::verify`] refuses each signature of a key
+    /// for which this method returns `false`, so check a key from outside
+    /// the binary with this method when it is read.
+    pub fn is_valid(&self) -> bool {
         Point::decode(&self.0).is_some_and(|point| !point.has_small_order())
     }
 
