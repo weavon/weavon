@@ -755,6 +755,31 @@ mod tests {
     }
 
     #[test]
+    fn a_front_matter_names_no_network_path() {
+        let host = BibliographyHost {
+            confine_to: Some(PathBuf::from("/project")),
+        };
+        for path in [r"\\attacker\share\refs.bib", "//attacker/share/refs.bib"] {
+            let error = host.confine(path).expect_err(path);
+            assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied, "{path}");
+        }
+    }
+
+    #[test]
+    fn the_folder_of_a_file_at_a_root_is_the_root() {
+        assert_eq!(parent_dir("C:\\doc.md").as_deref(), Some("C:\\"));
+        assert_eq!(parent_dir("C:/doc.md").as_deref(), Some("C:/"));
+        assert_eq!(parent_dir("/doc.md").as_deref(), Some("/"));
+        assert_eq!(parent_dir("docs/doc.md").as_deref(), Some("docs"));
+        assert_eq!(parent_dir("doc.md").as_deref(), Some("."));
+        assert_eq!(parent_dir("-"), None);
+        assert_eq!(
+            crate::native::config::parent_folder("C:/weavon.yaml"),
+            "C:/"
+        );
+    }
+
+    #[test]
     fn the_chapter_scan_resolves_no_chapter_after_its_budget() {
         let chapters: Vec<String> = (0..3 * MAX_BOOK_CHAPTERS)
             .map(|n| format!("ch{n}.md"))

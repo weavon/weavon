@@ -6,8 +6,9 @@
     reason = "integration test failures stop on unexpected I/O or process errors"
 )]
 
-use std::path::PathBuf;
-use std::process::Command;
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 
 use serde_json::Value;
 
@@ -41,7 +42,11 @@ impl Work {
     }
 
     fn run(&self, args: &[&str]) -> Run {
-        let output = Command::new(WEAVON)
+        self.run_with(args, &[], None)
+    }
+
+    fn run_with(&self, args: &[&str], env: &[(&str, &Path)], stdin: Option<&str>) -> Run {
+        let mut child = Command::new(WEAVON)
             .args(args)
             .current_dir(self.project())
             .env_clear()
@@ -49,8 +54,21 @@ impl Work {
             .env("HOME", self.0.join("home"))
             .env("XDG_STATE_HOME", self.0.join("state"))
             .env("LOCALAPPDATA", self.0.join("state"))
-            .output()
+            .envs(env.iter().copied())
+            .stdin(if stdin.is_some() {
+                Stdio::piped()
+            } else {
+                Stdio::null()
+            })
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
             .expect("run weavon binary");
+        if let (Some(text), Some(mut pipe)) = (stdin, child.stdin.take()) {
+            pipe.write_all(text.as_bytes())
+                .expect("write standard input");
+        }
+        let output = child.wait_with_output().expect("wait for weavon");
         let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).replace("\r\n", "\n");
         Run {
             code: output.status.code().unwrap_or(-1),
@@ -60,9 +78,18 @@ impl Work {
     }
 
     fn lint(&self, args: &[&str]) -> (i32, Vec<Finding>) {
+        self.lint_with(args, &[], None)
+    }
+
+    fn lint_with(
+        &self,
+        args: &[&str],
+        env: &[(&str, &Path)],
+        stdin: Option<&str>,
+    ) -> (i32, Vec<Finding>) {
         let mut all = vec!["lint", "--diagnostics=json"];
         all.extend_from_slice(args);
-        let run = self.run(&all);
+        let run = self.run_with(&all, env, stdin);
         let findings: Vec<Value> = serde_json::from_str(&run.stdout).expect(&run.stderr);
         let field =
             |finding: &Value, key: &str| finding[key].as_str().unwrap_or_default().to_owned();
@@ -336,20 +363,139 @@ fn lint_w009_reads_no_device_and_no_pipe_as_a_bibliography() {
 }
 
 #[test]
-fn lint_w009_skips_an_empty_bibliography_and_references_without_an_entry() {
+fn lint_w009_skips_a_bibliography_without_a_file_and_references_without_an_entry() {
     let work = Work::new("empty");
     for front in [
         "references: null",
         "references: See appendix",
         "references: []",
+        "references: [{}]",
+        "references: [{name: Dr. Smith}]",
+        "references: [{id: ''}]",
         "bibliography:",
         "bibliography: ''",
         "bibliography: ['', ' ']",
+        "bibliography: false",
+        "bibliography: [false]",
+        "bibliography: {title: Works}",
+        "bibliography: [[a.bib]]",
     ] {
         work.write("doc.md", &format!("---\n{front}\n---\n\nSee @smith2020.\n"));
         let (code, findings) = work.lint(&["--no-config", "doc.md"]);
         assert_eq!((code, findings), (0, Vec::new()), "{front}");
     }
+}
+
+fn private_document(folder: &Path) -> String {
+    std::fs::create_dir_all(folder.join("notes")).expect("create notes folder");
+    std::fs::write(
+        folder.join("refs.yaml"),
+        "references:\n- id: private2020\n  title: X\n",
+    )
+    .expect("write references");
+    let doc = folder.join("notes/doc.md");
+    std::fs::write(
+        &doc,
+        "---\nbibliography: ../refs.yaml\n---\n\nSee @private2020.\n",
+    )
+    .expect("write document");
+    doc.to_string_lossy().into_owned()
+}
+
+#[test]
+fn lint_w009_reads_a_front_matter_bibliography_only_in_the_project_of_its_document() {
+    let work = Work::new("reach");
+    work.write("weavon.yaml", "lint:\n  rules:\n    W001: warning\n");
+    work.write("refs.yaml", "references:\n- id: private2020\n  title: X\n");
+    work.write("a.md", "# A\n");
+    let other = work.0.join("other");
+    std::fs::create_dir_all(other.join(".git")).expect("create other project");
+    std::fs::write(
+        other.join("evil.md"),
+        "---\nbibliography: ../project/refs.yaml\n---\n\nSee @private2020.\n",
+    )
+    .expect("write evil.md");
+    let evil = other.join("evil.md").to_string_lossy().into_owned();
+    let (code, findings) = work.lint(&["--config", "weavon.yaml", "a.md", &evil]);
+    assert_eq!((code, codes(&findings)), (1, vec!["E_BIBLIOGRAPHY"]));
+
+    let home = work.0.join("home");
+    std::fs::create_dir_all(&home).expect("create home");
+    std::fs::write(
+        home.join("weavon.yaml"),
+        "lint:\n  rules:\n    W001: warning\n",
+    )
+    .expect("write home project file");
+    let doc = private_document(&home);
+    let config = home.join("weavon.yaml").to_string_lossy().into_owned();
+    let (code, findings) = work.lint(&["--config", &config, &doc]);
+    assert_eq!(
+        (code, codes(&findings)),
+        (1, vec!["E_BIBLIOGRAPHY"]),
+        "a project file in the home folder"
+    );
+}
+
+#[test]
+fn lint_w009_stops_the_project_search_before_home_and_the_temporary_folder() {
+    let work = Work::new("stop");
+    let tmp = work.0.join("tmp");
+    let home = work.0.join("home");
+    let empty = Path::new("");
+    let cases: [(&Path, Vec<(&str, &Path)>); 2] = [
+        (&tmp, vec![("TMPDIR", &tmp), ("TMP", &tmp), ("TEMP", &tmp)]),
+        (&home, vec![("HOME", empty), ("USERPROFILE", &home)]),
+    ];
+    for (folder, env) in cases {
+        std::fs::create_dir_all(folder.join(".git")).expect("create .git");
+        let doc = private_document(folder);
+        let (code, findings) = work.lint_with(&["--no-config", &doc], &env, None);
+        assert_eq!(
+            (code, codes(&findings)),
+            (1, vec!["E_BIBLIOGRAPHY"]),
+            "{}",
+            folder.display()
+        );
+    }
+}
+
+#[test]
+fn lint_w009_reads_no_front_matter_bibliography_from_standard_input() {
+    let work = Work::new("stdin");
+    work.write("refs.yaml", "references:\n- id: smith2020\n  title: X\n");
+    let front = "---\nbibliography: refs.yaml\n---\n\nSee @smith2020.\n";
+    let (code, findings) = work.lint_with(&["--no-config", "-"], &[], Some(front));
+    assert_eq!((code, codes(&findings)), (1, vec!["E_BIBLIOGRAPHY"]));
+
+    let text = "See @smith2020 and @missing2021.\n";
+    let option = ["--no-config", "--bibliography=refs.yaml", "-"];
+    let (code, findings) = work.lint_with(&option, &[], Some(text));
+    assert_eq!(
+        (code, messages(&findings, "W009")),
+        (1, vec![missing("missing2021").as_str()])
+    );
+
+    let inline = "---\nreferences:\n- id: doe2001\n  title: X\n---\n\nSee @doe2001 and @roe2002.\n";
+    let (code, findings) = work.lint_with(&["--no-config", "-"], &[], Some(inline));
+    assert_eq!(
+        (code, messages(&findings, "W009")),
+        (1, vec![missing("roe2002").as_str()])
+    );
+}
+
+#[test]
+fn lint_w009_reads_no_network_path_from_the_front_matter() {
+    let work = Work::new("network");
+    work.write(
+        "doc.md",
+        "---\nbibliography: '//attacker/share/refs.bib'\n---\n\nSee @smith2020.\n",
+    );
+    let (code, findings) = work.lint(&["--no-config", "doc.md"]);
+    assert_eq!((code, codes(&findings)), (1, vec!["E_BIBLIOGRAPHY"]));
+    assert!(
+        findings[0].message.contains("outside the project folder"),
+        "{findings:?}"
+    );
 }
 
 #[test]

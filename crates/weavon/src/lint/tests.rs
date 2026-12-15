@@ -191,8 +191,12 @@ fn w008_finds_cross_references_in_plain_text() {
 }
 
 fn lint_as(text: &str, from: &str) -> Vec<Diagnostic> {
+    lint_from(text, from, true)
+}
+
+fn lint_from(text: &str, from: &str, track: bool) -> Vec<Diagnostic> {
     let mut context = native(&[]);
-    context.set_track_source_spans(true);
+    context.set_track_source_spans(track);
     let read = crate::pipeline::read_bytes(
         text.as_bytes(),
         "doc.md",
@@ -277,6 +281,102 @@ fn w008_needs_a_word_boundary_before_the_key() {
     let keys: Vec<String> = (1..=10).map(|n| format!("@fig:q{n}")).collect();
     for from in ["gfm", "commonmark"] {
         assert_eq!(w008_keys(&lint_as(text, from), text), keys, "{from}");
+    }
+}
+
+fn w008_starts(text: &str, from: &str) -> [Vec<Option<usize>>; 2] {
+    [false, true].map(|track| {
+        lint_from(text, from, track)
+            .iter()
+            .filter(|d| d.code == "W008")
+            .map(|d| d.primary.map(|span| span.start as usize))
+            .collect()
+    })
+}
+
+#[test]
+fn w008_skips_a_key_outside_prose() {
+    let all = ["markdown", "gfm", "commonmark_x"];
+    let places = [
+        ("| a |\n|---|\n| `x @fig:missing` |\n", &all[..]),
+        ("```\n@fig:missing\n```\n", &all[..]),
+        ("~~~\nSee @fig:missing\n~~~\n", &all[..]),
+        ("```\nx\n    ```\nSee @fig:missing\n```\n", &all[..]),
+        ("$$\n@fig:missing\n$$\n", &["markdown", "commonmark_x"][..]),
+        (
+            "Math $x @fig:missing$ here.\n",
+            &["markdown", "commonmark_x"][..],
+        ),
+        ("An ![@fig:missing](a.png) image.\n", &all[..]),
+        ("[link](<@fig:missing>)\n", &all[..]),
+        ("[link](https://example.com \"@fig:missing\")\n", &all[..]),
+        ("<!-- @fig:missing -->\n", &all[..]),
+        (
+            "---\nnote: \"See @fig:missing\"\n---\n",
+            &["markdown", "commonmark_x"][..],
+        ),
+    ];
+    for (place, formats) in places {
+        let escaped = format!("{place}\nEscaped \\@fig:missing.\n");
+        let text = format!("{place}\nSee @fig:missing.\n");
+        let key = text.rfind('@');
+        for from in formats {
+            assert_eq!(
+                w008_starts(&escaped, from),
+                [vec![], vec![]],
+                "{from}: {escaped}"
+            );
+            assert_eq!(
+                w008_starts(&text, from),
+                [vec![key], vec![key]],
+                "{from}: {text}"
+            );
+        }
+    }
+}
+
+#[test]
+fn w008_counts_the_backslashes_before_a_key() {
+    let unescaped = "See \\\\@fig:missing.\n";
+    let escaped = "See \\\\\\@fig:missing.\n";
+    let key = unescaped.rfind('@');
+    for from in ["markdown", "gfm", "commonmark"] {
+        assert_eq!(
+            w008_starts(unescaped, from),
+            [vec![key], vec![key]],
+            "{from}"
+        );
+        assert_eq!(w008_starts(escaped, from), [vec![], vec![]], "{from}");
+    }
+}
+
+#[test]
+fn w008_needs_prose_before_the_key() {
+    let after_code = "Write `code`@fig:missing here.\n";
+    let emphasis = "See *@fig:missing* and _@fig:missing_ here.\n";
+    let key = emphasis.find('@');
+    for from in ["gfm", "commonmark"] {
+        assert_eq!(w008_starts(after_code, from), [vec![], vec![]], "{from}");
+        assert_eq!(
+            w008_starts(emphasis, from),
+            [vec![key], vec![key]],
+            "{from}"
+        );
+    }
+}
+
+#[test]
+fn w008_finds_a_key_after_delimiters_that_do_not_close() {
+    let mut text = String::new();
+    for n in 1..=400 {
+        text.push_str("a ");
+        text.push_str(&"`".repeat(n));
+        text.push_str(" it costs $5, see ![a and [b](c\n");
+    }
+    text.push_str("$$ x\n\nSee @fig:missing.\n\n<!-- open\n\n```\nfence\n");
+    let key = text.find("@fig");
+    for from in ["markdown", "gfm"] {
+        assert_eq!(w008_starts(&text, from), [vec![key], vec![key]], "{from}");
     }
 }
 
