@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::shield::color::{Rgb, Shade, parse_css, without_important};
 
@@ -343,7 +343,7 @@ impl Selector {
             && self
                 .classes
                 .iter()
-                .all(|want| element.classes.contains(&want.as_str()))
+                .all(|want| element.classes.contains(want.as_str()))
             && self.attributes.iter().all(|(name, test)| {
                 element
                     .attributes
@@ -358,7 +358,7 @@ impl Selector {
 pub(crate) struct Element<'e> {
     pub(crate) tag: &'e str,
     pub(crate) id: Option<&'e str>,
-    pub(crate) classes: &'e [&'e str],
+    pub(crate) classes: &'e HashSet<&'e str>,
     pub(crate) attributes: &'e [(&'e str, &'e str)],
 }
 
@@ -448,11 +448,15 @@ impl Sheet {
 
     /// Returns the style that the rules give the element, in the order of
     /// the rules. Each rule that the scan tests takes one step of `budget`.
-    /// When the budget is empty, the scan stops and returns `None`.
+    /// When the budget is empty, or the element has more candidate rules
+    /// than the budget, the scan stops and returns `None`.
     pub(crate) fn style_of(&self, element: &Element<'_>, budget: &mut usize) -> Option<Style> {
         let mut candidates: Vec<usize> = self.any.clone();
         for key in element.keys() {
             if let Some(bucket) = self.index.get(&key) {
+                if candidates.len() + bucket.len() > *budget {
+                    return None;
+                }
                 candidates.extend_from_slice(bucket);
             }
         }

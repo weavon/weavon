@@ -362,7 +362,9 @@ impl Sheet<'_> {
                     .attr_unqualified(name)
                     .and_then(|value| value.parse().ok())
             };
-            if let (true, Some(min), Some(max)) = (hidden, bound("min"), bound("max")) {
+            if let (true, Some(min), Some(max)) = (hidden, bound("min"), bound("max"))
+                && min <= max
+            {
                 hidden_columns.push((min, max));
             }
         }

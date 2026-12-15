@@ -1,6 +1,6 @@
 //! Reads the fonts of a content stream. A font gives the map from character
 //! codes to Unicode text (ISO 32000-1, clause 9.10) and the glyph widths
-//! (clause 9.7.4.3).
+//! (clauses 9.6.2 and 9.7.4.3).
 
 use std::collections::HashMap;
 

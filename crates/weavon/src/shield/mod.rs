@@ -480,22 +480,73 @@ fn scan_text(sink: &mut Sink<'_>, bytes: &[u8], kind: TextKind, offset: usize) {
 /// ends at that marker (ISO 32000-1, clause 7.5.5), but a program that reads
 /// the file as HTML or text also reads the bytes after it.
 fn text_after_pdf(sink: &mut Sink<'_>, bytes: &[u8]) {
-    let Some(end) = bytes
-        .windows(5)
-        .rposition(|window| window == b"%%EOF")
-        .map(|at| at + 5)
+    let archive = zip_span(bytes).unwrap_or(bytes.len()..bytes.len());
+    let last_end = |from: usize, to: usize| {
+        bytes
+            .get(from..to)?
+            .windows(5)
+            .rposition(|window| window == b"%%EOF")
+            .map(|at| from + at + 5)
+    };
+    let Some(end) = last_end(archive.end, bytes.len()).or_else(|| last_end(0, archive.start))
     else {
         return;
     };
-    let rest = bytes.get(end..).unwrap_or_default();
-    if rest
-        .iter()
-        .all(|&byte| byte == 0 || byte.is_ascii_whitespace())
-    {
-        return;
+    for (from, to) in [
+        (end, archive.start.max(end)),
+        (archive.end.max(end), bytes.len()),
+    ] {
+        let rest = bytes.get(from..to).unwrap_or_default();
+        if rest
+            .iter()
+            .all(|&byte| byte == 0 || byte.is_ascii_whitespace())
+        {
+            continue;
+        }
+        if is_binary(rest) {
+            sink.incomplete(
+                &Site::span(from, to),
+                "The PDF has binary data after its end, which the scan cannot read.".to_owned(),
+            );
+            continue;
+        }
+        let kind = markup::sniff(&decode_text(rest));
+        scan_text(sink, rest, kind, from);
     }
-    let kind = markup::sniff(&decode_text(rest));
-    scan_text(sink, rest, kind, end);
+}
+
+/// A ZIP reader finds the archive from its end record in the last 65,557
+/// bytes, so bytes in front of the archive do not stop the reader.
+fn zip_span(bytes: &[u8]) -> Option<std::ops::Range<usize>> {
+    let read = |at: usize, len: usize| {
+        let field = bytes.get(at..at.checked_add(len)?)?;
+        let value = field
+            .iter()
+            .rev()
+            .fold(0u64, |value, &byte| (value << 8) | u64::from(byte));
+        usize::try_from(value).ok()
+    };
+    let signature =
+        |at: usize, value: &[u8; 4]| bytes.get(at..at.saturating_add(4)) == Some(value.as_slice());
+    let last = bytes.len().checked_sub(22)?;
+    (last.saturating_sub(65_535)..=last).rev().find_map(|end| {
+        if !signature(end, b"PK\x05\x06") {
+            return None;
+        }
+        let comment = read(end + 20, 2).filter(|&comment| comment <= last - end)?;
+        let zip64 = end
+            .checked_sub(20)
+            .filter(|&locator| signature(locator, b"PK\x06\x07"))
+            .and_then(|locator| read(locator + 8, 8))
+            .filter(|&record| signature(record, b"PK\x06\x06"));
+        let (directory_end, size, offset) = match zip64 {
+            Some(record) => (record, read(record + 40, 8)?, read(record + 48, 8)?),
+            None => (end, read(end + 12, 4)?, read(end + 16, 4)?),
+        };
+        let directory = directory_end.checked_sub(size)?;
+        let start = directory.checked_sub(offset)?;
+        signature(directory, b"PK\x01\x02").then_some(start..end + 22 + comment)
+    })
 }
 
 fn full_locator(source: Option<&str>, part: &str) -> Option<String> {
@@ -614,12 +665,13 @@ fn detect(input: &ShieldInput<'_>) -> Vec<DocumentKind> {
     }
     kinds.extend(declared);
     let text = matches!(declared, Some(DocumentKind::Text(_)));
+    let plain = declared == Some(DocumentKind::Text(TextKind::Plain));
     let sniffed = || {
         DocumentKind::Text(markup::sniff(&decode_text(
             bytes.get(..64 * 1024).unwrap_or(bytes),
         )))
     };
-    if pdf.is_some_and(|at| at > 0) && !zip && !text {
+    if pdf.is_some_and(|at| at > 0) && !zip && (!text || plain) {
         kinds.push(sniffed());
     } else if !zip && pdf.is_none() {
         if is_binary(bytes) {
@@ -627,6 +679,9 @@ fn detect(input: &ShieldInput<'_>) -> Vec<DocumentKind> {
         } else if !text {
             kinds.push(sniffed());
         }
+    }
+    if zip_span(bytes).is_some() {
+        kinds.push(DocumentKind::Package);
     }
     let mut unique = Vec::with_capacity(kinds.len());
     for kind in kinds {

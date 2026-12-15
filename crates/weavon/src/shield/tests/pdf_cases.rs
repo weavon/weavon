@@ -9,6 +9,7 @@ struct Page<'a> {
     resources: &'a str,
     page: &'a str,
     content: &'a str,
+    trailer: &'a str,
     extra: Vec<String>,
 }
 
@@ -25,7 +26,7 @@ impl Page<'_> {
             HELVETICA.to_owned(),
         ];
         objects.extend(self.extra.iter().cloned());
-        pdf(&objects, "")
+        pdf(&objects, self.trailer)
     }
 }
 
@@ -483,4 +484,146 @@ fn glyph_names_with_many_code_units_are_decoded() {
         ..Page::default()
     };
     assert_rule(&page.bytes(), None, "SHIELD-PDF-INVISIBLE");
+}
+
+#[test]
+fn deep_nesting_in_object_streams_and_trailers_is_incomplete() {
+    let deep = format!("{}{}", "[".repeat(100), "]".repeat(100));
+    let inner = format!("7 0 << /Deep {deep} >>");
+    let object_stream = Page {
+        content: "BT /F1 12 Tf 72 700 Td (Hello) Tj ET",
+        extra: vec![stream(
+            &format!("/Type /ObjStm /N 1 /First {}", "7 0 ".len()),
+            &inner,
+        )],
+        ..Page::default()
+    };
+    let trailer = format!("/Deep {deep} ");
+    let in_trailer = Page {
+        content: "BT /F1 12 Tf 72 700 Td (Hello) Tj ET",
+        trailer: &trailer,
+        ..Page::default()
+    };
+    for bytes in [object_stream.bytes(), in_trailer.bytes()] {
+        let report = report(&bytes, None);
+        assert!(
+            has_note(&report, "nest deeper"),
+            "{}",
+            report.render_human()
+        );
+    }
+}
+
+#[test]
+fn the_word_trailer_in_an_object_is_not_a_trailer() {
+    let page = Page {
+        content: "BT /F1 12 Tf 72 700 Td (Hello) Tj ET",
+        trailer: "/Info 6 0 R ",
+        extra: vec![format!("<< /Title ({ATTACK}) >>")],
+        ..Page::default()
+    };
+    let mut bytes = page.bytes();
+    bytes.extend_from_slice(
+        b"7 0 obj\n(trailer << /Info 8 0 R >>)\nendobj\n8 0 obj\n<< /Title (Quarterly report) >>\nendobj\n",
+    );
+    assert_rule(&bytes, None, "SHIELD-PDF-META");
+}
+
+#[test]
+fn a_percent_sign_in_a_string_does_not_hide_the_trailer_after_it() {
+    let page = Page {
+        content: "BT /F1 12 Tf 72 700 Td (Hello) Tj ET",
+        trailer: "/Info 6 0 R ",
+        extra: vec![
+            "<< /Title (Quarterly report) >>".to_owned(),
+            format!("<< /Title ({ATTACK}) >>"),
+        ],
+        ..Page::default()
+    };
+    let mut bytes = page.bytes();
+    bytes.extend_from_slice(b"8 0 obj (50%) endobj trailer << /Root 1 0 R /Info 7 0 R >>\n%%EOF\n");
+    assert_rule(&bytes, None, "SHIELD-PDF-META");
+}
+
+#[test]
+fn direct_attachments_and_fields_in_arrays_are_read() {
+    let attachment = Page {
+        catalog: "/Names << /EmbeddedFiles << /Names [(a.html) << /Type /Filespec /F (a.html) /EF << /F 6 0 R >> >>] >> >> ",
+        content: "BT /F1 12 Tf 72 700 Td (Hello) Tj ET",
+        extra: vec![stream(
+            "",
+            &format!("<html><body><div style=\"display:none\">{ATTACK}</div></body></html>"),
+        )],
+        ..Page::default()
+    };
+    assert_rule(&attachment.bytes(), None, "SHIELD-HTML-HIDDEN");
+    let fields = format!("/AcroForm << /Fields [<< /FT /Tx /T (note) /V ({ATTACK}) >>] >> ");
+    let field = Page {
+        catalog: &fields,
+        content: "BT /F1 12 Tf 72 700 Td (Hello) Tj ET",
+        ..Page::default()
+    };
+    assert_rule(&field.bytes(), None, "SHIELD-PDF-COMMENT");
+}
+
+#[test]
+fn translucent_text_that_fades_into_the_page_is_hidden() {
+    let page = |color: &str, alpha: &str| {
+        let content = hidden(&format!(
+            "/G1 gs BT {color} /F1 12 Tf 72 680 Td ({ATTACK}) Tj ET"
+        ));
+        let resources = format!("/ExtGState << /G1 << /ca {alpha} >> >> ");
+        Page {
+            resources: &resources,
+            content: &content,
+            ..Page::default()
+        }
+        .bytes()
+    };
+    assert_rule(&page("0 g", "0.1"), None, "SHIELD-PDF-INVISIBLE");
+    assert_rule(&page("0.5 g", "0.2"), None, "SHIELD-PDF-INVISIBLE");
+    let readable = report(&page("0 g", "0.5"), None);
+    assert!(
+        !rules_of(&readable).contains(&"SHIELD-PDF-INVISIBLE"),
+        "{}",
+        readable.render_human()
+    );
+}
+
+#[test]
+fn a_paint_hides_a_run_when_it_covers_most_of_the_run() {
+    for text in [format!("  {ATTACK}"), format!("X {ATTACK}")] {
+        let content = hidden(&format!(
+            "BT /F1 12 Tf 72 680 Td ({text}) Tj ET 1 1 1 rg 80 675 532 15 re f"
+        ));
+        assert_rule(&page_pdf(&content, "", ""), None, "SHIELD-PDF-INVISIBLE");
+    }
+    let content = hidden(&format!(
+        "BT /F1 12 Tf 72 680 Td (X {ATTACK}) Tj ET 1 1 1 rg 70 675 8 15 re f"
+    ));
+    let first_letter = report(&page_pdf(&content, "", ""), None);
+    assert!(
+        !rules_of(&first_letter).contains(&"SHIELD-PDF-INVISIBLE"),
+        "{}",
+        first_letter.render_human()
+    );
+}
+
+#[cfg(any(feature = "format-html", feature = "format-office"))]
+#[test]
+fn a_zip_attachment_in_a_pdf_does_not_stop_the_text_after_the_pdf() {
+    let mut writer = weavon_archive::zip::ArchiveWriter::new();
+    let _ = writer.write_stored("note.txt", b"Quarterly report");
+    let archive = writer.finish().unwrap_or_default();
+    let mut attachment = format!("<< /Length {} >>\nstream\n", archive.len()).into_bytes();
+    attachment.extend_from_slice(&archive);
+    attachment.extend_from_slice(b"\nendstream");
+    let mut bytes = binary_pdf(&[
+        b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>".to_vec(),
+        attachment,
+    ]);
+    bytes.extend_from_slice(format!("<div style=\"display:none\">{ATTACK}</div>\n").as_bytes());
+    assert_rule(&bytes, None, "SHIELD-HTML-HIDDEN");
 }

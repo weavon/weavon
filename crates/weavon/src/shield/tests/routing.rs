@@ -62,6 +62,64 @@ fn zip_package_with_a_stored_pdf_first_is_read_as_a_package() {
     assert_rule(&bytes, None, "SHIELD-OFFICE-HIDDEN");
 }
 
+#[cfg(any(feature = "format-html", feature = "format-office"))]
+#[test]
+fn a_package_after_a_pdf_or_a_long_page_is_read_as_a_package() {
+    let mut writer = weavon_archive::zip::ArchiveWriter::new();
+    let document = format!(
+        "<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:body><w:p><w:r><w:rPr><w:vanish/></w:rPr><w:t>{ATTACK}</w:t></w:r></w:p></w:body></w:document>"
+    );
+    let _ = writer.write_deflated("word/document.xml", document.as_bytes());
+    let package = writer.finish().unwrap_or_default();
+    let mut after_pdf = page_pdf("BT /F1 12 Tf 72 700 Td (Annual report) Tj ET", "", "");
+    after_pdf.extend_from_slice(&package);
+    assert_rule(&after_pdf, None, "SHIELD-OFFICE-HIDDEN");
+    let mut after_page = format!(
+        "<html><body><p>{}</p></body></html>",
+        "Quarterly report. ".repeat(500)
+    )
+    .into_bytes();
+    assert!(after_page.len() > 8192);
+    after_page.extend_from_slice(&package);
+    assert_rule(&after_page, None, "SHIELD-OFFICE-HIDDEN");
+    let mut markup_then_package = page_pdf("BT /F1 12 Tf 72 700 Td (Annual report) Tj ET", "", "");
+    markup_then_package
+        .extend_from_slice(format!("<div style=\"display:none\">{ATTACK}</div>\n").as_bytes());
+    markup_then_package.extend_from_slice(&package);
+    assert_rule(&markup_then_package, None, "SHIELD-HTML-HIDDEN");
+}
+
+#[test]
+fn binary_bytes_after_the_end_of_a_pdf_are_incomplete() {
+    let mut bytes = page_pdf("BT /F1 12 Tf 72 700 Td (Annual report) Tj ET", "", "");
+    bytes.extend_from_slice(b"\x00\x01\x02binary\x00\xff");
+    let report = report(&bytes, None);
+    assert!(
+        has_note(&report, "after its end"),
+        "{}",
+        report.render_human()
+    );
+}
+
+#[test]
+fn hidden_markup_before_a_pdf_in_a_text_file_is_read_as_html() {
+    let mut bytes = format!("<div style=\"display:none\">{ATTACK}</div>\n").into_bytes();
+    bytes.extend_from_slice(&page_pdf(
+        "BT /F1 12 Tf 72 700 Td (Annual report) Tj ET",
+        "",
+        "",
+    ));
+    let report = scan(
+        &ShieldInput::new(&bytes).with_source_name("notes.txt"),
+        &ShieldOptions::default(),
+    );
+    assert!(
+        rules_of(&report).contains(&"SHIELD-HTML-HIDDEN"),
+        "{}",
+        report.render_human()
+    );
+}
+
 #[test]
 fn html_slide_formats_are_read_as_html() {
     let page = format!("<section><p>Slide</p><div style=\"display:none\">{ATTACK}</div></section>");

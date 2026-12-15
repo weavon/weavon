@@ -57,6 +57,26 @@ impl CommentLines {
     }
 }
 
+/// Tells, for offsets in increasing order, if an offset is outside the
+/// objects and the comments of the file.
+struct Outside<'r> {
+    objects: std::iter::Peekable<std::slice::Iter<'r, (usize, usize)>>,
+    lines: CommentLines,
+}
+
+impl Outside<'_> {
+    fn contains(&mut self, bytes: &[u8], offset: usize) -> bool {
+        while let Some(&(_, end)) = self.objects.next_if(|&&(_, end)| end <= offset) {
+            self.lines.skip_to(end);
+        }
+        let in_object = self
+            .objects
+            .peek()
+            .is_some_and(|&&(start, _)| start <= offset);
+        !in_object && !self.lines.contains(bytes, offset)
+    }
+}
+
 struct Document<'a> {
     bytes: &'a [u8],
     objects: BTreeMap<u32, Object>,
@@ -68,6 +88,7 @@ struct Document<'a> {
     trailer: Dict,
     comments: Vec<Comment>,
     max_depth: usize,
+    too_deep: bool,
     max_stream: u64,
     budget: Cell<u64>,
     fonts: RefCell<HashMap<u32, Rc<font::Font>>>,
@@ -113,6 +134,7 @@ impl<'a> Document<'a> {
             trailer: Dict::new(),
             comments: Vec::new(),
             max_depth: limits.max_nesting_depth,
+            too_deep: false,
             max_stream: limits.max_resource_size,
             budget: Cell::new(limits.max_archive_size),
             older: Vec::new(),
@@ -126,7 +148,6 @@ impl<'a> Document<'a> {
         let mut count = 0usize;
         let mut at = 0;
         let mut lines = CommentLines::default();
-        let mut too_deep = false;
         while let Some(found) = find_from(bytes, at, b"obj") {
             at = found + 3;
             if bytes
@@ -158,7 +179,7 @@ impl<'a> Document<'a> {
                 .filter(|&end| end <= lexer.at + 64)
                 .map_or(lexer.at, |end| end + 6);
             document.comments.append(&mut lexer.comments);
-            too_deep |= lexer.too_deep;
+            document.too_deep |= lexer.too_deep;
             document.ranges.push((start, end));
             if let Some(old) = document.objects.insert(number, object) {
                 let offset = document.offsets.get(&number).copied().unwrap_or(0);
@@ -168,14 +189,14 @@ impl<'a> Document<'a> {
             at = end;
             lines.skip_to(end);
         }
-        if too_deep {
+        document.trailers();
+        document.object_streams(sink);
+        if document.too_deep {
             sink.incomplete(
                 &Site::default(),
                 "The arrays or dictionaries of the PDF nest deeper than the limit, so the scan did not read the deepest ones.".to_owned(),
             );
         }
-        document.trailers();
-        document.object_streams(sink);
         if document.objects.is_empty() {
             sink.incomplete(
                 &Site::default(),
@@ -191,16 +212,20 @@ impl<'a> Document<'a> {
     fn trailers(&mut self) {
         let mut found_trailers: Vec<(usize, Dict)> = Vec::new();
         let mut at = 0;
-        let mut lines = CommentLines::default();
+        let mut outside = Outside {
+            objects: self.ranges.iter().peekable(),
+            lines: CommentLines::default(),
+        };
         while let Some(found) = find_from(self.bytes, at, b"trailer") {
             at = found + 7;
-            if lines.contains(self.bytes, found) {
+            if !outside.contains(self.bytes, found) {
                 continue;
             }
             let mut lexer = Lexer::new(self.bytes, at, self.max_depth);
             if let Some(Object::Dict(dict)) = lexer.object() {
                 found_trailers.push((found, dict));
             }
+            self.too_deep |= lexer.too_deep;
         }
         let current = self
             .objects
@@ -268,6 +293,7 @@ impl<'a> Document<'a> {
                 };
                 entries.push((number, offset));
             }
+            self.too_deep |= header.too_deep;
             for (inner, offset) in entries {
                 let (Some(inner), Some(offset)) = (
                     lex::whole(inner).and_then(|inner| u32::try_from(inner).ok()),
@@ -276,7 +302,9 @@ impl<'a> Document<'a> {
                     continue;
                 };
                 let mut lexer = Lexer::new(&data, first.saturating_add(offset), self.max_depth);
-                if let Some(object) = lexer.object()
+                let object = lexer.object();
+                self.too_deep |= lexer.too_deep;
+                if let Some(object) = object
                     && self.offsets.get(&inner).is_none_or(|&at| at < position)
                 {
                     if let Some(old) = self.objects.insert(inner, object) {
@@ -371,24 +399,35 @@ impl<'a> Document<'a> {
         Some(data)
     }
 
-    fn walk(&self, sink: &mut Sink<'_>) {
+    fn dictionaries(&self) -> impl Iterator<Item = (u32, &Object, &Dict)> {
         let older = self
             .older
             .iter()
             .map(|(number, _, object)| (number, object));
-        for (number, object) in self.objects.iter().chain(older) {
-            let site = Site::part(format!("obj {number}"));
-            let mut stack = vec![object];
-            while let Some(object) = stack.pop() {
-                match object {
-                    Object::Dict(dict) | Object::Stream(dict, _, _) => {
-                        self.dictionary(sink, &site, dict);
-                        stack.extend(dict.iter().map(|(_, value)| value));
+        self.objects
+            .iter()
+            .chain(older)
+            .flat_map(|(&number, object)| {
+                let mut stack = vec![object];
+                std::iter::from_fn(move || {
+                    while let Some(object) = stack.pop() {
+                        match object {
+                            Object::Dict(dict) | Object::Stream(dict, _, _) => {
+                                stack.extend(dict.iter().map(|(_, value)| value));
+                                return Some((number, object, dict));
+                            }
+                            Object::Array(items) => stack.extend(items),
+                            _ => {}
+                        }
                     }
-                    Object::Array(items) => stack.extend(items),
-                    _ => {}
-                }
-            }
+                    None
+                })
+            })
+    }
+
+    fn walk(&self, sink: &mut Sink<'_>) {
+        for (number, _, dict) in self.dictionaries() {
+            self.dictionary(sink, &Site::part(format!("obj {number}")), dict);
         }
     }
 
@@ -440,14 +479,7 @@ impl<'a> Document<'a> {
     /// Reads the values of the interactive form fields (ISO 32000-1, clause
     /// 12.7.3).
     fn fields(&self, sink: &mut Sink<'_>) {
-        let older = self
-            .older
-            .iter()
-            .map(|(number, _, object)| (number, object));
-        for (number, object) in self.objects.iter().chain(older) {
-            let Some(dict) = object.dict() else {
-                continue;
-            };
+        for (number, _, dict) in self.dictionaries() {
             if get(dict, "FT").is_none()
                 && get(dict, "T").is_none()
                 && get(dict, "Parent").is_none()
@@ -486,21 +518,8 @@ impl<'a> Document<'a> {
     }
 
     fn metadata(&self, sink: &mut Sink<'_>) {
-        let older = self
-            .older
-            .iter()
-            .map(|(number, _, object)| (*number, object));
-        let all: Vec<(u32, &Object)> = self
-            .objects
-            .iter()
-            .map(|(number, object)| (*number, object))
-            .chain(older)
-            .collect();
         let mut files: Vec<(u32, &Object)> = Vec::new();
-        for &(number, object) in &all {
-            let Some(dict) = object.dict() else {
-                continue;
-            };
+        for (number, object, dict) in self.dictionaries() {
             match self.value(dict, "Type").and_then(Object::name) {
                 Some("Metadata") if matches!(object, Object::Stream(..)) => {
                     let site = Site::part(format!("obj {number}"));

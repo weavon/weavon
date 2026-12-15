@@ -32,14 +32,14 @@ pub(super) fn scan(sink: &mut Sink<'_>, text: &str, base: &Site) {
     );
 }
 
-/// Returns the code blocks and code spans. A fence line in the metadata
-/// block, which ends at `metadata`, or in an HTML comment block does not
-/// open a code block (CommonMark 0.31, clauses 4.5 and 4.6).
+/// Returns the code blocks and code spans. A backtick or a fence line in
+/// the metadata block, which ends at `metadata`, or in an HTML comment does
+/// not open code (CommonMark 0.31, clauses 4.5, 4.6 and 6.1).
 fn code_ranges(text: &str, metadata: usize) -> Vec<(usize, usize)> {
     let mut ranges = Vec::new();
     let mut fence: Option<(usize, char, usize)> = None;
     let mut outside = Vec::new();
-    let mut outside_start = 0;
+    let mut outside_start = metadata;
     let mut comment = false;
     for (offset, line) in lines_with_offsets(text) {
         let indent = line.len() - line.trim_start_matches(' ').len();
@@ -50,12 +50,19 @@ fn code_ranges(text: &str, metadata: usize) -> Vec<(usize, usize)> {
         if fence.is_none() {
             if comment {
                 comment = !content.contains("-->");
+                if !comment {
+                    outside_start = offset + line.len();
+                }
                 continue;
             }
             if indent <= 3
                 && let Some(rest) = content.strip_prefix("<!--")
             {
+                outside.push((outside_start, offset));
                 comment = !rest.contains("-->");
+                if !comment {
+                    outside_start = offset + line.len();
+                }
                 continue;
             }
         }
@@ -84,7 +91,8 @@ fn code_ranges(text: &str, metadata: usize) -> Vec<(usize, usize)> {
     }
     match fence {
         Some((start, _, _)) => ranges.push((start, text.len())),
-        None => outside.push((outside_start, text.len())),
+        None if !comment => outside.push((outside_start, text.len())),
+        None => {}
     }
     for (start, end) in outside {
         code_spans(text, start, end, &mut ranges);
@@ -97,6 +105,16 @@ fn code_spans(text: &str, start: usize, end: usize, ranges: &mut Vec<(usize, usi
     let bytes = text.as_bytes();
     let mut at = start;
     while at < end {
+        if bytes
+            .get(at..end)
+            .is_some_and(|rest| rest.starts_with(b"<!--"))
+        {
+            at = text
+                .get(at + 4..end)
+                .and_then(comment_end)
+                .map_or(at + 4, |close| at + 4 + close);
+            continue;
+        }
         if bytes.get(at) != Some(&b'`') {
             at += 1;
             continue;
@@ -133,6 +151,18 @@ fn code_spans(text: &str, start: usize, end: usize, ranges: &mut Vec<(usize, usi
             None => at = open_end,
         }
     }
+}
+
+/// Returns the end of an inline HTML comment in the text after its `<!--`
+/// (CommonMark 0.31, clause 6.6).
+fn comment_end(rest: &str) -> Option<usize> {
+    if rest.starts_with('>') {
+        return Some(1);
+    }
+    if rest.starts_with("->") {
+        return Some(2);
+    }
+    rest.find("-->").map(|at| at + 3)
 }
 
 fn metadata_end(text: &str) -> Option<usize> {

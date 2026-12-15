@@ -61,3 +61,11 @@ pub(super) fn mostly_outside(area: Area, points: &[(f64, f64); 5]) -> bool {
         .count()
         < 2
 }
+
+pub(super) fn mostly_inside(area: Area, points: &[(f64, f64); 5]) -> bool {
+    points
+        .iter()
+        .filter(|&&point| contains(area, point))
+        .count()
+        >= 3
+}

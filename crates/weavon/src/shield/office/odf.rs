@@ -195,7 +195,7 @@ pub(super) fn scan(sink: &mut Sink<'_>, package: &mut Package<'_>) {
                 "body" | "master-styles" | "scripts"
             )
         }) {
-            walker.walk(child, base, Channel::Visible);
+            walker.element(child, base, Channel::Visible);
         }
         walker.flush();
     }

@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::shield::color::{Rgb, Shade};
 use crate::shield::rules::{self, Rule};
@@ -588,10 +588,13 @@ impl Walker<'_, '_, '_> {
         }
     }
 
+    /// A browser keeps the first of two attributes with one name.
     fn style(&mut self, tag: &Tag<'_>) -> Style {
+        let mut names = HashSet::new();
         let decoded: Vec<(&str, String)> = tag
             .attributes
             .iter()
+            .filter(|attribute| names.insert(attribute.name.as_str()))
             .map(|attribute| (attribute.name.as_str(), decode_entities(attribute.value)))
             .collect();
         let attributes: Vec<(&str, &str)> = decoded
@@ -604,7 +607,7 @@ impl Walker<'_, '_, '_> {
                 .find(|(known, _)| *known == name)
                 .map(|(_, value)| *value)
         };
-        let classes: Vec<&str> = value("class")
+        let classes: HashSet<&str> = value("class")
             .map(|value| value.split_whitespace().collect())
             .unwrap_or_default();
         let element = Element {

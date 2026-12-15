@@ -12,7 +12,8 @@ use crate::shield::{Sink, Site};
 
 use super::font::{self, Font};
 use super::geometry::{
-    Area, IDENTITY, Matrix, apply, contains, mostly_outside, multiply, samples, transform_area,
+    Area, IDENTITY, Matrix, apply, contains, mostly_inside, mostly_outside, multiply, samples,
+    transform_area,
 };
 use super::lex::{Dict, Lexer, Object, Token, get};
 use super::space::{self, Base, Space};
@@ -78,7 +79,7 @@ impl Default for Graphics {
 
 /// A run of visible text.
 struct Run {
-    origin: (f64, f64),
+    points: [(f64, f64); 5],
     /// The count of paints before the run.
     paints: usize,
     range: (usize, usize),
@@ -360,7 +361,7 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
         (top, background)
     }
 
-    /// Moves each visible run that a later opaque paint covers to the
+    /// Moves each visible run that a later opaque paint mostly covers to the
     /// invisible text.
     fn occlude(&mut self) {
         let runs = std::mem::take(&mut self.text.runs);
@@ -370,7 +371,7 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
             let mut checked = 0;
             let hit = later.iter().take(self.checks).any(|&(area, paint)| {
                 checked += 1;
-                paint.covers() && contains(area, run.origin)
+                paint.covers() && mostly_inside(area, &run.points)
             });
             self.spend(checked, !hit && checked < later.len());
             if hit {
@@ -800,7 +801,7 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
         };
         let (top, background) = self.under(origin);
         let blends = match (color, background) {
-            (Some(color), Some(background)) => color.hides_on(background),
+            (Some(color), Some(background)) => color.with_alpha(alpha as f32).hides_on(background),
             _ => false,
         };
         let scanned = self.state.render == RENDER_INVISIBLE
@@ -821,7 +822,7 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
             let start = self.text.visible.len();
             self.text.visible.push_str(&decoded);
             self.text.runs.push(Run {
-                origin,
+                points,
                 paints: self.paints.len(),
                 range: (start, self.text.visible.len()),
             });

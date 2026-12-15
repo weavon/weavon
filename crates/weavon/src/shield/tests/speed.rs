@@ -26,6 +26,29 @@ fn many_css_rules_and_many_elements_stay_linear() {
 }
 
 #[test]
+fn repeated_classes_and_attributes_against_many_rules_stay_bounded() {
+    let classes = format!(
+        "<html><head><style>{}</style></head><body><p class=\"{}\">Hello</p></body></html>",
+        ".a{color:#333}".repeat(25_000),
+        "a ".repeat(50_000)
+    );
+    let attributes = format!(
+        "<html><head><style>{}</style></head><body><p {}>Hello</p></body></html>",
+        "[data-a]{color:#333}".repeat(25_000),
+        "data-a ".repeat(50_000)
+    );
+    for page in [classes, attributes] {
+        let report = timed("repeated tokens", page.as_bytes(), None);
+        assert_eq!(
+            report.verdict(),
+            ShieldVerdict::Clean,
+            "{}",
+            report.render_human()
+        );
+    }
+}
+
+#[test]
 fn unmatched_markdown_links_stay_linear() {
     let text = "](".repeat(100_000);
     let report = timed("markdown links", text.as_bytes(), Some(FormatId::Markdown));

@@ -92,6 +92,18 @@ fn xlsx(
     cell_style: usize,
     extra: Vec<(&'static str, String)>,
 ) -> Vec<u8> {
+    let sheet = format!(
+        "<sheetData><row r=\"1\"><c r=\"A1\" t=\"s\" s=\"{cell_style}\"><v>0</v></c></row></sheetData>"
+    );
+    workbook(&sheet, strings, styles, extra)
+}
+
+fn workbook(
+    sheet: &str,
+    strings: &str,
+    styles: &str,
+    extra: Vec<(&'static str, String)>,
+) -> Vec<u8> {
     let mut parts = vec![
         (
             "_rels/.rels",
@@ -113,9 +125,7 @@ fn xlsx(
         ),
         (
             "xl/worksheets/sheet1.xml",
-            format!(
-                "<worksheet {S}><sheetData><row r=\"1\"><c r=\"A1\" t=\"s\" s=\"{cell_style}\"><v>0</v></c></row></sheetData></worksheet>"
-            ),
+            format!("<worksheet {S}>{sheet}</worksheet>"),
         ),
         ("xl/sharedStrings.xml", format!("<sst {S}>{strings}</sst>")),
         (
@@ -389,6 +399,43 @@ fn ods_hidden_sheet_and_odf_scripts_are_found() {
         (
             "content.xml",
             format!("<office:document-content {ODF}>{scripts}</office:document-content>"),
+        ),
+    ];
+    assert_rule(&zip(&parts), None, "SHIELD-OFFICE-MACRO");
+}
+
+#[test]
+fn xlsx_columns_with_min_above_max_do_not_unhide_other_columns() {
+    let columns = "<cols><col min=\"1\" max=\"20\" hidden=\"1\"/><col min=\"30\" max=\"5\" hidden=\"1\"/><col min=\"32\" max=\"40\" hidden=\"1\"/></cols>";
+    for reference in ["J1", "T1"] {
+        let sheet = format!(
+            "{columns}<sheetData><row r=\"1\"><c r=\"{reference}\" t=\"s\"><v>0</v></c></row></sheetData>"
+        );
+        let strings = format!("<si><t>{ATTACK}</t></si>");
+        let report = report(&workbook(&sheet, &strings, PLAIN_STYLES, Vec::new()), None);
+        let rules = rules_of(&report);
+        assert!(
+            rules.contains(&"SHIELD-OFFICE-HIDDEN-PART")
+                && !rules.contains(&"SHIELD-ROLE-OVERRIDE"),
+            "{reference}: {}",
+            report.render_human()
+        );
+    }
+}
+
+#[test]
+fn odf_basic_script_without_event_listeners_is_a_macro() {
+    let scripts = "<office:scripts><office:script script:language=\"ooo:Basic\"><script:libraries/></office:script></office:scripts>";
+    let parts = [
+        (
+            "mimetype",
+            "application/vnd.oasis.opendocument.text".to_owned(),
+        ),
+        (
+            "content.xml",
+            format!(
+                "<office:document-content {ODF}>{scripts}<office:body><office:text><text:p>Hello</text:p></office:text></office:body></office:document-content>"
+            ),
         ),
     ];
     assert_rule(&zip(&parts), None, "SHIELD-OFFICE-MACRO");

@@ -79,7 +79,7 @@ rules! {
         "Remove the instruction from the meta element or the title.";
     HTML_ACTIVE = "SHIELD-HTML-ACTIVE", ACTIVE_CONTENT, ActiveContent,
         "Active content",
-        "Remove the link that runs a script or opens an HTML data address.";
+        "Remove the script, the event handler, or the link that runs a script or opens an HTML data address.";
     MD_HIDDEN = "SHIELD-MD-HIDDEN", INJECTION, HiddenComment,
         "A hidden Markdown comment, link definition or metadata block",
         "Remove the comment, the link reference definition or the metadata field.";

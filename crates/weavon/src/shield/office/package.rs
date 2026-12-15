@@ -10,9 +10,9 @@ use crate::shield::{ShieldSeverity, Sink, Site, decode_text};
 use super::{docx, epub, odf, pptx, xlsx};
 
 /// A ZIP package. The part names of an OPC package are not case sensitive
-/// (ECMA-376 Part 2, A.3), so each lookup ignores ASCII case. ODF and EPUB
-/// packages use the same lookup, so the scan also reads a part whose name
-/// differs only in case.
+/// (ECMA-376 Part 2, clause 6.2.2.3, rule `[M1.12]`), so each lookup
+/// ignores ASCII case. ODF and EPUB packages use the same lookup, so the
+/// scan also reads a part whose name differs only in case.
 pub(super) struct Package<'a> {
     archive: Archive<'a>,
     names: Vec<String>,
