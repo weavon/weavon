@@ -48,20 +48,16 @@ pub(crate) struct Program {
     /// The GHC runtime options (`GHCRTS`) of the oracle, `None` for Weavon.
     /// An oracle run that reaches the heap limit has no result.
     pub ghcrts: Option<&'static str>,
-    /// The `PATH` of the program, and the shell and the Perl that start it.
     #[cfg(unix)]
     pub launcher: Launcher,
 }
 
-/// The fixed `PATH` that the program gets on Unix, the `perl` in it that
-/// starts the program, and the `sh` of the harness that sets the CPU limit
-/// before `perl` runs.
 #[cfg(unix)]
 #[derive(Debug, Clone)]
 pub(crate) struct Launcher {
     path: std::ffi::OsString,
     perl: std::path::PathBuf,
-    sh: std::path::PathBuf,
+    harness_sh: std::path::PathBuf,
 }
 
 #[cfg(unix)]
@@ -74,15 +70,13 @@ impl Launcher {
         )
     }
 
-    /// The program gets `chosen`, or else the `standard` `PATH` of the
-    /// system when it has `perl`, or else the `PATH` of the harness. A Nix
-    /// build sandbox has no standard `PATH` with `perl`.
+    /// A Nix build sandbox has no standard `PATH` with `perl`.
     fn new(
         chosen: Option<std::ffi::OsString>,
         standard: Option<std::ffi::OsString>,
         harness: std::ffi::OsString,
     ) -> Result<Launcher, String> {
-        let sh = find_tool(&harness, "sh")
+        let harness_sh = find_tool(&harness, "sh")
             .ok_or_else(|| format!("no sh in the PATH {} of the harness", harness.display()))?;
         let path = chosen
             .or_else(|| standard.filter(|path| find_tool(path, "perl").is_some()))
@@ -93,7 +87,11 @@ impl Launcher {
                 path.display()
             )
         })?;
-        Ok(Launcher { path, perl, sh })
+        Ok(Launcher {
+            path,
+            perl,
+            harness_sh,
+        })
     }
 }
 
@@ -387,7 +385,7 @@ impl Program {
         #[cfg(unix)]
         let mut command = {
             use std::os::unix::process::CommandExt;
-            let mut shell = Command::new(&self.launcher.sh);
+            let mut shell = Command::new(&self.launcher.harness_sh);
             // Perl preserves argv[0] and removes the variables that the shell adds.
             shell
                 .args(["-c", EXEC_WITH_LIMIT, "weavon-harness"])
@@ -568,7 +566,6 @@ fn parallel_map_keeps_item_order() {
 mod tests {
     use super::*;
 
-    /// Returns the first executable `name` in a folder of the `PATH` of the test.
     fn system_tool(name: &str) -> std::path::PathBuf {
         find_tool(&std::env::var_os("PATH").unwrap_or_default(), name)
             .unwrap_or_else(|| panic!("no {name} in the PATH of the test"))
@@ -776,8 +773,6 @@ sys.exit(7)";
         fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// Writes `folder/name`, a program that makes the file `name-started` in
-    /// `marks` and then runs the `name` of the `PATH` of the test.
     fn marking_tool(folder: &Path, marks: &Path, name: &str) {
         let script = format!(
             "#!{}\n: > '{}'\nexec '{}' \"$@\"\n",
@@ -813,9 +808,6 @@ sys.exit(7)";
         assert_eq!(path(None, None), harness);
     }
 
-    /// A Nix build sandbox has no system folders with tools, so its standard
-    /// `PATH` has no `perl`. The `sh` and the `perl` of the `PATH` of the
-    /// harness then start the program, and the program gets that `PATH`.
     #[test]
     fn a_harness_path_without_system_folders_starts_the_program() {
         let dir = work_dir("no-system-folders");

@@ -11,9 +11,6 @@
 let
   inherit (pkgs) lib;
   root = ../..;
-  # perl starts each program of the conformance harness, the kill of
-  # coreutils stops it, and the scripts of the cases and of the harness tests
-  # call cat, grep, sed, tr and python3. The harness finds them on the PATH.
   harnessTools = [
     pkgs.coreutils
     pkgs.gnugrep
@@ -56,9 +53,7 @@ pkgs.rustPlatform.buildRustPackage {
     runHook postCheck
   '';
   # The bash of stdenv has no programmable completion, which the completion
-  # test needs. rustc links WebAssembly with the lld of its own LLVM. A
-  # Nixpkgs package build has no procps and sets no WEAVON_HARNESS_PATH, so
-  # the tests get neither.
+  # test needs. rustc links WebAssembly with the lld of its own LLVM.
   nativeCheckInputs = harnessTools ++ [
     pkgs.bashInteractive
     pkgs.curl

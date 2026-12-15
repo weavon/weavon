@@ -145,8 +145,6 @@ fn a_baseline_that_is_missing_or_not_valid_is_an_error() {
 }
 
 /// A temporary repository root with case files, an inventory and programs.
-/// A program is a shell script on Unix and a `.cmd` batch file on Windows,
-/// so a body is written in the language of the platform.
 struct Fixture {
     root: PathBuf,
 }
@@ -702,7 +700,6 @@ fn the_matrix_needs_the_baseline_check() {
 }
 
 /// `conversion` is the shell code of a converter that gives no result. Its `--version` works.
-/// Unix-only because it spawns shell script fixtures that deliver POSIX signals (`kill -9`/`-STOP`).
 #[cfg(unix)]
 fn assert_no_result_is_never_recorded_and_never_passes(
     name: &str,
@@ -739,7 +736,6 @@ fn assert_no_result_is_never_recorded_and_never_passes(
     assert_eq!(fixture.report_statuses()["s/f/a#read"], "no_result");
 }
 
-// Unix-only because the fixture shell script simulates a killed worker with `kill -KILL $$`.
 #[cfg(unix)]
 #[test]
 fn a_unit_with_no_result_can_pass_on_the_retry() {
