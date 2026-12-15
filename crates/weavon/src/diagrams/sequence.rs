@@ -55,12 +55,16 @@ enum Event {
         text: String,
     },
     FrameEnd,
-    /// A `box` around participants, with an optional title and color.
     BoxStart {
         title: String,
         color: Option<String>,
     },
     BoxEnd,
+}
+
+struct Numbering {
+    next: usize,
+    step: usize,
 }
 
 /// The arrows, the longest first: text bytes, len, stroke and head.
@@ -130,10 +134,8 @@ pub(crate) fn render_sequence(
         events: Vec::new(),
         max_nodes: limits.max_nodes,
     };
-    // The next message number and the step, while numbering is on.
-    let mut autonumber: Option<(usize, usize)> = None;
-    // The state of numbering when it was stopped, for `resume`.
-    let mut paused: Option<(usize, usize)> = None;
+    let mut autonumber: Option<Numbering> = None;
+    let mut paused: Option<Numbering> = None;
     let mut frames = 0usize;
     // `true` for a frame, `false` for a `box` that `end` also closes.
     let mut open: Vec<bool> = Vec::new();
@@ -174,14 +176,13 @@ pub(crate) fn render_sequence(
                         }
                     }
                     Some(first) => {
-                        let start = first.parse().unwrap_or(1);
-                        let step = words.next().and_then(|w| w.parse().ok()).unwrap_or(1);
-                        autonumber = Some((start, step));
+                        autonumber = Some(Numbering {
+                            next: first.parse().unwrap_or(1),
+                            step: words.next().and_then(|w| w.parse().ok()).unwrap_or(1),
+                        });
                     }
                     None => {
-                        if autonumber.is_none() {
-                            autonumber = Some((1, 1));
-                        }
+                        autonumber.get_or_insert(Numbering { next: 1, step: 1 });
                     }
                 }
             }
@@ -238,10 +239,9 @@ pub(crate) fn render_sequence(
                     ).into()));
                 }
                 open.push(true);
-                let text = rest;
                 diagram.events.push(Event::FrameStart {
                     kind: word.to_owned(),
-                    text: text.to_owned(),
+                    text: rest.to_owned(),
                 });
             }
             word if word.eq_ignore_ascii_case("note") => {
@@ -250,7 +250,7 @@ pub(crate) fn render_sequence(
             }
             _ => {
                 let mut event = parse_message(&mut diagram, line).map_err(fail)?;
-                if let Some((next, step)) = autonumber.as_mut()
+                if let Some(Numbering { next, step }) = autonumber.as_mut()
                     && let Event::Message { text, .. } = &mut event
                 {
                     *text = format!("{next}. {text}");
@@ -742,7 +742,7 @@ fn draw_frames(svg: &mut Svg, mut frames: Vec<Frame>, left_edge: f64, right_edge
         // A deep frame in a narrow diagram keeps a positive width.
         let x1 = (right_edge + 12.0 - inset).max(x0 + 24.0);
         if kind == "rect" {
-            let fill = rect_color(text).unwrap_or_else(|| theme.group_fill.to_owned());
+            let fill = parse_color(text).unwrap_or_else(|| theme.group_fill.to_owned());
             svg.rect(x0, *start, x1 - x0, end - start, 0.0, &fill, false);
             continue;
         }
@@ -789,27 +789,24 @@ fn draw_frames(svg: &mut Svg, mut frames: Vec<Frame>, left_edge: f64, right_edge
     }
 }
 
-/// Reads the color and the title of a `box`. The color is `rgb(r, g, b)`
-/// or a hex value; the rest of the line is the title.
 fn split_box_header(rest: &str) -> (Option<String>, &str) {
     let rest = rest.trim();
     if rest.starts_with("rgb(")
         && let Some(close) = rest.find(')')
     {
         let (color, title) = rest.split_at(close + 1);
-        if let Some(color) = rect_color(color) {
+        if let Some(color) = parse_color(color) {
             return (Some(color), title.trim());
         }
     }
     let (first, title) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
-    match rect_color(first) {
+    match parse_color(first) {
         Some(color) => (Some(color), title.trim()),
         None => (None, rest),
     }
 }
 
-/// Reads the color of a `rect` frame: `rgb(r, g, b)` or a hex value.
-fn rect_color(text: &str) -> Option<String> {
+fn parse_color(text: &str) -> Option<String> {
     let text = text.trim();
     if let Some(inner) = text
         .strip_prefix("rgb(")
