@@ -154,6 +154,33 @@ impl ClassDiagram {
             g.members.push(idx);
         }
     }
+
+    /// Adds a note from a `note for CLASS "text"` line.
+    fn add_note(&mut self, line: &str) -> crate::StrResult<()> {
+        let rest = line.strip_prefix("note").unwrap_or("").trim();
+        let rest = rest
+            .strip_prefix("for ")
+            .ok_or_else(|| "a note needs 'note for CLASS \"text\"'".to_owned())?;
+        let (name, text) = rest
+            .split_once('"')
+            .ok_or_else(|| "a note has no quoted text".to_owned())?;
+        let text = text
+            .strip_suffix('"')
+            .ok_or_else(|| "a note has no closing '\"'".to_owned())?;
+        let class = self.class_idx(name.trim(), None)?;
+        if self.classes.len() + self.notes.len() >= self.limits.max_nodes {
+            return Err(format!(
+                "the diagram has more than {} classes and notes (the node limit)",
+                self.limits.max_nodes
+            )
+            .into());
+        }
+        self.notes.push(ClassNote {
+            text: text.to_owned(),
+            class,
+        });
+        Ok(())
+    }
 }
 
 /// Parses a Mermaid `classDiagram` and renders it to SVG.
@@ -212,30 +239,7 @@ pub(crate) fn render_class(
             "title" | "accTitle" | "accDescr" | "classDef" | "cssClass" | "style" | "link"
             | "click" | "callback" => continue,
             "note" => {
-                let rest = line.strip_prefix("note").unwrap_or("").trim();
-                let rest = rest
-                    .strip_prefix("for ")
-                    .ok_or_else(|| fail("a note needs 'note for CLASS \"text\"'".into()))?;
-                let (name, text) = rest
-                    .split_once('"')
-                    .ok_or_else(|| fail("a note has no quoted text".into()))?;
-                let text = text
-                    .strip_suffix('"')
-                    .ok_or_else(|| fail("a note has no closing '\"'".into()))?;
-                let class = diagram.class_idx(name.trim(), None).map_err(fail)?;
-                if diagram.classes.len() + diagram.notes.len() >= diagram.limits.max_nodes {
-                    return Err(fail(
-                        format!(
-                            "the diagram has more than {} classes and notes (the node limit)",
-                            diagram.limits.max_nodes
-                        )
-                        .into(),
-                    ));
-                }
-                diagram.notes.push(ClassNote {
-                    text: text.to_owned(),
-                    class,
-                });
+                diagram.add_note(line).map_err(fail)?;
                 continue;
             }
             "namespace" => {
@@ -769,12 +773,40 @@ fn layout_and_draw(diagram: &ClassDiagram, ids: &str, theme: &Theme) -> crate::S
     }
 
     // Class boxes with compartments.
-    for ((cls, &(cx, cy)), m) in diagram
-        .classes
-        .iter()
-        .zip(&layout.node_center)
-        .zip(&metrics)
-    {
+    draw_classes(
+        &mut svg,
+        &diagram.classes,
+        &layout.node_center,
+        &metrics,
+        theme,
+    );
+
+    // Notes, next to their classes.
+    draw_notes(
+        &mut svg,
+        &diagram.notes,
+        &note_metrics,
+        &layout.node_center[class_count..],
+        theme,
+    );
+
+    let boxes = node_boxes(&layout.node_center, &sizes);
+    for ((x, y), label) in place_edge_labels(labels, &boxes) {
+        draw_edge_label(&mut svg, x, y, &label);
+    }
+
+    svg.finish("Class diagram")
+}
+
+/// Draws each class box with its header, compartments and members.
+fn draw_classes(
+    svg: &mut Svg,
+    classes: &[ClassBox],
+    centers: &[(f64, f64)],
+    metrics: &[ClassMetrics],
+    theme: &Theme,
+) {
+    for ((cls, &(cx, cy)), m) in classes.iter().zip(centers).zip(metrics) {
         let left = cx - m.width / 2.0;
         let top = cy - m.height / 2.0;
 
@@ -857,14 +889,17 @@ fn layout_and_draw(diagram: &ClassDiagram, ids: &str, theme: &Theme) -> crate::S
             }
         }
     }
+}
 
-    // Notes, next to their classes.
-    for ((note, m), &(cx, cy)) in diagram
-        .notes
-        .iter()
-        .zip(&note_metrics)
-        .zip(&layout.node_center[class_count..])
-    {
+/// Draws each note at its place, next to its class.
+fn draw_notes(
+    svg: &mut Svg,
+    notes: &[ClassNote],
+    metrics: &[ClassMetrics],
+    centers: &[(f64, f64)],
+    theme: &Theme,
+) {
+    for ((note, m), &(cx, cy)) in notes.iter().zip(metrics).zip(centers) {
         let left = cx - m.width / 2.0;
         let top = cy - m.height / 2.0;
         svg.rect_styled(
@@ -879,11 +914,4 @@ fn layout_and_draw(diagram: &ClassDiagram, ids: &str, theme: &Theme) -> crate::S
         );
         svg.text(cx, cy, &label_lines(&note.text), Anchor::Middle, false);
     }
-
-    let boxes = node_boxes(&layout.node_center, &sizes);
-    for ((x, y), label) in place_edge_labels(labels, &boxes) {
-        draw_edge_label(&mut svg, x, y, &label);
-    }
-
-    svg.finish("Class diagram")
 }
