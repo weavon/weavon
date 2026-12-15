@@ -271,7 +271,7 @@ fn a_dropped_finding_is_not_found() {
         max_findings: 0,
         ..ShieldOptions::default()
     };
-    let mut sink = Sink::new(&options);
+    let mut sink = Sink::new(&options, &ScanStages::ALL);
     sink.push(
         rules::ROLE_OVERRIDE,
         ShieldSeverity::High,
@@ -289,7 +289,7 @@ fn a_repeated_finding_at_the_cap_does_not_truncate() {
         max_findings: 1,
         ..ShieldOptions::default()
     };
-    let mut sink = Sink::new(&options);
+    let mut sink = Sink::new(&options, &ScanStages::ALL);
     for _ in 0..2 {
         sink.push(
             rules::ROLE_OVERRIDE,

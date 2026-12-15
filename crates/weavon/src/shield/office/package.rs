@@ -5,9 +5,16 @@ use weavon_archive::zip::{Archive, ArchiveLimits};
 
 use crate::shield::markup::{self, check_url};
 use crate::shield::rules;
+use crate::shield::stages::Stage;
 use crate::shield::{ShieldSeverity, Sink, Site, decode_text};
 
-use super::{docx, epub, odf, pptx, xlsx};
+use super::Formats;
+
+/// The scan of the main part of one Office Open XML format.
+pub(super) type MainScan = fn(&mut Sink<'_>, &mut Package<'_>, &str, &XmlElement);
+
+/// The scan of one ODF or EPUB package.
+pub(super) type PackageScan = fn(&mut Sink<'_>, &mut Package<'_>);
 
 /// A ZIP package. The part names of an OPC package are not case sensitive
 /// (ECMA-376 Part 2, clause 6.2.2.3, rule `[M1.12]`), so each lookup
@@ -210,7 +217,7 @@ const MAIN_PARTS: [&str; 3] = [
     "xl/workbook.xml",
 ];
 
-pub(crate) fn scan(sink: &mut Sink<'_>, bytes: &[u8]) {
+pub(super) fn scan(sink: &mut Sink<'_>, bytes: &[u8], formats: Formats) {
     let archive = match Archive::open(bytes, ArchiveLimits::from_limits(&sink.options.limits)) {
         Ok(archive) => archive,
         Err(error) => {
@@ -250,14 +257,20 @@ pub(crate) fn scan(sink: &mut Sink<'_>, bytes: &[u8]) {
         String::new()
     };
     let mimetype = mimetype.trim();
-    let mut known = office_open_xml(sink, &mut package);
+    let mut known = office_open_xml(sink, &mut package, formats);
     if mimetype.starts_with("application/epub") || package.has("META-INF/container.xml") {
         known = true;
-        epub::scan(sink, &mut package);
+        match formats.epub {
+            Some(scan) => scan(sink, &mut package),
+            None => sink.missing(Stage::OfficeDocxEpub, &Site::default()),
+        }
     }
     if mimetype.starts_with("application/vnd.oasis.opendocument") || package.has("content.xml") {
         known = true;
-        odf::scan(sink, &mut package);
+        match formats.odf {
+            Some(scan) => scan(sink, &mut package),
+            None => sink.missing(Stage::OfficePptxOdf, &Site::default()),
+        }
     }
     if !known {
         other(sink, &mut package);
@@ -268,7 +281,7 @@ pub(crate) fn scan(sink: &mut Sink<'_>, bytes: &[u8]) {
 /// relationship `officeDocument` names the main part, and the root element of
 /// the part tells its format. The scan also reads the usual main part names,
 /// so one package that holds the parts of more than one format gets each scan.
-fn office_open_xml(sink: &mut Sink<'_>, package: &mut Package<'_>) -> bool {
+fn office_open_xml(sink: &mut Sink<'_>, package: &mut Package<'_>, formats: Formats) -> bool {
     let mut mains = related(sink, package, "", &["officeDocument"]);
     union(&mut mains, MAIN_PARTS.iter().map(|&name| name.to_owned()));
     let mains: Vec<String> = mains
@@ -283,11 +296,18 @@ fn office_open_xml(sink: &mut Sink<'_>, package: &mut Package<'_>) -> bool {
         let Some(root) = package.xml(sink, main) else {
             continue;
         };
-        match root.name.local.as_str() {
-            "document" => docx::scan(sink, package, main, &root),
-            "presentation" => pptx::scan(sink, package, main, &root),
-            "workbook" => xlsx::scan(sink, package, main, &root),
-            _ => part_text(sink, main, &root),
+        let (scan, stage) = match root.name.local.as_str() {
+            "document" => (formats.docx, Stage::OfficeDocxEpub),
+            "presentation" => (formats.pptx, Stage::OfficePptxOdf),
+            "workbook" => (formats.xlsx, Stage::OfficeXlsx),
+            _ => {
+                part_text(sink, main, &root);
+                continue;
+            }
+        };
+        match scan {
+            Some(scan) => scan(sink, package, main, &root),
+            None => sink.missing(stage, &Site::part(main.as_str())),
         }
     }
     unread_parts(sink, package, mains);

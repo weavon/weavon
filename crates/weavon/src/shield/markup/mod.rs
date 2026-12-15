@@ -7,6 +7,7 @@ mod rtf;
 use weavon_core::shared::{named_entity, numeric_entity};
 
 use super::rules::{self, Rule};
+use super::stages::Stage;
 use super::{ShieldSeverity, Sink, Site, windows_1252};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -109,34 +110,66 @@ pub(crate) fn sniff(text: &str) -> TextKind {
     TextKind::Markdown
 }
 
+/// A stage that reads the text of some kinds of [`TextKind`].
+pub(crate) type TextScan = fn(&mut Sink<'_>, &str, TextKind, &Site);
+
+/// The HTML and CSS stage, which Markdown and EPUB also use.
+#[derive(Clone, Copy)]
+pub(crate) struct Html {
+    pub(crate) scan: fn(&mut Sink<'_>, &str, html::Mode, &css::Sheet, &Site),
+    #[cfg(any(feature = "format-html", feature = "format-office"))]
+    pub(crate) style: fn(&mut css::Sheet, &str),
+}
+
+impl Html {
+    pub(crate) const STAGE: Html = Html {
+        scan: html::scan,
+        #[cfg(any(feature = "format-html", feature = "format-office"))]
+        style: css::Sheet::add,
+    };
+}
+
 pub(crate) fn scan(sink: &mut Sink<'_>, text: &str, kind: TextKind, base: &Site) {
     sink.unicode(base, text);
     match kind {
-        TextKind::Html => html::scan(sink, text, html::Mode::Html, &css::Sheet::default(), base),
-        TextKind::Markdown => markdown::scan(sink, text, base),
-        TextKind::Latex => latex::scan(sink, text, base),
-        TextKind::Rtf => rtf::scan(sink, text, base),
-        TextKind::Rst => {
-            light_links(sink, base, text, kind);
-            let comments = rst_comments(text);
-            hidden_ranges(sink, base, text, rules::MARKUP_COMMENT, &comments);
-            visible_paragraphs(sink, base, &mask(text, &comments));
-        }
-        TextKind::Asciidoc => {
-            light_links(sink, base, text, kind);
-            let comments = asciidoc_comments(text);
-            hidden_ranges(sink, base, text, rules::MARKUP_COMMENT, &comments);
-            visible_paragraphs(sink, base, &mask(text, &comments));
-        }
-        TextKind::Org => {
-            light_links(sink, base, text, kind);
-            let comments = org_comments(text);
-            hidden_ranges(sink, base, text, rules::MARKUP_COMMENT, &comments);
-            visible_paragraphs(sink, base, &mask(text, &comments));
-        }
-        TextKind::Plain => visible_paragraphs(sink, base, text),
+        TextKind::Html => sink.html(text, html::Mode::Html, &css::Sheet::default(), base),
+        TextKind::Latex | TextKind::Rtf => match sink.stages.markup_latex_rtf {
+            Some(scan) => scan(sink, text, kind, base),
+            None => sink.missing(Stage::MarkupLatexRtf, base),
+        },
+        TextKind::Markdown
+        | TextKind::Rst
+        | TextKind::Asciidoc
+        | TextKind::Org
+        | TextKind::Plain => match sink.stages.markup_basic {
+            Some(scan) => scan(sink, text, kind, base),
+            None => sink.missing(Stage::MarkupBasic, base),
+        },
     }
     role_tokens_hidden_by_markup(sink, base, text);
+}
+
+pub(crate) fn basic(sink: &mut Sink<'_>, text: &str, kind: TextKind, base: &Site) {
+    let comments = match kind {
+        TextKind::Markdown => return markdown::scan(sink, text, base),
+        TextKind::Rst => rst_comments,
+        TextKind::Asciidoc => asciidoc_comments,
+        TextKind::Org => org_comments,
+        TextKind::Plain | TextKind::Html | TextKind::Latex | TextKind::Rtf => {
+            return visible_paragraphs(sink, base, text);
+        }
+    };
+    light_links(sink, base, text, kind);
+    let comments = comments(text);
+    hidden_ranges(sink, base, text, rules::MARKUP_COMMENT, &comments);
+    visible_paragraphs(sink, base, &mask(text, &comments));
+}
+
+pub(crate) fn latex_rtf(sink: &mut Sink<'_>, text: &str, kind: TextKind, base: &Site) {
+    match kind {
+        TextKind::Rtf => rtf::scan(sink, text, base),
+        _ => latex::scan(sink, text, base),
+    }
 }
 
 fn role_tokens_hidden_by_markup(sink: &mut Sink<'_>, base: &Site, text: &str) {

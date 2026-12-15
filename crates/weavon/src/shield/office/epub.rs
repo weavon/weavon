@@ -1,5 +1,5 @@
 use crate::shield::markup::css::Sheet;
-use crate::shield::markup::html::{self, Mode};
+use crate::shield::markup::html::Mode;
 use crate::shield::rules;
 use crate::shield::{ShieldSeverity, Sink, Site};
 
@@ -78,7 +78,7 @@ pub(super) fn scan(sink: &mut Sink<'_>, package: &mut Package<'_>) {
         if package.has(&item.name)
             && let Some(css) = package.text(sink, &item.name)
         {
-            sheet.add(&css);
+            sink.style(&mut sheet, &css);
         }
     }
     for item in &items {
@@ -97,7 +97,7 @@ pub(super) fn scan(sink: &mut Sink<'_>, package: &mut Package<'_>) {
             "application/xhtml+xml" | "text/html" | "image/svg+xml" => {
                 if let Some(text) = package.text(sink, &item.name) {
                     sink.unicode(&site, &text);
-                    html::scan(sink, &text, Mode::Html, &sheet, &site);
+                    sink.html(&text, Mode::Html, &sheet, &site);
                 }
             }
             "application/x-dtbncx+xml" => {

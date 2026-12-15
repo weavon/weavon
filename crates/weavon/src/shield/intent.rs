@@ -103,7 +103,23 @@ pub(crate) struct Directive {
     pub(crate) snippet: String,
 }
 
-pub(crate) fn hidden_directive(text: &str) -> Option<Directive> {
+/// The check of text for instructions to an AI model.
+#[derive(Clone, Copy)]
+pub(crate) struct Intent {
+    pub(crate) hidden: fn(&str) -> Option<Directive>,
+    pub(crate) visible: fn(&str) -> Option<Directive>,
+    pub(crate) encoded: fn(&str, &mut u64) -> Option<Decoded>,
+}
+
+impl Intent {
+    pub(crate) const STAGE: Intent = Intent {
+        hidden: hidden_directive,
+        visible: visible_directive,
+        encoded: encoded_directive,
+    };
+}
+
+fn hidden_directive(text: &str) -> Option<Directive> {
     let analysis = Analysis::new(text)?;
     if let Some(found) = analysis
         .matches
@@ -117,7 +133,7 @@ pub(crate) fn hidden_directive(text: &str) -> Option<Directive> {
         .map(|found| analysis.directive(Kind::RoleCue, found))
 }
 
-pub(crate) fn visible_directive(text: &str) -> Option<Directive> {
+fn visible_directive(text: &str) -> Option<Directive> {
     let analysis = Analysis::new(text)?;
     if let Some(found) = analysis
         .matches
@@ -145,7 +161,7 @@ pub(crate) enum Decoded {
     OverBudget,
 }
 
-pub(crate) fn encoded_directive(text: &str, budget: &mut u64) -> Option<Decoded> {
+fn encoded_directive(text: &str, budget: &mut u64) -> Option<Decoded> {
     for (run, encoding) in encoded_runs(text) {
         let size = u64::try_from(run.len()).unwrap_or(u64::MAX);
         if size > *budget {

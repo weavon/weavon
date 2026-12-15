@@ -1,0 +1,158 @@
+use super::{Sink, intent, markup, office, pdf, unicode};
+
+/// A family of formats or a check that a build of the scan can leave out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(
+    not(any(feature = "format-html", feature = "format-office")),
+    expect(
+        dead_code,
+        reason = "a build without a ZIP reader has no office formats"
+    )
+)]
+pub(crate) enum Stage {
+    Unicode,
+    Intent,
+    MarkupBasic,
+    MarkupHtmlCss,
+    MarkupLatexRtf,
+    Office,
+    OfficeDocxEpub,
+    OfficePptxOdf,
+    OfficeXlsx,
+    PdfStructure,
+    PdfContent,
+}
+
+impl Stage {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Stage::Unicode => "unicode",
+            Stage::Intent => "intent",
+            Stage::MarkupBasic => "markup-basic",
+            Stage::MarkupHtmlCss => "markup-html-css",
+            Stage::MarkupLatexRtf => "markup-latex-rtf",
+            Stage::Office => "office",
+            Stage::OfficeDocxEpub => "office-docx-epub",
+            Stage::OfficePptxOdf => "office-pptx-odf",
+            Stage::OfficeXlsx => "office-xlsx",
+            Stage::PdfStructure => "pdf-structure",
+            Stage::PdfContent => "pdf-content",
+        }
+    }
+}
+
+/// The stages of the scan that [`scan_with_stages`](super::scan_with_stages)
+/// runs. A program that links only some stages links only their code.
+///
+/// When a document needs a stage that is not here, the report gets a
+/// `W_SHIELD_INCOMPLETE` finding, so it is never
+/// [`Clean`](super::ShieldVerdict::Clean).
+#[doc(hidden)]
+#[derive(Clone, Copy)]
+pub struct ScanStages {
+    pub(super) unicode: Option<fn(&str) -> unicode::Scan>,
+    pub(super) intent: Option<intent::Intent>,
+    pub(super) markup_basic: Option<markup::TextScan>,
+    pub(super) markup_html_css: Option<markup::Html>,
+    pub(super) markup_latex_rtf: Option<markup::TextScan>,
+    pub(super) office: Option<office::Formats>,
+    pub(super) pdf_structure: Option<fn(&mut Sink<'_>, &[u8])>,
+    pub(super) pdf_content: Option<pdf::Content>,
+}
+
+impl ScanStages {
+    /// No stage.
+    pub const NONE: ScanStages = ScanStages {
+        unicode: None,
+        intent: None,
+        markup_basic: None,
+        markup_html_css: None,
+        markup_latex_rtf: None,
+        office: None,
+        pdf_structure: None,
+        pdf_content: None,
+    };
+
+    /// Each stage, which [`scan`](super::scan) runs.
+    pub const ALL: ScanStages = ScanStages::NONE
+        .with_unicode()
+        .with_intent()
+        .with_markup_basic()
+        .with_markup_html_css()
+        .with_markup_latex_rtf()
+        .with_office_docx_epub()
+        .with_office_pptx_odf()
+        .with_office_xlsx()
+        .with_pdf_structure()
+        .with_pdf_content();
+
+    /// Adds the check for invisible Unicode characters.
+    #[must_use]
+    pub const fn with_unicode(mut self) -> Self {
+        self.unicode = Some(unicode::scan);
+        self
+    }
+
+    /// Adds the check of text for instructions to an AI model.
+    #[must_use]
+    pub const fn with_intent(mut self) -> Self {
+        self.intent = Some(intent::Intent::STAGE);
+        self
+    }
+
+    /// Adds Markdown, reStructuredText, AsciiDoc, Org and plain text.
+    #[must_use]
+    pub const fn with_markup_basic(mut self) -> Self {
+        self.markup_basic = Some(markup::basic);
+        self
+    }
+
+    /// Adds HTML and CSS, which Markdown and EPUB also use.
+    #[must_use]
+    pub const fn with_markup_html_css(mut self) -> Self {
+        self.markup_html_css = Some(markup::Html::STAGE);
+        self
+    }
+
+    /// Adds LaTeX and RTF.
+    #[must_use]
+    pub const fn with_markup_latex_rtf(mut self) -> Self {
+        self.markup_latex_rtf = Some(markup::latex_rtf);
+        self
+    }
+
+    /// Adds DOCX and EPUB packages.
+    #[must_use]
+    pub const fn with_office_docx_epub(mut self) -> Self {
+        self.office = Some(office::Formats::or_none(self.office).with_docx_epub());
+        self
+    }
+
+    /// Adds PPTX and OpenDocument packages.
+    #[must_use]
+    pub const fn with_office_pptx_odf(mut self) -> Self {
+        self.office = Some(office::Formats::or_none(self.office).with_pptx_odf());
+        self
+    }
+
+    /// Adds XLSX packages.
+    #[must_use]
+    pub const fn with_office_xlsx(mut self) -> Self {
+        self.office = Some(office::Formats::or_none(self.office).with_xlsx());
+        self
+    }
+
+    /// Adds the objects, actions, metadata and annotations of a PDF.
+    #[must_use]
+    pub const fn with_pdf_structure(mut self) -> Self {
+        self.pdf_structure = Some(pdf::scan);
+        self
+    }
+
+    /// Adds the text that the content streams of a PDF draw.
+    #[must_use]
+    pub const fn with_pdf_content(mut self) -> Self {
+        self.pdf_content = Some(pdf::Content::STAGE);
+        self
+    }
+}

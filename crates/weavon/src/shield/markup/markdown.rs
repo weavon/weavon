@@ -23,8 +23,7 @@ pub(super) fn scan(sink: &mut Sink<'_>, text: &str, base: &Site) {
     }
     definitions(sink, &masked, base, &mut hidden);
     links(sink, &masked, base, &mut hidden);
-    html::scan(
-        sink,
+    sink.html(
         &mask(&masked, &hidden),
         html::Mode::Markdown,
         &Sheet::default(),

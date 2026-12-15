@@ -21,6 +21,8 @@ mod markup;
 mod package;
 #[path = "shield/pdf.rs"]
 mod pdf;
+#[path = "shield/stages.rs"]
+mod stages;
 
 use std::collections::{BTreeSet, HashMap};
 

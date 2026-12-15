@@ -41,6 +41,7 @@ mod pdf;
 mod render;
 mod rules;
 mod sink;
+mod stages;
 mod tables;
 mod unicode;
 
@@ -54,9 +55,11 @@ use weavon_core::revision::Sha256Digest;
 use weavon_core::{ByteSpan, Diagnostic, DiagnosticEntry, DiagnosticFix, FileId, FormatId, Limits};
 
 pub use envelope::{EnvelopeMeta, EnvelopeOutput, UntrustedEnvelope};
+pub use stages::ScanStages;
 
 use markup::TextKind;
 use sink::{Sink, Site};
+use stages::Stage;
 
 /// The result of a scan.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -418,7 +421,18 @@ impl ShieldReport {
 /// The scan does no input and output and has no clock, so it gives the same
 /// report for the same bytes and options on each platform.
 pub fn scan(input: &ShieldInput<'_>, options: &ShieldOptions) -> ShieldReport {
-    let mut sink = Sink::new(options);
+    scan_with_stages(input, options, &ScanStages::ALL)
+}
+
+/// Scans one document with the stages `stages` only. A part that needs a
+/// stage that is not in `stages` gives a `W_SHIELD_INCOMPLETE` finding.
+#[doc(hidden)]
+pub fn scan_with_stages(
+    input: &ShieldInput<'_>,
+    options: &ShieldOptions,
+    stages: &ScanStages,
+) -> ShieldReport {
+    let mut sink = Sink::new(options, stages);
     let archive = zip_span(input.bytes);
     let kinds = detect(input, archive.is_some());
     let size = u64::try_from(input.bytes.len()).unwrap_or(u64::MAX);
@@ -437,12 +451,18 @@ pub fn scan(input: &ShieldInput<'_>, options: &ShieldOptions) -> ShieldReport {
         for &kind in &kinds {
             match kind {
                 DocumentKind::Pdf => {
-                    pdf::scan(&mut sink, input.bytes);
+                    match stages.pdf_structure {
+                        Some(scan) => scan(&mut sink, input.bytes),
+                        None => sink.missing(Stage::PdfStructure, &Site::default()),
+                    }
                     if !read_as_text {
                         text_after_pdf(&mut sink, input.bytes, archive.clone());
                     }
                 }
-                DocumentKind::Package => office::scan(&mut sink, input.bytes),
+                DocumentKind::Package => match stages.office {
+                    Some(formats) => formats.scan(&mut sink, input.bytes),
+                    None => sink.missing(Stage::Office, &Site::default()),
+                },
                 DocumentKind::Text(text_kind) => scan_text(&mut sink, input.bytes, text_kind, 0),
                 DocumentKind::Binary => sink.incomplete(
                     &Site::default(),
@@ -715,6 +735,9 @@ fn is_binary(bytes: &[u8]) -> bool {
     !(head.starts_with(&[0xFF, 0xFE]) || head.starts_with(&[0xFE, 0xFF])) && head.contains(&0)
 }
 
+/// Decodes text for the scan. Unlike `weavon_core::decode_text`, it never
+/// fails, because the scan also reads binary and broken text. It also keeps
+/// a UTF-8 byte order mark, so that byte spans stay exact.
 pub(crate) fn decode_text(bytes: &[u8]) -> String {
     if let Some(rest) = bytes.strip_prefix(&[0xFF, 0xFE]) {
         return decode_utf16(rest, u16::from_le_bytes);

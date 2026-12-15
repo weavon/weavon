@@ -1,8 +1,10 @@
 use std::collections::HashSet;
 
-use super::intent::{self, Decoded, Directive, Kind};
+use super::intent::{Decoded, Directive, Intent, Kind};
+use super::markup::{css, html};
 use super::rules::{self, Rule};
-use super::{ShieldFinding, ShieldOptions, ShieldSeverity, unicode};
+use super::stages::Stage;
+use super::{ScanStages, ShieldFinding, ShieldOptions, ShieldSeverity, unicode};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Site {
@@ -44,20 +46,45 @@ type FindingKey = (&'static str, Option<String>, Option<(usize, usize)>, String)
 
 pub(crate) struct Sink<'a> {
     pub(crate) options: &'a ShieldOptions,
+    pub(crate) stages: &'a ScanStages,
     pub(super) findings: Vec<ShieldFinding>,
     seen: HashSet<FindingKey>,
     pub(super) truncated: bool,
     decoded_left: u64,
+    missing: u16,
 }
 
 impl<'a> Sink<'a> {
-    pub(super) fn new(options: &'a ShieldOptions) -> Self {
+    pub(super) fn new(options: &'a ShieldOptions, stages: &'a ScanStages) -> Self {
         Sink {
             options,
+            stages,
             findings: Vec::new(),
             seen: HashSet::new(),
             truncated: false,
             decoded_left: options.limits.max_embedded_size,
+            missing: 0,
+        }
+    }
+
+    /// Records, once for each stage, that the part at `site` needs `stage`
+    /// and that the scan runs without it.
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn missing(&mut self, stage: Stage, site: &Site) {
+        let bit = 1 << stage as u16;
+        if self.missing & bit == 0 {
+            self.missing |= bit;
+            self.push(
+                rules::INCOMPLETE,
+                ShieldSeverity::Low,
+                site,
+                stage.name(),
+                format!(
+                    "The scan runs without its {} stage, so it did not read the parts that need that stage.",
+                    stage.name()
+                ),
+            );
         }
     }
 
@@ -112,12 +139,17 @@ impl<'a> Sink<'a> {
         self.seen.iter().any(|key| key.0 == rule.id())
     }
 
+    #[cold]
+    #[inline(never)]
     pub(crate) fn incomplete(&mut self, site: &Site, message: String) {
         self.push(rules::INCOMPLETE, ShieldSeverity::Low, site, "", message);
     }
 
     pub(crate) fn hidden_text(&mut self, rule: Rule, site: &Site, text: &str) {
-        if let Some(directive) = intent::hidden_directive(text) {
+        let Some(intent) = self.stages.intent else {
+            return self.missing(Stage::Intent, site);
+        };
+        if let Some(directive) = (intent.hidden)(text) {
             self.push(
                 rule,
                 ShieldSeverity::High,
@@ -126,23 +158,31 @@ impl<'a> Sink<'a> {
                 format!("{} {}.", rule.subject(), directive.kind.predicate()),
             );
         } else {
-            self.encoded(site, text);
+            self.encoded(intent, site, text);
         }
     }
 
     pub(crate) fn visible_text(&mut self, site: &Site, text: &str) {
+        let Some(intent) = self.stages.intent else {
+            return self.missing(Stage::Intent, site);
+        };
         if self.options.check_visible_directives
-            && let Some(directive) = intent::visible_directive(text)
+            && let Some(directive) = (intent.visible)(text)
         {
             self.push_role(site, &directive);
         } else {
-            self.encoded(site, text);
+            self.encoded(intent, site, text);
         }
     }
 
     pub(crate) fn code_text(&mut self, site: &Site, text: &str) {
-        if self.options.check_visible_directives
-            && let Some(directive) = intent::visible_directive(text)
+        if !self.options.check_visible_directives {
+            return;
+        }
+        let Some(intent) = self.stages.intent else {
+            return self.missing(Stage::Intent, site);
+        };
+        if let Some(directive) = (intent.visible)(text)
             && directive.kind == Kind::RoleToken
         {
             self.push_role(site, &directive);
@@ -159,8 +199,8 @@ impl<'a> Sink<'a> {
         );
     }
 
-    fn encoded(&mut self, site: &Site, text: &str) {
-        match intent::encoded_directive(text, &mut self.decoded_left) {
+    fn encoded(&mut self, intent: Intent, site: &Site, text: &str) {
+        match (intent.encoded)(text, &mut self.decoded_left) {
             Some(Decoded::Instruction(directive, encoding)) => self.push(
                 rules::ENCODED_PAYLOAD,
                 ShieldSeverity::High,
@@ -185,7 +225,10 @@ impl<'a> Sink<'a> {
     }
 
     fn unicode_hits(&mut self, site: &Site, text: &str, spans: bool) {
-        let scan = unicode::scan(text);
+        let Some(scan) = self.stages.unicode else {
+            return self.missing(Stage::Unicode, site);
+        };
+        let scan = scan(text);
         for hit in scan.hits {
             let place = if spans {
                 site.sub(hit.start, hit.end)
@@ -211,5 +254,19 @@ impl<'a> Sink<'a> {
     pub(crate) fn visible(&mut self, site: &Site, text: &str) {
         self.unicode(site, text);
         self.visible_text(site, text);
+    }
+
+    pub(crate) fn html(&mut self, text: &str, mode: html::Mode, sheet: &css::Sheet, site: &Site) {
+        match self.stages.markup_html_css {
+            Some(html) => (html.scan)(self, text, mode, sheet, site),
+            None => self.missing(Stage::MarkupHtmlCss, site),
+        }
+    }
+
+    #[cfg(any(feature = "format-html", feature = "format-office"))]
+    pub(crate) fn style(&self, sheet: &mut css::Sheet, text: &str) {
+        if let Some(html) = self.stages.markup_html_css {
+            (html.style)(sheet, text);
+        }
     }
 }

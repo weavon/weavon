@@ -14,6 +14,7 @@ use lex::{Comment, Dict, Lexer, Object, get};
 
 use super::markup;
 use super::rules::{self, Rule};
+use super::stages::Stage;
 use super::{ShieldSeverity, Sink, Site, find};
 
 const ANNOTATION_HIDDEN: usize = 2;
@@ -94,6 +95,22 @@ struct Document<'a> {
     fonts: RefCell<HashMap<u32, Rc<font::Font>>>,
     entries: RefCell<font::Entries>,
     forms_left: Cell<usize>,
+}
+
+/// The stage that reads the text that the content streams of a PDF draw.
+#[derive(Clone, Copy)]
+pub(crate) struct Content {
+    page: fn(&Document<'_>, &mut Sink<'_>, &Page, &Site),
+    form_text: fn(&Document<'_>, &mut Sink<'_>, &Object, &Page, &Site) -> content::FormText,
+    loose_text: fn(&Document<'_>, &mut Sink<'_>, &Object, &Site) -> String,
+}
+
+impl Content {
+    pub(crate) const STAGE: Content = Content {
+        page: content::page,
+        form_text: content::form_text,
+        loose_text: content::loose_text,
+    };
 }
 
 pub(crate) fn scan(sink: &mut Sink<'_>, bytes: &[u8]) {
@@ -594,8 +611,13 @@ impl<'a> Document<'a> {
                 continue;
             }
             let site = Site::part(format!("obj {number}"));
-            let text = content::loose_text(self, sink, object, &site);
-            check(sink, rules::PDF_INVISIBLE, &site, &text);
+            match sink.stages.pdf_content {
+                Some(content) => {
+                    let text = (content.loose_text)(self, sink, object, &site);
+                    check(sink, rules::PDF_INVISIBLE, &site, &text);
+                }
+                None => sink.missing(Stage::PdfContent, &site),
+            }
         }
     }
 
@@ -679,7 +701,10 @@ impl<'a> Document<'a> {
         for (index, page) in pages.iter().enumerate() {
             let site = Site::part(format!("obj {}", page.number))
                 .with_locator(Some(format!("p{}", index + 1)));
-            content::page(self, sink, page, &site);
+            match sink.stages.pdf_content {
+                Some(content) => (content.page)(self, sink, page, &site),
+                None => sink.missing(Stage::PdfContent, &site),
+            }
             self.annotations(sink, page, &site);
         }
     }
@@ -772,7 +797,11 @@ impl<'a> Document<'a> {
                     _ => Vec::new(),
                 };
                 for form in forms {
-                    let text = content::form_text(self, sink, form, page, site);
+                    let Some(content) = sink.stages.pdf_content else {
+                        sink.missing(Stage::PdfContent, site);
+                        continue;
+                    };
+                    let text = (content.form_text)(self, sink, form, page, site);
                     if hidden || key != "N" {
                         check(
                             sink,
