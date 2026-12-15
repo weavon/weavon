@@ -204,16 +204,24 @@ fn attach(
 }
 
 fn held_elements(tree: &Tree<'_>, child: usize) -> Vec<usize> {
-    if !tree.is(child, Vocab::Compatibility, "AlternateContent") {
-        return vec![child];
+    let mut held = Vec::new();
+    let mut pending = vec![child];
+    while let Some(node) = pending.pop() {
+        if tree.is(node, Vocab::Compatibility, "AlternateContent") {
+            let inner: Vec<usize> = tree
+                .children(node)
+                .filter(|&branch| {
+                    tree.is(branch, Vocab::Compatibility, "Choice")
+                        || tree.is(branch, Vocab::Compatibility, "Fallback")
+                })
+                .flat_map(|branch| tree.children(branch))
+                .collect();
+            pending.extend(inner.into_iter().rev());
+        } else {
+            held.push(node);
+        }
     }
-    tree.children(child)
-        .filter(|&branch| {
-            tree.is(branch, Vocab::Compatibility, "Choice")
-                || tree.is(branch, Vocab::Compatibility, "Fallback")
-        })
-        .flat_map(|branch| tree.children(branch))
-        .collect()
+    held
 }
 
 fn sheet_drawing(tree: &Tree<'_>) -> Option<usize> {

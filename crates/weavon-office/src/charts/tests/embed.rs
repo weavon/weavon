@@ -299,17 +299,29 @@ fn relationship_ids(bytes: &[u8], rels: &str) -> Vec<String> {
         .collect()
 }
 
-const MC: &str = r#"xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main""#;
+const MC: &str = r#"xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main" xmlns:x15="http://schemas.microsoft.com/office/spreadsheetml/2010/11/main""#;
 
-#[test]
-fn a_drawing_goes_before_controls_in_alternate_content() {
+fn alternate_content(requires: &[&str], inner: &str) -> String {
+    let nested = requires.iter().rev().fold(inner.to_owned(), |inner, prefix| {
+        format!(
+            r#"<mc:AlternateContent><mc:Choice Requires="{prefix}">{inner}</mc:Choice></mc:AlternateContent>"#
+        )
+    });
+    nested.replacen(
+        "<mc:AlternateContent>",
+        &format!("<mc:AlternateContent {MC}>"),
+        1,
+    )
+}
+
+fn check_drawing_goes_before_controls(requires: &[&str]) {
     let book = two_sheet_workbook(false);
-    let sheet = entry_text(&book, "xl/worksheets/sheet2.xml").replace(
-        "<extLst>",
-        &format!(
-            r#"<mc:AlternateContent {MC}><mc:Choice Requires="x14"><controls><control shapeId="1025" name="Button 1"/></controls></mc:Choice></mc:AlternateContent><extLst>"#
-        ),
+    let controls = alternate_content(
+        requires,
+        r#"<controls><control shapeId="1025" name="Button 1"/></controls>"#,
     );
+    let sheet = entry_text(&book, "xl/worksheets/sheet2.xml")
+        .replace("<extLst>", &format!("{controls}<extLst>"));
     let book = with_part(&book, "xl/worksheets/sheet2.xml", &sheet);
     let options = EditOptions::new("book.xlsx");
     let outcome = embed_xlsx_chart(&book, "Data", at(3, 3), &sales_spec(), &options).unwrap();
@@ -319,7 +331,16 @@ fn a_drawing_goes_before_controls_in_alternate_content() {
 }
 
 #[test]
-fn a_drawing_in_alternate_content_takes_the_next_chart() {
+fn a_drawing_goes_before_controls_in_alternate_content() {
+    check_drawing_goes_before_controls(&["x14"]);
+}
+
+#[test]
+fn a_drawing_goes_before_controls_in_nested_alternate_content() {
+    check_drawing_goes_before_controls(&["x15", "x14"]);
+}
+
+fn check_drawing_takes_the_next_chart(requires: &[&str]) {
     let options = EditOptions::new("book.xlsx");
     let first = embed_xlsx_chart(
         &two_sheet_workbook(false),
@@ -334,9 +355,9 @@ fn a_drawing_in_alternate_content_takes_the_next_chart() {
     let start = sheet.find("<drawing ").unwrap();
     let end = start + sheet[start..].find("/>").unwrap() + 2;
     let wrapped = format!(
-        r#"{}<mc:AlternateContent {MC}><mc:Choice Requires="x14">{}</mc:Choice></mc:AlternateContent>{}"#,
+        "{}{}{}",
         &sheet[..start],
-        &sheet[start..end],
+        alternate_content(requires, &sheet[start..end]),
         &sheet[end..]
     );
     let first = with_part(&first, "xl/worksheets/sheet2.xml", &wrapped);
@@ -361,6 +382,16 @@ fn a_drawing_in_alternate_content_takes_the_next_chart() {
         bytes,
         "Data",
     );
+}
+
+#[test]
+fn a_drawing_in_alternate_content_takes_the_next_chart() {
+    check_drawing_takes_the_next_chart(&["x14"]);
+}
+
+#[test]
+fn a_drawing_in_nested_alternate_content_takes_the_next_chart() {
+    check_drawing_takes_the_next_chart(&["x15", "x14"]);
 }
 
 #[test]
