@@ -1,5 +1,6 @@
 use std::num::NonZeroU32;
 
+use weavon_archive::zip::{ArchiveLimits, ArchiveOverlay};
 use weavon_core::Limits;
 use weavon_core::locator::{Cell, ColNo, PageNo, RowNo};
 
@@ -85,7 +86,7 @@ fn a_chart_joins_a_slide_of_an_existing_deck() {
     let (cx, cy) = (side("cx"), side("cy"));
     let shapes = frames(&entry_text(bytes, "ppt/slides/slide2.xml"));
     assert_eq!(shapes.len(), 1);
-    assert_eq!(shapes[0].1, [cx / 12, cy / 6, cx * 10 / 12, cy * 2 / 3]);
+    assert_eq!(shapes[0].1, [cx / 12, cy / 6, cx / 12 * 10, cy / 3 * 2]);
     assert!(frames(&entry_text(bytes, "ppt/slides/slide1.xml")).is_empty());
     let chart = read_chart(&entry_text(bytes, "ppt/charts/chart1.xml"));
     assert_eq!(chart.title.as_deref(), Some("Sales"));
@@ -94,6 +95,28 @@ fn a_chart_joins_a_slide_of_an_existing_deck() {
         &embedded_workbook(bytes, "ppt/charts/chart1.xml"),
         "Sheet1",
     );
+}
+
+#[test]
+fn a_slide_size_past_the_range_of_u64_math_gives_a_clamped_frame() {
+    let deck = two_slide_deck();
+    let text = entry_text(&deck, "ppt/presentation.xml").replace(
+        r#"<p:sldSz cx="9144000""#,
+        r#"<p:sldSz cx="18446744073709551615""#,
+    );
+    assert!(text.contains("18446744073709551615"));
+    let mut overlay = ArchiveOverlay::open(&deck, ArchiveLimits::default()).unwrap();
+    overlay
+        .replace("ppt/presentation.xml", text.into_bytes())
+        .unwrap();
+    let deck = overlay.write().unwrap().bytes;
+    let options = EditOptions::new("deck.pptx");
+    let outcome = embed_pptx_chart(&deck, page(1), None, &sales_spec(), &options).unwrap();
+    let shapes = frames(&entry_text(outcome.bytes(), "ppt/slides/slide1.xml"));
+    let max = u64::from(u32::MAX);
+    let cy = 6_858_000;
+    assert_eq!(shapes.len(), 1);
+    assert_eq!(shapes[0].1, [max, cy / 6, max, cy / 3 * 2]);
 }
 
 #[test]

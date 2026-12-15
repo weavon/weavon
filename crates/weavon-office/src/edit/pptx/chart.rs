@@ -151,8 +151,8 @@ fn default_frame(presentation: &Tree<'_>) -> ChartFrame {
     ChartFrame::new(
         emu(cx / 12),
         emu(cy / 6),
-        positive(cx * 10 / 12),
-        positive(cy * 2 / 3),
+        positive(cx / 12 * 10),
+        positive(cy / 3 * 2),
     )
 }
 
