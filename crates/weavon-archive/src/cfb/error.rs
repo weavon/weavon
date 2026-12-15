@@ -1,0 +1,261 @@
+use std::fmt;
+
+use weavon_core::{Diagnostic, DiagnosticEntry};
+
+/// An error of [`CfbArchive`](super::CfbArchive).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum CfbError {
+    /// The input is larger than [`CfbLimits::max_input_bytes`](super::CfbLimits::max_input_bytes).
+    InputTooLarge {
+        /// The length of the input.
+        size: u64,
+        /// The limit.
+        limit: u64,
+    },
+    /// The input does not start with the compound file signature.
+    NotCompoundFile,
+    /// The header names a major version and a sector shift that MS-CFB does
+    /// not define together.
+    UnsupportedVersion {
+        /// The major version.
+        major: u16,
+        /// The sector shift.
+        sector_shift: u16,
+    },
+    /// The structure of the file breaks a rule of MS-CFB.
+    Malformed(CfbFault),
+    /// The directory has more entries than [`CfbLimits::max_entries`](super::CfbLimits::max_entries).
+    TooManyEntries {
+        /// The limit.
+        limit: usize,
+    },
+    /// The storages nest deeper than [`CfbLimits::max_depth`](super::CfbLimits::max_depth).
+    TooDeep {
+        /// The limit.
+        limit: usize,
+    },
+    /// The FAT or the mini FAT has more sectors than
+    /// [`CfbLimits::max_fat_sectors`](super::CfbLimits::max_fat_sectors).
+    TooManyFatSectors {
+        /// The limit.
+        limit: usize,
+    },
+    /// No entry has the path.
+    NotFound {
+        /// The path that the caller gave.
+        path: String,
+    },
+    /// The entry is a storage, so it has no bytes to read.
+    NotAStream {
+        /// The path of the entry.
+        path: String,
+    },
+    /// The stream is larger than [`CfbLimits::max_stream_bytes`](super::CfbLimits::max_stream_bytes).
+    StreamTooLarge {
+        /// The path of the stream.
+        path: String,
+        /// The size of the stream.
+        size: u64,
+        /// The limit.
+        limit: u64,
+    },
+    /// The streams read from one archive are larger in total than
+    /// [`CfbLimits::max_total_bytes`](super::CfbLimits::max_total_bytes).
+    TotalTooLarge {
+        /// The limit.
+        limit: u64,
+    },
+    /// The byte source failed to read.
+    Io {
+        /// The error of the source.
+        detail: String,
+    },
+    /// The writer of [`CfbArchive::read_stream_to_writer`](super::CfbArchive::read_stream_to_writer) failed.
+    Write {
+        /// The error of the writer.
+        detail: String,
+    },
+}
+
+/// A rule of MS-CFB that the file breaks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum CfbFault {
+    /// The file ends before the end of the header or of a sector that the
+    /// file needs.
+    Truncated,
+    /// The byte order mark of the header is not `0xFFFE`.
+    ByteOrder,
+    /// The mini sector shift of the header is not 6.
+    MiniSectorShift,
+    /// The mini stream cutoff of the header is not 4096.
+    MiniStreamCutoff,
+    /// The header names more FAT sectors than the file or the DIFAT holds.
+    FatCount,
+    /// A sector chain names a sector that the file or the table does not
+    /// hold, or a special value such as the free sector marker.
+    SectorOutOfRange {
+        /// The sector number.
+        sector: u32,
+    },
+    /// A sector chain reaches a sector a second time.
+    ChainLoop {
+        /// The sector that the chain reaches again.
+        sector: u32,
+    },
+    /// A sector chain ends before it holds the bytes of its stream.
+    ChainTooShort,
+    /// The first directory entry is not the root storage.
+    RootEntry,
+    /// The name of a directory entry has a length that is odd, zero, or
+    /// larger than the field, has no terminating null character, or holds a
+    /// slash.
+    EntryName {
+        /// The directory entry number.
+        id: u32,
+    },
+    /// The tree names a directory entry whose object type is not a storage
+    /// or a stream.
+    EntryKind {
+        /// The directory entry number.
+        id: u32,
+    },
+    /// The tree names a directory entry after the end of the directory.
+    EntryOutOfRange {
+        /// The directory entry number.
+        id: u32,
+    },
+    /// The tree reaches a directory entry a second time, through a cycle or
+    /// through two parents.
+    EntryRevisited {
+        /// The directory entry number.
+        id: u32,
+    },
+}
+
+impl fmt::Display for CfbFault {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            CfbFault::Truncated => f.write_str("the file ends before a sector that it needs"),
+            CfbFault::ByteOrder => f.write_str("the byte order mark is not 0xFFFE"),
+            CfbFault::MiniSectorShift => f.write_str("the mini sector shift is not 6"),
+            CfbFault::MiniStreamCutoff => f.write_str("the mini stream cutoff is not 4096"),
+            CfbFault::FatCount => {
+                f.write_str("the header names more FAT sectors than the file holds")
+            }
+            CfbFault::SectorOutOfRange { sector } => {
+                write!(
+                    f,
+                    "a sector chain names sector {sector}, which is not in the file"
+                )
+            }
+            CfbFault::ChainLoop { sector } => {
+                write!(f, "a sector chain reaches sector {sector} a second time")
+            }
+            CfbFault::ChainTooShort => {
+                f.write_str("a sector chain ends before the end of its stream")
+            }
+            CfbFault::RootEntry => f.write_str("the first directory entry is not the root"),
+            CfbFault::EntryName { id } => {
+                write!(f, "directory entry {id} has a name that is not valid")
+            }
+            CfbFault::EntryKind { id } => {
+                write!(f, "directory entry {id} is not a storage or a stream")
+            }
+            CfbFault::EntryOutOfRange { id } => {
+                write!(f, "the directory has no entry {id}")
+            }
+            CfbFault::EntryRevisited { id } => {
+                write!(f, "the directory tree reaches entry {id} a second time")
+            }
+        }
+    }
+}
+
+impl fmt::Display for CfbError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            CfbError::InputTooLarge { size, limit } => write!(
+                f,
+                "the compound file has {size} bytes, more than the limit of {limit}"
+            ),
+            CfbError::NotCompoundFile => {
+                f.write_str("the input does not start with the compound file signature")
+            }
+            CfbError::UnsupportedVersion {
+                major,
+                sector_shift,
+            } => write!(
+                f,
+                "the compound file has major version {major} and sector shift {sector_shift}, which MS-CFB does not define"
+            ),
+            CfbError::Malformed(fault) => {
+                write!(f, "the compound file is malformed because {fault}")
+            }
+            CfbError::TooManyEntries { limit } => write!(
+                f,
+                "the compound file has more directory entries than the limit of {limit}"
+            ),
+            CfbError::TooDeep { limit } => write!(
+                f,
+                "the storages of the compound file nest deeper than the limit of {limit}"
+            ),
+            CfbError::TooManyFatSectors { limit } => write!(
+                f,
+                "a sector table of the compound file has more sectors than the limit of {limit}"
+            ),
+            CfbError::NotFound { path } => write!(f, "the compound file has no entry '{path}'"),
+            CfbError::NotAStream { path } => {
+                write!(f, "the entry '{path}' of the compound file is not a stream")
+            }
+            CfbError::StreamTooLarge { path, size, limit } => write!(
+                f,
+                "the stream '{path}' has {size} bytes, more than the limit of {limit}"
+            ),
+            CfbError::TotalTooLarge { limit } => write!(
+                f,
+                "the streams read from the compound file pass the limit of {limit} bytes in total"
+            ),
+            CfbError::Io { detail } => write!(f, "the compound file cannot be read ({detail})"),
+            CfbError::Write { detail } => write!(f, "the stream cannot be written ({detail})"),
+        }
+    }
+}
+
+impl std::error::Error for CfbError {}
+
+impl From<CfbFault> for CfbError {
+    fn from(fault: CfbFault) -> Self {
+        CfbError::Malformed(fault)
+    }
+}
+
+impl CfbError {
+    /// Returns the stable diagnostic code of the error.
+    ///
+    /// Each limit error has the code `E_CFB_LIMIT`, and a failed read or
+    /// write has the code `E_IO`.
+    pub fn code(&self) -> &'static str {
+        match self {
+            CfbError::InputTooLarge { .. }
+            | CfbError::TooManyEntries { .. }
+            | CfbError::TooDeep { .. }
+            | CfbError::TooManyFatSectors { .. }
+            | CfbError::StreamTooLarge { .. }
+            | CfbError::TotalTooLarge { .. } => "E_CFB_LIMIT",
+            CfbError::NotCompoundFile => "E_CFB_NOT_COMPOUND_FILE",
+            CfbError::UnsupportedVersion { .. } => "E_CFB_UNSUPPORTED_VERSION",
+            CfbError::Malformed(_) => "E_CFB_MALFORMED",
+            CfbError::NotFound { .. } => "E_CFB_NOT_FOUND",
+            CfbError::NotAStream { .. } => "E_CFB_NOT_A_STREAM",
+            CfbError::Io { .. } | CfbError::Write { .. } => "E_IO",
+        }
+    }
+
+    /// Returns the error diagnostic of `docs/adr/0011-errors.md`. It has no
+    /// `loc`, because the reader does not know the path of the input.
+    pub fn to_diagnostic_entry(&self) -> DiagnosticEntry {
+        DiagnosticEntry::from(Diagnostic::error(self.code(), self.to_string()))
+    }
+}

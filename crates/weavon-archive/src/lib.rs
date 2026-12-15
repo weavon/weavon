@@ -8,6 +8,7 @@
 #![forbid(unsafe_code)]
 #![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
+pub mod cfb;
 mod cold_tables;
 pub mod fetch;
 pub mod image;
