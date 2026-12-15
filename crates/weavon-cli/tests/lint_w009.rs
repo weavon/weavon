@@ -296,14 +296,18 @@ fn lint_w009_reads_a_front_matter_bibliography_only_in_the_project_folder() {
     work.write("relative.md", &front("../secret.yaml"));
     work.write("absolute.md", &front(&secret.to_string_lossy()));
     work.write("read.md", &front("../outside.yaml"));
-    let mut docs = vec!["relative.md", "absolute.md", "read.md"];
     #[cfg(unix)]
     {
         std::os::unix::fs::symlink(&secret, work.project().join("link.yaml")).expect("symlink");
         work.write("link.md", &front("link.yaml"));
-        docs.push("link.md");
     }
-    for doc in docs {
+    for doc in [
+        "relative.md",
+        "absolute.md",
+        "read.md",
+        #[cfg(unix)]
+        "link.md",
+    ] {
         let run = work.run(&["lint", "--no-config", "--diagnostics=json", doc]);
         assert!(!run.stdout.contains("SECRET"), "{doc}: {}", run.stdout);
         let (code, findings) = work.lint(&["--no-config", doc]);
