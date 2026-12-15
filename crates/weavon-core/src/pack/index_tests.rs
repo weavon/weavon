@@ -170,6 +170,42 @@ fn an_index_with_a_schema_error_fails() {
         &|i| i["keys"][0]["valid_from"] = json!("2026-1-01"),
         "a bad date",
     );
+    for date in [
+        "9999-99-99",
+        "2026-02-29",
+        "2026-13-01",
+        "2026-00-10",
+        "2026-04-31",
+        "1900-02-29",
+    ] {
+        edit(
+            &|i| i["keys"][0]["valid_from"] = json!(date),
+            "a date not in the calendar",
+        );
+    }
+    for key in [
+        "01".to_owned() + &"00".repeat(31),
+        "00".repeat(32),
+        "ff".repeat(32),
+    ] {
+        edit(
+            &|i| i["keys"][0]["public_key"] = json!(key),
+            "a key of small order or not on the curve",
+        );
+    }
+    for url in [
+        "http://example.org/fonts.wvpk",
+        "https://",
+        "https://example.org/a b.wvpk",
+        "https://example.org/a\u{7}.wvpk",
+        "https://example.org/a\n",
+        "ftp://example.org/fonts.wvpk",
+    ] {
+        edit(
+            &|i| i["packs"][0]["url"] = json!(url),
+            "a URL that is not https",
+        );
+    }
     edit(&|i| i["keys"][0]["key_id"] = json!(""), "an empty key_id");
     edit(
         &|i| {
@@ -261,4 +297,13 @@ fn a_pack_hash_in_revoked_packs_is_refused() {
         PublicKey::from_hex(&index.keys[0].public_key.to_string()),
         Some(signer().public_key())
     );
+}
+
+#[test]
+fn a_leap_day_is_a_date_in_a_leap_year() {
+    for date in ["2028-02-29", "2000-02-29", "2026-12-31", "2026-04-30"] {
+        let mut index = index_json(1, &[]);
+        index["keys"][0]["valid_from"] = json!(date);
+        update(&index, None).unwrap_or_else(|error| panic!("{date}: {error:?}"));
+    }
 }

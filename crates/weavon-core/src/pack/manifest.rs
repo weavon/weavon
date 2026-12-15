@@ -2,15 +2,25 @@ use weavon_ast::json::JsonValue;
 
 use super::fields::{Object, first_repeat};
 use super::{PackError, PackKind, PackName};
+use crate::context::is_safe_media_segment;
 use crate::json::Json;
 use crate::revision::Sha256Digest;
 
-/// The SPDX identifiers that a licence expression of a pack can name.
+/// The SPDX identifiers that a licence expression of a data pack can name.
 ///
 /// They are the `allow` list of `deny.toml`, and `OFL-1.1` and `CC-BY-4.0`
 /// for fonts and data, by the data pack rule of `docs/adr/0004-seams.md`.
 /// An expression joins identifiers with `AND`, `OR` and parentheses, and
 /// each identifier of it must be on this list.
+///
+/// The table gives the rule of each kind of pack, by
+/// `docs/adr/0004-seams.md`.
+///
+/// | Kind | Identifiers | `WITH` |
+/// | --- | --- | --- |
+/// | `data` | this list | no |
+/// | `wasm` | this list and `MPL-2.0`, with a notice for each `MPL-2.0` file | no |
+/// | `executable` | each identifier in SPDX form except `NONE` and `NOASSERTION` | yes |
 pub const PERMITTED_LICENCES: &[&str] = &[
     "MIT",
     "Apache-2.0",
@@ -108,7 +118,7 @@ impl PackManifest {
         out
     }
 
-    pub(super) fn check(&self, payload_start: u64, pack_len: u64) -> Result<(), PackError> {
+    pub(super) fn check_metadata(&self) -> Result<(), PackError> {
         if self.version.is_empty() || self.key_id.is_empty() {
             return Err(PackError::InvalidManifest(
                 "The version and the key_id must not be empty.".to_owned(),
@@ -123,18 +133,21 @@ impl PackManifest {
             if !is_safe_path(&file.path) {
                 return Err(PackError::InvalidPath(file.path.clone()));
             }
-            if !is_permitted_licence(&file.licence) {
-                return Err(PackError::LicenceRefused {
-                    path: file.path.clone(),
-                    licence: file.licence.clone(),
-                });
-            }
+            check_licence(self.kind, file)?;
         }
-        if let Some(path) = first_repeat(self.files.iter().map(|file| file.path.as_str())) {
-            return Err(PackError::InvalidManifest(format!(
+        match first_repeat(self.files.iter().map(|file| file.path.as_str())) {
+            Some(path) => Err(PackError::InvalidManifest(format!(
                 "The path {path} occurs two times."
-            )));
+            ))),
+            None => Ok(()),
         }
+    }
+
+    pub(super) fn check_files_cover_payload_once(
+        &self,
+        payload_start: u64,
+        pack_len: u64,
+    ) -> Result<(), PackError> {
         let mut ranges = Vec::with_capacity(self.files.len());
         for file in &self.files {
             let end = file
@@ -145,29 +158,40 @@ impl PackManifest {
             ranges.push((file.offset, end, file.path.as_str()));
         }
         ranges.sort_unstable();
-        match ranges.windows(2).find(|pair| pair[0].1 > pair[1].0) {
-            Some(pair) => Err(PackError::OverlappingFiles {
-                first: pair[0].2.to_owned(),
-                second: pair[1].2.to_owned(),
-            }),
-            None => Ok(()),
+        let mut cursor = (payload_start, "");
+        for (offset, end, path) in ranges {
+            if offset < cursor.0 {
+                return Err(PackError::OverlappingFiles {
+                    first: cursor.1.to_owned(),
+                    second: path.to_owned(),
+                });
+            }
+            if offset > cursor.0 {
+                return Err(PackError::InvalidManifest(format!(
+                    "The bytes from offset {} to offset {offset} belong to no file.",
+                    cursor.0
+                )));
+            }
+            cursor = (end, path);
+        }
+        if cursor.0 == pack_len {
+            Ok(())
+        } else {
+            Err(PackError::InvalidManifest(format!(
+                "The bytes from offset {} to the end of the pack belong to no file.",
+                cursor.0
+            )))
         }
     }
 }
 
 impl PackFileEntry {
-    pub(super) fn unplaced(
-        path: String,
-        size: u64,
-        sha256: Sha256Digest,
-        licence: String,
-        notice: String,
-    ) -> Self {
+    pub(super) fn unplaced(path: String, licence: String, notice: String) -> Self {
         PackFileEntry {
             path,
             offset: 0,
-            size,
-            sha256,
+            size: 0,
+            sha256: Sha256Digest::from_bytes([0; 32]),
             licence,
             notice,
         }
@@ -199,10 +223,7 @@ impl PackFileEntry {
 }
 
 fn is_safe_path(path: &str) -> bool {
-    !path.is_empty()
-        && !path.contains(['\\', ':'])
-        && !path.chars().any(char::is_control)
-        && path.split('/').all(|part| !matches!(part, "" | "." | ".."))
+    !path.chars().any(char::is_control) && path.split('/').all(is_safe_media_segment)
 }
 
 fn is_target_triple(target: &str) -> bool {
@@ -216,35 +237,107 @@ fn is_target_triple(target: &str) -> bool {
         })
 }
 
-fn is_permitted_licence(expression: &str) -> bool {
+const MPL: &str = "MPL-2.0";
+
+fn check_licence(kind: PackKind, file: &PackFileEntry) -> Result<(), PackError> {
+    let permitted = |id: &str| match kind {
+        PackKind::Data => PERMITTED_LICENCES.contains(&id),
+        PackKind::Wasm => PERMITTED_LICENCES.contains(&id) || id == MPL,
+        PackKind::Executable => true,
+    };
+    let ids = licence_ids(&file.licence, kind)
+        .filter(|ids| ids.iter().all(|id| permitted(id)))
+        .ok_or_else(|| PackError::LicenceRefused {
+            path: file.path.clone(),
+            licence: file.licence.clone(),
+        })?;
+    if kind == PackKind::Wasm && ids.iter().any(|id| id == MPL) && file.notice.trim().is_empty() {
+        return Err(PackError::MissingNotice(file.path.clone()));
+    }
+    Ok(())
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Next {
+    Operand,
+    OperatorOrWith,
+    Exception,
+    Operator,
+}
+
+fn licence_ids(expression: &str, kind: PackKind) -> Option<Vec<String>> {
     let spaced = expression.replace('(', " ( ").replace(')', " ) ");
-    let mut operand_next = true;
+    let mut ids = Vec::new();
+    let mut next = Next::Operand;
     let mut depth = 0usize;
     for token in spaced.split_ascii_whitespace() {
-        match token {
-            "(" if operand_next => depth += 1,
-            ")" if !operand_next && depth > 0 => depth -= 1,
-            "AND" | "OR" if !operand_next => operand_next = true,
-            id if operand_next && PERMITTED_LICENCES.contains(&id) => operand_next = false,
-            _ => return false,
-        }
+        next = match (next, token) {
+            (Next::Operand, "(") => {
+                depth += 1;
+                Next::Operand
+            }
+            (Next::OperatorOrWith | Next::Operator, ")") if depth > 0 => {
+                depth -= 1;
+                Next::Operator
+            }
+            (Next::OperatorOrWith | Next::Operator, "AND" | "OR") => Next::Operand,
+            (Next::OperatorOrWith, "WITH") if kind == PackKind::Executable => Next::Exception,
+            (Next::Operand, id) if is_spdx_id(id) => {
+                ids.push(id.to_owned());
+                Next::OperatorOrWith
+            }
+            (Next::Exception, id) if is_spdx_id(id) => Next::Operator,
+            _ => return None,
+        };
     }
-    !operand_next && depth == 0
+    (matches!(next, Next::OperatorOrWith | Next::Operator) && depth == 0).then_some(ids)
+}
+
+fn is_spdx_id(token: &str) -> bool {
+    let id = token.strip_suffix('+').unwrap_or(token);
+    !id.is_empty()
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.'))
+        && !["AND", "OR", "WITH", "NONE", "NOASSERTION"]
+            .iter()
+            .any(|word| id.eq_ignore_ascii_case(word))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{is_permitted_licence, is_safe_path};
+    use super::{PackFileEntry, check_licence, is_safe_path};
+    use crate::pack::{PackError, PackKind, PackName};
 
     #[test]
-    fn a_licence_expression_names_only_permitted_licences() {
+    fn a_pack_name_is_never_a_windows_device_name() {
+        for device in ["con", "nul", "aux", "prn", "com1", "lpt9"] {
+            assert!(
+                matches!(PackName::new(device), Err(PackError::InvalidName(_))),
+                "{device}"
+            );
+        }
+        for name in ["console", "com10", "nul-fonts", "lpt"] {
+            PackName::new(name).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_licence_expression_names_only_the_licences_of_its_kind() {
+        let refused = |kind: PackKind, licence: &str, notice: &str| {
+            let file =
+                PackFileEntry::unplaced("a".to_owned(), licence.to_owned(), notice.to_owned());
+            check_licence(kind, &file).err()
+        };
         for good in [
             "MIT",
             "MIT OR Apache-2.0",
             "(MIT OR Apache-2.0) AND OFL-1.1",
             "CC0-1.0 AND (Zlib)",
         ] {
-            assert!(is_permitted_licence(good), "{good}");
+            for kind in [PackKind::Data, PackKind::Wasm, PackKind::Executable] {
+                assert!(refused(kind, good, "").is_none(), "{kind:?} {good}");
+            }
         }
         for bad in [
             "",
@@ -263,17 +356,75 @@ mod tests {
             "MIT)",
             "()",
         ] {
-            assert!(!is_permitted_licence(bad), "{bad}");
+            assert!(
+                matches!(
+                    refused(PackKind::Data, bad, "n"),
+                    Some(PackError::LicenceRefused { .. })
+                ),
+                "{bad}"
+            );
+        }
+        assert!(refused(PackKind::Wasm, "MPL-2.0 OR MIT", "The MPL-2.0 notice").is_none());
+        assert!(matches!(
+            refused(PackKind::Wasm, "MPL-2.0", " "),
+            Some(PackError::MissingNotice(_))
+        ));
+        for good in [
+            "Apache-2.0+",
+            "Apache-2.0 WITH LLVM-exception",
+            "LicenseRef-Vendor",
+            "GPL-3.0-only",
+        ] {
+            assert!(refused(PackKind::Executable, good, "").is_none(), "{good}");
+        }
+        for bad in [
+            "",
+            "NONE",
+            "NoAssertion",
+            "MIT WITH",
+            "WITH MIT",
+            "MIT WITH A WITH B",
+            "(MIT) WITH A",
+            "MIT/BSD",
+            "MIT and BSD",
+        ] {
+            assert!(refused(PackKind::Executable, bad, "").is_some(), "{bad}");
         }
     }
 
     #[test]
     fn a_path_is_relative_with_no_dot_parts() {
-        for good in ["a", "fonts/a.ttf", "a/b/c.d", "..a/b.."] {
+        for good in [
+            "a",
+            "fonts/a.ttf",
+            "a/b/c.d",
+            "..a/b",
+            "a/console.txt",
+            "com10",
+        ] {
             assert!(is_safe_path(good), "{good}");
         }
         for bad in [
-            "", "/abs", "a/", "a//b", "../a", "a/../b", "./a", "a/.", "a\\b", "C:a", "a\0b", "a\nb",
+            "",
+            "/abs",
+            "a/",
+            "a//b",
+            "../a",
+            "a/../b",
+            "./a",
+            "a/.",
+            "a\\b",
+            "C:a",
+            "a\0b",
+            "a\nb",
+            "a\u{85}b",
+            "CON",
+            "a/nul.txt",
+            "aux/b",
+            "a/b.",
+            "a/b ",
+            "..a/b..",
+            "lpt9.ttf",
         ] {
             assert!(!is_safe_path(bad), "{bad:?}");
         }

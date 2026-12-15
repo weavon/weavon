@@ -1,3 +1,5 @@
+use std::sync::atomic::{AtomicUsize, Ordering};
+
 use serde_json::{Value, json};
 
 use super::test_support::{
@@ -8,7 +10,7 @@ use super::{
     PACK_DOMAIN, PackBuilder, PackError, PackIndex, PackKind, PackLimits, READ_CHUNK, SigningKey,
     verify_pack,
 };
-use crate::byte_source::{BoundedByteSource, SliceSource};
+use crate::byte_source::{BoundedByteSource, ByteSource, SliceSource};
 use crate::revision::Sha256Digest;
 
 const RAW_MANIFEST_LEN: usize = 4096;
@@ -22,11 +24,15 @@ fn raw_text_pack(manifest: &str, payload: &[u8], key: &SigningKey) -> Vec<u8> {
     let mut json = manifest.as_bytes().to_vec();
     assert!(json.len() <= RAW_MANIFEST_LEN);
     json.resize(RAW_MANIFEST_LEN, b' ');
+    framed(&json, payload, key)
+}
+
+fn framed(manifest: &[u8], payload: &[u8], key: &SigningKey) -> Vec<u8> {
     let mut pack = b"WVPK".to_vec();
     pack.extend_from_slice(&1u16.to_le_bytes());
-    pack.extend_from_slice(&(RAW_MANIFEST_LEN as u32).to_le_bytes());
-    pack.extend_from_slice(&json);
-    pack.extend_from_slice(&key.sign_with_domain(PACK_DOMAIN, &json).to_bytes());
+    pack.extend_from_slice(&u32::try_from(manifest.len()).unwrap().to_le_bytes());
+    pack.extend_from_slice(manifest);
+    pack.extend_from_slice(&key.sign_with_domain(PACK_DOMAIN, manifest).to_bytes());
     pack.extend_from_slice(payload);
     pack
 }
@@ -247,7 +253,7 @@ fn files_must_lie_after_the_signature_inside_the_pack_and_apart() {
             "overlap",
         ),
         (
-            vec![entry("a", 4, b"ef", "MIT"), entry("b", 3, b"def", "MIT")],
+            vec![entry("a", 3, b"def", "MIT"), entry("b", 0, b"abcd", "MIT")],
             "overlap",
         ),
     ];
@@ -291,7 +297,19 @@ fn files_must_lie_after_the_signature_inside_the_pack_and_apart() {
 
 #[test]
 fn an_unsafe_or_repeated_path_fails() {
-    for path in ["../a", "/abs", "a\\b", "a/../b", "a//b", "C:a", ""] {
+    for path in [
+        "../a",
+        "/abs",
+        "a\\b",
+        "a/../b",
+        "a//b",
+        "C:a",
+        "",
+        "CON",
+        "a/nul.txt",
+        "a/b.",
+        "a/b ",
+    ] {
         let files = vec![entry(path, 0, b"x", "MIT")];
         let result = check(&raw_pack(&manifest("data", files), b"x", &signer()));
         assert!(
@@ -510,4 +528,278 @@ fn each_error_has_its_stable_code() {
         assert_eq!(entry.diagnostic().code, code);
         assert_eq!(entry.diagnostic().message, error.to_string());
     }
+}
+
+#[test]
+fn a_byte_after_a_revoked_pack_does_not_hide_the_pack() {
+    let pack = data_pack("fonts", &[("a.txt", b"alpha")]);
+    let mut index = index_json(1, &[]);
+    index["revoked_packs"] = json!([Sha256Digest::of(&pack).to_string()]);
+    let index = verified_index(&index);
+    let longer = [pack.as_slice(), &[0]].concat();
+    let result = verify_pack(
+        &SliceSource(longer.as_slice()),
+        &index,
+        None,
+        &PackLimits::default(),
+    );
+    assert!(
+        matches!(result, Err(PackError::InvalidManifest(_))),
+        "{result:?}"
+    );
+}
+
+#[test]
+fn each_byte_after_the_signature_belongs_to_a_file() {
+    let cases = [
+        (
+            vec![entry("a", 1, b"a", "MIT")],
+            &b"xa"[..],
+            "a gap before the first file",
+        ),
+        (
+            vec![entry("a", 0, b"a", "MIT"), entry("b", 2, b"b", "MIT")],
+            b"axb",
+            "a gap between two files",
+        ),
+        (
+            vec![entry("a", 0, b"a", "MIT")],
+            b"ax",
+            "a byte after the last file",
+        ),
+        (vec![], b"x", "a byte and no file"),
+    ];
+    for (files, payload, what) in cases {
+        let result = check(&raw_pack(&manifest("data", files), payload, &signer()));
+        assert!(
+            matches!(result, Err(PackError::InvalidManifest(_))),
+            "{what}: {result:?}"
+        );
+    }
+    let empty_files = vec![
+        entry("a", 0, b"", "MIT"),
+        entry("b", 0, b"ab", "MIT"),
+        entry("c", 2, b"", "MIT"),
+    ];
+    check(&raw_pack(&manifest("data", empty_files), b"ab", &signer())).unwrap();
+}
+
+#[test]
+fn an_unsigned_manifest_gets_no_json_parse_before_the_signature_check() {
+    let mut bomb = format!(r#"{{"key_id":"{KEY_ID}","x":["#);
+    bomb.push_str(&"0,".repeat(2 << 20));
+    bomb.push_str(r#"0],"x":0}"#);
+    let unsigned = framed(bomb.as_bytes(), b"", &SigningKey::from_seed([8; 32]));
+    let result = check(&unsigned);
+    assert!(matches!(result, Err(PackError::BadSignature)), "{result:?}");
+}
+
+#[test]
+fn a_signed_manifest_has_a_limit_of_json_values_from_the_file_limit() {
+    let mut text = manifest("data", vec![]);
+    text["x"] = json!(vec![0; 200]);
+    let pack = raw_pack(&text, b"", &signer());
+    let limits = PackLimits {
+        max_files: 1,
+        ..PackLimits::default()
+    };
+    let result = verify_pack(&SliceSource(pack.as_slice()), &empty_index(), None, &limits);
+    assert!(
+        matches!(result, Err(PackError::InvalidManifest(_))),
+        "{result:?}"
+    );
+    check(&pack).unwrap();
+}
+
+#[test]
+fn the_key_id_comes_from_the_top_level_object_with_its_escapes_decoded() {
+    let text = |key_id: &str| {
+        format!(r#"{{"name":"fonts","version":"1","kind":"data",{key_id},"files":[]}}"#)
+    };
+    for key_id in [
+        format!(r#""meta":{{"key_id":"other","list":[{{"key_id":7}}]}},"key_id":"{KEY_ID}""#),
+        format!(r#""\u006bey_id":"{KEY_ID}""#),
+        r#""key_id":"\u0073igner-a""#.to_owned(),
+    ] {
+        let verified = check(&raw_text_pack(&text(&key_id), b"", &signer()))
+            .unwrap_or_else(|error| panic!("{key_id}: {error:?}"));
+        assert_eq!(verified.manifest().key_id, KEY_ID);
+    }
+}
+
+#[test]
+fn a_repeated_missing_or_non_string_key_id_fails_before_the_signature_check() {
+    let other_key = SigningKey::from_seed([8; 32]);
+    for (text, what) in [
+        (
+            format!(r#"{{"key_id":"{KEY_ID}","\u006bey_id":"{KEY_ID}","files":[]}}"#),
+            "a plain and an escaped key_id",
+        ),
+        (r#"{"files":[]}"#.to_owned(), "no key_id"),
+        (r#"{"key_id":7,"files":[]}"#.to_owned(), "a number"),
+        (r#"{"key_id":null}"#.to_owned(), "null"),
+        (format!(r#"["key_id","{KEY_ID}"]"#), "an array"),
+        (
+            format!(r#"{{"key_id":"{KEY_ID}","x":[1,]}}"#),
+            "a syntax error",
+        ),
+        (
+            format!(r#"{{"key_id":"{KEY_ID}","x":"\ud800"}}"#),
+            "a lone surrogate",
+        ),
+    ] {
+        let result = check(&raw_text_pack(&text, b"", &other_key));
+        assert!(
+            matches!(result, Err(PackError::InvalidManifest(_))),
+            "{what}: {result:?}"
+        );
+    }
+}
+
+#[test]
+fn the_index_entry_must_name_the_pack_of_the_manifest() {
+    let pack = data_pack("fonts", &[("a.txt", b"alpha")]);
+    let mut other_version = index_json(1, &[("fonts", &pack)]);
+    other_version["packs"][0]["version"] = json!("2.0.0");
+    let mut other_kind = index_json(1, &[("fonts", &pack)]);
+    other_kind["packs"][0]["kind"] = json!("wasm");
+    let other_name = index_json(1, &[("other", &pack)]);
+    for (index, listed) in [
+        (other_name, "other"),
+        (other_version, "fonts"),
+        (other_kind, "fonts"),
+    ] {
+        let index = verified_index(&index);
+        let result = verify_pack(
+            &SliceSource(pack.as_slice()),
+            &index,
+            index.pack(&name(listed)),
+            &PackLimits::default(),
+        );
+        assert!(
+            matches!(result, Err(PackError::InvalidManifest(_))),
+            "{result:?}"
+        );
+    }
+}
+
+#[test]
+fn each_pack_kind_has_its_licence_rule() {
+    let pack = |kind: &str, licence: &str, notice: &str| {
+        let mut file = entry("a", 0, b"x", licence);
+        file["notice"] = json!(notice);
+        let mut text = manifest(kind, vec![file]);
+        if kind == "executable" {
+            text["target"] = json!("x86_64-unknown-linux-gnu");
+        }
+        raw_pack(&text, b"x", &signer())
+    };
+    let mpl_notice = "This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. The source is at https://example.org/src.";
+    for (kind, licence, notice) in [
+        ("wasm", "MPL-2.0", mpl_notice),
+        ("wasm", "MIT OR MPL-2.0", mpl_notice),
+        ("wasm", "MIT", ""),
+        ("executable", "BSD-3-Clause", ""),
+        ("executable", "Apache-2.0 WITH LLVM-exception", ""),
+        (
+            "executable",
+            "(GPL-2.0-or-later WITH Classpath-exception-2.0) OR MIT",
+            "",
+        ),
+        ("executable", "LicenseRef-Vendor", ""),
+    ] {
+        check(&pack(kind, licence, notice))
+            .unwrap_or_else(|error| panic!("{kind} {licence:?}: {error:?}"));
+    }
+    for (kind, licence) in [
+        ("data", "MPL-2.0"),
+        ("data", "GPL-3.0-only"),
+        ("wasm", "GPL-3.0-only"),
+        ("wasm", "LGPL-2.1-only"),
+        ("wasm", "Apache-2.0 WITH LLVM-exception"),
+        ("executable", ""),
+        ("executable", "NONE"),
+        ("executable", "noassertion"),
+        ("executable", "MIT AND"),
+        ("executable", "MIT WITH"),
+        ("executable", "(MIT) WITH LLVM-exception"),
+        ("executable", "MIT/BSD"),
+    ] {
+        let result = check(&pack(kind, licence, mpl_notice));
+        assert!(
+            matches!(result, Err(PackError::LicenceRefused { .. })),
+            "{kind} {licence:?}: {result:?}"
+        );
+    }
+    for notice in ["", "  "] {
+        let result = check(&pack("wasm", "MPL-2.0", notice));
+        assert!(
+            matches!(result, Err(PackError::MissingNotice(_))),
+            "{notice:?}: {result:?}"
+        );
+    }
+}
+
+#[test]
+fn the_builder_checks_the_manifest_before_it_reads_a_file() {
+    let file = CountingByteSource::new(SliceSource(&b"x"[..]));
+    let cases = [
+        PackBuilder::new(name("p"), "1", PackKind::Data, KEY_ID).file("../x", "MIT", "", &file),
+        PackBuilder::new(name("p"), "1", PackKind::Data, KEY_ID).file(
+            "x",
+            "GPL-3.0-only",
+            "",
+            &file,
+        ),
+        PackBuilder::new(name("p"), "", PackKind::Data, KEY_ID).file("x", "MIT", "", &file),
+        PackBuilder::new(name("p"), "1", PackKind::Executable, KEY_ID).file("x", "MIT", "", &file),
+    ];
+    for builder in cases {
+        assert!(builder.write_to(&signer(), &mut Vec::new()).is_err());
+    }
+    assert_eq!(file.bytes_read(), 0);
+}
+
+struct ChangesAfterOneRead {
+    reads: AtomicUsize,
+}
+
+impl ByteSource for ChangesAfterOneRead {
+    fn len(&self) -> u64 {
+        3
+    }
+
+    fn read_at(&self, _offset: u64, buf: &mut [u8]) -> std::io::Result<usize> {
+        let fill = if self.reads.fetch_add(1, Ordering::Relaxed) == 0 {
+            b'a'
+        } else {
+            b'b'
+        };
+        let count = buf.len().min(3);
+        buf[..count].fill(fill);
+        Ok(count)
+    }
+}
+
+#[test]
+fn a_file_that_changes_during_the_build_fails_the_build() {
+    let file = ChangesAfterOneRead {
+        reads: AtomicUsize::new(0),
+    };
+    let builder =
+        PackBuilder::new(name("p"), "1", PackKind::Data, KEY_ID).file("x", "MIT", "", &file);
+    let result = builder.write_to(&signer(), &mut Vec::new());
+    assert!(
+        matches!(result, Err(PackError::FileHashMismatch(ref path)) if path == "x"),
+        "{result:?}"
+    );
+}
+
+#[test]
+fn an_io_error_message_is_one_sentence() {
+    let error = PackError::Io(std::io::ErrorKind::NotFound.into());
+    assert_eq!(
+        error.to_string(),
+        "A pack read or write failed (entity not found)."
+    );
 }

@@ -3,18 +3,25 @@
     reason = "`FsPackStore` is the native file system adapter of the pack store and writes, renames and deletes the files of its folder"
 )]
 
-use std::fs::{self, OpenOptions};
+use std::collections::hash_map::RandomState;
+use std::fs::{self, File};
+use std::hash::{BuildHasher, Hasher};
 use std::io::{self, Read};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::file_source::FileByteSource;
 use crate::byte_source::ByteSource;
-use crate::pack::{PackName, PackStore};
+use crate::pack::{PackName, PackStore, StagedPack};
 
-/// A pack folder on the native file system. It keeps the pack `NAME` in
-/// the file `NAME.wvpk` and a download in `NAME.wvpk.tmp`, and renames the
-/// download in one atomic step, by rule 12 of
+/// A pack folder on the native file system, by rules 12 and 13 of
 /// `docs/adr/0013-pack-signatures.md`.
+///
+/// The store keeps the pack `NAME` in the file `NAME.wvpk`. It writes each
+/// download to a new file `NAME.wvpk.PID.COUNT.RANDOM.tmp` that no other
+/// install names, and renames that file in one atomic step. It refuses a
+/// folder that is a symbolic link. On Unix it writes, renames and deletes
+/// through a handle of the folder, and syncs the folder after a rename.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FsPackStore {
     dir: PathBuf,
@@ -29,16 +36,39 @@ impl FsPackStore {
 
     /// Returns the path of the installed pack `name`.
     pub fn pack_path(&self, name: &PackName) -> PathBuf {
-        self.dir.join(format!("{name}.wvpk"))
+        self.dir.join(installed_name(name))
     }
 
-    fn tmp_path(&self, name: &PackName) -> PathBuf {
-        self.dir.join(format!("{name}.wvpk.tmp"))
+    fn folder(&self) -> io::Result<Option<Folder>> {
+        match Folder::open(&self.dir) {
+            Ok(folder) => Ok(Some(folder)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error),
+        }
     }
+}
+
+fn installed_name(name: &PackName) -> String {
+    format!("{name}.wvpk")
+}
+
+fn unique_tmp_name(name: &PackName) -> String {
+    static COUNT: AtomicU64 = AtomicU64::new(0);
+    let count = COUNT.fetch_add(1, Ordering::Relaxed);
+    let mut random = RandomState::new().build_hasher();
+    random.write_u64(count);
+    format!(
+        "{name}.wvpk.{}.{count}.{:016x}.tmp",
+        std::process::id(),
+        random.finish()
+    )
 }
 
 impl PackStore for FsPackStore {
     fn open_installed(&self, name: &PackName) -> io::Result<Option<Box<dyn ByteSource>>> {
+        if self.folder()?.is_none() {
+            return Ok(None);
+        }
         match FileByteSource::open(&self.pack_path(name)) {
             Ok(source) => Ok(Some(Box::new(source))),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
@@ -46,40 +76,151 @@ impl PackStore for FsPackStore {
         }
     }
 
-    fn remove_tmp(&self, name: &PackName) -> io::Result<()> {
-        match fs::remove_file(self.tmp_path(name)) {
+    fn remove_stale_tmp(&self, name: &PackName) -> io::Result<()> {
+        let Some(folder) = self.folder()? else {
+            return Ok(());
+        };
+        let prefix = format!("{name}.wvpk.");
+        for entry in fs::read_dir(&self.dir)? {
+            if let Some(file_name) = entry?.file_name().to_str()
+                && file_name.starts_with(&prefix)
+                && file_name.ends_with(".tmp")
+            {
+                folder.remove(file_name)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn write_tmp(&self, name: &PackName, download: &mut dyn Read) -> io::Result<StagedPack> {
+        fs::create_dir_all(&self.dir)?;
+        let folder = Folder::open(&self.dir)?;
+        let tmp_name = unique_tmp_name(name);
+        let mut file = folder.create(&tmp_name)?;
+        let written = io::copy(download, &mut file)
+            .and_then(|_| file.sync_all())
+            .and_then(|()| FileByteSource::from_file(file));
+        match written {
+            Ok(source) => Ok(StagedPack::new(tmp_name, Box::new(source))),
+            Err(error) => {
+                let _ = folder.remove(&tmp_name);
+                Err(error)
+            }
+        }
+    }
+
+    fn commit_tmp(&self, name: &PackName, staged: StagedPack) -> io::Result<()> {
+        let tmp_name = staged.into_tmp_name();
+        Folder::open(&self.dir)?.rename(&tmp_name, &installed_name(name))
+    }
+
+    fn remove_tmp(&self, staged: StagedPack) -> io::Result<()> {
+        let tmp_name = staged.into_tmp_name();
+        match self.folder()? {
+            Some(folder) => folder.remove(&tmp_name),
+            None => Ok(()),
+        }
+    }
+}
+
+#[cfg(unix)]
+struct Folder(File);
+
+#[cfg(unix)]
+impl Folder {
+    fn open(dir: &Path) -> io::Result<Folder> {
+        use nix::fcntl::{OFlag, open};
+        use nix::sys::stat::Mode;
+        let flags = OFlag::O_RDONLY | OFlag::O_DIRECTORY | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC;
+        Ok(Folder(File::from(open(dir, flags, Mode::empty())?)))
+    }
+
+    fn create(&self, file_name: &str) -> io::Result<File> {
+        use nix::fcntl::{OFlag, openat};
+        use nix::sys::stat::Mode;
+        let flags =
+            OFlag::O_RDWR | OFlag::O_CREAT | OFlag::O_EXCL | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC;
+        let fd = openat(&self.0, file_name, flags, Mode::from_bits_truncate(0o666))?;
+        Ok(File::from(fd))
+    }
+
+    fn remove(&self, file_name: &str) -> io::Result<()> {
+        use nix::errno::Errno;
+        use nix::unistd::{UnlinkatFlags, unlinkat};
+        match unlinkat(&self.0, file_name, UnlinkatFlags::NoRemoveDir) {
+            Ok(()) | Err(Errno::ENOENT) => Ok(()),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    fn rename(&self, from: &str, to: &str) -> io::Result<()> {
+        nix::fcntl::renameat(&self.0, from, &self.0, to)?;
+        self.0.sync_all()
+    }
+}
+
+#[cfg(windows)]
+struct Folder(PathBuf);
+
+#[cfg(windows)]
+impl Folder {
+    fn open(dir: &Path) -> io::Result<Folder> {
+        let meta = fs::symlink_metadata(dir)?;
+        if meta.file_type().is_symlink() || !meta.is_dir() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!(
+                    "{}: the pack folder is a symbolic link or not a folder",
+                    dir.display()
+                ),
+            ));
+        }
+        Ok(Folder(dir.to_path_buf()))
+    }
+
+    fn create(&self, file_name: &str) -> io::Result<File> {
+        fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .open(self.0.join(file_name))
+    }
+
+    fn remove(&self, file_name: &str) -> io::Result<()> {
+        match fs::remove_file(self.0.join(file_name)) {
             Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
             _ => Ok(()),
         }
     }
 
-    fn write_tmp(
-        &self,
-        name: &PackName,
-        download: &mut dyn Read,
-    ) -> io::Result<Box<dyn ByteSource>> {
-        fs::create_dir_all(&self.dir)?;
-        let mut file = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create_new(true)
-            .open(self.tmp_path(name))?;
-        io::copy(download, &mut file)?;
-        file.sync_all()?;
-        Ok(Box::new(FileByteSource::from_file(file)?))
-    }
-
-    fn commit_tmp(&self, name: &PackName) -> io::Result<()> {
-        fs::rename(self.tmp_path(name), self.pack_path(name))
+    fn rename(&self, from: &str, to: &str) -> io::Result<()> {
+        fs::rename(self.0.join(from), self.0.join(to))
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::io::{self, Read};
+    use std::path::{Path, PathBuf};
+    use std::sync::mpsc::{self, Receiver, Sender};
+    use std::time::Duration;
+
     use super::FsPackStore;
+    use crate::byte_source::SliceSource;
+    use crate::context::FileByteSource;
     use crate::pack::test_support::{data_pack, index_json, name, verified_index};
-    use crate::pack::{InstallOutcome, PackError, PackLimits, install_pack};
-    use std::path::PathBuf;
+    use crate::pack::{InstallOutcome, PackError, PackLimits, install_pack, verify_pack};
+
+    const WAIT: Duration = Duration::from_secs(20);
+
+    fn file_names(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    }
 
     fn temp_dir(test: &str) -> PathBuf {
         let dir =
@@ -181,6 +322,164 @@ mod tests {
         );
         assert_eq!(std::fs::read(dir.join("fonts.wvpk")).unwrap(), old);
         assert!(!dir.join("fonts.wvpk.tmp").exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn an_install_deletes_each_tmp_file_of_its_pack_from_an_earlier_run() {
+        let dir = temp_dir("stale");
+        std::fs::create_dir_all(&dir).unwrap();
+        for stale in [
+            "fonts.wvpk.tmp",
+            "fonts.wvpk.77.0.0123456789abcdef.tmp",
+            "other.wvpk.tmp",
+        ] {
+            std::fs::write(dir.join(stale), b"WVPK half a download").unwrap();
+        }
+        let pack = data_pack("fonts", &[("a.txt", b"alpha")]);
+        let index = verified_index(&index_json(1, &[("fonts", &pack)]));
+        let outcome = install_pack(
+            &FsPackStore::new(&dir),
+            &index,
+            &name("fonts"),
+            &mut pack.as_slice(),
+            &PackLimits::default(),
+        )
+        .unwrap();
+        assert!(matches!(outcome, InstallOutcome::Installed(_)));
+        assert_eq!(file_names(&dir), ["fonts.wvpk", "other.wvpk.tmp"]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_store_refuses_a_symbolic_link_at_its_folder() {
+        let dir = temp_dir("link");
+        let real = dir.join("real");
+        std::fs::create_dir_all(&real).unwrap();
+        let link = dir.join("link");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let pack = data_pack("fonts", &[("a.txt", b"alpha")]);
+        let index = verified_index(&index_json(1, &[("fonts", &pack)]));
+        let error = install_pack(
+            &FsPackStore::new(&link),
+            &index,
+            &name("fonts"),
+            &mut pack.as_slice(),
+            &PackLimits::default(),
+        )
+        .unwrap_err();
+        assert!(matches!(error, PackError::Io(_)), "{error:?}");
+        assert!(file_names(&real).is_empty());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    struct StartOtherAtEnd<'a> {
+        bytes: &'a [u8],
+        start_other: Option<Sender<()>>,
+        other_wrote: Receiver<()>,
+        other_was_writing: bool,
+    }
+
+    impl Read for StartOtherAtEnd<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            if self.bytes.is_empty() {
+                if let Some(start) = self.start_other.take() {
+                    start.send(()).unwrap();
+                    self.other_was_writing = self.other_wrote.recv_timeout(WAIT).is_ok();
+                }
+                return Ok(0);
+            }
+            self.bytes.read(buf)
+        }
+    }
+
+    struct HalfThenWait {
+        half: Vec<u8>,
+        wrote: Sender<()>,
+        release: Receiver<()>,
+    }
+
+    impl Read for HalfThenWait {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            if self.half.is_empty() {
+                let _ = self.wrote.send(());
+                let _ = self.release.recv_timeout(WAIT);
+                return Ok(0);
+            }
+            let count = self.half.as_slice().read(buf)?;
+            self.half.drain(..count);
+            Ok(count)
+        }
+    }
+
+    #[test]
+    fn a_second_install_during_the_first_never_commits_a_partial_download() {
+        let dir = temp_dir("race");
+        let store = FsPackStore::new(&dir);
+        let pack = data_pack("fonts", &[("a.txt", b"alpha")]);
+        let index = verified_index(&index_json(1, &[("fonts", &pack)]));
+        let limits = PackLimits::default();
+        let (start_b, b_may_start) = mpsc::channel();
+        let (b_wrote, half_written) = mpsc::channel();
+        let (release_b, b_released) = mpsc::channel();
+        let b = std::thread::spawn({
+            let (store, index, half) = (
+                store.clone(),
+                index.clone(),
+                pack[..pack.len() / 2].to_vec(),
+            );
+            move || {
+                b_may_start.recv_timeout(WAIT).unwrap();
+                let mut download = HalfThenWait {
+                    half,
+                    wrote: b_wrote,
+                    release: b_released,
+                };
+                install_pack(&store, &index, &name("fonts"), &mut download, &limits)
+            }
+        });
+        let mut download = StartOtherAtEnd {
+            bytes: &pack,
+            start_other: Some(start_b),
+            other_wrote: half_written,
+            other_was_writing: false,
+        };
+        let a = install_pack(&store, &index, &name("fonts"), &mut download, &limits);
+        release_b.send(()).unwrap();
+        let b = b.join().unwrap();
+        assert!(download.other_was_writing);
+        assert!(b.is_err(), "{b:?}");
+        let installed = dir.join("fonts.wvpk");
+        if installed.exists() {
+            let source = FileByteSource::open(&installed).unwrap();
+            verify_pack(&source, &index, index.pack(&name("fonts")), &limits).unwrap();
+        }
+        if let Ok(outcome) = a {
+            assert!(matches!(outcome, InstallOutcome::Installed(_)));
+            assert_eq!(std::fs::read(&installed).unwrap(), pack);
+        }
+
+        let outcome = install_pack(
+            &store,
+            &index,
+            &name("fonts"),
+            &mut pack.as_slice(),
+            &limits,
+        )
+        .unwrap();
+        assert!(matches!(
+            outcome,
+            InstallOutcome::Installed(_) | InstallOutcome::AlreadyInstalled(_)
+        ));
+        verify_pack(
+            &SliceSource(std::fs::read(&installed).unwrap()),
+            &index,
+            None,
+            &limits,
+        )
+        .unwrap();
+        assert_eq!(file_names(&dir), ["fonts.wvpk"]);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

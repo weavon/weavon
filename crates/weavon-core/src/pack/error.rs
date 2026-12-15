@@ -46,7 +46,9 @@ pub enum PackError {
         limit: usize,
     },
     /// The files, or the bytes after the signature, are larger in total
-    /// than [`PackLimits::max_total_bytes`](super::PackLimits::max_total_bytes).
+    /// than [`PackLimits::max_total_bytes`](super::PackLimits::max_total_bytes),
+    /// or the index gives a pack size above the largest pack that the
+    /// limits permit.
     #[non_exhaustive]
     TooLarge {
         /// The total size. It is [`u64::MAX`] when the sum overflows.
@@ -90,7 +92,8 @@ pub enum PackError {
     /// letters, digits, `_` and `-`.
     InvalidName(String),
     /// A file path is not a relative path of `/`-separated parts with no
-    /// `.`, `..`, `\`, `:` or control character.
+    /// `.`, `..`, `\`, `:` or control character, with no part that ends
+    /// with `.` or a space, and with no Windows device name such as `CON`.
     InvalidPath(String),
     /// Two files of the manifest share bytes, by rule 3.
     #[non_exhaustive]
@@ -103,8 +106,9 @@ pub enum PackError {
     /// The file with this path starts before the end of the signature or
     /// ends after the end of the pack, by rule 3.
     FileOutOfRange(String),
-    /// The licence expression of a file names a licence that
-    /// `docs/adr/0004-seams.md` does not permit in a pack.
+    /// The licence expression of a file is not an SPDX expression, or names
+    /// a licence that `docs/adr/0004-seams.md` does not permit in a pack of
+    /// its kind.
     #[non_exhaustive]
     LicenceRefused {
         /// The path of the file.
@@ -112,6 +116,10 @@ pub enum PackError {
         /// The licence expression.
         licence: String,
     },
+    /// The licence expression of the file with this path names `MPL-2.0`,
+    /// and its notice is empty or only white space. A wasm pack holds the
+    /// MPL-2.0 notice of each such file, by `docs/adr/0004-seams.md`.
+    MissingNotice(String),
     /// A pack of kind `executable` has no `target`, or a pack of a
     /// different kind has one.
     InvalidTarget(PackKind),
@@ -153,7 +161,7 @@ impl PackError {
     /// | `E_PACK_REVOKED` | [`PackError::RevokedKey`], [`PackError::RevokedPack`] |
     /// | `E_PACK_ROLLBACK` | [`PackError::RollbackDetected`] |
     /// | `E_PACK_INDEX` | [`PackError::InvalidIndex`] |
-    /// | `E_PACK_LICENCE` | [`PackError::LicenceRefused`] |
+    /// | `E_PACK_LICENCE` | [`PackError::LicenceRefused`], [`PackError::MissingNotice`] |
     /// | `E_PACK_HASH` | a SHA-256 or a size that differs |
     /// | `E_PACK_NOT_FOUND` | [`PackError::UnknownPack`], [`PackError::NoSuchFile`] |
     pub fn code(&self) -> &'static str {
@@ -178,7 +186,7 @@ impl PackError {
             PackError::RevokedKey(_) | PackError::RevokedPack(_) => "E_PACK_REVOKED",
             PackError::RollbackDetected { .. } => "E_PACK_ROLLBACK",
             PackError::InvalidIndex(_) => "E_PACK_INDEX",
-            PackError::LicenceRefused { .. } => "E_PACK_LICENCE",
+            PackError::LicenceRefused { .. } | PackError::MissingNotice(_) => "E_PACK_LICENCE",
             PackError::FileHashMismatch(_)
             | PackError::PackHashMismatch { .. }
             | PackError::SizeMismatch { .. } => "E_PACK_HASH",
@@ -197,7 +205,7 @@ impl PackError {
 impl fmt::Display for PackError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            PackError::Io(error) => write!(f, "A pack read or write failed: {error}"),
+            PackError::Io(error) => write!(f, "A pack read or write failed ({error})."),
             PackError::BadMagic => f.write_str("The file is not a Weavon pack."),
             PackError::UnsupportedVersion(version) => {
                 write!(
@@ -268,9 +276,13 @@ impl fmt::Display for PackError {
             PackError::LicenceRefused { path, licence } => {
                 write!(
                     f,
-                    "The file {path} has the licence {licence:?}, which a pack cannot hold."
+                    "The file {path} has the licence {licence:?}, which a pack of this kind cannot hold."
                 )
             }
+            PackError::MissingNotice(path) => write!(
+                f,
+                "The file {path} names the licence MPL-2.0 and needs its notice."
+            ),
             PackError::InvalidTarget(PackKind::Executable) => {
                 f.write_str("An executable pack needs a target.")
             }

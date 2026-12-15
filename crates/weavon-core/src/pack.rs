@@ -18,7 +18,7 @@
 
 use std::fmt;
 
-use crate::context::Limits;
+use crate::context::{Limits, is_safe_media_segment};
 
 mod ed25519;
 mod error;
@@ -27,6 +27,7 @@ mod fields;
 mod index;
 mod install;
 mod manifest;
+mod scan;
 mod sha512;
 mod wvpk;
 
@@ -46,7 +47,7 @@ pub use crate::context::FsPackStore;
 pub use ed25519::{PublicKey, SEED_LEN, SIGNATURE_LEN, Signature, SigningKey};
 pub use error::PackError;
 pub use index::{IndexPackEntry, PackIndex, RootKeyRing, SigningKeyInfo};
-pub use install::{InstallOutcome, PackStore, install_pack};
+pub use install::{InstallOutcome, PackStore, StagedPack, install_pack};
 pub use manifest::{PERMITTED_LICENCES, PackFileEntry, PackManifest};
 pub use sha512::{Sha512Hasher, sha512};
 pub use wvpk::{PackBuilder, VerifiedPack, verify_pack};
@@ -92,8 +93,9 @@ impl PackKind {
 /// The name of a pack. A pack store keeps the pack in the file `NAME.wvpk`.
 ///
 /// A name starts with a lowercase ASCII letter or digit, and has only
-/// lowercase ASCII letters, digits, `_` and `-`. So a name can never name a
-/// different folder.
+/// lowercase ASCII letters, digits, `_` and `-`. It is not a Windows device
+/// name, for example `con` or `lpt1`. So a name can never name a different
+/// folder or a device.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct PackName(String);
 
@@ -114,7 +116,8 @@ impl PackName {
                 .is_some_and(|first| first.is_ascii_lowercase() || first.is_ascii_digit())
             && bytes.all(|byte| {
                 byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'_' | b'-')
-            });
+            })
+            && is_safe_media_segment(name);
         if valid {
             Ok(PackName(name.to_owned()))
         } else {

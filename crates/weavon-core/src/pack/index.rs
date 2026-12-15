@@ -34,9 +34,11 @@ pub struct SigningKeyInfo {
     /// The identifier that the `key_id` of a manifest names.
     pub key_id: String,
     /// The public key. `index.json` gives it as 64 lowercase hexadecimal
-    /// digits, the encoding of RFC 8032 in the order of its bytes.
+    /// digits, the encoding of RFC 8032 in the order of its bytes. It is a
+    /// point of the curve that is not of small order.
     pub public_key: PublicKey,
-    /// The date from which the key is valid, as `YYYY-MM-DD`.
+    /// The date from which the key is valid, as `YYYY-MM-DD`. It is a date
+    /// of the Gregorian calendar.
     pub valid_from: String,
 }
 
@@ -50,7 +52,8 @@ pub struct IndexPackEntry {
     pub version: String,
     /// The kind of the pack.
     pub kind: PackKind,
-    /// The URL of the pack file.
+    /// The `https://` URL of the pack file, with no white space or control
+    /// character.
     pub url: String,
     /// The size of the pack file, in bytes.
     pub size: u64,
@@ -166,7 +169,7 @@ impl PackIndex {
     }
 
     fn parse(bytes: &[u8]) -> Result<PackIndex, String> {
-        let tape = fields::parse(bytes)?;
+        let tape = fields::parse(bytes, bytes.len().max(1))?;
         let object = Object::new(tape.root(), "The index")?;
         let keys = object
             .array("keys")?
@@ -211,11 +214,17 @@ fn parse_key(value: JsonValue<'_>) -> Result<SigningKeyInfo, String> {
             "The valid_from {valid_from:?} is not a date YYYY-MM-DD."
         ));
     }
+    let key = PublicKey::from_hex(public_key).ok_or_else(|| {
+        format!("The public_key {public_key:?} is not 64 lowercase hexadecimal digits.")
+    })?;
+    if !key.is_point_of_large_order() {
+        return Err(format!(
+            "The public_key {public_key:?} is not a point of the curve, or is a point of small order."
+        ));
+    }
     Ok(SigningKeyInfo {
         key_id: object.non_empty_str("key_id")?.to_owned(),
-        public_key: PublicKey::from_hex(public_key).ok_or_else(|| {
-            format!("The public_key {public_key:?} is not 64 lowercase hexadecimal digits.")
-        })?,
+        public_key: key,
         valid_from: valid_from.to_owned(),
     })
 }
@@ -223,21 +232,51 @@ fn parse_key(value: JsonValue<'_>) -> Result<SigningKeyInfo, String> {
 fn parse_pack(value: JsonValue<'_>) -> Result<IndexPackEntry, String> {
     let object = Object::new(value, "A pack of the index")?;
     let kind = object.str("kind")?;
+    let url = object.str("url")?;
+    if !is_https_url(url) {
+        return Err(format!(
+            "The url {url:?} is not an https:// URL with no white space or control character."
+        ));
+    }
     Ok(IndexPackEntry {
         name: PackName::new(object.str("name")?).map_err(|error| error.to_string())?,
         version: object.non_empty_str("version")?.to_owned(),
         kind: PackKind::parse(kind)
             .ok_or_else(|| format!("The kind {kind:?} is not data, wasm or executable."))?,
-        url: object.non_empty_str("url")?.to_owned(),
+        url: url.to_owned(),
         size: object.u64("size")?,
         sha256: object.sha256("sha256")?,
     })
 }
 
+fn is_https_url(url: &str) -> bool {
+    url.strip_prefix("https://")
+        .is_some_and(|rest| !rest.is_empty())
+        && !url.chars().any(|c| c.is_whitespace() || c.is_control())
+}
+
 fn is_date(text: &str) -> bool {
-    text.len() == 10
+    let shape = text.len() == 10
         && text.bytes().enumerate().all(|(at, byte)| match at {
             4 | 7 => byte == b'-',
             _ => byte.is_ascii_digit(),
-        })
+        });
+    if !shape {
+        return false;
+    }
+    let number = |range: std::ops::Range<usize>| {
+        text.get(range)
+            .and_then(|part| part.parse::<u32>().ok())
+            .unwrap_or(0)
+    };
+    let (year, month, day) = (number(0..4), number(5..7), number(8..10));
+    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    let last_day = match month {
+        2 if leap => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        1..=12 => 31,
+        _ => 0,
+    };
+    (1..=last_day).contains(&day)
 }

@@ -1,13 +1,17 @@
-use std::io::Write;
+use std::io::{self, Write};
 
 use super::ed25519::{SIGNATURE_LEN, Signature, SigningKey};
-use super::fields::{self, Object};
+use super::fields;
 use super::index::{IndexPackEntry, PackIndex};
 use super::manifest::{PackFileEntry, PackManifest};
+use super::scan::top_level_str;
 use super::{PACK_DOMAIN, PackError, PackKind, PackLimits, PackName, READ_CHUNK};
 use crate::byte_source::ByteSource;
 use crate::revision::Sha256Digest;
 use crate::shared::Sha256Hasher;
+
+const MANIFEST_VALUES_PER_FILE: usize = 12;
+const MANIFEST_VALUES_OUTSIDE_FILES: usize = 64;
 
 const MAGIC: &[u8; 4] = b"WVPK";
 const VERSION: u16 = 1;
@@ -94,11 +98,15 @@ impl VerifiedPack {
 ///    [`PackLimits::max_manifest_bytes`], before any allocation for the
 ///    manifest.
 /// 2. The signature of the manifest by the signing key of its `key_id`,
-///    after the check of `revoked_keys`.
+///    after the check of `revoked_keys`. Before this check, a scan reads the
+///    `key_id` and keeps no other JSON value in memory.
 /// 3. The SHA-256 of the pack file against `revoked_packs`, and the size
 ///    and the SHA-256 of `expected`.
-/// 4. The schema of the manifest, the count and the total size of the
-///    files, and their paths, licences, target and layout.
+/// 4. The schema of the manifest, with at most 12 JSON values for each
+///    file that [`PackLimits::max_files`] permits and 64 more. The name,
+///    the version and the kind of `expected`. The count and the total size
+///    of the files, and their paths, licences and target. Each byte after
+///    the signature belongs to exactly one file.
 /// 5. The SHA-256 of each file.
 ///
 /// The check reads `source` in pieces of a fixed size and never holds the
@@ -137,19 +145,16 @@ pub fn verify_pack(
     let mut signed = vec![0u8; signed_len];
     source.read_exact_at(HEADER_LEN, &mut signed)?;
     let (manifest_bytes, signature) = signed.split_at(manifest_end);
-    let tape = fields::parse(manifest_bytes).map_err(PackError::InvalidManifest)?;
-    let key_id = Object::new(tape.root(), "The manifest")
-        .and_then(|object| object.str("key_id"))
-        .map_err(PackError::InvalidManifest)?;
+    let key_id = top_level_str(manifest_bytes, "key_id").map_err(PackError::InvalidManifest)?;
     let signature = Signature::from_slice(signature).ok_or(PackError::Truncated)?;
-    index.resolve_signing_key(key_id)?.verify_with_domain(
+    index.resolve_signing_key(&key_id)?.verify_with_domain(
         PACK_DOMAIN,
         manifest_bytes,
         &signature,
     )?;
 
     let mut buffer = vec![0u8; READ_CHUNK];
-    let pack_sha256 = hash_range(source, 0, pack_size, &mut buffer)?;
+    let pack_sha256 = hash_and_copy_range(source, 0, pack_size, &mut buffer, &mut io::sink())?;
     index.check_pack_revocation(&pack_sha256)?;
     if let Some(entry) = expected {
         if entry.size != pack_size {
@@ -166,12 +171,40 @@ pub fn verify_pack(
         }
     }
 
+    let max_values = limits
+        .max_files
+        .saturating_mul(MANIFEST_VALUES_PER_FILE)
+        .saturating_add(MANIFEST_VALUES_OUTSIDE_FILES);
+    let tape = fields::parse(manifest_bytes, max_values).map_err(PackError::InvalidManifest)?;
     let manifest = PackManifest::parse(tape.root())?;
+    if manifest.key_id != key_id {
+        return Err(PackError::InvalidManifest(
+            "The parse of the manifest gives a different key_id than its scan.".to_owned(),
+        ));
+    }
+    if let Some(entry) = expected
+        && (manifest.name != entry.name
+            || manifest.version != entry.version
+            || manifest.kind != entry.kind)
+    {
+        return Err(PackError::InvalidManifest(format!(
+            "The manifest is the {} pack {} {}, and the index gives the {} pack {} {}.",
+            manifest.kind.as_str(),
+            manifest.name,
+            manifest.version,
+            entry.kind.as_str(),
+            entry.name,
+            entry.version,
+        )));
+    }
     check_totals(&manifest, limits)?;
-    manifest.check(payload_start, pack_size)?;
+    manifest.check_metadata()?;
+    manifest.check_files_cover_payload_once(payload_start, pack_size)?;
 
     for file in &manifest.files {
-        if hash_range(source, file.offset, file.size, &mut buffer)? != file.sha256 {
+        if hash_and_copy_range(source, file.offset, file.size, &mut buffer, &mut io::sink())?
+            != file.sha256
+        {
             return Err(PackError::FileHashMismatch(file.path.clone()));
         }
     }
@@ -231,11 +264,12 @@ fn check_totals(manifest: &PackManifest, limits: &PackLimits) -> Result<(), Pack
     Ok(())
 }
 
-fn hash_range(
+fn hash_and_copy_range(
     source: &dyn ByteSource,
     start: u64,
     len: u64,
     buffer: &mut [u8],
+    out: &mut dyn Write,
 ) -> Result<Sha256Digest, PackError> {
     let mut hasher = Sha256Hasher::new();
     let mut offset = start;
@@ -245,6 +279,7 @@ fn hash_range(
         let piece = &mut buffer[..take];
         source.read_exact_at(offset, piece)?;
         hasher.update(piece);
+        out.write_all(piece)?;
         offset += take as u64;
         left -= take as u64;
     }
@@ -253,10 +288,12 @@ fn hash_range(
 
 /// Writes a pack file of rule 1.
 ///
-/// The builder computes the offset and the SHA-256 of each file, writes
-/// the manifest as canonical JSON, and signs it. The same input gives the
-/// same bytes. The builder reads each file two times, once for the SHA-256
-/// and once for the copy, and holds no whole file in memory.
+/// The builder checks the manifest, computes the offset and the SHA-256 of
+/// each file, writes the manifest as canonical JSON, and signs it. The same
+/// input gives the same bytes. The builder reads each file two times, once
+/// for the SHA-256 and once for the copy, and holds no whole file in memory.
+/// The copy computes the SHA-256 again, so a file that changes between the
+/// two reads fails the build.
 pub struct PackBuilder<'a> {
     name: PackName,
     version: String,
@@ -323,35 +360,44 @@ impl<'a> PackBuilder<'a> {
     ///
     /// # Errors
     ///
-    /// The error of [`verify_pack`] for a rule of the manifest that the
-    /// input breaks, [`PackError::ManifestTooLarge`] for a manifest that
-    /// the header cannot give, or a read or write error.
+    /// [`PackError::ManifestTooLarge`] for a manifest that the header cannot
+    /// give, [`PackError::FileHashMismatch`] for a file that changes during
+    /// the build, a read or write error, or the error of [`verify_pack`] for
+    /// a rule of the manifest that the input breaks. The builder checks the
+    /// version, the `key_id`, the target, the paths and the licences before
+    /// it reads a file.
     pub fn write_to(&self, key: &SigningKey, out: &mut dyn Write) -> Result<u64, PackError> {
-        let mut buffer = vec![0u8; READ_CHUNK];
         let mut manifest = PackManifest {
             name: self.name.clone(),
             version: self.version.clone(),
             kind: self.kind,
             key_id: self.key_id.clone(),
             target: self.target.clone(),
-            files: Vec::with_capacity(self.files.len()),
+            files: self
+                .files
+                .iter()
+                .map(|file| {
+                    PackFileEntry::unplaced(
+                        file.path.clone(),
+                        file.licence.clone(),
+                        file.notice.clone(),
+                    )
+                })
+                .collect(),
         };
-        for file in &self.files {
-            let size = file.source.len();
-            manifest.files.push(PackFileEntry::unplaced(
-                file.path.clone(),
-                size,
-                hash_range(file.source, 0, size, &mut buffer)?,
-                file.licence.clone(),
-                file.notice.clone(),
-            ));
+        manifest.check_metadata()?;
+        let mut buffer = vec![0u8; READ_CHUNK];
+        for (entry, file) in manifest.files.iter_mut().zip(&self.files) {
+            entry.size = file.source.len();
+            entry.sha256 =
+                hash_and_copy_range(file.source, 0, entry.size, &mut buffer, &mut io::sink())?;
         }
         let (json, payload_start) = place_files(&mut manifest)?;
         let pack_size = manifest
             .files
             .last()
             .map_or(payload_start, |file| file.offset.saturating_add(file.size));
-        manifest.check(payload_start, pack_size)?;
+        manifest.check_files_cover_payload_once(payload_start, pack_size)?;
 
         let signature = key.sign_with_domain(PACK_DOMAIN, json.as_bytes());
         let manifest_len = json.len() as u32;
@@ -360,8 +406,10 @@ impl<'a> PackBuilder<'a> {
         out.write_all(&manifest_len.to_le_bytes())?;
         out.write_all(json.as_bytes())?;
         out.write_all(&signature.to_bytes())?;
-        for file in &self.files {
-            copy_source(file.source, &mut buffer, out)?;
+        for (entry, file) in manifest.files.iter().zip(&self.files) {
+            if hash_and_copy_range(file.source, 0, entry.size, &mut buffer, out)? != entry.sha256 {
+                return Err(PackError::FileHashMismatch(entry.path.clone()));
+            }
         }
         Ok(pack_size)
     }
@@ -389,22 +437,4 @@ fn place_files(manifest: &mut PackManifest) -> Result<(String, u64), PackError> 
         }
         assumed_len = actual_len;
     }
-}
-
-fn copy_source(
-    source: &dyn ByteSource,
-    buffer: &mut [u8],
-    out: &mut dyn Write,
-) -> Result<(), PackError> {
-    let mut offset = 0u64;
-    let len = source.len();
-    while offset < len {
-        let take =
-            usize::try_from(len - offset).map_or(buffer.len(), |left| left.min(buffer.len()));
-        let piece = &mut buffer[..take];
-        source.read_exact_at(offset, piece)?;
-        out.write_all(piece)?;
-        offset += take as u64;
-    }
-    Ok(())
 }

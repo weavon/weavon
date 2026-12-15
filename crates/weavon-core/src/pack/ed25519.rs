@@ -251,7 +251,13 @@ fn scalar_of(mut hasher: Sha512Hasher, parts: &[&[u8]]) -> [u64; 4] {
     for part in parts {
         hasher.update(part);
     }
-    reduce(scalar_from_le(&hasher.finish()))
+    let mut hash = hasher.finish();
+    let mut wide = scalar_from_le(&hash);
+    let scalar = reduce(wide);
+    hash.fill(0);
+    wide.fill(0);
+    black_box((&hash, &wide));
+    scalar
 }
 
 /// Returns k of sections 5.1.6 and 5.1.7, the SHA-512 of R, A and the
@@ -298,6 +304,10 @@ impl PublicKey {
             *byte = u8::from_str_radix(pair, 16).ok()?;
         }
         Some(PublicKey(bytes))
+    }
+
+    pub(super) fn is_point_of_large_order(&self) -> bool {
+        Point::decode(&self.0).is_some_and(|point| !point.has_small_order())
     }
 
     /// Returns the encoding.
@@ -458,10 +468,18 @@ impl SigningKey {
     fn sign_parts(&self, parts: &[&[u8]]) -> Signature {
         let mut nonce = Sha512Hasher::new();
         nonce.update(&self.prefix);
-        let r = scalar_of(nonce, parts);
-        let r_bytes = CURVE.base.mul(&scalar_to_le(r)).encode();
+        let mut r = scalar_of(nonce, parts);
+        let mut r_le = scalar_to_le(r);
+        let r_bytes = CURVE.base.mul(&r_le).encode();
         let k = first_four(scalar_from_le(&challenge(&r_bytes, &self.public.0, parts)));
-        let s = mul_add(k, first_four(scalar_from_le(&self.scalar)), r);
+        let mut a_wide = scalar_from_le(&self.scalar);
+        let mut a = first_four(a_wide);
+        let s = mul_add(k, a, r);
+        r.fill(0);
+        r_le.fill(0);
+        a_wide.fill(0);
+        a.fill(0);
+        black_box((&r, &r_le, &a_wide, &a));
         let mut bytes = [0u8; SIGNATURE_LEN];
         bytes[..32].copy_from_slice(&r_bytes);
         bytes[32..].copy_from_slice(&scalar_to_le(s));

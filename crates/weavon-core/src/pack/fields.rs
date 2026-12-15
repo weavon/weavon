@@ -8,8 +8,8 @@ use weavon_ast::json::{JsonItems, JsonKind, JsonTape, JsonValue};
 
 use crate::revision::Sha256Digest;
 
-pub(super) fn parse(bytes: &[u8]) -> Result<JsonTape<'_>, String> {
-    JsonTape::parse_with_max_values(bytes, bytes.len().max(1)).map_err(|error| error.to_string())
+pub(super) fn parse(bytes: &[u8], max_values: usize) -> Result<JsonTape<'_>, String> {
+    JsonTape::parse_with_max_values(bytes, max_values).map_err(|error| error.to_string())
 }
 
 pub(super) fn first_repeat<'a>(items: impl Iterator<Item = &'a str>) -> Option<&'a str> {

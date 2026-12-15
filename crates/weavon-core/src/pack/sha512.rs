@@ -1,5 +1,7 @@
 //! SHA-512 of FIPS 180-4, the hash function of Ed25519.
 
+use std::hint::black_box;
+
 const K: [u64; 80] = [
     0x428a2f98d728ae22,
     0x7137449123ef65cd,
@@ -173,6 +175,9 @@ impl Sha512Hasher {
         for (bytes, word) in digest.as_chunks_mut::<8>().0.iter_mut().zip(self.state) {
             *bytes = word.to_be_bytes();
         }
+        self.pending.fill(0);
+        self.state.fill(0);
+        black_box((&self.pending, &self.state));
         digest
     }
 }
