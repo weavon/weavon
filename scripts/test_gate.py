@@ -143,6 +143,26 @@ class KeepGoingTests(GateTestCase):
         self.assertIn("first-bad, second-bad", err)
 
 
+class MissingProgramTests(GateTestCase):
+    def test_a_missing_program_fails_the_check_in_a_local_run_and_the_next_check_runs(self) -> None:
+        for name, program in (("rust-fmt", "cargo"), ("no-oracle-call", "git")):
+            with self.subTest(check=name):
+                ran: list[str] = []
+                after = gate.Check("after", lambda ctx: ran.append("after") or gate.PASSED, ("local",), "after")
+                checks = [gate.CHECKS_BY_NAME[name], after]
+                out, err = io.StringIO(), io.StringIO()
+                with tempfile.TemporaryDirectory(prefix="weavon-empty-path-") as empty, \
+                        mock.patch.object(gate, "CHECKS", checks), \
+                        mock.patch.dict(gate.CHECKS_BY_NAME, {c.name: c for c in checks}, clear=True), \
+                        mock.patch.dict(gate.os.environ, {"PATH": empty, "CI": ""}), \
+                        contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                    code = gate.main(["--profile", "local", "--keep-going"])
+                self.assertEqual((code, ran), (1, ["after"]))
+                self.assertIn(f"FAIL at {name}", err.getvalue())
+                self.assertIn(f"'{program}'", err.getvalue())
+                self.assertNotIn("SKIP", out.getvalue())
+
+
 class LicenceScanTests(GateTestCase):
     """The pack and clean-spec checks run the real scan on a repository with one planted fault."""
 
