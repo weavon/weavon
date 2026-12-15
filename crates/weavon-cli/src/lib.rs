@@ -510,7 +510,7 @@ pub(crate) fn parse_pandoc_data_dirs(raw: &std::ffi::OsStr) -> Vec<String> {
 /// Strips a Windows `\\?\` verbatim prefix when the path is a standard drive
 /// or UNC path so downstream relative-segment joins (`${.}/../x`) stay valid
 /// Win32 paths.
-fn strip_verbatim_prefix(path: &std::path::Path) -> String {
+pub(crate) fn strip_verbatim_prefix(path: &std::path::Path) -> String {
     let text = path.to_string_lossy();
     if cfg!(windows) {
         if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
@@ -531,8 +531,10 @@ fn strip_verbatim_prefix(path: &std::path::Path) -> String {
 }
 
 /// The system services of the option phase.
+#[derive(Default)]
 struct NativeEnvironment {
     defaults_stack: Vec<String>,
+    defaults_read: Vec<String>,
 }
 
 impl Environment for NativeEnvironment {
@@ -550,7 +552,7 @@ impl Environment for NativeEnvironment {
 
 impl defaults::Loader for NativeEnvironment {
     fn read(&mut self, path: &str) -> std::io::Result<Vec<u8>> {
-        std::fs::read(path).map_err(|error| {
+        let bytes = std::fs::read(path).map_err(|error| {
             if cfg!(windows) {
                 if error.kind() == std::io::ErrorKind::PermissionDenied
                     && std::path::Path::new(path).is_dir()
@@ -573,7 +575,9 @@ impl defaults::Loader for NativeEnvironment {
                 }
             }
             error
-        })
+        })?;
+        self.defaults_read.push(path.to_owned());
+        Ok(bytes)
     }
 
     fn user_data_dir(&mut self, data_dir: Option<&str>) -> String {
@@ -747,9 +751,7 @@ fn run_checked(
         }
         return run_native_with_origin(program, rest, compat_explicit, true);
     }
-    let mut env = NativeEnvironment {
-        defaults_stack: Vec::new(),
-    };
+    let mut env = NativeEnvironment::default();
     let (settings, positional, command) = settings_from_args(rest, &mut env)?;
     if let Some(command) = command {
         run_info(&command, program, &settings)?;
@@ -852,10 +854,12 @@ fn native_settings_with_origin(
     let plain = applied.as_ref().map(|_| base.clone());
     let mut config_to = None;
     let mut include_root = None;
+    let mut config_path = None;
     let config = applied.map(|applied| {
         config_to = native::config::ConfigTo::of(&applied);
         base.native.trusted = applied.scripts;
         include_root = applied.include_root;
+        config_path = Some(applied.path);
         applied.config
     });
     if let Some(config) = &config {
@@ -874,9 +878,7 @@ fn native_settings_with_origin(
             native::apply(&mut base.native, action)?;
         }
     }
-    let mut env = NativeEnvironment {
-        defaults_stack: Vec::new(),
-    };
+    let mut env = NativeEnvironment::default();
     let (mut settings, mut command) = apply_actions(&parsed, base, &mut env)?;
     let mut outputs: Vec<String> = parsed
         .actions
@@ -924,6 +926,10 @@ fn native_settings_with_origin(
         ));
     }
     settings.native.outputs = outputs;
+    let config_path = config.as_ref().and(config_path.as_ref());
+    for path in env.defaults_read.iter().chain(config_path) {
+        settings.native.record_read(path);
+    }
     if let Some(command) = command {
         run_info(&command, program, &settings)?;
         return Ok((NativeRun::Exit(0), false));

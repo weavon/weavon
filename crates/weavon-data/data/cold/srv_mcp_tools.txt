@@ -1,8 +1,6 @@
-convert	Convert a document. Provide either `input` (inline text; Base64 for binary `from`) or `path` (inside the root). `to` accepts any output format from `weavon --list-output-formats` (default html); pdf uses the built-in embedded engine; docx, odt, epub and pdf return Base64.
-extract	Extract clean text from a document. Provide either `input` or `path` (inside the root). `format` is markdown (default), json or chunks.
-chunk	Split a document into chunks for retrieval. Provide either `input` or `path` (inside the root).
-diff	Semantic diff of two documents (`old` and `new` inline strings). `to` is criticmarkup (default) or a writer format.
-lint	Check a document and return diagnostics as JSON. Provide either `input` or `path` (inside the root).
-inspect	Show the format, outline and metadata keys of a document. Provide either `input` or `path` (inside the root).
-fmt	Format Markdown in canonical form. `input` is required; `width` wraps lines.
-resolve_citations	Check the citation keys of `input` or `path` (inside the root; default from markdown) against BibTeX `bibliography` text or path (mode verify), or resolve DOI, arXiv, PMID and ISBN keys into the lockfile (mode update).
+find	Search the text files in `path` (a file or a folder in the root) for `query`. Returns `matches` with `address`, `path`, `line` and `text`.
+inspect	Show the format, `revision`, outline and `parts` of a document, each with its `address`.
+read	Read a document, or its part at `address`, in at most `tokens` tokens (default 4000). Returns `text`, `revision` and `truncated`.
+edit	Replace `old` with `new` in a UTF-8 file in the root. Writes a copy (`output`, default NAME.edited.EXT) or, with `in_place` and `expect_sha256`, the file. `dry_run` writes nothing. Returns the changes.
+check	Check a document. Returns `findings` with `code`, `address`, `message` and `fix`.
+convert	Convert a document from `from` to `to` (default html). docx, odt, epub and pdf return Base64.

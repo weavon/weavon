@@ -258,6 +258,21 @@ fn a_rust_reactor_filter_runs_in_the_interpreter() {
     std::fs::copy(work.path("reactor.wasm"), work.path("UPPER.WASM")).expect("the copy");
     let run = native(&work, "UPPER.WASM");
     assert_eq!(run.stdout, "<p>HELLO WORLD</p>\n", "{run:?}");
+    let run = work.run(
+        &[
+            "--filter",
+            "reactor.wasm",
+            "-o",
+            "out.html",
+            "--depfile",
+            "out.d",
+        ],
+        "hello world\n",
+        |_| {},
+    );
+    assert_eq!(run.code, 0, "{run:?}");
+    let rule = std::fs::read_to_string(work.path("out.d")).expect("the rule");
+    assert_eq!(rule.replace("\r\n", "\n"), "out.html: reactor.wasm\n");
 }
 
 #[test]

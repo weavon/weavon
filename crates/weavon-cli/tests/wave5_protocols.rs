@@ -194,16 +194,7 @@ fn mcp_stdio_session_runs_each_tool_and_keeps_files_in_the_root() {
         .collect();
     assert_eq!(
         names,
-        [
-            "convert",
-            "extract",
-            "chunk",
-            "diff",
-            "lint",
-            "inspect",
-            "fmt",
-            "resolve_citations"
-        ]
+        ["find", "inspect", "read", "edit", "check", "convert"]
     );
     for id in 3..=10 {
         assert_eq!(by_id(id)["result"]["isError"], false, "{}", by_id(id));
