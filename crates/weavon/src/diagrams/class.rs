@@ -8,6 +8,7 @@
 
 use std::collections::HashMap;
 
+use super::budget::Budget;
 use super::graph::{
     Direction, Group, Limits, MAX_GROUPS, check_label, compute_layout, draw_edge_label, node_boxes,
     one_line, place_edge_labels, rect_boundary, self_loop_points,
@@ -147,12 +148,14 @@ pub(crate) fn render_class(
     limits: Limits,
     ids: &str,
     theme: &Theme,
+    budget: &Budget,
 ) -> crate::StrResult<String> {
     let mut diagram = ClassDiagram::new(limits);
     let mut open_class: Option<usize> = None;
     let mut open_namespace: Option<usize> = None;
 
     for &(line_number, raw_line) in body {
+        budget.step()?;
         let line = strip_comment(raw_line).trim();
         if line.is_empty() {
             continue;
@@ -317,7 +320,7 @@ pub(crate) fn render_class(
         }
     }
 
-    layout_and_draw(&diagram, ids, theme)
+    layout_and_draw(&diagram, ids, theme, budget)
 }
 
 fn unquote(text: &str) -> String {
@@ -622,7 +625,12 @@ fn measure_class(cls: &ClassBox) -> ClassMetrics {
     }
 }
 
-fn layout_and_draw(diagram: &ClassDiagram, ids: &str, theme: &Theme) -> crate::StrResult<String> {
+fn layout_and_draw(
+    diagram: &ClassDiagram,
+    ids: &str,
+    theme: &Theme,
+    budget: &Budget,
+) -> crate::StrResult<String> {
     let metrics: Vec<ClassMetrics> = diagram.classes.iter().map(measure_class).collect();
     let sizes: Vec<(f64, f64)> = metrics.iter().map(|m| (m.width, m.height)).collect();
     let edge_pairs: Vec<(usize, usize)> = diagram.edges.iter().map(|e| (e.from, e.to)).collect();
@@ -635,6 +643,7 @@ fn layout_and_draw(diagram: &ClassDiagram, ids: &str, theme: &Theme) -> crate::S
         &diagram.groups,
         has_labels,
         diagram.limits,
+        budget,
     )?;
 
     let mut svg = Svg::new(ids, *theme);
@@ -670,6 +679,7 @@ fn layout_and_draw(diagram: &ClassDiagram, ids: &str, theme: &Theme) -> crate::S
     // Relationships.
     let mut labels = Vec::new();
     for (edge, middle) in diagram.edges.iter().zip(&layout.edge_middle) {
+        budget.step()?;
         let (Some(&from_center), Some(&to_center), Some(&from_size), Some(&to_size)) = (
             layout.node_center.get(edge.from),
             layout.node_center.get(edge.to),
@@ -704,6 +714,7 @@ fn layout_and_draw(diagram: &ClassDiagram, ids: &str, theme: &Theme) -> crate::S
         .zip(&layout.node_center)
         .zip(&metrics)
     {
+        budget.step()?;
         let left = cx - m.width / 2.0;
         let top = cy - m.height / 2.0;
 
@@ -788,7 +799,9 @@ fn layout_and_draw(diagram: &ClassDiagram, ids: &str, theme: &Theme) -> crate::S
     }
 
     let boxes = node_boxes(&layout.node_center, &sizes);
-    for ((x, y), label) in place_edge_labels(labels, &boxes) {
+    let placed = place_edge_labels(labels, &boxes, budget);
+    budget.check()?;
+    for ((x, y), label) in placed {
         draw_edge_label(&mut svg, x, y, &label);
     }
 

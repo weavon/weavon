@@ -8,6 +8,7 @@
 use std::collections::HashMap;
 use weavon_ast::SortCold as _;
 
+use super::budget::Budget;
 use super::graph::{Limits, MAX_GROUP_DEPTH, MAX_GROUPS, check_label, one_line};
 use super::svg::{Anchor, LINE_HEIGHT, Marker, Stroke, Svg, label_lines, label_size, text_width};
 use super::theme::Theme;
@@ -115,6 +116,7 @@ pub(crate) fn render_sequence(
     limits: Limits,
     ids: &str,
     theme: &Theme,
+    budget: &Budget,
 ) -> crate::StrResult<String> {
     let max_edges = limits.max_edges;
     let mut diagram = Diagram {
@@ -130,6 +132,7 @@ pub(crate) fn render_sequence(
     // `true` for a frame, `false` for a `box` that `end` also closes.
     let mut open: Vec<bool> = Vec::new();
     for &(line_number, line) in body {
+        budget.step()?;
         let line = line.trim().trim_end_matches(';').trim();
         let fail = |message: crate::StrErr| message.at_line(line_number);
         let (first, rest) = match line.split_once(char::is_whitespace) {
@@ -244,7 +247,7 @@ pub(crate) fn render_sequence(
             Event::Activate(_) | Event::Deactivate(_) | Event::FrameEnd => {}
         }
     }
-    layout(&diagram, ids, theme)
+    layout(&diagram, ids, theme, budget)
 }
 
 fn parse_note(diagram: &mut Diagram, rest: &str) -> crate::StrResult<Event> {
@@ -342,7 +345,12 @@ const TOP: f64 = 0.0;
 const MIN_GAP: f64 = 60.0;
 const SELF_WIDTH: f64 = 36.0;
 
-fn layout(diagram: &Diagram, ids: &str, theme: &Theme) -> crate::StrResult<String> {
+fn layout(
+    diagram: &Diagram,
+    ids: &str,
+    theme: &Theme,
+    budget: &Budget,
+) -> crate::StrResult<String> {
     let Columns { widths, xs } = column_positions(diagram);
     let mut svg = Svg::new(ids, *theme);
     let PlacedEvents {
@@ -350,7 +358,8 @@ fn layout(diagram: &Diagram, ids: &str, theme: &Theme) -> crate::StrResult<Strin
         frames,
         bottom,
         activations,
-    } = place_events(diagram, &xs, ids, theme);
+    } = place_events(diagram, &xs, ids, theme, budget);
+    budget.check()?;
     // Frames go first, behind the lines.
     let (left_edge, right_edge) = (
         xs.first().copied().unwrap_or(0.0) - widths.first().copied().unwrap_or(80.0) / 2.0,
@@ -447,7 +456,13 @@ struct PlacedEvents {
     activations: Vec<(usize, usize, f64, f64)>,
 }
 
-fn place_events(diagram: &Diagram, xs: &[f64], ids: &str, theme: &Theme) -> PlacedEvents {
+fn place_events(
+    diagram: &Diagram,
+    xs: &[f64],
+    ids: &str,
+    theme: &Theme,
+    budget: &Budget,
+) -> PlacedEvents {
     let mut y = TOP + ACTOR_HEIGHT + 16.0;
     let mut frames: Vec<Frame> = Vec::new();
     let mut drawn_frames: Vec<Frame> = Vec::new();
@@ -455,6 +470,9 @@ fn place_events(diagram: &Diagram, xs: &[f64], ids: &str, theme: &Theme) -> Plac
     let mut active: Vec<Vec<(f64, usize)>> = vec![Vec::new(); diagram.participants.len()];
     let mut activations: Vec<(usize, usize, f64, f64)> = Vec::new();
     for event in &diagram.events {
+        if budget.spent() {
+            break;
+        }
         match event {
             Event::Message {
                 from,

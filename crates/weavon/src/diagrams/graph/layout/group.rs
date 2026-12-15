@@ -3,6 +3,7 @@
 use super::super::one_line;
 use super::coordinate::{Grid, node_centers};
 use super::{GROUP_GAP, GROUP_PAD, Group, Item, Ranks};
+use crate::diagrams::budget::Budget;
 use crate::diagrams::svg::LINE_HEIGHT;
 use weavon_ast::SortCold as _;
 
@@ -137,6 +138,7 @@ pub(super) fn separate_groups(
     group_order: &[usize],
     nesting: &Nesting,
     grid: &mut Grid,
+    budget: &Budget,
 ) {
     let Some(deepest) = groups.iter().map(|group| group.depth).max() else {
         return;
@@ -162,6 +164,9 @@ pub(super) fn separate_groups(
     let depth_of =
         |group: Option<usize>| group.and_then(|index| groups.get(index)).map(|g| g.depth);
     for depth in (0..=deepest).rev() {
+        if budget.spent() {
+            return;
+        }
         let parent_depth = depth.checked_sub(1);
         let mut level: Vec<(Option<usize>, Child)> = (0..groups.len())
             .filter(|&index| groups.get(index).is_some_and(|group| group.depth == depth))
@@ -187,6 +192,9 @@ pub(super) fn separate_groups(
         });
         let mut placed: Vec<(Option<usize>, Child)> = Vec::new();
         for (parent, child) in level {
+            if budget.spent() {
+                return;
+            }
             let Some(own) = current.of(child) else {
                 continue;
             };

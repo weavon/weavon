@@ -7,6 +7,7 @@
 
 use std::collections::HashMap;
 
+use super::budget::Budget;
 use super::graph::{
     BoxLayout, Direction, EdgeLabel, Limits, MAX_GROUP_DEPTH, MAX_GROUPS, check_label,
     compute_layout, draw_edge_label, place_edge_labels, rect_boundary, self_loop_points,
@@ -276,8 +277,9 @@ pub(crate) fn render_state(
     limits: Limits,
     ids: &str,
     theme: &Theme,
+    budget: &Budget,
 ) -> crate::StrResult<String> {
-    let diagram = parse_state_body(body, limits)?;
+    let diagram = parse_state_body(body, limits, budget)?;
 
     // Validate all labels against label limits.
     for scope in &diagram.scopes {
@@ -307,7 +309,7 @@ pub(crate) fn render_state(
         (0..diagram.scopes.len()).map(|_| None).collect();
     // Compute bottom-up: higher scope indices are always children of lower indices.
     for scope_idx in (0..diagram.scopes.len()).rev() {
-        let computed = compute_scope_layout(&diagram, scope_idx, &scope_layouts)?;
+        let computed = compute_scope_layout(&diagram, scope_idx, &scope_layouts, budget)?;
         if let Some(slot) = scope_layouts.get_mut(scope_idx) {
             *slot = Some(computed);
         }
@@ -324,19 +326,27 @@ pub(crate) fn render_state(
         &mut svg,
         &mut edge_labels,
         &mut node_boxes,
-    );
-    for ((x, y), label) in place_edge_labels(edge_labels, &node_boxes) {
+        budget,
+    )?;
+    let placed = place_edge_labels(edge_labels, &node_boxes, budget);
+    budget.check()?;
+    for ((x, y), label) in placed {
         draw_edge_label(&mut svg, x, y, &label);
     }
     svg.finish_titled("State diagram", diagram.title.as_deref())
 }
 
-fn parse_state_body(body: &[(usize, &str)], limits: Limits) -> crate::StrResult<StateDiagram> {
+fn parse_state_body(
+    body: &[(usize, &str)],
+    limits: Limits,
+    budget: &Budget,
+) -> crate::StrResult<StateDiagram> {
     let mut diagram = StateDiagram::new(limits);
     let mut stack: Vec<usize> = vec![0];
     let mut in_note = false;
 
     for &(line_number, raw_line) in body {
+        budget.step()?;
         let line = strip_comment(raw_line).trim();
         if line.is_empty() {
             continue;
@@ -506,6 +516,7 @@ fn compute_scope_layout(
     diagram: &StateDiagram,
     scope_idx: usize,
     children: &[Option<ScopeLayout>],
+    budget: &Budget,
 ) -> crate::StrResult<ScopeLayout> {
     let Some(scope) = diagram.scopes.get(scope_idx) else {
         return Err("missing state scope".into());
@@ -524,6 +535,7 @@ fn compute_scope_layout(
         &[],
         has_labels,
         diagram.limits,
+        budget,
     )?;
     let (min_x, min_y, max_x, max_y) = layout.bounds;
     let width = (max_x - min_x).max(0.0);
@@ -572,6 +584,10 @@ fn measure_node(node: &NodeKind, children: &[Option<ScopeLayout>]) -> (f64, f64)
     }
 }
 
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the recursion passes one drawing state as separate parts"
+)]
 fn draw_scope(
     diagram: &StateDiagram,
     scope_idx: usize,
@@ -580,13 +596,14 @@ fn draw_scope(
     svg: &mut Svg,
     edge_labels: &mut Vec<EdgeLabel>,
     node_boxes: &mut Vec<(f64, f64, f64, f64)>,
-) {
+    budget: &Budget,
+) -> crate::StrResult<()> {
     let theme = svg.theme();
     let (Some(sl), Some(scope)) = (
         layouts.get(scope_idx).and_then(Option::as_ref),
         diagram.scopes.get(scope_idx),
     ) else {
-        return;
+        return Ok(());
     };
     let shift = |(x, y): (f64, f64)| (x + offset.0, y + offset.1);
 
@@ -597,6 +614,7 @@ fn draw_scope(
         .zip(&sl.layout.node_center)
         .zip(&sl.sizes)
     {
+        budget.step()?;
         let (cx, cy) = shift(center);
         let left = cx - w / 2.0;
         let top = cy - h / 2.0;
@@ -674,7 +692,8 @@ fn draw_scope(
                         svg,
                         edge_labels,
                         node_boxes,
-                    );
+                        budget,
+                    )?;
                 }
             }
         }
@@ -682,6 +701,7 @@ fn draw_scope(
 
     // Draw transitions in this scope.
     for (edge, edge_mid) in scope.edges.iter().zip(&sl.layout.edge_middle) {
+        budget.step()?;
         let (Some(&fc), Some(&tc), Some(&fs), Some(&ts), Some(fn_node), Some(tn_node)) = (
             sl.layout.node_center.get(edge.from),
             sl.layout.node_center.get(edge.to),
@@ -713,6 +733,7 @@ fn draw_scope(
             edge_labels.push((points, label.clone()));
         }
     }
+    Ok(())
 }
 
 fn state_boundary(

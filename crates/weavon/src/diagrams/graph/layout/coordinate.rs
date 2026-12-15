@@ -1,5 +1,6 @@
 //! Coordinate assignment for the layered layout.
 
+use crate::diagrams::budget::Budget;
 use crate::diagrams::graph::Direction;
 
 use super::{GROUP_PAD, Item, NODE_GAP, RANK_GAP};
@@ -29,6 +30,7 @@ pub(super) fn assign_coordinates(
     layers: &[Vec<Item>],
     place: &[Vec<f64>],
     chains: &[Vec<(usize, usize)>],
+    budget: &Budget,
 ) -> Grid {
     let rank_gap = if has_labels {
         RANK_GAP + 24.0
@@ -76,7 +78,7 @@ pub(super) fn assign_coordinates(
         centers.push(along.into_iter().map(|a| (a, middle)).collect());
     }
     let widest = extents.iter().copied().fold(0.0, f64::max);
-    align_layers(chains, widest, &mut centers);
+    align_layers(chains, widest, &mut centers, budget);
     normalize(&mut centers);
     Grid {
         direction,
@@ -90,7 +92,12 @@ const ALIGN_SWEEPS: usize = 4;
 
 /// Shifts each rank to the median position that its neighbours prefer, without
 /// making the drawing wider than the widest rank.
-fn align_layers(chains: &[Vec<(usize, usize)>], widest: f64, centers: &mut [Vec<(f64, f64)>]) {
+fn align_layers(
+    chains: &[Vec<(usize, usize)>],
+    widest: f64,
+    centers: &mut [Vec<(f64, f64)>],
+    budget: &Budget,
+) {
     let mut neighbours: Vec<Vec<(usize, usize, usize)>> = vec![Vec::new(); centers.len()];
     for chain in chains {
         for pair in chain.windows(2) {
@@ -110,6 +117,9 @@ fn align_layers(chains: &[Vec<(usize, usize)>], widest: f64, centers: &mut [Vec<
     }
     let mut offset = vec![0.0; centers.len()];
     for _ in 0..ALIGN_SWEEPS {
+        if budget.spent() {
+            break;
+        }
         for layer in 1..centers.len() {
             relax(layer, &neighbours, centers, &mut offset);
         }

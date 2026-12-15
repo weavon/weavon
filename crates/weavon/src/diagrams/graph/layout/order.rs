@@ -1,12 +1,17 @@
 //! Layer ordering for the layered layout.
 
 use super::{Item, SWEEPS};
+use crate::diagrams::budget::Budget;
 use weavon_ast::SortCold as _;
 
 /// The neighbour slots of each slot, for each layer.
 type Neighbours = Vec<Vec<Vec<usize>>>;
 
-pub(super) fn order_layers(layers: &[Vec<Item>], chains: &[Vec<(usize, usize)>]) -> Vec<Vec<f64>> {
+pub(super) fn order_layers(
+    layers: &[Vec<Item>],
+    chains: &[Vec<(usize, usize)>],
+    budget: &Budget,
+) -> Vec<Vec<f64>> {
     let (neighbours_up, neighbours_down) = neighbours(layers, chains);
     let mut place: Vec<Vec<f64>> = layers
         .iter()
@@ -21,8 +26,11 @@ pub(super) fn order_layers(layers: &[Vec<Item>], chains: &[Vec<(usize, usize)>])
         }
     }
     let mut best = place.clone();
-    let mut best_crossings = crossings(&best, &neighbours_down);
+    let mut best_crossings = crossings(&best, &neighbours_down, budget);
     for _ in 0..SWEEPS {
+        if budget.spent() {
+            break;
+        }
         for layer_index in 1..layers.len() {
             if let Some((left, right)) = place.split_at_mut_checked(layer_index)
                 && let (Some(other), Some(current), Some(neigh)) = (
@@ -34,7 +42,13 @@ pub(super) fn order_layers(layers: &[Vec<Item>], chains: &[Vec<(usize, usize)>])
                 reorder(layer_index, neigh, other, current, layers);
             }
         }
-        remember(&place, &neighbours_down, &mut best, &mut best_crossings);
+        remember(
+            &place,
+            &neighbours_down,
+            &mut best,
+            &mut best_crossings,
+            budget,
+        );
         for layer_index in (0..layers.len().saturating_sub(1)).rev() {
             if let Some((left, right)) = place.split_at_mut_checked(layer_index + 1)
                 && let (Some(current), Some(other), Some(neigh)) = (
@@ -46,19 +60,35 @@ pub(super) fn order_layers(layers: &[Vec<Item>], chains: &[Vec<(usize, usize)>])
                 reorder(layer_index, neigh, other, current, layers);
             }
         }
-        remember(&place, &neighbours_down, &mut best, &mut best_crossings);
+        remember(
+            &place,
+            &neighbours_down,
+            &mut best,
+            &mut best_crossings,
+            budget,
+        );
     }
     for pass in 0..TRANSPOSE_PASSES {
+        if budget.spent() {
+            break;
+        }
         if !transpose_pass(
             layers,
             &neighbours_up,
             &neighbours_down,
             &mut place,
             pass % 2 == 1,
+            budget,
         ) {
             break;
         }
-        remember(&place, &neighbours_down, &mut best, &mut best_crossings);
+        remember(
+            &place,
+            &neighbours_down,
+            &mut best,
+            &mut best_crossings,
+            budget,
+        );
     }
     best
 }
@@ -106,6 +136,7 @@ fn transpose_pass(
     down: &Neighbours,
     place: &mut [Vec<f64>],
     reverse: bool,
+    budget: &Budget,
 ) -> bool {
     let mut improved = false;
     let indices: Vec<usize> = if reverse {
@@ -114,6 +145,9 @@ fn transpose_pass(
         (0..layers.len()).collect()
     };
     for layer_index in indices {
+        if budget.spent() {
+            break;
+        }
         let Some(layer) = layers.get(layer_index) else {
             continue;
         };
@@ -165,9 +199,14 @@ fn transpose_pass(
 }
 
 /// The crossings of the current order, from the places of the edge ends.
-fn crossings(place: &[Vec<f64>], down: &Neighbours) -> usize {
+///
+/// A spent budget stops the count early: the result is only thrown away.
+fn crossings(place: &[Vec<f64>], down: &Neighbours, budget: &Budget) -> usize {
     let mut total = 0;
     for (layer, lists) in down.iter().enumerate() {
+        if budget.spent() {
+            return total;
+        }
         let (Some(upper), Some(lower)) = (place.get(layer), place.get(layer + 1)) else {
             continue;
         };
@@ -199,8 +238,9 @@ fn remember(
     down: &Neighbours,
     best: &mut [Vec<f64>],
     best_crossings: &mut usize,
+    budget: &Budget,
 ) {
-    let count = crossings(place, down);
+    let count = crossings(place, down, budget);
     if count < *best_crossings {
         *best_crossings = count;
         best.clone_from_slice(place);
@@ -298,15 +338,19 @@ mod tests {
         }
     }
 
+    fn unbounded() -> Budget {
+        Budget::none()
+    }
+
     #[test]
     fn transpose_removes_a_crossing() {
         let layers = vec![vec![item(0), item(1)], vec![item(2), item(3)]];
         let chains = vec![vec![(0, 0), (1, 1)], vec![(0, 1), (1, 0)]];
         let (up, down) = neighbours(&layers, &chains);
         let mut place = vec![vec![0.0, 1.0], vec![0.0, 1.0]];
-        let before = crossings(&place, &down);
-        transpose_pass(&layers, &up, &down, &mut place, false);
-        let after = crossings(&place, &down);
+        let before = crossings(&place, &down, &unbounded());
+        transpose_pass(&layers, &up, &down, &mut place, false, &unbounded());
+        let after = crossings(&place, &down, &unbounded());
         assert_eq!(before, 1, "the test needs a crossing");
         assert_eq!(after, 0);
     }
@@ -317,8 +361,12 @@ mod tests {
         let chains = vec![vec![(0, 0), (1, 1)], vec![(0, 1), (1, 0)]];
         let (up, down) = neighbours(&layers, &chains);
         let mut place = vec![vec![0.0, 1.0], vec![1.0, 0.0]];
-        assert_eq!(crossings(&place, &down), 0, "the test needs no crossing");
-        transpose_pass(&layers, &up, &down, &mut place, false);
+        assert_eq!(
+            crossings(&place, &down, &unbounded()),
+            0,
+            "the test needs no crossing"
+        );
+        transpose_pass(&layers, &up, &down, &mut place, false, &unbounded());
         assert_eq!(place, vec![vec![0.0, 1.0], vec![1.0, 0.0]]);
     }
 
@@ -330,10 +378,14 @@ mod tests {
         let chains = vec![vec![(0, 0), (1, 0)], vec![(0, 1), (1, 1)]];
         let (up, down) = neighbours(&layers, &chains);
         let mut place = vec![vec![1.0, 0.0], vec![0.0, 1.0]];
-        assert_eq!(crossings(&place, &down), 1, "the test needs a crossing");
-        transpose_pass(&layers, &up, &down, &mut place, false);
+        assert_eq!(
+            crossings(&place, &down, &unbounded()),
+            1,
+            "the test needs a crossing"
+        );
+        transpose_pass(&layers, &up, &down, &mut place, false, &unbounded());
         assert_eq!(place, vec![vec![1.0, 0.0], vec![1.0, 0.0]]);
-        assert_eq!(crossings(&place, &down), 0);
+        assert_eq!(crossings(&place, &down, &unbounded()), 0);
     }
 
     #[test]
@@ -346,9 +398,9 @@ mod tests {
         let chains = vec![vec![(0, 0), (1, 1)], vec![(0, 1), (1, 0)]];
         let (up, down) = neighbours(&layers, &chains);
         let mut place = vec![vec![0.0, 1.0], vec![0.0, 1.0]];
-        transpose_pass(&layers, &up, &down, &mut place, false);
+        transpose_pass(&layers, &up, &down, &mut place, false, &unbounded());
         assert_eq!(place, vec![vec![0.0, 1.0], vec![0.0, 1.0]]);
-        assert_eq!(crossings(&place, &down), 1);
+        assert_eq!(crossings(&place, &down, &unbounded()), 1);
     }
 
     #[test]
@@ -369,9 +421,13 @@ mod tests {
             .iter()
             .map(|layer| (0..layer.len()).map(|slot| slot as f64).collect())
             .collect();
-        let before = crossings(&initial, &down);
+        let before = crossings(&initial, &down, &unbounded());
         assert!(before > 0, "the test needs a crossing");
-        let after = crossings(&order_layers(&layers, &chains), &down);
+        let after = crossings(
+            &order_layers(&layers, &chains, &unbounded()),
+            &down,
+            &unbounded(),
+        );
         assert!(after <= before, "{after} is more than {before}");
     }
 
@@ -388,7 +444,7 @@ mod tests {
             vec![(1, 1), (2, 1)],
         ];
         let (_, down) = neighbours(&layers, &chains);
-        let ordered = order_layers(&layers, &chains);
-        assert_eq!(crossings(&ordered, &down), 0);
+        let ordered = order_layers(&layers, &chains, &unbounded());
+        assert_eq!(crossings(&ordered, &down, &unbounded()), 0);
     }
 }

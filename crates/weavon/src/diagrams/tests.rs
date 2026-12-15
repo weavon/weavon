@@ -706,6 +706,73 @@ fn a_cancelled_conversion_stops_the_step() {
     assert!(expand_diagrams(&mut doc, &DiagramOptions::default(), &mut context).is_err());
 }
 
+/// A deadline that passed one second ago.
+fn expired() -> Option<std::time::Instant> {
+    Some(std::time::Instant::now() - std::time::Duration::from_secs(1))
+}
+
+#[test]
+fn an_expired_deadline_stops_a_render() {
+    let source = "flowchart TD\nA --> B";
+    let options = DiagramOptions::default();
+    let budget = Budget::until(expired());
+    let error = render_diagram_svg_until("mermaid", source, &options, &budget).unwrap_err();
+    assert!(matches!(error, RenderError::Timeout), "{error:?}");
+    // The public path has no deadline and keeps drawing.
+    assert_svg(&render("mermaid", source));
+}
+
+#[test]
+fn a_deadline_that_has_not_passed_keeps_the_output() {
+    let source = "sequenceDiagram\nA->>B: hi\nB-->>A: there";
+    let options = DiagramOptions::default();
+    let deadline = Some(std::time::Instant::now() + std::time::Duration::from_secs(3600));
+    let budget = Budget::until(deadline);
+    assert_eq!(
+        render_diagram_svg_until("mermaid", source, &options, &budget).unwrap(),
+        render("mermaid", source)
+    );
+    // An unsupported diagram is still a warning, not a timeout.
+    let budget = Budget::until(deadline);
+    let error =
+        render_diagram_svg_until("mermaid", "mindmap\n root", &options, &budget).unwrap_err();
+    assert!(matches!(error, RenderError::Unsupported(_)), "{error:?}");
+}
+
+#[test]
+fn an_expired_deadline_stops_the_expansion() {
+    let mut doc = Pandoc {
+        meta: Default::default(),
+        blocks: vec![code_block("mermaid", "graph TD\nA-->B")],
+    };
+    let mut context = Context::pure();
+    context.set_deadline(expired());
+    let error = expand_diagrams(&mut doc, &DiagramOptions::default(), &mut context).unwrap_err();
+    assert_eq!(error, weavon_core::Error::Timeout);
+    assert!(
+        context.diagnostics().is_empty(),
+        "{:?}",
+        context.diagnostics()
+    );
+}
+
+#[test]
+fn the_layout_checks_the_budget() {
+    let budget = Budget::until(expired());
+    let Err(error) = graph::compute_layout(
+        graph::Direction::TopBottom,
+        &[(40.0, 20.0)],
+        &[],
+        &[],
+        false,
+        graph::Limits::new(10, 10),
+        &budget,
+    ) else {
+        panic!("the layout ignores an expired budget");
+    };
+    assert!(error.to_string().contains("deadline"), "{error}");
+}
+
 #[test]
 fn groups_take_nodes_that_were_defined_before() {
     let svg = render(

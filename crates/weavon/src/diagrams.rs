@@ -23,6 +23,7 @@
 
 pub(crate) use weavon_core::shared::words_to_inlines as words;
 
+mod budget;
 mod class;
 mod d2;
 mod dot;
@@ -41,6 +42,7 @@ mod theme;
 
 use std::collections::HashMap;
 
+use budget::Budget;
 use weavon_ast::walk::walk_blocks_mut;
 use weavon_ast::{Attr, Block, Format, Inline, Pandoc, Target};
 use weavon_core::shared::sha256_hex;
@@ -159,11 +161,38 @@ pub fn render_diagram_svg(
     source: &str,
     options: &DiagramOptions,
 ) -> std::result::Result<String, String> {
+    render_diagram_svg_until(kind, source, options, &Budget::none()).map_err(|error| match error {
+        RenderError::Unsupported(message) => message,
+        RenderError::Timeout => weavon_core::error::DEADLINE_MESSAGE.to_owned(),
+    })
+}
+
+/// Why a diagram was not drawn.
+#[derive(Debug)]
+enum RenderError {
+    /// The conversion deadline passed.
+    Timeout,
+    /// The source is unsupported or invalid, so the code block stays.
+    Unsupported(String),
+}
+
+/// Renders one diagram and stops when `budget` is spent.
+///
+/// This is the path of [`expand_diagrams`], which gives the budget of the
+/// conversion. The renderers check it in their long loops, so a pathological
+/// source cannot run far past the deadline.
+fn render_diagram_svg_until(
+    kind: &str,
+    source: &str,
+    options: &DiagramOptions,
+    budget: &Budget,
+) -> std::result::Result<String, RenderError> {
     if source.len() > MAX_SOURCE {
-        return Err(format!(
+        return Err(RenderError::Unsupported(format!(
             "the diagram source has more than {MAX_SOURCE} bytes (the source limit)"
-        ));
+        )));
     }
+    budget.check().map_err(|_| RenderError::Timeout)?;
     let limits = graph::Limits::new(options.max_nodes, options.max_edges);
     let key = cache_key(kind, source, options);
     let ids = key.get(..8).unwrap_or(&key);
@@ -171,17 +200,27 @@ pub fn render_diagram_svg(
         "mermaid" => theme::Theme::mermaid_default(),
         _ => theme::Theme::weavon_default(),
     };
-    match kind {
-        "mermaid" => Ok(render_mermaid(source, limits, ids, &theme)?),
-        "dot" | "graphviz" => {
-            let graph = dot::parse_dot(source, limits)?;
-            Ok(graph::render(&graph, "Graphviz diagram", ids, &theme)?)
+    let drawn = match kind {
+        "mermaid" => render_mermaid(source, limits, ids, &theme, budget),
+        "dot" | "graphviz" => dot::parse_dot(source, limits)
+            .and_then(|graph| graph::render(&graph, "Graphviz diagram", ids, &theme, budget)),
+        "d2" => d2::parse_d2(source, limits)
+            .and_then(|graph| graph::render(&graph, "D2 diagram", ids, &theme, budget)),
+        other => Err(format!("the diagram language '{other}' is not supported").into()),
+    };
+    match drawn {
+        Ok(svg) => {
+            budget.check().map_err(|_| RenderError::Timeout)?;
+            Ok(svg)
         }
-        "d2" => {
-            let graph = d2::parse_d2(source, limits)?;
-            Ok(graph::render(&graph, "D2 diagram", ids, &theme)?)
+        Err(error) => {
+            // A stop after the deadline is a timeout, not a bad diagram.
+            if budget.is_expired() {
+                Err(RenderError::Timeout)
+            } else {
+                Err(RenderError::Unsupported(error.to_string()))
+            }
         }
-        other => Err(format!("the diagram language '{other}' is not supported")),
     }
 }
 
@@ -191,6 +230,7 @@ fn render_mermaid(
     limits: graph::Limits,
     ids: &str,
     theme: &theme::Theme,
+    budget: &Budget,
 ) -> crate::StrResult<String> {
     let source = source::MermaidSource::parse(source)?;
     let keyword = source
@@ -202,13 +242,17 @@ fn render_mermaid(
         "flowchart" | "graph" | "flowchart-elk" => {
             let graph =
                 mermaid::parse_flowchart(source.header_line, source.header, &source.body, limits)?;
-            graph::render(&graph, "Flowchart", ids, theme)
+            graph::render(&graph, "Flowchart", ids, theme, budget)
         }
-        "sequenceDiagram" => sequence::render_sequence(&source.body, limits, ids, theme),
-        "erDiagram" => er::render_er(&source.body, limits, ids, theme),
-        "classDiagram" | "classDiagram-v2" => class::render_class(&source.body, limits, ids, theme),
-        "stateDiagram" | "stateDiagram-v2" => state::render_state(&source.body, limits, ids, theme),
-        "gantt" => gantt::render_gantt(&source.body, limits, ids, theme),
+        "sequenceDiagram" => sequence::render_sequence(&source.body, limits, ids, theme, budget),
+        "erDiagram" => er::render_er(&source.body, limits, ids, theme, budget),
+        "classDiagram" | "classDiagram-v2" => {
+            class::render_class(&source.body, limits, ids, theme, budget)
+        }
+        "stateDiagram" | "stateDiagram-v2" => {
+            state::render_state(&source.body, limits, ids, theme, budget)
+        }
+        "gantt" => gantt::render_gantt(&source.body, limits, ids, theme, budget),
         other => Err(format!("the Mermaid diagram type '{other}' is not supported").into()),
     }
 }
@@ -481,6 +525,7 @@ pub fn expand_diagrams_with_cache(
             *failure = Some(error);
             return;
         }
+        let budget = Budget::until(context.deadline());
         let key = cache_key(&kind, text, options);
         let ids = key.get(..8).unwrap_or(&key);
         let pkey = persistent.map(|_| persistent_diagram_key(&kind, text, options));
@@ -495,7 +540,7 @@ pub fn expand_diagrams_with_cache(
                 stats.cache_hits += 1;
                 svg
             }
-            None => match render_diagram_svg(&kind, text, options) {
+            None => match render_diagram_svg_until(&kind, text, options, &budget) {
                 Ok(svg) => {
                     stats.rendered += 1;
                     cache.put(&key, &svg, context);
@@ -504,7 +549,11 @@ pub fn expand_diagrams_with_cache(
                     }
                     svg
                 }
-                Err(message) => {
+                Err(RenderError::Timeout) => {
+                    *failure = Some(weavon_core::Error::Timeout);
+                    return;
+                }
+                Err(RenderError::Unsupported(message)) => {
                     stats.unsupported += 1;
                     let mut diagnostic = Diagnostic::warning(
                         "W_DIAGRAM_UNSUPPORTED",

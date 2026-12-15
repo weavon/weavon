@@ -5,6 +5,7 @@
 //! `after <id>` dependencies, durations (`5d`, `2w`, `12h`, etc.), timeline
 //! header ticks, gridlines, and horizontal task bars / milestone diamonds.
 
+use super::budget::Budget;
 use super::graph::{Limits, MAX_GROUPS, check_label};
 use super::source::strip_comment;
 use super::svg::{Anchor, FONT_SIZE, Svg, text_width};
@@ -55,6 +56,7 @@ pub(crate) fn render_gantt(
     limits: Limits,
     ids: &str,
     theme: &Theme,
+    budget: &Budget,
 ) -> crate::StrResult<String> {
     let mut title: Option<String> = None;
     let mut date_order = DateOrder::Ymd;
@@ -67,6 +69,7 @@ pub(crate) fn render_gantt(
     let mut has_calendar_dates = false;
 
     for &(line_number, raw_line) in body {
+        budget.step()?;
         let line = strip_comment(raw_line).trim();
         if line.is_empty() {
             continue;
@@ -167,6 +170,7 @@ pub(crate) fn render_gantt(
         axis_format.as_deref(),
         ids,
         theme,
+        budget,
     )
 }
 
@@ -447,6 +451,10 @@ fn pick_tick_step(span: f64) -> f64 {
     ((target / 365.0).ceil() * 365.0).max(365.0)
 }
 
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the chart keeps its parsed parts as separate arguments"
+)]
 fn draw_gantt(
     title: Option<&str>,
     sections: &[String],
@@ -455,6 +463,7 @@ fn draw_gantt(
     axis_format: Option<&str>,
     ids: &str,
     theme: &Theme,
+    budget: &Budget,
 ) -> crate::StrResult<String> {
     let mut min_day = f64::INFINITY;
     let mut max_day = f64::NEG_INFINITY;
@@ -482,6 +491,7 @@ fn draw_gantt(
     let mut rows: Vec<Row<'_>> = Vec::new();
     let mut last_sec: Option<usize> = None;
     for task in tasks {
+        budget.step()?;
         if task.section != last_sec {
             if let Some(sec_idx) = task.section
                 && let Some(sec_name) = sections.get(sec_idx)
@@ -627,7 +637,8 @@ fn draw_gantt(
         false,
     );
 
-    draw_rows(&mut svg, &rows, &timeline);
+    draw_rows(&mut svg, &rows, &timeline, budget);
+    budget.check()?;
 
     let aria = title.unwrap_or("Gantt chart");
     svg.finish(aria)
@@ -706,7 +717,7 @@ fn draw_ticks(svg: &mut Svg, timeline: &Timeline, is_calendar: bool, axis_format
     }
 }
 
-fn draw_rows(svg: &mut Svg, rows: &[Row<'_>], timeline: &Timeline) {
+fn draw_rows(svg: &mut Svg, rows: &[Row<'_>], timeline: &Timeline, budget: &Budget) {
     let theme = svg.theme();
     let &Timeline {
         label_col_w,
@@ -715,6 +726,9 @@ fn draw_rows(svg: &mut Svg, rows: &[Row<'_>], timeline: &Timeline) {
     } = timeline;
     let mut y = grid_top;
     for row in rows {
+        if budget.spent() {
+            break;
+        }
         match row {
             Row::Section(name) => {
                 svg.text_styled(

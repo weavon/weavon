@@ -14,6 +14,7 @@ use order::order_layers;
 use rank::{rank_nodes, tighten_ranks};
 use weavon_ast::SortCold as _;
 
+use crate::diagrams::budget::Budget;
 use crate::diagrams::svg::{LINE_HEIGHT, label_lines, label_size};
 
 use super::{Direction, Group, Limits, Node, Shape, VIRTUAL_POINTS_PER_EDGE};
@@ -78,6 +79,9 @@ pub(crate) struct BoxLayout {
 
 /// Runs the 5-step layered layout over pre-measured node boxes, edges, and
 /// groups. Shared by flowcharts, DOT, D2, ER, Class, and State diagrams.
+///
+/// `budget` is checked before each step and inside the loops that sweep many
+/// times, so a pathological diagram stops at the conversion deadline.
 pub(crate) fn compute_layout(
     direction: Direction,
     sizes: &[(f64, f64)],
@@ -85,6 +89,7 @@ pub(crate) fn compute_layout(
     groups: &[Group],
     has_labels: bool,
     limits: Limits,
+    budget: &Budget,
 ) -> crate::StrResult<BoxLayout> {
     let count = sizes.len();
     if count == 0 {
@@ -96,25 +101,48 @@ pub(crate) fn compute_layout(
             bounds: (0.0, 0.0, 0.0, 0.0),
         });
     }
+    budget.check()?;
     let reversed = mark_back_edges(count, edges);
     let oriented: Vec<(usize, usize)> = edges
         .iter()
         .zip(&reversed)
         .map(|(&(from, to), &backward)| if backward { (to, from) } else { (from, to) })
         .collect();
+    budget.check()?;
     let rank = rank_nodes(count, &oriented);
-    let rank = tighten_ranks(count, &oriented, &rank);
+    let rank = tighten_ranks(count, &oriented, &rank, budget);
+    budget.check()?;
     let ranks = insert_virtual_points(direction, sizes, &oriented, groups, &rank, limits)?;
-    let place = order_layers(&ranks.layers, &ranks.chains);
-    let mut grid = assign_coordinates(direction, has_labels, &ranks.layers, &place, &ranks.chains);
+    budget.check()?;
+    let place = order_layers(&ranks.layers, &ranks.chains, budget);
+    budget.check()?;
+    let mut grid = assign_coordinates(
+        direction,
+        has_labels,
+        &ranks.layers,
+        &place,
+        &ranks.chains,
+        budget,
+    );
+    budget.check()?;
     let mut group_order: Vec<usize> = (0..groups.len()).collect();
     group_order.sort_cold_by_key(|&index| groups.get(index).map_or(0, |g| g.depth));
     let nesting = Nesting::new(groups, count);
-    separate_groups(sizes, &ranks, groups, &group_order, &nesting, &mut grid);
+    separate_groups(
+        sizes,
+        &ranks,
+        groups,
+        &group_order,
+        &nesting,
+        &mut grid,
+        budget,
+    );
+    budget.check()?;
     let node_center = node_centers(&grid, &ranks.position);
     let group_boxes = group_boxes(groups, &group_order, &nesting, &node_center, sizes);
 
     let edge_middle = route::edge_middle(&ranks.chains, &reversed, &grid);
+    budget.check()?;
 
     let mut overall: Option<(f64, f64, f64, f64)> = None;
     for (&(x, y), &(w, h)) in node_center.iter().zip(sizes) {

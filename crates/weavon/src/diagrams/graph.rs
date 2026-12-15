@@ -18,6 +18,7 @@ pub(crate) use layout::{BoxLayout, compute_layout};
 
 use std::collections::HashMap;
 
+use super::budget::Budget;
 use super::svg::{Anchor, LINE_HEIGHT, Marker, Stroke, Svg, label_lines, label_size};
 use super::theme::Theme;
 use layout::node_size;
@@ -284,6 +285,7 @@ pub(crate) fn render(
     title: &str,
     ids: &str,
     theme: &Theme,
+    budget: &Budget,
 ) -> crate::StrResult<String> {
     for label in graph
         .nodes
@@ -292,6 +294,7 @@ pub(crate) fn render(
         .chain(graph.edges.iter().filter_map(|edge| edge.label.as_deref()))
         .chain(graph.groups.iter().map(|group| group.title.as_str()))
     {
+        budget.step()?;
         check_label(label)?;
     }
     let sizes: Vec<(f64, f64)> = graph.nodes.iter().map(node_size).collect();
@@ -304,6 +307,7 @@ pub(crate) fn render(
         &graph.groups,
         has_labels,
         graph.limits,
+        budget,
     )?;
 
     let mut svg = Svg::new(ids, *theme);
@@ -336,6 +340,7 @@ pub(crate) fn render(
     // Edges.
     let mut labels = Vec::new();
     for (edge, middle) in graph.edges.iter().zip(&layout.edge_middle) {
+        budget.step()?;
         let Some((from_node, &from_center, &from_size)) = graph
             .nodes
             .get(edge.from)
@@ -378,11 +383,14 @@ pub(crate) fn render(
     for ((node, &(x, y)), &(width, height)) in
         graph.nodes.iter().zip(&layout.node_center).zip(&sizes)
     {
+        budget.step()?;
         draw_node(&mut svg, node, x, y, width, height);
     }
     // Edge labels go last, so a line does not cross them.
     let boxes = node_boxes(&layout.node_center, &sizes);
-    for ((x, y), label) in place_edge_labels(labels, &boxes) {
+    let placed = place_edge_labels(labels, &boxes, budget);
+    budget.check()?;
+    for ((x, y), label) in placed {
         draw_edge_label(&mut svg, x, y, &label);
     }
     svg.finish(title)
@@ -497,14 +505,18 @@ const LABEL_ACROSS_STEPS: i32 = 4;
 pub(crate) fn place_edge_labels(
     labels: Vec<EdgeLabel>,
     obstacles: &[(f64, f64, f64, f64)],
+    budget: &Budget,
 ) -> Vec<((f64, f64), String)> {
     let mut taken: Vec<(f64, f64, f64, f64)> = Vec::new();
     let mut placed = Vec::with_capacity(labels.len());
     for (points, label) in labels {
+        if budget.spent() {
+            break;
+        }
         let lines = label_lines(&label);
         let (width, height) = label_size(&lines);
         let size = (width + 12.0, height + 4.0);
-        let anchor = free_anchor(&points, size, &taken, obstacles);
+        let anchor = free_anchor(&points, size, &taken, obstacles, budget);
         taken.push((
             anchor.0 - size.0 / 2.0,
             anchor.1 - size.1 / 2.0,
@@ -547,6 +559,7 @@ fn free_anchor(
     size: (f64, f64),
     taken: &[(f64, f64, f64, f64)],
     obstacles: &[(f64, f64, f64, f64)],
+    budget: &Budget,
 ) -> (f64, f64) {
     let path = EdgePath::new(points);
     let free = |anchor: (f64, f64)| {
@@ -563,6 +576,9 @@ fn free_anchor(
     };
     let margin = ((size.1 + 8.0) / path.total).min(0.25);
     for ring in 0..=LABEL_ACROSS_STEPS {
+        if budget.spent() {
+            break;
+        }
         for &fraction in &LABEL_FRACTIONS {
             let (point, direction) = path.at(fraction.clamp(margin, 1.0 - margin));
             let normal = (-direction.1, direction.0);
