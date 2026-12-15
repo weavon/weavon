@@ -1101,6 +1101,31 @@ erDiagram
 }
 
 #[test]
+fn er_attribute_comments_and_class_underline_are_drawn() {
+    let svg = render(
+        "mermaid",
+        "erDiagram\n    CUSTOMER {\n        string name PK \"unique key\"\n    }\n",
+    );
+    assert_svg(&svg);
+    assert!(svg.contains(">unique key<"), "{svg}");
+
+    let plain = render(
+        "mermaid",
+        "classDiagram\n    class A {\n        +x()\n    }\n",
+    );
+    let underlined = render(
+        "mermaid",
+        "classDiagram\n    class A {\n        +x()$\n    }\n",
+    );
+    assert_svg(&underlined);
+    assert!(underlined.contains(">+x()<"), "{underlined}");
+    assert!(
+        underlined.matches("<line ").count() > plain.matches("<line ").count(),
+        "{underlined}"
+    );
+}
+
+#[test]
 fn class_diagram_draws_compartments_annotations_and_uml_relations() {
     let source = "\
 classDiagram
