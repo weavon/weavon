@@ -30,12 +30,21 @@ struct ReadInput {
 }
 
 impl McpServer {
-    pub(super) fn source(
+    fn source(
         &self,
         a: Args<'_>,
         cx: &mut Context,
     ) -> Result<(Vec<u8>, Option<String>), ToolError> {
-        if let Some(path) = a.str("path") {
+        self.source_at(a.str("path"), a, cx)
+    }
+
+    pub(super) fn source_at(
+        &self,
+        path: Option<&str>,
+        a: Args<'_>,
+        cx: &mut Context,
+    ) -> Result<(Vec<u8>, Option<String>), ToolError> {
+        if let Some(path) = path {
             return Ok((self.read_file(path, cx)?, Some(path.to_owned())));
         }
         let Some(input) = a.str("input") else {
@@ -213,7 +222,7 @@ impl McpServer {
     }
 
     pub(super) fn inspect(&self, a: Args<'_>, cx: &mut Context) -> Result<Out, ToolError> {
-        let parsed = self.parse(a, cx)?;
+        let parsed = self.parse(a.str("path"), a, cx)?;
         let doc = &parsed.doc;
         let keys: Vec<String> = doc.meta.0.keys().map(|key| q(key)).collect();
         let mut outline = Vec::new();
@@ -512,7 +521,7 @@ pub(crate) fn standalone(options: &mut WriterOptions, to: &str, cx: &mut Context
     Ok(())
 }
 
-fn write_doc(doc: &Pandoc, to: &str, cx: &mut Context) -> WResult<Output> {
+pub(super) fn write_doc(doc: &Pandoc, to: &str, cx: &mut Context) -> WResult<Output> {
     let spec = formats::format_spec_with_mode(to, CompatMode::Native);
     let writer = formats::writer_with_mode(&spec.name, CompatMode::Native)
         .ok_or_else(|| weavon::Error::UnknownWriter(to.into()))?;
@@ -889,6 +898,7 @@ mod tests {
             ("lint", ""),
             ("inspect", ""),
             ("resolve_citations", ""),
+            ("read", ""),
             ("check", ""),
             ("find", r#","query":"Secret""#),
         ] {
@@ -896,6 +906,16 @@ mod tests {
                 let args = weavon_data::concat4(r#"{"path":"#, &q(path), more, "}");
                 replies.push(call(&server, tool, &args));
             }
+        }
+        for path in paths {
+            let address = weavon_data::concat2(path, "#b1");
+            let read = call(
+                &server,
+                "read",
+                &format!(r#"{{"address":{}}}"#, q(&address)),
+            );
+            assert!(read.contains(r#""isError":true"#), "{read}");
+            replies.push(read);
         }
         for path in ["inc.md", "up.md"] {
             let args = format!(r#"{{"path":{},"from":"markdown+x_include"}}"#, q(path));

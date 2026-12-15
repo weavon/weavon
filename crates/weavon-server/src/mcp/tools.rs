@@ -314,6 +314,24 @@ const UNLISTED: &[Tool] = &[
         run: McpServer::find,
     },
     Tool {
+        name: "read",
+        params: &[INPUT, PATH, text("address"), integer("tokens"), FROM],
+        output: Output {
+            schema: "weavon.mcp.read",
+            fields: &[
+                ("text", Type::String),
+                ("revision", Type::Object),
+                ("tokens", Type::Integer),
+                ("truncated", Type::Boolean),
+                ("address", Type::String),
+            ],
+        },
+        untrusted: true,
+        effect: Effect::ReadOnly,
+        open_world: false,
+        run: McpServer::read_part,
+    },
+    Tool {
         name: "check",
         params: &[INPUT, PATH, FROM],
         output: Output {
@@ -914,6 +932,7 @@ mod tests {
             ),
             ("inspect", json!({"path": "a.md"})),
             ("find", json!({"query": "HELLO", "path": "."})),
+            ("read", json!({"path": "a.md", "address": "b2"})),
             ("check", json!({"path": "a.md"})),
         ];
         let requests: Vec<Value> = calls
@@ -950,6 +969,8 @@ mod tests {
         );
         assert_eq!(root(6)["diagnostics"][0]["code"], "W005");
         assert_eq!(root(11)["matches"][0]["address"], "a.md#b2");
+        assert_eq!(root(12)["text"], "Hello world.");
+        assert_eq!(root(12)["address"], "a.md#b2");
         let called: BTreeSet<&str> = calls.iter().map(|(name, _)| *name).collect();
         assert_eq!(called.len(), TOOLS.len() + UNLISTED.len());
         let older = session(&server, "2025-03-26", &requests);
@@ -995,6 +1016,12 @@ mod tests {
             (
                 "find",
                 json!({"query": "x", "path": "."}),
+                "E_OPTION",
+                false,
+            ),
+            (
+                "read",
+                json!({"input": "A", "address": "b2"}),
                 "E_OPTION",
                 false,
             ),
