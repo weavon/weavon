@@ -29,6 +29,8 @@
 
 mod model;
 mod parse;
+#[cfg(test)]
+mod tests;
 mod value;
 pub(crate) mod xml;
 
