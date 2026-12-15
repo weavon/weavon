@@ -1,6 +1,7 @@
 use weavon_ast::{Attr, Block, Inline, Pandoc};
 use weavon_core::{Context, PureHost};
 
+use super::svg::LINE_HEIGHT;
 use super::*;
 
 fn render(kind: &str, source: &str) -> String {
@@ -150,32 +151,48 @@ fn flowchart_chains_lists_and_subgraphs() {
 
 type Rect = (f64, f64, f64, f64);
 
+fn number_attr(tag: &str, name: &str) -> Option<f64> {
+    let start = tag.find(&format!(" {name}=\""))? + name.len() + 3;
+    let rest = &tag[start..];
+    rest[..rest.find('"')?].parse().ok()
+}
+
+fn rect_tags(svg: &str) -> impl Iterator<Item = (&str, Rect)> {
+    svg.split("<rect").skip(1).filter_map(|part| {
+        let tag = &part[..part.find("/>")?];
+        let (x, y) = (number_attr(tag, "x")?, number_attr(tag, "y")?);
+        let (width, height) = (number_attr(tag, "width")?, number_attr(tag, "height")?);
+        Some((tag, (x, y, x + width, y + height)))
+    })
+}
+
 /// The rectangles of an SVG document as `(x0, y0, x1, y1)`: the dashed group
 /// boxes, and the other rectangles, which are the box nodes.
 fn rects(svg: &str) -> (Vec<Rect>, Vec<Rect>) {
     let (mut groups, mut nodes) = (Vec::new(), Vec::new());
-    for part in svg.split("<rect").skip(1) {
-        let Some(end) = part.find("/>") else {
-            continue;
-        };
-        let tag = &part[..end];
-        let attr = |name: &str| -> Option<f64> {
-            let start = tag.find(&format!(" {name}=\""))? + name.len() + 3;
-            let rest = &tag[start..];
-            rest[..rest.find('"')?].parse().ok()
-        };
-        if let (Some(x), Some(y), Some(width), Some(height)) =
-            (attr("x"), attr("y"), attr("width"), attr("height"))
-        {
-            let rect = (x, y, x + width, y + height);
-            if tag.contains("stroke-dasharray=\"4 3\"") {
-                groups.push(rect);
-            } else {
-                nodes.push(rect);
-            }
+    for (tag, rect) in rect_tags(svg) {
+        if tag.contains("stroke-dasharray=\"4 3\"") {
+            groups.push(rect);
+        } else {
+            nodes.push(rect);
         }
     }
     (groups, nodes)
+}
+
+fn filled_rect(svg: &str, fill: &str) -> (usize, Rect) {
+    let fill = format!(" fill=\"{fill}\"");
+    rect_tags(svg)
+        .enumerate()
+        .find_map(|(index, (tag, rect))| tag.contains(&fill).then_some((index, rect)))
+        .unwrap_or_else(|| panic!("no rectangle with{fill}\n{svg}"))
+}
+
+fn text_y(svg: &str, content: &str) -> f64 {
+    svg.find(&format!(">{content}</text>"))
+        .and_then(|end| svg[..end].rfind("<text").map(|start| &svg[start..end]))
+        .and_then(|tag| number_attr(tag, "y"))
+        .unwrap_or_else(|| panic!("no text {content}\n{svg}"))
 }
 
 fn overlap(a: &Rect, b: &Rect) -> bool {
@@ -307,6 +324,84 @@ fn sequence_autonumber_reads_its_arguments_and_rect_reads_its_color() {
     );
     assert!(svg.contains(">Group<"), "{svg}");
     assert!(svg.contains("#ff0000"), "{svg}");
+}
+
+#[test]
+fn sequence_autonumber_stops_at_the_largest_number() {
+    let max = usize::MAX;
+    let svg = render(
+        "mermaid",
+        &format!("sequenceDiagram\n autonumber {max} 1\n A->>B: hi\n A->>B: again\n"),
+    );
+    assert!(svg.contains(&format!(">{max}. hi<")), "{svg}");
+    assert!(svg.contains(&format!(">{max}. again<")), "{svg}");
+}
+
+#[test]
+fn sequence_autonumber_resumes_after_a_repeated_off() {
+    let svg = render(
+        "mermaid",
+        "sequenceDiagram\n autonumber 10 5\n A->>B: a\n autonumber off\n autonumber off\n autonumber resume\n A->>B: b\n",
+    );
+    assert!(svg.contains(">10. a<"), "{svg}");
+    assert!(svg.contains(">15. b<"), "{svg}");
+}
+
+#[test]
+fn sequence_box_reads_one_word_as_a_title_or_a_color() {
+    let svg = render(
+        "mermaid",
+        "sequenceDiagram\n box Frontend\n A->>B: hi\n end\n",
+    );
+    assert!(svg.contains(">Frontend<"), "{svg}");
+
+    let svg = render(
+        "mermaid",
+        "sequenceDiagram\n box #abcdef\n A->>B: hi\n end\n",
+    );
+    filled_rect(&svg, "#abcdef");
+    assert!(!svg.contains(">#abcdef<"), "{svg}");
+}
+
+#[test]
+fn sequence_nested_boxes_draw_each_band_inside_the_last() {
+    let svg = render(
+        "mermaid",
+        "sequenceDiagram\n box #ff0000 Outer\n box #00ff00 Inner\n A->>B: hi\n end\n A->>B: after\n end\n",
+    );
+    assert_svg(&svg);
+    let (outer_index, outer) = filled_rect(&svg, "#ff0000");
+    let (inner_index, inner) = filled_rect(&svg, "#00ff00");
+    assert!(outer_index < inner_index, "{svg}");
+    assert!(
+        inner.0 > outer.0 && inner.2 < outer.2 && inner.1 > outer.1,
+        "{outer:?} {inner:?}\n{svg}"
+    );
+    let after = text_y(&svg, "after");
+    assert!(inner.3 < after && after < outer.3, "{svg}");
+    let (outer_title, inner_title) = (text_y(&svg, "Outer"), text_y(&svg, "Inner"));
+    assert!(inner_title - outer_title >= LINE_HEIGHT, "{svg}");
+    assert!(text_y(&svg, "hi") - inner_title >= LINE_HEIGHT, "{svg}");
+}
+
+#[test]
+fn sequence_end_in_a_box_closes_the_inner_frame() {
+    let svg = render(
+        "mermaid",
+        "sequenceDiagram\n box #ff0000 Group\n alt x\n A->>B: in\n end\n A->>B: after\n end\n",
+    );
+    let (_, band) = filled_rect(&svg, "#ff0000");
+    assert!(band.3 > text_y(&svg, "after"), "{svg}");
+}
+
+#[test]
+fn sequence_end_in_a_frame_closes_the_inner_box() {
+    let svg = render(
+        "mermaid",
+        "sequenceDiagram\n alt x\n box #ff0000 Group\n A->>B: in\n end\n A->>B: after\n end\n",
+    );
+    let (_, band) = filled_rect(&svg, "#ff0000");
+    assert!(band.3 < text_y(&svg, "after"), "{svg}");
 }
 
 #[test]
