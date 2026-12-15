@@ -423,6 +423,25 @@ fn d2_container_direction_is_not_a_node() {
 }
 
 #[test]
+fn mermaid_config_sets_sequence_options() {
+    let plain = render("mermaid", "sequenceDiagram\n A->>B: hi\n");
+    let mirrored = render(
+        "mermaid",
+        "---\nconfig:\n  sequence:\n    mirrorActors: false\n---\nsequenceDiagram\n A->>B: hi\n",
+    );
+    assert_svg(&mirrored);
+    assert_eq!(plain.matches(">A<").count(), 2, "{plain}");
+    assert_eq!(mirrored.matches(">A<").count(), 1, "{mirrored}");
+
+    let numbered = render(
+        "mermaid",
+        "%%{init: {\"sequence\": {\"showSequenceNumbers\": true}}}%%\nsequenceDiagram\n A->>B: hi\n",
+    );
+    assert_svg(&numbered);
+    assert!(numbered.contains(">1. hi<"), "{numbered}");
+}
+
+#[test]
 fn labels_are_escaped_for_xml() {
     let svg = render(
         "mermaid",
