@@ -2,9 +2,10 @@
 //!
 //! Supports class blocks with field and method compartments, visibility symbols
 //! (`+`, `-`, `#`, `~`), annotations (`<<interface>>`, `<<abstract>>`, etc.),
-//! generic names (`List~T~`), `namespace` groupings, and UML relationships:
-//! inheritance (`<|--`), realization (`<|..`), composition (`*--`),
-//! aggregation (`o--`), association (`-->`), dependency (`..>`), and labels.
+//! generic names (`List~T~`), `namespace` groupings, `note for CLASS "text"`
+//! notes, and UML relationships: inheritance (`<|--`), realization (`<|..`),
+//! composition (`*--`), aggregation (`o--`), association (`-->`),
+//! dependency (`..>`), and labels.
 
 use std::collections::HashMap;
 
@@ -13,7 +14,9 @@ use super::graph::{
     one_line, place_edge_labels, rect_boundary, self_loop_points,
 };
 use super::source::strip_comment;
-use super::svg::{Anchor, FONT_SIZE, LINE_HEIGHT, Marker, Stroke, Svg, text_width};
+use super::svg::{
+    Anchor, FONT_SIZE, LINE_HEIGHT, Marker, Stroke, Svg, label_lines, label_size, text_width,
+};
 use super::theme::Theme;
 
 /// Maximum fields or methods allowed on a single class box.
@@ -24,6 +27,8 @@ const ANN_FONT: f64 = 11.5;
 const ROW_H: f64 = 20.0;
 const PAD_X: f64 = 14.0;
 const PAD_Y: f64 = 8.0;
+/// The space inside a note around its text.
+const NOTE_PAD: f64 = 10.0;
 
 #[derive(Debug, Clone)]
 struct ClassBox {
@@ -31,6 +36,14 @@ struct ClassBox {
     annotation: Option<String>,
     fields: Vec<String>,
     methods: Vec<String>,
+}
+
+/// A `note for CLASS "text"` box.
+#[derive(Debug, Clone)]
+struct ClassNote {
+    text: String,
+    /// The class index that the note belongs to.
+    class: usize,
 }
 
 #[derive(Debug, Clone)]
@@ -48,6 +61,7 @@ struct ClassDiagram {
     classes: Vec<ClassBox>,
     ids: HashMap<String, usize>,
     edges: Vec<ClassEdge>,
+    notes: Vec<ClassNote>,
     groups: Vec<Group>,
     limits: Limits,
 }
@@ -59,6 +73,7 @@ impl ClassDiagram {
             classes: Vec::new(),
             ids: HashMap::new(),
             edges: Vec::new(),
+            notes: Vec::new(),
             groups: Vec::new(),
             limits,
         }
@@ -80,9 +95,9 @@ impl ClassDiagram {
             }
             return Ok(idx);
         }
-        if self.classes.len() >= self.limits.max_nodes {
+        if self.classes.len() + self.notes.len() >= self.limits.max_nodes {
             return Err(format!(
-                "the diagram has more than {} classes (the node limit)",
+                "the diagram has more than {} classes and notes (the node limit)",
                 self.limits.max_nodes
             )
             .into());
@@ -195,7 +210,34 @@ pub(crate) fn render_class(
                 continue;
             }
             "title" | "accTitle" | "accDescr" | "classDef" | "cssClass" | "style" | "link"
-            | "click" | "callback" | "note" => continue,
+            | "click" | "callback" => continue,
+            "note" => {
+                let rest = line.strip_prefix("note").unwrap_or("").trim();
+                let rest = rest
+                    .strip_prefix("for ")
+                    .ok_or_else(|| fail("a note needs 'note for CLASS \"text\"'".into()))?;
+                let (name, text) = rest
+                    .split_once('"')
+                    .ok_or_else(|| fail("a note has no quoted text".into()))?;
+                let text = text
+                    .strip_suffix('"')
+                    .ok_or_else(|| fail("a note has no closing '\"'".into()))?;
+                let class = diagram.class_idx(name.trim(), None).map_err(fail)?;
+                if diagram.classes.len() + diagram.notes.len() >= diagram.limits.max_nodes {
+                    return Err(fail(
+                        format!(
+                            "the diagram has more than {} classes and notes (the node limit)",
+                            diagram.limits.max_nodes
+                        )
+                        .into(),
+                    ));
+                }
+                diagram.notes.push(ClassNote {
+                    text: text.to_owned(),
+                    class,
+                });
+                continue;
+            }
             "namespace" => {
                 if open_namespace.is_some() {
                     return Err(fail("a namespace block has no closing '}'".into()));
@@ -315,6 +357,9 @@ pub(crate) fn render_class(
         if let Some(label) = &edge.label {
             check_label(label)?;
         }
+    }
+    for note in &diagram.notes {
+        check_label(&note.text)?;
     }
 
     layout_and_draw(&diagram, ids, theme)
@@ -622,10 +667,36 @@ fn measure_class(cls: &ClassBox) -> ClassMetrics {
     }
 }
 
+fn measure_note(text: &str) -> ClassMetrics {
+    let lines = label_lines(text);
+    let (width, height) = label_size(&lines);
+    ClassMetrics {
+        width: (width + NOTE_PAD * 2.0).max(90.0),
+        height: height + NOTE_PAD,
+        header_h: 0.0,
+        fields_h: 0.0,
+    }
+}
+
 fn layout_and_draw(diagram: &ClassDiagram, ids: &str, theme: &Theme) -> crate::StrResult<String> {
+    let class_count = diagram.classes.len();
     let metrics: Vec<ClassMetrics> = diagram.classes.iter().map(measure_class).collect();
-    let sizes: Vec<(f64, f64)> = metrics.iter().map(|m| (m.width, m.height)).collect();
-    let edge_pairs: Vec<(usize, usize)> = diagram.edges.iter().map(|e| (e.from, e.to)).collect();
+    let note_metrics: Vec<ClassMetrics> = diagram
+        .notes
+        .iter()
+        .map(|note| measure_note(&note.text))
+        .collect();
+    let sizes: Vec<(f64, f64)> = metrics
+        .iter()
+        .chain(&note_metrics)
+        .map(|m| (m.width, m.height))
+        .collect();
+    let mut edge_pairs: Vec<(usize, usize)> =
+        diagram.edges.iter().map(|e| (e.from, e.to)).collect();
+    for (index, note) in diagram.notes.iter().enumerate() {
+        // A note takes a place next to its class, without a drawn line.
+        edge_pairs.push((class_count + index, note.class));
+    }
     let has_labels = diagram.edges.iter().any(|e| e.label.is_some());
 
     let layout = compute_layout(
@@ -785,6 +856,28 @@ fn layout_and_draw(diagram: &ClassDiagram, ids: &str, theme: &Theme) -> crate::S
                 );
             }
         }
+    }
+
+    // Notes, next to their classes.
+    for ((note, m), &(cx, cy)) in diagram
+        .notes
+        .iter()
+        .zip(&note_metrics)
+        .zip(&layout.node_center[class_count..])
+    {
+        let left = cx - m.width / 2.0;
+        let top = cy - m.height / 2.0;
+        svg.rect_styled(
+            left,
+            top,
+            m.width,
+            m.height,
+            4.0,
+            theme.note_fill,
+            theme.note_stroke,
+            false,
+        );
+        svg.text(cx, cy, &label_lines(&note.text), Anchor::Middle, false);
     }
 
     let boxes = node_boxes(&layout.node_center, &sizes);
