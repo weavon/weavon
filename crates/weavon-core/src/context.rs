@@ -933,6 +933,16 @@ impl Context {
         &self.inner.log
     }
 
+    /// Removes the messages from index `at` on from the log and returns them.
+    pub fn take_log_from(&mut self, at: usize) -> Vec<LogMessage> {
+        self.inner.log.split_off(at.min(self.inner.log.len()))
+    }
+
+    /// Adds messages to the end of the log without showing them.
+    pub fn append_log(&mut self, mut messages: Vec<LogMessage>) {
+        self.inner.log.append(&mut messages);
+    }
+
     /// Reads a file and reports a failure as a Pandoc input and output error.
     pub fn read_file(&mut self, path: &str) -> Result<Vec<u8>> {
         self.inner

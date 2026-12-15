@@ -78,6 +78,7 @@ const ARROWS: &[([u8; 4], u8, Stroke, Option<Marker>)] = &[
 const FRAMES: &str = "alt opt loop par critical break rect";
 
 struct Diagram {
+    title: Option<String>,
     participants: Vec<Participant>,
     ids: HashMap<String, usize>,
     events: Vec<Event>,
@@ -123,6 +124,7 @@ pub(crate) fn render_sequence(
 ) -> crate::StrResult<String> {
     let max_edges = limits.max_edges;
     let mut diagram = Diagram {
+        title: None,
         participants: Vec::new(),
         ids: HashMap::new(),
         events: Vec::new(),
@@ -143,7 +145,13 @@ pub(crate) fn render_sequence(
             None => (line, ""),
         };
         match first {
-            "" | "title" | "accTitle" | "accDescr" | "links" | "link" | "create" | "destroy" => {}
+            "" | "accTitle" | "accDescr" | "links" | "link" | "create" | "destroy" => {}
+            "title" => {
+                if !rest.is_empty() {
+                    check_label(rest).map_err(fail)?;
+                    diagram.title = Some(rest.to_owned());
+                }
+            }
             "activate" | "deactivate" => {
                 let index = diagram.participant(rest).map_err(fail)?;
                 diagram.events.push(if first == "activate" {
@@ -439,7 +447,7 @@ fn layout(diagram: &Diagram, ids: &str, theme: &Theme) -> crate::StrResult<Strin
         }
     }
     svg.append(later);
-    svg.finish("Sequence diagram")
+    svg.finish_titled("Sequence diagram", diagram.title.as_deref())
 }
 
 struct Columns {

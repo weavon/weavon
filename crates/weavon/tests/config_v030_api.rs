@@ -3,6 +3,8 @@
 //! change that breaks such a crate stops this test from compiling. The same
 //! file compiles against the 0.3.0 release from crates.io.
 
+#![cfg(feature = "format-markdown")]
+
 use std::collections::BTreeMap;
 
 use weavon::config::{

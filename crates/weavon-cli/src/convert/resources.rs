@@ -14,6 +14,7 @@ use super::{check_utf8, is_http_url, write_error};
 use crate::cli::HIGHLIGHT_STYLES;
 use crate::settings::{Filter, Settings, VarJson, VarValue};
 pub use sandbox_host::SandboxHost;
+pub(super) use sandbox_host::caller_font_files;
 
 /// Checks a highlighting style name or a theme file, returning the loaded
 /// theme bytes when `style` names a `.theme` file so writers reuse them
@@ -108,6 +109,7 @@ pub(super) fn extract_media(
     dir: &str,
     doc: &mut Pandoc,
     settings: &Settings,
+    staged: Option<&mut Vec<super::output::StagedMedia>>,
     context: &mut Context,
 ) -> Result<()> {
     let mut url_to_key: HashMap<String, String> = HashMap::new();
@@ -162,7 +164,7 @@ pub(super) fn extract_media(
     }
 
     // Step 2: Write all entries in `context.media` safely confined under `dir`.
-    let rewrites = write_media_entries(dir, url_to_key, context)?;
+    let rewrites = write_media_entries(dir, url_to_key, staged, context)?;
 
     // Step 3: Rewrite extracted image URLs and replace missing local images.
     rewrite_media_urls(doc, &rewrites, &missing_urls);
@@ -380,18 +382,19 @@ fn fetch_media_for_url(
 fn write_media_entries(
     dir: &str,
     url_to_key: HashMap<String, String>,
+    mut staged: Option<&mut Vec<super::output::StagedMedia>>,
     context: &mut Context,
 ) -> Result<HashMap<String, String>> {
-    let entries: Vec<(String, Vec<u8>)> = context
+    let entries: Vec<(String, weavon::MediaItem)> = context
         .media
         .iter()
-        .map(|(k, v)| (k.to_string(), v.contents.clone()))
+        .map(|(k, v)| (k.to_string(), v.clone()))
         .collect();
     let clean_dir = dir.trim_end_matches(is_separator);
     let mut rewrites: HashMap<String, String> = HashMap::new();
 
-    for (key, bytes) in entries {
-        let safe_key = weavon_archive::media::sanitize_media_path(&key, &bytes);
+    for (key, item) in entries {
+        let safe_key = weavon_archive::media::sanitize_media_path(&key, &item.contents);
         let ast_target = if clean_dir.is_empty() {
             weavon_data::concat2("/", &safe_key)
         } else {
@@ -399,11 +402,17 @@ fn write_media_entries(
         };
         let log_target = ast_target.strip_prefix("./").unwrap_or(ast_target.as_str());
         context.report(LogMessage::Extracting(log_target.into()));
-        crate::memory::child::record_output(&Path::new(dir).join(&*safe_key));
-        context
-            .host()
-            .write_media_file(dir, &safe_key, &bytes)
-            .map_err(|err| write_error(&ast_target, "withBinaryFile", &err))?;
+        if staged.is_some() && context.media.get(&ast_target).is_none() {
+            context.media.insert(ast_target.clone(), item.clone());
+        }
+        super::output::write_media(
+            staged.as_deref_mut(),
+            dir,
+            &safe_key,
+            item.contents,
+            context,
+        )
+        .map_err(|err| write_error(&ast_target, "withBinaryFile", &err))?;
         rewrites.insert(key, ast_target.clone());
         rewrites.insert(safe_key.into_string(), ast_target);
     }

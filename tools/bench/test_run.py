@@ -355,6 +355,28 @@ class ProcessTest(TempDirTest):
                 self.assertLess(time.monotonic() - start, 10)
                 self.assert_gone(int(out.read_text(encoding="utf-8")))
 
+    def test_the_time_limit_stops_a_child_that_left_a_group_that_still_has_a_member(self):
+        code = (
+            "import os, time\n"
+            "if os.fork() == 0:\n"
+            "    time.sleep(30)\n"
+            "    os._exit(0)\n"
+            "os.setpgid(0, os.getpgid(os.getppid()))\n"
+            "time.sleep(30)\n"
+        )
+        for wait in WAITS:
+            with self.subTest(wait=wait), mock.patch.object(run, "_wait_for_exit", getattr(run, wait)):
+                with self.assertRaises(subprocess.TimeoutExpired):
+                    run.run_once([sys.executable, "-c", code], os.devnull, timeout=0.5)
+
+    def test_the_kill_does_not_fail_when_the_child_exited_before_it(self):
+        for wait in WAITS:
+            with self.subTest(wait=wait):
+                pid = os.posix_spawn(sys.executable, [sys.executable, "-c", ""], os.environ, setpgroup=0)
+                self.addCleanup(os.wait4, pid, 0)
+                getattr(run, wait)(pid, None)
+                run._kill_group_and_child(pid)
+
     def test_the_time_limit_sends_no_kill_after_the_child_exits(self):
         for wait in WAITS:
             with self.subTest(wait=wait), mock.patch.object(run, "_wait_for_exit", getattr(run, wait)):

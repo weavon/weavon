@@ -236,7 +236,7 @@ def _wait_with_waitid(pid, timeout):
             if state["done"] or _has_exited(pid):
                 return
             state["killed"] = True
-            _kill(pid)
+            _kill_group_and_child(pid)
 
     timer = threading.Timer(timeout, at_time_limit) if timeout else None
     if timer:
@@ -246,7 +246,7 @@ def _wait_with_waitid(pid, timeout):
     except BaseException:
         with lock:
             state["done"] = True
-            _kill(pid)
+            _kill_group_and_child(pid)
         os.wait4(pid, 0)
         raise
     finally:
@@ -277,10 +277,10 @@ def _wait_with_kqueue(pid, timeout):
         )
         if queue.control([exit_event], 1, timeout) or queue.control(None, 1, 0):
             return False
-        _kill(pid)
+        _kill_group_and_child(pid)
         return True
     except BaseException:
-        _kill(pid)
+        _kill_group_and_child(pid)
         os.wait4(pid, 0)
         raise
     finally:
@@ -290,13 +290,12 @@ def _wait_with_kqueue(pid, timeout):
 _wait_for_exit = _wait_with_waitid if hasattr(os, "waitid") else _wait_with_kqueue
 
 
-def _kill(pid):
-    """Kills the process group of the child, or the child when it left its group."""
-    try:
+def _kill_group_and_child(pid):
+    # macOS gives EPERM to `killpg` for a group that holds only the exited child.
+    with contextlib.suppress(ProcessLookupError, PermissionError):
         os.killpg(pid, signal.SIGKILL)
-    except ProcessLookupError:
-        with contextlib.suppress(ProcessLookupError):
-            os.kill(pid, signal.SIGKILL)
+    with contextlib.suppress(ProcessLookupError):
+        os.kill(pid, signal.SIGKILL)
 
 
 def timed_out(killed, status):

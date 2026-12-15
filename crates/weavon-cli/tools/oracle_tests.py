@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -37,7 +38,7 @@ WEAVON_ONLY = {
         "the_interpreter_starts_interactive_prompt_on_a_terminal": "native mode: an empty line ends the prompt",
     },
 }
-WRAPPER = """#!/bin/sh
+WRAPPER = """#!{sh}
 for arg do
   shift
   case "$arg" in
@@ -46,8 +47,12 @@ for arg do
     *) set -- "$@" "$arg" ;;
   esac
 done
-GHCRTS=-M3g exec /usr/bin/perl -e 'exec {shift} @ARGV' {oracle} "${0##*/}" "$@"
+GHCRTS=-M3g exec {perl} -e 'exec {shift} @ARGV' {oracle} "${0##*/}" "$@"
 """
+
+
+def quoted(text: str) -> str:
+    return "'" + text.replace("'", "'\\''") + "'"
 
 
 def test_binary(test: str) -> str:
@@ -79,10 +84,16 @@ def main(tests: list[str]) -> int:
     oracle = os.environ.get("WEAVON_ORACLE_PANDOC")
     if not tests or not oracle:
         sys.exit("usage: WEAVON_ORACLE_PANDOC=PATH oracle_tests.py TEST [TEST ...]")
+    sh, perl = shutil.which("sh"), shutil.which("perl")
+    if not sh or not perl:
+        sys.exit("oracle_tests: the PATH has no sh or no perl")
     failed = counted = 0
     with tempfile.TemporaryDirectory() as folder:
         wrapper = Path(folder, "pandoc")
-        wrapper.write_text(WRAPPER.replace("{oracle}", "'" + oracle.replace("'", "'\\''") + "'"), encoding="utf-8")
+        wrapper.write_text(
+            WRAPPER.replace("{sh}", sh).replace("{perl}", quoted(perl)).replace("{oracle}", quoted(oracle)),
+            encoding="utf-8",
+        )
         wrapper.chmod(0o755)
         env = {**os.environ, "WEAVON_TEST_PROGRAM": str(wrapper)}
         for test in tests:

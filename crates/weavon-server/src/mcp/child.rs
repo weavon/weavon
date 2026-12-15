@@ -80,7 +80,11 @@ impl McpServer {
                 .unwrap_or_else(|error| Err((INTERNAL_ERROR, error.to_string()))),
             Outcome::MemoryStop => over_memory(),
             Outcome::Stopped => Ok(tools::failure(weavon::Error::Timeout.into(), version)),
-            Outcome::Failed(message) => Err((INTERNAL_ERROR, message)),
+            Outcome::Failed(detail) => {
+                worker::log(&weavon_data::concat3("weavon mcp: ", &detail, "\n"));
+                let error = ToolError::new("E_FATAL", "the conversion process failed");
+                Ok(tools::failure(error, version))
+            }
         }
     }
 }
@@ -209,6 +213,47 @@ mod tests {
             result,
             Err((INTERNAL_ERROR, "the response is too large".to_owned()))
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_child_does_not_send_its_standard_error_to_the_caller() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("weavon-mcp-stderr-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let program = dir.join("weavon");
+        let exe = std::env::current_exe().unwrap();
+        let script = format!(
+            "#!/bin/sh\nexec '{}' {} {}\n",
+            exe.display(),
+            worker::WORKER_ARGUMENT,
+            worker::SECRET_CHILD
+        );
+        std::fs::write(&program, script).unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let server = McpServer::new(McpConfig {
+            isolation: Isolation::Children(program.clone()),
+            ..McpConfig::default()
+        })
+        .unwrap();
+        let fmt = crate::mcp::tool_call("fmt", serde_json::json!({"input": "# A"}));
+        let reply = crate::mcp::session(&server, "2025-06-18", &[fmt]).remove(0);
+        let text = reply.to_string();
+        for secret in [
+            "hunter2",
+            "/home/secret",
+            &exe.to_string_lossy(),
+            &dir.to_string_lossy(),
+        ] {
+            assert!(!text.contains(secret), "{secret}: {text}");
+        }
+        let result = &reply["result"];
+        assert_eq!(result["isError"], true, "{text}");
+        assert_eq!(
+            result["structuredContent"]["diagnostics"][0]["code"],
+            "E_FATAL"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

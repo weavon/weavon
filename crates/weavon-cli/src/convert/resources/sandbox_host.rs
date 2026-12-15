@@ -36,7 +36,7 @@ pub struct SandboxHost {
 /// the `-V` and `-M` values of [`weavon_pdf::EMBEDDED_FONT_FIELDS`] (also
 /// from a defaults file) that name font files. The document metadata is not
 /// in `settings`, so it never adds a file.
-fn caller_font_files(settings: &Settings) -> HashSet<String> {
+pub(in crate::convert) fn caller_font_files(settings: &Settings) -> HashSet<String> {
     fn json_texts(value: &VarJson, out: &mut Vec<String>) {
         match value {
             VarJson::String(text) => out.push(text.clone()),

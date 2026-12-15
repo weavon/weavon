@@ -614,7 +614,7 @@ fn render(
         context,
     )?;
     if next_profile != profile {
-        let mut scratch = Context::pure();
+        let mut scratch = controlled_by(context);
         scratch.set_conversion_limits(context.conversion_limits());
         return pdf::assemble(
             &rendered,
@@ -755,6 +755,13 @@ fn profile_of(standards: &[PdfStandard]) -> pdf::Profile {
     }
 }
 
+fn controlled_by(parent: &Context) -> Context {
+    let mut context = Context::pure();
+    context.set_deadline(parent.deadline());
+    context.set_cancel_token(parent.cancel_token().cloned());
+    context
+}
+
 fn verify_profile(
     bytes: &[u8],
     profile: pdf::Profile,
@@ -762,10 +769,11 @@ fn verify_profile(
     has_attachments: bool,
     context: &mut Context,
 ) -> PdfResult<pdf::Profile> {
+    let checker = controlled_by(context);
+    let check = |standard| crate::compliance::check_pdf_compliance_in(bytes, standard, &checker);
     let mut next_profile = profile;
     if profile.ua {
-        let report =
-            crate::compliance::check_pdf_compliance(bytes, crate::ComplianceStandard::PdfUa1);
+        let report = check(crate::ComplianceStandard::PdfUa1)?;
         if !report.passed {
             next_profile.ua = false;
             if explicit_standards {
@@ -793,7 +801,7 @@ fn verify_profile(
         } else {
             crate::ComplianceStandard::PdfA2u
         };
-        let report = crate::compliance::check_pdf_compliance(bytes, std);
+        let report = check(std)?;
         if !report.passed {
             let reasons: Vec<String> = report
                 .checks

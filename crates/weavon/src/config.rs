@@ -35,6 +35,7 @@ use weavon_core::shared::is_scheme_url as is_url;
 use weavon_core::{Error, Host, PathKind, did_you_mean};
 use weavon_yaml::{Kind, Node, Value};
 
+use crate::lint::RuleLevel;
 use crate::util::{is_absolute_path, join_path, parent_dir};
 
 use keys::{apply, control_character, type_error};
@@ -147,7 +148,7 @@ impl ProjectFile {
 
 /// The top-level keys of a project file for the "did you mean?" warning.
 /// The list has the native keys and the keys of a Pandoc defaults file.
-const KNOWN_KEYS: &str = "from reader to writer standalone output-file output-dir title author chapters targets search pdf-preset pdf-standard pdf-fallback docx-live-fields columns wrap clean main-content base-url diagnostics filter-api jobs keep-going emit-llms-txt optimize-assets optimize_assets max-image-width max_image_width csl reference-doc bibliography filters lua-filters metadata variables profiles input-file input-files template toc table-of-contents toc-depth number-sections number-offset citeproc cite-method data-dir metadata-file metadata-files file-scope sandbox shift-heading-level-by indented-code-classes default-image-extension preserve-tabs tab-stop track-changes extract-media resource-path abbreviations include-in-header include-before-body include-after-body highlight-style syntax-highlighting syntax-definition syntax-definitions syntax_definitions html-math-method top-level-division eol dpi ascii self-contained embed-resources pdf-engine pdf-engine-opts verbosity log-file fail-if-warnings reference-links reference-location markdown-headings list-tables epub-cover-image epub-metadata epub-fonts epub-chapter-level epub-subdirectory ipynb-output request-headers no-check-certificate strip-comments split-level chunk-template email-obfuscation identifier-prefix title-prefix section-divs html-q-tags css incremental slide-level";
+const KNOWN_KEYS: &str = "from reader to writer standalone output-file output-dir title author chapters targets search pdf-preset pdf-standard pdf-fallback docx-live-fields columns wrap clean main-content base-url diagnostics filter-api jobs keep-going emit-llms-txt optimize-assets optimize_assets max-image-width max_image_width csl reference-doc bibliography filters lua-filters metadata variables profiles input-file input-files template toc table-of-contents toc-depth number-sections number-offset citeproc cite-method data-dir metadata-file metadata-files file-scope sandbox shift-heading-level-by indented-code-classes default-image-extension preserve-tabs tab-stop track-changes extract-media resource-path abbreviations include-in-header include-before-body include-after-body highlight-style syntax-highlighting syntax-definition syntax-definitions syntax_definitions html-math-method top-level-division eol dpi ascii self-contained embed-resources pdf-engine pdf-engine-opts verbosity log-file fail-if-warnings reference-links reference-location markdown-headings list-tables epub-cover-image epub-metadata epub-fonts epub-chapter-level epub-subdirectory ipynb-output request-headers no-check-certificate strip-comments split-level chunk-template email-obfuscation identifier-prefix title-prefix section-divs html-q-tags css incremental slide-level lint";
 
 /// The source of one setting.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -416,6 +417,11 @@ pub struct ExtendedConfig {
     /// Live citation and cross-reference fields in DOCX output
     /// (`docx-live-fields`).
     pub docx_live_fields: Option<bool>,
+    /// The level of each lint rule that `lint.rules` names, for
+    /// `weavon lint`. Each entry holds the rule code in uppercase and the
+    /// last level that the file gives to the code. The entries are in the
+    /// order in which the file first names each code.
+    pub lint_rules: Vec<(String, RuleLevel)>,
 }
 
 impl From<ResolvedConfig> for ExtendedConfig {

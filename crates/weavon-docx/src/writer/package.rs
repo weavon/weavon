@@ -731,7 +731,7 @@ impl Renderer<'_> {
         let mut archive = ArchiveWriter::with_input_limit(total);
         let mut write = |name: &str, bytes: &[u8]| {
             archive
-                .write_deflated_with_time(name, bytes, Some(stamp))
+                .write_deflated_checked(name, bytes, Some(stamp), || self.context.check_deadline())?
                 .map_err(zip_error)
         };
         let types = content_types(budget, &reference, &media)?;

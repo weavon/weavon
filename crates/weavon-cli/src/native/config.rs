@@ -63,6 +63,8 @@ pub struct Loaded {
 pub struct Applied {
     /// The name of the file for a message, for example `weavon.yaml`.
     pub name: String,
+    /// The path of the file.
+    pub path: String,
     /// All settings of a trusted file, or only the pure data of a file
     /// without trust.
     pub config: ExtendedConfig,
@@ -94,10 +96,12 @@ impl Loaded {
     pub fn apply_trust(self) -> Applied {
         let name = self.name().to_owned();
         let include_root = Some(parent_folder(&self.file.path));
+        let path = self.file.path;
         let refusal = match self.trust {
             Trust::NamedFile => {
                 return Applied {
                     name,
+                    path,
                     config: self.config,
                     skipped: Vec::new(),
                     refusal: None,
@@ -108,6 +112,7 @@ impl Loaded {
             Trust::Record(scripts) => {
                 return Applied {
                     name,
+                    path,
                     config: self.config,
                     skipped: Vec::new(),
                     refusal: None,
@@ -132,6 +137,7 @@ impl Loaded {
         }
         Applied {
             name,
+            path,
             config: data.into_config(),
             skipped,
             refusal: Some(refusal),
@@ -230,21 +236,20 @@ pub fn load(
         .find(|input| {
             *input != "-" && !input.contains(['*', '?']) && !crate::convert::is_http_url(input)
         })
-        .map_or(".", |input| {
-            if host
-                .path_kind(input, true)
-                .is_ok_and(|kind| matches!(kind, weavon::PathKind::Directory))
-            {
-                input.as_str()
-            } else {
-                match input.rfind(std::path::is_separator) {
-                    Some(0) => "/",
-                    Some(end) => &input[..end],
-                    None => ".",
+        .map_or_else(
+            || ".".to_owned(),
+            |input| {
+                if host
+                    .path_kind(input, true)
+                    .is_ok_and(|kind| matches!(kind, weavon::PathKind::Directory))
+                {
+                    input.clone()
+                } else {
+                    parent_folder(input)
                 }
-            }
-        });
-    let Some(path) = discover(start, host) else {
+            },
+        );
+    let Some(path) = discover(&start, host) else {
         if let Some(profile) = &native.profile {
             return Err(crate::opt_err_fmt(format_args!(
                 "--profile {profile} needs a weavon.yaml file, and none was found from '{start}' up to the folder with .git."
@@ -324,10 +329,11 @@ fn read(
 }
 
 /// Returns the folder of a path, for example `docs` for
-/// `docs/weavon.yaml` and `.` for `weavon.yaml`.
+/// `docs/weavon.yaml`, `.` for `weavon.yaml` and, on Windows, `C:\` for
+/// `C:\weavon.yaml`.
 pub fn parent_folder(path: &str) -> String {
     match path.rfind(std::path::is_separator) {
-        Some(0) => "/".to_owned(),
+        Some(end) if end == 0 || path[..end].ends_with(':') => path[..end + 1].to_owned(),
         Some(end) => path[..end].to_owned(),
         None => ".".to_owned(),
     }

@@ -22,6 +22,7 @@ use crate::rpc::{self, Call, INTERNAL_ERROR, INVALID_PARAMS, METHOD_NOT_FOUND, q
 use crate::worker::Isolation;
 use tools::{Tool, ToolError};
 mod child;
+mod document;
 mod handlers;
 mod tools;
 mod transport;
@@ -420,6 +421,28 @@ fn tool_call(tool: &str, arguments: serde_json::Value) -> serde_json::Value {
 }
 
 #[cfg(test)]
+fn temp_root(name: &str) -> std::path::PathBuf {
+    let root = std::env::temp_dir().join(format!("weavon-mcp-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    root
+}
+
+#[cfg(test)]
+fn structured(
+    server: &McpServer,
+    tool: &str,
+    arguments: serde_json::Value,
+) -> (bool, serde_json::Value) {
+    let mut reply = session(server, PROTOCOL_VERSION, &[tool_call(tool, arguments)]).remove(0);
+    let result = reply["result"].take();
+    (
+        result["isError"] == true,
+        result["structuredContent"].clone(),
+    )
+}
+
+#[cfg(test)]
 mod tests {
     use serde_json::{Value, json};
 
@@ -458,8 +481,7 @@ mod tests {
             reply["result"].take()
         };
         let latest = result("2025-06-18");
-        let root =
-            json!({"schema": "weavon.mcp.fmt", "schema_version": "1.0", "text": "# Title\n"});
+        let root = json!({"schema": "weavon.mcp.fmt", "schema_version": "1.0", "untrusted": true, "text": "# Title\n"});
         assert_eq!(latest["structuredContent"], root);
         assert_eq!(latest["content"][0]["type"], "text");
         let text = latest["content"][0]["text"].as_str().unwrap();
@@ -468,7 +490,7 @@ mod tests {
         for version in ["2025-03-26", "2024-11-05"] {
             assert_eq!(
                 result(version),
-                json!({"content": [{"type": "text", "text": "# Title\n"}], "isError": false}),
+                json!({"content": [{"type": "text", "text": "# Title\n"}], "isError": false, "_meta": {"untrusted": true}}),
                 "{version}"
             );
         }

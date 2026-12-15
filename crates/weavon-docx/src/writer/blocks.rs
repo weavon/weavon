@@ -79,6 +79,7 @@ impl Renderer<'_> {
                 self.block(out, block, &mut flow, depth)?;
             }
             self.budget.check()?;
+            self.context.check_deadline()?;
         }
         Ok(())
     }

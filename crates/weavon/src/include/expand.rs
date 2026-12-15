@@ -11,8 +11,8 @@ use crate::util::{child_block_lists_mut, is_absolute_path, join_path, parent_dir
 
 use super::data::{self, DataFormat, JsonOutcome};
 use super::{
-    Directive, IncludeOptions, MAX_INCLUDE_BYTES, fail, format_for_path, is_within, select_text,
-    shift_headings,
+    Directive, IncludeOptions, MAX_INCLUDE_BYTES, decode_file, fail, format_for_path, is_within,
+    select_text, shift_headings,
 };
 
 pub(super) struct State<'a> {
@@ -252,12 +252,6 @@ impl State<'_> {
         } else {
             None
         };
-        if !data_format.is_some_and(DataFormat::is_binary)
-            && std::str::from_utf8(&bytes_read).is_err()
-            && weavon_core::is_binary_input(&bytes_read)
-        {
-            return Err(weavon_core::input_not_text_error(&path).into());
-        }
         let (blocks, meta) = if let Some(data_fmt) = data_format {
             if !self.included.contains(&path) {
                 self.included.push(path.clone());
@@ -273,12 +267,11 @@ impl State<'_> {
                 let blocks = data::parse_xlsx(&bytes_read, &spec, &path, context)?;
                 (blocks, Meta::default())
             } else if data_fmt == DataFormat::Json {
+                let text = decode_file(bytes_read, &path, context)?;
                 let has_json_table_attrs = directive.format.is_some() || spec.has_table_attrs();
                 if !has_json_table_attrs {
-                    let text = String::from_utf8_lossy(&bytes_read);
-                    let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
                     let selected = if has_text_select {
-                        std::borrow::Cow::Owned(select_text(text, directive).map_err(
+                        std::borrow::Cow::Owned(select_text(&text, directive).map_err(
                             |message| {
                                 fail(
                                     context,
@@ -289,7 +282,7 @@ impl State<'_> {
                             },
                         )?)
                     } else {
-                        std::borrow::Cow::Borrowed(text)
+                        std::borrow::Cow::Borrowed(text.as_str())
                     };
                     self.spend(0, selected.len(), &path, context)?;
                     // A JSON table without `pointer` must be a top-level array `[...]`.
@@ -310,18 +303,16 @@ impl State<'_> {
                         self.parse_text_document(selected.into_owned(), "json", &path, context)?
                     }
                 } else {
-                    self.spend(0, bytes_read.len(), &path, context)?;
-                    match data::parse_json(&bytes_read, &spec, &path, context)? {
+                    self.spend(0, text.len(), &path, context)?;
+                    match data::parse_json(text.as_bytes(), &spec, &path, context)? {
                         JsonOutcome::Blocks(blocks) => (blocks, Meta::default()),
                         JsonOutcome::PandocAst => {
-                            let text = String::from_utf8_lossy(&bytes_read);
-                            let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
-                            self.parse_text_document(text.to_owned(), "json", &path, context)?
+                            self.parse_text_document(text, "json", &path, context)?
                         }
                     }
                 }
             } else {
-                let decoded = data::decode_delimited_bytes(&bytes_read, &path, context)?;
+                let decoded = data::decode_delimited(bytes_read, &path, context)?;
                 let selected = if has_text_select {
                     std::borrow::Cow::Owned(select_text(&decoded, directive).map_err(
                         |message| {
@@ -334,16 +325,15 @@ impl State<'_> {
                         },
                     )?)
                 } else {
-                    decoded
+                    std::borrow::Cow::Borrowed(decoded.as_str())
                 };
                 self.spend(0, selected.len(), &path, context)?;
                 let blocks = data::parse_delimited(&selected, data_fmt, &spec, &path, context)?;
                 (blocks, Meta::default())
             }
         } else {
-            let text = String::from_utf8_lossy(&bytes_read);
-            let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
-            let selected = select_text(text, directive).map_err(|message| {
+            let text = decode_file(bytes_read, &path, context)?;
+            let selected = select_text(&text, directive).map_err(|message| {
                 fail(
                     context,
                     "E_INCLUDE_DIRECTIVE",
