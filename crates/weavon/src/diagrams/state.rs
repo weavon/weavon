@@ -12,7 +12,9 @@ use super::graph::{
     compute_layout, draw_edge_label, place_edge_labels, rect_boundary, self_loop_points,
 };
 use super::source::strip_comment;
-use super::svg::{Anchor, FONT_SIZE, LINE_HEIGHT, Marker, Stroke, Svg, text_width};
+use super::svg::{
+    Anchor, FONT_SIZE, LINE_HEIGHT, Marker, Stroke, Svg, label_lines, label_size, text_width,
+};
 use super::theme::Theme;
 
 const MAX_DESCS_PER_STATE: usize = 16;
@@ -49,6 +51,20 @@ struct StateEdge {
     label: Option<String>,
 }
 
+/// A note beside a state.
+#[derive(Debug, Clone)]
+struct StateNote {
+    target: usize,
+    side: NoteSide,
+    text: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum NoteSide {
+    Left,
+    Right,
+}
+
 #[derive(Debug, Clone)]
 struct StateScope {
     direction: Direction,
@@ -57,6 +73,10 @@ struct StateScope {
     edges: Vec<StateEdge>,
     start_node: Option<usize>,
     end_node: Option<usize>,
+    /// Notes beside a state, in source order.
+    notes: Vec<StateNote>,
+    /// The node count at each `--` concurrent-region divider.
+    dividers: Vec<usize>,
 }
 
 impl StateScope {
@@ -68,6 +88,8 @@ impl StateScope {
             edges: Vec::new(),
             start_node: None,
             end_node: None,
+            notes: Vec::new(),
+            dividers: Vec::new(),
         }
     }
 }
@@ -362,7 +384,7 @@ pub(crate) fn render_state(
 fn parse_state_body(body: &[(usize, &str)], limits: Limits) -> crate::StrResult<StateDiagram> {
     let mut diagram = StateDiagram::new(limits);
     let mut stack: Vec<usize> = vec![0];
-    let mut in_note = false;
+    let mut pending_note: Option<(usize, StateNote)> = None;
 
     for &(line_number, raw_line) in body {
         let line = strip_comment(raw_line).trim();
@@ -371,9 +393,19 @@ fn parse_state_body(body: &[(usize, &str)], limits: Limits) -> crate::StrResult<
         }
         let fail = |msg: crate::StrErr| msg.at_line(line_number);
 
-        if in_note {
+        if pending_note.is_some() {
             if is_end_note(line) {
-                in_note = false;
+                if let Some((scope_idx, note)) = pending_note.take() {
+                    check_label(&note.text)?;
+                    if let Some(scope) = diagram.scopes.get_mut(scope_idx) {
+                        scope.notes.push(note);
+                    }
+                }
+            } else if let Some((_, note)) = pending_note.as_mut() {
+                if !note.text.is_empty() {
+                    note.text.push(' ');
+                }
+                note.text.push_str(line);
             }
             continue;
         }
@@ -385,12 +417,14 @@ fn parse_state_body(body: &[(usize, &str)], limits: Limits) -> crate::StrResult<
             stack.pop();
             continue;
         }
+        let current_scope = *stack.last().unwrap_or(&0);
         if line == "--" {
             // Concurrent region divider inside a composite state.
+            if let Some(scope) = diagram.scopes.get_mut(current_scope) {
+                scope.dividers.push(scope.nodes.len());
+            }
             continue;
         }
-
-        let current_scope = *stack.last().unwrap_or(&0);
         let first_word = line.split_whitespace().next().unwrap_or_default();
 
         match first_word {
@@ -408,8 +442,30 @@ fn parse_state_body(body: &[(usize, &str)], limits: Limits) -> crate::StrResult<
             }
             "title" | "accTitle" | "accDescr" | "classDef" | "class" | "style" => continue,
             word if word.eq_ignore_ascii_case("note") => {
-                if !line.contains(':') {
-                    in_note = true;
+                let rest = line.get(word.len()..).unwrap_or("").trim();
+                let (place, text) = match rest.split_once(':') {
+                    Some((place, text)) => (place.trim(), Some(text.trim())),
+                    None => (rest, None),
+                };
+                let Some((side, name)) = parse_note_place(place) else {
+                    continue;
+                };
+                let target = diagram
+                    .ensure_state(current_scope, name, None)
+                    .map_err(fail)?;
+                let note = StateNote {
+                    target,
+                    side,
+                    text: text.unwrap_or("").to_owned(),
+                };
+                match text {
+                    Some(_) => {
+                        check_label(&note.text)?;
+                        if let Some(scope) = diagram.scopes.get_mut(current_scope) {
+                            scope.notes.push(note);
+                        }
+                    }
+                    None => pending_note = Some((current_scope, note)),
                 }
                 continue;
             }
@@ -538,7 +594,7 @@ fn parse_state_body(body: &[(usize, &str)], limits: Limits) -> crate::StrResult<
         ));
     }
 
-    if in_note {
+    if pending_note.is_some() {
         return Err("a note block has no closing 'end note'".into());
     }
     if stack.len() > 1 {
@@ -646,6 +702,31 @@ fn draw_scope(
         return;
     };
     let shift = |(x, y): (f64, f64)| (x + offset.0, y + offset.1);
+
+    // Concurrent region dividers, between the two regions.
+    for &at in &scope.dividers {
+        let bottom = sl
+            .layout
+            .node_center
+            .iter()
+            .take(at)
+            .zip(&sl.sizes)
+            .map(|(&(_, y), &(_, h))| y + h / 2.0)
+            .fold(f64::NEG_INFINITY, f64::max);
+        let top = sl
+            .layout
+            .node_center
+            .iter()
+            .skip(at)
+            .zip(sl.sizes.iter().skip(at))
+            .map(|(&(_, y), &(_, h))| y - h / 2.0)
+            .fold(f64::INFINITY, f64::min);
+        if bottom.is_finite() && top.is_finite() {
+            let (x0, y) = shift((sl.layout.bounds.0, (bottom + top) / 2.0));
+            let (x1, _) = shift((sl.layout.bounds.2, 0.0));
+            svg.line_styled((x0, y), (x1, y), theme.grid_axis, true);
+        }
+    }
 
     // Draw nodes (composite boxes drawn first, then their children inside).
     for ((node, &center), &(w, h)) in scope
@@ -779,6 +860,48 @@ fn draw_scope(
             edge_labels.push((points, label.clone()));
         }
     }
+
+    // Notes beside their state, drawn last so they stay legible.
+    for note in &scope.notes {
+        let (Some(&center), Some(&(w, _))) = (
+            sl.layout.node_center.get(note.target),
+            sl.sizes.get(note.target),
+        ) else {
+            continue;
+        };
+        let (cx, cy) = shift(center);
+        let lines = label_lines(&note.text);
+        let (text_w, text_h) = label_size(&lines);
+        let note_w = text_w + 20.0;
+        let note_h = text_h + 10.0;
+        let left = match note.side {
+            NoteSide::Right => cx + w / 2.0 + 12.0,
+            NoteSide::Left => cx - w / 2.0 - 12.0 - note_w,
+        };
+        let top = cy - note_h / 2.0;
+        svg.rect_styled(
+            left,
+            top,
+            note_w,
+            note_h,
+            2.0,
+            theme.note_fill,
+            theme.note_stroke,
+            false,
+        );
+        for (i, line) in lines.iter().enumerate() {
+            svg.text_styled(
+                left + 10.0,
+                top + 5.0 + (i as f64 + 0.5) * LINE_HEIGHT,
+                line,
+                Anchor::Start,
+                FONT_SIZE,
+                theme.ink,
+                false,
+                false,
+            );
+        }
+    }
 }
 
 fn state_boundary(
@@ -802,6 +925,18 @@ fn state_boundary(
         return (center.0 + dx * r / dist, center.1 + dy * r / dist);
     }
     rect_boundary(size, center, toward)
+}
+
+/// Reads `right of X` or `left of X`.
+fn parse_note_place(place: &str) -> Option<(NoteSide, &str)> {
+    let lower = place.to_ascii_lowercase();
+    if lower.starts_with("right of ") {
+        Some((NoteSide::Right, place.get(9..)?.trim()))
+    } else if lower.starts_with("left of ") {
+        Some((NoteSide::Left, place.get(8..)?.trim()))
+    } else {
+        None
+    }
 }
 
 fn is_end_note(line: &str) -> bool {

@@ -1197,6 +1197,29 @@ fn state_diagram_draws_choice_fork_and_composite_descriptions() {
 }
 
 #[test]
+fn state_notes_and_concurrent_regions_are_drawn() {
+    let svg = render(
+        "mermaid",
+        "stateDiagram-v2\n\
+         [*] --> A\n\
+         note right of A : inline note\n\
+         note left of A\n\
+           block note\n\
+         end note\n\
+         state Work {\n\
+           X --> Y\n\
+           --\n\
+           P --> Q\n\
+         }\n",
+    );
+    assert_svg(&svg);
+    assert!(svg.contains(">inline note<"), "{svg}");
+    assert!(svg.contains(">block note<"), "{svg}");
+    // The concurrent-region divider is a dashed line.
+    assert!(svg.contains("stroke-dasharray=\"4 4\""), "{svg}");
+}
+
+#[test]
 fn gantt_chart_draws_sections_bars_dependencies_and_milestones() {
     let source = "\
 gantt
