@@ -95,11 +95,14 @@ fn read_key(
     }
     let from = FormatId::from_name(&format.from_spec.name);
     let mut options = options.clone();
-    if from != Some(FormatId::Ipynb) {
-        options.output_format = None;
-    }
-    if from != Some(FormatId::T2t) && reader.is_builtin() {
-        options.standalone = false;
+    let reads_included_files = options.extensions.contains(Extension::XInclude);
+    if !reads_included_files {
+        if from != Some(FormatId::Ipynb) {
+            options.output_format = None;
+        }
+        if reader.is_builtin() && !matches!(from, Some(FormatId::Rst | FormatId::T2t)) {
+            options.standalone = false;
+        }
     }
     Some(ReadKey {
         options,
@@ -107,31 +110,43 @@ fn read_key(
     })
 }
 
-#[derive(Default)]
 pub(super) struct SharedRead {
     pub(super) from: Option<String>,
     pub(super) last: bool,
-    kept: Option<(ReadKey, Pandoc)>,
+    pub(super) output_log_start: usize,
+    pub(super) staged: Vec<StagedMedia>,
+    kept: Option<(ReadKey, Pandoc, weavon::MediaBag)>,
 }
 
 impl SharedRead {
-    fn reuse(&mut self, key: Option<&ReadKey>) -> Option<Pandoc> {
-        let (kept, doc) = self.kept.as_ref()?;
-        if Some(kept) != key {
-            None
-        } else if self.last {
-            self.kept.take().map(|(_, doc)| doc)
-        } else {
-            Some(doc.clone())
+    pub(super) fn new(context: &Context) -> Self {
+        Self {
+            from: None,
+            last: false,
+            output_log_start: context.log().len(),
+            staged: Vec::new(),
+            kept: None,
         }
     }
 
-    fn keep(&mut self, key: Option<ReadKey>, doc: &Pandoc) {
+    fn reuse(&mut self, key: Option<&ReadKey>) -> Option<(Pandoc, weavon::MediaBag)> {
+        let (kept, doc, media) = self.kept.as_ref()?;
+        if Some(kept) != key {
+            None
+        } else if self.last {
+            self.kept.take().map(|(_, doc, media)| (doc, media))
+        } else {
+            Some((doc.clone(), media.clone()))
+        }
+    }
+
+    fn keep(&mut self, key: Option<ReadKey>, doc: &Pandoc, context: &Context) {
         if let Some(key) = key
             && self.kept.is_none()
             && !self.last
         {
-            self.kept = Some((key, doc.clone()));
+            self.output_log_start = context.log().len();
+            self.kept = Some((key, doc.clone(), context.media.clone()));
         }
     }
 }
@@ -207,7 +222,18 @@ pub(super) fn convert_with_cache(
         .as_deref_mut()
         .and_then(|shared| shared.reuse(key.as_ref()));
     let (mut doc, read_blocks, include_deps, audit) = match reused {
-        Some(doc) => (doc, None, Vec::new(), ReadAudit::default()),
+        Some((doc, media)) => {
+            context.media = media;
+            context.hold_messages();
+            load_translations(
+                reader_language(settings).as_deref(),
+                Phase::Reader,
+                data_dir,
+                context,
+            );
+            context.release_messages();
+            (doc, None, Vec::new(), ReadAudit::default())
+        }
         None => {
             let streamed = inputs.is_empty()
                 || inputs
@@ -225,6 +251,7 @@ pub(super) fn convert_with_cache(
                 clipped_page,
                 stdin_bytes,
                 apply_east_asian,
+                json_passthrough: shared.as_ref().is_none_or(|shared| shared.last),
             };
             context.report_progress(&ProgressEvent::new(Stage::Read));
             let ReadDocument {
@@ -252,8 +279,8 @@ pub(super) fn convert_with_cache(
                 &reader_options,
                 context,
             )?;
-            if let Some(shared) = shared {
-                shared.keep(key, &doc);
+            if let Some(shared) = shared.as_deref_mut() {
+                shared.keep(key, &doc, context);
             }
             (doc, read_blocks, cached.include_deps, audit)
         }
@@ -299,7 +326,17 @@ pub(super) fn convert_with_cache(
         setup.citeproc_enabled,
         context,
     );
-    write_document(&job, &format, doc, &mut setup, stream_json, loss, context)
+    let staged = shared.map(|shared| &mut shared.staged);
+    write_document(
+        &job,
+        &format,
+        doc,
+        &mut setup,
+        stream_json,
+        loss,
+        staged,
+        context,
+    )
 }
 
 /// Resolves the input and the output formats, the reader and the PDF route.
@@ -649,6 +686,7 @@ fn configure_run(
         return Err(terminal_output_error("pdf"));
     }
     context.set_preserve_office_shadow(format.preserves_office_shadow());
+    context.office_shadow = None;
     context.scene = None;
     context.set_capture_scene(needs_source_layout);
     if mode.is_native()
@@ -678,6 +716,10 @@ fn configure_run(
 
 /// Extracts the media, then writes the document as PDF, as streamed JSON
 /// or as the bytes of the writer.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the writer phase takes the plans, the document, the loss capture and the staged media"
+)]
 fn write_document(
     job: &Job<'_>,
     format: &FormatPlan<'_>,
@@ -685,6 +727,7 @@ fn write_document(
     setup: &mut WriterSetup,
     stream_json: bool,
     loss: Option<&mut LossCapture>,
+    mut staged: Option<&mut Vec<StagedMedia>>,
     context: &mut Context,
 ) -> Result<Converted> {
     let Job {
@@ -713,7 +756,7 @@ fn write_document(
             Some(FormatId::Latex | FormatId::Beamer)
         );
     if let Some(dir) = &settings.extract_media {
-        extract_media(dir, &mut doc, settings, context)?;
+        extract_media(dir, &mut doc, settings, staged.as_deref_mut(), context)?;
         if latex_media_output {
             native_steps::alias_extracted_latex_svgs(dir, context);
         }
@@ -806,6 +849,7 @@ fn write_document(
                     &before_latex_media,
                     settings,
                     output,
+                    staged,
                     context,
                 )?;
             }

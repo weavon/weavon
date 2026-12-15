@@ -11,6 +11,7 @@ pub(super) struct ReadRequest<'r> {
     pub(super) clipped_page: Option<clipper::ClippedPage>,
     pub(super) stdin_bytes: Option<Vec<u8>>,
     pub(super) apply_east_asian: bool,
+    pub(super) json_passthrough: bool,
 }
 
 /// The result of the reader phase.
@@ -79,6 +80,7 @@ pub(super) fn read_document(
         clipped_page,
         stdin_bytes,
         apply_east_asian,
+        json_passthrough,
     } = request;
     let WriterSetup {
         writer,
@@ -157,20 +159,22 @@ pub(super) fn read_document(
             data_dir,
             context,
         );
-        if can_passthrough_json(
-            settings,
-            &from_spec.name,
-            &to_spec.name,
-            reader,
-            writer,
-            reader_options,
-            &raw,
-            standalone,
-            apply_east_asian,
-            capture,
-            loss,
-            post_process,
-        ) {
+        if json_passthrough
+            && can_passthrough_json(
+                settings,
+                &from_spec.name,
+                &to_spec.name,
+                reader,
+                writer,
+                reader_options,
+                &raw,
+                standalone,
+                apply_east_asian,
+                capture,
+                loss,
+                post_process,
+            )
+        {
             let max_depth = context.limits.max_nesting_depth.saturating_mul(2);
             let input_bytes = &raw[0].bytes;
             let body = input_bytes.strip_suffix(b"\n").unwrap_or(input_bytes);

@@ -1,6 +1,5 @@
 //! A native command line with more than one `-o` reads the inputs one time
-//! and writes each output. `--depfile` writes a Make dependency file of the
-//! outputs and of the files that the conversion read.
+//! and writes each output.
 
 #![allow(
     clippy::expect_used,
@@ -291,10 +290,11 @@ fn compat_mode_keeps_the_last_output_and_has_no_depfile() {
 fn a_wrong_list_of_outputs_is_refused_before_any_write() {
     let work = Work::new("refused");
     work.write("in.md", b"Text.\n");
+    fs::create_dir(work.0.join("folder.html")).unwrap();
     let too_many: Vec<String> = (0..17).map(|index| format!("o{index}.html")).collect();
     let mut cap = vec!["in.md"];
     cap.extend(too_many.iter().flat_map(|output| ["-o", output.as_str()]));
-    let cases: [(&[&str], &str); 10] = [
+    let cases: [(&[&str], &str); 13] = [
         (
             &["in.md", "-o", "a.html", "-o", "a.html"],
             "the output a.html is given two times",
@@ -320,16 +320,28 @@ fn a_wrong_list_of_outputs_is_refused_before_any_write() {
             "the output in.md is an input file",
         ),
         (
-            &["in.md", "-o", "-", "--depfile", "a.d"],
-            "--depfile needs an output file",
+            &["in.md", "-o", "a.html", "-o", "sub/../in.md"],
+            "the output sub/../in.md is an input file",
         ),
         (
-            &["in.md", "--depfile", "a.d"],
-            "--depfile needs an output file",
+            &["in.md", "-o", "out/a.html", "-o", "out/sub/../a.html"],
+            "the output out/sub/../a.html is given two times",
         ),
         (
-            &["in.md", "-o", "a.html", "--depfile", "in.md"],
-            "--depfile in.md is an input or an output",
+            &["in.md", "-o", "a.html", "-o", "folder.html"],
+            "the output folder.html is a folder",
+        ),
+        (
+            &["-t", "html", "in.md", "-o", "a.html", "-o", ""],
+            "give a file name to each -o",
+        ),
+        (
+            &["in.md", "-o", "a.html", "--log", "a.html"],
+            "--log a.html is an output",
+        ),
+        (
+            &["in.md", "-o", "b.md", "-o", "a.html", "--log", "./a.html"],
+            "--log ./a.html is an output",
         ),
         (&cap, "give 16 outputs or fewer"),
     ];
@@ -340,90 +352,277 @@ fn a_wrong_list_of_outputs_is_refused_before_any_write() {
         assert_eq!(run.status.code(), Some(6), "{args:?}: {}", stderr(&run));
         assert!(stderr(&run).contains(message), "{args:?}: {}", stderr(&run));
         assert!(run.stdout.is_empty(), "{args:?}");
-        assert!(!work.exists("a.html") && !work.exists("a.d") && !work.exists("o0.html"));
+        for name in ["a.html", "b.md", "o0.html", "out", "sub"] {
+            assert!(!work.exists(name), "{args:?}: {name}");
+        }
         assert_eq!(work.read("in.md"), b"Text.\n");
     }
 }
 
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 #[test]
-fn a_failed_conversion_writes_no_output_and_no_depfile() {
+fn outputs_that_differ_only_in_case_are_one_file() {
+    let work = Work::new("case");
+    work.write("In.md", b"Text.\n");
+    for args in [
+        ["In.md", "-o", "A.html", "-o", "a.html"],
+        ["In.md", "-o", "b.html", "-o", "in.md"],
+    ] {
+        let mut args = args.to_vec();
+        args.insert(0, "--no-config");
+        let run = work.run(&args);
+        assert_eq!(run.status.code(), Some(6), "{args:?}: {}", stderr(&run));
+        assert!(!work.exists("b.html") && !work.exists("A.html"), "{args:?}");
+        assert_eq!(work.read("In.md"), b"Text.\n");
+    }
+}
+
+const DIAGRAM: &[u8] = b"# Flow\n\n```mermaid\nflowchart LR\n  X --> Y\n```\n";
+
+#[test]
+fn a_failed_output_writes_no_file_of_any_output() {
     let work = Work::new("failed");
-    work.write("in.md", b"Text.\n");
-    let run = work.run(&[
-        "--no-config",
-        "in.md",
-        "-L",
-        "missing.lua",
-        "-o",
-        "a.html",
-        "-o",
-        "b.docx",
-        "--depfile",
-        "out.d",
-    ]);
-    assert!(!run.status.success());
-    for name in ["a.html", "b.docx", "out.d"] {
-        assert!(!work.exists(name), "{name}");
+    work.write("in.md", DIAGRAM);
+    work.write(
+        "fail.lua",
+        b"function Pandoc(doc) if FORMAT == 'html' then error('stop') end end\n",
+    );
+    work.write("a.html", b"old\n");
+    work.write("file.txt", b"a file\n");
+    let cases: [&[&str]; 3] = [
+        &["in.md", "-L", "missing.lua", "-o", "a.html", "-o", "b.docx"],
+        &["in.md", "-L", "fail.lua", "-o", "t/out.tex", "-o", "b.html"],
+        &["in.md", "-o", "a.html", "-o", "file.txt/b.html"],
+    ];
+    for args in cases {
+        let mut args = args.to_vec();
+        args.splice(0..0, ["--no-config", "-f", "markdown+x_diagrams"]);
+        let run = work.run(&args);
+        assert!(!run.status.success(), "{args:?}");
+        assert_eq!(work.read("a.html"), b"old\n", "{args:?}");
+        for name in ["b.docx", "b.html", "t"] {
+            assert!(!work.exists(name), "{args:?}: {name}");
+        }
+        assert_no_temporary_files(&work);
     }
 }
 
 #[test]
-fn the_depfile_lists_each_output_and_each_file_that_the_conversion_read() {
-    let work = Work::paper("depfile", "my doc.md", "cost$1.md");
-    let mut args = PAPER_OPTIONS.to_vec();
-    args[3] = "my doc.md";
-    args.extend(["-o", "a.html", "-o", "b.docx", "--depfile", "deps.d"]);
-    let run = work.run(&args);
-    assert!(run.status.success(), "{}", stderr(&run));
-    assert_eq!(
-        String::from_utf8(work.read("deps.d")).unwrap(),
-        "a.html b.docx: cost$$1.md format.lua meta.yaml my\\ doc.md pixel.png refs.bib\n"
+fn each_output_gets_the_media_of_its_own_run() {
+    let work = Work::new("media");
+    work.write("d.md", DIAGRAM);
+    work.write("pixel.png", PIXEL_PNG);
+    work.write(
+        "p.md",
+        b"![A pixel](pixel.png)\n\n```mermaid\nflowchart LR\n  X --> Y\n```\n",
     );
-    assert_no_temporary_files(&work);
-}
-
-#[test]
-fn the_depfile_of_an_html_output_leaves_out_a_linked_image() {
-    let work = Work::paper("linked", "my doc.md", "cost$1.md");
     let run = work.run(&[
         "--no-config",
         "-f",
-        "markdown+x_include",
-        "my doc.md",
+        "markdown+x_diagrams",
+        "d.md",
         "-o",
-        "my page.html",
-        "--depfile",
-        "deps.d",
+        "a/out.tex",
+        "-o",
+        "b/out.tex",
     ]);
     assert!(run.status.success(), "{}", stderr(&run));
-    assert_eq!(
-        String::from_utf8(work.read("deps.d")).unwrap(),
-        "my\\ page.html: cost$$1.md my\\ doc.md\n"
-    );
-    assert_no_temporary_files(&work);
+    assert_eq!(work.read("a/out.tex"), work.read("b/out.tex"));
+    let media = |dir: &str| -> Vec<String> {
+        fs::read_dir(work.0.join(dir).join("media"))
+            .map(|entries| {
+                entries
+                    .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+                    .filter(|name| name.starts_with("diagram-"))
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    assert!(!media("a").is_empty());
+    assert_eq!(media("a"), media("b"));
+
+    let run = work.run(&[
+        "--no-config",
+        "-f",
+        "markdown+x_diagrams",
+        "p.md",
+        "--extract-media=imgs",
+        "-o",
+        "out.tex",
+        "-o",
+        "out.html",
+    ]);
+    assert!(run.status.success(), "{}", stderr(&run));
+    assert!(work.exists("imgs/pixel.png") && !work.exists("imgs/imgs"));
 }
 
 #[test]
-fn the_depfile_lists_a_filter_that_the_data_folder_holds() {
-    let work = Work::new("data-filter");
+fn a_filter_change_to_the_media_stays_in_its_own_output() {
+    let work = Work::new("mediabag");
+    work.write("pixel.png", PIXEL_PNG);
+    work.write("src.md", b"Text.\n\n![A pixel](pixel.png)\n");
+    work.write(
+        "bag.lua",
+        b"function Pandoc(doc)
+  if FORMAT == 'html' then
+    for _, item in ipairs(pandoc.mediabag.list()) do pandoc.mediabag.delete(item.path) end
+  end
+end
+",
+    );
+    let run = work.run(&["--no-config", "src.md", "-o", "in.docx"]);
+    assert!(run.status.success(), "{}", stderr(&run));
+    let options = ["--no-config", "in.docx", "-L", "bag.lua"];
+    let run = work.run(&[&options[..], &["-o", "m.html", "-o", "m.epub"]].concat());
+    assert!(run.status.success(), "{}", stderr(&run));
+    let run = work.run(&[&options[..], &["-o", "s.epub"]].concat());
+    assert!(run.status.success(), "{}", stderr(&run));
+    assert!(work.read("m.epub") == work.read("s.epub"));
+}
+
+#[test]
+fn a_filter_of_a_later_output_sees_the_state_of_its_own_run() {
+    let work = Work::new("state");
+    work.write("x.md", b"Text.\n");
+    work.write(
+        "state.lua",
+        b"function Pandoc(doc)
+  io.stderr:write('LOG ', FORMAT, ' ', #PANDOC_STATE.log, '\\n')
+  pandoc.log.warn('from ' .. FORMAT)
+  local label = pandoc.utils.stringify(pandoc.read('\\\\figurename', 'latex').blocks)
+  doc.blocks:insert(pandoc.Para{pandoc.Str(FORMAT .. ':' .. label)})
+  if FORMAT == 'html' then doc.meta.lang = 'de' end
+  return doc
+end
+",
+    );
+    let options = ["--no-config", "x.md", "-L", "state.lua"];
+    let run = work.run(
+        &[
+            &options[..],
+            &["-o", "m.html", "-o", "m.md", "--log", "log.json"],
+        ]
+        .concat(),
+    );
+    assert!(run.status.success(), "{}", stderr(&run));
+    assert!(
+        stderr(&run).lines().any(|line| line == "LOG markdown 0"),
+        "{}",
+        stderr(&run)
+    );
+    let single = work.run(&[&options[..], &["-o", "s.md"]].concat());
+    assert!(single.status.success(), "{}", stderr(&single));
+    assert_eq!(
+        String::from_utf8(work.read("m.md")).unwrap(),
+        "Text.\n\nmarkdown:Figure\n"
+    );
+    assert_eq!(work.read("m.md"), work.read("s.md"));
+    let log = String::from_utf8(work.read("log.json")).unwrap();
+    assert!(
+        log.contains("from html") && log.contains("from markdown"),
+        "{log}"
+    );
+}
+
+#[test]
+fn an_rst_title_is_read_again_for_a_standalone_output() {
+    let work = Work::new("rst");
+    work.write(
+        "doc.rst",
+        b"My Title\n========\n\n:Author: Alice\n\nBody text.\n",
+    );
+    work.write("inc.md", b"::: {.include file=\"doc.rst\"}\n:::\n");
+    for input in [&["doc.rst"][..], &["-f", "markdown+x_include", "inc.md"]] {
+        for (first, second) in [("m.pdf", "m.html"), ("n.html", "n.pdf")] {
+            let mut args = vec!["--no-config"];
+            args.extend(input);
+            let run = work.run(&[&args[..], &["-o", first, "-o", second]].concat());
+            assert!(run.status.success(), "{}", stderr(&run));
+            for shared in [first, second] {
+                let single = if shared.ends_with(".pdf") {
+                    "s.pdf"
+                } else {
+                    "s.html"
+                };
+                let run = work.run(&[&args[..], &["-o", single]].concat());
+                assert!(run.status.success(), "{}", stderr(&run));
+                assert!(
+                    work.read(shared) == work.read(single),
+                    "{input:?}: {shared}"
+                );
+            }
+        }
+    }
+    assert!(
+        String::from_utf8(work.read("n.html"))
+            .unwrap()
+            .contains("Alice")
+    );
+}
+
+#[test]
+fn pandoc_json_on_standard_input_feeds_each_output() {
+    let work = Work::new("json");
+    work.write("in.md", b"# Title\n\nText.\n");
+    let run = work.run(&["--no-config", "in.md", "-o", "in.json"]);
+    assert!(run.status.success(), "{}", stderr(&run));
+    let json = work.read("in.json");
+    let run = work.run_with_stdin(
+        &["--no-config", "-f", "json", "-o", "a.json", "-o", "b.html"],
+        &json,
+    );
+    assert!(run.status.success(), "{}", stderr(&run));
+    let run = work.run(&["--no-config", "in.json", "-o", "c.json", "-o", "d.html"]);
+    assert!(run.status.success(), "{}", stderr(&run));
+    for (shared, single) in [
+        ("a.json", "s.json"),
+        ("b.html", "s.html"),
+        ("c.json", "s.json"),
+        ("d.html", "s.html"),
+    ] {
+        let run = work.run(&["--no-config", "in.json", "-o", single]);
+        assert!(run.status.success(), "{}", stderr(&run));
+        assert!(work.read(shared) == work.read(single), "{shared}");
+    }
+    assert_eq!(work.read("a.json"), json);
+}
+
+#[test]
+fn a_defaults_file_cannot_replace_the_last_output() {
+    let work = Work::new("defaults");
     work.write("in.md", b"Text.\n");
-    fs::create_dir_all(work.0.join("data/filters")).unwrap();
-    work.write("data/filters/mark.lua", FORMAT_FILTER.as_bytes());
+    work.write("d.yaml", b"output-file: c.html\n");
     let run = work.run(&[
         "--no-config",
         "in.md",
-        "-L",
-        "mark.lua",
         "-o",
         "a.html",
-        "--depfile",
-        "deps.d",
+        "-o",
+        "b.md",
+        "--defaults",
+        "d.yaml",
+    ]);
+    assert_eq!(run.status.code(), Some(6), "{}", stderr(&run));
+    assert!(
+        stderr(&run).contains("sets output-file after the last -o"),
+        "{}",
+        stderr(&run)
+    );
+    for name in ["a.html", "b.md", "c.html"] {
+        assert!(!work.exists(name), "{name}");
+    }
+    let run = work.run(&[
+        "--no-config",
+        "in.md",
+        "--defaults",
+        "d.yaml",
+        "-o",
+        "a.html",
+        "-o",
+        "b.md",
     ]);
     assert!(run.status.success(), "{}", stderr(&run));
-    assert_eq!(
-        String::from_utf8(work.read("deps.d")).unwrap(),
-        "a.html: data/filters/mark.lua in.md\n"
-    );
+    assert!(work.exists("a.html") && work.exists("b.md") && !work.exists("c.html"));
 }
 
 fn assert_no_temporary_files(work: &Work) {

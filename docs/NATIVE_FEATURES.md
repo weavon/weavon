@@ -543,29 +543,21 @@ Give `-o` more than one time to write each output from one read of the input. Ea
 weavon report.md --citeproc -o report.html -o report.docx -o report.pdf
 ```
 
-Weavon parses the input, applies the metadata, and expands `x_include` one time for all outputs. When two outputs need a different read of the input, Weavon reads the input again for the second output. For example, a PDF output of a Word input reads the page layout of the Word file, and a notebook input gives each output the cell outputs of its format. Standard input and a URL are read one time only, so Weavon refuses such outputs for them.
+Weavon parses the input, applies the metadata, and expands `x_include` one time for all outputs. Each output then starts from a copy of that document and of its media. A change that the filters of one output make to the document, the media, the language, or the log does not go to another output. When two outputs need a different read of the input, Weavon reads the input again for the second output. For example, a PDF output of a Word input reads the page layout of the Word file, a standalone output of an RST input moves the title to the metadata, and a notebook input gives each output the cell outputs of its format. Standard input and a URL are read one time only, so Weavon refuses such outputs for them.
 
-Weavon refuses these lists of outputs before it writes a file:
+Weavon writes the files after all outputs converted. Each output goes to a temporary file first, and then the temporary file gets the name of the output. When the conversion of one output fails, Weavon writes no output and no media file. The same is true when Weavon cannot make the temporary file of one output. The lockfile of `--resolve-citations=update` is different. The first output writes a new lockfile before the outputs, as in a run with one output, and each later output reads that lockfile.
+
+Weavon refuses these lists of outputs before it reads the input:
 
 - a list with more than 16 outputs
-- a list that names one file two times
+- a list with an empty file name
+- a list that names one file two times, for example `out/a.html` and `out/sub/../a.html`
 - a list that names standard output (`-o -`)
-- a list that names an input file
+- a list that names an input file or a folder
 - an output with an extension that names no format, when you do not give `-t`
+- a defaults file that sets `output-file` after the last `-o`
 
-Compat mode keeps the rule of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->. The last `-o` is the output.
-
-### Make dependency files with `--depfile`
-
-`--depfile=PATH` writes a Make rule after a conversion that succeeds. The rule names each output, and each file that the conversion read. Examples are the input, an include, a bibliography, a CSL style, a template, a metadata file, a filter, and a local image. Make and Ninja can then run the conversion again only when one of these files changes.
-
-```sh
-weavon "my doc.md" --bibliography refs.bib --citeproc -o out.html -o out.docx --depfile=out.d
-cat out.d
-# out.html out.docx: my\ doc.md refs.bib
-```
-
-The names in the rule are relative to the current folder, sorted, and given one time each. A space, a `#`, a `:`, or a backslash in a name gets a backslash before it, and a `$` becomes `$$`. A name with a line break or a NUL character is an error. A failed conversion writes no depfile. Weavon writes the depfile to a temporary file and then renames it, so a depfile is never incomplete. `--depfile` needs an output file, so `-o -` is an error. Compat mode does not know the option.
+On macOS and Windows, Weavon treats two names that differ only in case as one file. In native mode, Weavon also refuses a `--log` file that is an output file. Compat mode keeps the rule of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->. The last `-o` is the output.
 
 ## Native workflow subcommands
 

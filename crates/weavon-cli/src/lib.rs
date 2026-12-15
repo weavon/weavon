@@ -910,6 +910,14 @@ fn native_settings_with_origin(
     if settings.native.math_svg {
         settings.html_math_method = weavon::HtmlMathMethod::MathSvg;
     }
+    if outputs
+        .last()
+        .is_some_and(|last| settings.output_file.as_ref() != Some(last))
+    {
+        return Err(opt_err(
+            "weavon: a defaults file sets output-file after the last -o. Give each output with -o.",
+        ));
+    }
     settings.native.outputs = outputs;
     if let Some(command) = command {
         run_info(&command, program, &settings)?;

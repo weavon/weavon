@@ -96,8 +96,6 @@ pub struct NativeSettings {
     pub loss_report_file: Option<String>,
     /// Each `-o` of a command line with more than one, in order.
     pub outputs: Vec<String>,
-    /// The Make dependency file of `--depfile=PATH`.
-    pub depfile: Option<String>,
     /// `--clean`.
     pub clean: bool,
     /// `--main-content`.
@@ -390,7 +388,6 @@ pub fn apply(native: &mut NativeSettings, action: &NativeAction) -> Result<()> {
             native.loss_report.get_or_insert(format);
             native.loss_report_file = Some(value);
         }
-        "depfile" => native.depfile = Some(value),
         "clean" | "clean-markup" => native.clean = true,
         "main-content" => native.main_content = true,
         "base-url" => native.base_url = Some(value),

@@ -218,9 +218,9 @@ fn refuse_single_output_options(settings: &Settings) -> Result<()> {
             "weavon: --max-memory needs one output file, not --output-dir.",
         ));
     }
-    if settings.native.depfile.is_some() || !settings.native.outputs.is_empty() {
+    if !settings.native.outputs.is_empty() {
         return Err(crate::opt_err(
-            "weavon: --depfile and more than one -o need output files, not --output-dir.",
+            "weavon: more than one -o needs output files, not --output-dir.",
         ));
     }
     Ok(())

@@ -448,10 +448,8 @@ fn prepare(
             "--output-dir starts a batch. Use weavon build for a batch.",
         ));
     }
-    if !settings.native.outputs.is_empty() || settings.native.depfile.is_some() {
-        return Err(option_error(
-            "give one output file with -o OUTPUT. Watch writes no depfile.",
-        ));
+    if !settings.native.outputs.is_empty() {
+        return Err(option_error("give one output file with -o OUTPUT."));
     }
     let Some(output) = settings.output_file.clone().filter(|path| path != "-") else {
         return Err(option_error("give the output file with -o OUTPUT."));

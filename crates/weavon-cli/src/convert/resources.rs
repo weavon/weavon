@@ -108,6 +108,7 @@ pub(super) fn extract_media(
     dir: &str,
     doc: &mut Pandoc,
     settings: &Settings,
+    staged: Option<&mut Vec<super::output::StagedMedia>>,
     context: &mut Context,
 ) -> Result<()> {
     let mut url_to_key: HashMap<String, String> = HashMap::new();
@@ -162,7 +163,7 @@ pub(super) fn extract_media(
     }
 
     // Step 2: Write all entries in `context.media` safely confined under `dir`.
-    let rewrites = write_media_entries(dir, url_to_key, context)?;
+    let rewrites = write_media_entries(dir, url_to_key, staged, context)?;
 
     // Step 3: Rewrite extracted image URLs and replace missing local images.
     rewrite_media_urls(doc, &rewrites, &missing_urls);
@@ -380,6 +381,7 @@ fn fetch_media_for_url(
 fn write_media_entries(
     dir: &str,
     url_to_key: HashMap<String, String>,
+    mut staged: Option<&mut Vec<super::output::StagedMedia>>,
     context: &mut Context,
 ) -> Result<HashMap<String, String>> {
     let entries: Vec<(String, Vec<u8>)> = context
@@ -399,10 +401,7 @@ fn write_media_entries(
         };
         let log_target = ast_target.strip_prefix("./").unwrap_or(ast_target.as_str());
         context.report(LogMessage::Extracting(log_target.into()));
-        crate::memory::child::record_output(&Path::new(dir).join(&*safe_key));
-        context
-            .host()
-            .write_media_file(dir, &safe_key, &bytes)
+        super::output::write_media(staged.as_deref_mut(), dir, &safe_key, bytes, context)
             .map_err(|err| write_error(&ast_target, "withBinaryFile", &err))?;
         rewrites.insert(key, ast_target.clone());
         rewrites.insert(safe_key.into_string(), ast_target);

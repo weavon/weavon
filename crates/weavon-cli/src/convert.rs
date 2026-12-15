@@ -60,8 +60,8 @@ use metadata::{
     metadata_options, read_metadata_files, reader_language, run_citeproc,
 };
 use output::{
-    OutputWriter, create_parent_dirs, finalize_log_and_warnings, is_zip_path, stream_json_output,
-    write_chunked_html_dir, write_output,
+    OutputWriter, StagedMedia, create_parent_dirs, finalize_log_and_warnings, is_zip_path,
+    stream_json_output, write_chunked_html_dir, write_output,
 };
 use pdf_output::{
     apply_embedded_pdf_css, has_pdf_assembly_options, pdf_assembly_requires_embedded_err,
@@ -537,30 +537,21 @@ pub(crate) fn run_with(
         loss: loss_format.map(|_| &mut loss),
         shared: None,
     };
-    let convert = |context: &mut Context| {
-        if settings.native.outputs.is_empty() {
-            convert_with_cache(
-                &settings,
-                &inputs,
-                &data_dir,
-                context,
-                captures,
-                post_process,
-                process_exits,
-                can_stream_json,
-                persistent_cache.as_deref(),
-                build_dep_hash.as_deref(),
-            )
-        } else {
-            targets::convert_targets(&settings, &inputs, &data_dir, context, process_exits)
-        }
-    };
-    let (result, reads) = match settings.native.depfile {
-        Some(_) => {
-            let (result, reads) = record_host_reads(&mut context, convert);
-            (result, Some(reads))
-        }
-        None => (convert(&mut context), None),
+    let result = if settings.native.outputs.is_empty() {
+        convert_with_cache(
+            &settings,
+            &inputs,
+            &data_dir,
+            &mut context,
+            captures,
+            post_process,
+            process_exits,
+            can_stream_json,
+            persistent_cache.as_deref(),
+            build_dep_hash.as_deref(),
+        )
+    } else {
+        targets::convert_targets(&settings, &inputs, &data_dir, &mut context, process_exits)
     };
     if result.is_ok()
         && let Some(format) = loss_format
@@ -575,7 +566,7 @@ pub(crate) fn run_with(
         slot.extend(context.diagnostics().iter().cloned());
     }
     match result {
-        Ok(Converted::Streamed) => {}
+        Ok(Converted::Streamed) => Ok(()),
         Ok(converted) => {
             // A `--fail-if-warnings` error goes into the same diagnostics.
             let finalized = finalize_log_and_warnings(&settings, &context);
@@ -611,30 +602,29 @@ pub(crate) fn run_with(
                 return Ok(());
             }
             let path = settings.output_file.as_deref().filter(|path| *path != "-");
-            write_converted(path, converted)
-                .map_err(|error| error.uncaught_io(settings.native.mode))?;
+            match (path, converted) {
+                (_, Converted::Targets { outputs, media }) => {
+                    output::commit(outputs, media, &mut context)
+                }
+                (Some(dir), Converted::ChunkedHtml(bytes)) if !is_zip_path(dir) => {
+                    write_chunked_html_dir(dir, &bytes)
+                }
+                (path, Converted::Bytes(bytes) | Converted::ChunkedHtml(bytes)) => {
+                    write_output(path, &bytes)
+                }
+                (_, Converted::Streamed) => Ok(()),
+            }
+            .map_err(|error| error.uncaught_io(settings.native.mode))
         }
         Err(error) => {
             if settings.native.mode.is_native() {
                 native_steps::print_diagnostics(&settings.native, &context, Some(&error));
             }
-            return Err(error);
+            Err(error)
         }
-    }
-    match (&settings.native.depfile, reads) {
-        (Some(depfile), Some(reads)) => targets::write_depfile(
-            depfile,
-            &settings,
-            &inputs,
-            &data_dir,
-            &context.state.data_dirs,
-            &reads,
-        ),
-        _ => Ok(()),
     }
 }
 
-/// Prints the output file and the inputs of `--dump-args`, one on each line.
 fn dump_args(output_file: Option<&str>, positional: Vec<String>) -> Result<()> {
     let mut text = output_file.unwrap_or("-").to_owned();
     text.push('\n');
@@ -648,21 +638,6 @@ fn dump_args(output_file: Option<&str>, positional: Vec<String>) -> Result<()> {
         text.push('\n');
     }
     crate::write_stdout(text.as_bytes())
-}
-
-fn write_converted(path: Option<&str>, converted: Converted) -> Result<()> {
-    match (path, converted) {
-        (Some(dir), Converted::ChunkedHtml(bytes)) if !is_zip_path(dir) => {
-            write_chunked_html_dir(dir, &bytes)
-        }
-        (path, Converted::Bytes(bytes) | Converted::ChunkedHtml(bytes)) => {
-            write_output(path, &bytes)
-        }
-        (_, Converted::Targets(targets)) => targets
-            .into_iter()
-            .try_for_each(|(path, converted)| write_converted(Some(&path), converted)),
-        (_, Converted::Streamed) => Ok(()),
-    }
 }
 
 /// Makes the loss report of a conversion: the events of the reader and the
@@ -712,9 +687,7 @@ fn check_loss_report_file(report: &str, settings: &Settings, inputs: &[String]) 
     Ok(())
 }
 
-/// Returns `true` when two paths name the same file. The paths of a file
-/// that does not exist yet are compared by the real path of the folder and
-/// the file name.
+/// Returns `true` when two paths name the same file.
 fn same_file(a: &Path, b: &Path) -> bool {
     #[cfg(unix)]
     {
@@ -723,21 +696,34 @@ fn same_file(a: &Path, b: &Path) -> bool {
             return a.dev() == b.dev() && a.ino() == b.ino();
         }
     }
-    real_path(a) == real_path(b)
+    let (a, b) = (real_path(a), real_path(b));
+    a == b
+        || cfg!(any(target_os = "macos", target_os = "windows"))
+            && a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase()
 }
 
 fn real_path(path: &Path) -> std::path::PathBuf {
-    if let Ok(real) = path.canonicalize() {
-        return real;
+    let mut real = std::path::PathBuf::new();
+    for part in std::path::absolute(path)
+        .unwrap_or_else(|_| path.to_path_buf())
+        .components()
+    {
+        match part {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                real.pop();
+            }
+            part => {
+                real.push(part);
+                if matches!(part, std::path::Component::Normal(_))
+                    && let Ok(resolved) = real.canonicalize()
+                {
+                    real = resolved;
+                }
+            }
+        }
     }
-    let folder = path
-        .parent()
-        .filter(|folder| !folder.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
-    match (folder.canonicalize(), path.file_name()) {
-        (Ok(folder), Some(name)) => folder.join(name),
-        _ => std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf()),
-    }
+    real
 }
 
 /// Writes the loss report to the file of `--loss-report-file`, else to
@@ -778,7 +764,10 @@ enum Converted {
     /// without the `.zip` extension gets a folder with the files.
     ChunkedHtml(Vec<u8>),
     Streamed,
-    Targets(Vec<(String, Converted)>),
+    Targets {
+        outputs: Vec<(String, Converted)>,
+        media: Vec<StagedMedia>,
+    },
 }
 
 #[cfg(test)]
@@ -786,7 +775,7 @@ impl Converted {
     fn into_bytes(self) -> Vec<u8> {
         match self {
             Converted::Bytes(bytes) | Converted::ChunkedHtml(bytes) => bytes,
-            Converted::Streamed | Converted::Targets(_) => Vec::new(),
+            Converted::Streamed | Converted::Targets { .. } => Vec::new(),
         }
     }
 }

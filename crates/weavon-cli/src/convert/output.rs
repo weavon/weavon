@@ -232,9 +232,8 @@ impl OutputWriter {
     }
 }
 
-/// Returns a new temporary file name for an output path: a hidden file in
-/// the output folder, so the rename does not cross file systems. The name
-/// has a random part, so another user cannot easily guess it.
+/// The temporary file stays in the output folder because a rename cannot
+/// move a file to another file system.
 fn temporary_path(output: &str) -> PathBuf {
     static COUNT: AtomicU64 = AtomicU64::new(0);
     let path = Path::new(output);
@@ -246,8 +245,15 @@ fn temporary_path(output: &str) -> PathBuf {
     path.with_file_name(format!(".{name}.weavon-{random:016x}.tmp"))
 }
 
-/// Writes the bytes to a temporary file and renames it to `output`.
 pub(crate) fn replace_atomically(output: &str, bytes: &[u8]) -> Result<()> {
+    let temporary = stage(output, bytes)?;
+    std::fs::rename(&temporary, output).map_err(|error| {
+        let _ = std::fs::remove_file(&temporary);
+        weavon::error::io_error(output, "withFile", &error)
+    })
+}
+
+fn stage(output: &str, bytes: &[u8]) -> Result<PathBuf> {
     let path = Path::new(output);
     if let Some(parent) = path.parent()
         && !parent.as_os_str().is_empty()
@@ -273,15 +279,77 @@ pub(crate) fn replace_atomically(output: &str, bytes: &[u8]) -> Result<()> {
             Err(error) => return Err(weavon::error::io_error(output, "withFile", &error)),
         }
     };
-    let result = file.write_all(bytes).and_then(|()| {
+    if let Err(error) = file.write_all(bytes) {
         drop(file);
-        std::fs::rename(&temporary, path)
-    });
-    if let Err(error) = result {
         let _ = std::fs::remove_file(&temporary);
         return Err(weavon::error::io_error(output, "withFile", &error));
     }
-    Ok(())
+    Ok(temporary)
+}
+
+pub(super) struct StagedMedia {
+    dir: String,
+    path: String,
+    bytes: Vec<u8>,
+}
+
+pub(super) fn write_media(
+    staged: Option<&mut Vec<StagedMedia>>,
+    dir: &str,
+    path: &str,
+    bytes: Vec<u8>,
+    context: &mut Context,
+) -> std::io::Result<()> {
+    if let Some(staged) = staged {
+        staged.push(StagedMedia {
+            dir: dir.to_owned(),
+            path: path.to_owned(),
+            bytes,
+        });
+        return Ok(());
+    }
+    crate::memory::child::record_output(&Path::new(dir).join(path));
+    context.host().write_media_file(dir, path, &bytes)
+}
+
+pub(super) fn commit(
+    outputs: Vec<(String, Converted)>,
+    media: Vec<StagedMedia>,
+    context: &mut Context,
+) -> Result<()> {
+    crate::memory::end_watch_before_output();
+    let mut staged = Vec::with_capacity(outputs.len());
+    let write = || -> Result<()> {
+        let mut folders = Vec::new();
+        for (path, converted) in outputs {
+            crate::memory::child::record_output(Path::new(&path));
+            match converted {
+                Converted::ChunkedHtml(zip) if !is_zip_path(&path) => folders.push((path, zip)),
+                Converted::Bytes(bytes) | Converted::ChunkedHtml(bytes) => {
+                    staged.push((stage(&path, &bytes)?, path));
+                }
+                Converted::Streamed | Converted::Targets { .. } => {}
+            }
+        }
+        for StagedMedia { dir, path, bytes } in media {
+            write_media(None, &dir, &path, bytes, context)
+                .map_err(|error| write_error(&path, "withBinaryFile", &error))?;
+        }
+        folders
+            .iter()
+            .try_for_each(|(dir, zip)| write_chunked_html_dir(dir, zip))
+    };
+    let result = write().and_then(|()| {
+        staged.iter().try_for_each(|(temporary, path)| {
+            std::fs::rename(temporary, path).map_err(|error| write_error(path, "withFile", &error))
+        })
+    });
+    if result.is_err() {
+        for (temporary, _) in &staged {
+            let _ = std::fs::remove_file(temporary);
+        }
+    }
+    result
 }
 
 #[cfg(test)]

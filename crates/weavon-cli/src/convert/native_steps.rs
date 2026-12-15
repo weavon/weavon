@@ -172,6 +172,7 @@ pub(super) fn write_latex_media_pngs(
     before_keys: &HashSet<String>,
     settings: &Settings,
     output: Option<&str>,
+    mut staged: Option<&mut Vec<super::output::StagedMedia>>,
     context: &mut Context,
 ) -> Result<()> {
     let pngs: Vec<(String, Vec<u8>)> = context
@@ -204,10 +205,7 @@ pub(super) fn write_latex_media_pngs(
                 .strip_prefix(&prefix)
                 .or_else(|| key.strip_prefix("./"))
                 .unwrap_or(key.as_str());
-            crate::memory::child::record_output(&Path::new(dir).join(rel_path));
-            context
-                .host()
-                .write_media_file(dir, rel_path, &bytes)
+            super::output::write_media(staged.as_deref_mut(), dir, rel_path, bytes, context)
                 .map_err(|err| super::write_error(&key, "withBinaryFile", &err))?;
         }
         return Ok(());
@@ -225,10 +223,7 @@ pub(super) fn write_latex_media_pngs(
             .unwrap_or_else(|| ".".to_owned());
         for (key, bytes) in pngs {
             let rel_path = key.strip_prefix("./").unwrap_or(key.as_str());
-            crate::memory::child::record_output(&Path::new(&out_dir).join(rel_path));
-            context
-                .host()
-                .write_media_file(&out_dir, rel_path, &bytes)
+            super::output::write_media(staged.as_deref_mut(), &out_dir, rel_path, bytes, context)
                 .map_err(|err| super::write_error(&key, "withBinaryFile", &err))?;
         }
     }
