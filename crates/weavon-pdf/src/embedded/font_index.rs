@@ -296,7 +296,7 @@ fn write_cache(context: &mut Context, path: &str, bytes: &[u8]) {
 }
 
 /// Resolves the cache file path through `Context::host().environment_variable`.
-fn cache_file_path(context: &mut Context) -> Option<String> {
+pub(crate) fn cache_file_path(context: &mut Context) -> Option<String> {
     if let Some(custom) = context.host().environment_variable("WEAVON_FONT_CACHE") {
         let trimmed = custom.trim();
         if !trimmed.is_empty() {

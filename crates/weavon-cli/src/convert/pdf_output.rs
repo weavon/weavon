@@ -128,12 +128,14 @@ pub(super) fn write_embedded_pdf_output(
     let mut prepend_pdfs = Vec::with_capacity(settings.native.pdf_prepend.len());
     for path in &settings.native.pdf_prepend {
         let bytes = resources::read_pdf_attachment(path, remaining_bytes)?;
+        settings.native.record_read(path);
         remaining_bytes = remaining_bytes.saturating_sub(bytes.len());
         prepend_pdfs.push(bytes);
     }
     let mut append_pdfs = Vec::with_capacity(settings.native.pdf_append.len());
     for path in &settings.native.pdf_append {
         let bytes = resources::read_pdf_attachment(path, remaining_bytes)?;
+        settings.native.record_read(path);
         remaining_bytes = remaining_bytes.saturating_sub(bytes.len());
         append_pdfs.push(bytes);
     }

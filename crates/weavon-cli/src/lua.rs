@@ -97,6 +97,7 @@ fn environment(
             &data_dir,
             &environment.reader_options,
             crate::filter::current_lua_api_version(),
+            None,
             context,
         );
         if let Some(host) = saved {
@@ -389,6 +390,7 @@ pub(crate) fn run(
         }
         None => weavon_lua::apply_filter_files(doc, &[label.as_str()], &environment, context),
     })?;
+    settings.native.record_read(&label);
     let milliseconds = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     crate::filter::report_progress(
         context,

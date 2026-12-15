@@ -3,6 +3,7 @@
 
 mod ast_cache;
 pub(crate) mod clipper;
+mod depfile;
 mod input;
 mod metadata;
 pub(crate) mod native_steps;
@@ -19,6 +20,7 @@ mod tests;
 
 pub use crate::template::{TemplateCandidate, clean_template, template_candidates};
 pub(crate) use ast_cache::{finalize_recorded_deps, record_host_reads};
+pub use depfile::Depfile;
 pub(crate) use input::{check_utf8, native_format_spec, read_stdin_limited};
 pub use input::{decode, expand_tabs};
 pub(crate) use metadata::yaml_references;
@@ -462,6 +464,7 @@ pub(crate) fn run_with(
     }
     let inputs = input_files(&settings, positional);
     targets::check(&settings, &inputs)?;
+    let mut rule = depfile::Rule::start(&settings, &inputs, output.is_some())?;
 
     let mut context = if settings.sandbox {
         Context::new(Box::new(SandboxHost::new(&settings, &inputs, &data_dir)))
@@ -509,7 +512,7 @@ pub(crate) fn run_with(
         context.set_show_messages(false);
     }
 
-    let can_stream_json = output.is_none() && settings.native.outputs.is_empty();
+    let can_stream_json = output.is_none() && settings.native.outputs.is_empty() && rule.is_none();
     // `--loss-report` is a native option, so compat mode never sets it.
     let loss_format = settings
         .native
@@ -529,7 +532,7 @@ pub(crate) fn run_with(
         && loss_report.is_none()
         && let Some(report) = &settings.native.loss_report_file
     {
-        check_loss_report_file(report, &settings, &inputs)?;
+        check_written_file("--loss-report-file", report, &settings, &inputs)?;
     }
     let mut loss = LossCapture::default();
     let captures = Captures {
@@ -537,21 +540,27 @@ pub(crate) fn run_with(
         loss: loss_format.map(|_| &mut loss),
         shared: None,
     };
-    let result = if settings.native.outputs.is_empty() {
-        convert_with_cache(
-            &settings,
-            &inputs,
-            &data_dir,
-            &mut context,
-            captures,
-            post_process,
-            process_exits,
-            can_stream_json,
-            persistent_cache.as_deref(),
-            build_dep_hash.as_deref(),
-        )
-    } else {
-        targets::convert_targets(&settings, &inputs, &data_dir, &mut context, process_exits)
+    let convert = |context: &mut Context| {
+        if settings.native.outputs.is_empty() {
+            convert_with_cache(
+                &settings,
+                &inputs,
+                &data_dir,
+                context,
+                captures,
+                post_process,
+                process_exits,
+                can_stream_json,
+                persistent_cache.as_deref(),
+                build_dep_hash.as_deref(),
+            )
+        } else {
+            targets::convert_targets(&settings, &inputs, &data_dir, context, process_exits)
+        }
+    };
+    let result = match &mut rule {
+        Some(rule) => rule.run(&settings, &mut context, convert),
+        None => convert(&mut context),
     };
     if result.is_ok()
         && let Some(format) = loss_format
@@ -614,6 +623,7 @@ pub(crate) fn run_with(
                 }
                 (_, Converted::Streamed) => Ok(()),
             }
+            .and_then(|()| rule.map_or(Ok(()), |rule| rule.write()))
             .map_err(|error| error.uncaught_io(settings.native.mode))
         }
         Err(error) => {
@@ -656,32 +666,56 @@ fn loss_report_of(loss: LossCapture, context: &Context) -> weavon::audit::LossRe
     weavon::audit::LossReport::new(source, target, events)
 }
 
-/// Returns an error when the file of `--loss-report-file` is an input file
-/// or the output file, because the report would overwrite that file.
+/// Returns an error when `file`, which the option `flag` names, is an input,
+/// an output, the `--log` file or the `--loss-report-file`, because the file
+/// of `flag` would overwrite that file.
 #[cold]
 #[inline(never)]
-fn check_loss_report_file(report: &str, settings: &Settings, inputs: &[String]) -> Result<()> {
+fn check_written_file(
+    flag: &str,
+    file: &str,
+    settings: &Settings,
+    inputs: &[String],
+) -> Result<()> {
+    let what = if flag == "--depfile" {
+        "the dependency file"
+    } else {
+        "the report"
+    };
     let inputs = inputs
         .iter()
         .filter(|input| *input != "-" && !is_http_url(input))
         .map(|input| ("an input", input));
-    let output = settings
-        .output_file
+    let outputs = settings
+        .native
+        .outputs
         .iter()
-        .filter(|output| *output != "-")
-        .map(|output| ("the output", output));
-    for (role, path) in inputs.chain(output) {
-        if same_file(Path::new(report), Path::new(path)) {
-            return Err(Error::Option(
-                weavon_data::concat5(
-                    "--loss-report-file ",
-                    report,
-                    " is ",
-                    role,
-                    " file, so the report would overwrite it. Give the report another file name.",
-                )
-                .into(),
+        .map(|output| ("an output", output))
+        .chain(
+            settings
+                .output_file
+                .iter()
+                .map(|output| ("the output", output)),
+        )
+        .filter(|(_, output)| *output != "-");
+    let log = settings.log_file.iter().map(|log| ("the --log", log));
+    let report = settings
+        .native
+        .loss_report_file
+        .iter()
+        .filter(|_| flag != "--loss-report-file")
+        .map(|report| ("the --loss-report-file", report));
+    for (role, path) in inputs.chain(outputs).chain(log).chain(report) {
+        if same_file(Path::new(file), Path::new(path)) {
+            let mut message = weavon_data::concat5(flag, " ", file, " is ", role);
+            message.push_str(&weavon_data::concat5(
+                " file, so ",
+                what,
+                " would overwrite it. Give ",
+                what,
+                " another file name.",
             ));
+            return Err(Error::Option(message.into()));
         }
     }
     Ok(())
