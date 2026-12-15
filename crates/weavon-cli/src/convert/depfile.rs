@@ -763,15 +763,16 @@ mod tests {
         let _ = std::fs::remove_file(&link);
         std::os::unix::fs::symlink(dir.join("b.md"), &link).unwrap();
         let path = |name: &str| dir.join(name).to_string_lossy().into_owned();
-        let root = real_path(&dir, true).to_string_lossy().into_owned();
+        let real = real_path(&dir, true).to_string_lossy().into_owned();
+        let given = real_path(&dir, false).to_string_lossy().into_owned();
         for (sandboxed, expected) in [
             (
                 false,
-                format!("{root}/a\\ b.md {root}/b.md {root}/cache/x.svg"),
+                format!("{real}/a\\ b.md {real}/b.md {real}/cache/x.svg"),
             ),
             (
                 true,
-                format!("{root}/a\\ b.md {root}/b.md {root}/cache/x.svg {root}/link.md"),
+                format!("{given}/a\\ b.md {given}/b.md {given}/cache/x.svg {given}/link.md"),
             ),
         ] {
             let depfile = Depfile::new(path("out.d"));
