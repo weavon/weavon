@@ -375,7 +375,7 @@ class ProcessTest(TempDirTest):
                 pid = os.posix_spawn(sys.executable, [sys.executable, "-c", ""], os.environ, setpgroup=0)
                 self.addCleanup(os.wait4, pid, 0)
                 getattr(run, wait)(pid, None)
-                run._kill(pid)
+                run._kill_group_and_child(pid)
 
     def test_the_time_limit_sends_no_kill_after_the_child_exits(self):
         for wait in WAITS:
