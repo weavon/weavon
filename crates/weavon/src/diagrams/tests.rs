@@ -1248,6 +1248,24 @@ gantt
 }
 
 #[test]
+fn gantt_excludes_skip_days_in_a_duration() {
+    let mut excludes = gantt::Excludes::default();
+    // 1970-01-01 was a Thursday.
+    excludes.add("weekends", gantt::DateOrder::Ymd);
+    // Five working days from Thursday: Friday, then Monday to Thursday.
+    assert_eq!(excludes.advance(0.0, 5.0), 7.0);
+    // One excluded Friday adds one more day.
+    excludes.add("1970-01-02", gantt::DateOrder::Ymd);
+    assert_eq!(excludes.advance(0.0, 5.0), 8.0);
+
+    let svg = render(
+        "mermaid",
+        "gantt\n dateFormat YYYY-MM-DD\n excludes weekends\n A : 2024-01-05, 2d\n",
+    );
+    assert_svg(&svg);
+}
+
+#[test]
 fn gantt_unicode_task_ids_and_extreme_durations_are_safe() {
     // Multibyte UTF-8 task IDs must never panic in duration parsing.
     let unicode_gantt = "\
