@@ -44,6 +44,7 @@ use std::path::Path;
 
 use weavon::ast::{Block, Inline, MetaValue, Pandoc};
 use weavon::error::io_error;
+use weavon::revision::Sha256Digest;
 use weavon::{
     Context, Error, Extension, FormatId, HighlightMethod, LogMessage, Output, ProgressEvent,
     ReaderOptions, Result, Stage, Verbosity, WrapOption, WriterOptions, formats,
@@ -423,6 +424,7 @@ struct Captures<'a> {
     /// names of the formats. `None` turns the loss analysis off.
     loss: Option<&'a mut LossCapture>,
     shared: Option<&'a mut pipeline::SharedRead>,
+    input_digest: Option<&'a mut Option<Sha256Digest>>,
 }
 
 /// The loss events that [`convert`] finds before the writer runs.
@@ -470,7 +472,10 @@ pub(crate) fn run_with(
 
     let mut context = new_context(&settings, &inputs, &data_dir, host);
 
-    let can_stream_json = output.is_none() && settings.native.outputs.is_empty() && rule.is_none();
+    let can_stream_json = output.is_none()
+        && settings.native.outputs.is_empty()
+        && rule.is_none()
+        && !settings.native.envelope;
     // `--loss-report` is a native option, so compat mode never sets it.
     let loss_format = settings
         .native
@@ -494,10 +499,12 @@ pub(crate) fn run_with(
     }
     let mut loss = LossCapture::default();
     let mut single = pipeline::SharedRead::single(&context);
+    let mut input_digest = None;
     let captures = Captures {
         doc: capture,
         loss: loss_format.map(|_| &mut loss),
         shared: rule.is_some().then_some(&mut single),
+        input_digest: settings.native.envelope.then_some(&mut input_digest),
     };
     let convert = |context: &mut Context| {
         if settings.native.outputs.is_empty() {
@@ -514,7 +521,14 @@ pub(crate) fn run_with(
                 build_dep_hash.as_deref(),
             )
         } else {
-            targets::convert_targets(&settings, &inputs, &data_dir, context, process_exits)
+            targets::convert_targets(
+                &settings,
+                &inputs,
+                &data_dir,
+                context,
+                process_exits,
+                captures.input_digest,
+            )
         }
     };
     let result = match &mut rule {
@@ -563,6 +577,9 @@ pub(crate) fn run_with(
                 }
             }
             finalized?;
+            if settings.native.envelope {
+                converted = output::envelope(converted, input_digest, &inputs)?;
+            }
             if let Some(slot) = output {
                 if let Converted::Bytes(bytes) | Converted::ChunkedHtml(bytes) = converted {
                     *slot = Some(bytes);

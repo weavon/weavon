@@ -117,6 +117,7 @@ or 'weavon help COMMAND' (or 'weavon COMMAND --help') for command help.
   --clean, --clean-markup              Clean markup for LLM and retrieval output
   --main-content                       Extract only the main article from HTML input
   --base-url=URL                       Resolve relative links and images against URL
+  --envelope                           Wrap text output in an untrusted-document envelope
   --profile=NAME                       Apply a profile from weavon.yaml
   --config=PATH                        Use a specific weavon.yaml project file
   --print-config                       Show resolved settings and where each came from
@@ -445,6 +446,7 @@ Common options:
       --toc             Include a table of contents
       --pdf-engine=ENG  PDF engine: embedded (default), typst, xelatex, lualatex, pdflatex
       --clean           Clean markup for LLM and retrieval output
+      --envelope        Wrap text output in an untrusted-document envelope
       --profile=NAME    Apply a profile from weavon.yaml
       --compat=MODE     Select native or pandoc compatibility mode
 

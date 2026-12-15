@@ -16,6 +16,7 @@ mod cold_text;
 pub mod convert;
 mod data_files;
 pub mod defaults;
+mod envelope;
 mod filter;
 mod help;
 pub mod info;
