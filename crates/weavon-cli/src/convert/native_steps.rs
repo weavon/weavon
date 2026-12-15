@@ -25,10 +25,28 @@ use weavon::{
 use crate::native::NativeSettings;
 use crate::settings::Settings;
 
-/// Runs the steps before the filters, in this order: `x_include`,
-/// `x_diagrams` and `x_crossref` when the reader has the extension, then
-/// the citation resolver of `--resolve-citations`. Thus `--citeproc` sees
-/// the numbered cross-references and the resolved references.
+#[cold]
+#[inline(never)]
+pub(super) fn include(
+    doc: &mut Pandoc,
+    inputs: &[String],
+    reader_options: &ReaderOptions,
+    settings: &Settings,
+    context: &mut Context,
+) -> Result<()> {
+    if reader_options.extensions.contains(Extension::XInclude) {
+        let include = IncludeOptions {
+            source_file: inputs.first().filter(|input| *input != "-").cloned(),
+            reader_options: reader_options.clone(),
+            root: settings.native.include_root.clone(),
+            allow_outside_root: settings.native.allow_include_outside,
+            ..IncludeOptions::default()
+        };
+        expand_includes(doc, &include, context)?;
+    }
+    Ok(())
+}
+
 #[expect(
     clippy::too_many_arguments,
     reason = "native expansion takes document, inputs, options, settings, optional persistent cache state, and context"
@@ -41,23 +59,12 @@ pub(super) fn expand(
     reader_options: &ReaderOptions,
     writer: &str,
     settings: &Settings,
-    already_expanded_include: bool,
     persistent_cache: Option<&PersistentCache>,
     build_dep_hash: Option<&str>,
     include_deps: &[DepDigest],
     context: &mut Context,
 ) -> Result<()> {
     let extensions = reader_options.extensions;
-    if !already_expanded_include && extensions.contains(Extension::XInclude) {
-        let include = IncludeOptions {
-            source_file: inputs.first().filter(|input| *input != "-").cloned(),
-            reader_options: reader_options.clone(),
-            root: settings.native.include_root.clone(),
-            allow_outside_root: settings.native.allow_include_outside,
-            ..IncludeOptions::default()
-        };
-        expand_includes(doc, &include, context)?;
-    }
     let diagram_output = if matches!(
         FormatId::from_name(writer),
         Some(FormatId::Latex | FormatId::Beamer)
@@ -165,6 +172,7 @@ pub(super) fn write_latex_media_pngs(
     before_keys: &HashSet<String>,
     settings: &Settings,
     output: Option<&str>,
+    mut staged: Option<&mut Vec<super::output::StagedMedia>>,
     context: &mut Context,
 ) -> Result<()> {
     let pngs: Vec<(String, Vec<u8>)> = context
@@ -197,10 +205,7 @@ pub(super) fn write_latex_media_pngs(
                 .strip_prefix(&prefix)
                 .or_else(|| key.strip_prefix("./"))
                 .unwrap_or(key.as_str());
-            crate::memory::child::record_output(&Path::new(dir).join(rel_path));
-            context
-                .host()
-                .write_media_file(dir, rel_path, &bytes)
+            super::output::write_media(staged.as_deref_mut(), dir, rel_path, bytes, context)
                 .map_err(|err| super::write_error(&key, "withBinaryFile", &err))?;
         }
         return Ok(());
@@ -218,10 +223,7 @@ pub(super) fn write_latex_media_pngs(
             .unwrap_or_else(|| ".".to_owned());
         for (key, bytes) in pngs {
             let rel_path = key.strip_prefix("./").unwrap_or(key.as_str());
-            crate::memory::child::record_output(&Path::new(&out_dir).join(rel_path));
-            context
-                .host()
-                .write_media_file(&out_dir, rel_path, &bytes)
+            super::output::write_media(staged.as_deref_mut(), &out_dir, rel_path, bytes, context)
                 .map_err(|err| super::write_error(&key, "withBinaryFile", &err))?;
         }
     }

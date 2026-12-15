@@ -94,6 +94,8 @@ pub struct NativeSettings {
     /// `--loss-report-file=PATH`: the file of the loss report. `None`
     /// writes the report to standard error.
     pub loss_report_file: Option<String>,
+    /// Each `-o` of a command line with more than one, in order.
+    pub outputs: Vec<String>,
     /// `--clean`.
     pub clean: bool,
     /// `--main-content`.
