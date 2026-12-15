@@ -12,6 +12,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use serde_json::{Value, from_slice};
 
+#[cfg(unix)]
+mod tool_path;
+
 const WEAVON: &str = env!("CARGO_BIN_EXE_weavon");
 static NEXT: AtomicUsize = AtomicUsize::new(0);
 
@@ -161,8 +164,8 @@ fn extract_calls_ocr_for_scanned_pdf() {
     );
     w.put(
         "mock ocr",
-        r#"#!/bin/sh
-test "$1" = 'one argument' || exit 1
+        tool_path::sh_script(
+            r#"test "$1" = 'one argument' || exit 1
 test "$WEAVON_OCR_PAGE" = 1 || exit 1
 test "$WEAVON_OCR_WIDTH_PT" = 612 || exit 1
 test "$WEAVON_OCR_HEIGHT_PT" = 792 || exit 1
@@ -171,6 +174,7 @@ IFS= read -r header
 test "$header" = '%PDF-1.4' || exit 1
 printf 'Recognized text from the scan.\n'
 "#,
+        ),
     );
     fs::set_permissions(w.0.join("mock ocr"), fs::Permissions::from_mode(0o755))
         .expect("make OCR script executable");
@@ -736,8 +740,8 @@ fn git_setup_preserves_symlinked_hooks_and_diff_overrides() {
         ".gitattributes",
         "/private/*.epub -diff\n\"*.docx\" diff=custom\n*.pdf -diff\n*.xlsx !diff\n*.pptx diff\n",
     );
-    let original = "#!/bin/sh\nprintf 'Shared hook ran\\n'\n";
-    outside.put("hook", original);
+    let original = tool_path::sh_script("printf 'Shared hook ran\\n'\n");
+    outside.put("hook", &original);
     let external = outside.0.join("hook");
     fs::set_permissions(&external, fs::Permissions::from_mode(0o700))
         .expect("set shared hook mode");
@@ -777,16 +781,12 @@ fn git_setup_preserves_symlinked_hooks_and_diff_overrides() {
                 .find(|candidate| candidate.is_file())
         })
         .unwrap_or_else(|| PathBuf::from("git"));
-    let path_without_weavon = std::env::var_os("PATH").map_or_else(
-        || std::ffi::OsString::from("/usr/bin:/bin"),
-        |existing| {
-            std::env::join_paths(
-                std::env::split_paths(&existing)
-                    .filter(|dir| !dir.join("weavon").exists() && !dir.join("weavon.exe").exists()),
-            )
-            .expect("filtered PATH")
-        },
-    );
+    let existing = std::env::var_os("PATH").unwrap_or_default();
+    let path_without_weavon = std::env::join_paths(
+        std::env::split_paths(&existing)
+            .filter(|dir| !dir.join("weavon").exists() && !dir.join("weavon.exe").exists()),
+    )
+    .expect("filtered PATH");
     let commit = Command::new(&git_bin)
         .args([
             "-c",
