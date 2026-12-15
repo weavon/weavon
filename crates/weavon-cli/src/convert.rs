@@ -468,51 +468,7 @@ pub(crate) fn run_with(
     targets::check(&settings, &inputs)?;
     let mut rule = depfile::Rule::start(&settings, &inputs, output.is_some())?;
 
-    let mut context = if settings.sandbox {
-        Context::new(Box::new(SandboxHost::new(&settings, &inputs, &data_dir)))
-    } else if let Some(host) = host {
-        Context::new(host)
-    } else {
-        Context::new(Box::new(crate::native_host(&settings, &inputs)))
-    };
-    if let Some(trusted) = &settings.native.trusted {
-        context.set_start_guard(trusted.clone());
-    }
-    if let Some(sink) = crate::terminal::stage_sink() {
-        context.set_progress_sink(Some(sink));
-    }
-    context.limits.max_nesting_depth = crate::CLI_MAX_NESTING_DEPTH;
-    context.state.verbosity = settings.verbosity;
-    context.state.trace = settings.trace;
-    context.state.input_files = inputs.iter().map(|s| s.as_str().into()).collect();
-    context.state.output_file = settings.output_file.as_deref().map(Into::into);
-    context.state.user_data_dir = Some(data_dir.as_str().into());
-    context.state.data_dirs = crate::pandoc_data_dirs()
-        .into_iter()
-        .map(Into::into)
-        .collect();
-    context.state.resource_path = settings
-        .resource_path
-        .iter()
-        .map(|s| s.as_str().into())
-        .collect();
-    context.state.request_headers = settings
-        .request_headers
-        .iter()
-        .map(|(k, v)| (k.as_str().into(), v.as_str().into()))
-        .collect();
-    context.state.no_check_certificate = settings.no_check_certificate;
-    context.set_compat_mode(settings.native.mode);
-    // `--diagnostics=json` and `sarif` write each log message in the one
-    // document of `native_steps::print_diagnostics`, not as text.
-    if settings.native.mode.is_native()
-        && matches!(
-            settings.native.diagnostics,
-            Some(weavon::DiagnosticFormat::Json | weavon::DiagnosticFormat::Sarif)
-        )
-    {
-        context.set_show_messages(false);
-    }
+    let mut context = new_context(&settings, &inputs, &data_dir, host);
 
     let can_stream_json = output.is_none() && settings.native.outputs.is_empty() && rule.is_none();
     // `--loss-report` is a native option, so compat mode never sets it.
@@ -638,6 +594,60 @@ pub(crate) fn run_with(
             Err(error)
         }
     }
+}
+
+fn new_context(
+    settings: &Settings,
+    inputs: &[String],
+    data_dir: &str,
+    host: Option<Box<dyn weavon::Host>>,
+) -> Context {
+    let mut context = if settings.sandbox {
+        Context::new(Box::new(SandboxHost::new(settings, inputs, data_dir)))
+    } else if let Some(host) = host {
+        Context::new(host)
+    } else {
+        Context::new(Box::new(crate::native_host(settings, inputs)))
+    };
+    if let Some(trusted) = &settings.native.trusted {
+        context.set_start_guard(trusted.clone());
+    }
+    if let Some(sink) = crate::terminal::stage_sink() {
+        context.set_progress_sink(Some(sink));
+    }
+    context.limits.max_nesting_depth = crate::CLI_MAX_NESTING_DEPTH;
+    context.state.verbosity = settings.verbosity;
+    context.state.trace = settings.trace;
+    context.state.input_files = inputs.iter().map(|s| s.as_str().into()).collect();
+    context.state.output_file = settings.output_file.as_deref().map(Into::into);
+    context.state.user_data_dir = Some(data_dir.into());
+    context.state.data_dirs = crate::pandoc_data_dirs()
+        .into_iter()
+        .map(Into::into)
+        .collect();
+    context.state.resource_path = settings
+        .resource_path
+        .iter()
+        .map(|s| s.as_str().into())
+        .collect();
+    context.state.request_headers = settings
+        .request_headers
+        .iter()
+        .map(|(k, v)| (k.as_str().into(), v.as_str().into()))
+        .collect();
+    context.state.no_check_certificate = settings.no_check_certificate;
+    context.set_compat_mode(settings.native.mode);
+    // `--diagnostics=json` and `sarif` write each log message in the one
+    // document of `native_steps::print_diagnostics`, not as text.
+    if settings.native.mode.is_native()
+        && matches!(
+            settings.native.diagnostics,
+            Some(weavon::DiagnosticFormat::Json | weavon::DiagnosticFormat::Sarif)
+        )
+    {
+        context.set_show_messages(false);
+    }
+    context
 }
 
 fn dump_args(output_file: Option<&str>, positional: Vec<String>) -> Result<()> {
