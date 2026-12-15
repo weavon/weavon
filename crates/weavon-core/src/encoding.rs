@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::fmt;
 
 use crate::diagnostics::Diagnostic;
@@ -161,7 +162,7 @@ impl std::error::Error for DecodeTextError {}
 ///    encoding of the mark give an error.
 /// 2. Bytes without a mark are UTF-16 when all of these conditions are true.
 ///    The number of bytes is even and 4 or more. The bytes do not start with
-///    the header of a binary document. More than half of the code units at
+///    the header of a binary file. More than half of the code units at
 ///    the start have a zero byte on the same side, and no code unit there is
 ///    two zero bytes. Code units with a zero byte on the other side and an
 ///    ASCII text byte are fewer than a tenth of that number. All bytes decode
@@ -196,12 +197,44 @@ pub fn decode_text(bytes: Vec<u8>) -> Result<DecodedText, DecodeTextError> {
             text,
             encoding: TextEncoding::Utf8,
         }),
-        Err(error) if is_binary(error.as_bytes()) => Err(DecodeTextError::Binary),
+        Err(error) if error.as_bytes().contains(&0) || has_binary_header(error.as_bytes()) => {
+            Err(DecodeTextError::Binary)
+        }
         Err(error) => Ok(DecodedText {
             text: windows_1252(error.as_bytes()),
             encoding: TextEncoding::Windows1252,
         }),
     }
+}
+
+pub(crate) fn decode_whole_chars(bytes: &[u8], len: usize) -> Cow<'_, str> {
+    let prefix = bytes.get(..len).unwrap_or(bytes);
+    let cut = prefix.len() < bytes.len();
+    let utf16 = utf16_pattern(prefix).is_some();
+    if !utf16 {
+        let utf8 = match std::str::from_utf8(prefix) {
+            Ok(text) => Some(text),
+            Err(error) if cut && error.error_len().is_none() => {
+                std::str::from_utf8(prefix.get(..error.valid_up_to()).unwrap_or_default()).ok()
+            }
+            Err(_) => None,
+        };
+        if let Some(text) = utf8 {
+            return Cow::Borrowed(text.strip_prefix('\u{FEFF}').unwrap_or(text));
+        }
+    }
+    let decode = |end: usize| decode_text(prefix.get(..end).unwrap_or_default().to_vec());
+    let decoded = match decode(prefix.len()) {
+        Err(
+            DecodeTextError::Truncated { offset, .. } | DecodeTextError::Invalid { offset, .. },
+        ) => decode(offset),
+        Err(DecodeTextError::Binary) if cut && utf16 => decode(prefix.len() - size_of::<u16>()),
+        decoded => decoded,
+    };
+    decoded.map_or_else(
+        |_| String::from_utf8_lossy(prefix),
+        |decoded| Cow::Owned(decoded.text),
+    )
 }
 
 const BINARY_HEADERS: [&[u8]; 13] = [
@@ -220,9 +253,8 @@ const BINARY_HEADERS: [&[u8]; 13] = [
     b"PK\x05\x06",
 ];
 
-fn is_binary(bytes: &[u8]) -> bool {
-    bytes.contains(&0)
-        || is_binary_input(bytes)
+fn has_binary_header(bytes: &[u8]) -> bool {
+    is_binary_input(bytes)
         || BINARY_HEADERS
             .iter()
             .any(|header| bytes.starts_with(header))
@@ -324,7 +356,21 @@ fn utf32(
 }
 
 fn utf16_without_mark(bytes: &[u8]) -> Option<Result<DecodedText, DecodeTextError>> {
-    if bytes.len() < 4 || !bytes.len().is_multiple_of(2) || is_binary_input(bytes) {
+    let (encoding, unit) = utf16_pattern(bytes)?;
+    let text = utf16(bytes, 0, encoding, unit).ok()?;
+    if text
+        .chars()
+        .any(|c| c.is_control() && !u8::try_from(c).is_ok_and(is_text))
+    {
+        return Some(Err(DecodeTextError::Binary));
+    }
+    Some(Ok(DecodedText { text, encoding }))
+}
+
+type Utf16Unit = fn([u8; 2]) -> u16;
+
+fn utf16_pattern(bytes: &[u8]) -> Option<(TextEncoding, Utf16Unit)> {
+    if bytes.len() < 4 || !bytes.len().is_multiple_of(2) || has_binary_header(bytes) {
         return None;
     }
     let sample = bytes.get(..bytes.len().min(UTF16_SAMPLE_BYTES))?;
@@ -344,19 +390,14 @@ fn utf16_without_mark(bytes: &[u8]) -> Option<Result<DecodedText, DecodeTextErro
             _ => {}
         }
     }
-    let (encoding, unit): (_, fn([u8; 2]) -> u16) =
-        if 2 * little > units.len() && 10 * big_text < little {
-            (TextEncoding::Utf16Le, u16::from_le_bytes)
-        } else if 2 * big > units.len() && 10 * little_text < big {
-            (TextEncoding::Utf16Be, u16::from_be_bytes)
-        } else {
-            return None;
-        };
-    let text = utf16(bytes, 0, encoding, unit).ok()?;
-    if text.bytes().any(|byte| byte.is_ascii() && !is_text(byte)) {
-        return Some(Err(DecodeTextError::Binary));
-    }
-    Some(Ok(DecodedText { text, encoding }))
+    let (encoding, unit): (_, Utf16Unit) = if 2 * little > units.len() && 10 * big_text < little {
+        (TextEncoding::Utf16Le, u16::from_le_bytes)
+    } else if 2 * big > units.len() && 10 * little_text < big {
+        (TextEncoding::Utf16Be, u16::from_be_bytes)
+    } else {
+        return None;
+    };
+    Some((encoding, unit))
 }
 
 fn is_text(byte: u8) -> bool {
@@ -621,11 +662,33 @@ mod tests {
             b"\x01\x00\x02\x00\x03\x00\x04\x00".as_slice(),
             b"\x00\x01\x00\x02\x00\x03\x00\x04",
             b"a\x00b\x00\x1B\x00c\x00",
+            b"a\x00b\x00\x85\x00c\x00",
+            b"\x00a\x00b\x00\x80\x00c",
         ] {
             assert_eq!(
                 decode_text(bytes.to_vec()),
                 Err(DecodeTextError::Binary),
                 "{bytes:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn utf16_without_a_mark_after_a_binary_header_is_binary() {
+        let text = utf16_bytes(b"", "Hello, world\n", u16::to_le_bytes);
+        assert_eq!(
+            decoded(text.clone()),
+            ("Hello, world\n".to_owned(), TextEncoding::Utf16Le)
+        );
+        for header in [
+            b"\x89PNG\r\n\x1A\n".as_slice(),
+            b"\x1F\x8B",
+            b"\x28\xB5\x2F\xFD",
+        ] {
+            assert_eq!(
+                decode_text([header, &text].concat()),
+                Err(DecodeTextError::Binary),
+                "{header:?}"
             );
         }
     }

@@ -132,7 +132,11 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         (Vec::new(), Vec::new())
     };
     let mut doc = load_bytes(&input_bytes, input_name, &read, &mut context)?.doc;
-    note_diagnostics(&context);
+    let json_on_stderr =
+        report_format == Some(true) && !dry_run && output.as_deref().is_none_or(|path| path == "-");
+    if !json_on_stderr {
+        note_diagnostics(&context);
+    }
     load_images(&mut doc, &input, &mut context);
     let mut outcome = redact_document_with_tokens(&mut doc, &mut context.media, &rule)?;
     outcome.redacted_tokens.extend(extra_tokens);

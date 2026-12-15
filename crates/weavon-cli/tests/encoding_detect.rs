@@ -246,6 +246,30 @@ mod encoding_detect {
     }
 
     #[test]
+    fn redact_keeps_the_windows_1252_warning_out_of_a_json_report_on_stderr() {
+        let work = Work::new("redact-1252");
+        work.write("doc.md", WINDOWS_1252_BYTES);
+        let is_json = |text: &str| serde_json::from_str::<serde_json::Value>(text).is_ok();
+        let out = run(&work.0, &["redact", "doc.md", "--report=json"], None);
+        assert_eq!(out.code, 0, "{}", out.stderr);
+        assert!(is_json(&out.stderr), "{}", out.stderr);
+        for args in [
+            &["redact", "doc.md", "--report=json", "-o", "out.md"][..],
+            &["redact", "doc.md", "--report=json", "--dry-run"],
+        ] {
+            let out = run(&work.0, args, None);
+            assert_eq!(out.code, 0, "{args:?}: {}", out.stderr);
+            assert!(is_json(&out.stdout), "{args:?}: {}", out.stdout);
+            assert_eq!(
+                out.stderr.matches(&windows_1252_warning("doc.md")).count(),
+                1,
+                "{args:?}: {}",
+                out.stderr
+            );
+        }
+    }
+
+    #[test]
     fn standard_input_in_utf16_or_utf32_gets_its_format_from_its_text() {
         let work = Work::new("sniff");
         let html = "<!DOCTYPE html><p>hi</p>";
