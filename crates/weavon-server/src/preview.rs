@@ -241,31 +241,32 @@ pub fn start_preview(config: PreviewConfig) -> io::Result<PreviewHandle> {
         version: AtomicU64::new(0),
         stop: Arc::clone(&stop),
     });
-    let mut stamps = state.rebuild();
+    let watch = state
+        .config
+        .input
+        .clone()
+        .map(|input| Watch::start(&state, input));
     let handler_state = Arc::clone(&state);
     let serve = sse::serve(
         listener,
         stop,
         Arc::new(move |stream| handler_state.connection(stream)),
     )?;
-    let watcher = if state.config.input.is_some() {
-        let state = Arc::clone(&state);
-        Some(crate::spawn_boxed(
-            None,
-            None,
-            Box::new(move || {
-                while !state.stop.load(Ordering::Acquire) {
-                    thread::sleep(Duration::from_millis(100));
-                    if state.stamps() != stamps {
-                        stamps = state.rebuild();
-                        state.reload();
+    let watcher = watch
+        .map(|mut watch| {
+            let state = Arc::clone(&state);
+            crate::spawn_boxed(
+                None,
+                None,
+                Box::new(move || {
+                    while !state.stop.load(Ordering::Acquire) {
+                        thread::sleep(Duration::from_millis(100));
+                        watch.poll(&state);
                     }
-                }
-            }),
-        )?)
-    } else {
-        None
-    };
+                }),
+            )
+        })
+        .transpose()?;
     Ok(PreviewHandle {
         serve: Some(serve),
         state,
@@ -331,9 +332,52 @@ impl Drop for PreviewHandle {
 
 type Stamp = Option<(SystemTime, u64)>;
 
+/// The stamp of the input and the stamps of the include files of the page.
+type Stamps = (Stamp, Vec<Stamp>);
+
 fn stamp(path: &PathBuf) -> Stamp {
     let meta = std::fs::metadata(path).ok()?;
     Some((meta.modified().ok()?, meta.len()))
+}
+
+fn deps(state: &State) -> Vec<Stamp> {
+    lock(&state.page).deps.iter().map(stamp).collect()
+}
+
+/// Watches the input file and its include files.
+struct Watch {
+    input: PathBuf,
+    /// The stamps of the files of the page.
+    shown: Stamps,
+}
+
+impl Watch {
+    /// Renders the input for the first time.
+    fn start(state: &State, input: PathBuf) -> Self {
+        let mut watch = Watch {
+            input,
+            shown: (None, Vec::new()),
+        };
+        watch.show(state);
+        watch
+    }
+
+    /// Renders the input again when a file changed.
+    fn poll(&mut self, state: &State) {
+        if (stamp(&self.input), deps(state)) != self.shown {
+            self.show(state);
+            state.reload();
+        }
+    }
+
+    fn show(&mut self, state: &State) {
+        let page = match std::fs::read(&self.input) {
+            Ok(bytes) => state.render(&self.input.to_string_lossy(), &bytes),
+            Err(error) => error_page(&format!("{}: {}", self.input.display(), error)),
+        };
+        state.set_page(page);
+        self.shown = (stamp(&self.input), deps(state));
+    }
 }
 
 fn infer_from_extension(name: &str) -> Option<&'static str> {
@@ -352,28 +396,6 @@ fn infer_from_extension(name: &str) -> Option<&'static str> {
 }
 
 impl State {
-    fn stamps(&self) -> Vec<Stamp> {
-        let page = lock(&self.page);
-        self.config
-            .input
-            .iter()
-            .chain(&page.deps)
-            .map(stamp)
-            .collect()
-    }
-
-    /// Renders the input file and returns the stamps of the files it read.
-    fn rebuild(&self) -> Vec<Stamp> {
-        if let Some(input) = &self.config.input {
-            let page = match std::fs::read(input) {
-                Ok(bytes) => self.render(&input.to_string_lossy(), &bytes),
-                Err(error) => error_page(&format!("{}: {}", input.display(), error)),
-            };
-            self.set_page(page);
-        }
-        self.stamps()
-    }
-
     /// Keeps the files to watch of the last good render when a render fails.
     fn set_page(&self, mut page: Page) {
         let mut current = lock(&self.page);
