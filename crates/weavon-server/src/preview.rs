@@ -1470,4 +1470,84 @@ mod tests {
         handle.shutdown();
         let _ = std::fs::remove_dir_all(&base);
     }
+
+    fn watched(name: &str, text: &str) -> (PathBuf, PreviewHandle, Watch) {
+        let dir =
+            std::env::temp_dir().join(format!("weavon-preview-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("doc.md");
+        std::fs::write(&path, text).unwrap();
+        let handle = preview(PreviewFormat::Html);
+        let watch = Watch::start(&handle.state, path.clone());
+        (path, handle, watch)
+    }
+
+    fn reloads(watch: &mut Watch, handle: &PreviewHandle, polls: u32) -> Vec<String> {
+        (0..polls)
+            .filter_map(|_| {
+                let version = handle.version();
+                watch.poll(&handle.state);
+                (handle.version() > version).then(|| {
+                    let raw = request_raw(
+                        handle.local_addr(),
+                        "GET /content HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n",
+                    );
+                    response_body(&raw).to_owned()
+                })
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_truncate_then_a_write_reloads_once_with_the_written_text() {
+        let (path, handle, mut watch) = watched("truncate", "# Start here\n");
+        let titles = [
+            "Two",
+            "Three is longer",
+            "Four",
+            "Five is the longest",
+            "Six",
+        ];
+        for (stall, title) in (0..5).zip(titles) {
+            let file = std::fs::File::create(&path).unwrap();
+            let mut shown = reloads(&mut watch, &handle, stall);
+            (&file)
+                .write_all(format!("# {title}\n").as_bytes())
+                .unwrap();
+            shown.extend(reloads(&mut watch, &handle, 10));
+            assert!(
+                matches!(shown.as_slice(), [page] if page.contains(title)),
+                "a writer that stalls for {stall} polls: {shown:?}"
+            );
+        }
+        handle.shutdown();
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn a_file_cleared_to_empty_reloads_as_an_empty_document() {
+        let (path, handle, mut watch) = watched("clear", "# Start here\n");
+        std::fs::write(&path, "").unwrap();
+        assert_eq!(reloads(&mut watch, &handle, 10), [""]);
+        handle.shutdown();
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn a_second_edit_with_the_same_size_and_time_reloads() {
+        let (path, handle, mut watch) = watched("same-stamp", "# Start here\n");
+        std::fs::write(&path, "# Alpha\n").unwrap();
+        let mut shown = reloads(&mut watch, &handle, 1);
+        let file = std::fs::File::options().write(true).open(&path).unwrap();
+        let modified = file.metadata().unwrap().modified().unwrap();
+        (&file).write_all(b"# Bravo\n").unwrap();
+        file.set_modified(modified).unwrap();
+        shown.extend(reloads(&mut watch, &handle, 10));
+        assert!(
+            matches!(shown.as_slice(), [page] if page.contains("Bravo")),
+            "{shown:?}"
+        );
+        handle.shutdown();
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
 }
