@@ -706,7 +706,7 @@ fn a_cancelled_conversion_stops_the_step() {
     assert!(expand_diagrams(&mut doc, &DiagramOptions::default(), &mut context).is_err());
 }
 
-/// A deadline that passed one second ago.
+/// A deadline in the past.
 fn expired() -> Option<std::time::Instant> {
     Some(std::time::Instant::now() - std::time::Duration::from_secs(1))
 }
