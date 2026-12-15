@@ -42,5 +42,48 @@ class Streams(unittest.TestCase):
         self.assertNotEqual(result(b"", b"\xff")["err"], result(b"", b"\xfe")["err"])
 
 
+BLOB = bytes(range(256)) * 320
+
+
+class Programs(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.dir = folder.name
+        diff = os.path.join(self.dir, "diff")
+        os.makedirs(diff)
+        private = mock.patch.object(cli_diff, "DIFF", diff)
+        private.start()
+        self.addCleanup(private.stop)
+
+    def program(self, name, data):
+        blob = os.path.join(self.dir, f"{name}.bin")
+        with open(blob, "wb") as handle:
+            handle.write(data)
+        path = os.path.join(self.dir, name)
+        with open(path, "w") as handle:
+            handle.write(f'#!/bin/sh\ncat "{blob}"\ncat "{blob}" >&2\ncat "{blob}" > out.bin\n')
+        os.chmod(path, 0o755)
+        return path
+
+    def differences(self, oracle, weavon):
+        with (
+            mock.patch.object(cli_diff, "ORACLE", self.program("oracle", oracle)),
+            mock.patch.object(cli_diff, "WEAVON", self.program("weavon", weavon)),
+        ):
+            return cli_diff.compare({"id": "c", "opt": "-o", "args": ["-o", "out.bin"], "files": {}})["diff"]
+
+    def test_a_byte_that_differs_at_offset_70000_differs_in_each_output(self):
+        changed = bytearray(BLOB)
+        changed[70_000] ^= 1
+        self.assertEqual(self.differences(BLOB, bytes(changed)), ["out", "err", "files"])
+
+    def test_bytes_ff_and_fe_differ_in_each_output(self):
+        self.assertEqual(self.differences(b"\xff", b"\xfe"), ["out", "err", "files"])
+
+    def test_equal_outputs_larger_than_64_kib_are_equal(self):
+        self.assertEqual(self.differences(BLOB, BLOB), [])
+
+
 if __name__ == "__main__":
     unittest.main()
