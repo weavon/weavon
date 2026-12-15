@@ -25,51 +25,93 @@ pub fn sha256(data: &[u8]) -> [u8; 32] {
 /// assert_eq!(sha256_parts(&[b"ab", b"c"]), sha256(b"abc"));
 /// ```
 pub fn sha256_parts(parts: &[&[u8]]) -> [u8; 32] {
-    let mut state: [u32; 8] = [
-        0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab,
-        0x5be0cd19,
-    ];
-    let mut pending = [0u8; 64];
-    let mut filled = 0usize;
-    let mut length = 0u64;
+    let mut hasher = Sha256Hasher::new();
     for part in parts {
-        length = length.wrapping_add(part.len() as u64);
-        let mut rest: &[u8] = part;
-        if filled > 0 {
-            let take = rest.len().min(64 - filled);
-            for (d, &s) in pending.iter_mut().skip(filled).zip(rest.iter().take(take)) {
-                *d = s;
+        hasher.update(part);
+    }
+    hasher.finish()
+}
+
+/// A SHA-256 digest that takes its input in pieces, for input that does
+/// not fit in memory at one time.
+///
+/// ```
+/// use weavon_core::shared::{Sha256Hasher, sha256};
+/// let mut hasher = Sha256Hasher::new();
+/// hasher.update(b"ab");
+/// hasher.update(b"c");
+/// assert_eq!(hasher.finish(), sha256(b"abc"));
+/// ```
+#[derive(Debug, Clone)]
+pub struct Sha256Hasher {
+    state: [u32; 8],
+    pending: [u8; 64],
+    filled: usize,
+    length: u64,
+}
+
+impl Default for Sha256Hasher {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Sha256Hasher {
+    /// Returns the hasher of the empty input.
+    pub fn new() -> Self {
+        Sha256Hasher {
+            state: [
+                0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab,
+                0x5be0cd19,
+            ],
+            pending: [0u8; 64],
+            filled: 0,
+            length: 0,
+        }
+    }
+
+    /// Adds `data` to the end of the input.
+    pub fn update(&mut self, data: &[u8]) {
+        self.length = self.length.wrapping_add(data.len() as u64);
+        let mut rest = data;
+        if self.filled > 0 {
+            let take = rest.len().min(64 - self.filled);
+            let (head, tail) = rest.split_at(take);
+            self.pending[self.filled..self.filled + take].copy_from_slice(head);
+            self.filled += take;
+            rest = tail;
+            if self.filled < 64 {
+                return;
             }
-            filled += take;
-            rest = rest.get(take..).unwrap_or_default();
-            if filled < 64 {
-                continue;
-            }
-            compress(&mut state, &pending);
+            compress(&mut self.state, &self.pending);
+            self.filled = 0;
         }
         let (blocks, tail) = rest.as_chunks::<64>();
         for block in blocks {
-            compress(&mut state, block);
+            compress(&mut self.state, block);
         }
-        for (d, &s) in pending.iter_mut().zip(tail) {
-            *d = s;
+        self.pending[..tail.len()].copy_from_slice(tail);
+        self.filled = tail.len();
+    }
+
+    /// Returns the digest of the input.
+    pub fn finish(mut self) -> [u8; 32] {
+        let bit_length = self.length.wrapping_mul(8);
+        let filled = self.filled;
+        self.pending[filled] = 0x80;
+        self.pending[filled + 1..].fill(0);
+        if filled >= 56 {
+            compress(&mut self.state, &self.pending);
+            self.pending = [0u8; 64];
         }
-        filled = tail.len();
+        self.pending[56..].copy_from_slice(&bit_length.to_be_bytes());
+        compress(&mut self.state, &self.pending);
+        let mut digest = [0u8; 32];
+        for (bytes, word) in digest.as_chunks_mut::<4>().0.iter_mut().zip(self.state) {
+            *bytes = word.to_be_bytes();
+        }
+        digest
     }
-    let bit_length = length.wrapping_mul(8);
-    pending[filled] = 0x80;
-    pending[filled + 1..].fill(0);
-    if filled >= 56 {
-        compress(&mut state, &pending);
-        pending = [0u8; 64];
-    }
-    pending[56..].copy_from_slice(&bit_length.to_be_bytes());
-    compress(&mut state, &pending);
-    let mut digest = [0u8; 32];
-    for (bytes, word) in digest.as_chunks_mut::<4>().0.iter_mut().zip(state) {
-        *bytes = word.to_be_bytes();
-    }
-    digest
 }
 
 /// Processes one 64-byte block.
