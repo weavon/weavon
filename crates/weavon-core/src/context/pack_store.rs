@@ -12,7 +12,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::file_source::FileByteSource;
 use crate::byte_source::ByteSource;
-use crate::pack::{PackName, PackStore, StagedPack};
+use crate::pack::{
+    PackError, PackIndex, PackLimits, PackName, PackStore, RootKeyRing, SIGNATURE_LEN, StagedPack,
+};
+
+const KEPT_INDEX: &str = "index.signed";
 
 /// A pack folder on the native file system, by rules 12 and 13 of
 /// `docs/adr/0013-pack-signatures.md`.
@@ -22,6 +26,10 @@ use crate::pack::{PackName, PackStore, StagedPack};
 /// install names, and renames that file in one atomic step. It refuses a
 /// folder that is a symbolic link. On Unix it opens, renames and deletes
 /// files through a handle of the folder, and syncs the folder after a rename.
+///
+/// [`FsPackStore::accept_index`] keeps the last accepted index by rule 9,
+/// in the file `index.signed`. The file holds the bytes of
+/// `index.json.sig`, then the bytes of `index.json`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FsPackStore {
     dir: PathBuf,
@@ -41,6 +49,105 @@ impl FsPackStore {
         self.dir.join(installed_name(name))
     }
 
+    /// Checks `index` and `signature`, the bytes of `index.json` and
+    /// `index.json.sig`, by [`PackIndex::verify_update`] with the `sequence`
+    /// of the last index that the store accepted. Then the store keeps them
+    /// as the last accepted index, in one atomic rename. A second call with
+    /// the same bytes writes nothing.
+    ///
+    /// # Errors
+    ///
+    /// [`PackError::InvalidIndex`] when the kept index does not pass the
+    /// check with `roots`, the error of [`PackIndex::verify_update`], or
+    /// [`PackError::Io`] for an error of the file system.
+    pub fn accept_index(
+        &self,
+        roots: &RootKeyRing,
+        index: &[u8],
+        signature: &[u8],
+        limits: &PackLimits,
+    ) -> Result<PackIndex, PackError> {
+        let kept = self.read_kept_index(limits)?;
+        let previous = match &kept {
+            Some(kept) => {
+                let (kept_signature, kept_index) = kept.split_at(SIGNATURE_LEN.min(kept.len()));
+                let checked =
+                    PackIndex::verify_update(roots, None, kept_index, kept_signature, limits)
+                        .map_err(|error| {
+                            PackError::InvalidIndex(format!(
+                                "The kept index {} does not pass the check. {error} Delete it to trust a different root key.",
+                                self.dir.join(KEPT_INDEX).display()
+                            ))
+                        })?;
+                Some(checked.sequence)
+            }
+            None => None,
+        };
+        let accepted = PackIndex::verify_update(roots, previous, index, signature, limits)?;
+        let signed = [signature, index].concat();
+        if kept.as_deref() != Some(signed.as_slice()) {
+            self.remove_tmp_files(KEPT_INDEX)?;
+            let (folder, tmp_name, file) = self.create_tmp(KEPT_INDEX, &mut signed.as_slice())?;
+            drop(file);
+            folder.rename(&tmp_name, KEPT_INDEX).inspect_err(|_| {
+                let _ = folder.remove(&tmp_name);
+            })?;
+        }
+        Ok(accepted)
+    }
+
+    fn read_kept_index(&self, limits: &PackLimits) -> io::Result<Option<Vec<u8>>> {
+        let Some(folder) = self.folder()? else {
+            return Ok(None);
+        };
+        let file = match folder.open_regular(KEPT_INDEX) {
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        let limit = limits
+            .max_index_bytes
+            .saturating_add(SIGNATURE_LEN as u64 + 1);
+        let mut bytes = Vec::new();
+        file.take(limit).read_to_end(&mut bytes)?;
+        Ok(Some(bytes))
+    }
+
+    fn remove_tmp_files(&self, file_name: &str) -> io::Result<()> {
+        let Some(folder) = self.folder()? else {
+            return Ok(());
+        };
+        let prefix = format!("{file_name}.");
+        for entry in fs::read_dir(&self.dir)? {
+            if let Some(name) = entry?.file_name().to_str()
+                && name.starts_with(&prefix)
+                && name.ends_with(".tmp")
+            {
+                folder.remove(name)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn create_tmp(
+        &self,
+        file_name: &str,
+        data: &mut dyn Read,
+    ) -> io::Result<(Folder, String, File)> {
+        fs::create_dir_all(&self.dir)?;
+        let folder = Folder::open(&self.dir)?;
+        let tmp_name = unique_tmp_name(file_name);
+        let mut file = folder.create(&tmp_name)?;
+        match io::copy(data, &mut file).and_then(|_| file.sync_all()) {
+            Ok(()) => Ok((folder, tmp_name, file)),
+            Err(error) => {
+                drop(file);
+                let _ = folder.remove(&tmp_name);
+                Err(error)
+            }
+        }
+    }
+
     fn folder(&self) -> io::Result<Option<Folder>> {
         match Folder::open(&self.dir) {
             Ok(folder) => Ok(Some(folder)),
@@ -54,13 +161,13 @@ fn installed_name(name: &PackName) -> String {
     format!("{name}.wvpk")
 }
 
-fn unique_tmp_name(name: &PackName) -> String {
+fn unique_tmp_name(file_name: &str) -> String {
     static COUNT: AtomicU64 = AtomicU64::new(0);
     let count = COUNT.fetch_add(1, Ordering::Relaxed);
     let mut random = RandomState::new().build_hasher();
     random.write_u64(count);
     format!(
-        "{name}.wvpk.{}.{count}.{:016x}.tmp",
+        "{file_name}.{}.{count}.{:016x}.tmp",
         std::process::id(),
         random.finish()
     )
@@ -79,30 +186,12 @@ impl PackStore for FsPackStore {
     }
 
     fn remove_stale_tmp(&self, name: &PackName) -> io::Result<()> {
-        let Some(folder) = self.folder()? else {
-            return Ok(());
-        };
-        let prefix = format!("{name}.wvpk.");
-        for entry in fs::read_dir(&self.dir)? {
-            if let Some(file_name) = entry?.file_name().to_str()
-                && file_name.starts_with(&prefix)
-                && file_name.ends_with(".tmp")
-            {
-                folder.remove(file_name)?;
-            }
-        }
-        Ok(())
+        self.remove_tmp_files(&installed_name(name))
     }
 
     fn write_tmp(&self, name: &PackName, download: &mut dyn Read) -> io::Result<StagedPack> {
-        fs::create_dir_all(&self.dir)?;
-        let folder = Folder::open(&self.dir)?;
-        let tmp_name = unique_tmp_name(name);
-        let mut file = folder.create(&tmp_name)?;
-        let written = io::copy(download, &mut file)
-            .and_then(|_| file.sync_all())
-            .and_then(|()| FileByteSource::from_file(file));
-        match written {
+        let (folder, tmp_name, file) = self.create_tmp(&installed_name(name), download)?;
+        match FileByteSource::from_file(file) {
             Ok(source) => Ok(StagedPack::new(tmp_name, Box::new(source))),
             Err(error) => {
                 let _ = folder.remove(&tmp_name);
@@ -230,8 +319,10 @@ mod tests {
     use crate::context::FileByteSource;
     #[cfg(unix)]
     use crate::pack::PackStore;
-    use crate::pack::test_support::{data_pack, index_json, name, verified_index};
-    use crate::pack::{InstallOutcome, PackError, PackLimits, install_pack, verify_pack};
+    use crate::pack::test_support::{data_pack, index_json, name, root_key, roots, verified_index};
+    use crate::pack::{
+        InstallOutcome, PackError, PackIndex, PackLimits, install_pack, verify_pack,
+    };
 
     const WAIT: Duration = Duration::from_secs(20);
 
@@ -249,6 +340,42 @@ mod tests {
             std::env::temp_dir().join(format!("weavon-pack-store-{test}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         dir
+    }
+
+    #[test]
+    fn a_store_keeps_the_last_accepted_index_and_refuses_an_older_one() {
+        let dir = temp_dir("index");
+        let store = FsPackStore::new(&dir);
+        let limits = PackLimits::default();
+        let accept = |sequence: u64| {
+            let bytes = index_json(sequence, &[]).to_string().into_bytes();
+            let signature = PackIndex::sign(&bytes, &root_key()).to_bytes();
+            store
+                .accept_index(&roots(), &bytes, &signature, &limits)
+                .map(|index| (index.sequence, [&signature[..], &bytes].concat()))
+        };
+
+        let (sequence, two) = accept(2).unwrap();
+        assert_eq!(sequence, 2);
+        assert_eq!(std::fs::read(dir.join("index.signed")).unwrap(), two);
+        let error = accept(1).unwrap_err();
+        assert!(
+            matches!(
+                error,
+                PackError::RollbackDetected {
+                    previous: 2,
+                    received: 1
+                }
+            ),
+            "{error:?}"
+        );
+        assert_eq!(std::fs::read(dir.join("index.signed")).unwrap(), two);
+
+        std::fs::write(dir.join("index.signed.9.0.0123456789abcdef.tmp"), b"stale").unwrap();
+        let (_, three) = accept(3).unwrap();
+        assert_eq!(std::fs::read(dir.join("index.signed")).unwrap(), three);
+        assert_eq!(file_names(&dir), ["index.signed"]);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

@@ -967,11 +967,11 @@ fn setup_rejects_conflicting_options() {
     for (args, message) in [
         (
             &["setup", "--as-pandoc", "--unlink"][..],
-            "weavon setup: use only one of pandoc, --fonts, --as-pandoc, or --unlink.",
+            "weavon setup: use only one of pandoc, plugin, --fonts, --plugins, --as-pandoc, or --unlink.",
         ),
         (
             &["setup", "pandoc", "--fonts", "cjk"][..],
-            "weavon setup: use only one of pandoc, --fonts, --as-pandoc, or --unlink.",
+            "weavon setup: use only one of pandoc, plugin, --fonts, --plugins, --as-pandoc, or --unlink.",
         ),
         (
             &["setup", "--undo"][..],
@@ -983,7 +983,23 @@ fn setup_rejects_conflicting_options() {
         ),
         (
             &["setup", "--dir", "x"][..],
-            "weavon setup: --dir works only with pandoc or --fonts.",
+            "weavon setup: --dir works only with pandoc, --fonts or plugins.",
+        ),
+        (
+            &["setup", "pandoc", "--plugins", "all"][..],
+            "weavon setup: use only one of pandoc, plugin, --fonts, --plugins, --as-pandoc, or --unlink.",
+        ),
+        (
+            &["setup", "plugin"][..],
+            "weavon setup: expected a plugin name after plugin.",
+        ),
+        (
+            &["setup", "--fonts", "cjk", "--root-key", "x"][..],
+            "weavon setup: --root-key works only with plugins.",
+        ),
+        (
+            &["setup", "pandoc", "--data-dir", "x"][..],
+            "weavon setup: --data-dir works only with --fonts or plugins.",
         ),
         (
             &["setup", "pandocs"][..],

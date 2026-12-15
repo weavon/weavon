@@ -5,10 +5,6 @@ use super::*;
 /// Maximum allowed size of a downloaded font pack file (64 MiB).
 pub(super) const MAX_FONT_PACK_BYTES: u64 = 64 << 20;
 
-pub(super) fn default_fonts_dir() -> PathBuf {
-    PathBuf::from(crate::default_user_data_dir()).join("fonts")
-}
-
 pub(super) fn sha256_hex(bytes: &[u8]) -> String {
     let digest = weavon::shared::sha256(bytes);
     let mut out = String::with_capacity(64);

@@ -1,4 +1,6 @@
 Usage: weavon setup [pandoc [--undo] | --fonts PACK] [--from DIR] [--dir DIR] [--force]
+       weavon setup plugin NAME --from DIR --root-key FILE [--dir DIR]
+       weavon setup --plugins all --from DIR --root-key FILE [--dir DIR]
 
 Without an argument, prints whether drop-in mode is on and the commands that
 turn it on and install the shell completions. In drop-in mode a program
@@ -14,6 +16,7 @@ Commands:
   pandoc --undo    Remove each pandoc link to weavon on the PATH and in the
                    folder of weavon, and move each pandoc.weavon-saved back
                    to pandoc.
+  plugin NAME      The same as --plugins NAME.
 
 Options:
       --fonts PACK Download SHA-256 verified font packs into the Weavon data
@@ -23,11 +26,27 @@ Options:
                    the Office fonts), all, list, or a comma-separated list
                    of names.
                    The download uses the proxy of HTTPS_PROXY or ALL_PROXY.
+      --plugins NAMES
+                   Install signed WebAssembly plugin packs into the pack
+                   folder. NAMES is all or a comma-separated list of pack
+                   names. The pack folder is DIR of --dir, else
+                   WEAVON_PACK_PATH, else <data-dir>/packs.
+                   Weavon refuses an index that no root key signed or that
+                   is older than the last index it accepted, and a pack
+                   with a wrong signature, SHA-256 or licence.
+      --root-key FILE
+                   Trust the root public keys in FILE, each as 64 lowercase
+                   hexadecimal digits. A root key signs index.json.
       --from DIR   With --fonts, copy the pack files from DIR instead of
                    downloading them. Each file keeps its name from --fonts
                    list and must have the pinned SHA-256 digest.
-      --dir DIR    Use DIR for the link or font pack folder instead of the
-                   default folder. With pandoc --undo, change only DIR.
+                   With plugins, read index.json, its signature
+                   index.json.sig and NAME.wvpk for each pack from DIR.
+      --dir DIR    Use DIR for the link, font pack or plugin pack folder
+                   instead of the default folder. With pandoc --undo,
+                   change only DIR.
+      --data-dir DIR
+                   Use DIR as the Weavon data folder (<data-dir>).
       --force      With --fonts, install the packs again from the selected
                    source (the download or --from DIR), also when they are
                    installed.
