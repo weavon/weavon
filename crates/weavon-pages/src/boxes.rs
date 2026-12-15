@@ -136,6 +136,14 @@ impl PageBoxes {
         })
     }
 
+    /// The part of a rectangle in PDF user space that is inside the visible
+    /// region, in display space. It is `None` when the rectangle does not
+    /// touch the visible region.
+    pub fn pdf_rect_to_display(&self, pdf_rect: Rect) -> Option<Rect> {
+        let visible = pdf_rect.intersect(self.crop())?;
+        self.pdf_to_display_transform().transform_rect(visible)
+    }
+
     /// The transform from display space to PDF user space, the inverse of
     /// [`Self::pdf_to_display_transform`].
     pub fn display_to_pdf_transform(&self) -> Transform2D {
