@@ -591,7 +591,7 @@ The rule names only the files that the run read with success. A file that Weavon
 
 Standard input, URLs, the output files, and the dependency file are not prerequisites. The system fonts, the fontconfig files, and the cache of the system font index are also not prerequisites. A drawing that Weavon keeps in the `--diagram-cache` folder is not a prerequisite, but another file in that folder can be one. A temporary file or folder of the run is not a prerequisite, because the run deletes it. With `--sandbox`, the rule names only the files that the sandbox let the run read. The rule also names a symbolic link by its own path, not by the path of its target.
 
-A file in the working folder has a path relative to that folder. Another file has an absolute path. A name that starts with `~` also has an absolute path, because Make reads `~/` as the home folder. The rule names each file one time, in sorted order. Weavon writes `$` as `$$`, and it writes a backslash before a space, a tab, `#`, and `:`. In a target, Weavon also writes `%` as `\%`, so Make does not read the rule as a pattern rule. Make reads a line that starts with a word such as `-include` or `export` as a directive. So when the first word of the first target has only lowercase letters, with an optional `-` before them, Weavon writes `./` before the target. On Windows, the rule uses `/` as the path separator, and the colon of a drive (`C:/`) stays as it is. GNU Make 3.81 cannot read a name that contains a colon or that ends with a backslash.
+A file in the working folder has a path relative to that folder. Another file has an absolute path. A name that starts with `~` also has an absolute path, because Make reads `~/` as the home folder. Make first removes each `./` at the start of a name, so a name such as `./~/out.html` also has an absolute path. The rule names each file one time, in sorted order. Weavon writes `$` as `$$`, and it writes a backslash before a space, a tab, `#`, and `:`. In a target, Weavon also writes `%` as `\%`, so Make does not read the rule as a pattern rule. Make reads a line that starts with a word such as `-include` or `export` as a directive. So when the first word of the first target has only lowercase letters, with an optional `-` before them, Weavon writes `./` before the target. On Windows, the rule uses `/` as the path separator, and the colon of a drive (`C:/`) stays as it is. GNU Make 3.81 cannot read a name that contains a colon or that ends with a backslash.
 
 Weavon refuses `--depfile` before it reads the input in these cases:
 
@@ -603,8 +603,8 @@ Weavon refuses `--depfile` before it reads the input in these cases:
 Make reads these names in another way, so a Make rule cannot hold them:
 
 - an empty name
-- a name with `;`, `=`, `|`, `*`, `?`, `[`, `]`, a line break, or NUL
-- an archive member, such as `lib(file)`
+- a name with `;`, `=`, `|`, `*`, `?`, `[`, `]`, or an ASCII control character other than a tab, for example a line break, NUL, or a form feed
+- a name that ends with `)`, because Make can read it as the end of an archive member, such as `lib(file)` or `lib(a.o b.o)`
 - a special target, such as `.PHONY`
 - a target with a tab
 

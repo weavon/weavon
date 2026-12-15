@@ -250,19 +250,24 @@ fn targets(settings: &Settings) -> Vec<&str> {
         .collect()
 }
 
-/// GNU Make reads `~/` and `./~/` as the home folder, so a name that starts
-/// with `~` becomes an absolute path. Make reads `%` in a target as a
-/// pattern, so a target gets `\%`.
+/// GNU Make removes each `./` and the slashes after it at the start of a
+/// name, and then it reads a leading `~` as a home folder. Make reads `%` in a
+/// target as a pattern, so a target gets `\%`.
 fn escape(path: &str, target: bool, windows: bool, out: &mut String) -> Result<()> {
-    if path.starts_with('~') {
-        let absolute = std::path::absolute(path).map_err(|_| unwritable(path))?;
-        return escape(&absolute.to_string_lossy(), target, windows, out);
-    }
     let slashed = if windows {
         std::borrow::Cow::Owned(path.replace('\\', "/"))
     } else {
         std::borrow::Cow::Borrowed(path)
     };
+    let mut bare = &*slashed;
+    while let Some(rest) = bare.strip_prefix("./") {
+        bare = rest.trim_start_matches('/');
+    }
+    if bare.starts_with('~') && Path::new(path).is_relative() {
+        let absolute = std::path::absolute(path).map_err(|_| unwritable(path))?;
+        let absolute = crate::strip_verbatim_prefix(&absolute);
+        return escape(&absolute, target, windows, out);
+    }
     let name = slashed.rsplit('/').next().unwrap_or_default();
     let special = name.len() > 1
         && name.starts_with('.')
@@ -271,12 +276,10 @@ fn escape(path: &str, target: bool, windows: bool, out: &mut String) -> Result<(
             .all(|b| b.is_ascii_uppercase() || b == b'_');
     if path.is_empty()
         || special
-        || path.ends_with(')') && path.contains('(')
+        || path.ends_with(')')
         || path.chars().any(|c| {
-            matches!(
-                c,
-                ';' | '=' | '|' | '*' | '?' | '[' | ']' | '\r' | '\n' | '\0'
-            ) || target && c == '\t'
+            matches!(c, ';' | '=' | '|' | '*' | '?' | '[' | ']')
+                || c.is_ascii_control() && (target || c != '\t')
         })
     {
         return Err(unwritable(path));
