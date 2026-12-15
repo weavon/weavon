@@ -442,7 +442,10 @@ impl Tool {
             .and_then(|()| (self.run)(server, a, cx));
         match out {
             Ok(out) => success(self.output.schema, out, version),
-            Err(error) => failure(error, version),
+            Err(mut error) => {
+                error.message = server.redact_root(&error.message);
+                failure(error, version)
+            }
         }
     }
 }

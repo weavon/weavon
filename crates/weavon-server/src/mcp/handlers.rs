@@ -35,9 +35,7 @@ impl McpServer {
         cx: &mut Context,
     ) -> Result<(Vec<u8>, Option<String>), ToolError> {
         if let Some(path) = a.str("path") {
-            return self
-                .read_file(path, cx)
-                .map(|(bytes, full)| (bytes, Some(full)));
+            return Ok((self.read_file(path, cx)?, Some(path.to_owned())));
         }
         let Some(input) = a.str("input") else {
             return Err(ToolError::option(
@@ -53,7 +51,40 @@ impl McpServer {
         Ok((bytes, None))
     }
 
-    fn read_file(&self, path: &str, cx: &mut Context) -> Result<(Vec<u8>, String), ToolError> {
+    pub(super) fn redact_root(&self, text: &str) -> String {
+        let mut text = text.to_owned();
+        let Some(root) = self
+            .root
+            .as_deref()
+            .filter(|root| !is_file_system_root(root))
+        else {
+            return text;
+        };
+        for root in std::iter::once(root).chain(plain_root(root).as_deref()) {
+            let folder = weavon_data::concat2(root, std::path::MAIN_SEPARATOR_STR);
+            text = text.replace(&folder, "").replace(root, ".");
+        }
+        text
+    }
+
+    fn lockfile(&self) -> Result<String, ToolError> {
+        match (
+            &self.root,
+            self.config.allow_write,
+            self.config.allow_network,
+        ) {
+            (None, ..) => Err(ToolError::option("mode update is off in sandbox mode")),
+            (Some(root), true, true) => Ok(Path::new(root)
+                .join(DEFAULT_LOCKFILE)
+                .to_string_lossy()
+                .into_owned()),
+            _ => Err(ToolError::option(
+                "mode update needs --allow-write and --allow-network",
+            )),
+        }
+    }
+
+    fn read_file(&self, path: &str, cx: &mut Context) -> Result<Vec<u8>, ToolError> {
         let root = self
             .root
             .as_deref()
@@ -61,16 +92,9 @@ impl McpServer {
         let full = Path::new(root).join(path).to_string_lossy().into_owned();
         let limit = cx.limits.max_input_size;
         let max_input = usize::try_from(limit).unwrap_or(usize::MAX);
-        let bytes = cx
-            .host()
+        cx.host()
             .read_file_limited(&full, max_input)
-            .map_err(|error| match error.kind() {
-                io::ErrorKind::FileTooLarge => {
-                    ToolError::limit(format!("{path}: {}", too_large("document", limit, limit)))
-                }
-                _ => weavon::Error::Io(format!("{path}: {error}").into()).into(),
-            })?;
-        Ok((bytes, full))
+            .map_err(|error| io_error(path, error.kind(), limit))
     }
 
     fn options(&self, a: Args<'_>, to: &str) -> PipelineOptions {
@@ -163,7 +187,10 @@ impl McpServer {
             check_local_files: self.root.is_some(),
             ..LintOptions::default()
         };
-        let diagnostics = lint_document(&input.document, input.text.as_deref(), &options, cx);
+        let mut diagnostics = lint_document(&input.document, input.text.as_deref(), &options, cx);
+        for diagnostic in &mut diagnostics {
+            diagnostic.message = self.redact_root(&diagnostic.message);
+        }
         Ok(Out::Array {
             key: "diagnostics",
             json: render_json(&diagnostics, cx.source_map()),
@@ -201,6 +228,15 @@ impl McpServer {
     }
 
     pub(super) fn citations(&self, a: Args<'_>, cx: &mut Context) -> Result<Out, ToolError> {
+        let lockfile = match a.str("mode").unwrap_or("verify") {
+            "verify" => None,
+            "update" => Some(self.lockfile()?),
+            mode => {
+                return Err(ToolError::option(format!(
+                    "invalid `mode` `{mode}`: expected `verify` or `update`"
+                )));
+            }
+        };
         if a.str("input").is_some() && a.str("path").is_some() {
             return Err(ToolError::option(
                 "provide either `input` or `path`, not both",
@@ -230,8 +266,7 @@ impl McpServer {
         let cited = cite_keys(&doc);
         let mut bib = a.str("bibliography").unwrap_or_default().to_owned();
         if bib.ends_with(".bib") && !bib.contains('\n') {
-            let (bytes, _) = self.read_file(&bib, cx)?;
-            bib = String::from_utf8_lossy(&bytes).into_owned();
+            bib = String::from_utf8_lossy(&self.read_file(&bib, cx)?).into_owned();
         }
         let known: Vec<String> = crate::lsp::references::bib_entries(&bib)
             .into_iter()
@@ -245,35 +280,16 @@ impl McpServer {
         let list = |items: &mut dyn Iterator<Item = &String>| {
             items.map(|item| q(item)).collect::<Vec<_>>().join(",")
         };
-        let mut stats = None;
-        let mode = a.str("mode").unwrap_or("verify");
-        if !matches!(mode, "verify" | "update") {
-            return Err(ToolError::option(format!(
-                "invalid `mode` `{mode}`: expected `verify` or `update`"
-            )));
-        }
-        if mode == "update" {
-            let root = match (
-                &self.root,
-                self.config.allow_write,
-                self.config.allow_network,
-            ) {
-                (Some(root), true, true) => root,
-                _ => {
-                    return Err(ToolError::option(
-                        "mode update needs --root, --allow-write and --allow-network",
-                    ));
-                }
-            };
-            let options = CitationLockOptions {
-                mode: ResolveCitationsMode::Update,
-                lockfile_path: Path::new(root)
-                    .join(DEFAULT_LOCKFILE)
-                    .to_string_lossy()
-                    .into_owned(),
-            };
-            stats = Some(resolve_document_citations(&mut doc, &options, cx)?);
-        }
+        let stats = match lockfile {
+            Some(lockfile_path) => {
+                let options = CitationLockOptions {
+                    mode: ResolveCitationsMode::Update,
+                    lockfile_path,
+                };
+                Some(resolve_document_citations(&mut doc, &options, cx)?)
+            }
+            None => None,
+        };
         let counts = stats.map_or_else(String::new, |stats| {
             format!(
                 r#","fetched":{},"locked":{},"injected":{}"#,
@@ -287,6 +303,40 @@ impl McpServer {
             list(&mut cited.iter().filter(persistent))
         )))
     }
+}
+
+fn io_error(path: &str, kind: io::ErrorKind, limit: u64) -> ToolError {
+    let reason = match kind {
+        io::ErrorKind::FileTooLarge => {
+            return ToolError::limit(weavon_data::concat3(
+                path,
+                ": ",
+                &too_large("document", limit, limit),
+            ));
+        }
+        io::ErrorKind::NotFound => "does not exist",
+        io::ErrorKind::PermissionDenied => "permission denied",
+        _ => "is not a readable file",
+    };
+    ToolError::new("E_IO", weavon_data::concat3(path, ": ", reason))
+}
+
+fn is_file_system_root(root: &str) -> bool {
+    Path::new(root).parent().is_none()
+}
+
+/// Returns the form of a Windows root with no `\\?\` prefix. A message can
+/// hold either form.
+#[cfg(windows)]
+fn plain_root(root: &str) -> Option<String> {
+    root.strip_prefix(r"\\?\UNC\")
+        .map(|share| weavon_data::concat2(r"\\", share))
+        .or_else(|| root.strip_prefix(r"\\?\").map(str::to_owned))
+}
+
+#[cfg(not(windows))]
+fn plain_root(_root: &str) -> Option<String> {
+    None
 }
 
 fn input_format(a: Args<'_>, bytes: &[u8], path: Option<&str>) -> WResult<String> {
@@ -561,10 +611,10 @@ mod tests {
         })
         .unwrap();
         let mut cx = server.context(None, crate::mcp::tools::find("convert").unwrap());
-        let (bytes, full) = server.read_file("main.md", &mut cx).unwrap();
+        let bytes = server.read_file("main.md", &mut cx).unwrap();
         let mut options = server.options(Args(None), "pdf");
         options.from = Some("markdown+x_include".into());
-        let (out, deps) = pdf(&bytes, &full, &options, &mut cx).unwrap();
+        let (out, deps) = pdf(&bytes, "main.md", &options, &mut cx).unwrap();
         assert!(out.starts_with(b"%PDF"));
         assert!(deps.iter().any(|d| d.ends_with("part.md")), "{deps:?}");
         let reply = call(
@@ -653,6 +703,160 @@ mod tests {
             "{sandbox_err}"
         );
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn resolve_citations_in_sandbox_mode_reads_writes_and_fetches_nothing() {
+        let server = McpServer::new(McpConfig {
+            allow_write: true,
+            allow_network: true,
+            ..McpConfig::default()
+        })
+        .unwrap();
+        let tool = crate::mcp::tools::find("resolve_citations").unwrap();
+        let mut cx = server.context(None, tool);
+        let dir = std::env::temp_dir().join(format!("weavon-mcp-sandbox-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (real, unwritten) = (dir.join("paper.md"), dir.join("weavon.lock"));
+        std::fs::write(&real, "See [@a].\n").unwrap();
+        assert!(cx.host().read_file(&real.to_string_lossy()).is_err());
+        let _ = cx.host().write_file(&unwritten.to_string_lossy(), b"x");
+        assert!(!unwritten.exists());
+        assert!(
+            cx.host()
+                .fetch_url("https://api.crossref.org/works", &[])
+                .is_err()
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+        for args in [
+            r#"{"path":"paper.md"}"#,
+            r#"{"path":"paper.md","mode":"update"}"#,
+            r#"{"input":"See [@a].","bibliography":"refs.bib"}"#,
+            r#"{"input":"See [@a].","mode":"update"}"#,
+        ] {
+            let reply = call(&server, "resolve_citations", args);
+            assert!(
+                reply.contains(r#""isError":true"#) && reply.contains("sandbox mode"),
+                "{args}: {reply}"
+            );
+        }
+        let verify = call(
+            &server,
+            "resolve_citations",
+            r#"{"input":"See [@a; @b].","bibliography":"@book{a, title={A}}"}"#,
+        );
+        assert!(verify.contains(r#"\"missing\":[\"b\"]"#), "{verify}");
+    }
+
+    #[test]
+    fn redact_root_keeps_a_file_system_root() {
+        let slash = McpServer::new(McpConfig {
+            root: Some("/".into()),
+            ..McpConfig::default()
+        })
+        .unwrap();
+        let text = "/etc/hosts: permission denied; see a/b";
+        assert_eq!(slash.redact_root(text), text);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn redact_root_hides_both_forms_of_a_windows_root() {
+        for (root, plain) in [
+            (r"\\?\C:\data", r"C:\data"),
+            (r"\\?\UNC\host\share", r"\\host\share"),
+        ] {
+            let server = McpServer {
+                root: Some(root.to_owned()),
+                ..McpServer::new(McpConfig::default()).unwrap()
+            };
+            let text = format!(r"{root}\a.md, {plain}\b.md, {plain}");
+            assert_eq!(server.redact_root(&text), "a.md, b.md, .", "{root}");
+        }
+    }
+
+    #[test]
+    fn no_reply_names_a_host_path() {
+        let dir = std::env::temp_dir().join(format!("weavon-mcp-leak-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let root = dir.join("root");
+        std::fs::create_dir_all(root.join("sub")).unwrap();
+        std::fs::write(dir.join("outside.md"), "Secret.\n").unwrap();
+        std::fs::write(root.join("ok.md"), "# Ok\n\n![a](missing.png)\n").unwrap();
+        std::fs::write(root.join("inc.md"), "!include missing-part.md\n").unwrap();
+        std::fs::write(root.join("up.md"), "!include ../outside.md\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::os::unix::fs::symlink("../outside.md", root.join("escape.md")).unwrap();
+            std::fs::write(root.join("locked.md"), "Locked.\n").unwrap();
+            std::fs::set_permissions(
+                root.join("locked.md"),
+                std::fs::Permissions::from_mode(0o000),
+            )
+            .unwrap();
+        }
+        let server = McpServer::new(McpConfig {
+            root: Some(root.clone()),
+            ..McpConfig::default()
+        })
+        .unwrap();
+        let canonical = std::fs::canonicalize(&root).unwrap();
+        let host_paths = [
+            dir.to_string_lossy().into_owned(),
+            std::fs::canonicalize(&dir)
+                .unwrap()
+                .to_string_lossy()
+                .into_owned(),
+            canonical.to_string_lossy().into_owned(),
+        ];
+        let paths = [
+            "missing.md",
+            "../outside.md",
+            "escape.md",
+            "locked.md",
+            "sub",
+            "sub/../../outside.md",
+        ];
+        let mut replies = Vec::new();
+        for tool in [
+            "convert",
+            "extract",
+            "chunk",
+            "lint",
+            "inspect",
+            "resolve_citations",
+        ] {
+            for path in paths {
+                replies.push(call(&server, tool, &format!(r#"{{"path":{}}}"#, q(path))));
+            }
+        }
+        for path in ["inc.md", "up.md"] {
+            let args = format!(r#"{{"path":{},"from":"markdown+x_include"}}"#, q(path));
+            replies.push(call(&server, "convert", &args));
+        }
+        replies.push(call(&server, "lint", r#"{"path":"ok.md"}"#));
+        replies.push(call(
+            &server,
+            "resolve_citations",
+            r#"{"input":"See [@a].","bibliography":"missing.bib"}"#,
+        ));
+        for reply in &replies {
+            for host_path in &host_paths {
+                assert!(!reply.contains(host_path.as_str()), "{host_path}: {reply}");
+            }
+        }
+        let missing = call(&server, "lint", r#"{"path":"missing.md"}"#);
+        assert!(missing.contains("missing.md"), "{missing}");
+        #[cfg(unix)]
+        {
+            let locked = call(&server, "lint", r#"{"path":"locked.md"}"#);
+            assert!(
+                locked.contains(r#""isError":true"#) && locked.contains("permission denied"),
+                "{locked}"
+            );
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
