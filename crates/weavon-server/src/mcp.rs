@@ -22,6 +22,7 @@ use crate::rpc::{self, Call, INTERNAL_ERROR, INVALID_PARAMS, METHOD_NOT_FOUND, q
 use crate::worker::Isolation;
 use tools::{Tool, ToolError};
 mod child;
+mod document;
 mod handlers;
 mod tools;
 mod transport;
@@ -417,6 +418,28 @@ fn session(
 #[cfg(test)]
 fn tool_call(tool: &str, arguments: serde_json::Value) -> serde_json::Value {
     serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": tool, "arguments": arguments}})
+}
+
+#[cfg(test)]
+fn temp_root(name: &str) -> std::path::PathBuf {
+    let root = std::env::temp_dir().join(format!("weavon-mcp-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    root
+}
+
+#[cfg(test)]
+fn structured(
+    server: &McpServer,
+    tool: &str,
+    arguments: serde_json::Value,
+) -> (bool, serde_json::Value) {
+    let mut reply = session(server, PROTOCOL_VERSION, &[tool_call(tool, arguments)]).remove(0);
+    let result = reply["result"].take();
+    (
+        result["isError"] == true,
+        result["structuredContent"].clone(),
+    )
 }
 
 #[cfg(test)]

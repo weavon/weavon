@@ -113,6 +113,7 @@ Common options:
   -f, --from FORMAT     Input format (default: inferred from file extension or content)
   -t, --to FORMAT       Output format (default: inferred from -o extension, or html)
   -o, --output FILE     Write output to FILE (.pdf uses built-in engine, no TeX needed)
+                        Repeat -o to write more formats from one read of the input
   -s, --standalone      Produce a complete document with the default template
   -c, --css PATH        Stylesheet for HTML and embedded PDF output (repeatable)
   -V pdf-css=PATH|CSS   CSS stylesheet path or inline CSS rules for embedded PDF
@@ -877,15 +878,29 @@ fn native_settings_with_origin(
         defaults_stack: Vec::new(),
     };
     let (mut settings, mut command) = apply_actions(&parsed, base, &mut env)?;
+    let mut outputs: Vec<String> = parsed
+        .actions
+        .iter()
+        .filter(|action| action.opt == opts::Opt::Output)
+        .filter_map(|action| action.value.clone())
+        .collect();
+    if outputs.len() < 2 {
+        outputs.clear();
+    }
     if settings.to.is_none()
         && let Some(config_to) = config_to
     {
-        let output_format = settings
-            .output_file
-            .as_deref()
+        let formats: Vec<&str> = outputs
+            .iter()
+            .chain(&settings.output_file)
             .filter(|path| *path != "-")
-            .and_then(convert::format_from_extension);
-        settings.to = config_to.resolve(output_format);
+            .filter_map(|path| convert::format_from_extension(path))
+            .collect();
+        let output_format = formats
+            .iter()
+            .find(|format| **format == FormatId::Pdf)
+            .or(formats.first());
+        settings.to = config_to.resolve(output_format.copied());
     }
     // A defaults file can turn on the sandbox. The project file then does
     // not apply.
@@ -900,6 +915,15 @@ fn native_settings_with_origin(
     if settings.native.math_svg {
         settings.html_math_method = weavon::HtmlMathMethod::MathSvg;
     }
+    if outputs
+        .last()
+        .is_some_and(|last| settings.output_file.as_ref() != Some(last))
+    {
+        return Err(opt_err(
+            "weavon: a defaults file sets output-file after the last -o. Give each output with -o.",
+        ));
+    }
+    settings.native.outputs = outputs;
     if let Some(command) = command {
         run_info(&command, program, &settings)?;
         return Ok((NativeRun::Exit(0), false));

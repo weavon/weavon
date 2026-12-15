@@ -39,7 +39,9 @@ struct Output {
 enum Type {
     String,
     Integer,
+    Boolean,
     Array,
+    Object,
 }
 
 #[derive(Clone, Copy)]
@@ -241,6 +243,8 @@ const TOOLS: &[Tool] = &[
                 ("blocks", Type::Integer),
                 ("metadata", Type::Array),
                 ("outline", Type::Array),
+                ("revision", Type::Object),
+                ("parts", Type::Array),
             ],
         },
         untrusted: true,
@@ -287,8 +291,62 @@ const TOOLS: &[Tool] = &[
     },
 ];
 
+const UNLISTED: &[Tool] = &[
+    Tool {
+        name: "find",
+        params: &[
+            required(text("query")),
+            required(PATH),
+            integer("limit"),
+            boolean("case_sensitive"),
+        ],
+        output: Output {
+            schema: "weavon.mcp.find",
+            fields: &[
+                ("matches", Type::Array),
+                ("truncated", Type::Boolean),
+                ("revision", Type::Object),
+            ],
+        },
+        untrusted: true,
+        effect: Effect::ReadOnly,
+        open_world: false,
+        run: McpServer::find,
+    },
+    Tool {
+        name: "read",
+        params: &[INPUT, PATH, text("address"), integer("tokens"), FROM],
+        output: Output {
+            schema: "weavon.mcp.read",
+            fields: &[
+                ("text", Type::String),
+                ("revision", Type::Object),
+                ("tokens", Type::Integer),
+                ("truncated", Type::Boolean),
+                ("address", Type::String),
+            ],
+        },
+        untrusted: true,
+        effect: Effect::ReadOnly,
+        open_world: false,
+        run: McpServer::read_part,
+    },
+    Tool {
+        name: "check",
+        params: &[INPUT, PATH, FROM],
+        output: Output {
+            schema: "weavon.mcp.check",
+            fields: &[("findings", Type::Array), ("revision", Type::Object)],
+        },
+        untrusted: true,
+        effect: Effect::ReadOnly,
+        open_world: false,
+        run: McpServer::check,
+    },
+];
+
 pub(super) fn find(name: &str) -> Option<&'static Tool> {
-    TOOLS.iter().find(|tool| tool.name == name)
+    TOOLS.iter().chain(UNLISTED).find(|tool| tool.name == name)
 }
 
 pub(super) fn list(version: ProtocolVersion) -> String {
@@ -301,7 +359,9 @@ impl Type {
         match self {
             Type::String => "string",
             Type::Integer => "integer",
+            Type::Boolean => "boolean",
             Type::Array => "array",
+            Type::Object => "object",
         }
     }
 }
@@ -722,10 +782,19 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::*;
-    use crate::mcp::{MIB, McpConfig, PROTOCOL_VERSION, call, session, tool_call};
+    use crate::mcp::{MIB, McpConfig, PROTOCOL_VERSION, call, session, temp_root, tool_call};
 
     fn list_request() -> Value {
         json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
+    }
+
+    fn all_tools() -> impl Iterator<Item = &'static Tool> {
+        TOOLS.iter().chain(UNLISTED)
+    }
+
+    fn output_schema(name: &str) -> Value {
+        let json = find(name).unwrap().json(ProtocolVersion::LATEST);
+        serde_json::from_str::<Value>(&json).unwrap()["outputSchema"].take()
     }
 
     fn assert_matches_schema(schema: &Value, root: &Value) {
@@ -739,7 +808,9 @@ mod tests {
             let kind = match value {
                 Value::String(_) => "string",
                 Value::Number(number) if number.is_u64() => "integer",
+                Value::Bool(_) => "boolean",
                 Value::Array(_) => "array",
+                Value::Object(_) => "object",
                 other => panic!("{key}: {other}"),
             };
             assert_eq!(declared["type"], kind, "{key}");
@@ -804,12 +875,13 @@ mod tests {
             ..McpConfig::default()
         })
         .unwrap();
-        let reply = session(&server, "2025-03-26", &[list_request()]).remove(0);
         let mut writers = Vec::new();
-        for tool in reply["result"]["tools"].as_array().unwrap() {
-            let name = tool["name"].as_str().unwrap();
-            let hints = &tool["annotations"];
-            let mut cx = server.context(None, find(name).unwrap());
+        for tool in all_tools() {
+            let name = tool.name;
+            let json: Value =
+                serde_json::from_str(&tool.json(ProtocolVersion::V2025_03_26)).unwrap();
+            let hints = &json["annotations"];
+            let mut cx = server.context(None, tool);
             let file = root.join(name).to_string_lossy().into_owned();
             let wrote = cx.host().write_file(&file, b"x").is_ok();
             assert_eq!(wrote, hints["readOnlyHint"] == false, "{name}");
@@ -834,7 +906,13 @@ mod tests {
 
     #[test]
     fn each_result_matches_the_output_schema_and_marks_document_content_untrusted() {
-        let server = McpServer::new(McpConfig::default()).unwrap();
+        let dir = temp_root("schema");
+        std::fs::write(dir.join("a.md"), "# A\n\nHello world.\n").unwrap();
+        let server = McpServer::new(McpConfig {
+            root: Some(dir.clone()),
+            ..McpConfig::default()
+        })
+        .unwrap();
         let calls = [
             ("convert", json!({"input": "# Hi", "to": "html"})),
             ("convert", json!({"input": "Hi", "to": "docx"})),
@@ -852,21 +930,21 @@ mod tests {
                 "resolve_citations",
                 json!({"input": "See [@a; @b].", "bibliography": "@book{a, title={A}}"}),
             ),
+            ("inspect", json!({"path": "a.md"})),
+            ("find", json!({"query": "HELLO", "path": "."})),
+            ("read", json!({"path": "a.md", "address": "b2"})),
+            ("check", json!({"path": "a.md"})),
         ];
-        let mut requests = vec![list_request()];
-        requests.extend(
-            calls
-                .iter()
-                .map(|(tool, args)| tool_call(tool, args.clone())),
-        );
+        let requests: Vec<Value> = calls
+            .iter()
+            .map(|(tool, args)| tool_call(tool, args.clone()))
+            .collect();
         let replies = session(&server, "2025-06-18", &requests);
-        let tools = replies[0]["result"]["tools"].as_array().unwrap();
-        for ((name, args), reply) in calls.iter().zip(&replies[1..]) {
+        for ((name, args), reply) in calls.iter().zip(&replies) {
             let result = &reply["result"];
             assert_eq!(result["isError"], false, "{name} {args}: {result}");
-            let tool = tools.iter().find(|tool| tool["name"] == *name).unwrap();
             let root = &result["structuredContent"];
-            let output_schema = &tool["outputSchema"];
+            let output_schema = &output_schema(name);
             assert_matches_schema(output_schema, root);
             for key in root.as_object().unwrap().keys() {
                 assert!(
@@ -884,24 +962,26 @@ mod tests {
             assert_eq!(root["schema_version"], "1.0");
             assert_content_mirrors_structured_content(result);
         }
+        let root = |index: usize| &replies[index]["result"]["structuredContent"];
         assert_eq!(
-            replies[2]["result"]["structuredContent"]["mime_type"],
+            root(1)["mime_type"],
             "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
         );
-        assert_eq!(
-            replies[7]["result"]["structuredContent"]["diagnostics"][0]["code"],
-            "W005"
-        );
+        assert_eq!(root(6)["diagnostics"][0]["code"], "W005");
+        assert_eq!(root(11)["matches"][0]["address"], "a.md#b2");
+        assert_eq!(root(12)["text"], "Hello world.");
+        assert_eq!(root(12)["address"], "a.md#b2");
         let called: BTreeSet<&str> = calls.iter().map(|(name, _)| *name).collect();
-        assert_eq!(called.len(), TOOLS.len());
+        assert_eq!(called.len(), TOOLS.len() + UNLISTED.len());
         let older = session(&server, "2025-03-26", &requests);
-        for ((name, _), reply) in calls.iter().zip(&older[1..]) {
+        for ((name, _), reply) in calls.iter().zip(&older) {
             let meta = find(name)
                 .unwrap()
                 .untrusted
                 .then(|| json!({"untrusted": true}));
             assert_eq!(reply["result"].get("_meta").cloned(), meta, "{name}");
         }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -933,16 +1013,26 @@ mod tests {
                 "E_OPTION",
                 false,
             ),
+            (
+                "find",
+                json!({"query": "x", "path": "."}),
+                "E_OPTION",
+                false,
+            ),
+            (
+                "read",
+                json!({"input": "A", "address": "b2"}),
+                "E_OPTION",
+                false,
+            ),
+            ("check", json!({"path": "a.md"}), "E_OPTION", false),
         ];
-        let mut requests = vec![list_request()];
-        requests.extend(
-            failures
-                .iter()
-                .map(|(tool, args, ..)| tool_call(tool, args.clone())),
-        );
+        let requests: Vec<Value> = failures
+            .iter()
+            .map(|(tool, args, ..)| tool_call(tool, args.clone()))
+            .collect();
         let replies = session(&server, "2025-06-18", &requests);
-        let tools = replies[0]["result"]["tools"].as_array().unwrap();
-        for ((name, _, code, untrusted), reply) in failures.iter().zip(&replies[1..]) {
+        for ((name, _, code, untrusted), reply) in failures.iter().zip(&replies) {
             let result = &reply["result"];
             assert_eq!(result["isError"], true, "{name}: {result}");
             let root = &result["structuredContent"];
@@ -957,8 +1047,7 @@ mod tests {
                 expected["untrusted"] = Value::Bool(true);
             }
             assert_eq!(*root, expected, "{name}");
-            let tool = tools.iter().find(|tool| tool["name"] == *name).unwrap();
-            assert_matches_schema(&tool["outputSchema"], root);
+            assert_matches_schema(&output_schema(name), root);
             assert_content_mirrors_structured_content(result);
         }
         let extract = tool_call("extract", failures[1].1.clone());
@@ -998,7 +1087,7 @@ mod tests {
                 .map(|param| param.name)
                 .collect()
         };
-        let names: BTreeSet<&str> = TOOLS.iter().flat_map(documents).collect();
+        let names: BTreeSet<&str> = all_tools().flat_map(documents).collect();
         assert_eq!(
             names,
             BTreeSet::from(["bibliography", "input", "new", "old"])
@@ -1009,7 +1098,7 @@ mod tests {
         })
         .unwrap();
         let big = "a".repeat(usize::try_from(MIB).unwrap() + 1);
-        for tool in TOOLS {
+        for tool in all_tools() {
             let keys = documents(tool);
             for key in &keys {
                 let args: Vec<String> = keys
@@ -1072,7 +1161,7 @@ mod tests {
     }
 
     const BYTES_PER_TOKEN: usize = 3;
-    const TOOLS_LIST_BYTES: usize = 5318;
+    const TOOLS_LIST_BYTES: usize = 5372;
 
     #[test]
     fn mcp_tool_tokens() {

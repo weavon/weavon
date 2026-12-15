@@ -48,7 +48,7 @@ pub(super) fn node_size(node: &Node) -> (f64, f64) {
     let lines = label_lines(&node.label);
     let (width, height) = label_size(&lines);
     let (width, height) = (width.max(24.0), height.max(LINE_HEIGHT));
-    match node.shape {
+    let (width, height) = match node.shape {
         Shape::Box | Shape::Rounded | Shape::Plain | Shape::Asymmetric => {
             (width + 28.0, height + 18.0)
         }
@@ -61,7 +61,8 @@ pub(super) fn node_size(node: &Node) -> (f64, f64) {
             let side = (width.max(height) + 24.0).max(48.0);
             (side, side)
         }
-    }
+    };
+    (node.width.unwrap_or(width), node.height.unwrap_or(height))
 }
 
 /// Output of the shared Sugiyama layered layout engine.

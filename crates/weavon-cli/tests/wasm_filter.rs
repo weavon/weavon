@@ -404,10 +404,10 @@ fn the_wasmtime_fallback_has_hard_limits_and_a_clean_environment() {
         let record = work.path(runtime);
         script(
             &bin.join(runtime),
-            &format!(
-                "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{0}.args'\nenv > '{0}.env'\nexec cat\n",
+            &tool_path::sh_script(&format!(
+                "printf '%s\\n' \"$@\" > '{0}.args'\nenv > '{0}.env'\nexec cat\n",
                 record.display()
-            ),
+            )),
         );
     }
     let args = ["-f", "markdown", "-t", "html", "--filter", "component.wasm"];

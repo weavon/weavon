@@ -1,0 +1,239 @@
+//! Cancellation of large conversions through the C ABI. With `WEAVON_TIMING`
+//! set, each test also checks that each call returns within `MAX_LATENCY` of
+//! its cancel.
+
+#![allow(
+    clippy::unwrap_used,
+    reason = "a failed step stops the test with a panic"
+)]
+
+use std::ffi::{CStr, CString};
+use std::fmt::Write as _;
+use std::ptr;
+use std::sync::{Mutex, OnceLock, PoisonError};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use weavon_c::{
+    WEAVON_ERR_CANCELLED, WEAVON_OK, WeavonCancelToken, WeavonResult, weavon_cancel_token_cancel,
+    weavon_cancel_token_free, weavon_cancel_token_new, weavon_convert_ex,
+    weavon_convert_options_default, weavon_result_free,
+};
+
+const MAX_LATENCY: Duration = Duration::from_millis(50);
+const CANCEL_DELAY: Duration = Duration::from_millis(5);
+const MIN_CANCEL_DELAY: Duration = Duration::from_millis(1);
+const TIMED_RUNS: u32 = 5;
+const MARKDOWN_BYTES: usize = 5_000_000;
+const DOCX_PARAGRAPHS: usize = 1_000;
+const PDF_PAGES: usize = 200;
+
+static ONE_TIMED_TEST_AT_A_TIME: Mutex<()> = Mutex::new(());
+
+type Outcome = Result<Vec<u8>, (i32, String)>;
+
+#[allow(unsafe_code, reason = "reads and releases a result of the C ABI")]
+fn into_outcome(mut result: WeavonResult) -> Outcome {
+    let outcome = if result.status == WEAVON_OK {
+        assert!(result.error.is_null());
+        // SAFETY: a successful result holds `len` output bytes.
+        Ok(unsafe { std::slice::from_raw_parts(result.data, result.len) }.to_vec())
+    } else {
+        assert!(result.data.is_null() && result.len == 0 && !result.error.is_null());
+        // SAFETY: a failed result holds an error message made from a `CString`.
+        let message = unsafe { CStr::from_ptr(result.error) }.to_str().unwrap();
+        Err((result.status, message.to_owned()))
+    };
+    // SAFETY: the result came from this library and is released once.
+    unsafe { weavon_result_free(&raw mut result) };
+    assert!(result.data.is_null() && result.error.is_null());
+    outcome
+}
+
+#[allow(unsafe_code, reason = "calls the C ABI of `weavon-c`")]
+fn call(input: &[u8], from: &str, to: &str, token: *const WeavonCancelToken) -> WeavonResult {
+    let (from, to) = (CString::new(from).unwrap(), CString::new(to).unwrap());
+    let mut options = weavon_convert_options_default();
+    options.cancel_token = token;
+    // SAFETY: the pointers come from a live slice, live C strings, and a live
+    // or null token.
+    unsafe {
+        weavon_convert_ex(
+            input.as_ptr(),
+            input.len(),
+            from.as_ptr(),
+            to.as_ptr(),
+            &options,
+        )
+    }
+}
+
+fn convert(input: &[u8], from: &str, to: &str) -> Vec<u8> {
+    into_outcome(call(input, from, to, ptr::null())).unwrap()
+}
+
+#[allow(unsafe_code, reason = "calls the C ABI of `weavon-c`")]
+fn cancel_latency(input: &[u8], from: &str, to: &str, mut delay: Duration) -> Duration {
+    loop {
+        let token = weavon_cancel_token_new();
+        assert!(!token.is_null());
+        let address = token as usize;
+        let canceller = thread::spawn(move || {
+            thread::sleep(delay);
+            let cancelled_at = Instant::now();
+            // SAFETY: the token stays live until the join below.
+            unsafe { weavon_cancel_token_cancel(address as *mut WeavonCancelToken) };
+            cancelled_at
+        });
+        let result = call(input, from, to, token);
+        let returned_at = Instant::now();
+        let cancelled_at = canceller.join().unwrap();
+        // SAFETY: both threads are done with the token.
+        unsafe { weavon_cancel_token_free(token) };
+        match into_outcome(result) {
+            Ok(_) if delay > MIN_CANCEL_DELAY => delay /= 2,
+            outcome => {
+                let (status, message) = outcome.map(|output| output.len()).unwrap_err();
+                assert_eq!(status, WEAVON_ERR_CANCELLED, "{message}");
+                assert_eq!(message, "The conversion was cancelled.");
+                return returned_at.saturating_duration_since(cancelled_at);
+            }
+        }
+    }
+}
+
+fn assert_cancel_stops(input: &[u8], from: &str, to: &str) {
+    cancel_latency(input, from, to, CANCEL_DELAY);
+    if std::env::var_os("WEAVON_TIMING").is_some() {
+        let _alone = ONE_TIMED_TEST_AT_A_TIME
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let started = Instant::now();
+        convert(input, from, to);
+        let full = started.elapsed();
+        let mut latencies = Vec::new();
+        let mut worst = Duration::ZERO;
+        for point in 1..=TIMED_RUNS {
+            let latency = cancel_latency(input, from, to, full * point / (TIMED_RUNS + 1));
+            latencies.push(latency);
+            worst = worst.max(latency);
+        }
+        latencies.sort();
+        eprintln!(
+            "cancel-latency {from} to {to}: full {full:.1?}, latency median {:.1?}, min {:.1?}, max {:.1?}, runs {latencies:.1?}",
+            latencies[latencies.len() / 2],
+            latencies[0],
+            worst,
+        );
+        assert!(
+            worst <= MAX_LATENCY,
+            "{from} to {to} returned {worst:?} after the cancel"
+        );
+    }
+}
+
+fn push_paragraph(text: &mut String, index: usize) {
+    for sentence in 0..3 {
+        write!(
+            text,
+            "Paragraph {index} sentence {sentence} has *emphasis*, **strong text**, \
+             `code {sentence}` and a [link](https://example.com/{index}). "
+        )
+        .unwrap();
+    }
+    text.push_str("\n\n");
+}
+
+fn paragraphs(count: usize) -> String {
+    let mut text = String::new();
+    for index in 0..count {
+        if index % 10 == 0 {
+            writeln!(text, "## Part {index}\n").unwrap();
+        }
+        push_paragraph(&mut text, index);
+    }
+    text
+}
+
+fn markdown_5mb() -> &'static [u8] {
+    static INPUT: OnceLock<Vec<u8>> = OnceLock::new();
+    INPUT.get_or_init(|| {
+        let mut text = String::with_capacity(MARKDOWN_BYTES + 2_000);
+        let mut index = 0;
+        while text.len() < MARKDOWN_BYTES {
+            writeln!(text, "# Section {index}\n").unwrap();
+            push_paragraph(&mut text, index);
+            writeln!(
+                text,
+                "- item with *emphasis*\n- item with `code`\n  - nested item {index}\n\n\
+                 1. first\n2. second\n\n> A quote with **strong** text in section {index}.\n\n\
+                 ```rust\nfn section_{index}() -> usize {{\n    {index}\n}}\n```\n\n\
+                 | Name | Value | Note |\n|------|------:|------|\n| a | {index} | *x* |\n| b | 2 | `y` |\n"
+            )
+            .unwrap();
+            index += 1;
+        }
+        text.into_bytes()
+    })
+}
+
+fn pdf_source() -> &'static [u8] {
+    static INPUT: OnceLock<Vec<u8>> = OnceLock::new();
+    INPUT.get_or_init(|| paragraphs(PDF_PAGES * 12).into_bytes())
+}
+
+fn docx_1000_paragraphs() -> &'static [u8] {
+    static INPUT: OnceLock<Vec<u8>> = OnceLock::new();
+    INPUT.get_or_init(|| convert(paragraphs(DOCX_PARAGRAPHS).as_bytes(), "markdown", "docx"))
+}
+
+fn pdf_200_pages() -> &'static [u8] {
+    static INPUT: OnceLock<Vec<u8>> = OnceLock::new();
+    INPUT.get_or_init(|| {
+        let pdf = convert(pdf_source(), "markdown", "pdf");
+        let marker = b"/Type /Page /Parent";
+        let pages = pdf.windows(marker.len()).filter(|w| w == marker).count();
+        assert!(pages >= PDF_PAGES, "the PDF has {pages} pages");
+        pdf
+    })
+}
+
+#[test]
+fn markdown_5mb_to_html_stops_on_cancel() {
+    assert_cancel_stops(markdown_5mb(), "markdown", "html");
+}
+
+#[test]
+fn markdown_5mb_to_markdown_stops_on_cancel() {
+    assert_cancel_stops(markdown_5mb(), "markdown", "markdown");
+}
+
+#[test]
+fn docx_1000_paragraphs_to_markdown_stops_on_cancel() {
+    assert_cancel_stops(docx_1000_paragraphs(), "docx", "markdown");
+}
+
+#[test]
+fn docx_1000_paragraphs_to_html_stops_on_cancel() {
+    assert_cancel_stops(docx_1000_paragraphs(), "docx", "html");
+}
+
+#[test]
+fn docx_1000_paragraphs_to_pdf_stops_on_cancel() {
+    assert_cancel_stops(docx_1000_paragraphs(), "docx", "pdf");
+}
+
+#[test]
+fn markdown_1000_paragraphs_to_docx_stops_on_cancel() {
+    assert_cancel_stops(paragraphs(DOCX_PARAGRAPHS).as_bytes(), "markdown", "docx");
+}
+
+#[test]
+fn pdf_200_pages_to_markdown_stops_on_cancel() {
+    assert_cancel_stops(pdf_200_pages(), "pdf", "markdown");
+}
+
+#[test]
+fn markdown_to_pdf_200_pages_stops_on_cancel() {
+    assert_cancel_stops(pdf_source(), "markdown", "pdf");
+}

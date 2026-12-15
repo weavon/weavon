@@ -80,6 +80,10 @@ pub(crate) enum Shape {
 pub(crate) struct Node {
     pub(crate) label: String,
     pub(crate) shape: Shape,
+    /// The size along x in pixels, when the source sets it.
+    pub(crate) width: Option<f64>,
+    /// The size along y in pixels, when the source sets it.
+    pub(crate) height: Option<f64>,
 }
 
 #[derive(Debug, Clone)]
@@ -88,10 +92,10 @@ pub(crate) struct Edge {
     pub(crate) to: usize,
     pub(crate) label: Option<String>,
     pub(crate) stroke: Stroke,
-    /// An arrowhead at the target.
-    pub(crate) head: bool,
-    /// An arrowhead at the source.
-    pub(crate) tail: bool,
+    /// A marker at the target.
+    pub(crate) head: Option<Marker>,
+    /// A marker at the source.
+    pub(crate) tail: Option<Marker>,
 }
 
 #[derive(Debug, Clone)]
@@ -197,6 +201,8 @@ impl Graph {
         self.nodes.push(Node {
             label: id.to_owned(),
             shape: self.default_shape,
+            width: None,
+            height: None,
         });
         self.ids.insert(id.to_owned(), index);
         Ok(index)
@@ -369,8 +375,8 @@ pub(crate) fn render(
             points
         };
         points.dedup_by(|a, b| (a.0 - b.0).abs() < 0.05 && (a.1 - b.1).abs() < 0.05);
-        let head = edge.head.then_some(Marker::Arrow);
-        let tail = edge.tail.then_some(Marker::Arrow);
+        let head = edge.head;
+        let tail = edge.tail;
         svg.polyline(&points, edge.stroke, tail, head);
         if let Some(label) = &edge.label {
             labels.push((points, label.clone()));

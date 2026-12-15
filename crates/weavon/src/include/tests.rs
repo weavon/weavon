@@ -4,6 +4,8 @@ use weavon_core::{CompatMode, PureHost, default_extensions};
 use super::*;
 use crate::util::stringify_blocks;
 
+mod encoding;
+
 fn context(files: &[(&str, &str)]) -> Context {
     let mut host = PureHost::sandboxed();
     for (path, text) in files {

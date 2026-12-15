@@ -217,7 +217,7 @@ fn process_overrides_apply_only_to_the_child() {
     let parent_dir = std::env::current_dir().unwrap();
     let child_dir = std::env::temp_dir().canonicalize().unwrap();
     let request = ProcessRequest {
-        program: "/bin/sh",
+        program: "sh",
         arguments: &[
             "-c".into(),
             r#"pwd -P; printf '%s\n' "$WEAVON_CHILD_TEST" "${WEAVON_CHILD_REMOVED-unset}"; cat"#
@@ -260,7 +260,7 @@ fn process_overrides_apply_only_to_the_child() {
 fn process_output_limits_apply_to_each_pipe() {
     let mut host = NativeHost;
     let request = ProcessRequest {
-        program: "/bin/sh",
+        program: "sh",
         arguments: &["-c".into(), "printf out; printf err >&2".into()],
         input: &[],
         working_directory: None,
@@ -295,7 +295,7 @@ fn process_output_limits_apply_to_each_pipe() {
 #[test]
 fn a_timeout_does_not_wait_for_a_grandchild_that_holds_the_pipes() {
     let request = ProcessRequest {
-        program: "/bin/sh",
+        program: "sh",
         arguments: &["-c".into(), "sleep 15 & sleep 15; echo late".into()],
         input: &[],
         working_directory: None,
