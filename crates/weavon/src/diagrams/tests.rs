@@ -301,6 +301,33 @@ fn sequence_autonumber_reads_its_arguments_and_rect_reads_its_color() {
 }
 
 #[test]
+fn sequence_activation_bars_are_drawn() {
+    let count = |svg: &str| svg.matches(" width=\"8\"").count();
+    let plain = render("mermaid", "sequenceDiagram\n A->>B: hi\n");
+    assert_eq!(count(&plain), 0, "{plain}");
+
+    let shorthand = render("mermaid", "sequenceDiagram\n A->>+B: hi\n B-->>-A: ok\n");
+    assert!(count(&shorthand) >= 1, "{shorthand}");
+
+    // Nested activations get one bar each.
+    let nested = render(
+        "mermaid",
+        "sequenceDiagram\n A->>+B: hi\n A->>+B: again\n B-->>-A: ok\n B-->>-A: done\n",
+    );
+    assert!(count(&nested) >= 2, "{nested}");
+
+    let explicit = render(
+        "mermaid",
+        "sequenceDiagram\n A->>B: hi\n activate B\n B->>A: ok\n deactivate B\n",
+    );
+    assert!(count(&explicit) >= 1, "{explicit}");
+
+    // An unclosed activation ends at the bottom of the drawing.
+    let unclosed = render("mermaid", "sequenceDiagram\n A->>+B: hi\n");
+    assert!(count(&unclosed) >= 1, "{unclosed}");
+}
+
+#[test]
 fn sequence_diagrams_draw_participants_messages_notes_and_frames() {
     let svg = render(
         "mermaid",

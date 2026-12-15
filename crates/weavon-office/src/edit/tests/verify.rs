@@ -1,12 +1,12 @@
 use weavon_archive::zip::{ArchiveLimits, ArchiveOverlay, OverlayOutput};
-use weavon_ast::Pandoc;
-use weavon_core::{BinaryReader, Context, Limits, ReaderOptions};
+use weavon_core::Limits;
 
 use super::pptx::set;
-use super::{Entry, PNG, TRANSITIONAL, block, deck, names, options, zip};
+use super::{Entry, PNG, TRANSITIONAL, block, deck, names, options, workbook, zip};
+use crate::edit::pptx::read_deck;
 use crate::edit::verify::package;
 use crate::edit::{EditError, EditErrorKind, edit_pptx};
-use crate::pptx::PptxReader;
+use crate::xlsx::read_without_tables;
 
 const SLIDE1: &str = "ppt/slides/slide1.xml";
 const IMAGE: &str = "ppt/media/image1.png";
@@ -18,15 +18,7 @@ fn written(input: &[u8], change: impl FnOnce(&mut ArchiveOverlay<'_>)) -> Overla
 }
 
 fn check(input: &[u8], output: &OverlayOutput) -> Result<usize, EditError> {
-    package(input, output, &Limits::default(), &PptxReader)
-}
-
-struct EmptyDocumentReader;
-
-impl BinaryReader for EmptyDocumentReader {
-    fn read(&self, _: &[u8], _: &ReaderOptions, _: &mut Context) -> weavon_core::Result<Pandoc> {
-        Ok(Pandoc::default())
-    }
+    package(input, output, &Limits::default(), read_deck)
 }
 
 fn edited_slide(input: &[u8]) -> OverlayOutput {
@@ -149,6 +141,20 @@ fn an_output_that_the_reader_cannot_read_is_refused() {
 }
 
 #[test]
+fn a_workbook_output_that_loses_a_sheet_is_refused() {
+    let input = workbook(TRANSITIONAL, false);
+    let output = written(&input, |overlay| {
+        overlay.remove("xl/worksheets/sheet1.xml").unwrap()
+    });
+    refused(package(
+        &input,
+        &output,
+        &Limits::default(),
+        read_without_tables,
+    ));
+}
+
+#[test]
 fn entry_names_compare_as_bytes() {
     let mut input = zip(vec![
         Entry::Stored("ppt/X.xml".to_owned(), b"<kept>KEEP</kept>".to_vec()),
@@ -229,7 +235,7 @@ fn a_copy_that_moves_its_offset_to_zip64_needs_version_4_5() {
         output
     };
     let check_archive =
-        |output: &OverlayOutput| package(&input, output, &Limits::default(), &EmptyDocumentReader);
+        |output: &OverlayOutput| package(&input, output, &Limits::default(), |_, _| Ok(()));
     assert_eq!(
         check_archive(&promoted(true)).unwrap(),
         names(&input).len() - 1

@@ -120,6 +120,7 @@ pub mod log_json;
 pub mod pipeline;
 pub mod rag;
 pub mod redact;
+pub mod shield;
 mod util;
 
 pub use weavon_ast as ast;

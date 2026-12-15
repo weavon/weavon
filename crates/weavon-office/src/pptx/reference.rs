@@ -542,7 +542,7 @@ impl Reference {
     }
 }
 
-pub(super) fn relative_target(owner: &str, target: &str) -> String {
+pub(crate) fn relative_target(owner: &str, target: &str) -> String {
     let mut from = owner
         .rsplit_once('/')
         .map_or("", |(dir, _)| dir)

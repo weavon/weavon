@@ -33,7 +33,14 @@ enum Event {
         text: String,
         stroke: Stroke,
         head: Option<Marker>,
+        /// `Some(true)` starts an activation at the target, `Some(false)`
+        /// ends the innermost one.
+        activation: Option<bool>,
     },
+    /// Starts an activation bar at the participant.
+    Activate(usize),
+    /// Ends the innermost activation bar of the participant.
+    Deactivate(usize),
     Note {
         side: NoteSide,
         first: usize,
@@ -136,8 +143,15 @@ pub(crate) fn render_sequence(
             None => (line, ""),
         };
         match first {
-            "" | "title" | "activate" | "deactivate" | "accTitle" | "accDescr" | "links"
-            | "link" | "create" | "destroy" => {}
+            "" | "title" | "accTitle" | "accDescr" | "links" | "link" | "create" | "destroy" => {}
+            "activate" | "deactivate" => {
+                let index = diagram.participant(rest).map_err(fail)?;
+                diagram.events.push(if first == "activate" {
+                    Event::Activate(index)
+                } else {
+                    Event::Deactivate(index)
+                });
+            }
             "autonumber" => {
                 let mut words = rest.split_whitespace();
                 match words.next() {
@@ -255,7 +269,7 @@ pub(crate) fn render_sequence(
             | Event::FrameStart { text, .. }
             | Event::FrameElse { text } => check_label(text)?,
             Event::BoxStart { title, .. } => check_label(title)?,
-            Event::BoxEnd | Event::FrameEnd => {}
+            Event::Activate(_) | Event::Deactivate(_) | Event::BoxEnd | Event::FrameEnd => {}
         }
     }
     layout(&diagram, ids, theme)
@@ -300,25 +314,33 @@ fn parse_message(diagram: &mut Diagram, line: &str) -> crate::StrResult<Event> {
         if c != '-' || index == 0 {
             return None;
         }
-        ARROWS
-            .iter()
-            .find(|(arrow, len, _, _)| {
-                head.get(index..)
-                    .is_some_and(|s| s.as_bytes().starts_with(&arrow[..usize::from(*len)]))
-            })
-            .map(|&(_, len, stroke, marker)| (index, (usize::from(len), stroke, marker)))
+        let rest = head.get(index..)?;
+        ARROWS.iter().find_map(|&(arrow, len, stroke, marker)| {
+            let arrow = std::str::from_utf8(&arrow[..usize::from(len)]).ok()?;
+            if rest.starts_with(arrow) {
+                Some((index, (usize::from(len), stroke, marker)))
+            } else {
+                // An activation sign takes the place of the trailing space:
+                // `A->>+B` and `A-->>-B`.
+                let trimmed = arrow.trim_end();
+                (rest.starts_with(trimmed)
+                    && matches!(rest.as_bytes().get(trimmed.len()), Some(b'+' | b'-')))
+                .then_some((index, (trimmed.len(), stroke, marker)))
+            }
+        })
     });
     let Some((index, (arrow_len, stroke, marker))) = found else {
         let shown: String = line.chars().take(24).collect();
         return Err(format!("cannot read the statement '{shown}'").into());
     };
     let from = diagram.participant(head.get(..index).unwrap_or(""))?;
-    let target = head
-        .get(index + arrow_len..)
-        .unwrap_or("")
-        .trim()
-        .trim_start_matches(['+', '-'])
-        .trim();
+    let raw_target = head.get(index + arrow_len..).unwrap_or("").trim();
+    let activation = match raw_target.as_bytes().first() {
+        Some(b'+') => Some(true),
+        Some(b'-') => Some(false),
+        _ => None,
+    };
+    let target = raw_target.trim_start_matches(['+', '-']).trim();
     let to = diagram.participant(target)?;
     Ok(Event::Message {
         from,
@@ -326,6 +348,7 @@ fn parse_message(diagram: &mut Diagram, line: &str) -> crate::StrResult<Event> {
         text: text.to_owned(),
         stroke,
         head: marker,
+        activation,
     })
 }
 
@@ -355,6 +378,7 @@ fn layout(diagram: &Diagram, ids: &str, theme: &Theme) -> crate::StrResult<Strin
         frames,
         bottom,
         boxes,
+        activations,
     } = place_events(diagram, &xs, ids, theme);
     // Frames go first, behind the lines.
     let (left_edge, right_edge) = (
@@ -393,6 +417,20 @@ fn layout(diagram: &Diagram, ids: &str, theme: &Theme) -> crate::StrResult<Strin
             TOP + BOX_HEIGHT
         };
         svg.line((x, start), (x, bottom), true);
+    }
+    // Activation bars, over the lifelines and under the messages.
+    for &(participant, depth, top, end) in &activations {
+        let x = xs.get(participant).copied().unwrap_or(0.0);
+        let left = x - 4.0 + depth as f64 * 4.0;
+        svg.rect(
+            left,
+            top,
+            8.0,
+            (end - top).max(0.0),
+            0.0,
+            theme.node_fill,
+            false,
+        );
     }
     // Participant boxes at the top and the bottom.
     for ((participant, &x), &w) in diagram.participants.iter().zip(&xs).zip(&widths) {
@@ -459,6 +497,8 @@ struct PlacedEvents {
     bottom: f64,
     /// The `box` bands: top, bottom, title and color.
     boxes: Vec<(f64, f64, String, Option<String>)>,
+    /// The activation bars: participant, nesting depth, top and bottom.
+    activations: Vec<(usize, usize, f64, f64)>,
 }
 
 fn place_events(diagram: &Diagram, xs: &[f64], ids: &str, theme: &Theme) -> PlacedEvents {
@@ -468,6 +508,8 @@ fn place_events(diagram: &Diagram, xs: &[f64], ids: &str, theme: &Theme) -> Plac
     let mut later = Svg::new(ids, *theme);
     let mut boxes: Vec<(f64, f64, String, Option<String>)> = Vec::new();
     let mut box_start: Option<(f64, String, Option<String>)> = None;
+    let mut active: Vec<Vec<(f64, usize)>> = vec![Vec::new(); diagram.participants.len()];
+    let mut activations: Vec<(usize, usize, f64, f64)> = Vec::new();
     for event in &diagram.events {
         match event {
             Event::Message {
@@ -476,12 +518,20 @@ fn place_events(diagram: &Diagram, xs: &[f64], ids: &str, theme: &Theme) -> Plac
                 text,
                 stroke,
                 head,
+                activation,
             } => {
                 let lines = label_lines(text);
                 let (_, height) = label_size(&lines);
                 let text_present = !text.is_empty();
                 let label_room = if text_present { height + 4.0 } else { 4.0 };
                 y += label_room;
+                if let Some(activate) = activation {
+                    if *activate {
+                        start_activation(&mut active, *to, y);
+                    } else {
+                        end_activation(&mut active, &mut activations, *from, y);
+                    }
+                }
                 let x0 = xs.get(*from).copied().unwrap_or(0.0);
                 let x1 = xs.get(*to).copied().unwrap_or(0.0);
                 if from == to {
@@ -571,6 +621,10 @@ fn place_events(diagram: &Diagram, xs: &[f64], ids: &str, theme: &Theme) -> Plac
                     boxes.push((start, y, title, color));
                 }
             }
+            Event::Activate(participant) => start_activation(&mut active, *participant, y),
+            Event::Deactivate(participant) => {
+                end_activation(&mut active, &mut activations, *participant, y);
+            }
             Event::FrameStart { kind, text } => {
                 frames.push(Frame {
                     kind: kind.clone(),
@@ -600,11 +654,39 @@ fn place_events(diagram: &Diagram, xs: &[f64], ids: &str, theme: &Theme) -> Plac
     if let Some((start, title, color)) = box_start.take() {
         boxes.push((start, y, title, color));
     }
+    for (participant, stack) in active.iter_mut().enumerate() {
+        while let Some((start, depth)) = stack.pop() {
+            activations.push((participant, depth, start, y));
+        }
+    }
     PlacedEvents {
         later,
         frames: drawn_frames,
         bottom: y + 8.0,
         boxes,
+        activations,
+    }
+}
+
+/// Starts an activation bar for a participant.
+fn start_activation(active: &mut [Vec<(f64, usize)>], participant: usize, y: f64) {
+    if let Some(stack) = active.get_mut(participant) {
+        let depth = stack.len();
+        stack.push((y, depth));
+    }
+}
+
+/// Ends the innermost activation bar of a participant.
+fn end_activation(
+    active: &mut [Vec<(f64, usize)>],
+    bars: &mut Vec<(usize, usize, f64, f64)>,
+    participant: usize,
+    y: f64,
+) {
+    if let Some(stack) = active.get_mut(participant)
+        && let Some((start, depth)) = stack.pop()
+    {
+        bars.push((participant, depth, start, y));
     }
 }
 
