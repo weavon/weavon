@@ -20,8 +20,8 @@ use crate::pack::{PackName, PackStore, StagedPack};
 /// The store keeps the pack `NAME` in the file `NAME.wvpk`. It writes each
 /// download to a new file `NAME.wvpk.PID.COUNT.RANDOM.tmp` that no other
 /// install names, and renames that file in one atomic step. It refuses a
-/// folder that is a symbolic link. On Unix it writes, renames and deletes
-/// through a handle of the folder, and syncs the folder after a rename.
+/// folder that is a symbolic link. On Unix it opens, renames and deletes
+/// files through a handle of the folder, and syncs the folder after a rename.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FsPackStore {
     dir: PathBuf,
@@ -31,7 +31,9 @@ impl FsPackStore {
     /// Returns the store of the folder `dir`. The first download makes the
     /// folder when it does not exist.
     pub fn new(dir: impl Into<PathBuf>) -> FsPackStore {
-        FsPackStore { dir: dir.into() }
+        FsPackStore {
+            dir: dir.into().components().collect(),
+        }
     }
 
     /// Returns the path of the installed pack `name`.
@@ -66,11 +68,11 @@ fn unique_tmp_name(name: &PackName) -> String {
 
 impl PackStore for FsPackStore {
     fn open_installed(&self, name: &PackName) -> io::Result<Option<Box<dyn ByteSource>>> {
-        if self.folder()?.is_none() {
+        let Some(folder) = self.folder()? else {
             return Ok(None);
-        }
-        match FileByteSource::open(&self.pack_path(name)) {
-            Ok(source) => Ok(Some(Box::new(source))),
+        };
+        match folder.open_regular(&installed_name(name)) {
+            Ok(file) => Ok(Some(Box::new(FileByteSource::from_file(file)?))),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
             Err(error) => Err(error),
         }
@@ -144,6 +146,20 @@ impl Folder {
         Ok(File::from(fd))
     }
 
+    fn open_regular(&self, file_name: &str) -> io::Result<File> {
+        use nix::fcntl::{OFlag, openat};
+        use nix::sys::stat::Mode;
+        let flags = OFlag::O_RDONLY | OFlag::O_NOFOLLOW | OFlag::O_NONBLOCK | OFlag::O_CLOEXEC;
+        let file = File::from(openat(&self.0, file_name, flags, Mode::empty())?);
+        if !file.metadata()?.is_file() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("{file_name}: the installed pack is not a regular file"),
+            ));
+        }
+        Ok(file)
+    }
+
     fn remove(&self, file_name: &str) -> io::Result<()> {
         use nix::errno::Errno;
         use nix::unistd::{UnlinkatFlags, unlinkat};
@@ -186,6 +202,10 @@ impl Folder {
             .open(self.0.join(file_name))
     }
 
+    fn open_regular(&self, file_name: &str) -> io::Result<File> {
+        super::open_regular_nofollow(&self.0.join(file_name))
+    }
+
     fn remove(&self, file_name: &str) -> io::Result<()> {
         match fs::remove_file(self.0.join(file_name)) {
             Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
@@ -208,6 +228,8 @@ mod tests {
     use super::FsPackStore;
     use crate::byte_source::SliceSource;
     use crate::context::FileByteSource;
+    #[cfg(unix)]
+    use crate::pack::PackStore;
     use crate::pack::test_support::{data_pack, index_json, name, verified_index};
     use crate::pack::{InstallOutcome, PackError, PackLimits, install_pack, verify_pack};
 
@@ -371,6 +393,87 @@ mod tests {
         .unwrap_err();
         assert!(matches!(error, PackError::Io(_)), "{error:?}");
         assert!(file_names(&real).is_empty());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_store_refuses_a_symbolic_link_at_its_folder_with_trailing_separators() {
+        let dir = temp_dir("link-separators");
+        let real = dir.join("real");
+        std::fs::create_dir_all(&real).unwrap();
+        let files = ["fonts.wvpk", "fonts.wvpk.1.0.0123456789abcdef.tmp"];
+        for file in files {
+            std::fs::write(real.join(file), b"WVPK").unwrap();
+        }
+        let link = dir.join("link");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let dangling = dir.join("dangling");
+        std::os::unix::fs::symlink(real.join("missing"), &dangling).unwrap();
+        for target in [&link, &dangling] {
+            for suffix in ["/", "///", "/."] {
+                let store = FsPackStore::new(format!("{}{suffix}", target.display()));
+                let refused = (
+                    store.open_installed(&name("fonts")).is_err(),
+                    store.remove_stale_tmp(&name("fonts")).is_err(),
+                    store.write_tmp(&name("fonts"), &mut &b"WVPK"[..]).is_err(),
+                );
+                assert_eq!(
+                    (refused, file_names(&real)),
+                    ((true, true, true), files.map(String::from).to_vec()),
+                    "{}{suffix}",
+                    target.display()
+                );
+            }
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_store_drops_the_trailing_separators_of_its_folder_and_keeps_a_root() {
+        #[cfg(unix)]
+        let cases = [
+            ("/a/b/", "/a/b"),
+            ("/a/b///", "/a/b"),
+            ("foo/", "foo"),
+            ("evil:/", "evil:"),
+            ("/", "/"),
+            ("///", "/"),
+        ];
+        #[cfg(windows)]
+        let cases = [
+            (r"C:\a\b\", r"C:\a\b"),
+            ("C:/a/b///", r"C:\a\b"),
+            (r"foo\", "foo"),
+            (r"C:\", r"C:\"),
+            ("C:/", r"C:\"),
+            (r"\", r"\"),
+            (r"\\server\share\", r"\\server\share\"),
+        ];
+        for (dir, clean) in cases {
+            assert_eq!(FsPackStore::new(dir).dir.as_os_str(), clean, "{dir}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_store_refuses_an_installed_pack_that_is_a_fifo_a_link_or_a_folder_at_once() {
+        let dir = temp_dir("not-regular");
+        std::fs::create_dir_all(dir.join("folder.wvpk")).unwrap();
+        std::fs::write(dir.join("real.bin"), b"WVPK").unwrap();
+        std::os::unix::fs::symlink(dir.join("real.bin"), dir.join("link.wvpk")).unwrap();
+        nix::unistd::mkfifo(&dir.join("pipe.wvpk"), nix::sys::stat::Mode::S_IRWXU).unwrap();
+        let packs = ["pipe", "link", "folder"];
+        let (sender, receiver) = mpsc::channel();
+        let store = FsPackStore::new(&dir);
+        std::thread::spawn(move || {
+            for pack in packs {
+                let _ = sender.send((pack, store.open_installed(&name(pack)).is_err()));
+            }
+        });
+        for pack in packs {
+            assert_eq!(receiver.recv_timeout(WAIT), Ok((pack, true)));
+        }
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
