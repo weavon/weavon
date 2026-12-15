@@ -32,11 +32,12 @@ pub use tables::render_grid_table;
 pub use uri::{autolink_label, escape_uri};
 
 use std::sync::Arc;
+use std::time::Instant;
 
 use weavon_ast::{Attr, Block, Inline, Pandoc, Target, Text};
 use weavon_core::{
-    Context, Error, Extension, Extensions, FormatId, LogMessage, ReferenceLocation, Result,
-    WrapOption, Writer, WriterOptions,
+    CancelToken, Context, Error, Extension, Extensions, FormatId, LogMessage, ReferenceLocation,
+    Result, WrapOption, Writer, WriterOptions,
 };
 use weavon_layout::{Doc, Parts, Stream, blankline, cr, empty, hang, literal, nest, space};
 
@@ -105,9 +106,8 @@ pub fn write_round_trip_markdown(
     options: &WriterOptions,
     context: &mut Context,
 ) -> Result<Text> {
-    let mut w = W::new(options, Variant::Markdown, context.limits.max_nesting_depth);
+    let mut w = W::for_context(options, Variant::Markdown, context);
     w.round_trip = true;
-    w.max_table_cells = context.limits.max_table_cells;
     let mut out = Stream::new(line_width_for(options, Variant::Markdown));
     w.document(&doc.blocks, &mut out)?;
     let body = out.finish().into();
@@ -136,9 +136,8 @@ pub(crate) fn write_dialect(
     variant: Variant,
     dialect: Dialect,
 ) -> Result<Text> {
-    let mut w = W::new(options, variant, context.limits.max_nesting_depth);
+    let mut w = W::for_context(options, variant, context);
     w.dialect = dialect;
-    w.max_table_cells = context.limits.max_table_cells;
     let blocks = match doc.blocks.split_last() {
         Some((Block::Div(b), rest)) if b.0.id == "refs" && w.has(Extension::Citations) => rest,
         _ => &doc.blocks,
@@ -324,6 +323,8 @@ pub(crate) struct W<'a> {
     pub max_depth: usize,
     /// The largest number of grid positions (rows times columns) of one table.
     pub max_table_cells: usize,
+    pub deadline: Option<Instant>,
+    pub cancel: Option<CancelToken>,
     pub messages: Vec<LogMessage>,
     /// `true` inside a table cell.
     pub in_table: bool,
@@ -408,6 +409,8 @@ impl<'a> W<'a> {
             depth: 0,
             max_depth,
             max_table_cells: weavon_core::Limits::default().max_table_cells,
+            deadline: None,
+            cancel: None,
             messages: Vec::new(),
             in_table: false,
             in_heading: false,
@@ -440,6 +443,21 @@ impl<'a> W<'a> {
             #[cfg(test)]
             note_copies: 0,
         }
+    }
+
+    fn for_context(opts: &'a WriterOptions, variant: Variant, context: &Context) -> Self {
+        let mut w = W::new(opts, variant, context.limits.max_nesting_depth);
+        w.max_table_cells = context.limits.max_table_cells;
+        w.deadline = context.deadline();
+        w.cancel = context.cancel_token().cloned();
+        w
+    }
+
+    pub(crate) fn check_deadline(&self) -> Result<()> {
+        if self.cancel.as_ref().is_some_and(CancelToken::is_cancelled) {
+            return Err(Error::Cancelled);
+        }
+        Context::check_deadline_at(self.deadline)
     }
 
     pub(crate) fn has(&self, extension: Extension) -> bool {
@@ -587,6 +605,9 @@ impl<'a> W<'a> {
         } else {
             self.enter()?;
             for (index, block) in blocks.iter().enumerate() {
+                if index.is_multiple_of(128) {
+                    self.check_deadline()?;
+                }
                 if location == ReferenceLocation::EndOfSection
                     && !self.in_section_flush
                     && matches!(block, Block::Header(..))

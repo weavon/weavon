@@ -145,6 +145,9 @@ impl W<'_> {
     pub(crate) fn block_list_into(&mut self, blocks: &[Block], out: &mut impl Parts) -> Result<()> {
         self.enter()?;
         for (index, block) in blocks.iter().enumerate() {
+            if index.is_multiple_of(128) {
+                self.check_deadline()?;
+            }
             let previous = index.checked_sub(1).and_then(|i| blocks.get(i));
             let next = blocks.get(index + 1);
             out.push(self.block_with_spacing(previous, block, next)?);
