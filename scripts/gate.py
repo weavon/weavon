@@ -241,7 +241,10 @@ class Check:
 
 def evaluate(check: Check, ctx: GateContext) -> Result:
     """Runs `check`. In a strict run a skip becomes a failure."""
-    result = check.run(ctx)
+    try:
+        result = check.run(ctx)
+    except OSError as error:
+        return failed(str(error))
     if result.status is Status.SKIP and ctx.skip_fails(check.name):
         return failed(f"did not run: {result.reason}")
     return result
