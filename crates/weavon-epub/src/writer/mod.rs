@@ -572,14 +572,15 @@ fn properties(html: &EpubChapter, has_svg: bool, scripted: bool) -> String {
     .join(" ")
 }
 
-struct PackageZip {
+struct PackageZip<'a> {
     archive: ArchiveWriter,
+    context: &'a Context,
     timestamp: Option<i64>,
     remaining: usize,
 }
 
-impl PackageZip {
-    fn new(context: &Context, timestamp: i64) -> Result<Self> {
+impl<'a> PackageZip<'a> {
+    fn new(context: &'a Context, timestamp: i64) -> Result<Self> {
         let remaining = context
             .limits
             .max_archive_entries
@@ -592,6 +593,7 @@ impl PackageZip {
             .map_err(|error| Error::App(weavon_core::shared::text_owned(error.to_string())))?;
         Ok(Self {
             archive,
+            context,
             timestamp,
             remaining,
         })
@@ -604,7 +606,9 @@ impl PackageZip {
             .ok_or_else(|| crate::app_err("The EPUB exceeds the archive entry limit."))?;
         (self
             .archive
-            .write_deflated_with_time(name, bytes, self.timestamp)
+            .write_deflated_checked(name, bytes, self.timestamp, || {
+                self.context.check_deadline()
+            })?
             .map_err(|error| Error::App(weavon_core::shared::text_owned(error.to_string()))))
         .map_err(Into::into)
     }
@@ -760,5 +764,30 @@ mod tests {
             weavon_archive::xml::XmlOptions::default(),
         )
         .expect("EPUB chapter XHTML must be valid XML 1.0");
+    }
+
+    #[test]
+    fn a_cancel_stops_the_package_in_the_zip_writer() {
+        let page: Vec<u8> = (0u32..)
+            .flat_map(|n| format!("<p>{n}</p>").into_bytes())
+            .take(5 << 19)
+            .collect();
+        let mut expected = ArchiveWriter::new();
+        expected
+            .write_stored_with_time("mimetype", b"application/epub+zip", Some(0))
+            .unwrap();
+        expected
+            .write_deflated_with_time("EPUB/text/ch001.xhtml", &page, Some(0))
+            .unwrap();
+        let mut context = Context::pure();
+        let token = weavon_core::CancelToken::new();
+        context.set_cancel_token(Some(token.clone()));
+        let mut zip = PackageZip::new(&context, 0).unwrap();
+        zip.add("EPUB/text/ch001.xhtml", &page).unwrap();
+        assert!(zip.archive.finish().unwrap() == expected.finish().unwrap());
+        token.cancel();
+        let mut zip = PackageZip::new(&context, 0).unwrap();
+        let error = zip.add("EPUB/text/ch001.xhtml", &page).unwrap_err();
+        assert_eq!(Error::from(error), Error::Cancelled);
     }
 }
