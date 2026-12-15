@@ -64,9 +64,9 @@ pub(crate) fn load_external_source(
         .map_or(options.max_rows, |n| n.min(options.max_rows));
     let (headers, rows) = match fmt {
         ExternalFormat::Csv => {
-            parse_delimited_rows(&bytes, b',', Some(b'"'), spec, max_rows, context)?
+            parse_delimited_rows(bytes, b',', Some(b'"'), spec, max_rows, context)?
         }
-        ExternalFormat::Tsv => parse_delimited_rows(&bytes, b'\t', None, spec, max_rows, context)?,
+        ExternalFormat::Tsv => parse_delimited_rows(bytes, b'\t', None, spec, max_rows, context)?,
         ExternalFormat::Xlsx => parse_xlsx_rows(&bytes, spec, max_rows, context)?,
         ExternalFormat::Json => parse_json_rows(&bytes, spec, max_rows, options)?,
     };
@@ -203,7 +203,7 @@ fn ensure_regular_file(
 }
 
 fn parse_delimited_rows(
-    bytes: &[u8],
+    bytes: Vec<u8>,
     delimiter: u8,
     quote: Option<u8>,
     spec: &SourceSpec,
@@ -213,7 +213,7 @@ fn parse_delimited_rows(
     #[cfg(feature = "format-office")]
     {
         use std::ops::ControlFlow;
-        let decoded = crate::include::data::decode_delimited_bytes(bytes, &spec.path, context)
+        let decoded = crate::include::data::decode_delimited(bytes, &spec.path, context)
             .map_err(|e| e.to_string())?;
         if max_rows == 0 {
             return Ok((Vec::new(), Vec::new()));

@@ -237,6 +237,30 @@ fn external_csv_source_renders_and_sandbox_blocks_it() {
 
 #[cfg(feature = "format-office")]
 #[test]
+fn external_csv_sources_in_utf16_and_windows_1252_keep_their_labels() {
+    let mut utf16 = vec![0xFF, 0xFE];
+    for unit in "Name,Sales\nZo\u{eb}\u{2019}s,12\n".encode_utf16() {
+        utf16.extend_from_slice(&unit.to_le_bytes());
+    }
+    let windows_1252 = b"Name,Sales\nZo\xEB\x92s,12\n".to_vec();
+    for (name, bytes, codes) in [
+        ("utf16.csv", utf16, &[][..]),
+        ("cp.csv", windows_1252, &["W_NOT_UTF8_ENCODED"][..]),
+    ] {
+        let mut host = PureHost::default();
+        host.files.insert(name.into(), bytes);
+        let mut ctx = Context::new(Box::new(host));
+        let spec = format!("type: bar\nsource: {name}\n");
+        let svg = render_chart_svg(&spec, &ChartOptions::default(), &mut ctx).unwrap();
+        assert_svg(&svg);
+        assert!(svg.contains(">Zo\u{eb}\u{2019}s<"), "{name}: {svg}");
+        let found: Vec<&str> = ctx.diagnostics().iter().map(|d| d.code.as_str()).collect();
+        assert_eq!(found, codes, "{name}");
+    }
+}
+
+#[cfg(feature = "format-office")]
+#[test]
 fn external_xlsx_source_supports_sheet_and_range() {
     let xlsx = minimal_xlsx();
     let mut host = PureHost::default();
