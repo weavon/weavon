@@ -467,6 +467,42 @@ fn d2_reads_node_width_and_height() {
 }
 
 #[test]
+fn mermaid_theme_names_select_the_palette() {
+    let plain = render("mermaid", "flowchart TD\n A --> B\n");
+    let dark = render(
+        "mermaid",
+        "%%{init: {\"theme\": \"dark\"}}%%\nflowchart TD\n A --> B\n",
+    );
+    assert_svg(&dark);
+    assert!(dark.contains("#1f2020"), "{dark}");
+    assert!(!plain.contains("#1f2020"), "{plain}");
+
+    // The front matter form works too.
+    let forest = render(
+        "mermaid",
+        "---\nconfig:\n  theme: forest\n---\nflowchart TD\n A --> B\n",
+    );
+    assert_svg(&forest);
+    assert!(forest.contains("#cde498"), "{forest}");
+
+    // The Gantt roles follow the theme.
+    let gantt = render(
+        "mermaid",
+        "%%{init: {\"theme\": \"dark\"}}%%\ngantt\n dateFormat YYYY-MM-DD\n section S\n A : 2024-01-01, 3d\n",
+    );
+    assert_svg(&gantt);
+    assert!(gantt.contains("#b4ac76"), "{gantt}");
+
+    // An unknown name keeps the default theme.
+    let bogus = render(
+        "mermaid",
+        "%%{init: {\"theme\": \"bogus\"}}%%\nflowchart TD\n A --> B\n",
+    );
+    assert_svg(&bogus);
+    assert!(!bogus.contains("#1f2020"), "{bogus}");
+}
+
+#[test]
 fn labels_are_escaped_for_xml() {
     let svg = render(
         "mermaid",

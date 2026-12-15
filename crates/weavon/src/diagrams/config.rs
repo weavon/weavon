@@ -36,13 +36,18 @@ impl Default for MermaidConfig {
 impl MermaidConfig {
     /// Reads a boolean at a path such as `sequence.mirrorActors`.
     pub(crate) fn boolean(&self, path: &str) -> Option<bool> {
-        let Value::Scalar(text) = self.get(path)? else {
-            return None;
-        };
-        match text.to_ascii_lowercase().as_str() {
+        match self.text(path)?.to_ascii_lowercase().as_str() {
             "true" => Some(true),
             "false" => Some(false),
             _ => None,
+        }
+    }
+
+    /// Reads a scalar at a path, such as `theme`.
+    pub(crate) fn text(&self, path: &str) -> Option<&str> {
+        match self.get(path)? {
+            Value::Scalar(text) => Some(text),
+            Value::Map(_) => None,
         }
     }
 
