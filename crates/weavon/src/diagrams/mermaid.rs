@@ -154,14 +154,14 @@ const SHAPES: &[([u8; 2], [u8; 2], u8, Shape)] = &[
     (*b"([", *b"])", 2, Shape::Stadium),
     (*b"[(", *b")]", 2, Shape::Database),
     (*b"((", *b"))", 2, Shape::Circle),
-    (*b"[[", *b"]]", 2, Shape::Box),
-    (*b"{{", *b"}}", 2, Shape::Diamond),
-    (*b"[/", *b"/]", 2, Shape::Box),
-    (*b"[\\", *b"\\]", 2, Shape::Box),
+    (*b"[[", *b"]]", 2, Shape::Subroutine),
+    (*b"{{", *b"}}", 2, Shape::Hexagon),
+    (*b"[/", *b"/]", 2, Shape::Parallelogram),
+    (*b"[\\", *b"\\]", 2, Shape::Parallelogram),
     (*b"[ ", *b"] ", 1, Shape::Box),
     (*b"( ", *b") ", 1, Shape::Rounded),
     (*b"{ ", *b"} ", 1, Shape::Diamond),
-    (*b"> ", *b"] ", 1, Shape::Box),
+    (*b"> ", *b"] ", 1, Shape::Asymmetric),
 ];
 
 /// Reads one node reference and returns its index.

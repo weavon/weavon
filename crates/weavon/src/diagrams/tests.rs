@@ -991,6 +991,22 @@ fn dot_plus_joins_only_strings() {
 }
 
 #[test]
+fn flowchart_shapes_have_their_own_outline() {
+    let svg = render(
+        "mermaid",
+        "flowchart LR\n A{{hex}} --> B[[sub]]\n B --> C[/para/]\n",
+    );
+    assert_svg(&svg);
+    for label in [">hex<", ">sub<", ">para<"] {
+        assert!(svg.contains(label), "{label}: {svg}");
+    }
+    // The hexagon and the parallelogram are polygons, and the
+    // subroutine has two inner lines.
+    assert!(svg.matches("<polygon ").count() >= 2, "{svg}");
+    assert!(svg.matches("<line ").count() >= 2, "{svg}");
+}
+
+#[test]
 fn multiline_group_titles_keep_a_space() {
     let svg = render(
         "dot",
