@@ -618,6 +618,8 @@ fn a_run_that_fails_leaves_each_output_and_the_depfile_as_they_were() {
     let work = Work::new("unwritable");
     work.write("a=b.md", "# Equals\n\n![A pixel](pic.png)\n");
     work.write("x(y)", "# Member\n");
+    work.write("lib(a.md", "# Open\n");
+    work.write("b.md)", "# Close\n");
     work.write("ok.md", "# Ok\n");
     fs::write(work.0.join("pic.png"), PIXEL_PNG).unwrap();
     for name in ["out.html", "a.html", "out.d"] {
@@ -632,6 +634,8 @@ fn a_run_that_fails_leaves_each_output_and_the_depfile_as_they_were() {
         &["ok.md", "-o", ""],
         &["ok.md", "-t", "html", "-o", ".PHONY"],
         &["ok.md", "-H", "missing.html", "-o", "out.html"],
+        &["lib(a.md", "b.md)", "-o", "out.html"],
+        &["ok.md", "-t", "html", "-o", "lib(a.html", "-o", "b.html)"],
     ];
     if cfg!(unix) {
         for name in ["a|b.md", "a*.md", "a?.md", "a[1].md"] {
@@ -643,6 +647,16 @@ fn a_run_that_fails_leaves_each_output_and_the_depfile_as_they_were() {
             &["a?.md", "-o", "out.html"],
             &["a[1].md", "-o", "out.html"],
             &["ok.md", "-o", "a\tb.html"],
+            &["ok.md", "-t", "html", "-o", "include\x0cfoo.mk"],
+            &["ok.md", "-t", "html", "-o", "define\x0bX"],
+            &["ok.md", "-t", "html", "-o", "\x0binclude b.html"],
+        ]);
+        for name in ["a\x0bb.md", "a\x0cb.md"] {
+            work.write(name, "# Control\n");
+        }
+        runs.extend([
+            &["a\x0bb.md", "-o", "out.html"][..],
+            &["a\x0cb.md", "-o", "out.html"],
         ]);
     }
     for args in runs {
@@ -651,7 +665,18 @@ fn a_run_that_fails_leaves_each_output_and_the_depfile_as_they_were() {
         for name in ["out.html", "a.html", "out.d"] {
             assert_eq!(work.text(name), "old\n", "{args:?}: {name}");
         }
-        for name in ["b.txt", "x;y.html", "media", ".PHONY", "a\tb.html"] {
+        for name in [
+            "b.txt",
+            "x;y.html",
+            "media",
+            ".PHONY",
+            "a\tb.html",
+            "lib(a.html",
+            "b.html)",
+            "include\x0cfoo.mk",
+            "define\x0bX",
+            "\x0binclude b.html",
+        ] {
             assert!(!work.exists(name), "{args:?}: {name}");
         }
     }
@@ -890,7 +915,16 @@ fn gnu_make_reads_each_prerequisite_of_the_rule() {
     }
     let work = Work::new("make");
     let names = [
-        "a b.md", "a#b.md", "a$b.md", "a\tb.md", r"a\b.md", r"a\ b.md", "100%.md", "~/x.md",
+        "a b.md",
+        "a#b.md",
+        "a$b.md",
+        "a\tb.md",
+        r"a\b.md",
+        r"a\ b.md",
+        "100%.md",
+        "~/x.md",
+        "a(b).md",
+        "a(b)/c.md",
     ];
     for name in names {
         work.write(name, "Text.\n");
@@ -936,6 +970,10 @@ fn gnu_make_reads_each_target_of_the_rule() {
         "100%.html",
         "-o",
         "~/a.html",
+        "-o",
+        "./~/b.html",
+        "-o",
+        ".//.///~/c.html",
         "--depfile",
         "out.d",
     ]);
@@ -945,8 +983,9 @@ fn gnu_make_reads_each_target_of_the_rule() {
         "Makefile",
         &format!("include out.d\n{head}:\n\t@echo rebuild\n"),
     );
-    let home = format!("{}/~/a.html", rule_path(&work.0));
-    let goals = ["./-include", "100%.html", &home];
+    let home = ["a", "b", "c"].map(|name| format!("{}/~/{name}.html", rule_path(&work.0)));
+    let mut goals = vec!["./-include", "100%.html"];
+    goals.extend(home.iter().map(String::as_str));
     let built = fs::metadata(work.0.join("100%.html"))
         .unwrap()
         .modified()
@@ -954,7 +993,7 @@ fn gnu_make_reads_each_target_of_the_rule() {
     let age = std::time::Duration::from_secs(60);
     for (time, code) in [(built - age, 0), (built + age, 1)] {
         set_time(&work, "doc.md", time);
-        for goal in goals {
+        for goal in &goals {
             let output = make_question(&work, goal);
             let shown = format!(
                 "{}{}",

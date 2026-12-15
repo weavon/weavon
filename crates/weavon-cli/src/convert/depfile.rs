@@ -457,6 +457,7 @@ mod tests {
             ("100%.md", "100%.md"),
             ("a(b).md", "a(b).md"),
             ("a(b)/c.md", "a(b)/c.md"),
+            ("lib(a.o", "lib(a.o"),
             (".git/HEAD", ".git/HEAD"),
             (r"a\b.md", r"a\b.md"),
             (r"a\\b.md", r"a\\b.md"),
@@ -471,12 +472,34 @@ mod tests {
         ] {
             assert_eq!(escaped(path, false, false).unwrap(), rule, "{path:?}");
         }
-        for path in ["~doc.md", "~/doc.md"] {
-            let absolute = std::path::absolute(path).unwrap();
-            assert_eq!(
-                escaped(path, false, cfg!(windows)).unwrap(),
-                escaped(&absolute.to_string_lossy(), false, cfg!(windows)).unwrap()
-            );
+    }
+
+    #[test]
+    fn a_name_that_make_reads_from_the_home_folder_is_absolute() {
+        for (path, home) in [
+            ("~doc.md", "~doc.md"),
+            ("~/doc.md", "~/doc.md"),
+            ("./~/a.html", "~/a.html"),
+            ("././~/a.html", "~/a.html"),
+            (".///~/a.html", "~/a.html"),
+            ("./~", "~"),
+            ("./~root/a.html", "~root/a.html"),
+        ] {
+            for target in [false, true] {
+                let rule = escaped(path, target, cfg!(windows)).unwrap();
+                assert!(
+                    Path::new(&rule).is_absolute() && rule.ends_with(&format!("/{home}")),
+                    "{path:?}: {rule:?}"
+                );
+            }
+        }
+        let rule = escaped(r".\~/a.html", true, true).unwrap();
+        assert!(
+            Path::new(&rule).is_absolute() && rule.ends_with("/~/a.html"),
+            "{rule:?}"
+        );
+        for path in [".~/a.html", "../~/a.html", "x/~/a.html"] {
+            assert_eq!(escaped(path, true, false).unwrap(), path);
         }
     }
 
@@ -533,6 +556,12 @@ mod tests {
                     "a\rb.md",
                     "a\nb.md",
                     "a\0b.md",
+                    "include\x0cfoo.mk",
+                    "define\x0bX",
+                    "\x0binclude b.html",
+                    "a\x1bb.md",
+                    "a\x7fb.md",
+                    "b.o)",
                 ] {
                     assert!(
                         matches!(escaped(bad, target, windows), Err(Error::Option(_))),
@@ -657,6 +686,17 @@ mod tests {
         for target in ["a;b.html", "a=b.html", "out.d", ""] {
             assert!(matches!(
                 head(&settings(Some(target), &[]), false),
+                Err(Error::Option(_))
+            ));
+        }
+        for outputs in [
+            &["include\x0cfoo.mk"][..],
+            &["define\x0bX"],
+            &["\x0binclude b.html"],
+            &["lib(a.o", "b.o)"],
+        ] {
+            assert!(matches!(
+                head(&settings(None, outputs), false),
                 Err(Error::Option(_))
             ));
         }
