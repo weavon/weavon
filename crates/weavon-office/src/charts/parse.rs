@@ -1,6 +1,10 @@
+use std::collections::HashSet;
+
 use weavon_core::Limits;
 
-use super::model::{ChartError, ChartGrouping, ChartKind, ChartSeries, ChartSpec, LegendPosition};
+use super::model::{
+    ChartError, ChartGrouping, ChartKind, ChartSeries, ChartSpec, LegendPosition, MAX_SERIES,
+};
 use super::value::{Val, from_json, from_yaml};
 use vega::vega_lite;
 
@@ -503,12 +507,13 @@ fn block_data(root: &Val, kind: ChartKind) -> Result<Data, ChartError> {
 
 fn row_objects(root: &Val, rows: &[Val], kind: ChartKind) -> Result<Data, ChartError> {
     let mut keys: Vec<&str> = Vec::new();
+    let mut known: HashSet<&str> = HashSet::new();
     for row in rows {
         let entries = row
             .as_map()
             .ok_or_else(|| ChartError::invalid("A row of the data is not a mapping"))?;
         for (key, _) in entries {
-            if !keys.contains(&key.as_str()) {
+            if known.insert(key) {
                 keys.push(key);
             }
         }
@@ -532,6 +537,12 @@ fn row_objects(root: &Val, rows: &[Val], kind: ChartKind) -> Result<Data, ChartE
             .map(|key| (*key).to_owned())
             .collect(),
     };
+    if y_columns.len() > MAX_SERIES {
+        return Err(ChartError::limit(format!(
+            "The chart has {} series, more than the limit of {MAX_SERIES}",
+            y_columns.len()
+        )));
+    }
     let missing = |row: usize, column: &str| {
         ChartError::invalid(format!("The data row {row} has no value for {column}"))
     };

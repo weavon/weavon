@@ -8,6 +8,7 @@ use crate::{SheetValue, extract_sheet_values};
 mod cases;
 mod embed;
 mod errors;
+mod scale;
 
 /// One series of a chart part, as a program reads it back.
 #[derive(Debug)]

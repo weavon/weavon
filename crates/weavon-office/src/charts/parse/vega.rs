@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use super::{color, number, optional_text, seq, text_of};
 use crate::charts::model::{
     ChartError, ChartGrouping, ChartKind, ChartSeries, ChartSpec, LegendPosition,
@@ -237,13 +239,23 @@ fn field_value<'v>(row: &'v Val, field: &str, at: usize) -> Result<&'v Val, Char
         .ok_or_else(|| ChartError::invalid(format!("The data value {at} has no field {field}")))
 }
 
-fn first_seen(list: &mut Vec<String>, text: &str) -> usize {
-    match list.iter().position(|known| known == text) {
-        Some(at) => at,
-        None => {
-            list.push(text.to_owned());
-            list.len() - 1
+/// Names in the order of their first use, with an index from each name to
+/// its position.
+#[derive(Default)]
+struct FirstSeen {
+    names: Vec<String>,
+    index: HashMap<String, usize>,
+}
+
+impl FirstSeen {
+    fn position(&mut self, name: &str) -> usize {
+        if let Some(&at) = self.index.get(name) {
+            return at;
         }
+        let at = self.names.len();
+        self.names.push(name.to_owned());
+        self.index.insert(name.to_owned(), at);
+        at
     }
 }
 
@@ -254,9 +266,9 @@ fn categorical(
     split: Option<&str>,
     name: &str,
 ) -> Result<Table, ChartError> {
-    let mut categories = Vec::new();
-    let mut names = Vec::new();
-    let mut cells: Vec<(usize, usize, f64)> = Vec::new();
+    let mut categories = FirstSeen::default();
+    let mut names = FirstSeen::default();
+    let mut cells: HashMap<(usize, usize), f64> = HashMap::new();
     for (at, row) in rows.iter().enumerate() {
         let at = at + 1;
         let label = text_of(field_value(row, category, at)?, "category")?;
@@ -264,32 +276,28 @@ fn categorical(
             Some(split) => text_of(field_value(row, split, at)?, "series name")?,
             None => name.to_owned(),
         };
-        let column = first_seen(&mut categories, &label);
-        let line = first_seen(&mut names, &series);
+        let column = categories.position(&label);
+        let line = names.position(&series);
         let value = number(field_value(row, field, at)?, &series, at)?;
-        if cells.iter().any(|&(l, c, _)| l == line && c == column) {
+        if cells.insert((line, column), value).is_some() {
             return Err(ChartError::invalid(format!(
                 "The data has two values for the series {series} and the category {label}"
             )));
         }
-        cells.push((line, column, value));
     }
+    let categories = categories.names;
     let mut series = Vec::new();
-    for (line, name) in names.iter().enumerate() {
+    for (line, name) in names.names.into_iter().enumerate() {
         let mut values = Vec::with_capacity(categories.len());
         for (column, label) in categories.iter().enumerate() {
-            let value = cells
-                .iter()
-                .find(|&&(l, c, _)| l == line && c == column)
-                .map(|&(_, _, value)| value)
-                .ok_or_else(|| {
-                    ChartError::invalid(format!(
-                        "The data has no value for the series {name} and the category {label}"
-                    ))
-                })?;
+            let value = cells.get(&(line, column)).copied().ok_or_else(|| {
+                ChartError::invalid(format!(
+                    "The data has no value for the series {name} and the category {label}"
+                ))
+            })?;
             values.push(value);
         }
-        series.push(ChartSeries::new(name.clone(), values));
+        series.push(ChartSeries::new(name, values));
     }
     Ok(Table { categories, series })
 }
@@ -302,7 +310,7 @@ fn scatter(
     y_channel: &Channel<'_>,
 ) -> Result<Vec<ChartSeries>, ChartError> {
     let default = y_channel.title()?.unwrap_or_else(|| y.to_owned());
-    let mut names = Vec::new();
+    let mut names = FirstSeen::default();
     let mut points: Vec<(Vec<f64>, Vec<f64>)> = Vec::new();
     for (at, row) in rows.iter().enumerate() {
         let at = at + 1;
@@ -310,7 +318,7 @@ fn scatter(
             Some(split) => text_of(field_value(row, split, at)?, "series name")?,
             None => default.clone(),
         };
-        let line = first_seen(&mut names, &name);
+        let line = names.position(&name);
         if points.len() <= line {
             points.push((Vec::new(), Vec::new()));
         }
@@ -322,6 +330,7 @@ fn scatter(
         }
     }
     Ok(names
+        .names
         .into_iter()
         .zip(points)
         .map(|(name, (xs, ys))| {

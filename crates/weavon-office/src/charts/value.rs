@@ -4,6 +4,8 @@
 //! can span lines, plain, double-quoted and single-quoted scalars, and
 //! comments. It has no anchors, tags, block scalars or documents.
 
+use std::collections::HashSet;
+
 use weavon_ast::json::{JsonKind, JsonTape, JsonValue};
 
 use super::model::ChartError;
@@ -95,14 +97,28 @@ fn too_deep() -> ChartError {
     ))
 }
 
-fn push_entry(entries: &mut Vec<(String, Val)>, key: String, value: Val) -> Result<(), ChartError> {
-    if entries.iter().any(|(known, _)| *known == key) {
-        return Err(ChartError::parse(format!(
-            "The key {key:?} occurs twice in one mapping"
-        )));
+/// The entries of one mapping while it is read. The set of keys finds a key
+/// that occurs twice without a scan of the earlier entries.
+#[derive(Default)]
+struct Entries {
+    list: Vec<(String, Val)>,
+    keys: HashSet<String>,
+}
+
+impl Entries {
+    fn push(&mut self, key: String, value: Val) -> Result<(), ChartError> {
+        if !self.keys.insert(key.clone()) {
+            return Err(ChartError::parse(format!(
+                "The key {key:?} occurs twice in one mapping"
+            )));
+        }
+        self.list.push((key, value));
+        Ok(())
     }
-    entries.push((key, value));
-    Ok(())
+
+    fn into_map(self) -> Val {
+        Val::Map(self.list)
+    }
 }
 
 /// Reads JSON text with at most `max_values` values.
@@ -131,11 +147,11 @@ fn json_value(value: JsonValue<'_>, depth: usize) -> Result<Val, ChartError> {
                 .collect::<Result<_, _>>()?,
         ),
         JsonKind::Object => {
-            let mut entries = Vec::new();
+            let mut entries = Entries::default();
             for (key, item) in value.entries() {
-                push_entry(&mut entries, key.to_owned(), json_value(item, depth + 1)?)?;
+                entries.push(key.to_owned(), json_value(item, depth + 1)?)?;
             }
-            Val::Map(entries)
+            entries.into_map()
         }
     })
 }
@@ -331,7 +347,7 @@ impl Parser {
     }
 
     fn map(&mut self, indent: usize, depth: usize) -> Result<Val, ChartError> {
-        let mut entries = Vec::new();
+        let mut entries = Entries::default();
         while let Some(line) = self.lines.get(self.at).filter(|line| line.indent == indent) {
             let number = line.number;
             let pair = (!is_item(&line.text))
@@ -350,9 +366,9 @@ impl Parser {
             } else {
                 scalar_or_flow(&rest, depth)?
             };
-            push_entry(&mut entries, key, value)?;
+            entries.push(key, value)?;
         }
-        Ok(Val::Map(entries))
+        Ok(entries.into_map())
     }
 
     /// The value of a key with no text after its colon. The value is the
@@ -489,7 +505,7 @@ impl<'t> Cursor<'t> {
             }
             Some('{') => {
                 self.bump('{');
-                let mut entries = Vec::new();
+                let mut entries = Entries::default();
                 if !self.empty('}') {
                     loop {
                         let key = match self.flow(depth + 1, Stop::Key)? {
@@ -498,13 +514,13 @@ impl<'t> Cursor<'t> {
                         };
                         self.expect(':')?;
                         let value = self.flow(depth + 1, Stop::Item)?;
-                        push_entry(&mut entries, key, value)?;
+                        entries.push(key, value)?;
                         if self.after_item('}')? {
                             break;
                         }
                     }
                 }
-                Ok(Val::Map(entries))
+                Ok(entries.into_map())
             }
             Some('"' | '\'') => Ok(Val::Text(self.quoted()?)),
             _ => Ok(self.plain(stop)),
