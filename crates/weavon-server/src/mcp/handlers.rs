@@ -11,6 +11,7 @@ use weavon::fmt::{FmtOptions, format_markdown};
 use weavon::lint::{LintOptions, lint_document};
 use weavon::pipeline::{PipelineOptions, convert_bytes, read_bytes};
 use weavon::rag::{ChunkOptions, chunk_document, chunks_to_jsonl};
+use weavon::shared::block_kind_name;
 use weavon::{
     CompatMode, Context, HtmlMathMethod, Output, Result as WResult, WrapOption, WriterOptions,
     formats, render_json,
@@ -18,6 +19,7 @@ use weavon::{
 use weavon_archive::media::base64_decode;
 use weavon_core::FormatId;
 
+use super::document::comma_member;
 use super::tools::{Out, ToolError};
 use super::{Args, McpServer, binary_input, too_large};
 use crate::rpc::quote as q;
@@ -25,11 +27,10 @@ use crate::rpc::quote as q;
 struct ReadInput {
     document: Pandoc,
     text: Option<String>,
-    format: String,
 }
 
 impl McpServer {
-    fn source(
+    pub(super) fn source(
         &self,
         a: Args<'_>,
         cx: &mut Context,
@@ -67,7 +68,7 @@ impl McpServer {
         text
     }
 
-    fn lint_options(&self, path: Option<&str>) -> LintOptions {
+    pub(super) fn lint_options(&self, path: Option<&str>) -> LintOptions {
         let base_dir = match (&self.root, path) {
             (Some(root), Some(path)) => Path::new(root)
                 .join(path)
@@ -99,12 +100,16 @@ impl McpServer {
         }
     }
 
-    fn read_file(&self, path: &str, cx: &mut Context) -> Result<Vec<u8>, ToolError> {
+    pub(super) fn full_path(&self, path: &str) -> Result<String, ToolError> {
         let root = self
             .root
             .as_deref()
             .ok_or_else(|| ToolError::option("file paths are off in sandbox mode; give `input`"))?;
-        let full = Path::new(root).join(path).to_string_lossy().into_owned();
+        Ok(Path::new(root).join(path).to_string_lossy().into_owned())
+    }
+
+    pub(super) fn read_file(&self, path: &str, cx: &mut Context) -> Result<Vec<u8>, ToolError> {
+        let full = self.full_path(path)?;
         let limit = cx.limits.max_input_size;
         let max_input = usize::try_from(limit).unwrap_or(usize::MAX);
         cx.host()
@@ -128,7 +133,6 @@ impl McpServer {
         Ok(ReadInput {
             document: read.document,
             text: read.text,
-            format,
         })
     }
 
@@ -209,32 +213,34 @@ impl McpServer {
     }
 
     pub(super) fn inspect(&self, a: Args<'_>, cx: &mut Context) -> Result<Out, ToolError> {
-        let ReadInput {
-            document: doc,
-            format,
-            ..
-        } = self.read(a, cx)?;
-        let mut keys = Vec::with_capacity(doc.meta.0.len());
-        for key in doc.meta.0.keys() {
-            keys.push(q(key));
-        }
+        let parsed = self.parse(a, cx)?;
+        let doc = &parsed.doc;
+        let keys: Vec<String> = doc.meta.0.keys().map(|key| q(key)).collect();
         let mut outline = Vec::new();
-        for block in &doc.blocks {
+        let mut parts = Vec::with_capacity(doc.blocks.len());
+        for (index, block) in doc.blocks.iter().enumerate() {
+            let address = comma_member("address", parsed.address(index).as_deref());
             if let Block::Header(b) = block {
                 outline.push(format!(
-                    r#"{{"level":{},"id":{},"text":{}}}"#,
+                    r#"{{"level":{},"id":{},"text":{}{address}}}"#,
                     b.0,
                     q(&b.1.id),
-                    q(&plain(&b.2))
+                    q(&plain(&b.2)),
                 ));
             }
+            parts.push(format!(
+                r#"{{"kind":"{}"{address}}}"#,
+                block_kind_name(block)
+            ));
         }
         Ok(Out::Members(format!(
-            r#""format":{},"blocks":{},"metadata":[{}],"outline":[{}]"#,
-            q(&format),
+            r#""format":{},"blocks":{},"metadata":[{}],"outline":[{}],"revision":{},"parts":[{}]"#,
+            q(&parsed.format),
             doc.blocks.len(),
             keys.join(","),
-            outline.join(",")
+            outline.join(","),
+            parsed.revision_json(),
+            parts.join(",")
         )))
     }
 
@@ -316,7 +322,7 @@ impl McpServer {
     }
 }
 
-fn io_error(path: &str, kind: io::ErrorKind, limit: u64) -> ToolError {
+pub(super) fn io_error(path: &str, kind: io::ErrorKind, limit: u64) -> ToolError {
     let reason = match kind {
         io::ErrorKind::FileTooLarge => {
             return ToolError::limit(weavon_data::concat3(
@@ -355,7 +361,7 @@ fn plain_root(_root: &str) -> Option<String> {
     None
 }
 
-fn input_format(a: Args<'_>, bytes: &[u8], path: Option<&str>) -> WResult<String> {
+pub(super) fn input_format(a: Args<'_>, bytes: &[u8], path: Option<&str>) -> WResult<String> {
     if let Some(from) = a.str("from") {
         return Ok(from.to_owned());
     }
@@ -876,16 +882,19 @@ mod tests {
             "sub/../../outside.md",
         ];
         let mut replies = Vec::new();
-        for tool in [
-            "convert",
-            "extract",
-            "chunk",
-            "lint",
-            "inspect",
-            "resolve_citations",
+        for (tool, more) in [
+            ("convert", ""),
+            ("extract", ""),
+            ("chunk", ""),
+            ("lint", ""),
+            ("inspect", ""),
+            ("resolve_citations", ""),
+            ("check", ""),
+            ("find", r#","query":"Secret""#),
         ] {
             for path in paths {
-                replies.push(call(&server, tool, &format!(r#"{{"path":{}}}"#, q(path))));
+                let args = weavon_data::concat4(r#"{"path":"#, &q(path), more, "}");
+                replies.push(call(&server, tool, &args));
             }
         }
         for path in ["inc.md", "up.md"] {
@@ -907,11 +916,16 @@ mod tests {
         assert!(missing.contains("missing.md"), "{missing}");
         #[cfg(unix)]
         {
-            let locked = call(&server, "lint", r#"{"path":"locked.md"}"#);
-            assert!(
-                locked.contains(r#""isError":true"#) && locked.contains("permission denied"),
-                "{locked}"
-            );
+            for (tool, args) in [
+                ("lint", r#"{"path":"locked.md"}"#),
+                ("find", r#"{"path":"locked.md","query":"Locked"}"#),
+            ] {
+                let locked = call(&server, tool, args);
+                assert!(
+                    locked.contains(r#""isError":true"#) && locked.contains("permission denied"),
+                    "{tool}: {locked}"
+                );
+            }
         }
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -218,6 +218,11 @@ fn refuse_single_output_options(settings: &Settings) -> Result<()> {
             "weavon: --max-memory needs one output file, not --output-dir.",
         ));
     }
+    if !settings.native.outputs.is_empty() {
+        return Err(crate::opt_err(
+            "weavon: more than one -o needs output files, not --output-dir.",
+        ));
+    }
     Ok(())
 }
 

@@ -13,6 +13,7 @@ mod pipeline;
 #[cfg(test)]
 mod resource_tests;
 mod resources;
+mod targets;
 #[cfg(test)]
 mod tests;
 
@@ -23,6 +24,7 @@ pub use input::{decode, expand_tabs};
 pub(crate) use metadata::yaml_references;
 #[cfg(feature = "lua")]
 pub(crate) use metadata::{run_lua_citeproc, with_lua_citation_hooks};
+pub(crate) use output::replace_atomically;
 pub(crate) use pipeline::apply_filters;
 pub(crate) use resources::read_syntax_definition_paths;
 pub use resources::{
@@ -58,8 +60,8 @@ use metadata::{
     metadata_options, read_metadata_files, reader_language, run_citeproc,
 };
 use output::{
-    OutputWriter, create_parent_dirs, finalize_log_and_warnings, is_zip_path, stream_json_output,
-    write_chunked_html_dir, write_output,
+    OutputWriter, StagedMedia, create_parent_dirs, finalize_log_and_warnings, is_zip_path,
+    stream_json_output, write_chunked_html_dir, write_output,
 };
 use pdf_output::{
     apply_embedded_pdf_css, has_pdf_assembly_options, pdf_assembly_requires_embedded_err,
@@ -416,6 +418,7 @@ struct Captures<'a> {
     /// Gets the loss events of the reader and the document tree, and the
     /// names of the formats. `None` turns the loss analysis off.
     loss: Option<&'a mut LossCapture>,
+    shared: Option<&'a mut pipeline::SharedRead>,
 }
 
 /// The loss events that [`convert`] finds before the writer runs.
@@ -455,23 +458,10 @@ pub(crate) fn run_with(
         .clone()
         .unwrap_or_else(crate::default_user_data_dir);
     if settings.dump_args {
-        let mut text = settings
-            .output_file
-            .clone()
-            .unwrap_or_else(|| "-".to_owned());
-        text.push('\n');
-        let inputs = if positional.is_empty() {
-            vec!["-".to_owned()]
-        } else {
-            positional
-        };
-        for input in inputs {
-            text.push_str(&input);
-            text.push('\n');
-        }
-        return crate::write_stdout(text.as_bytes());
+        return dump_args(settings.output_file.as_deref(), positional);
     }
     let inputs = input_files(&settings, positional);
+    targets::check(&settings, &inputs)?;
 
     let mut context = if settings.sandbox {
         Context::new(Box::new(SandboxHost::new(&settings, &inputs, &data_dir)))
@@ -519,7 +509,7 @@ pub(crate) fn run_with(
         context.set_show_messages(false);
     }
 
-    let can_stream_json = output.is_none();
+    let can_stream_json = output.is_none() && settings.native.outputs.is_empty();
     // `--loss-report` is a native option, so compat mode never sets it.
     let loss_format = settings
         .native
@@ -545,19 +535,24 @@ pub(crate) fn run_with(
     let captures = Captures {
         doc: capture,
         loss: loss_format.map(|_| &mut loss),
+        shared: None,
     };
-    let result = convert_with_cache(
-        &settings,
-        &inputs,
-        &data_dir,
-        &mut context,
-        captures,
-        post_process,
-        process_exits,
-        can_stream_json,
-        persistent_cache.as_deref(),
-        build_dep_hash.as_deref(),
-    );
+    let result = if settings.native.outputs.is_empty() {
+        convert_with_cache(
+            &settings,
+            &inputs,
+            &data_dir,
+            &mut context,
+            captures,
+            post_process,
+            process_exits,
+            can_stream_json,
+            persistent_cache.as_deref(),
+            build_dep_hash.as_deref(),
+        )
+    } else {
+        targets::convert_targets(&settings, &inputs, &data_dir, &mut context, process_exits)
+    };
     if result.is_ok()
         && let Some(format) = loss_format
     {
@@ -572,12 +567,7 @@ pub(crate) fn run_with(
     }
     match result {
         Ok(Converted::Streamed) => Ok(()),
-        Ok(converted @ (Converted::Bytes(_) | Converted::ChunkedHtml(_))) => {
-            let (bytes, chunked) = match converted {
-                Converted::ChunkedHtml(bytes) => (bytes, true),
-                Converted::Bytes(bytes) => (bytes, false),
-                Converted::Streamed => (Vec::new(), false),
-            };
+        Ok(converted) => {
             // A `--fail-if-warnings` error goes into the same diagnostics.
             let finalized = finalize_log_and_warnings(&settings, &context);
             if settings.native.mode.is_native() {
@@ -606,13 +596,23 @@ pub(crate) fn run_with(
             }
             finalized?;
             if let Some(slot) = output {
-                *slot = Some(bytes);
+                if let Converted::Bytes(bytes) | Converted::ChunkedHtml(bytes) = converted {
+                    *slot = Some(bytes);
+                }
                 return Ok(());
             }
             let path = settings.output_file.as_deref().filter(|path| *path != "-");
-            match path {
-                Some(dir) if chunked && !is_zip_path(dir) => write_chunked_html_dir(dir, &bytes),
-                _ => write_output(path, &bytes),
+            match (path, converted) {
+                (_, Converted::Targets { outputs, media }) => {
+                    output::commit(outputs, media, &mut context)
+                }
+                (Some(dir), Converted::ChunkedHtml(bytes)) if !is_zip_path(dir) => {
+                    write_chunked_html_dir(dir, &bytes)
+                }
+                (path, Converted::Bytes(bytes) | Converted::ChunkedHtml(bytes)) => {
+                    write_output(path, &bytes)
+                }
+                (_, Converted::Streamed) => Ok(()),
             }
             .map_err(|error| error.uncaught_io(settings.native.mode))
         }
@@ -623,6 +623,21 @@ pub(crate) fn run_with(
             Err(error)
         }
     }
+}
+
+fn dump_args(output_file: Option<&str>, positional: Vec<String>) -> Result<()> {
+    let mut text = output_file.unwrap_or("-").to_owned();
+    text.push('\n');
+    let inputs = if positional.is_empty() {
+        vec!["-".to_owned()]
+    } else {
+        positional
+    };
+    for input in inputs {
+        text.push_str(&input);
+        text.push('\n');
+    }
+    crate::write_stdout(text.as_bytes())
 }
 
 /// Makes the loss report of a conversion: the events of the reader and the
@@ -672,9 +687,7 @@ fn check_loss_report_file(report: &str, settings: &Settings, inputs: &[String]) 
     Ok(())
 }
 
-/// Returns `true` when two paths name the same file. The paths of a file
-/// that does not exist yet are compared by the real path of the folder and
-/// the file name.
+/// Returns `true` when two paths name the same file.
 fn same_file(a: &Path, b: &Path) -> bool {
     #[cfg(unix)]
     {
@@ -683,21 +696,34 @@ fn same_file(a: &Path, b: &Path) -> bool {
             return a.dev() == b.dev() && a.ino() == b.ino();
         }
     }
-    real_path(a) == real_path(b)
+    let (a, b) = (real_path(a), real_path(b));
+    a == b
+        || cfg!(any(target_os = "macos", target_os = "windows"))
+            && a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase()
 }
 
 fn real_path(path: &Path) -> std::path::PathBuf {
-    if let Ok(real) = path.canonicalize() {
-        return real;
+    let mut real = std::path::PathBuf::new();
+    for part in std::path::absolute(path)
+        .unwrap_or_else(|_| path.to_path_buf())
+        .components()
+    {
+        match part {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                real.pop();
+            }
+            part => {
+                real.push(part);
+                if matches!(part, std::path::Component::Normal(_))
+                    && let Ok(resolved) = real.canonicalize()
+                {
+                    real = resolved;
+                }
+            }
+        }
     }
-    let folder = path
-        .parent()
-        .filter(|folder| !folder.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
-    match (folder.canonicalize(), path.file_name()) {
-        (Ok(folder), Some(name)) => folder.join(name),
-        _ => std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf()),
-    }
+    real
 }
 
 /// Writes the loss report to the file of `--loss-report-file`, else to
@@ -738,6 +764,10 @@ enum Converted {
     /// without the `.zip` extension gets a folder with the files.
     ChunkedHtml(Vec<u8>),
     Streamed,
+    Targets {
+        outputs: Vec<(String, Converted)>,
+        media: Vec<StagedMedia>,
+    },
 }
 
 #[cfg(test)]
@@ -745,7 +775,7 @@ impl Converted {
     fn into_bytes(self) -> Vec<u8> {
         match self {
             Converted::Bytes(bytes) | Converted::ChunkedHtml(bytes) => bytes,
-            Converted::Streamed => Vec::new(),
+            Converted::Streamed | Converted::Targets { .. } => Vec::new(),
         }
     }
 }

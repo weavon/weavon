@@ -432,6 +432,49 @@ fn d2_container_direction_is_not_a_node() {
 }
 
 #[test]
+fn titles_are_drawn_in_sequence_state_and_er() {
+    for source in [
+        "sequenceDiagram\n title My Title\n A->>B: hi\n",
+        "stateDiagram-v2\n title My Title\n A --> B\n",
+        "erDiagram\n title My Title\n A ||--o{ B : has\n",
+    ] {
+        let svg = render("mermaid", source);
+        assert_svg(&svg);
+        assert!(svg.contains(">My Title<"), "{source}: {svg}");
+        assert!(svg.contains("aria-label=\"My Title\""), "{source}: {svg}");
+    }
+    // Mermaid 12.4.1 does not draw the title of a class diagram.
+    let svg = render("mermaid", "classDiagram\n title My Title\n class A\n");
+    assert_svg(&svg);
+    assert!(!svg.contains("My Title"), "{svg}");
+}
+
+#[test]
+fn d2_reads_node_width_and_height() {
+    for source in [
+        "a\na.width: 120\na.height: 60\n",
+        "a: {\n  width: 120\n  height: 60\n}\n",
+        "a -> b\na.width: 120\na.height: 60\n",
+    ] {
+        let svg = render("d2", source);
+        assert_svg(&svg);
+        assert!(
+            svg.contains("width=\"120\" height=\"60\""),
+            "{source}: {svg}"
+        );
+    }
+
+    // A percentage and a non-positive size are not usable sizes.
+    let plain = render("d2", "a\n");
+    for source in [
+        "a\na.width: 50%\na.height: 0\n",
+        "a.width: 50%\na.height: 0\na\n",
+    ] {
+        assert_eq!(render("d2", source), plain, "{source}");
+    }
+}
+
+#[test]
 fn labels_are_escaped_for_xml() {
     let svg = render(
         "mermaid",
@@ -1282,6 +1325,32 @@ gantt
             "{extreme} -> {err}"
         );
     }
+}
+
+#[test]
+fn gantt_rejects_metadata_that_the_oracle_rejects() {
+    // A second duration and an invalid time of day are errors in Mermaid
+    // 12.4.1, so Weavon must not drop them silently.
+    for source in [
+        "gantt\n  dateFormat YYYY-MM-DD\n  A : 2024-01-01, 3d, 5d\n",
+        "gantt\n  dateFormat YYYY-MM-DD\n  A : 2024-01-01 25:99, 3d\n",
+        "gantt\n  dateFormat YYYY-MM-DD\n  A : 2024-01-01 10:xx, 3d\n",
+    ] {
+        let err = render_diagram_svg("mermaid", source, &DiagramOptions::default()).unwrap_err();
+        assert!(!err.is_empty(), "{source}");
+    }
+
+    // An end before the start is not clamped to a different timeline.
+    let source = "gantt\n  dateFormat YYYY-MM-DD\n  A : 2024-01-05, 2024-01-01\n";
+    let err = render_diagram_svg("mermaid", source, &DiagramOptions::default()).unwrap_err();
+    assert!(err.contains("ends before it starts"), "{err}");
+
+    // A valid time of day still renders.
+    let svg = render(
+        "mermaid",
+        "gantt\n  dateFormat YYYY-MM-DD\n  A : 2024-01-01 10:30, 3d\n",
+    );
+    assert_svg(&svg);
 }
 
 #[test]

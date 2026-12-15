@@ -11,6 +11,7 @@ pub(super) struct ReadRequest<'r> {
     pub(super) clipped_page: Option<clipper::ClippedPage>,
     pub(super) stdin_bytes: Option<Vec<u8>>,
     pub(super) apply_east_asian: bool,
+    pub(super) json_passthrough: bool,
 }
 
 /// The result of the reader phase.
@@ -33,10 +34,11 @@ pub(super) struct ReadDocument {
 pub(super) struct CachedSteps {
     expanded_include: bool,
     applied_metadata: bool,
-    include_deps: Vec<weavon::cache::DepDigest>,
+    pub(super) include_deps: Vec<weavon::cache::DepDigest>,
 }
 
 /// What the loss analysis needs from the reader phase.
+#[derive(Default)]
 pub(super) struct ReadAudit {
     pub(super) office_events: Vec<weavon::audit::LossEvent>,
     pub(super) read_state: Option<(weavon::BlockHash, weavon::ast::Meta)>,
@@ -78,6 +80,7 @@ pub(super) fn read_document(
         clipped_page,
         stdin_bytes,
         apply_east_asian,
+        json_passthrough,
     } = request;
     let WriterSetup {
         writer,
@@ -156,20 +159,22 @@ pub(super) fn read_document(
             data_dir,
             context,
         );
-        if can_passthrough_json(
-            settings,
-            &from_spec.name,
-            &to_spec.name,
-            reader,
-            writer,
-            reader_options,
-            &raw,
-            standalone,
-            apply_east_asian,
-            capture,
-            loss,
-            post_process,
-        ) {
+        if json_passthrough
+            && can_passthrough_json(
+                settings,
+                &from_spec.name,
+                &to_spec.name,
+                reader,
+                writer,
+                reader_options,
+                &raw,
+                standalone,
+                apply_east_asian,
+                capture,
+                loss,
+                post_process,
+            )
+        {
             let max_depth = context.limits.max_nesting_depth.saturating_mul(2);
             let input_bytes = &raw[0].bytes;
             let body = input_bytes.strip_suffix(b"\n").unwrap_or(input_bytes);
@@ -224,14 +229,36 @@ pub(super) fn read_document(
     }))
 }
 
-/// Applies the metadata and runs the native steps that come before the
-/// filters.
+pub(super) fn resolve_document(
+    job: &Job<'_>,
+    doc: &mut Pandoc,
+    cached: &CachedSteps,
+    file_metadata: &mut Option<weavon::ast::Meta>,
+    reader_options: &ReaderOptions,
+    context: &mut Context,
+) -> Result<()> {
+    let Job {
+        settings, inputs, ..
+    } = *job;
+    let native = settings.native.mode.is_native();
+    if !cached.applied_metadata {
+        apply_metadata(doc, file_metadata.take().unwrap_or_default(), settings);
+        add_citation_metadata(doc, settings);
+        if native {
+            native_steps::apply_native_metadata(doc, &settings.native);
+        }
+    }
+    if native && !cached.expanded_include {
+        native_steps::include(doc, inputs, reader_options, settings, context)?;
+    }
+    Ok(())
+}
+
 pub(super) fn expand_document(
     job: &Job<'_>,
     format: &FormatPlan<'_>,
     doc: &mut Pandoc,
-    cached: &CachedSteps,
-    file_metadata: &mut Option<weavon::ast::Meta>,
+    include_deps: &[weavon::cache::DepDigest],
     reader_options: &ReaderOptions,
     context: &mut Context,
 ) -> Result<()> {
@@ -245,27 +272,19 @@ pub(super) fn expand_document(
     let FormatPlan {
         mode, ref to_spec, ..
     } = *format;
-    if !cached.applied_metadata {
-        apply_metadata(doc, file_metadata.take().unwrap_or_default(), settings);
-        add_citation_metadata(doc, settings);
-    }
     // Transclusion, diagrams, cross-references and the citation lockfile
     // run before the filters, so they come before `--citeproc` (ADR 34
     // items 9, 10 and 11).
     if mode.is_native() {
-        if !cached.applied_metadata {
-            native_steps::apply_native_metadata(doc, &settings.native);
-        }
         native_steps::expand(
             doc,
             inputs,
             reader_options,
             &to_spec.name,
             settings,
-            cached.expanded_include,
             active_cache,
             build_dep_hash,
-            &cached.include_deps,
+            include_deps,
             context,
         )?;
     }

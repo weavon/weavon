@@ -249,6 +249,7 @@ pub(super) fn assemble_book(
         )?;
     }
 
+    note_diagnostics(&context);
     Ok((assembled, extensions, context.media, chapter_anchors))
 }
 
