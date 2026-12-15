@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use weavon_archive::opc::{rels_part_for, resolve_target};
 use weavon_archive::xml::Splice;
 
@@ -234,15 +236,23 @@ pub(super) fn free_number(
     types: &ContentTypes,
     names: impl Fn(u32) -> Vec<String>,
 ) -> EditResult<u32> {
-    let taken = |name: &String| {
-        parts
-            .names()
-            .iter()
-            .any(|known| known.eq_ignore_ascii_case(name))
-            || types.override_of(name).is_some()
-    };
+    let tree = types.part.tree();
+    let overrides = tree
+        .find(Vocab::ContentTypes, "Override")
+        .filter_map(|node| tree.attr(node, "PartName"))
+        .map(|name| name.trim_start_matches('/').to_ascii_lowercase());
+    let taken: HashSet<String> = parts
+        .names()
+        .iter()
+        .map(|name| name.to_ascii_lowercase())
+        .chain(overrides)
+        .collect();
     (1..=u32::MAX)
-        .find(|&number| !names(number).iter().any(taken))
+        .find(|&number| {
+            !names(number)
+                .iter()
+                .any(|name| taken.contains(&name.to_ascii_lowercase()))
+        })
         .ok_or_else(|| unsupported("The package has no free part name"))
 }
 
