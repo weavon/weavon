@@ -18,7 +18,8 @@ const MARGIN: f64 = 16.0;
 const MAX_CANVAS: f64 = 16_384.0;
 /// The font size of a diagram title, in pixels.
 const TITLE_FONT: f64 = 16.0;
-/// The space between a diagram title and the content, in pixels.
+/// The distance from the top of the content to the middle of a diagram
+/// title, in pixels.
 const TITLE_GAP: f64 = 12.0;
 
 /// Appends XML-escaped text (including braces for MDX safety) without `core::fmt`.
