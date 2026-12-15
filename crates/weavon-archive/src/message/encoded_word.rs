@@ -13,16 +13,22 @@ fn word(text: &str) -> Option<Word<'_>> {
     let mut fields = text.strip_prefix("=?")?.splitn(4, '?');
     let (charset, encoding, encoded) = (fields.next()?, fields.next()?, fields.next()?);
     let rest = fields.next()?.strip_prefix('=')?;
-    let charset = charset.split('*').next().unwrap_or(charset);
     let valid = |part: &str| !part.contains(|c: char| c.is_ascii_whitespace());
-    if charset.is_empty() || !valid(charset) || !valid(encoded) {
+    if !valid(charset) || !valid(encoded) {
+        return None;
+    }
+    let charset = charset.split('*').next().unwrap_or(charset);
+    if charset.is_empty() {
         return None;
     }
     let bytes = match encoding {
         "B" | "b" => {
-            transfer::decode(&TransferEncoding::Base64, encoded.as_bytes(), usize::MAX)
-                .ok()?
-                .bytes
+            let decoded =
+                transfer::decode(&TransferEncoding::Base64, encoded.as_bytes(), usize::MAX).ok()?;
+            if decoded.malformed {
+                return None;
+            }
+            decoded.bytes
         }
         "Q" | "q" => q_decode(encoded.as_bytes()),
         _ => return None,

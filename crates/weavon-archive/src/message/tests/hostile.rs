@@ -1,5 +1,5 @@
-use weavon_core::Limits;
 use weavon_core::byte_source::SliceSource;
+use weavon_core::{Limits, Severity};
 
 use super::crlf;
 use crate::message::{Message, MessageError, MessageLimits, MessageWarning};
@@ -363,4 +363,109 @@ fn limits_from_the_restricted_limits_follow_them() {
         MessageLimits::default(),
         MessageLimits::from_limits(&Limits::default())
     );
+}
+
+fn wide_nesting(levels: usize, siblings: usize) -> String {
+    let mut text = "\r\nleaf".to_owned();
+    for level in (0..levels).rev() {
+        let leaves = format!("--b{level}\r\n\r\nx\r\n").repeat(siblings);
+        text = format!(
+            "Content-Type: multipart/mixed; boundary=b{level}\r\n\r\n--b{level}\r\n{text}\r\n{leaves}--b{level}--"
+        );
+    }
+    text
+}
+
+#[test]
+fn queued_sibling_parts_count_toward_the_part_limit() {
+    let limits = MessageLimits {
+        max_parts: 32,
+        max_depth: 16,
+        ..limits()
+    };
+    assert_eq!(
+        error(&wide_nesting(17, 14), limits),
+        MessageError::TooManyParts { limit: 32 }
+    );
+    let deep = MessageLimits {
+        max_depth: usize::MAX,
+        ..limits
+    };
+    assert_eq!(
+        error(&wide_nesting(200, 14), deep),
+        MessageError::TooManyParts { limit: 32 }
+    );
+    let fits = MessageLimits {
+        max_parts: 31,
+        ..limits
+    };
+    assert_eq!(
+        Message::parse(wide_nesting(2, 14).as_bytes(), fits)
+            .unwrap()
+            .parts()
+            .len(),
+        31
+    );
+}
+
+#[test]
+fn an_encapsulated_message_past_the_depth_limit_fails_before_its_body_decodes() {
+    let limits = MessageLimits {
+        max_depth: 0,
+        max_part_bytes: 4,
+        ..limits()
+    };
+    assert_eq!(
+        error(
+            "Content-Type: message/rfc822\r\n\r\nSubject: x\r\n\r\nbody",
+            limits
+        ),
+        MessageError::TooDeep {
+            path: "1".into(),
+            limit: 0
+        }
+    );
+}
+
+#[test]
+fn each_warning_has_a_stable_diagnostic_code_and_a_plain_message() {
+    let path = || "1.2".to_owned();
+    let cases = [
+        (
+            MessageWarning::MalformedHeader { path: path() },
+            "W_MESSAGE_MALFORMED_HEADER",
+        ),
+        (
+            MessageWarning::MissingBoundary { path: path() },
+            "W_MESSAGE_MISSING_BOUNDARY",
+        ),
+        (
+            MessageWarning::MissingCloseDelimiter { path: path() },
+            "W_MESSAGE_MISSING_CLOSE_DELIMITER",
+        ),
+        (
+            MessageWarning::MalformedBase64 { path: path() },
+            "W_MESSAGE_MALFORMED_BASE64",
+        ),
+        (
+            MessageWarning::MalformedQuotedPrintable { path: path() },
+            "W_MESSAGE_MALFORMED_QUOTED_PRINTABLE",
+        ),
+        (
+            MessageWarning::UnknownCharset {
+                path: path(),
+                charset: "x-mac".into(),
+            },
+            "W_MESSAGE_UNKNOWN_CHARSET",
+        ),
+    ];
+    for (warning, code) in cases {
+        assert_eq!(warning.code(), code);
+        let entry = warning.to_diagnostic_entry();
+        let diagnostic = entry.diagnostic();
+        assert_eq!(diagnostic.code, code);
+        assert_eq!(diagnostic.severity, Severity::Warning);
+        assert_eq!(diagnostic.message, warning.to_string());
+        assert!(!diagnostic.message.contains(':'));
+    }
 }

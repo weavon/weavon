@@ -1,5 +1,5 @@
 use super::{crlf, parse};
-use crate::message::{Disposition, MessageWarning};
+use crate::message::{Disposition, MessageWarning, TransferEncoding};
 
 #[test]
 fn a_plain_utf8_message_gives_its_headers_and_text() {
@@ -253,4 +253,109 @@ fn dispositions_decide_which_parts_are_attachments() {
         .collect();
     assert_eq!(attachments, ["1.2", "1.3"]);
     assert_eq!(message.text_body().unwrap().path, "1.4");
+}
+
+#[test]
+fn a_boundary_that_looks_like_an_encoded_word_keeps_its_characters() {
+    let message = parse(&crlf(
+        "Content-Type: multipart/mixed; boundary=\"=?a?q?b?=\"\n\n--=?a?q?b?=\nContent-Disposition: attachment; filename=\"=?utf-8?Q?hello_world.txt?=\"\n\nA\n--=?a?q?b?=--\n",
+    ));
+    assert_eq!(message.content_type().param("boundary"), Some("=?a?q?b?="));
+    let parts = message.parts();
+    assert_eq!(parts.len(), 2);
+    assert_eq!(parts[1].body, b"A");
+    assert_eq!(parts[1].filename.as_deref(), Some("hello world.txt"));
+    assert_eq!(message.warnings(), []);
+}
+
+#[test]
+fn parameters_other_than_file_names_keep_their_encoded_words() {
+    let message = parse(
+        "Content-Type: text/plain; charset=\"=?utf-8?Q?us-ascii?=\"; x-tag=\"=?utf-8?Q?t?=\"\n\nx",
+    );
+    assert_eq!(
+        message.root().charset.as_deref(),
+        Some("=?utf-8?Q?us-ascii?=")
+    );
+    assert_eq!(message.content_type().param("x-tag"), Some("=?utf-8?Q?t?="));
+}
+
+#[test]
+fn comments_in_mime_fields_are_not_part_of_the_values() {
+    let message = parse(&crlf(
+        "Content-Type: multipart/mixed (comment); boundary=b\n\n--b\nContent-Type: text/plain (Plain text); charset=utf-8\nContent-Disposition: attachment (PDF); filename=a.pdf\nContent-Transfer-Encoding: base64 (RFC 2045)\n\naGk=\n--b\nContent-Type: text/plain; charset=utf-8 (note; foo=bar)\n\nx\n--b\nContent-Type: text/plain; (comment) charset=utf-8\n\ny\n--b--\n",
+    ));
+    assert!(message.content_type().is("multipart", "mixed"));
+    let parts = message.parts();
+    assert_eq!(parts.len(), 4);
+    assert!(parts[1].content_type.is("text", "plain"));
+    assert_eq!(parts[1].charset.as_deref(), Some("utf-8"));
+    assert_eq!(parts[1].disposition, Some(Disposition::Attachment));
+    assert_eq!(parts[1].filename.as_deref(), Some("a.pdf"));
+    assert_eq!(parts[1].transfer_encoding, TransferEncoding::Base64);
+    assert_eq!(parts[1].body, b"hi");
+    let charset = [("charset".to_owned(), "utf-8".to_owned())];
+    assert_eq!(parts[2].content_type.params, charset);
+    assert_eq!(parts[3].content_type.params, charset);
+    assert_eq!(message.warnings(), []);
+}
+
+#[test]
+fn comments_nest_and_quoted_strings_keep_their_parentheses() {
+    let message = parse(
+        "Content-Type: text/plain; name=\"a (1).txt\" (outer (inner \\) x=y) z=w); format=flowed\n\nx",
+    );
+    assert_eq!(
+        message.content_type().params,
+        [
+            ("name".to_owned(), "a (1).txt".to_owned()),
+            ("format".to_owned(), "flowed".to_owned())
+        ]
+    );
+}
+
+#[test]
+fn rfc_2231_names_without_a_base_or_with_a_bad_section_number_are_skipped() {
+    let message = parse(
+        "Content-Type: text/plain; *=a; *0=b; charset=utf-8\nContent-Disposition: attachment; filename=plain.txt; filename*00=x; filename*+1=y; filename**=z\n\nx",
+    );
+    assert_eq!(
+        message.content_type().params,
+        [("charset".to_owned(), "utf-8".to_owned())]
+    );
+    assert_eq!(message.root().filename.as_deref(), Some("plain.txt"));
+}
+
+#[test]
+fn a_standalone_extended_value_does_not_join_the_sections() {
+    let message = parse("Content-Disposition: attachment; filename*=utf-8''a; filename*1=b\n\nx");
+    assert_eq!(message.root().filename.as_deref(), Some("a"));
+}
+
+#[test]
+fn only_section_0_names_the_character_set() {
+    let message = parse("Content-Disposition: attachment; filename*1*=it's%20a'test.txt\n\nx");
+    assert_eq!(message.root().filename.as_deref(), Some("it's a'test.txt"));
+    assert_eq!(message.warnings(), []);
+}
+
+#[test]
+fn an_encoded_word_with_space_in_its_character_set_or_bad_base64_stays_as_text() {
+    for text in ["=?utf-8*en bad?Q?hi?=", "=?utf-8?B?!!!?=", "=?utf-8?B?Z?="] {
+        let message = parse(&format!("Subject: {text}\n\n"));
+        assert_eq!(message.subject(), Some(text));
+    }
+}
+
+#[test]
+fn only_spaces_and_tabs_can_come_before_the_colon() {
+    for name in ["Subject\x0c", "Subject\r"] {
+        let message = parse(&format!("{name}: x\n\nbody"));
+        assert_eq!(message.subject(), None, "{name:?}");
+        assert_eq!(
+            message.warnings(),
+            [MessageWarning::MalformedHeader { path: "1".into() }]
+        );
+    }
+    assert_eq!(parse("Subject \t: x\n\n").subject(), Some("x"));
 }

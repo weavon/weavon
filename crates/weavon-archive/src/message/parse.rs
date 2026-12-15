@@ -53,6 +53,18 @@ struct Budget<'l> {
     decoded: usize,
 }
 
+impl Budget<'_> {
+    fn reserve_parts(&mut self, count: usize) -> Result<(), MessageError> {
+        if count > self.limits.max_parts - self.parts {
+            return Err(MessageError::TooManyParts {
+                limit: self.limits.max_parts,
+            });
+        }
+        self.parts += count;
+        Ok(())
+    }
+}
+
 pub(super) fn parse(input: &[u8], limits: &MessageLimits) -> Result<Message, MessageError> {
     let mut budget = Budget {
         limits,
@@ -60,6 +72,7 @@ pub(super) fn parse(input: &[u8], limits: &MessageLimits) -> Result<Message, Mes
         headers: 0,
         decoded: 0,
     };
+    budget.reserve_parts(1)?;
     let mut current = Frame::new(Cow::Borrowed(input), "1".to_owned(), 0, 0);
     let mut parents: Vec<Frame<'_>> = Vec::new();
     loop {
@@ -101,12 +114,6 @@ fn read_part(
 ) -> Result<(Part, Next), MessageError> {
     let limits = budget.limits;
     let path = &pending.path;
-    budget.parts += 1;
-    if budget.parts > limits.max_parts {
-        return Err(MessageError::TooManyParts {
-            limit: limits.max_parts,
-        });
-    }
     let bytes = &source[pending.range.clone()];
     let section = headers::split(bytes, limits, limits.max_headers - budget.headers, path)?;
     budget.headers += section.headers.len();
@@ -126,11 +133,7 @@ fn read_part(
         if pending.depth >= limits.max_depth {
             return Err(too_deep(path, limits));
         }
-        if split.parts.len() > room {
-            return Err(MessageError::TooManyParts {
-                limit: limits.max_parts,
-            });
-        }
+        budget.reserve_parts(split.parts.len())?;
         if !split.closed {
             warnings.push(MessageWarning::MissingCloseDelimiter { path: path.clone() });
         }
@@ -152,11 +155,15 @@ fn read_part(
     if is_multipart {
         warnings.push(MessageWarning::MissingBoundary { path: path.clone() });
     }
-    let decoded = decode(body, &part.transfer_encoding, path, budget, warnings)?;
-    if part.content_type.is("message", "rfc822") {
+    let is_message = part.content_type.is("message", "rfc822");
+    if is_message {
         if pending.depth >= limits.max_depth {
             return Err(too_deep(path, limits));
         }
+        budget.reserve_parts(1)?;
+    }
+    let decoded = decode(body, &part.transfer_encoding, path, budget, warnings)?;
+    if is_message {
         return Ok((part, Next::Nested(decoded)));
     }
     part.body = decoded;
@@ -169,9 +176,11 @@ fn part_from_headers(
     pending: &Pending,
     warnings: &mut Vec<MessageWarning>,
 ) -> Part {
-    let value = |name: &str| headers::find(&headers, name).map(|header| header.raw_value.as_str());
+    let value = |name: &str| {
+        headers::find(&headers, name).map(|header| params::strip_comments(&header.raw_value))
+    };
     let content_type = value("Content-Type")
-        .and_then(|text| ContentType::parse(text, &mut unknown_charsets))
+        .and_then(|text| ContentType::parse(&text, &mut unknown_charsets))
         .unwrap_or_else(|| {
             if pending.in_digest {
                 ContentType::new("message", "rfc822")
@@ -180,7 +189,7 @@ fn part_from_headers(
             }
         });
     let (disposition, disposition_name) = value("Content-Disposition")
-        .map(|text| params::disposition(text, &mut unknown_charsets))
+        .map(|text| params::disposition(&text, &mut unknown_charsets))
         .map_or((None, None), |(kind, name)| (Some(kind), name));
     let filename = disposition_name.or_else(|| content_type.param("name").map(str::to_owned));
     let content_id = value("Content-ID").map(|id| {
@@ -190,7 +199,7 @@ fn part_from_headers(
             .unwrap_or(id)
             .to_owned()
     });
-    let transfer_encoding = TransferEncoding::parse(value("Content-Transfer-Encoding"));
+    let transfer_encoding = TransferEncoding::parse(value("Content-Transfer-Encoding").as_deref());
     let charset = content_type.param("charset").map(str::to_owned);
     if let Some(label) = charset.as_deref().filter(|label| !charset::is_known(label)) {
         unknown_charsets.push(label.to_owned());

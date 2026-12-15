@@ -372,3 +372,46 @@ fn a_failing_source_gives_an_io_error() {
     assert!(matches!(&error, MessageError::Io { detail } if detail.contains("disk gone")));
     assert_eq!(error.code(), "E_IO");
 }
+
+#[test]
+fn a_quoted_printable_equals_sign_at_the_end_of_the_body_stays_with_a_warning() {
+    let message = encoded("quoted-printable", "50%=");
+    assert_eq!(message.root().body, b"50%=");
+    assert_eq!(
+        message.warnings(),
+        [MessageWarning::MalformedQuotedPrintable { path: "1".into() }]
+    );
+}
+
+#[test]
+fn quoted_printable_keeps_form_feeds_and_carriage_returns_at_line_ends() {
+    for text in ["a\x0c\r\nb", "a\r\r\nb"] {
+        let message = encoded("quoted-printable", text);
+        assert_eq!(message.root().body, text.as_bytes(), "{text:?}");
+    }
+}
+
+#[test]
+fn base64_with_stray_or_truncated_padding_gives_a_warning() {
+    for (text, bytes) in [
+        ("Zg=", "f"),
+        ("Zm9v=", "foo"),
+        ("====", ""),
+        ("Zg====", "f"),
+    ] {
+        let message = encoded("base64", text);
+        assert_eq!(message.root().body, bytes.as_bytes(), "{text}");
+        assert_eq!(message.warnings(), malformed_base64(), "{text}");
+    }
+    let message = encoded("base64", "Zg=\r\n=");
+    assert_eq!(message.root().body, b"f");
+    assert!(message.warnings().is_empty());
+}
+
+#[test]
+fn a_close_delimiter_that_ends_the_input_with_a_carriage_return_closes_the_multipart() {
+    let message = parse("Content-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\n\r\nA\r\n--b--\r");
+    assert_eq!(message.parts().len(), 2);
+    assert_eq!(message.parts()[1].body, b"A");
+    assert!(message.warnings().is_empty());
+}

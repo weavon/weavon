@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 use super::transfer::hex;
@@ -12,7 +13,8 @@ pub struct ContentType {
     /// The subtype in lowercase, for example `plain`.
     pub subtype: String,
     /// The parameters in their order. Each name is in lowercase. RFC 2231
-    /// continuations are joined, and each value is decoded.
+    /// sections are joined and decoded. RFC 2047 encoded words are decoded
+    /// only in `name` and `filename`, so a `boundary` keeps its characters.
     pub params: Vec<(String, String)>,
 }
 
@@ -97,8 +99,44 @@ struct Raw<'a> {
     value: String,
 }
 
-/// A token value ends at white space, `;`, or the start of a comment
-/// (RFC 2045 section 5.1).
+/// Removes the comments of a structured field (RFC 2045 section 5.1, RFC 822
+/// section 3.4.3). Comments nest, a backslash quotes the next character, and
+/// each comment becomes a space. Quoted strings stay as they are.
+pub(super) fn strip_comments(text: &str) -> Cow<'_, str> {
+    if !text.contains('(') {
+        return Cow::Borrowed(text);
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut depth = 0usize;
+    let mut quoted = false;
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' if quoted || depth > 0 => {
+                let escaped = chars.next();
+                if depth == 0 {
+                    out.push(c);
+                    out.extend(escaped);
+                }
+            }
+            '"' if depth == 0 => {
+                quoted = !quoted;
+                out.push(c);
+            }
+            '(' if !quoted => {
+                if depth == 0 {
+                    out.push(' ');
+                }
+                depth += 1;
+            }
+            ')' if depth > 0 => depth -= 1,
+            _ if depth > 0 => {}
+            _ => out.push(c),
+        }
+    }
+    Cow::Owned(out)
+}
+
 fn raw_params(text: &str) -> Vec<Raw<'_>> {
     let mut out = Vec::new();
     let mut rest = text;
@@ -118,7 +156,7 @@ fn raw_params(text: &str) -> Vec<Raw<'_>> {
             Some(quoted) => unquote(quoted),
             None => {
                 let end = after_equals
-                    .find(|c: char| c == ';' || c == '(' || c.is_ascii_whitespace())
+                    .find(|c: char| c == ';' || c.is_ascii_whitespace())
                     .unwrap_or(after_equals.len());
                 (after_equals[..end].to_owned(), &after_equals[end..])
             }
@@ -147,8 +185,7 @@ fn unquote(text: &str) -> (String, &str) {
     (value, "")
 }
 
-/// One RFC 2231 piece of a parameter, from `name*`, `name*N`, or `name*N*`.
-struct Piece<'a> {
+struct Section<'a> {
     index: u32,
     extended: bool,
     value: &'a str,
@@ -157,7 +194,59 @@ struct Piece<'a> {
 struct Group<'a> {
     name: String,
     plain: Option<&'a str>,
-    pieces: Vec<Piece<'a>>,
+    extended: Option<&'a str>,
+    sections: Vec<Section<'a>>,
+}
+
+impl Group<'_> {
+    fn into_param(mut self, unknown_charsets: &mut Vec<String>) -> Option<(String, String)> {
+        let value = if let Some(value) = self.extended {
+            let section = Section {
+                index: 0,
+                extended: true,
+                value,
+            };
+            join_sections(&[section], unknown_charsets)
+        } else if !self.sections.is_empty() {
+            self.sections.sort_by_key(|section| section.index);
+            self.sections.dedup_by_key(|section| section.index);
+            join_sections(&self.sections, unknown_charsets)
+        } else if matches!(self.name.as_str(), "name" | "filename") {
+            encoded_word::decode(self.plain?, unknown_charsets)
+        } else {
+            self.plain?.to_owned()
+        };
+        Some((self.name, value))
+    }
+}
+
+enum Form {
+    Plain,
+    Extended,
+    Section { index: u32, extended: bool },
+}
+
+/// Splits a parameter name into its base and its RFC 2231 form. A section
+/// number is `0` or a number without a leading zero.
+fn name_form(name: &str) -> Option<(&str, Form)> {
+    let (base, form) = match name.split_once('*') {
+        None => (name, Form::Plain),
+        Some((base, "")) => (base, Form::Extended),
+        Some((base, suffix)) => {
+            let (number, extended) = match suffix.strip_suffix('*') {
+                Some(number) => (number, true),
+                None => (suffix, false),
+            };
+            let canonical = number == "0" || !number.starts_with('0');
+            if number.is_empty() || !canonical || !number.bytes().all(|byte| byte.is_ascii_digit())
+            {
+                return None;
+            }
+            let index = number.parse().ok()?;
+            (base, Form::Section { index, extended })
+        }
+    };
+    (!base.is_empty()).then_some((base, form))
 }
 
 fn params(text: &str, unknown_charsets: &mut Vec<String>) -> Vec<(String, String)> {
@@ -165,28 +254,8 @@ fn params(text: &str, unknown_charsets: &mut Vec<String>) -> Vec<(String, String
     let mut groups: Vec<Group<'_>> = Vec::new();
     let mut slots: BTreeMap<String, usize> = BTreeMap::new();
     for Raw { name, value } in &raw {
-        let (base, piece) = match name.split_once('*') {
-            None => (*name, None),
-            Some((base, suffix)) => {
-                let (number, extended) = match suffix.strip_suffix('*') {
-                    Some(number) => (number, true),
-                    None => (suffix, suffix.is_empty()),
-                };
-                let index = if number.is_empty() {
-                    Some(0)
-                } else {
-                    number.parse().ok()
-                };
-                let Some(index) = index else { continue };
-                (
-                    base,
-                    Some(Piece {
-                        index,
-                        extended,
-                        value,
-                    }),
-                )
-            }
+        let Some((base, form)) = name_form(name) else {
+            continue;
         };
         let name = base.to_ascii_lowercase();
         let slot = *slots.entry(name.clone()).or_insert(groups.len());
@@ -194,44 +263,43 @@ fn params(text: &str, unknown_charsets: &mut Vec<String>) -> Vec<(String, String
             groups.push(Group {
                 name,
                 plain: None,
-                pieces: Vec::new(),
+                extended: None,
+                sections: Vec::new(),
             });
         }
         let group = &mut groups[slot];
-        match piece {
-            Some(piece) => group.pieces.push(piece),
-            None => {
+        match form {
+            Form::Plain => {
                 group.plain.get_or_insert(value.as_str());
             }
+            Form::Extended => {
+                group.extended.get_or_insert(value.as_str());
+            }
+            Form::Section { index, extended } => group.sections.push(Section {
+                index,
+                extended,
+                value,
+            }),
         }
     }
     groups
         .into_iter()
-        .filter_map(|mut group| {
-            let value = if group.pieces.is_empty() {
-                encoded_word::decode(group.plain?, unknown_charsets)
-            } else {
-                group.pieces.sort_by_key(|piece| piece.index);
-                group.pieces.dedup_by_key(|piece| piece.index);
-                join_pieces(&group.pieces, unknown_charsets)
-            };
-            Some((group.name, value))
-        })
+        .filter_map(|group| group.into_param(unknown_charsets))
         .collect()
 }
 
-/// The first piece, when it is extended, names the character set as
+/// Section 0, when it is extended, names the character set as
 /// `charset'language'` (RFC 2231 section 4.1).
-fn join_pieces(pieces: &[Piece<'_>], unknown_charsets: &mut Vec<String>) -> String {
+fn join_sections(sections: &[Section<'_>], unknown_charsets: &mut Vec<String>) -> String {
     let mut bytes = Vec::new();
     let mut label = None;
-    for (position, piece) in pieces.iter().enumerate() {
-        if !piece.extended {
-            bytes.extend_from_slice(piece.value.as_bytes());
+    for section in sections {
+        if !section.extended {
+            bytes.extend_from_slice(section.value.as_bytes());
             continue;
         }
-        let mut value = piece.value;
-        if position == 0 {
+        let mut value = section.value;
+        if section.index == 0 {
             let mut fields = value.splitn(3, '\'');
             if let (Some(charset), Some(_language), Some(rest)) =
                 (fields.next(), fields.next(), fields.next())

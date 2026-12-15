@@ -137,14 +137,16 @@ pub enum MessageWarning {
         /// The path of the part.
         path: String,
     },
-    /// The base64 body has a character outside the base64 alphabet, or ends
-    /// with an incomplete group.
+    /// The base64 body has a character outside the base64 alphabet, has
+    /// padding other than `==` after 2 characters or `=` after 3 characters
+    /// of a group, or ends with a group of 1 character.
     MalformedBase64 {
         /// The path of the part.
         path: String,
     },
     /// The quoted-printable body has an `=` that two hexadecimal digits or a
-    /// line break do not follow. The `=` stays in the body.
+    /// line break do not follow, also at the end of the body. The `=` stays
+    /// in the body.
     MalformedQuotedPrintable {
         /// The path of the part.
         path: String,
@@ -161,6 +163,27 @@ pub enum MessageWarning {
 }
 
 impl MessageWarning {
+    /// Returns the stable diagnostic code of the warning, with the prefix
+    /// `W_MESSAGE_`.
+    pub fn code(&self) -> &'static str {
+        match self {
+            MessageWarning::MalformedHeader { .. } => "W_MESSAGE_MALFORMED_HEADER",
+            MessageWarning::MissingBoundary { .. } => "W_MESSAGE_MISSING_BOUNDARY",
+            MessageWarning::MissingCloseDelimiter { .. } => "W_MESSAGE_MISSING_CLOSE_DELIMITER",
+            MessageWarning::MalformedBase64 { .. } => "W_MESSAGE_MALFORMED_BASE64",
+            MessageWarning::MalformedQuotedPrintable { .. } => {
+                "W_MESSAGE_MALFORMED_QUOTED_PRINTABLE"
+            }
+            MessageWarning::UnknownCharset { .. } => "W_MESSAGE_UNKNOWN_CHARSET",
+        }
+    }
+
+    /// Returns the warning diagnostic of `docs/adr/0011-errors.md`. It has
+    /// no `loc`, because the parser does not know the path of the input.
+    pub fn to_diagnostic_entry(&self) -> DiagnosticEntry {
+        DiagnosticEntry::from(Diagnostic::warning(self.code(), self.to_string()))
+    }
+
     /// Returns the path of the part.
     pub fn path(&self) -> &str {
         match self {

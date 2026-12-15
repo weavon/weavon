@@ -11,7 +11,9 @@ pub struct Header {
     /// Bytes that are not UTF-8 become U+FFFD.
     pub raw_value: String,
     /// The field body with each fold as one space and each RFC 2047 encoded
-    /// word decoded.
+    /// word decoded. `Content-Type` and `Content-Disposition` keep their
+    /// encoded words, because RFC 2047 section 5 does not allow them in
+    /// parameters.
     pub decoded_value: String,
 }
 
@@ -29,7 +31,7 @@ pub(super) fn line_at(bytes: &[u8], start: usize) -> (&[u8], usize) {
             let line = &rest[..at];
             (line.strip_suffix(b"\r").unwrap_or(line), start + at + 1)
         }
-        None => (rest, bytes.len()),
+        None => (rest.strip_suffix(b"\r").unwrap_or(rest), bytes.len()),
     }
 }
 
@@ -37,11 +39,19 @@ fn is_wsp(byte: u8) -> bool {
     byte == b' ' || byte == b'\t'
 }
 
+pub(super) fn trim_wsp_end(bytes: &[u8]) -> &[u8] {
+    let end = bytes
+        .iter()
+        .rposition(|&byte| !is_wsp(byte))
+        .map_or(0, |at| at + 1);
+    &bytes[..end]
+}
+
 /// White space before the colon is the obsolete syntax of RFC 5322
 /// section 4.5.
 fn field_colon(line: &[u8]) -> Option<usize> {
     let colon = line.iter().position(|&byte| byte == b':')?;
-    let name = line[..colon].trim_ascii_end();
+    let name = trim_wsp_end(&line[..colon]);
     let valid = !name.is_empty() && name.iter().all(|&byte| byte.is_ascii_graphic());
     valid.then_some(colon)
 }
@@ -115,7 +125,7 @@ fn header(field: &Field<'_>, unknown_charsets: &mut Vec<String>) -> Header {
         first,
         folds,
     } = field;
-    let name = String::from_utf8_lossy(first[..*colon].trim_ascii_end()).into_owned();
+    let name = String::from_utf8_lossy(trim_wsp_end(&first[..*colon])).into_owned();
     let value = &first[colon + 1..];
     let mut raw = value.to_vec();
     let mut display = value.trim_ascii().to_vec();
@@ -130,7 +140,15 @@ fn header(field: &Field<'_>, unknown_charsets: &mut Vec<String>) -> Header {
         }
     }
     let raw_value = String::from_utf8_lossy(raw.trim_ascii()).into_owned();
-    let decoded_value = encoded_word::decode(&String::from_utf8_lossy(&display), unknown_charsets);
+    let display = String::from_utf8_lossy(&display);
+    let has_parameters = ["Content-Type", "Content-Disposition"]
+        .iter()
+        .any(|field| field.eq_ignore_ascii_case(&name));
+    let decoded_value = if has_parameters {
+        display.into_owned()
+    } else {
+        encoded_word::decode(&display, unknown_charsets)
+    };
     Header {
         name,
         raw_value,
