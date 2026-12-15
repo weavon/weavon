@@ -1,3 +1,5 @@
+#![cfg(feature = "format-markdown")]
+
 use weavon_ast::{Cell, Row, Table, TableBody};
 use weavon_core::{CompatMode, PureHost, ReaderOptions, default_extensions, render_sarif};
 

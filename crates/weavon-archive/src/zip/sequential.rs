@@ -19,6 +19,9 @@ const LOCAL_LEN: usize = 30;
 const DESCRIPTOR_SIG: [u8; 4] = *b"PK\x07\x08";
 /// The local compressed size that means "see the ZIP64 extra field".
 const ZIP64_SIZE: u32 = u32::MAX;
+/// The highest ZIP version, 2.0, that a central entry may need. The low byte
+/// of the field holds the version (APPNOTE.TXT 4.4.3).
+const MAX_VERSION_NEEDED: u16 = 20;
 
 /// The data range of one local entry.
 struct Local {
@@ -42,17 +45,7 @@ pub(super) fn entries<'a>(
     }
     let mut entries = Vec::new();
     while signature(bytes, pos)? == CENTRAL_SIG {
-        entries.push(central_entry(bytes, &mut pos)?);
-        count_entry(entries.len(), limits)?;
-    }
-    if signature(bytes, pos)? != EOCD_SIG {
-        return Err(ArchiveError::NoCentralDirectory.into());
-    }
-    let comment = usize::from(super::le_u16(bytes, pos + EOCD_LEN - 2).ok_or(not_enough())?);
-    if bytes.len() < pos + EOCD_LEN + comment {
-        return Err(not_enough().into());
-    }
-    for entry in &mut entries {
+        let mut entry = central_entry(bytes, &mut pos)?;
         let offset = entry.header_start;
         let local = usize::try_from(offset)
             .ok()
@@ -66,6 +59,15 @@ pub(super) fn entries<'a>(
         entry.header_start = local.data.start as u64;
         entry.end = local.data.end as u64;
         entry.compressed = local.data.len() as u64;
+        entries.push(entry);
+        count_entry(entries.len(), limits)?;
+    }
+    if signature(bytes, pos)? != EOCD_SIG {
+        return Err(ArchiveError::NoCentralDirectory.into());
+    }
+    let comment = usize::from(super::le_u16(bytes, pos + EOCD_LEN - 2).ok_or(not_enough())?);
+    if bytes.len() < pos + EOCD_LEN + comment {
+        return Err(not_enough().into());
     }
     Ok(entries)
 }
@@ -190,10 +192,17 @@ fn deflate_len(data: &[u8], limits: &ArchiveLimits) -> Result<usize, ArchiveErro
 /// Reads the central entry at `pos` and moves `pos` past it. The
 /// `header_start` of the entry holds the offset of its local entry.
 fn central_entry<'a>(bytes: &'a [u8], pos: &mut usize) -> Result<Entry<'a>, ArchiveOpenError> {
-    let mut fields = Fields::at(bytes, *pos + 8).ok_or(not_enough())?;
+    let mut fields = Fields::at(bytes, *pos + 6).ok_or(not_enough())?;
+    let version = fields.u16().ok_or(not_enough())?;
+    if version & 0xFF > MAX_VERSION_NEEDED {
+        return Err(ArchiveOpenError::Malformed(Malformed::VersionNeeded(
+            version,
+        )));
+    }
+    let flags = fields.u16().ok_or(not_enough())?;
+    let method = fields.u16().ok_or(not_enough())?;
+    check_method(method)?;
     let mut header = || -> Option<_> {
-        let flags = fields.u16()?;
-        let method = fields.u16()?;
         let time = fields.u16()?;
         let date = fields.u16()?;
         fields.take(12)?; // CRC-32, sizes
@@ -205,10 +214,9 @@ fn central_entry<'a>(bytes: &'a [u8], pos: &mut usize) -> Result<Entry<'a>, Arch
         let raw = fields.take(name)?;
         let extra = fields.take(extra)?;
         fields.take(comment)?;
-        Some((flags, method, time, date, offset, raw, extra))
+        Some((time, date, offset, raw, extra))
     };
-    let (flags, method, time, date, offset, raw, extra) = header().ok_or(not_enough())?;
-    check_method(method)?;
+    let (time, date, offset, raw, extra) = header().ok_or(not_enough())?;
     let end = bytes.len() - fields.rest.len();
     let central_header = bytes.get(*pos..end).ok_or(not_enough())?;
     *pos = end;
@@ -227,3 +235,6 @@ fn central_entry<'a>(bytes: &'a [u8], pos: &mut usize) -> Result<Entry<'a>, Arch
         end: 0,
     })
 }
+
+#[cfg(test)]
+mod tests;

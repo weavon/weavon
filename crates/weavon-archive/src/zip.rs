@@ -172,7 +172,11 @@ pub enum ArchiveError {
 /// A fault in the layout that <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> reads. Each display text is the
 /// text of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Malformed {
+    /// A central header needs a ZIP version above 2.0 to extract the entry.
+    /// The value is the whole "version needed to extract" field.
+    VersionNeeded(u16),
     /// A header names a compression method other than stored or deflated.
     UnknownMethod(u16),
     /// A local header holds the ZIP64 compressed size.
@@ -193,6 +197,9 @@ pub enum Malformed {
 impl fmt::Display for Malformed {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Malformed::VersionNeeded(_) => {
+                f.write_str("This archive requires zip >= 2.0 to extract.")
+            }
             Malformed::UnknownMethod(method) => write!(f, "Unknown compression method {method}"),
             Malformed::Zip64 => f.write_str("Can't read ZIP64 archive."),
             Malformed::NoDataAtOffset(offset) => {
@@ -503,7 +510,7 @@ mod tests {
         for entry in entries {
             let data = if entry.method == DEFLATED {
                 let mut data = Vec::new();
-                deflate_into(&mut data, entry.payload).unwrap();
+                deflate_into(&mut data, entry.payload, &mut || false).unwrap();
                 data
             } else {
                 entry.payload.to_vec()

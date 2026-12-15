@@ -1,6 +1,8 @@
 //! Unit tests of the loss model, the target analysis, the Office scan and
 //! the three forms of the report.
 
+#![cfg(feature = "format-markdown")]
+
 use weavon_ast::{Attr, Block, Cell, Format, Inline, Pandoc, Row, Table, TableBody, TableHead};
 use weavon_core::{
     ByteSpan, CompatMode, Context, Diagnostic, DiagnosticFormat, FileId, LogMessage, PureHost,

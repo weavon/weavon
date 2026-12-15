@@ -46,6 +46,7 @@ mod unicode;
 mod tests;
 
 use std::collections::HashSet;
+use std::ops::Range;
 
 use weavon_core::locator::{Loc, Locator, PlainPath};
 use weavon_core::revision::Sha256Digest;
@@ -418,7 +419,8 @@ impl ShieldReport {
 /// report for the same bytes and options on each platform.
 pub fn scan(input: &ShieldInput<'_>, options: &ShieldOptions) -> ShieldReport {
     let mut sink = Sink::new(options);
-    let kinds = detect(input);
+    let archive = zip_span(input.bytes);
+    let kinds = detect(input, archive.is_some());
     let size = u64::try_from(input.bytes.len()).unwrap_or(u64::MAX);
     if size > options.limits.max_input_size {
         sink.incomplete(
@@ -437,7 +439,7 @@ pub fn scan(input: &ShieldInput<'_>, options: &ShieldOptions) -> ShieldReport {
                 DocumentKind::Pdf => {
                     pdf::scan(&mut sink, input.bytes);
                     if !read_as_text {
-                        text_after_pdf(&mut sink, input.bytes);
+                        text_after_pdf(&mut sink, input.bytes, archive.clone());
                     }
                 }
                 DocumentKind::Package => office::scan(&mut sink, input.bytes),
@@ -479,8 +481,8 @@ fn scan_text(sink: &mut Sink<'_>, bytes: &[u8], kind: TextKind, offset: usize) {
 /// Reads the bytes after the last `%%EOF` of a PDF as text. The PDF file
 /// ends at that marker (ISO 32000-1, clause 7.5.5), but a program that reads
 /// the file as HTML or text also reads the bytes after it.
-fn text_after_pdf(sink: &mut Sink<'_>, bytes: &[u8]) {
-    let archive = zip_span(bytes).unwrap_or(bytes.len()..bytes.len());
+fn text_after_pdf(sink: &mut Sink<'_>, bytes: &[u8], archive: Option<Range<usize>>) {
+    let archive = archive.unwrap_or(bytes.len()..bytes.len());
     let last_end = |from: usize, to: usize| {
         bytes
             .get(from..to)?
@@ -517,7 +519,7 @@ fn text_after_pdf(sink: &mut Sink<'_>, bytes: &[u8]) {
 
 /// A ZIP reader finds the archive from its end record in the last 65,557
 /// bytes, so bytes in front of the archive do not stop the reader.
-fn zip_span(bytes: &[u8]) -> Option<std::ops::Range<usize>> {
+fn zip_span(bytes: &[u8]) -> Option<Range<usize>> {
     let read = |at: usize, len: usize| {
         let field = bytes.get(at..at.checked_add(len)?)?;
         let value = field
@@ -642,7 +644,7 @@ impl DocumentKind {
 }
 
 /// Returns each kind that the bytes can be read as, the main kind first.
-fn detect(input: &ShieldInput<'_>) -> Vec<DocumentKind> {
+fn detect(input: &ShieldInput<'_>, has_archive: bool) -> Vec<DocumentKind> {
     let bytes = input.bytes;
     let zip = bytes.starts_with(b"PK\x03\x04") || bytes.starts_with(b"PK\x05\x06");
     let pdf = find(bytes.get(..1024).unwrap_or(bytes), b"%PDF-");
@@ -680,7 +682,7 @@ fn detect(input: &ShieldInput<'_>) -> Vec<DocumentKind> {
             kinds.push(sniffed());
         }
     }
-    if zip_span(bytes).is_some() {
+    if has_archive {
         kinds.push(DocumentKind::Package);
     }
     let mut unique = Vec::with_capacity(kinds.len());
@@ -822,9 +824,14 @@ impl<'a> Sink<'a> {
         snippet: &str,
         message: String,
     ) {
+        if self.truncated {
+            return;
+        }
         let snippet = unicode::sanitize_snippet(snippet);
-        let key = (rule.id, site.part.clone(), site.span, snippet.clone());
-        if self.truncated || self.seen.contains(&key) {
+        if !self
+            .seen
+            .insert((rule.id, site.part.clone(), site.span, snippet.clone()))
+        {
             return;
         }
         if self.findings.len() >= self.options.max_findings {
@@ -840,7 +847,6 @@ impl<'a> Sink<'a> {
             ));
             return;
         }
-        self.seen.insert(key);
         let site = Site {
             part: site
                 .part
