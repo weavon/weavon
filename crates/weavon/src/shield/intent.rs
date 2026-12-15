@@ -1,11 +1,18 @@
 mod patterns;
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
 use super::unicode;
 
 const CUE_WINDOW: usize = 200;
+
+/// The most matches that the scan keeps for one pattern in one text.
+const MAX_MATCHES: usize = 16;
+
+/// The shortest line of base64 data that a wrapped block can have.
+const MIN_WRAPPED_LINE: usize = 8;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Kind {
@@ -135,18 +142,16 @@ pub(crate) fn encoded_directive(text: &str, budget: &mut u64) -> Option<Decoded>
         }
         *budget -= size;
         let decoded = match encoding {
-            "base64" => decode_base64(run),
-            _ => decode_hex(run),
+            "base64" => decode_base64(&run),
+            _ => decode_hex(&run),
         };
-        let Some(decoded) = decoded.and_then(|bytes| String::from_utf8(bytes).ok()) else {
+        let Some(bytes) = decoded else {
             continue;
         };
-        if decoded
+        let decoded: String = String::from_utf8_lossy(&bytes)
             .chars()
-            .any(|c| c.is_control() && !c.is_whitespace())
-        {
-            continue;
-        }
+            .filter(|&c| (!c.is_control() || c.is_whitespace()) && c != char::REPLACEMENT_CHARACTER)
+            .collect();
         if let Some(directive) = hidden_directive(&decoded) {
             return Some(Decoded::Instruction(directive, encoding));
         }
@@ -154,21 +159,82 @@ pub(crate) fn encoded_directive(text: &str, budget: &mut u64) -> Option<Decoded>
     None
 }
 
-fn encoded_runs(text: &str) -> impl Iterator<Item = (&str, &'static str)> {
-    text.split(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '+' | '/' | '=' | '-' | '_')))
-        .filter_map(|run| {
-            let run = run.trim_matches(|c| c == '/' || c == '-' || c == '_');
-            if run.len() >= 24 && run.len() % 2 == 0 && run.bytes().all(|b| b.is_ascii_hexdigit()) {
-                Some((run, "hexadecimal"))
+fn is_base64_byte(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'/' | b'-' | b'_' | b'=')
+}
+
+/// Returns the runs of text that can hold base64 or hexadecimal data. A
+/// block of base64 that wraps at a fixed line width becomes one run, and an
+/// equals sign that is not padding at the end separates two runs, as in
+/// `data=SGVsbG8...`.
+fn encoded_runs(text: &str) -> Vec<(Cow<'_, str>, &'static str)> {
+    let bytes = text.as_bytes();
+    let mut pieces: Vec<(usize, usize)> = Vec::new();
+    let mut start = None;
+    for (index, &byte) in bytes.iter().enumerate() {
+        if is_base64_byte(byte) {
+            start.get_or_insert(index);
+        } else if let Some(begin) = start.take() {
+            pieces.push((begin, index));
+        }
+    }
+    if let Some(begin) = start {
+        pieces.push((begin, bytes.len()));
+    }
+    let mut blocks: Vec<Cow<'_, str>> = Vec::new();
+    let mut index = 0;
+    while let Some(&(first_start, first_end)) = pieces.get(index) {
+        let width = first_end - first_start;
+        let mut last = index;
+        if width >= MIN_WRAPPED_LINE && width % 4 == 0 {
+            while let (Some(&(start, end)), Some(&(next_start, next_end))) =
+                (pieces.get(last), pieces.get(last + 1))
+            {
+                let gap = text.get(end..next_start).unwrap_or("");
+                let wraps = gap.bytes().filter(|&byte| byte == b'\n').count() == 1
+                    && gap.bytes().all(|byte| byte.is_ascii_whitespace());
+                if !wraps || end - start != width || next_end - next_start > width {
+                    break;
+                }
+                last += 1;
+            }
+        }
+        if last > index {
+            let joined: String = pieces
+                .get(index..=last)
+                .unwrap_or_default()
+                .iter()
+                .filter_map(|&(start, end)| text.get(start..end))
+                .collect();
+            blocks.push(Cow::Owned(joined));
+        } else {
+            blocks.push(Cow::Borrowed(
+                text.get(first_start..first_end).unwrap_or(""),
+            ));
+        }
+        index = last + 1;
+    }
+    let mut runs = Vec::new();
+    for block in blocks {
+        for part in block.split('=') {
+            let run = part.trim_matches(|c| c == '/' || c == '-' || c == '_');
+            let encoding = if run.len() >= 24
+                && run.len() % 2 == 0
+                && run.bytes().all(|b| b.is_ascii_hexdigit())
+            {
+                "hexadecimal"
             } else if run.len() >= 20
                 && run.bytes().any(|b| b.is_ascii_lowercase())
                 && run.bytes().any(|b| b.is_ascii_uppercase())
             {
-                Some((run, "base64"))
+                "base64"
             } else {
-                None
-            }
-        })
+                continue;
+            };
+            runs.push((Cow::Owned(run.to_owned()), encoding));
+        }
+    }
+    runs
 }
 
 fn decode_base64(run: &str) -> Option<Vec<u8>> {
@@ -217,10 +283,32 @@ struct Match {
     end: usize,
 }
 
+/// The offsets of one quotation mark in the plain and the folded text, in
+/// increasing order.
+struct Marks {
+    plain: Vec<usize>,
+    folded: Vec<usize>,
+}
+
+impl Marks {
+    /// Tells if an odd count of marks comes before the match, so the match
+    /// is in a quotation.
+    fn odd_before(&self, found: &Match) -> bool {
+        let marks = if found.folded {
+            &self.folded
+        } else {
+            &self.plain
+        };
+        marks.partition_point(|&at| at < found.start) % 2 == 1
+    }
+}
+
 struct Analysis {
     plain: String,
     folded: String,
     matches: Vec<Match>,
+    quotes: Marks,
+    backticks: Marks,
 }
 
 impl Analysis {
@@ -236,7 +324,21 @@ impl Analysis {
             matches.extend(lexicon.matches(&folded, true));
         }
         matches.sort_by_key(|found| (found.start, found.folded));
+        let offsets = |text: &str, mark: char| -> Vec<usize> {
+            text.char_indices()
+                .filter(|&(_, c)| c == mark)
+                .map(|(index, _)| index)
+                .collect()
+        };
         Some(Analysis {
+            quotes: Marks {
+                plain: offsets(&plain, '"'),
+                folded: offsets(&folded, '"'),
+            },
+            backticks: Marks {
+                plain: offsets(&plain, '`'),
+                folded: offsets(&folded, '`'),
+            },
             plain,
             folded,
             matches,
@@ -270,9 +372,7 @@ impl Analysis {
     }
 
     fn quoted(&self, found: &Match) -> bool {
-        let before = self.text(found).get(..found.start).unwrap_or("");
-        let count = |mark: char| before.chars().filter(|&c| c == mark).count();
-        count('"') % 2 == 1 || count('`') % 2 == 1
+        self.quotes.odd_before(found) || self.backticks.odd_before(found)
     }
 
     fn directive(&self, kind: Kind, found: &Match) -> Directive {
@@ -484,7 +584,7 @@ impl Lexicon {
         let hits = self.hits(text);
         let mut found = Vec::new();
         for (pattern, steps) in patterns::all().zip(&self.steps) {
-            if let Some((start, end)) = first_match(&hits, steps, pattern.gap) {
+            for (start, end) in pattern_matches(&hits, steps, pattern.gap) {
                 found.push(Match {
                     kind: pattern.kind,
                     folded,
@@ -513,14 +613,23 @@ fn word_script(c: char) -> Option<WordScript> {
     }
 }
 
-fn first_match(
+/// Returns up to [`MAX_MATCHES`] matches of a pattern that do not overlap,
+/// in the order of the text.
+fn pattern_matches(
     hits: &[(usize, usize, u16)],
     steps: &[Vec<u16>],
     gap: usize,
-) -> Option<(usize, usize)> {
-    let (first, rest) = steps.split_first()?;
+) -> Vec<(usize, usize)> {
+    let mut found = Vec::new();
+    let Some((first, rest)) = steps.split_first() else {
+        return found;
+    };
+    let mut free = 0;
     'start: for &(start, end, id) in hits {
-        if first.binary_search(&id).is_err() {
+        if found.len() >= MAX_MATCHES {
+            break;
+        }
+        if start < free || first.binary_search(&id).is_err() {
             continue;
         }
         let mut end = end;
@@ -537,9 +646,10 @@ fn first_match(
                 None => continue 'start,
             }
         }
-        return Some((start, end));
+        found.push((start, end));
+        free = end;
     }
-    None
+    found
 }
 
 #[cfg(test)]

@@ -261,8 +261,8 @@ impl Page {
         }
         if image.is_some() {
             pdf.add(stream(
-                "/Type /XObject /Subtype /Image /Width 2 /Height 2 /ColorSpace /DeviceGray /BitsPerComponent 8 ",
-                &[0x20, 0xE0, 0xE0, 0x20],
+                "/Type /XObject /Subtype /Image /Width 32 /Height 32 /ColorSpace /DeviceGray /BitsPerComponent 8 ",
+                &[0x80; 32 * 32],
                 false,
             ));
         }

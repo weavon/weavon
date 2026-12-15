@@ -732,9 +732,13 @@ fn diagnostics_carry_the_code_and_the_fix_of_each_finding() {
             let entry = finding.to_diagnostic_entry();
             assert_eq!(entry.diagnostic().code, finding.code);
             assert_eq!(listed.diagnostic().code, finding.code);
-            let fix = entry.fix().expect("the diagnostic has a fix");
-            assert!(!fix.text.is_empty());
-            assert_eq!(fix.text, finding.fix);
+            if finding.code == INCOMPLETE {
+                assert!(entry.fix().is_none(), "an unread part has no fix");
+            } else {
+                let fix = entry.fix().expect("the diagnostic has a fix");
+                assert!(!fix.text.is_empty());
+                assert_eq!(fix.text, finding.fix);
+            }
             assert!(
                 [
                     "W_SHIELD_INJECTION",

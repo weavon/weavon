@@ -56,6 +56,10 @@ pub(super) fn scan(sink: &mut Sink<'_>, package: &mut Package<'_>) {
                         media_type: item
                             .attr_unqualified("media-type")
                             .unwrap_or("")
+                            .split(';')
+                            .next()
+                            .unwrap_or("")
+                            .trim()
                             .to_ascii_lowercase(),
                         scripted: item
                             .attr_unqualified("properties")

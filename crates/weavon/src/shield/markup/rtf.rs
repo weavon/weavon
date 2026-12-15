@@ -8,8 +8,6 @@ const SKIP: &[&str] = &[
     "fonttbl",
     "stylesheet",
     "pict",
-    "object",
-    "objdata",
     "themedata",
     "colorschememapping",
     "datastore",
@@ -101,8 +99,8 @@ pub(super) fn scan(sink: &mut Sink<'_>, text: &str, base: &Site) {
         sink,
         base,
         text,
-        colors: vec![Rgb::new(0.0, 0.0, 0.0)],
-        color_parts: [0; 3],
+        colors: vec![None],
+        color_parts: None,
         stack: Vec::new(),
         state: State {
             destination: Destination::Text,
@@ -116,6 +114,7 @@ pub(super) fn scan(sink: &mut Sink<'_>, text: &str, base: &Site) {
         skip: 0,
         high_surrogate: None,
         too_deep: false,
+        has_object: false,
     };
     reader.read();
     reader.flush();
@@ -125,8 +124,9 @@ struct Reader<'s, 'o, 'b, 't> {
     sink: &'s mut Sink<'o>,
     base: &'b Site,
     text: &'t str,
-    colors: Vec<Rgb>,
-    color_parts: [u8; 3],
+    /// The color table. `None` is the automatic color.
+    colors: Vec<Option<Rgb>>,
+    color_parts: Option<[u8; 3]>,
     stack: Vec<State>,
     state: State,
     run: Option<Run>,
@@ -134,6 +134,7 @@ struct Reader<'s, 'o, 'b, 't> {
     skip: usize,
     high_surrogate: Option<u16>,
     too_deep: bool,
+    has_object: bool,
 }
 
 impl Reader<'_, '_, '_, '_> {
@@ -276,7 +277,7 @@ impl Reader<'_, '_, '_, '_> {
             "rquote" => self.character(at, end, '\u{2019}', false),
             "ldblquote" => self.character(at, end, '\u{201C}', false),
             "rdblquote" => self.character(at, end, '\u{201D}', false),
-            "v" | "webhidden" => self.state.hidden = flag,
+            "v" | "webhidden" | "deleted" => self.state.hidden = flag,
             word if word == RESET_CHARACTERS => self.state.reset_characters(),
             "fs" => self.state.size = u32::try_from(index).unwrap_or(24),
             "cf" => self.state.color = index,
@@ -284,7 +285,7 @@ impl Reader<'_, '_, '_, '_> {
             "colortbl" => {
                 self.state.destination = Destination::ColorTable;
                 self.colors.clear();
-                self.color_parts = [0; 3];
+                self.color_parts = None;
             }
             "red" | "green" | "blue" if self.state.destination == Destination::ColorTable => {
                 let slot = match name {
@@ -292,12 +293,26 @@ impl Reader<'_, '_, '_, '_> {
                     "green" => 1,
                     _ => 2,
                 };
-                if let Some(part) = self.color_parts.get_mut(slot) {
+                if let Some(part) = self.color_parts.get_or_insert([0; 3]).get_mut(slot) {
                     *part = u8::try_from(index).unwrap_or(255);
                 }
             }
             "annotation" => self.state.destination = Destination::Annotation,
             "fldinst" => self.state.destination = Destination::Field,
+            "shpinst" => {}
+            "shptxt" if self.state.destination != Destination::Skip => {
+                self.state.destination = Destination::Text;
+            }
+            "object" | "objdata" => {
+                self.state.destination = Destination::Skip;
+                if !self.has_object {
+                    self.has_object = true;
+                    self.sink.incomplete(
+                        &self.base.sub(at, end),
+                        "The RTF file has an embedded object, and the scan does not read embedded objects.".to_owned(),
+                    );
+                }
+            }
             _ if SKIP.contains(&name) => self.state.destination = Destination::Skip,
             _ if INFO.contains(&name) && self.state.destination != Destination::Skip => {
                 self.state.destination = Destination::Info;
@@ -332,13 +347,14 @@ impl Reader<'_, '_, '_, '_> {
             Destination::Skip => return,
             Destination::ColorTable => {
                 if c == ';' {
-                    let [red, green, blue] = self.color_parts;
-                    self.colors.push(Rgb::new(
-                        f32::from(red) / 255.0,
-                        f32::from(green) / 255.0,
-                        f32::from(blue) / 255.0,
-                    ));
-                    self.color_parts = [0; 3];
+                    let color = self.color_parts.take().map(|[red, green, blue]| {
+                        Rgb::new(
+                            f32::from(red) / 255.0,
+                            f32::from(green) / 255.0,
+                            f32::from(blue) / 255.0,
+                        )
+                    });
+                    self.colors.push(color);
                 }
                 return;
             }
@@ -368,14 +384,19 @@ impl Reader<'_, '_, '_, '_> {
     }
 
     fn hides(&self) -> bool {
-        let color = self.colors.get(self.state.color).copied();
+        let color = self.colors.get(self.state.color).copied().flatten();
         let background = match self.state.background {
             0 => Rgb::WHITE,
-            index => self.colors.get(index).copied().unwrap_or(Rgb::WHITE),
+            index => self
+                .colors
+                .get(index)
+                .copied()
+                .flatten()
+                .unwrap_or(Rgb::WHITE),
         };
         self.state.hidden
             || self.state.size <= 3
-            || (self.state.color != 0 && color.is_some_and(|color| color.hides_on(background)))
+            || color.is_some_and(|color| color.hides_on(background))
     }
 
     fn flush(&mut self) {

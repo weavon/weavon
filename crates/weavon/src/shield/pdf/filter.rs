@@ -24,17 +24,45 @@ impl std::fmt::Display for FilterError {
 }
 
 pub(super) fn decode(name: &str, data: &[u8], limit: u64) -> Result<Vec<u8>, FilterError> {
-    let out = match name {
-        "FlateDecode" | "Fl" => inflate(data, limit)?,
-        "ASCIIHexDecode" | "AHx" => ascii_hex(data),
-        "ASCII85Decode" | "A85" => ascii85(data)?,
-        "RunLengthDecode" | "RL" => run_length(data),
-        other => return Err(FilterError::Unsupported(other.to_owned())),
+    let mut out = Output {
+        bytes: Vec::new(),
+        limit: usize::try_from(limit).unwrap_or(usize::MAX),
     };
-    if u64::try_from(out.len()).unwrap_or(u64::MAX) > limit {
-        return Err(FilterError::TooLarge);
+    match name {
+        "FlateDecode" | "Fl" => return inflate(data, limit),
+        "ASCIIHexDecode" | "AHx" => ascii_hex(data, &mut out)?,
+        "ASCII85Decode" | "A85" => ascii85(data, &mut out)?,
+        "RunLengthDecode" | "RL" => run_length(data, &mut out)?,
+        other => return Err(FilterError::Unsupported(other.to_owned())),
     }
-    Ok(out)
+    Ok(out.bytes)
+}
+
+/// The decoded bytes of a filter.
+struct Output {
+    bytes: Vec<u8>,
+    limit: usize,
+}
+
+impl Output {
+    fn room(&self, count: usize) -> Result<(), FilterError> {
+        if self.bytes.len().saturating_add(count) > self.limit {
+            return Err(FilterError::TooLarge);
+        }
+        Ok(())
+    }
+
+    fn extend(&mut self, more: &[u8]) -> Result<(), FilterError> {
+        self.room(more.len())?;
+        self.bytes.extend_from_slice(more);
+        Ok(())
+    }
+
+    fn repeat(&mut self, byte: u8, count: usize) -> Result<(), FilterError> {
+        self.room(count)?;
+        self.bytes.extend(std::iter::repeat_n(byte, count));
+        Ok(())
+    }
 }
 
 fn inflate(data: &[u8], limit: u64) -> Result<Vec<u8>, FilterError> {
@@ -43,24 +71,33 @@ fn inflate(data: &[u8], limit: u64) -> Result<Vec<u8>, FilterError> {
         .take(limit.saturating_add(1))
         .read_to_end(&mut out)
         .map_err(|_| FilterError::Corrupt("FlateDecode"))?;
+    if u64::try_from(out.len()).unwrap_or(u64::MAX) > limit {
+        return Err(FilterError::TooLarge);
+    }
     Ok(out)
 }
 
-fn ascii_hex(data: &[u8]) -> Vec<u8> {
-    let digits: Vec<u8> = data
-        .iter()
-        .take_while(|&&byte| byte != b'>')
-        .filter_map(|&byte| char::from(byte).to_digit(16))
-        .filter_map(|digit| u8::try_from(digit).ok())
-        .collect();
-    digits
-        .chunks(2)
-        .map(|pair| pair.first().copied().unwrap_or(0) * 16 + pair.get(1).copied().unwrap_or(0))
-        .collect()
+fn ascii_hex(data: &[u8], out: &mut Output) -> Result<(), FilterError> {
+    let mut high = None;
+    for byte in data.iter().take_while(|&&byte| byte != b'>') {
+        let Some(digit) = char::from(*byte)
+            .to_digit(16)
+            .and_then(|digit| u8::try_from(digit).ok())
+        else {
+            continue;
+        };
+        match high.take() {
+            Some(high) => out.extend(&[high * 16 + digit])?,
+            None => high = Some(digit),
+        }
+    }
+    if let Some(high) = high {
+        out.extend(&[high * 16])?;
+    }
+    Ok(())
 }
 
-fn ascii85(data: &[u8]) -> Result<Vec<u8>, FilterError> {
-    let mut out = Vec::new();
+fn ascii85(data: &[u8], out: &mut Output) -> Result<(), FilterError> {
     let mut group = [0u8; 5];
     let mut count = 0;
     let mut bytes = data.iter().copied();
@@ -70,14 +107,14 @@ fn ascii85(data: &[u8]) -> Result<Vec<u8>, FilterError> {
     for byte in bytes {
         match byte {
             b'~' => break,
-            b'z' if count == 0 => out.extend_from_slice(&[0; 4]),
+            b'z' if count == 0 => out.extend(&[0; 4])?,
             b'!'..=b'u' => {
                 if let Some(slot) = group.get_mut(count) {
                     *slot = byte - b'!';
                 }
                 count += 1;
                 if count == 5 {
-                    out.extend_from_slice(&ascii85_group(&group)?);
+                    out.extend(&ascii85_group(&group)?)?;
                     count = 0;
                 }
             }
@@ -90,9 +127,9 @@ fn ascii85(data: &[u8]) -> Result<Vec<u8>, FilterError> {
             *slot = 84;
         }
         let decoded = ascii85_group(&group)?;
-        out.extend_from_slice(decoded.get(..count - 1).unwrap_or(&[]));
+        out.extend(decoded.get(..count - 1).unwrap_or(&[]))?;
     }
-    Ok(out)
+    Ok(())
 }
 
 fn ascii85_group(group: &[u8; 5]) -> Result<[u8; 4], FilterError> {
@@ -105,8 +142,7 @@ fn ascii85_group(group: &[u8; 5]) -> Result<[u8; 4], FilterError> {
     Ok(value.to_be_bytes())
 }
 
-fn run_length(data: &[u8]) -> Vec<u8> {
-    let mut out = Vec::new();
+fn run_length(data: &[u8], out: &mut Output) -> Result<(), FilterError> {
     let mut index = 0;
     while let Some(&length) = data.get(index) {
         index += 1;
@@ -114,16 +150,16 @@ fn run_length(data: &[u8]) -> Vec<u8> {
             128 => break,
             0..=127 => {
                 let end = index + usize::from(length) + 1;
-                out.extend_from_slice(data.get(index..end.min(data.len())).unwrap_or(&[]));
+                out.extend(data.get(index..end.min(data.len())).unwrap_or(&[]))?;
                 index = end;
             }
             _ => {
                 if let Some(&byte) = data.get(index) {
-                    out.extend(std::iter::repeat_n(byte, 257 - usize::from(length)));
+                    out.repeat(byte, 257 - usize::from(length))?;
                 }
                 index += 1;
             }
         }
     }
-    out
+    Ok(())
 }

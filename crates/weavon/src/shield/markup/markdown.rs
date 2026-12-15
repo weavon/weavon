@@ -4,8 +4,10 @@ use crate::shield::{Sink, Site};
 use super::css::Sheet;
 use super::{check_url, html, lines_with_offsets, mask};
 
+use std::collections::{HashMap, HashSet};
+
 pub(super) fn scan(sink: &mut Sink<'_>, text: &str, base: &Site) {
-    let code = code_ranges(text);
+    let code = code_ranges(text, metadata_end(text).unwrap_or(0));
     for &(start, end) in &code {
         if let Some(code_text) = text.get(start..end) {
             sink.code_text(&base.sub(start, end), code_text);
@@ -30,14 +32,33 @@ pub(super) fn scan(sink: &mut Sink<'_>, text: &str, base: &Site) {
     );
 }
 
-fn code_ranges(text: &str) -> Vec<(usize, usize)> {
+/// Returns the code blocks and code spans. A fence line in the metadata
+/// block, which ends at `metadata`, or in an HTML comment block does not
+/// open a code block (CommonMark 0.31, clauses 4.5 and 4.6).
+fn code_ranges(text: &str, metadata: usize) -> Vec<(usize, usize)> {
     let mut ranges = Vec::new();
     let mut fence: Option<(usize, char, usize)> = None;
     let mut outside = Vec::new();
     let mut outside_start = 0;
+    let mut comment = false;
     for (offset, line) in lines_with_offsets(text) {
         let indent = line.len() - line.trim_start_matches(' ').len();
         let content = line.get(indent..).unwrap_or("").trim_end();
+        if offset < metadata {
+            continue;
+        }
+        if fence.is_none() {
+            if comment {
+                comment = !content.contains("-->");
+                continue;
+            }
+            if indent <= 3
+                && let Some(rest) = content.strip_prefix("<!--")
+            {
+                comment = !rest.contains("-->");
+                continue;
+            }
+        }
         let marker = content.chars().next().filter(|&c| c == '`' || c == '~');
         let run = marker.map_or(0, |c| content.chars().take_while(|&d| d == c).count());
         match fence {
@@ -128,7 +149,41 @@ fn metadata_end(text: &str) -> Option<usize> {
     None
 }
 
+fn label_key(label: &str) -> String {
+    label
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
+}
+
+/// Returns the labels that an image uses, as in `![alt][label]`,
+/// `![label][]` and `![label]`.
+fn image_labels(text: &str) -> HashSet<String> {
+    let bytes = text.as_bytes();
+    let (mut alts, mut references) = (Closers::default(), Closers::default());
+    let mut labels = HashSet::new();
+    for (at, _) in text.match_indices("![") {
+        let Some(alt_end) = alts
+            .find(bytes, at + 2, b"]\n")
+            .filter(|&end| bytes.get(end) == Some(&b']'))
+        else {
+            continue;
+        };
+        let alt = text.get(at + 2..alt_end).unwrap_or("");
+        let reference = (bytes.get(alt_end + 1) == Some(&b'['))
+            .then(|| references.find(bytes, alt_end + 2, b"]\n"))
+            .flatten()
+            .filter(|&end| bytes.get(end) == Some(&b']'))
+            .and_then(|end| text.get(alt_end + 2..end))
+            .filter(|reference| !reference.trim().is_empty());
+        labels.insert(label_key(reference.unwrap_or(alt)));
+    }
+    labels
+}
+
 fn definitions(sink: &mut Sink<'_>, text: &str, base: &Site, hidden: &mut Vec<(usize, usize)>) {
+    let images = image_labels(text);
     for (offset, line) in lines_with_offsets(text) {
         let indent = line.len() - line.trim_start_matches(' ').len();
         let Some(rest) = line.get(indent..).and_then(|rest| rest.strip_prefix('[')) else {
@@ -164,7 +219,7 @@ fn definitions(sink: &mut Sink<'_>, text: &str, base: &Site, hidden: &mut Vec<(u
             &site,
             destination,
             "address of a Markdown link reference",
-            false,
+            images.contains(&label_key(label)),
         );
         hidden.push((offset, end));
     }
@@ -177,13 +232,16 @@ struct Inline {
 }
 
 fn links(sink: &mut Sink<'_>, text: &str, base: &Site, hidden: &mut Vec<(usize, usize)>) {
+    let opens = bracket_pairs(text);
+    let mut closers = Closers::default();
     let mut at = 0;
     while let Some(offset) = text.get(at..).and_then(|rest| rest.find("](")) {
         let close = at + offset;
         at = close + 2;
-        let (Some(open), Some(inline)) =
-            (matching_open(text, close), parse_inline(text, close + 2))
-        else {
+        let Some(&open) = opens.get(&close) else {
+            continue;
+        };
+        let Some(inline) = parse_inline(text, close + 2, &mut closers) else {
             continue;
         };
         at = inline.end;
@@ -221,24 +279,67 @@ fn links(sink: &mut Sink<'_>, text: &str, base: &Site, hidden: &mut Vec<(usize, 
     }
 }
 
-fn matching_open(text: &str, close: usize) -> Option<usize> {
-    let before = text.get(..close)?;
-    let mut depth = 0usize;
-    let mut previous_newline = false;
-    for (index, c) in before.char_indices().rev() {
+/// Maps each `]` to the `[` that it closes. A blank line closes each open
+/// bracket, because a link text cannot span paragraphs.
+fn bracket_pairs(text: &str) -> HashMap<usize, usize> {
+    let mut pairs = HashMap::new();
+    let mut open = Vec::new();
+    let mut blank = true;
+    for (index, c) in text.char_indices() {
         match c {
-            ']' => depth += 1,
-            '[' if depth == 0 => return Some(index),
-            '[' => depth -= 1,
-            '\n' if previous_newline => return None,
+            '[' => open.push(index),
+            ']' => {
+                if let Some(start) = open.pop() {
+                    pairs.insert(index, start);
+                }
+            }
+            '\n' if blank => open.clear(),
             _ => {}
         }
-        previous_newline = c == '\n' || (previous_newline && c.is_whitespace());
+        if c == '\n' {
+            blank = true;
+        } else if !c.is_whitespace() {
+            blank = false;
+        }
     }
-    None
+    pairs
 }
 
-fn parse_inline(text: &str, from: usize) -> Option<Inline> {
+/// The result of the last search for each closing byte of a link title or
+/// a link destination. The searches start at increasing offsets, so a
+/// search that starts before the last result can reuse it.
+#[derive(Default)]
+struct Closers {
+    last: HashMap<&'static [u8], (usize, Option<usize>)>,
+}
+
+impl Closers {
+    fn find(&mut self, bytes: &[u8], from: usize, needles: &'static [u8]) -> Option<usize> {
+        let (limit, beyond) = match self.last.get(needles) {
+            Some(&(start, found)) if start <= from && found.is_none_or(|found| found >= from) => {
+                return found;
+            }
+            Some(&(start, found)) if from < start => (start, found),
+            _ => (bytes.len(), None),
+        };
+        let mut at = from;
+        let found = loop {
+            match bytes.get(at) {
+                _ if at >= limit => break beyond,
+                None => break None,
+                Some(b'\\') => at += 2,
+                Some(byte) if needles.contains(byte) => break Some(at),
+                Some(_) => at += 1,
+            }
+        };
+        self.last.insert(needles, (from, found));
+        found
+    }
+}
+
+const MAX_DESTINATION_PARENTHESES: usize = 32;
+
+fn parse_inline(text: &str, from: usize, closers: &mut Closers) -> Option<Inline> {
     let bytes = text.as_bytes();
     let skip = |mut at: usize| {
         while bytes
@@ -251,14 +352,19 @@ fn parse_inline(text: &str, from: usize) -> Option<Inline> {
     };
     let start = skip(from);
     let (destination, mut at) = if bytes.get(start) == Some(&b'<') {
-        let end = start + 1 + text.get(start + 1..)?.find(['>', '\n'])?;
+        let end = closers.find(bytes, start + 1, b">\n")?;
+        if bytes.get(end) != Some(&b'>') {
+            return None;
+        }
         ((start + 1, end), end + 1)
     } else {
         let mut depth = 0usize;
         let mut end = start;
         while let Some(&b) = bytes.get(end) {
             match b {
+                b'(' if depth == MAX_DESTINATION_PARENTHESES => return None,
                 b'(' => depth += 1,
+                b'\\' => end += 1,
                 b')' if depth == 0 => break,
                 b')' => depth -= 1,
                 b' ' | b'\t' | b'\n' | b'\r' => break,
@@ -271,9 +377,13 @@ fn parse_inline(text: &str, from: usize) -> Option<Inline> {
     at = skip(at);
     let mut title = None;
     if let Some(&quote) = bytes.get(at).filter(|b| matches!(b, b'"' | b'\'' | b'(')) {
-        let closer = if quote == b'(' { b')' } else { quote };
+        let closer: &'static [u8] = match quote {
+            b'(' => b")",
+            b'"' => b"\"",
+            _ => b"'",
+        };
         let body = at + 1;
-        let end = body + bytes.get(body..)?.iter().position(|&b| b == closer)?;
+        let end = closers.find(bytes, body, closer)?;
         title = Some((body, end));
         at = skip(end + 1);
     }

@@ -1,8 +1,10 @@
+use std::collections::HashMap;
+
 use crate::shield::color::{Rgb, Shade};
 use crate::shield::rules::{self, Rule};
-use crate::shield::{Sink, Site};
+use crate::shield::{ShieldSeverity, Sink, Site};
 
-use super::css::Sheet;
+use super::css::{Element, Sheet, Style};
 use super::{check_url, decode_entities};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -137,36 +139,62 @@ impl<'t> Tokens<'t> {
     }
 
     fn find_ci(&self, from: usize, needle: &str) -> Option<usize> {
-        let rest = self.text.get(from..)?;
-        let lower = rest.to_ascii_lowercase();
-        lower.find(needle).map(|offset| from + offset)
+        let needle = needle.as_bytes();
+        self.text
+            .as_bytes()
+            .get(from..)?
+            .windows(needle.len())
+            .position(|window| window.eq_ignore_ascii_case(needle))
+            .map(|offset| from + offset)
     }
+}
+
+/// The result of one step of the tokenizer.
+enum Step<'t> {
+    Token(Token<'t>),
+    /// A declaration or a processing instruction, which gives no token.
+    Skip,
+    Done,
 }
 
 impl<'t> Iterator for Tokens<'t> {
     type Item = Token<'t>;
 
     fn next(&mut self) -> Option<Token<'t>> {
+        loop {
+            match self.step() {
+                Step::Token(token) => return Some(token),
+                Step::Skip => {}
+                Step::Done => return None,
+            }
+        }
+    }
+}
+
+impl<'t> Tokens<'t> {
+    fn step(&mut self) -> Step<'t> {
         let text = self.text;
         let start = self.at;
         if start >= text.len() {
-            return None;
+            return Step::Done;
         }
         if let Some(name) = self.raw_until.take() {
             let end = self
                 .find_ci(start, &format!("</{name}"))
                 .unwrap_or(text.len());
             self.at = end;
-            return Some(Token::Text {
+            return Step::Token(Token::Text {
                 start,
                 raw: text.get(start..end).unwrap_or(""),
             });
         }
-        let rest = text.get(start..)?;
+        let Some(rest) = text.get(start..) else {
+            return Step::Done;
+        };
         if !rest.starts_with('<') {
             let end = self.find_from(start, "<").unwrap_or(text.len());
             self.at = end;
-            return Some(Token::Text {
+            return Step::Token(Token::Text {
                 start,
                 raw: text.get(start..end).unwrap_or(""),
             });
@@ -178,7 +206,7 @@ impl<'t> Iterator for Tokens<'t> {
                 None => (text.len(), text.len()),
             };
             self.at = end;
-            return Some(Token::Comment {
+            return Step::Token(Token::Comment {
                 start,
                 end,
                 body: text.get(body_start..body_end).unwrap_or(""),
@@ -191,7 +219,7 @@ impl<'t> Iterator for Tokens<'t> {
                 None => (text.len(), text.len()),
             };
             self.at = end;
-            return Some(Token::Text {
+            return Step::Token(Token::Text {
                 start: body_start,
                 raw: text.get(body_start..body_end).unwrap_or(""),
             });
@@ -201,18 +229,18 @@ impl<'t> Iterator for Tokens<'t> {
             self.at = self
                 .find_from(start, ">")
                 .map_or(text.len(), |close| close + 1);
-            return self.next();
+            return Step::Skip;
         }
         if second == b'/' && rest.as_bytes().get(2).is_some_and(u8::is_ascii_alphabetic) {
             let close = self.find_from(start, ">").unwrap_or(text.len());
             let name = tag_name(text.get(start + 2..close).unwrap_or(""));
             self.at = (close + 1).min(text.len());
-            return Some(Token::End { name });
+            return Step::Token(Token::End { name });
         }
         if !second.is_ascii_alphabetic() {
             let end = self.find_from(start + 1, "<").unwrap_or(text.len());
             self.at = end;
-            return Some(Token::Text {
+            return Step::Token(Token::Text {
                 start,
                 raw: text.get(start..end).unwrap_or(""),
             });
@@ -222,7 +250,7 @@ impl<'t> Iterator for Tokens<'t> {
         if RAW_TEXT.contains(&tag.name.as_str()) {
             self.raw_until = Some(tag.name.clone());
         }
-        Some(Token::Start(tag))
+        Step::Token(Token::Start(tag))
     }
 }
 
@@ -310,10 +338,12 @@ fn parse_tag(text: &str, start: usize) -> Tag<'_> {
     }
 }
 
+/// One open element, with the text color and the background that it gives
+/// its content.
 struct Frame {
     name: String,
-    background: Option<Shade>,
-    color: Option<Rgb>,
+    background: Shade,
+    color: Rgb,
 }
 
 struct Hidden {
@@ -330,14 +360,37 @@ struct Block {
     text: String,
 }
 
+/// The deepest nesting of elements that the scan follows.
+const MAX_DEPTH: usize = 512;
+
+/// The number of style rules that the scan tests for all elements of one
+/// document together.
+const CSS_BUDGET: usize = 1 << 22;
+
+/// The start tags that close an open element of the same group, because
+/// the end tag of that element is optional (HTML, clause 13.1.2.4).
+const IMPLIED_ENDS: &[(&str, &[&str])] = &[
+    ("li", &["li"]),
+    ("dt", &["dt", "dd"]),
+    ("dd", &["dt", "dd"]),
+    ("option", &["option"]),
+    ("tr", &["tr", "td", "th"]),
+    ("td", &["td", "th"]),
+    ("th", &["td", "th"]),
+];
+
 struct Walker<'s, 'o, 'b> {
     sink: &'s mut Sink<'o>,
     base: &'b Site,
     mode: Mode,
     sheet: Sheet,
     stack: Vec<Frame>,
+    open: HashMap<String, usize>,
     hidden: Option<Hidden>,
     block: Block,
+    script: bool,
+    css_budget: usize,
+    too_deep: bool,
 }
 
 pub(crate) fn scan(sink: &mut Sink<'_>, text: &str, mode: Mode, sheet: &Sheet, base: &Site) {
@@ -356,14 +409,25 @@ pub(crate) fn scan(sink: &mut Sink<'_>, text: &str, mode: Mode, sheet: &Sheet, b
         own.add(text.get(body_start..body_end).unwrap_or(""));
         from = body_end;
     }
+    if own.incomplete {
+        sink.incomplete(
+            base,
+            "The style sheet nests its rules too deep, so the scan did not read the deepest rules."
+                .to_owned(),
+        );
+    }
     let mut walker = Walker {
         sink,
         base,
         mode,
         sheet: own,
         stack: Vec::new(),
+        open: HashMap::new(),
         hidden: None,
         block: Block::default(),
+        script: false,
+        css_budget: CSS_BUDGET,
+        too_deep: false,
     };
     let tokens = Tokens {
         text,
@@ -405,7 +469,14 @@ impl Walker<'_, '_, '_> {
     fn text(&mut self, start: usize, raw: &str) {
         let parent = self.stack.last().map(|frame| frame.name.as_str());
         match parent {
-            Some("script" | "style" | "xmp") => {
+            Some("script") => {
+                if self.script && !raw.trim().is_empty() {
+                    self.active_script(start, start + raw.len(), raw);
+                }
+                self.check_hidden(&rules::HTML_HIDDEN, start, start + raw.len(), raw);
+                return;
+            }
+            Some("style" | "xmp") => {
                 self.check_hidden(&rules::HTML_HIDDEN, start, start + raw.len(), raw);
                 return;
             }
@@ -440,6 +511,16 @@ impl Walker<'_, '_, '_> {
         }
     }
 
+    fn active_script(&mut self, start: usize, end: usize, snippet: &str) {
+        self.sink.push(
+            &rules::HTML_ACTIVE,
+            ShieldSeverity::Medium,
+            &self.base.sub(start, end),
+            snippet,
+            "The page has a script that runs when a browser opens it.".to_owned(),
+        );
+    }
+
     fn push_visible(&mut self, start: usize, end: usize, text: &str) {
         if self.block.start.is_none() {
             self.block.start = Some(start);
@@ -469,10 +550,18 @@ impl Walker<'_, '_, '_> {
     }
 
     fn end(&mut self, name: &str) {
-        let Some(position) = self.stack.iter().rposition(|frame| frame.name == name) else {
+        if self.open.get(name).is_none_or(|&count| count == 0) {
             return;
-        };
-        self.stack.truncate(position);
+        }
+        while let Some(frame) = self.stack.pop() {
+            if let Some(count) = self.open.get_mut(&frame.name) {
+                *count -= 1;
+            }
+            if frame.name == name {
+                break;
+            }
+        }
+        let position = self.stack.len();
         if self
             .hidden
             .as_ref()
@@ -485,57 +574,123 @@ impl Walker<'_, '_, '_> {
         }
     }
 
-    fn background(&self) -> Option<Rgb> {
-        self.stack
+    fn close_implied(&mut self, name: &str) {
+        let top = self.stack.last().map(|frame| frame.name.clone());
+        let Some(top) = top else {
+            return;
+        };
+        let implied = IMPLIED_ENDS
             .iter()
-            .rev()
-            .find_map(|frame| frame.background)
-            .map_or(Some(Rgb::WHITE), Shade::known)
+            .any(|(start, closes)| *start == name && closes.contains(&top.as_str()));
+        let paragraph = top == "p" && BLOCKS.contains(&name) && !matches!(name, "br" | "hr");
+        if implied || paragraph {
+            self.end(&top);
+        }
+    }
+
+    fn style(&mut self, tag: &Tag<'_>) -> Style {
+        let decoded: Vec<(&str, String)> = tag
+            .attributes
+            .iter()
+            .map(|attribute| (attribute.name.as_str(), decode_entities(attribute.value)))
+            .collect();
+        let attributes: Vec<(&str, &str)> = decoded
+            .iter()
+            .map(|(name, value)| (*name, value.as_str()))
+            .collect();
+        let value = |name: &str| {
+            attributes
+                .iter()
+                .find(|(known, _)| *known == name)
+                .map(|(_, value)| *value)
+        };
+        let classes: Vec<&str> = value("class")
+            .map(|value| value.split_whitespace().collect())
+            .unwrap_or_default();
+        let element = Element {
+            tag: &tag.name,
+            id: value("id"),
+            classes: &classes,
+            attributes: &attributes,
+        };
+        let mut style = if self.css_budget == 0 {
+            Style::default()
+        } else {
+            match self.sheet.style_of(&element, &mut self.css_budget) {
+                Some(style) => style,
+                None => {
+                    self.css_budget = 0;
+                    self.sink.incomplete(
+                        self.base,
+                        "The page has more style rules for its elements than the scan tests, so the scan did not test the rest.".to_owned(),
+                    );
+                    Style::default()
+                }
+            }
+        };
+        if let Some(inline) = value("style") {
+            style.add(inline);
+        }
+        style
     }
 
     fn start(&mut self, tag: &Tag<'_>) {
+        self.close_implied(&tag.name);
         if BLOCKS.contains(&tag.name.as_str()) {
             self.flush();
         }
         self.attributes(tag);
+        if tag.name == "script" {
+            self.script = executable_script(tag);
+            if self.script && tag.attribute("src").is_some() {
+                self.active_script(tag.start, tag.end, tag.attribute("src").unwrap_or(""));
+            }
+        }
         if VOID.contains(&tag.name.as_str()) {
             return;
         }
-        let classes: Vec<&str> = tag
-            .attribute("class")
-            .map(|value| value.split_whitespace().collect())
-            .unwrap_or_default();
-        let mut style = self
-            .sheet
-            .style_of(&tag.name, tag.attribute("id"), &classes);
-        if let Some(inline) = tag.attribute("style") {
-            style.add(&decode_entities(inline));
+        if self.stack.len() >= MAX_DEPTH {
+            if !self.too_deep {
+                self.too_deep = true;
+                self.sink.incomplete(
+                    &self.base.sub(tag.start, tag.end),
+                    format!(
+                        "The elements nest more than {MAX_DEPTH} levels deep, so the scan did not read the style of the deeper elements."
+                    ),
+                );
+            }
+            return;
         }
-        let background = style.background();
-        let color = style.color();
-        let frame = Frame {
+        let style = self.style(tag);
+        let own_background = style.background();
+        let own_color = style.color();
+        let parent = self.stack.last();
+        let parent_background = parent.map_or(Shade::Known(Rgb::WHITE), |frame| frame.background);
+        let background = match (own_background, parent_background) {
+            (Some(Shade::Known(color)), Shade::Known(under)) => Shade::Known(color.over(under)),
+            (Some(shade), _) => shade,
+            (None, inherited) => inherited,
+        };
+        let color = own_color
+            .or(parent.map(|frame| frame.color))
+            .unwrap_or(Rgb::new(0.0, 0.0, 0.0));
+        *self.open.entry(tag.name.clone()).or_insert(0) += 1;
+        self.stack.push(Frame {
             name: tag.name.clone(),
             background,
             color,
-        };
-        self.stack.push(frame);
+        });
         if self.hidden.is_some() {
             return;
         }
-        let text_color = self
-            .stack
-            .iter()
-            .rev()
-            .find_map(|frame| frame.color)
-            .unwrap_or(Rgb::new(0.0, 0.0, 0.0));
-        let hidden_by_color = (color.is_some() || background.is_some())
-            && self
-                .background()
-                .is_some_and(|background| text_color.hides_on(background));
+        let hidden_by_color = (own_color.is_some() || own_background.is_some())
+            && background
+                .known()
+                .is_some_and(|background| color.hides_on(background));
+        let decoded = |name: &str| tag.attribute(name).map(decode_entities);
         let hidden_by_markup = tag.attribute("hidden").is_some()
-            || tag
-                .attribute("aria-hidden")
-                .is_some_and(|value| value.eq_ignore_ascii_case("true"))
+            || decoded("aria-hidden")
+                .is_some_and(|value| value.trim().eq_ignore_ascii_case("true"))
             || matches!(tag.name.as_str(), "template" | "noscript");
         if style.hides().is_some() || hidden_by_color || hidden_by_markup {
             self.flush();
@@ -552,12 +707,24 @@ impl Walker<'_, '_, '_> {
         let hidden_input = tag.name == "input"
             && tag
                 .attribute("type")
-                .is_some_and(|kind| kind.eq_ignore_ascii_case("hidden"));
+                .is_some_and(|kind| decode_entities(kind).trim().eq_ignore_ascii_case("hidden"));
         for attribute in &tag.attributes {
             let name = attribute.name.as_str();
             let site = self
                 .base
                 .sub(attribute.start, attribute.start + attribute.value.len());
+            if name.len() > 2 && name.starts_with("on") && !attribute.value.trim().is_empty() {
+                self.sink.push(
+                    &rules::HTML_ACTIVE,
+                    ShieldSeverity::Medium,
+                    &site,
+                    attribute.value,
+                    format!(
+                        "The {name} attribute of a {} element runs a script.",
+                        tag.name
+                    ),
+                );
+            }
             let rule = if tag.name == "meta" && name == "content" {
                 Some(&rules::HTML_META)
             } else if TEXT_ATTRIBUTES.contains(&name)
@@ -593,4 +760,36 @@ impl Walker<'_, '_, '_> {
         let owner = format!("{name} attribute of a {} element", tag.name);
         check_url(self.sink, site, url, &owner, loads);
     }
+}
+
+/// Returns `true` when a browser runs the script element. A browser runs a
+/// script with no type, a JavaScript type or the type `module` (HTML,
+/// clause 4.12.1). A data block, such as `application/ld+json`, does not run.
+fn executable_script(tag: &Tag<'_>) -> bool {
+    let Some(kind) = tag.attribute("type") else {
+        return true;
+    };
+    let kind = decode_entities(kind).trim().to_ascii_lowercase();
+    let essence = kind.split(';').next().unwrap_or("").trim();
+    essence.is_empty()
+        || essence == "module"
+        || matches!(
+            essence,
+            "text/javascript"
+                | "application/javascript"
+                | "application/ecmascript"
+                | "application/x-ecmascript"
+                | "application/x-javascript"
+                | "text/ecmascript"
+                | "text/javascript1.0"
+                | "text/javascript1.1"
+                | "text/javascript1.2"
+                | "text/javascript1.3"
+                | "text/javascript1.4"
+                | "text/javascript1.5"
+                | "text/jscript"
+                | "text/livescript"
+                | "text/x-ecmascript"
+                | "text/x-javascript"
+        )
 }

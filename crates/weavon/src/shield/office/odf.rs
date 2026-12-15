@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use weavon_archive::xml::XmlElement;
 
@@ -11,6 +11,7 @@ use super::package::{Package, leaves, macro_part, paragraph_text};
 #[derive(Debug, Clone, Copy, Default)]
 struct TextStyle {
     hidden: Option<bool>,
+    hidden_table: Option<bool>,
     tiny: Option<bool>,
     color: Option<Rgb>,
     background: Option<Rgb>,
@@ -20,6 +21,7 @@ impl TextStyle {
     fn over(self, base: TextStyle) -> TextStyle {
         TextStyle {
             hidden: self.hidden.or(base.hidden),
+            hidden_table: self.hidden_table.or(base.hidden_table),
             tiny: self.tiny.or(base.tiny),
             color: self.color.or(base.color),
             background: self.background.or(base.background),
@@ -34,6 +36,11 @@ impl TextStyle {
                 .filter(|value| *value != "transparent")
                 .and_then(parse_css);
             out.background = out.background.or(background);
+            if properties.name.local == "table-properties"
+                && let Some(display) = properties.attr_local("display")
+            {
+                out.hidden_table = Some(display == "false");
+            }
             if properties.name.local != "text-properties" {
                 continue;
             }
@@ -51,30 +58,35 @@ impl TextStyle {
     }
 }
 
+/// The largest size of each unit that a reader cannot read.
+const TINY: [(&str, f32); 7] = [
+    ("pt", 1.5),
+    ("px", 2.0),
+    ("pc", 0.125),
+    ("mm", 0.53),
+    ("cm", 0.053),
+    ("in", 0.021),
+    ("%", 15.0),
+];
+
 fn tiny(size: &str) -> bool {
-    let size = size.trim();
-    let digits = size
-        .find(|c: char| c.is_ascii_alphabetic() || c == '%')
-        .unwrap_or(size.len());
-    let Ok(value) = size.get(..digits).unwrap_or("").parse::<f32>() else {
-        return false;
-    };
-    let limit = match size.get(digits..).unwrap_or("") {
-        "pt" | "" => 1.5,
-        "px" => 2.0,
-        "mm" => 0.53,
-        "cm" => 0.053,
-        "in" => 0.021,
-        "%" => 15.0,
-        _ => return false,
-    };
-    value <= limit
+    let size = size.trim().to_ascii_lowercase();
+    let (number, limit) = TINY
+        .iter()
+        .find_map(|&(unit, limit)| size.strip_suffix(unit).map(|number| (number, limit)))
+        .unwrap_or((size.as_str(), 1.5));
+    number
+        .trim()
+        .parse::<f32>()
+        .is_ok_and(|value| value <= limit)
 }
 
 #[derive(Default)]
 struct Styles {
-    styles: HashMap<String, (Option<String>, TextStyle)>,
+    own: HashMap<String, (Option<String>, TextStyle)>,
+    resolved: HashMap<String, TextStyle>,
     page: Option<Rgb>,
+    too_deep: bool,
 }
 
 impl Styles {
@@ -91,24 +103,40 @@ impl Styles {
                 }
                 if let Some(name) = style.attr_local("name") {
                     let parent = style.attr_local("parent-style-name").map(str::to_owned);
-                    self.styles
+                    self.own
                         .insert(name.to_owned(), (parent, TextStyle::read(style)));
                 }
             }
         }
     }
 
-    fn resolve(&self, name: Option<&str>) -> TextStyle {
-        let mut style = TextStyle::default();
-        let mut next = name.map(str::to_owned);
-        for _ in 0..8 {
-            let Some((parent, own)) = next.as_deref().and_then(|name| self.styles.get(name)) else {
-                break;
-            };
-            style = style.over(*own);
-            next.clone_from(parent);
+    fn resolve_parents(&mut self, max_depth: usize) {
+        for name in self.own.keys() {
+            let mut style = TextStyle::default();
+            let mut visited = HashSet::new();
+            let mut next = Some(name.as_str());
+            while let Some(current) = next {
+                if !visited.insert(current) {
+                    break;
+                }
+                if visited.len() > max_depth {
+                    self.too_deep = true;
+                    break;
+                }
+                let Some((parent, own)) = self.own.get(current) else {
+                    break;
+                };
+                style = style.over(*own);
+                next = parent.as_deref();
+            }
+            self.resolved.insert(name.clone(), style);
         }
-        style
+    }
+
+    fn resolve(&self, name: Option<&str>) -> TextStyle {
+        name.and_then(|name| self.resolved.get(name))
+            .copied()
+            .unwrap_or_default()
     }
 }
 
@@ -129,24 +157,29 @@ struct Walker<'s, 'o> {
 }
 
 pub(super) fn scan(sink: &mut Sink<'_>, package: &mut Package<'_>) {
-    let mut styles = Styles::default();
-    for name in ["styles.xml", "content.xml"] {
+    let mut parts = Vec::new();
+    for name in ["content.xml", "styles.xml"] {
         if package.has(name)
             && let Some(root) = package.xml(sink, name)
         {
-            styles.add(&root);
+            parts.push((name, root));
         }
     }
-    for name in ["content.xml", "styles.xml"] {
-        if !package.has(name) {
-            continue;
-        }
-        let Some(root) = package.xml(sink, name) else {
-            continue;
-        };
+    let mut styles = Styles::default();
+    for (_, root) in parts.iter().rev() {
+        styles.add(root);
+    }
+    styles.resolve_parents(sink.options.limits.max_nesting_depth);
+    if styles.too_deep {
+        sink.incomplete(
+            &Site::part("styles.xml"),
+            "The style chain is longer than the nesting limit, so the scan did not read the oldest styles.".to_owned(),
+        );
+    }
+    for (name, root) in &parts {
         let mut walker = Walker {
             sink: &mut *sink,
-            site: Site::part(name),
+            site: Site::part(*name),
             styles: &styles,
             visible: String::new(),
             hidden: String::new(),
@@ -156,10 +189,12 @@ pub(super) fn scan(sink: &mut Sink<'_>, package: &mut Package<'_>) {
             background: styles.page,
             ..TextStyle::default()
         };
-        for child in root
-            .elements()
-            .filter(|child| matches!(child.name.local.as_str(), "body" | "master-styles"))
-        {
+        for child in root.elements().filter(|child| {
+            matches!(
+                child.name.local.as_str(),
+                "body" | "master-styles" | "scripts"
+            )
+        }) {
             walker.walk(child, base, Channel::Visible);
         }
         walker.flush();
@@ -169,9 +204,9 @@ pub(super) fn scan(sink: &mut Sink<'_>, package: &mut Package<'_>) {
     {
         leaves(sink, &rules::OFFICE_META, &Site::part("meta.xml"), &root);
     }
-    let names = package.names("", "");
-    for name in names {
-        if (name.starts_with("Basic/") || name.starts_with("Scripts/")) && !name.ends_with('/') {
+    for name in package.names("", "") {
+        let key = name.to_ascii_lowercase();
+        if (key.starts_with("basic/") || key.starts_with("scripts/")) && !key.ends_with('/') {
             macro_part(sink, &name, "a macro or a script", ShieldSeverity::High);
         }
     }
@@ -194,7 +229,22 @@ impl Walker<'_, '_> {
         let style = own.over(style);
         let local = element.name.local.as_str();
         match local {
-            "automatic-styles" | "styles" | "font-face-decls" | "scripts" | "forms" => {}
+            "automatic-styles" | "styles" | "font-face-decls" | "forms" => {}
+            "scripts" | "event-listeners" => {
+                if element.elements().any(|child| {
+                    !child.all_text().trim().is_empty()
+                        || child.elements().next().is_some()
+                        || !child.attrs.is_empty()
+                }) {
+                    self.sink.push(
+                        &rules::OFFICE_MACRO,
+                        ShieldSeverity::High,
+                        &self.site,
+                        local,
+                        "The document holds a script or an event macro, which can run code when a program opens it.".to_owned(),
+                    );
+                }
+            }
             "annotation" | "tracked-changes" => {
                 let text = paragraph_text(element);
                 self.check(&rules::OFFICE_COMMENT, &text);
@@ -216,9 +266,10 @@ impl Walker<'_, '_> {
             "tab" => self.push(style, channel, "\t"),
             "line-break" => self.push(style, channel, "\n"),
             _ => {
-                let hidden_section = element
-                    .attr_local("display")
-                    .is_some_and(|display| display == "none")
+                let hidden_section = own.hidden_table == Some(true)
+                    || element
+                        .attr_local("display")
+                        .is_some_and(|display| display == "none")
                     || element
                         .attr_local("visibility")
                         .is_some_and(|value| matches!(value, "collapse" | "filter" | "hidden"));

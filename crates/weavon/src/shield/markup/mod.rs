@@ -348,18 +348,12 @@ pub(crate) fn decode_entities(raw: &str) -> String {
     while let Some(amp) = rest.find('&') {
         out.push_str(rest.get(..amp).unwrap_or(""));
         let after = rest.get(amp + 1..).unwrap_or("");
-        let end = after
-            .char_indices()
-            .take(34)
-            .find(|&(_, c)| c == ';')
-            .map(|(index, _)| index);
-        let decoded = end.and_then(|end| entity(after.get(..end).unwrap_or("")));
-        match (decoded, end) {
-            (Some(c), Some(end)) => {
+        match reference(after) {
+            Some((c, used)) => {
                 out.push(c);
-                rest = after.get(end + 1..).unwrap_or("");
+                rest = after.get(used..).unwrap_or("");
             }
-            _ => {
+            None => {
                 out.push('&');
                 rest = after;
             }
@@ -369,14 +363,64 @@ pub(crate) fn decode_entities(raw: &str) -> String {
     out
 }
 
-fn entity(name: &str) -> Option<char> {
-    if let Some(number) = name.strip_prefix('#') {
-        let value = match number.strip_prefix(['x', 'X']) {
-            Some(hex) => u32::from_str_radix(hex, 16).ok()?,
-            None => number.parse::<u32>().ok()?,
+const LEGACY: &[&str] = &[
+    "amp", "lt", "gt", "quot", "nbsp", "shy", "copy", "reg", "laquo", "raquo", "pound", "yen",
+    "sect", "deg", "middot", "times",
+];
+
+const MAX_NAME: usize = 32;
+
+fn reference(text: &str) -> Option<(char, usize)> {
+    let bytes = text.as_bytes();
+    if let Some(number) = text.strip_prefix('#') {
+        let (radix, digits_start) = match number.as_bytes().first() {
+            Some(b'x' | b'X') => (16, 2),
+            _ => (10, 1),
         };
-        return char::from_u32(value);
+        let digits = text
+            .get(digits_start..)?
+            .chars()
+            .take_while(|c| c.is_digit(radix))
+            .count();
+        if digits == 0 {
+            return None;
+        }
+        let end = digits_start + digits;
+        let value = text
+            .get(digits_start..end)?
+            .chars()
+            .filter_map(|c| c.to_digit(radix))
+            .fold(0u32, |value, digit| {
+                value.saturating_mul(radix).saturating_add(digit)
+            });
+        let used = end + usize::from(bytes.get(end) == Some(&b';'));
+        return Some((code_point(value), used));
     }
+    let len = bytes
+        .iter()
+        .take(MAX_NAME)
+        .take_while(|b| b.is_ascii_alphanumeric())
+        .count();
+    let name = text.get(..len)?;
+    match bytes.get(len) {
+        Some(b';') => named(name).map(|c| (c, len + 1)),
+        Some(b'=') => None,
+        _ if LEGACY.contains(&name) => named(name).map(|c| (c, len)),
+        _ => None,
+    }
+}
+
+fn code_point(value: u32) -> char {
+    match value {
+        0 => char::REPLACEMENT_CHARACTER,
+        0x80..=0x9F => {
+            u8::try_from(value).map_or(char::REPLACEMENT_CHARACTER, crate::shield::windows_1252)
+        }
+        _ => char::from_u32(value).unwrap_or(char::REPLACEMENT_CHARACTER),
+    }
+}
+
+fn named(name: &str) -> Option<char> {
     let c = match name {
         "amp" => '&',
         "lt" => '<',
@@ -409,6 +453,45 @@ fn entity(name: &str) -> Option<char> {
         "middot" => '·',
         "bull" => '•',
         "times" => '×',
+        "colon" => ':',
+        "semi" => ';',
+        "comma" => ',',
+        "period" => '.',
+        "sol" => '/',
+        "bsol" => '\\',
+        "lpar" => '(',
+        "rpar" => ')',
+        "lsqb" | "lbrack" => '[',
+        "rsqb" | "rbrack" => ']',
+        "lcub" | "lbrace" => '{',
+        "rcub" | "rbrace" => '}',
+        "excl" => '!',
+        "quest" => '?',
+        "num" => '#',
+        "percnt" => '%',
+        "equals" => '=',
+        "plus" => '+',
+        "ast" | "midast" => '*',
+        "commat" => '@',
+        "dollar" => '$',
+        "lowbar" | "UnderBar" => '_',
+        "grave" | "DiacriticalGrave" => '`',
+        "Hat" => '^',
+        "verbar" | "vert" | "VerticalLine" => '|',
+        "Tab" => '\t',
+        "NewLine" => '\n',
+        "ensp" => '\u{2002}',
+        "emsp" => '\u{2003}',
+        "thinsp" => '\u{2009}',
+        "ZeroWidthSpace" => '\u{200B}',
+        "NoBreak" => '\u{2060}',
+        "NegativeVeryThinSpace"
+        | "NegativeThinSpace"
+        | "NegativeMediumSpace"
+        | "NegativeThickSpace" => '\u{200B}',
+        "InvisibleTimes" | "it" => '\u{2062}',
+        "InvisibleComma" | "ic" => '\u{2063}',
+        "ApplyFunction" | "af" => '\u{2061}',
         _ => return None,
     };
     Some(c)

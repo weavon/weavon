@@ -172,14 +172,18 @@ fn boundary_token(content: &str, meta: &EnvelopeMeta) -> String {
 }
 
 fn contains_ignore_case(content: &str, token: &str) -> bool {
-    content.contains(token) || content.to_ascii_lowercase().contains(token)
+    !token.is_empty()
+        && content
+            .as_bytes()
+            .windows(token.len())
+            .any(|window| window.eq_ignore_ascii_case(token.as_bytes()))
 }
 
 fn quote_attribute(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
     for c in value.chars() {
         match c {
-            '"' | '\\' | '<' | '>' => {
+            '"' | '\\' | '<' | '>' | '\u{2028}' | '\u{2029}' => {
                 let _ = write!(out, "\\u{{{:X}}}", u32::from(c));
             }
             c if c.is_control() || super::unicode::is_invisible(c) => {

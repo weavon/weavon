@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+use std::fmt::Write as _;
 use std::ops::RangeInclusive;
 
 use super::ShieldSeverity;
@@ -40,6 +42,20 @@ pub(crate) fn is_invisible(c: char) -> bool {
 
 const SNIPPET_CHARS: usize = 200;
 
+fn is_unsafe_in_a_terminal(c: char) -> bool {
+    c.is_control()
+        || is_invisible(c)
+        || matches!(c, '\u{2028}' | '\u{2029}' | '\u{FFF9}'..='\u{FFFB}')
+}
+
+fn push_escaped(out: &mut String, c: char) {
+    if is_unsafe_in_a_terminal(c) {
+        let _ = write!(out, "\\u{{{:X}}}", u32::from(c));
+    } else {
+        out.push(c);
+    }
+}
+
 pub(crate) fn sanitize_snippet(text: &str) -> String {
     let mut out = String::new();
     for (count, c) in text.chars().enumerate() {
@@ -47,19 +63,34 @@ pub(crate) fn sanitize_snippet(text: &str) -> String {
             out.push_str("...");
             break;
         }
-        if c.is_control() || is_invisible(c) || matches!(c, '\u{2028}' | '\u{2029}') {
-            out.push_str(&format!("\\u{{{:X}}}", u32::from(c)));
-        } else {
-            out.push(c);
-        }
+        push_escaped(&mut out, c);
     }
     out
 }
 
-pub(crate) fn scan(text: &str) -> Vec<Hit> {
+pub(crate) fn escape_text(text: &str) -> Cow<'_, str> {
+    if !text.chars().any(is_unsafe_in_a_terminal) {
+        return Cow::Borrowed(text);
+    }
+    let mut out = String::with_capacity(text.len() + 8);
+    for c in text.chars() {
+        push_escaped(&mut out, c);
+    }
+    Cow::Owned(out)
+}
+
+pub(crate) struct Scan {
+    pub(crate) hits: Vec<Hit>,
+    pub(crate) truncated: bool,
+}
+
+pub(crate) fn scan(text: &str) -> Scan {
     let mut hits = Vec::new();
     if text.is_ascii() {
-        return hits;
+        return Scan {
+            hits,
+            truncated: false,
+        };
     }
     let mut line_start = 0;
     for line in text.split_inclusive(['\n', '\u{2029}']) {
@@ -76,20 +107,25 @@ pub(crate) fn scan(text: &str) -> Vec<Hit> {
                     .char_indices()
                     .map(|(offset, c)| (base + offset, c))
                     .collect();
+                let rtl = chars.iter().any(|&(_, c)| is_rtl_letter(c));
                 tags(&chars, &mut hits);
                 selectors(&chars, &mut hits);
-                zero_width(&chars, &mut hits);
-                bidi(&chars, &mut hits);
+                hidden_marks(&chars, rtl, &mut hits);
+                bidi(&chars, rtl, &mut hits);
             }
             if hits.len() >= MAX_HITS {
+                let truncated = hits.len() > MAX_HITS || line_start + chunk_end < text.len();
                 hits.truncate(MAX_HITS);
-                return hits;
+                return Scan { hits, truncated };
             }
             chunk_start = chunk_end;
         }
         line_start += line.len();
     }
-    hits
+    Scan {
+        hits,
+        truncated: false,
+    }
 }
 
 fn end_of(chars: &[(usize, char)], index: usize) -> usize {
@@ -102,8 +138,11 @@ fn is_tag(c: char) -> bool {
     ('\u{E0000}'..='\u{E007F}').contains(&c)
 }
 
+const FLAG_CHAIN: usize = 16;
+
 fn tags(chars: &[(usize, char)], hits: &mut Vec<Hit>) {
     let mut index = 0;
+    let mut flags = Vec::new();
     while index < chars.len() {
         if !is_tag(chars[index].1) {
             index += 1;
@@ -119,6 +158,7 @@ fn tags(chars: &[(usize, char)], hits: &mut Vec<Hit>) {
             .and_then(|before| chars.get(before))
             .is_some_and(|&(_, c)| c == '\u{1F3F4}');
         if flag_base && is_flag_tag_sequence(&run) {
+            flags.push((start, index - 1));
             continue;
         }
         let decoded: String = run
@@ -142,17 +182,35 @@ fn tags(chars: &[(usize, char)], hits: &mut Vec<Hit>) {
             ),
         });
     }
+    if let (Some(&(first, _)), Some(&(_, last))) = (flags.first(), flags.last())
+        && flags.len() >= FLAG_CHAIN
+    {
+        hits.push(Hit {
+            rule: &rules::UNI_TAG,
+            severity: ShieldSeverity::Medium,
+            start: chars[first].0,
+            end: end_of(chars, last),
+            snippet: format!("{} subdivision flags", flags.len()),
+            message: format!(
+                "The line has {} subdivision flags, and their order can hide data in tag characters.",
+                flags.len()
+            ),
+        });
+    }
 }
 
 fn is_flag_tag_sequence(run: &[char]) -> bool {
-    let Some((&last, letters)) = run.split_last() else {
+    const SUBDIVISIONS: [&str; 3] = ["gbeng", "gbsct", "gbwls"];
+    let Some((&'\u{E007F}', letters)) = run.split_last() else {
         return false;
     };
-    last == '\u{E007F}'
-        && (2..=7).contains(&letters.len())
-        && letters
-            .iter()
-            .all(|&c| matches!(c, '\u{E0030}'..='\u{E0039}' | '\u{E0061}'..='\u{E007A}'))
+    SUBDIVISIONS.iter().any(|flag| {
+        flag.len() == letters.len()
+            && flag
+                .bytes()
+                .zip(letters)
+                .all(|(ascii, &tag)| u32::from(tag) == 0xE0000 + u32::from(ascii))
+    })
 }
 
 fn selector_value(c: char) -> Option<u8> {
@@ -315,23 +373,57 @@ fn is_unspaced_script(c: char) -> bool {
     in_blocks(UNSPACED_SCRIPTS, c)
 }
 
-fn is_zero_width(c: char) -> bool {
+fn is_hidden_mark(c: char) -> bool {
     matches!(
         c,
-        '\u{200B}'..='\u{200D}' | '\u{2060}'..='\u{2064}' | '\u{034F}' | '\u{180E}' | '\u{FEFF}'
+        '\u{200B}'..='\u{200F}'
+            | '\u{2060}'..='\u{2064}'
+            | '\u{00AD}'
+            | '\u{034F}'
+            | '\u{061C}'
+            | '\u{115F}'
+            | '\u{1160}'
+            | '\u{180E}'
+            | '\u{3164}'
+            | '\u{FEFF}'
+            | '\u{FFA0}'
     )
 }
 
-fn zero_width_is_normal(chars: &[(usize, char)], index: usize) -> bool {
+fn is_hangul(c: char) -> bool {
+    matches!(
+        c,
+        '\u{1100}'..='\u{11FF}'
+            | '\u{3130}'..='\u{318F}'
+            | '\u{A960}'..='\u{A97F}'
+            | '\u{AC00}'..='\u{D7FF}'
+            | '\u{FFA0}'..='\u{FFDC}'
+    )
+}
+
+fn mark_is_normal(chars: &[(usize, char)], index: usize, rtl: bool) -> bool {
     let (offset, c) = chars[index];
-    let before = index
-        .checked_sub(1)
-        .and_then(|i| chars.get(i))
-        .map(|&(_, c)| c);
-    let after = chars.get(index + 1).map(|&(_, c)| c);
+    let near = |delta: isize| {
+        index
+            .checked_add_signed(delta)
+            .and_then(|i| chars.get(i))
+            .map(|&(_, c)| c)
+    };
+    let (before, after) = (near(-1), near(1));
     let both = |test: fn(char) -> bool| before.is_some_and(test) && after.is_some_and(test);
+    let letters = |deltas: [isize; 2]| {
+        deltas
+            .iter()
+            .all(|&d| near(d).is_some_and(char::is_alphabetic))
+    };
     match c {
         '\u{FEFF}' => offset == 0,
+        '\u{00AD}' => letters([-2, -1]) && letters([1, 2]),
+        '\u{200E}' | '\u{200F}' | '\u{061C}' => rtl,
+        '\u{115F}' | '\u{1160}' | '\u{3164}' | '\u{FFA0}' => {
+            let letter = |c: char| is_hangul(c) && !is_hidden_mark(c);
+            before.is_some_and(letter) || after.is_some_and(letter)
+        }
         '\u{200D}' => both(is_emoji_part) || both(is_joining_script),
         '\u{200C}' => both(is_joining_script),
         '\u{200B}' => {
@@ -367,9 +459,9 @@ const KEYWORDS: &[&str] = &[
     "transfer",
 ];
 
-fn zero_width(chars: &[(usize, char)], hits: &mut Vec<Hit>) {
+fn hidden_marks(chars: &[(usize, char)], rtl: bool, hits: &mut Vec<Hit>) {
     let suspicious: Vec<usize> = (0..chars.len())
-        .filter(|&index| is_zero_width(chars[index].1) && !zero_width_is_normal(chars, index))
+        .filter(|&index| is_hidden_mark(chars[index].1) && !mark_is_normal(chars, index, rtl))
         .collect();
     if suspicious.is_empty() {
         return;
@@ -395,12 +487,12 @@ fn zero_width(chars: &[(usize, char)], hits: &mut Vec<Hit>) {
     };
     let mut run_start = 0;
     while run_start < chars.len() {
-        if !is_zero_width(chars[run_start].1) {
+        if !is_hidden_mark(chars[run_start].1) {
             run_start += 1;
             continue;
         }
         let mut run_end = run_start;
-        while run_end + 1 < chars.len() && is_zero_width(chars[run_end + 1].1) {
+        while run_end + 1 < chars.len() && is_hidden_mark(chars[run_end + 1].1) {
             run_end += 1;
         }
         if run_end - run_start >= 2 {
@@ -409,7 +501,7 @@ fn zero_width(chars: &[(usize, char)], hits: &mut Vec<Hit>) {
                 run_start,
                 run_end,
                 format!(
-                    "A run of {} zero-width characters can hide encoded data.",
+                    "A run of {} invisible characters can hide encoded data.",
                     run_end - run_start + 1
                 ),
             );
@@ -423,7 +515,7 @@ fn zero_width(chars: &[(usize, char)], hits: &mut Vec<Hit>) {
                 hits,
                 first,
                 last,
-                "Many zero-width characters in a short span can hide encoded data.".to_owned(),
+                "Many invisible characters in a short span can hide encoded data.".to_owned(),
             );
         }
     }
@@ -437,6 +529,7 @@ fn split_words(
     hits: &mut Vec<Hit>,
 ) {
     let mut index = 0;
+    let mut cursor = 0;
     while index < chars.len() {
         if !is_latin_letter(chars[index].1) {
             index += 1;
@@ -444,25 +537,34 @@ fn split_words(
         }
         let start = index;
         while index < chars.len()
-            && (is_latin_letter(chars[index].1) || is_zero_width(chars[index].1))
+            && (is_latin_letter(chars[index].1) || is_hidden_mark(chars[index].1))
         {
             index += 1;
         }
         let mut last = index - 1;
-        while last > start && is_zero_width(chars[last].1) {
+        while last > start && is_hidden_mark(chars[last].1) {
             last -= 1;
         }
+        while suspicious
+            .get(cursor)
+            .is_some_and(|&position| position <= start)
+        {
+            cursor += 1;
+        }
         let inside = suspicious
+            .get(cursor..)
+            .unwrap_or_default()
             .iter()
-            .filter(|&&position| position > start && position < last)
+            .take_while(|&&position| position < last)
             .count();
+        cursor += inside;
         if inside == 0 {
             continue;
         }
         let word: String = chars[start..=last]
             .iter()
             .map(|&(_, c)| c)
-            .filter(|&c| !is_zero_width(c))
+            .filter(|&c| !is_hidden_mark(c))
             .collect::<String>()
             .to_lowercase();
         if inside >= 2 || KEYWORDS.contains(&word.as_str()) {
@@ -471,7 +573,7 @@ fn split_words(
                 start,
                 last,
                 format!(
-                    "Zero-width characters split the word \"{word}\", so a keyword filter does not see it."
+                    "Invisible characters split the word \"{word}\", so a keyword filter does not see it."
                 ),
             );
         }
@@ -479,7 +581,7 @@ fn split_words(
 }
 
 fn decode_bits(region: &str) -> Option<String> {
-    let marks: Vec<char> = region.chars().filter(|&c| is_zero_width(c)).collect();
+    let marks: Vec<char> = region.chars().filter(|&c| is_hidden_mark(c)).collect();
     let mut kinds = marks.clone();
     kinds.sort_unstable();
     kinds.dedup();
@@ -518,7 +620,7 @@ enum Bidi {
 struct Open {
     kind: Bidi,
     index: usize,
-    latin: bool,
+    latin_before: usize,
 }
 
 fn is_rtl_letter(c: char) -> bool {
@@ -528,7 +630,39 @@ fn is_rtl_letter(c: char) -> bool {
     ) && c.is_alphabetic()
 }
 
-fn bidi(chars: &[(usize, char)], hits: &mut Vec<Hit>) {
+#[derive(Default)]
+struct Levels {
+    stack: Vec<Open>,
+    embeddings: usize,
+    isolates: usize,
+    latin: usize,
+}
+
+impl Levels {
+    fn open(&mut self, kind: Bidi, index: usize) {
+        match kind {
+            Bidi::Isolate { .. } => self.isolates += 1,
+            Bidi::Embedding { .. } | Bidi::Override => self.embeddings += 1,
+        }
+        self.stack.push(Open {
+            kind,
+            index,
+            latin_before: self.latin,
+        });
+    }
+
+    fn pop(&mut self) -> Option<(Open, bool)> {
+        let open = self.stack.pop()?;
+        match open.kind {
+            Bidi::Isolate { .. } => self.isolates -= 1,
+            Bidi::Embedding { .. } | Bidi::Override => self.embeddings -= 1,
+        }
+        let latin = self.latin > open.latin_before;
+        Some((open, latin))
+    }
+}
+
+fn bidi(chars: &[(usize, char)], line_has_rtl: bool, hits: &mut Vec<Hit>) {
     let controls = chars
         .iter()
         .filter(|&&(_, c)| matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'))
@@ -536,8 +670,7 @@ fn bidi(chars: &[(usize, char)], hits: &mut Vec<Hit>) {
     if controls == 0 {
         return;
     }
-    let line_has_rtl = chars.iter().any(|&(_, c)| is_rtl_letter(c));
-    let mut stack: Vec<Open> = Vec::new();
+    let mut levels = Levels::default();
     let mut problem: Option<(usize, &'static str, ShieldSeverity)> = None;
     let mut note = |index: usize, text: &'static str, severity: ShieldSeverity| {
         if problem
@@ -557,70 +690,54 @@ fn bidi(chars: &[(usize, char)], hits: &mut Vec<Hit>) {
                         rtl: c == '\u{202B}',
                     }
                 };
-                if stack
-                    .iter()
-                    .any(|open| !matches!(open.kind, Bidi::Isolate { .. }))
-                {
+                if levels.embeddings > 0 {
                     note(
                         index,
                         "nests one bidirectional embedding or override in another",
                         ShieldSeverity::Medium,
                     );
                 }
-                stack.push(Open {
-                    kind,
-                    index,
-                    latin: false,
-                });
+                levels.open(kind, index);
             }
-            '\u{2066}'..='\u{2068}' => {
-                stack.push(Open {
-                    kind: Bidi::Isolate {
-                        rtl: c != '\u{2066}',
-                    },
-                    index,
-                    latin: false,
-                });
-            }
+            '\u{2066}'..='\u{2068}' => levels.open(
+                Bidi::Isolate {
+                    rtl: c != '\u{2066}',
+                },
+                index,
+            ),
             '\u{202C}' => {
-                if stack
+                if levels
+                    .stack
                     .last()
                     .is_some_and(|open| !matches!(open.kind, Bidi::Isolate { .. }))
                 {
-                    close(stack.pop(), line_has_rtl, &mut note);
+                    close(levels.pop(), line_has_rtl, &mut note);
                 }
             }
             '\u{2069}' => {
-                if stack
-                    .iter()
-                    .any(|open| matches!(open.kind, Bidi::Isolate { .. }))
-                {
-                    while let Some(open) = stack.pop() {
+                if levels.isolates > 0 {
+                    while let Some((open, latin)) = levels.pop() {
                         let isolate = matches!(open.kind, Bidi::Isolate { .. });
-                        close(Some(open), line_has_rtl, &mut note);
+                        close(Some((open, latin)), line_has_rtl, &mut note);
                         if isolate {
                             break;
                         }
                     }
                 }
             }
-            c if c.is_ascii_alphanumeric() || is_latin_letter(c) => {
-                for open in &mut stack {
-                    open.latin = true;
-                }
-            }
+            c if c.is_ascii_alphanumeric() || is_latin_letter(c) => levels.latin += 1,
             _ => {}
         }
     }
-    if let Some(open) = stack.first() {
+    if let Some(open) = levels.stack.first() {
         note(
             open.index,
             "does not close its bidirectional control on the line",
             ShieldSeverity::Medium,
         );
     }
-    while let Some(open) = stack.pop() {
-        close(Some(open), line_has_rtl, &mut note);
+    while let Some(closed) = levels.pop() {
+        close(Some(closed), line_has_rtl, &mut note);
     }
     if controls >= 6 && !line_has_rtl {
         note(
@@ -645,22 +762,20 @@ fn bidi(chars: &[(usize, char)], hits: &mut Vec<Hit>) {
 }
 
 fn close(
-    open: Option<Open>,
+    closed: Option<(Open, bool)>,
     line_has_rtl: bool,
     note: &mut impl FnMut(usize, &'static str, ShieldSeverity),
 ) {
-    let Some(open) = open else {
+    let Some((open, latin)) = closed else {
         return;
     };
     match open.kind {
-        Bidi::Override if open.latin => note(
+        Bidi::Override if latin => note(
             open.index,
             "reverses the display order of Latin text with a bidirectional override",
             ShieldSeverity::High,
         ),
-        Bidi::Embedding { rtl: true } | Bidi::Isolate { rtl: true }
-            if open.latin && !line_has_rtl =>
-        {
+        Bidi::Embedding { rtl: true } | Bidi::Isolate { rtl: true } if latin && !line_has_rtl => {
             note(
                 open.index,
                 "puts Latin text in a right-to-left control on a line with no right-to-left letter",

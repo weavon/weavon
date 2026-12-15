@@ -24,13 +24,35 @@ pub(crate) struct Rgb {
 impl Rgb {
     pub(crate) const WHITE: Rgb = Rgb::new(1.0, 1.0, 1.0);
 
+    /// Returns an opaque color. A component outside 0 to 1 is clamped, as a
+    /// renderer does.
     pub(crate) const fn new(red: f32, green: f32, blue: f32) -> Self {
         Rgb {
-            red,
-            green,
-            blue,
+            red: unit(red),
+            green: unit(green),
+            blue: unit(blue),
             alpha: 1.0,
         }
+    }
+
+    #[must_use]
+    pub(crate) const fn with_alpha(self, alpha: f32) -> Self {
+        Rgb {
+            alpha: unit(alpha),
+            ..self
+        }
+    }
+
+    /// Returns the color that a person sees when this color is painted with
+    /// its opacity over `background`.
+    #[must_use]
+    pub(crate) fn over(self, background: Rgb) -> Rgb {
+        let mix = |front: f32, back: f32| front * self.alpha + back * (1.0 - self.alpha);
+        Rgb::new(
+            mix(self.red, background.red),
+            mix(self.green, background.green),
+            mix(self.blue, background.blue),
+        )
     }
 
     fn from_bytes(red: u8, green: u8, blue: u8) -> Self {
@@ -58,10 +80,18 @@ impl Rgb {
             return true;
         }
         let (light, dark) = {
-            let (a, b) = (self.luminance(), background.luminance());
+            let (a, b) = (self.over(background).luminance(), background.luminance());
             if a > b { (a, b) } else { (b, a) }
         };
         (light + 0.05) / (dark + 0.05) < 1.3
+    }
+}
+
+const fn unit(value: f32) -> f32 {
+    if value.is_nan() {
+        0.0
+    } else {
+        value.clamp(0.0, 1.0)
     }
 }
 
@@ -69,60 +99,71 @@ impl Rgb {
 /// the opacity first, as SpreadsheetML writes it.
 pub(crate) fn parse_hex(value: &str) -> Option<Rgb> {
     let value = value.trim().trim_start_matches('#');
-    let digits = match value.len() {
-        6 => value,
-        8 => value.get(2..)?,
+    let (digits, alpha) = match value.len() {
+        6 => (value, None),
+        8 => (value.get(2..)?, Some(value.get(..2)?)),
         3 => {
             let expanded: String = value.chars().flat_map(|c| [c, c]).collect();
             return parse_hex(&expanded);
         }
         _ => return None,
     };
-    let byte = |range: std::ops::Range<usize>| u8::from_str_radix(digits.get(range)?, 16).ok();
-    Some(Rgb::from_bytes(byte(0..2)?, byte(2..4)?, byte(4..6)?))
+    let byte = |text: Option<&str>| u8::from_str_radix(text?, 16).ok();
+    let rgb = Rgb::from_bytes(
+        byte(digits.get(0..2))?,
+        byte(digits.get(2..4))?,
+        byte(digits.get(4..6))?,
+    );
+    Some(match alpha {
+        Some(alpha) => rgb.with_alpha(f32::from(byte(Some(alpha))?) / 255.0),
+        None => rgb,
+    })
+}
+
+/// Removes a trailing `!important` from a lowercase CSS value.
+pub(crate) fn without_important(value: &str) -> &str {
+    let value = value.trim();
+    value
+        .strip_suffix("important")
+        .and_then(|rest| rest.trim_end().strip_suffix('!'))
+        .map_or(value, str::trim_end)
 }
 
 pub(crate) fn parse_css(value: &str) -> Option<Rgb> {
-    let value = value
-        .trim()
-        .trim_end_matches("!important")
-        .trim()
-        .to_ascii_lowercase();
+    let lower = value.to_ascii_lowercase();
+    let value = without_important(&lower);
     if let Some(hex) = value.strip_prefix('#') {
         return match hex.len() {
             4 | 8 => {
-                let (color, alpha) = hex.split_at(hex.len() * 3 / 4);
+                let (color, alpha) = hex.split_at_checked(hex.len() * 3 / 4)?;
                 let mut rgb = parse_hex(color)?;
                 let alpha = if alpha.len() == 1 {
                     format!("{alpha}{alpha}")
                 } else {
                     alpha.to_owned()
                 };
-                rgb.alpha = f32::from(u8::from_str_radix(&alpha, 16).ok()?) / 255.0;
+                rgb = rgb.with_alpha(f32::from(u8::from_str_radix(&alpha, 16).ok()?) / 255.0);
                 Some(rgb)
             }
             _ => parse_hex(hex),
         };
     }
-    if let Some(arguments) = function_arguments(&value, &["rgba(", "rgb("]) {
+    if let Some(arguments) = function_arguments(value, &["rgba(", "rgb("]) {
         let channel = |text: &str| -> Option<f32> {
             match text.strip_suffix('%') {
                 Some(percent) => percent.trim().parse::<f32>().ok().map(|p| p / 100.0),
                 None => text.trim().parse::<f32>().ok().map(|v| v / 255.0),
             }
         };
-        let mut rgb = Rgb::new(
+        let rgb = Rgb::new(
             channel(arguments.first()?)?,
             channel(arguments.get(1)?)?,
             channel(arguments.get(2)?)?,
         );
-        rgb.alpha = arguments
-            .get(3)
-            .and_then(|alpha| alpha_value(alpha))
-            .unwrap_or(1.0);
-        return Some(rgb);
+        let alpha = arguments.get(3).and_then(|alpha| alpha_value(alpha));
+        return Some(rgb.with_alpha(alpha.unwrap_or(1.0)));
     }
-    if let Some(arguments) = function_arguments(&value, &["hsla(", "hsl("]) {
+    if let Some(arguments) = function_arguments(value, &["hsla(", "hsl("]) {
         let hue = arguments
             .first()?
             .trim_end_matches("deg")
@@ -130,18 +171,15 @@ pub(crate) fn parse_css(value: &str) -> Option<Rgb> {
             .parse::<f32>()
             .ok()?;
         let percent = |text: &str| text.trim().trim_end_matches('%').parse::<f32>().ok();
-        let mut rgb = hsl(
+        let rgb = hsl(
             hue,
-            percent(arguments.get(1)?)? / 100.0,
-            percent(arguments.get(2)?)? / 100.0,
+            unit(percent(arguments.get(1)?)? / 100.0),
+            unit(percent(arguments.get(2)?)? / 100.0),
         );
-        rgb.alpha = arguments
-            .get(3)
-            .and_then(|alpha| alpha_value(alpha))
-            .unwrap_or(1.0);
-        return Some(rgb);
+        let alpha = arguments.get(3).and_then(|alpha| alpha_value(alpha));
+        return Some(rgb.with_alpha(alpha.unwrap_or(1.0)));
     }
-    named(&value)
+    named(value)
 }
 
 fn alpha_value(text: &str) -> Option<f32> {
@@ -183,12 +221,7 @@ fn hsl(hue: f32, saturation: f32, lightness: f32) -> Rgb {
 
 fn named(value: &str) -> Option<Rgb> {
     let hex = match value {
-        "transparent" => {
-            return Some(Rgb {
-                alpha: 0.0,
-                ..Rgb::WHITE
-            });
-        }
+        "transparent" => return Some(Rgb::WHITE.with_alpha(0.0)),
         "white" => "ffffff",
         "snow" => "fffafa",
         "ivory" => "fffff0",

@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::collections::HashMap;
 
 use crate::shield::color::{Rgb, parse_css, parse_hex};
@@ -26,6 +27,10 @@ pub(super) fn scan(sink: &mut Sink<'_>, text: &str, base: &Site) {
     let mut walker = Walker {
         text,
         bytes: text.as_bytes(),
+        groups: groups(text.as_bytes()),
+        brackets: Next::new("]"),
+        rows: Next::new("\\\\"),
+        lines: Next::new("\n"),
         colors: HashMap::new(),
         page: Rgb::WHITE,
         boxes: Vec::new(),
@@ -62,9 +67,71 @@ fn send(sink: &mut Sink<'_>, rule: &'static Rule, site: &Site, text: &str, body:
     }
 }
 
+fn groups(bytes: &[u8]) -> Vec<(usize, usize)> {
+    let mut groups = Vec::new();
+    let mut open = Vec::new();
+    let mut index = 0;
+    while let Some(&byte) = bytes.get(index) {
+        match byte {
+            b'\\' => index += 1,
+            b'{' => {
+                open.push(groups.len());
+                groups.push((index, bytes.len()));
+            }
+            b'}' => {
+                if let Some(group) = open.pop().and_then(|slot| groups.get_mut(slot)) {
+                    group.1 = index;
+                }
+            }
+            _ => {}
+        }
+        index += 1;
+    }
+    groups
+}
+
+struct Next {
+    needle: &'static str,
+    last: Cell<Option<(usize, Option<usize>)>>,
+}
+
+impl Next {
+    const fn new(needle: &'static str) -> Self {
+        Self {
+            needle,
+            last: Cell::new(None),
+        }
+    }
+
+    fn find(&self, text: &str, from: usize) -> Option<usize> {
+        if let Some((start, found)) = self.last.get()
+            && start <= from
+            && found.is_none_or(|found| found >= from)
+        {
+            return found;
+        }
+        let found = text
+            .get(from..)
+            .and_then(|rest| rest.find(self.needle))
+            .map(|offset| from + offset);
+        self.last.set(Some((from, found)));
+        found
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Group {
+    body: (usize, usize),
+    end: usize,
+}
+
 struct Walker<'t> {
     text: &'t str,
     bytes: &'t [u8],
+    groups: Vec<(usize, usize)>,
+    brackets: Next,
+    rows: Next,
+    lines: Next,
     colors: HashMap<String, Rgb>,
     page: Rgb,
     boxes: Vec<(usize, Rgb)>,
@@ -104,10 +171,7 @@ impl Walker<'_> {
     }
 
     fn line_end(&self, at: usize) -> usize {
-        self.text
-            .get(at..)
-            .and_then(|rest| rest.find('\n'))
-            .map_or(self.text.len(), |offset| at + offset)
+        self.lines.find(self.text, at).unwrap_or(self.text.len())
     }
 
     fn command(&mut self, at: usize) -> usize {
@@ -128,20 +192,19 @@ impl Walker<'_> {
         match name {
             "verb" => self.verb(after),
             "url" | "href" => match self.group(self.skip_space(after)) {
-                Some((body_start, end)) => {
-                    self.regions
-                        .push((Region::Link, at, end, (body_start + 1, end - 1)));
-                    end
+                Some(group) => {
+                    self.regions.push((Region::Link, at, group.end, group.body));
+                    group.end
                 }
                 None => after,
             },
             "iffalse" => self.iffalse(at, after),
             "begin" => self.begin(at, after),
             "phantom" | "hphantom" | "vphantom" => match self.group(self.skip_space(after)) {
-                Some((body_start, end)) => {
+                Some(group) => {
                     self.regions
-                        .push((Region::Hidden, at, end, (body_start + 1, end - 1)));
-                    end
+                        .push((Region::Hidden, at, group.end, group.body));
+                    group.end
                 }
                 None => after,
             },
@@ -163,10 +226,9 @@ impl Walker<'_> {
                 let (color, end) = self.color_argument(after);
                 if let Some(color) = color {
                     let row_end = self
-                        .text
-                        .get(end..)
-                        .and_then(|rest| rest.find("\\\\"))
-                        .map_or(self.line_end(end), |offset| end + offset);
+                        .rows
+                        .find(self.text, end)
+                        .unwrap_or_else(|| self.line_end(end));
                     self.boxes.push((row_end, color));
                 }
                 end
@@ -183,35 +245,22 @@ impl Walker<'_> {
         at
     }
 
-    fn group(&self, at: usize) -> Option<(usize, usize)> {
-        if self.bytes.get(at) != Some(&b'{') {
-            return None;
-        }
-        let mut depth = 0usize;
-        let mut index = at;
-        while let Some(&byte) = self.bytes.get(index) {
-            match byte {
-                b'\\' => index += 1,
-                b'{' => depth += 1,
-                b'}' => {
-                    depth -= 1;
-                    if depth == 0 {
-                        return Some((at, index + 1));
-                    }
-                }
-                _ => {}
-            }
-            index += 1;
-        }
-        Some((at, self.text.len()))
+    fn group(&self, at: usize) -> Option<Group> {
+        let index = self
+            .groups
+            .binary_search_by_key(&at, |&(open, _)| open)
+            .ok()?;
+        let &(open, close) = self.groups.get(index)?;
+        Some(Group {
+            body: (open + 1, close),
+            end: (close + 1).min(self.text.len()),
+        })
     }
 
     fn argument(&self, at: usize) -> Option<(&str, usize)> {
-        let (start, end) = self.group(self.skip_space(at))?;
-        let body = self
-            .text
-            .get(start + 1..end.saturating_sub(1).max(start + 1))?;
-        Some((body, end))
+        let group = self.group(self.skip_space(at))?;
+        let body = self.text.get(group.body.0..group.body.1)?;
+        Some((body, group.end))
     }
 
     fn optional(&self, at: usize) -> (Option<&str>, usize) {
@@ -219,11 +268,8 @@ impl Walker<'_> {
         if self.bytes.get(start) != Some(&b'[') {
             return (None, at);
         }
-        match self.text.get(start + 1..).and_then(|rest| rest.find(']')) {
-            Some(offset) => (
-                self.text.get(start + 1..start + 1 + offset),
-                start + offset + 2,
-            ),
+        match self.brackets.find(self.text, start + 1) {
+            Some(close) => (self.text.get(start + 1..close), close + 1),
             None => (None, at),
         }
     }
@@ -277,7 +323,15 @@ impl Walker<'_> {
                 rest.iter().take_while(|b| b.is_ascii_alphabetic()).count()
             });
             let word = self.text.get(start..start + len).unwrap_or("");
-            index = start + len.max(1);
+            index = start
+                + match len {
+                    0 => self
+                        .text
+                        .get(start..)
+                        .and_then(|rest| rest.chars().next())
+                        .map_or(1, char::len_utf8),
+                    _ => len,
+                };
             if word == "fi" {
                 depth -= 1;
                 if depth == 0 {
@@ -331,30 +385,31 @@ impl Walker<'_> {
         }
     }
 
-    fn background(&self, at: usize) -> Rgb {
-        self.boxes
-            .iter()
-            .rev()
-            .find(|(end, _)| *end > at)
-            .map_or(self.page, |(_, color)| *color)
+    fn background(&mut self, at: usize) -> Rgb {
+        while self.boxes.last().is_some_and(|(end, _)| *end <= at) {
+            self.boxes.pop();
+        }
+        self.boxes.last().map_or(self.page, |(_, color)| *color)
     }
 
     fn textcolor(&mut self, at: usize, after: usize) -> usize {
         let (color, after_color) = self.color_argument(after);
-        let Some((start, end)) = self.group(self.skip_space(after_color)) else {
+        let Some(group) = self.group(self.skip_space(after_color)) else {
             return after_color;
         };
-        if color.is_some_and(|color| color.hides_on(self.background(at))) {
+        let background = self.background(at);
+        if color.is_some_and(|color| color.hides_on(background)) {
             self.regions
-                .push((Region::Hidden, at, end, (start + 1, end.saturating_sub(1))));
-            return end;
+                .push((Region::Hidden, at, group.end, group.body));
+            return group.end;
         }
         after_color
     }
 
     fn color_switch(&mut self, at: usize, after: usize) -> usize {
         let (color, after_color) = self.color_argument(after);
-        if color.is_some_and(|color| color.hides_on(self.background(at))) {
+        let background = self.background(at);
+        if color.is_some_and(|color| color.hides_on(background)) {
             return self.switch(at, after_color);
         }
         after_color
@@ -383,22 +438,21 @@ impl Walker<'_> {
     }
 
     fn scalebox(&mut self, at: usize, after: usize) -> usize {
-        let Some((factor, end)) = self.argument(after) else {
+        let Some((horizontal, end)) = self.argument(after) else {
             return after;
         };
-        if factor
-            .trim()
-            .parse::<f32>()
-            .is_ok_and(|factor| factor.abs() <= 0.1)
-            && let Some((start, group_end)) = self.group(self.skip_space(end))
+        let (vertical, end) = self.optional(end);
+        let flat = |factor: Option<&str>| {
+            factor
+                .and_then(|factor| factor.trim().parse::<f32>().ok())
+                .is_some_and(|factor| factor.abs() <= 0.1)
+        };
+        if (flat(Some(horizontal)) || flat(vertical))
+            && let Some(group) = self.group(self.skip_space(end))
         {
-            self.regions.push((
-                Region::Hidden,
-                at,
-                group_end,
-                (start + 1, group_end.saturating_sub(1)),
-            ));
-            return group_end;
+            self.regions
+                .push((Region::Hidden, at, group.end, group.body));
+            return group.end;
         }
         end
     }
@@ -427,11 +481,11 @@ impl Walker<'_> {
         let Some((spec, after_spec)) = self.argument(at) else {
             return at;
         };
-        if let (Some(color), Some((_, end))) = (
+        if let (Some(color), Some(group)) = (
             self.resolve(model, spec),
             self.group(self.skip_space(after_spec)),
         ) {
-            self.boxes.push((end, color));
+            self.boxes.push((group.end, color));
         }
         after_spec
     }

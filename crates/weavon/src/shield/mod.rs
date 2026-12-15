@@ -47,6 +47,7 @@ mod tests;
 
 use std::collections::HashSet;
 
+use weavon_core::locator::{Loc, Locator, PlainPath};
 use weavon_core::revision::Sha256Digest;
 use weavon_core::{ByteSpan, Diagnostic, DiagnosticEntry, DiagnosticFix, FileId, FormatId, Limits};
 
@@ -135,7 +136,8 @@ pub enum Channel {
     HiddenSlideOrSheet,
     /// A shape with text under an opaque shape.
     OccludedShape,
-    /// Document properties, custom XML parts or XMP metadata.
+    /// Document properties, custom XML parts, other package parts or XMP
+    /// metadata.
     MetadataOrCustomXml,
     /// PDF text with the invisible rendering mode, a very small size or the
     /// color of the page.
@@ -270,7 +272,9 @@ pub struct ShieldFinding {
     /// The archive entry, the PDF object or the page of the finding.
     pub part: Option<String>,
     /// The locator of `docs/adr/0002-locators.md`, when the scan knows the
-    /// page, the slide or the cell.
+    /// page, the slide or the cell. When the input has no
+    /// [`ShieldInput::source_name`], it holds only the part after `#`, for
+    /// example `p2`.
     pub locator: Option<String>,
     /// The byte range in the input, when the content is in the input bytes
     /// with no compression.
@@ -291,8 +295,10 @@ impl ShieldFinding {
         self.code == rules::INCOMPLETE.code
     }
 
-    /// Returns the warning diagnostic of `docs/adr/0011-errors.md`, with
-    /// the locator, else the source name, as its `loc`.
+    /// Returns the warning diagnostic of `docs/adr/0011-errors.md`. Its
+    /// `loc` is the full locator, when the finding has one. A finding about
+    /// an unread part has no `fix`, because no change of the document
+    /// removes it.
     pub fn to_diagnostic_entry(&self) -> DiagnosticEntry {
         self.diagnostic_entry(None)
     }
@@ -304,12 +310,16 @@ impl ShieldFinding {
         {
             diagnostic = diagnostic.with_span(ByteSpan::new(FileId(0), start, end));
         }
-        let entry = diagnostic.with_fix(DiagnosticFix::new(self.fix.clone()));
+        let mut entry = DiagnosticEntry::from(diagnostic);
+        if !self.is_incomplete() {
+            entry = entry.with_fix(DiagnosticFix::new(self.fix.clone()));
+        }
         let loc = self
             .locator
             .as_deref()
-            .and_then(|locator| locator.parse().ok())
-            .or_else(|| source.and_then(|name| name.parse().ok()));
+            .and_then(|locator| locator.parse::<Locator>().ok())
+            .map(Loc::Locator)
+            .or_else(|| source.and_then(PlainPath::new).map(Loc::Path));
         match loc {
             Some(loc) => entry.with_loc(loc),
             None => entry,
@@ -408,7 +418,7 @@ impl ShieldReport {
 /// report for the same bytes and options on each platform.
 pub fn scan(input: &ShieldInput<'_>, options: &ShieldOptions) -> ShieldReport {
     let mut sink = Sink::new(options);
-    let kind = detect(input);
+    let kinds = detect(input);
     let size = u64::try_from(input.bytes.len()).unwrap_or(u64::MAX);
     if size > options.limits.max_input_size {
         sink.incomplete(
@@ -419,24 +429,27 @@ pub fn scan(input: &ShieldInput<'_>, options: &ShieldOptions) -> ShieldReport {
             ),
         );
     } else {
-        match kind {
-            DocumentKind::Pdf => pdf::scan(&mut sink, input.bytes),
-            DocumentKind::Package => office::scan(&mut sink, input.bytes),
-            DocumentKind::Text(text_kind) => {
-                let text = decode_text(input.bytes);
-                let base = if text.as_bytes() == input.bytes {
-                    Site::span(0, text.len())
-                } else {
-                    Site::default()
-                };
-                markup::scan(&mut sink, &text, text_kind, &base);
+        let read_as_text = kinds
+            .iter()
+            .any(|kind| matches!(kind, DocumentKind::Text(_)));
+        for &kind in &kinds {
+            match kind {
+                DocumentKind::Pdf => {
+                    pdf::scan(&mut sink, input.bytes);
+                    if !read_as_text {
+                        text_after_pdf(&mut sink, input.bytes);
+                    }
+                }
+                DocumentKind::Package => office::scan(&mut sink, input.bytes),
+                DocumentKind::Text(text_kind) => scan_text(&mut sink, input.bytes, text_kind, 0),
+                DocumentKind::Binary => sink.incomplete(
+                    &Site::default(),
+                    "The input is binary data in a format that the scan cannot read.".to_owned(),
+                ),
             }
-            DocumentKind::Binary => sink.incomplete(
-                &Site::default(),
-                "The input is binary data in a format that the scan cannot read.".to_owned(),
-            ),
         }
     }
+    let kind = kinds.first().copied().unwrap_or(DocumentKind::Binary);
     let mut findings = sink.findings;
     for finding in &mut findings {
         finding.locator = finding
@@ -453,25 +466,44 @@ pub fn scan(input: &ShieldInput<'_>, options: &ShieldOptions) -> ShieldReport {
     }
 }
 
+fn scan_text(sink: &mut Sink<'_>, bytes: &[u8], kind: TextKind, offset: usize) {
+    let text = decode_text(bytes);
+    let base = if text.as_bytes() == bytes {
+        Site::span(offset, offset + text.len())
+    } else {
+        Site::default()
+    };
+    markup::scan(sink, &text, kind, &base);
+}
+
+/// Reads the bytes after the last `%%EOF` of a PDF as text. The PDF file
+/// ends at that marker (ISO 32000-1, clause 7.5.5), but a program that reads
+/// the file as HTML or text also reads the bytes after it.
+fn text_after_pdf(sink: &mut Sink<'_>, bytes: &[u8]) {
+    let Some(end) = bytes
+        .windows(5)
+        .rposition(|window| window == b"%%EOF")
+        .map(|at| at + 5)
+    else {
+        return;
+    };
+    let rest = bytes.get(end..).unwrap_or_default();
+    if rest
+        .iter()
+        .all(|&byte| byte == 0 || byte.is_ascii_whitespace())
+    {
+        return;
+    }
+    let kind = markup::sniff(&decode_text(rest));
+    scan_text(sink, rest, kind, end);
+}
+
 fn full_locator(source: Option<&str>, part: &str) -> Option<String> {
     let Some(name) = source else {
         return Some(part.to_owned());
     };
-    let mut escaped = String::with_capacity(name.len());
-    for (index, c) in name.char_indices() {
-        match c {
-            '#' => escaped.push_str("%23"),
-            '%' if name
-                .get(index + 1..)
-                .is_some_and(|rest| rest.starts_with("23") || rest.starts_with("25")) =>
-            {
-                escaped.push_str("%25");
-            }
-            c => escaped.push(c),
-        }
-    }
-    format!("{escaped}#{part}")
-        .parse::<weavon_core::locator::Locator>()
+    let part = format!("x#{part}").parse::<Locator>().ok()?.part().clone();
+    Locator::new(name, part)
         .ok()
         .map(|locator| locator.to_string())
 }
@@ -499,13 +531,23 @@ impl DocumentKind {
         use FormatId as F;
         match format {
             F::Pdf => DocumentKind::Pdf,
-            F::Docx | F::Pptx | F::Xlsx | F::Odt | F::Epub | F::Epub2 | F::Epub3 => {
-                DocumentKind::Package
-            }
+            F::Docx
+            | F::Pptx
+            | F::Xlsx
+            | F::Odt
+            | F::Opendocument
+            | F::Epub
+            | F::Epub2
+            | F::Epub3 => DocumentKind::Package,
             F::Html
             | F::Html4
             | F::Html5
             | F::Chunkedhtml
+            | F::Revealjs
+            | F::Slidy
+            | F::Slideous
+            | F::S5
+            | F::Dzslides
             | F::Xml
             | F::Docbook
             | F::Docbook4
@@ -548,30 +590,51 @@ impl DocumentKind {
     }
 }
 
-fn detect(input: &ShieldInput<'_>) -> DocumentKind {
-    if let Some(format) = input.format {
-        return DocumentKind::from_format(format);
-    }
+/// Returns each kind that the bytes can be read as, the main kind first.
+fn detect(input: &ShieldInput<'_>) -> Vec<DocumentKind> {
     let bytes = input.bytes;
-    if bytes.starts_with(b"%PDF-") || find(bytes.get(..1024).unwrap_or(bytes), b"%PDF-").is_some() {
-        return DocumentKind::Pdf;
+    let zip = bytes.starts_with(b"PK\x03\x04") || bytes.starts_with(b"PK\x05\x06");
+    let pdf = find(bytes.get(..1024).unwrap_or(bytes), b"%PDF-");
+    let declared = input.format.or_else(|| {
+        input
+            .source_name
+            .and_then(|name| name.rsplit_once('.'))
+            .and_then(|(_, extension)| format_of_extension(&extension.to_ascii_lowercase()))
+    });
+    let declared = declared.map(DocumentKind::from_format);
+    let mut kinds = Vec::new();
+    if input.format.is_some() {
+        kinds.extend(declared);
     }
-    if bytes.starts_with(b"PK\x03\x04") || bytes.starts_with(b"PK\x05\x06") {
-        return DocumentKind::Package;
+    if zip {
+        kinds.push(DocumentKind::Package);
     }
-    let extension = input
-        .source_name
-        .and_then(|name| name.rsplit_once('.'))
-        .map(|(_, extension)| extension.to_ascii_lowercase());
-    if let Some(format) = extension.as_deref().and_then(format_of_extension) {
-        return DocumentKind::from_format(format);
+    if pdf.is_some() {
+        kinds.push(DocumentKind::Pdf);
     }
-    if is_binary(bytes) {
-        return DocumentKind::Binary;
+    kinds.extend(declared);
+    let text = matches!(declared, Some(DocumentKind::Text(_)));
+    let sniffed = || {
+        DocumentKind::Text(markup::sniff(&decode_text(
+            bytes.get(..64 * 1024).unwrap_or(bytes),
+        )))
+    };
+    if pdf.is_some_and(|at| at > 0) && !zip && !text {
+        kinds.push(sniffed());
+    } else if !zip && pdf.is_none() {
+        if is_binary(bytes) {
+            kinds.push(DocumentKind::Binary);
+        } else if !text {
+            kinds.push(sniffed());
+        }
     }
-    DocumentKind::Text(markup::sniff(&decode_text(
-        bytes.get(..64 * 1024).unwrap_or(bytes),
-    )))
+    let mut unique = Vec::with_capacity(kinds.len());
+    for kind in kinds {
+        if !unique.contains(&kind) {
+            unique.push(kind);
+        }
+    }
+    unique
 }
 
 fn format_of_extension(extension: &str) -> Option<FormatId> {
@@ -706,7 +769,7 @@ impl<'a> Sink<'a> {
     ) {
         let snippet = unicode::sanitize_snippet(snippet);
         let key = (rule.id, site.part.clone(), site.span, snippet.clone());
-        if self.truncated || !self.seen.insert(key) {
+        if self.truncated || self.seen.contains(&key) {
             return;
         }
         if self.findings.len() >= self.options.max_findings {
@@ -722,8 +785,21 @@ impl<'a> Sink<'a> {
             ));
             return;
         }
+        self.seen.insert(key);
+        let site = Site {
+            part: site
+                .part
+                .as_deref()
+                .map(|part| unicode::escape_text(part).into_owned()),
+            locator: site
+                .locator
+                .as_deref()
+                .map(|locator| unicode::escape_text(locator).into_owned()),
+            span: site.span,
+        };
+        let message = unicode::escape_text(&message).into_owned();
         self.findings
-            .push(rule.finding(severity, site, snippet, message));
+            .push(rule.finding(severity, &site, snippet, message));
     }
 
     pub(crate) fn found(&self, rule: &Rule) -> bool {
@@ -795,20 +871,28 @@ impl<'a> Sink<'a> {
     }
 
     pub(crate) fn unicode(&mut self, site: &Site, text: &str) {
-        for hit in unicode::scan(text) {
-            self.push(
-                hit.rule,
-                hit.severity,
-                &site.sub(hit.start, hit.end),
-                &hit.snippet,
-                hit.message,
-            );
-        }
+        self.unicode_hits(site, text, true);
     }
 
     pub(crate) fn unicode_decoded(&mut self, site: &Site, text: &str) {
-        for hit in unicode::scan(text) {
-            self.push(hit.rule, hit.severity, site, &hit.snippet, hit.message);
+        self.unicode_hits(site, text, false);
+    }
+
+    fn unicode_hits(&mut self, site: &Site, text: &str, spans: bool) {
+        let scan = unicode::scan(text);
+        for hit in scan.hits {
+            let place = if spans {
+                site.sub(hit.start, hit.end)
+            } else {
+                site.clone()
+            };
+            self.push(hit.rule, hit.severity, &place, &hit.snippet, hit.message);
+        }
+        if scan.truncated {
+            self.incomplete(
+                site,
+                "The text has more hidden Unicode runs than the scan reports, so the scan did not check the rest of the text.".to_owned(),
+            );
         }
     }
 

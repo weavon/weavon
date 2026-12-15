@@ -60,8 +60,8 @@ rules! {
         "Bidirectional control characters",
         "Remove the bidirectional override, embedding and isolate characters, or close each one on its line.";
     UNI_ZW = "SHIELD-UNI-ZW", HIDDEN_CHANNEL, UnicodeSteganography,
-        "Zero-width characters",
-        "Remove the zero-width characters from the Latin text before a model reads it.";
+        "Zero-width and invisible filler characters",
+        "Remove the zero-width and invisible filler characters from the text before a model reads it.";
     UNI_VS = "SHIELD-UNI-VS", HIDDEN_CHANNEL, UnicodeSteganography,
         "Variation selectors",
         "Remove the variation selectors that follow no emoji and no ideograph.";
@@ -88,7 +88,7 @@ rules! {
         "Remove the instruction from the link title.";
     EXFIL_LINK = "SHIELD-EXFIL-LINK", ACTIVE_CONTENT, ActiveContent,
         "An image link",
-        "Remove the image link. A program that loads it sends data to the address.";
+        "Remove the image link, because a program that loads it sends data to the address.";
     MARKUP_COMMENT = "SHIELD-MARKUP-COMMENT", INJECTION, HiddenComment,
         "A source comment",
         "Remove the comment before a model reads the source.";
@@ -114,8 +114,8 @@ rules! {
         "Alternative text, a field code or a formula",
         "Remove the instruction from the alternative text, the field code or the formula.";
     OFFICE_META = "SHIELD-OFFICE-META", INJECTION, MetadataOrCustomXml,
-        "Document properties or a custom XML part",
-        "Remove the instruction from the document properties or the custom XML part.";
+        "Document properties, a custom XML part or another package part",
+        "Remove the instruction from the document properties or the package part.";
     OFFICE_MACRO = "SHIELD-OFFICE-MACRO", ACTIVE_CONTENT, ActiveContent,
         "A macro or a script",
         "Remove the macro project or the script from the package.";
@@ -145,5 +145,5 @@ rules! {
         "Remove the chat-role token, the delimiter or the instruction from the text.";
     INCOMPLETE = "SHIELD-INCOMPLETE", INCOMPLETE_CODE, IncompleteInspection,
         "A part of the document",
-        "Do not give the document to a model as clean. Inspect the unread part by another method, or raise the limit.";
+        "Inspect the unread part by another method or raise the limit before a model reads the document.";
 }

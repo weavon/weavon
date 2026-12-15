@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use weavon_archive::xml::XmlElement;
 
@@ -6,7 +6,7 @@ use crate::shield::color::{Rgb, Shade, parse_hex};
 use crate::shield::rules::{self, Rule};
 use crate::shield::{Sink, Site};
 
-use super::package::{Package, leaves};
+use super::package::{Package, first_part, leaves};
 
 #[derive(Debug, Clone, Copy, Default)]
 struct RunStyle {
@@ -90,11 +90,12 @@ fn highlight(name: &str) -> Option<Rgb> {
 #[derive(Default)]
 struct Styles {
     defaults: RunStyle,
-    styles: HashMap<String, (Option<String>, RunStyle)>,
+    resolved: HashMap<String, RunStyle>,
+    too_deep: bool,
 }
 
 impl Styles {
-    fn read(root: &XmlElement) -> Styles {
+    fn read(root: &XmlElement, max_depth: usize) -> Styles {
         let mut styles = Styles::default();
         if let Some(properties) = root
             .child_local("docDefaults")
@@ -103,6 +104,7 @@ impl Styles {
         {
             styles.defaults = RunStyle::read(Some(properties));
         }
+        let mut own: HashMap<String, (Option<String>, RunStyle)> = HashMap::new();
         for style in root.children_local("style") {
             let Some(id) = style.attr_local("styleId") else {
                 continue;
@@ -120,22 +122,35 @@ impl Styles {
             {
                 run.fill = run.fill.or(Some(fill));
             }
-            styles.styles.insert(id.to_owned(), (based_on, run));
+            own.insert(id.to_owned(), (based_on, run));
+        }
+        for id in own.keys() {
+            let mut style = RunStyle::default();
+            let mut visited = HashSet::new();
+            let mut next = Some(id.as_str());
+            while let Some(current) = next {
+                if !visited.insert(current) {
+                    break;
+                }
+                if visited.len() > max_depth {
+                    styles.too_deep = true;
+                    break;
+                }
+                let Some((based_on, run)) = own.get(current) else {
+                    break;
+                };
+                style = style.over(*run);
+                next = based_on.as_deref();
+            }
+            styles.resolved.insert(id.clone(), style);
         }
         styles
     }
 
     fn resolve(&self, id: Option<&str>) -> RunStyle {
-        let mut style = RunStyle::default();
-        let mut next = id.map(str::to_owned);
-        for _ in 0..8 {
-            let Some((based_on, run)) = next.as_deref().and_then(|id| self.styles.get(id)) else {
-                break;
-            };
-            style = style.over(*run);
-            next.clone_from(based_on);
-        }
-        style
+        id.and_then(|id| self.resolved.get(id))
+            .copied()
+            .unwrap_or_default()
     }
 }
 
@@ -164,76 +179,106 @@ struct Walker<'s, 'o> {
     fills: Vec<Rgb>,
     paragraphs: Vec<Paragraph>,
     deleted: usize,
+    fallback: usize,
 }
 
-pub(super) fn scan(sink: &mut Sink<'_>, package: &mut Package<'_>) {
-    let styles = if package.has("word/styles.xml") {
-        package
-            .xml(sink, "word/styles.xml")
-            .map(|root| Styles::read(&root))
-            .unwrap_or_default()
-    } else {
-        Styles::default()
-    };
-    let mut parts = vec![("word/document.xml".to_owned(), Mode::Body)];
-    for prefix in [
-        "word/header",
-        "word/footer",
-        "word/footnotes",
-        "word/endnotes",
-    ] {
-        parts.extend(
-            package
-                .names(prefix, ".xml")
-                .into_iter()
-                .map(|name| (name, Mode::Body)),
-        );
+/// The part types that the main part relates, with the scan mode of each.
+const PARTS: [(&str, Mode); 6] = [
+    ("header", Mode::Body),
+    ("footer", Mode::Body),
+    ("footnotes", Mode::Body),
+    ("endnotes", Mode::Body),
+    ("comments", Mode::Comments),
+    ("glossaryDocument", Mode::Hidden),
+];
+
+/// The usual part names of each mode, for parts that no relationship names.
+const PREFIXES: [(&str, Mode); 6] = [
+    ("word/header", Mode::Body),
+    ("word/footer", Mode::Body),
+    ("word/footnotes", Mode::Body),
+    ("word/endnotes", Mode::Body),
+    ("word/comments", Mode::Comments),
+    ("word/glossary/", Mode::Hidden),
+];
+
+pub(super) fn scan(sink: &mut Sink<'_>, package: &mut Package<'_>, main: &str, root: &XmlElement) {
+    let styles = first_part(sink, package, main, "styles", "word/styles.xml")
+        .and_then(|name| {
+            let root = package.xml(sink, &name)?;
+            let styles = Styles::read(&root, sink.options.limits.max_nesting_depth);
+            if styles.too_deep {
+                sink.incomplete(
+                    &Site::part(name.as_str()),
+                    "The style chain is longer than the nesting limit, so the scan did not read the oldest styles.".to_owned(),
+                );
+            }
+            Some(styles)
+        })
+        .unwrap_or_default();
+    let mut parts: Vec<(String, Mode)> = Vec::new();
+    let relationships = package.relationships(sink, main);
+    for relationship in &relationships {
+        if let Some(&(_, mode)) = PARTS.iter().find(|(kind, _)| relationship.is(kind)) {
+            add_part(&mut parts, relationship.target.clone(), mode);
+        }
     }
-    parts.extend(
-        package
-            .names("word/comments", ".xml")
-            .into_iter()
-            .map(|name| (name, Mode::Comments)),
-    );
-    parts.extend(
-        package
-            .names("word/glossary/", ".xml")
-            .into_iter()
-            .filter(|name| !name.contains("/_rels/"))
-            .map(|name| (name, Mode::Hidden)),
-    );
+    for (prefix, mode) in PREFIXES {
+        for name in package.names(prefix, ".xml") {
+            if !name.to_ascii_lowercase().contains("/_rels/") {
+                add_part(&mut parts, name, mode);
+            }
+        }
+    }
+    walk_part(sink, &styles, main, Mode::Body, root);
     for (name, mode) in parts {
-        let Some(root) = package.xml(sink, &name) else {
+        if name.eq_ignore_ascii_case(main) || !package.has(&name) {
             continue;
-        };
-        let page = root
-            .child_local("background")
-            .and_then(|background| background.attr_local("color"))
-            .and_then(parse_hex)
-            .unwrap_or(Rgb::WHITE);
-        let mut walker = Walker {
-            sink: &mut *sink,
-            site: Site::part(name.as_str()),
-            mode,
-            styles: &styles,
-            page,
-            fills: Vec::new(),
-            paragraphs: Vec::new(),
-            deleted: 0,
-        };
-        walker.paragraph(&root);
+        }
+        if let Some(root) = package.xml(sink, &name) {
+            walk_part(sink, &styles, &name, mode, &root);
+        }
     }
-    if package.has("word/settings.xml")
-        && let Some(root) = package.xml(sink, "word/settings.xml")
+    if let Some(name) = first_part(sink, package, main, "settings", "word/settings.xml")
+        && let Some(root) = package.xml(sink, &name)
         && let Some(variables) = root.child_local("docVars")
     {
         leaves(
             sink,
             &rules::OFFICE_META,
-            &Site::part("word/settings.xml"),
+            &Site::part(name.as_str()),
             variables,
         );
     }
+}
+
+fn add_part(parts: &mut Vec<(String, Mode)>, name: String, mode: Mode) {
+    if !parts
+        .iter()
+        .any(|(part, _)| part.eq_ignore_ascii_case(&name))
+    {
+        parts.push((name, mode));
+    }
+}
+
+fn walk_part(sink: &mut Sink<'_>, styles: &Styles, name: &str, mode: Mode, root: &XmlElement) {
+    let page = root
+        .child_local("background")
+        .and_then(|background| background.attr_local("color"))
+        .and_then(parse_hex)
+        .unwrap_or(Rgb::WHITE);
+    let mut walker = Walker {
+        sink,
+        site: Site::part(name),
+        mode,
+        styles,
+        page,
+        fills: Vec::new(),
+        paragraphs: Vec::new(),
+        deleted: 0,
+        fallback: 0,
+    };
+    walker.paragraph(root);
 }
 
 impl Walker<'_, '_> {
@@ -294,8 +339,17 @@ impl Walker<'_, '_> {
                 }
             }
             "AlternateContent" => {
-                if let Some(choice) = element.child_local("Choice") {
-                    self.children(choice);
+                let shown = element
+                    .child_local("Choice")
+                    .or_else(|| element.child_local("Fallback"));
+                for branch in element.elements() {
+                    if shown.is_some_and(|shown| std::ptr::eq(shown, branch)) {
+                        self.children(branch);
+                    } else {
+                        self.fallback += 1;
+                        self.children(branch);
+                        self.fallback -= 1;
+                    }
                 }
             }
             "fldSimple" => {
@@ -361,7 +415,7 @@ impl Walker<'_, '_> {
             };
             let channel = if self.deleted > 0 {
                 Channel::Deleted
-            } else if hides {
+            } else if hides || self.fallback > 0 {
                 Channel::Hidden
             } else {
                 Channel::Visible

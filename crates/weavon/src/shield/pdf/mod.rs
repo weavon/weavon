@@ -1,33 +1,78 @@
 mod content;
 mod filter;
+mod font;
+mod geometry;
 mod lex;
+mod space;
+mod xmp;
 
-use std::cell::Cell;
-use std::collections::{BTreeMap, HashSet};
+use std::cell::{Cell, RefCell};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::rc::Rc;
 
-use lex::{Dict, Lexer, Object, get};
+use lex::{Comment, Dict, Lexer, Object, get};
 
-use super::markup::{self, decode_entities};
+use super::markup;
 use super::rules::{self, Rule};
 use super::{ShieldSeverity, Sink, Site, find};
 
 const ANNOTATION_HIDDEN: usize = 2;
 const ANNOTATION_NO_VIEW: usize = 32;
 
+/// The most form XObjects that all the pages of one document may draw.
+const MAX_DOCUMENT_FORMS: usize = 1 << 16;
+
 fn find_from(bytes: &[u8], from: usize, needle: &[u8]) -> Option<usize> {
     find(bytes.get(from..)?, needle).map(|offset| from + offset)
+}
+
+/// Tells, for offsets in increasing order, if an offset is in a comment
+/// (ISO 32000-1, clause 7.2.3). A jump past the end of an object starts a
+/// new state, so the `%` of a string in an object does not count.
+#[derive(Default)]
+struct CommentLines {
+    at: usize,
+    comment: bool,
+}
+
+impl CommentLines {
+    fn contains(&mut self, bytes: &[u8], offset: usize) -> bool {
+        while self.at < offset {
+            match bytes.get(self.at) {
+                Some(b'\n' | b'\r') => self.comment = false,
+                Some(b'%') => self.comment = true,
+                Some(_) => {}
+                None => break,
+            }
+            self.at += 1;
+        }
+        self.comment
+    }
+
+    fn skip_to(&mut self, offset: usize) {
+        if offset > self.at {
+            self.at = offset;
+            self.comment = false;
+        }
+    }
 }
 
 struct Document<'a> {
     bytes: &'a [u8],
     objects: BTreeMap<u32, Object>,
     offsets: BTreeMap<u32, usize>,
+    /// The copies of objects that a later copy in the file replaces, as an
+    /// incremental update does, with the offset of each copy.
+    older: Vec<(u32, usize, Object)>,
     ranges: Vec<(usize, usize)>,
     trailer: Dict,
-    comments: Vec<Vec<u8>>,
+    comments: Vec<Comment>,
     max_depth: usize,
     max_stream: u64,
     budget: Cell<u64>,
+    fonts: RefCell<HashMap<u32, Rc<font::Font>>>,
+    entries: RefCell<font::Entries>,
+    forms_left: Cell<usize>,
 }
 
 pub(crate) fn scan(sink: &mut Sink<'_>, bytes: &[u8]) {
@@ -51,8 +96,10 @@ pub(crate) fn scan(sink: &mut Sink<'_>, bytes: &[u8]) {
     }
     document.information(sink);
     document.metadata(sink);
+    document.fields(sink);
     document.file_comments(sink);
     document.pages(sink);
+    document.older_text(sink);
 }
 
 impl<'a> Document<'a> {
@@ -68,9 +115,18 @@ impl<'a> Document<'a> {
             max_depth: limits.max_nesting_depth,
             max_stream: limits.max_resource_size,
             budget: Cell::new(limits.max_archive_size),
+            older: Vec::new(),
+            fonts: RefCell::new(HashMap::new()),
+            entries: RefCell::new(font::Entries {
+                used: 0,
+                capped: false,
+            }),
+            forms_left: Cell::new(MAX_DOCUMENT_FORMS),
         };
         let mut count = 0usize;
         let mut at = 0;
+        let mut lines = CommentLines::default();
+        let mut too_deep = false;
         while let Some(found) = find_from(bytes, at, b"obj") {
             at = found + 3;
             if bytes
@@ -82,6 +138,9 @@ impl<'a> Document<'a> {
             let Some((number, start)) = object_header(bytes, found) else {
                 continue;
             };
+            if lines.contains(bytes, start) {
+                continue;
+            }
             count += 1;
             if count > limits.max_archive_entries {
                 sink.incomplete(
@@ -99,10 +158,21 @@ impl<'a> Document<'a> {
                 .filter(|&end| end <= lexer.at + 64)
                 .map_or(lexer.at, |end| end + 6);
             document.comments.append(&mut lexer.comments);
+            too_deep |= lexer.too_deep;
             document.ranges.push((start, end));
-            document.objects.insert(number, object);
+            if let Some(old) = document.objects.insert(number, object) {
+                let offset = document.offsets.get(&number).copied().unwrap_or(0);
+                document.older.push((number, offset, old));
+            }
             document.offsets.insert(number, start);
             at = end;
+            lines.skip_to(end);
+        }
+        if too_deep {
+            sink.incomplete(
+                &Site::default(),
+                "The arrays or dictionaries of the PDF nest deeper than the limit, so the scan did not read the deepest ones.".to_owned(),
+            );
         }
         document.trailers();
         document.object_streams(sink);
@@ -116,28 +186,44 @@ impl<'a> Document<'a> {
         Some(document)
     }
 
+    /// Reads the trailers and the cross-reference streams in the order of
+    /// their offsets, so the entries of the last update win.
     fn trailers(&mut self) {
+        let mut found_trailers: Vec<(usize, Dict)> = Vec::new();
         let mut at = 0;
+        let mut lines = CommentLines::default();
         while let Some(found) = find_from(self.bytes, at, b"trailer") {
             at = found + 7;
+            if lines.contains(self.bytes, found) {
+                continue;
+            }
             let mut lexer = Lexer::new(self.bytes, at, self.max_depth);
             if let Some(Object::Dict(dict)) = lexer.object() {
-                self.trailer.extend(dict);
+                found_trailers.push((found, dict));
             }
         }
-        let streams: Vec<Dict> = self
+        let current = self
             .objects
-            .values()
-            .filter_map(Object::dict)
-            .filter(|dict| get(dict, "Type").and_then(Object::name) == Some("XRef"))
-            .cloned()
-            .collect();
-        for dict in streams {
-            for key in ["Root", "Info", "Encrypt"] {
-                if let Some(value) = get(&dict, key) {
-                    self.trailer.push((key.to_owned(), value.clone()));
-                }
+            .iter()
+            .map(|(number, object)| (self.offsets.get(number).copied().unwrap_or(0), object));
+        let older = self
+            .older
+            .iter()
+            .map(|(_, offset, object)| (*offset, object));
+        for (offset, object) in current.chain(older) {
+            if let Some(dict) = object.dict()
+                && get(dict, "Type").and_then(Object::name) == Some("XRef")
+            {
+                let keys = ["Root", "Info", "Encrypt"]
+                    .iter()
+                    .filter_map(|&key| get(dict, key).map(|value| (key.to_owned(), value.clone())))
+                    .collect();
+                found_trailers.push((offset, keys));
             }
+        }
+        found_trailers.sort_by_key(|(offset, _)| *offset);
+        for (_, dict) in found_trailers {
+            self.trailer.extend(dict);
         }
     }
 
@@ -193,7 +279,10 @@ impl<'a> Document<'a> {
                 if let Some(object) = lexer.object()
                     && self.offsets.get(&inner).is_none_or(|&at| at < position)
                 {
-                    self.objects.insert(inner, object);
+                    if let Some(old) = self.objects.insert(inner, object) {
+                        let offset = self.offsets.get(&inner).copied().unwrap_or(0);
+                        self.older.push((inner, offset, old));
+                    }
                     self.offsets.insert(inner, position);
                 }
             }
@@ -219,6 +308,12 @@ impl<'a> Document<'a> {
             .and_then(Object::dict)
     }
 
+    /// Returns the value of `key` in `dict`, with an indirect reference
+    /// resolved.
+    fn value<'o>(&'o self, dict: &'o Dict, key: &str) -> Option<&'o Object> {
+        get(dict, key).map(|value| self.resolve(value))
+    }
+
     fn stream_data(&self, sink: &mut Sink<'_>, object: &Object, site: &Site) -> Option<Vec<u8>> {
         let Object::Stream(dict, start, end) = self.resolve(object) else {
             return None;
@@ -232,15 +327,18 @@ impl<'a> Document<'a> {
                 .collect(),
             _ => Vec::new(),
         };
-        let predictor = get(dict, "DecodeParms")
-            .map(|parameters| self.resolve(parameters))
+        let predictor = self
+            .value(dict, "DecodeParms")
             .and_then(|parameters| match parameters {
                 Object::Array(items) => items
                     .iter()
                     .find_map(|item| self.resolve(item).dict().cloned()),
                 other => other.dict().cloned(),
             })
-            .and_then(|parameters| get(&parameters, "Predictor").and_then(Object::number))
+            .and_then(|parameters| {
+                self.value(&parameters, "Predictor")
+                    .and_then(Object::number)
+            })
             .is_some_and(|predictor| predictor > 1.0);
         if predictor {
             sink.incomplete(
@@ -274,7 +372,11 @@ impl<'a> Document<'a> {
     }
 
     fn walk(&self, sink: &mut Sink<'_>) {
-        for (number, object) in &self.objects {
+        let older = self
+            .older
+            .iter()
+            .map(|(number, _, object)| (number, object));
+        for (number, object) in self.objects.iter().chain(older) {
             let site = Site::part(format!("obj {number}"));
             let mut stack = vec![object];
             while let Some(object) = stack.pop() {
@@ -291,8 +393,8 @@ impl<'a> Document<'a> {
     }
 
     fn dictionary(&self, sink: &mut Sink<'_>, site: &Site, dict: &Dict) {
-        let action = get(dict, "S").and_then(Object::name);
-        let script = get(dict, "JS").map(|script| self.resolve(script));
+        let action = self.value(dict, "S").and_then(Object::name);
+        let script = self.value(dict, "JS");
         let kind = match (action, script) {
             (Some("JavaScript"), _) | (_, Some(_)) => Some(("JavaScript", ShieldSeverity::High)),
             (Some("Launch"), _) => Some(("Launch", ShieldSeverity::High)),
@@ -314,7 +416,7 @@ impl<'a> Document<'a> {
             );
         }
         if action == Some("URI")
-            && let Some(Object::String(uri)) = get(dict, "URI").map(|uri| self.resolve(uri))
+            && let Some(Object::String(uri)) = self.value(dict, "URI")
         {
             let uri = text_string(uri);
             let lower = uri.trim().to_ascii_lowercase();
@@ -329,8 +431,44 @@ impl<'a> Document<'a> {
             }
         }
         for key in ["Alt", "ActualText", "E", "TU"] {
-            if let Some(Object::String(value)) = get(dict, key).map(|value| self.resolve(value)) {
+            if let Some(Object::String(value)) = self.value(dict, key) {
                 check(sink, &rules::PDF_ATTR, site, &text_string(value));
+            }
+        }
+    }
+
+    /// Reads the values of the interactive form fields (ISO 32000-1, clause
+    /// 12.7.3).
+    fn fields(&self, sink: &mut Sink<'_>) {
+        let older = self
+            .older
+            .iter()
+            .map(|(number, _, object)| (number, object));
+        for (number, object) in self.objects.iter().chain(older) {
+            let Some(dict) = object.dict() else {
+                continue;
+            };
+            if get(dict, "FT").is_none()
+                && get(dict, "T").is_none()
+                && get(dict, "Parent").is_none()
+            {
+                continue;
+            }
+            let site = Site::part(format!("obj {number}"));
+            for key in ["V", "DV"] {
+                match self.value(dict, key) {
+                    Some(Object::String(value)) => {
+                        check(sink, &rules::PDF_COMMENT, &site, &text_string(value));
+                    }
+                    Some(Object::Array(values)) => {
+                        for value in values {
+                            if let Object::String(value) = self.resolve(value) {
+                                check(sink, &rules::PDF_COMMENT, &site, &text_string(value));
+                            }
+                        }
+                    }
+                    _ => {}
+                }
             }
         }
     }
@@ -348,44 +486,103 @@ impl<'a> Document<'a> {
     }
 
     fn metadata(&self, sink: &mut Sink<'_>) {
-        for (number, object) in &self.objects {
-            let Object::Stream(dict, _, _) = object else {
+        let older = self
+            .older
+            .iter()
+            .map(|(number, _, object)| (*number, object));
+        let all: Vec<(u32, &Object)> = self
+            .objects
+            .iter()
+            .map(|(number, object)| (*number, object))
+            .chain(older)
+            .collect();
+        let mut files: Vec<(u32, &Object)> = Vec::new();
+        for &(number, object) in &all {
+            let Some(dict) = object.dict() else {
                 continue;
             };
-            let kind = get(dict, "Type").and_then(Object::name);
-            let site = Site::part(format!("obj {number}"));
-            match kind {
-                Some("Metadata") => {
+            match self.value(dict, "Type").and_then(Object::name) {
+                Some("Metadata") if matches!(object, Object::Stream(..)) => {
+                    let site = Site::part(format!("obj {number}"));
                     if let Some(data) = self.stream_data(sink, object, &site) {
-                        let text = xml_text(&String::from_utf8_lossy(&data));
+                        let text = xmp::text(sink, &String::from_utf8_lossy(&data));
                         check(sink, &rules::PDF_META, &site, &text);
                     }
                 }
-                Some("EmbeddedFile") => {
-                    let Some(data) = self.stream_data(sink, object, &site) else {
-                        continue;
-                    };
-                    let text = std::str::from_utf8(&data)
-                        .ok()
-                        .filter(|text| !text.contains('\0'));
-                    match text {
-                        Some(text) => {
-                            let kind = markup::sniff(text);
-                            markup::scan(sink, text, kind, &site);
-                        }
-                        None => sink.incomplete(
-                            &site,
-                            "The PDF has an attached file that the scan cannot read.".to_owned(),
-                        ),
-                    }
+                Some("EmbeddedFile") if matches!(object, Object::Stream(..)) => {
+                    files.push((number, object));
                 }
                 _ => {}
             }
+            let Some(streams) = self.resolve_dict(get(dict, "EF")) else {
+                continue;
+            };
+            for (_, stream) in streams {
+                if let Object::Ref(inner) = stream
+                    && let resolved @ Object::Stream(..) = self.resolve(stream)
+                {
+                    files.push((*inner, resolved));
+                }
+            }
+        }
+        let mut seen = HashSet::new();
+        for (number, object) in files {
+            if let Object::Stream(_, start, _) = object
+                && seen.insert((number, *start))
+            {
+                self.embedded_file(sink, number, object);
+            }
+        }
+    }
+
+    fn embedded_file(&self, sink: &mut Sink<'_>, number: u32, object: &Object) {
+        let site = Site::part(format!("obj {number}"));
+        let Some(data) = self.stream_data(sink, object, &site) else {
+            return;
+        };
+        let text = std::str::from_utf8(&data)
+            .ok()
+            .filter(|text| !text.contains('\0'));
+        match text {
+            Some(text) => {
+                let kind = markup::sniff(text);
+                markup::scan(sink, text, kind, &site);
+            }
+            None => sink.incomplete(
+                &site,
+                "The PDF has an attached file that the scan cannot read.".to_owned(),
+            ),
+        }
+    }
+
+    /// Reads the text of the content streams of older revisions, which an
+    /// incremental update replaced. A reader shows only the last revision,
+    /// so the older text is text that a person cannot see.
+    fn older_text(&self, sink: &mut Sink<'_>) {
+        for (number, _, object) in &self.older {
+            let Object::Stream(dict, start, end) = object else {
+                continue;
+            };
+            let kind = self.value(dict, "Type").and_then(Object::name);
+            let subtype = self.value(dict, "Subtype").and_then(Object::name);
+            if kind.is_some_and(|kind| kind != "XObject")
+                || subtype.is_some_and(|subtype| subtype != "Form")
+            {
+                continue;
+            }
+            let raw = self.bytes.get(*start..*end).unwrap_or(&[]);
+            if get(dict, "Filter").is_none() && find(raw, b"BT").is_none() {
+                continue;
+            }
+            let site = Site::part(format!("obj {number}"));
+            let text = content::loose_text(self, sink, object, &site);
+            check(sink, &rules::PDF_INVISIBLE, &site, &text);
         }
     }
 
     fn file_comments(&self, sink: &mut Sink<'_>) {
         let mut comments = self.comments.clone();
+        let binary_line = binary_comment_offset(self.bytes);
         let mut ranges = self.ranges.clone();
         ranges.sort_unstable();
         let mut gaps = Vec::new();
@@ -412,11 +609,14 @@ impl<'a> Document<'a> {
             comments.append(&mut lexer.comments);
         }
         let site = Site::part("comments");
-        for comment in comments {
+        for (offset, comment) in comments {
             let text = String::from_utf8_lossy(&comment);
-            let marker = text.starts_with("PDF-")
-                || text.starts_with("%EOF")
-                || comment.iter().filter(|&&byte| byte >= 0x80).count() >= 4;
+            let marker = is_version(text.trim_end())
+                || text.trim_end() == "%EOF"
+                || (Some(offset) == binary_line
+                    && comment
+                        .iter()
+                        .all(|&byte| byte >= 0x80 || lex::is_white(byte)));
             if !marker {
                 check(sink, &rules::PDF_COMMENT, &site, &text);
             }
@@ -433,8 +633,22 @@ impl<'a> Document<'a> {
         let root = catalog.and_then(|catalog| get(catalog, "Pages"));
         let mut pages = Vec::new();
         let mut seen = HashSet::new();
+        let mut too_deep = false;
         if let Some(root) = root {
-            self.collect_pages(root, Inherited::default(), 0, &mut seen, &mut pages);
+            self.collect_pages(
+                root,
+                Inherited::default(),
+                0,
+                &mut seen,
+                &mut pages,
+                &mut too_deep,
+            );
+        }
+        if too_deep {
+            sink.incomplete(
+                &Site::default(),
+                "The page tree nests deeper than the limit, so the scan did not read the deepest pages.".to_owned(),
+            );
         }
         if pages.is_empty() {
             sink.incomplete(
@@ -458,12 +672,17 @@ impl<'a> Document<'a> {
         depth: usize,
         seen: &mut HashSet<u32>,
         pages: &mut Vec<Page>,
+        too_deep: &mut bool,
     ) {
         let number = match node {
             Object::Ref(number) => *number,
             _ => 0,
         };
-        if depth > self.max_depth || (number != 0 && !seen.insert(number)) {
+        if depth > self.max_depth {
+            *too_deep = true;
+            return;
+        }
+        if number != 0 && !seen.insert(number) {
             return;
         }
         let Some(dict) = self.resolve(node).dict() else {
@@ -479,7 +698,7 @@ impl<'a> Document<'a> {
         match get(dict, "Kids").map(|kids| self.resolve(kids)) {
             Some(Object::Array(kids)) => {
                 for kid in kids {
-                    self.collect_pages(kid, inherited.clone(), depth + 1, seen, pages);
+                    self.collect_pages(kid, inherited.clone(), depth + 1, seen, pages, too_deep);
                 }
             }
             _ => pages.push(Page {
@@ -496,10 +715,12 @@ impl<'a> Document<'a> {
         }
     }
 
+    /// Reads the text of the annotations of a page. The normal appearance of
+    /// a shown annotation is page text. An annotation that a flag hides or
+    /// that has almost no area, and the rollover and down appearances, are
+    /// text that a person does not see.
     fn annotations(&self, sink: &mut Sink<'_>, page: &Page, site: &Site) {
-        let Some(Object::Array(annotations)) =
-            get(&page.dict, "Annots").map(|annots| self.resolve(annots))
-        else {
+        let Some(Object::Array(annotations)) = self.value(&page.dict, "Annots") else {
             return;
         };
         for annotation in annotations {
@@ -507,33 +728,45 @@ impl<'a> Document<'a> {
                 continue;
             };
             for key in ["Contents", "RC", "Subj"] {
-                if let Some(Object::String(value)) = get(dict, key).map(|value| self.resolve(value))
-                {
+                if let Some(Object::String(value)) = self.value(dict, key) {
                     check(sink, &rules::PDF_COMMENT, site, &text_string(value));
                 }
             }
-            let flags = get(dict, "F")
+            let flags = self
+                .value(dict, "F")
                 .and_then(Object::number)
                 .and_then(lex::whole)
                 .unwrap_or(0);
-            if flags & (ANNOTATION_HIDDEN | ANNOTATION_NO_VIEW) == 0 {
+            let tiny = rect(self, get(dict, "Rect"))
+                .is_none_or(|[x1, y1, x2, y2]| x2 - x1 < 1.0 || y2 - y1 < 1.0);
+            let hidden = flags & (ANNOTATION_HIDDEN | ANNOTATION_NO_VIEW) != 0 || tiny;
+            let Some(appearances) = self.resolve_dict(get(dict, "AP")) else {
                 continue;
-            }
-            let appearance = self
-                .resolve_dict(get(dict, "AP"))
-                .and_then(|appearance| get(appearance, "N"))
-                .map(|normal| self.resolve(normal));
-            let forms: Vec<&Object> = match appearance {
-                Some(stream @ Object::Stream(..)) => vec![stream],
-                Some(Object::Dict(states)) => states
-                    .iter()
-                    .map(|(_, state)| self.resolve(state))
-                    .collect(),
-                _ => Vec::new(),
             };
-            for form in forms {
-                let text = content::form_text(self, sink, form, page, site);
-                check(sink, &rules::PDF_COMMENT, site, &text);
+            for (key, appearance) in appearances {
+                let forms: Vec<&Object> = match self.resolve(appearance) {
+                    stream @ Object::Stream(..) => vec![stream],
+                    Object::Dict(states) => states
+                        .iter()
+                        .map(|(_, state)| self.resolve(state))
+                        .collect(),
+                    _ => Vec::new(),
+                };
+                for form in forms {
+                    let text = content::form_text(self, sink, form, page, site);
+                    if hidden || key != "N" {
+                        check(
+                            sink,
+                            &rules::PDF_COMMENT,
+                            site,
+                            &[text.visible, text.hidden].join("\n"),
+                        );
+                    } else {
+                        sink.unicode(site, &text.visible);
+                        markup::visible_paragraphs(sink, site, &text.visible);
+                        check(sink, &rules::PDF_INVISIBLE, site, &text.hidden);
+                    }
+                }
             }
         }
     }
@@ -652,27 +885,37 @@ fn pdf_doc_char(byte: u8) -> char {
     }
 }
 
-fn xml_text(xml: &str) -> String {
-    let mut out = String::new();
-    let mut rest = xml;
-    while let Some(open) = rest.find('<') {
-        out.push_str(&decode_entities(rest.get(..open).unwrap_or("")));
-        let after = rest.get(open..).unwrap_or("");
-        let close = after.find('>').unwrap_or(after.len());
-        let tag = after.get(..close).unwrap_or("");
-        for (index, piece) in tag.split('"').enumerate() {
-            let attribute = tag.split('"').nth(index.saturating_sub(1)).unwrap_or("");
-            if index % 2 == 1
-                && !attribute.trim_end().ends_with("xmlns=")
-                && !attribute.contains("xmlns:")
-            {
-                out.push('\n');
-                out.push_str(&decode_entities(piece));
-            }
-        }
-        out.push('\n');
-        rest = after.get(close + 1..).unwrap_or("");
+/// Returns the offset of the first byte after `%` of the binary comment
+/// line that follows the header (ISO 32000-1, clause 7.5.2).
+fn binary_comment_offset(bytes: &[u8]) -> Option<usize> {
+    let header = find(bytes.get(..1024).unwrap_or(bytes), b"%PDF-")?;
+    let mut at = header;
+    while bytes
+        .get(at)
+        .is_some_and(|&byte| byte != b'\n' && byte != b'\r')
+    {
+        at += 1;
     }
-    out.push_str(&decode_entities(rest));
-    out
+    while bytes
+        .get(at)
+        .is_some_and(|&byte| byte == b'\n' || byte == b'\r')
+    {
+        at += 1;
+    }
+    (bytes.get(at) == Some(&b'%')).then_some(at + 1)
+}
+
+/// Tells if a comment is the version of a header, such as `PDF-1.7`.
+fn is_version(text: &str) -> bool {
+    let Some(version) = text.strip_prefix("PDF-") else {
+        return false;
+    };
+    let mut parts = version.split('.');
+    matches!(
+        (parts.next(), parts.next(), parts.next()),
+        (Some(major), Some(minor), None)
+            if !major.is_empty()
+                && !minor.is_empty()
+                && major.bytes().chain(minor.bytes()).all(|byte| byte.is_ascii_digit())
+    )
 }

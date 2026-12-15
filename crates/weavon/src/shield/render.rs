@@ -3,28 +3,26 @@ use std::fmt::Write as _;
 use weavon_core::diagnostics::SARIF_SCHEMA;
 
 use super::rules::ALL;
+use super::unicode::escape_text;
 use super::{ShieldFinding, ShieldReport};
 use crate::util::{file_uri_ref, push_json_str};
 
 const JSON_VERSION: u32 = 1;
 
-fn display_source(report: &ShieldReport) -> &str {
-    report.source_name().unwrap_or("<stdin>")
-}
-
 pub(super) fn human(report: &ShieldReport) -> String {
     let mut out = String::new();
+    let count = report.findings().len();
     let _ = writeln!(
         out,
-        "{} ({}): {}, {} finding(s), {}",
-        display_source(report),
+        "{} ({}) is {}, with {count} {} and {} scan.",
+        escape_text(report.source_name().unwrap_or("<stdin>")),
         report.format(),
         report.verdict().as_str(),
-        report.findings().len(),
+        if count == 1 { "finding" } else { "findings" },
         if report.complete() {
-            "complete"
+            "a complete"
         } else {
-            "incomplete"
+            "an incomplete"
         },
     );
     let _ = writeln!(out, "sha256 {}", report.source_sha256());
@@ -37,16 +35,16 @@ pub(super) fn human(report: &ShieldReport) -> String {
             finding.rule_id
         );
         if let Some(place) = finding.locator.as_ref().or(finding.part.as_ref()) {
-            let _ = write!(out, " at {place}");
+            let _ = write!(out, " at {}", escape_text(place));
         }
         if let Some((start, end)) = finding.byte_span {
             let _ = write!(out, " bytes {start}..{end}");
         }
-        let _ = writeln!(out, "\n  {}", finding.message);
+        let _ = writeln!(out, "\n  {}", escape_text(&finding.message));
         if !finding.snippet.is_empty() {
-            let _ = writeln!(out, "  snippet {}", finding.snippet);
+            let _ = writeln!(out, "  snippet {}", escape_text(&finding.snippet));
         }
-        let _ = writeln!(out, "  fix {}", finding.fix);
+        let _ = writeln!(out, "  fix {}", escape_text(&finding.fix));
     }
     out
 }

@@ -3,104 +3,47 @@
 //! page, so a person sees that text in the picture.
 
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use crate::shield::color::Rgb;
 use crate::shield::markup::visible_paragraphs;
 use crate::shield::rules;
 use crate::shield::{Sink, Site};
 
+use super::font::{self, Font};
+use super::geometry::{
+    Area, IDENTITY, Matrix, apply, contains, mostly_outside, multiply, samples, transform_area,
+};
 use super::lex::{Dict, Lexer, Object, Token, get};
+use super::space::{self, Base, Space};
 use super::{Document, Page, check, text_string};
-
-type Matrix = [f64; 6];
 
 const RENDER_STROKE: u8 = 1;
 const RENDER_INVISIBLE: u8 = 3;
 const RENDER_CLIP: u8 = 7;
 
-const IDENTITY: Matrix = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+/// The count of area tests that one page may run to find the paint under
+/// each text run and the paint over it.
+const AREA_CHECKS: usize = 1 << 24;
 
-fn multiply(first: Matrix, second: Matrix) -> Matrix {
-    let [a, b, c, d, e, f] = first;
-    let [a2, b2, c2, d2, e2, f2] = second;
-    [
-        a * a2 + b * c2,
-        a * b2 + b * d2,
-        c * a2 + d * c2,
-        c * b2 + d * d2,
-        e * a2 + f * c2 + e2,
-        e * b2 + f * d2 + f2,
-    ]
-}
+/// The most form XObjects that one page may draw.
+const MAX_PAGE_FORMS: usize = 1 << 10;
 
-fn apply(matrix: Matrix, x: f64, y: f64) -> (f64, f64) {
-    let [a, b, c, d, e, f] = matrix;
-    (a * x + c * y + e, b * x + d * y + f)
-}
-
-type Area = [f64; 4];
-
-fn contains(area: Area, (x, y): (f64, f64)) -> bool {
-    x >= area[0] - 0.5 && x <= area[2] + 0.5 && y >= area[1] - 0.5 && y <= area[3] + 0.5
-}
-
-fn transform_area(matrix: Matrix, area: Area) -> Area {
-    let corners = [
-        apply(matrix, area[0], area[1]),
-        apply(matrix, area[2], area[1]),
-        apply(matrix, area[0], area[3]),
-        apply(matrix, area[2], area[3]),
-    ];
-    corners
-        .iter()
-        .fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |out, &(x, y)| {
-            [out[0].min(x), out[1].min(y), out[2].max(x), out[3].max(y)]
-        })
-}
-
-#[derive(Debug, Clone, Default)]
-struct Font {
-    wide: bool,
-    map: HashMap<u32, String>,
-    unicode_codes: bool,
-    readable: bool,
-}
-
-impl Font {
-    fn decode(&self, bytes: &[u8]) -> String {
-        let mut out = String::new();
-        if self.wide {
-            for pair in bytes.chunks(2) {
-                let code = pair
-                    .iter()
-                    .fold(0u32, |code, &byte| code << 8 | u32::from(byte));
-                match self.map.get(&code) {
-                    Some(text) => out.push_str(text),
-                    None if self.unicode_codes => out.extend(char::from_u32(code)),
-                    None => {}
-                }
-            }
-        } else {
-            for &byte in bytes {
-                match self.map.get(&u32::from(byte)) {
-                    Some(text) => out.push_str(text),
-                    None => out.push(crate::shield::windows_1252(byte)),
-                }
-            }
-        }
-        out
-    }
-}
+/// The smallest image, in pixels on each side, that can be the picture of a
+/// scanned page.
+const MIN_SCAN_PIXELS: f64 = 32.0;
 
 #[derive(Debug, Clone)]
 struct Graphics {
     ctm: Matrix,
     fill: Option<Rgb>,
     stroke: Option<Rgb>,
+    fill_space: Space,
+    stroke_space: Space,
     fill_alpha: f64,
     stroke_alpha: f64,
     clip: Option<Area>,
-    font: Option<String>,
+    font: Option<Rc<Font>>,
     size: f64,
     render: u8,
     char_space: f64,
@@ -116,6 +59,8 @@ impl Default for Graphics {
             ctm: IDENTITY,
             fill: Some(Rgb::new(0.0, 0.0, 0.0)),
             stroke: Some(Rgb::new(0.0, 0.0, 0.0)),
+            fill_space: Space::Device(Base::Gray),
+            stroke_space: Space::Device(Base::Gray),
             fill_alpha: 1.0,
             stroke_alpha: 1.0,
             clip: None,
@@ -131,13 +76,22 @@ impl Default for Graphics {
     }
 }
 
+/// A run of visible text.
+struct Run {
+    origin: (f64, f64),
+    /// The count of paints before the run.
+    paints: usize,
+    range: (usize, usize),
+}
+
 #[derive(Default)]
 struct Text {
     visible: String,
     invisible: String,
     outside: String,
     replacement: Vec<String>,
-    comments: Vec<Vec<u8>>,
+    comments: Vec<String>,
+    runs: Vec<Run>,
 }
 
 impl Text {
@@ -150,11 +104,36 @@ impl Text {
     }
 }
 
+/// The text of a form XObject, such as the appearance of an annotation.
+pub(super) struct FormText {
+    pub(super) visible: String,
+    pub(super) hidden: String,
+}
+
 #[derive(Clone, Copy)]
 enum Paint {
     Color(Rgb),
     Unknown,
-    Image,
+    /// An image. A scanned page is an image of at least
+    /// [`MIN_SCAN_PIXELS`] on each side.
+    Image {
+        scan: bool,
+    },
+}
+
+impl Paint {
+    fn covers(self) -> bool {
+        matches!(self, Paint::Color(_) | Paint::Image { .. })
+    }
+}
+
+/// The fonts and the color spaces that one resource dictionary names. A
+/// form with its own resources has its own scope, so its font `/F1` is not
+/// the font `/F1` of the page.
+#[derive(Default)]
+struct Scope {
+    fonts: HashMap<String, Rc<Font>>,
+    spaces: HashMap<String, Space>,
 }
 
 struct Interpreter<'d, 'a, 's, 'o> {
@@ -167,10 +146,25 @@ struct Interpreter<'d, 'a, 's, 'o> {
     stack: Vec<Graphics>,
     text_matrix: Matrix,
     line_matrix: Matrix,
+    /// The text matrix at the end of the last text run of the text object,
+    /// and whether the advance of that run is an estimate.
+    last_end: Option<(Matrix, bool)>,
     paints: Vec<(Area, Paint)>,
     path: Option<Area>,
-    fonts: HashMap<String, Font>,
+    scopes: Vec<Scope>,
+    plain: Rc<Font>,
     forms: Vec<u32>,
+    forms_drawn: usize,
+    checks: usize,
+    noted: Notes,
+}
+
+/// The notes that the interpreter gives at most once for each page.
+#[derive(Default)]
+struct Notes {
+    checks: bool,
+    forms: bool,
+    nesting: bool,
 }
 
 pub(super) fn page(document: &Document<'_>, sink: &mut Sink<'_>, page: &Page, site: &Site) {
@@ -189,6 +183,7 @@ pub(super) fn page(document: &Document<'_>, sink: &mut Sink<'_>, page: &Page, si
     }
     let mut interpreter = Interpreter::new(document, sink, site, page.visible_box);
     interpreter.run(&data, page.resources.as_ref(), 0);
+    interpreter.occlude();
     let text = interpreter.text;
     sink.unicode(site, &text.visible);
     visible_paragraphs(sink, site, &text.visible);
@@ -198,12 +193,7 @@ pub(super) fn page(document: &Document<'_>, sink: &mut Sink<'_>, page: &Page, si
         check(sink, &rules::PDF_ATTR, site, replacement);
     }
     for comment in &text.comments {
-        check(
-            sink,
-            &rules::PDF_COMMENT,
-            site,
-            &String::from_utf8_lossy(comment),
-        );
+        check(sink, &rules::PDF_COMMENT, site, comment);
     }
 }
 
@@ -213,14 +203,46 @@ pub(super) fn form_text(
     form: &Object,
     page: &Page,
     site: &Site,
-) -> String {
+) -> FormText {
     let Some(data) = document.stream_data(sink, form, site) else {
-        return String::new();
+        return FormText {
+            visible: String::new(),
+            hidden: String::new(),
+        };
     };
     let resources = form
         .dict()
         .and_then(|dict| document.resolve_dict(get(dict, "Resources")))
         .or(page.resources.as_ref());
+    let mut interpreter = Interpreter::new(
+        document,
+        sink,
+        site,
+        [f64::MIN, f64::MIN, f64::MAX, f64::MAX],
+    );
+    interpreter.run(&data, resources, 0);
+    interpreter.occlude();
+    let text = interpreter.text;
+    FormText {
+        visible: text.visible,
+        hidden: [text.invisible, text.outside].join("\n"),
+    }
+}
+
+/// Returns all the text of a content stream, read with the resources of the
+/// stream itself and no page.
+pub(super) fn loose_text(
+    document: &Document<'_>,
+    sink: &mut Sink<'_>,
+    stream: &Object,
+    site: &Site,
+) -> String {
+    let Some(data) = document.stream_data(sink, stream, site) else {
+        return String::new();
+    };
+    let resources = stream
+        .dict()
+        .and_then(|dict| document.resolve_dict(get(dict, "Resources")));
     let mut interpreter = Interpreter::new(
         document,
         sink,
@@ -244,16 +266,22 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
             stack: Vec::new(),
             text_matrix: IDENTITY,
             line_matrix: IDENTITY,
+            last_end: None,
             paints: Vec::new(),
             path: None,
-            fonts: HashMap::new(),
+            scopes: Vec::new(),
+            plain: Rc::new(Font::plain()),
             forms: Vec::new(),
+            forms_drawn: 0,
+            checks: AREA_CHECKS,
+            noted: Notes::default(),
         }
     }
 
     fn run(&mut self, data: &[u8], resources: Option<&Dict>, depth: usize) {
         let mut lexer = Lexer::new(data, 0, self.document.max_depth);
         let mut operands: Vec<Object> = Vec::new();
+        self.scopes.push(Scope::default());
         while let Some(token) = lexer.token() {
             match token {
                 Token::Object(object) => {
@@ -271,12 +299,137 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
                 }
             }
         }
-        self.text.comments.append(&mut lexer.comments);
+        self.scopes.pop();
+        if lexer.too_deep && !self.noted.nesting {
+            self.noted.nesting = true;
+            self.sink.incomplete(
+                self.site,
+                "The arrays or dictionaries of the content nest deeper than the limit, so the scan did not read the deepest ones.".to_owned(),
+            );
+        }
+        self.text.comments.extend(
+            lexer
+                .comments
+                .iter()
+                .map(|(_, comment)| String::from_utf8_lossy(comment).into_owned()),
+        );
+    }
+
+    /// Spends `checked` area tests. When `stopped` is true, the budget ran
+    /// out before a test found its answer.
+    fn spend(&mut self, checked: usize, stopped: bool) {
+        self.checks = self.checks.saturating_sub(checked);
+        if stopped && !self.noted.checks {
+            self.noted.checks = true;
+            self.sink.incomplete(
+                self.site,
+                "The page has more paints than the scan compares, so the scan did not check which paints hide the rest of the text.".to_owned(),
+            );
+        }
+    }
+
+    /// Returns the paint on top at `point`, and the color under the text. An
+    /// image does not change the color under the text, so white text over an
+    /// image on a white page stays invisible.
+    fn under(&mut self, point: (f64, f64)) -> (Option<Paint>, Option<Rgb>) {
+        let mut top = None;
+        let mut background = Some(Rgb::WHITE);
+        let mut checked = 0;
+        let mut done = false;
+        for &(area, paint) in self.paints.iter().rev().take(self.checks) {
+            checked += 1;
+            if !contains(area, point) {
+                continue;
+            }
+            top.get_or_insert(paint);
+            match paint {
+                Paint::Image { .. } => {}
+                Paint::Color(color) => {
+                    background = Some(color);
+                    done = true;
+                    break;
+                }
+                Paint::Unknown => {
+                    background = None;
+                    done = true;
+                    break;
+                }
+            }
+        }
+        self.spend(checked, !done && checked < self.paints.len());
+        (top, background)
+    }
+
+    /// Moves each visible run that a later opaque paint covers to the
+    /// invisible text.
+    fn occlude(&mut self) {
+        let runs = std::mem::take(&mut self.text.runs);
+        let mut covered = Vec::new();
+        for run in &runs {
+            let later = self.paints.get(run.paints..).unwrap_or(&[]);
+            let mut checked = 0;
+            let hit = later.iter().take(self.checks).any(|&(area, paint)| {
+                checked += 1;
+                paint.covers() && contains(area, run.origin)
+            });
+            self.spend(checked, !hit && checked < later.len());
+            if hit {
+                covered.push(run.range);
+            }
+        }
+        if covered.is_empty() {
+            return;
+        }
+        let visible = std::mem::take(&mut self.text.visible);
+        let mut at = 0;
+        for (start, end) in covered {
+            self.text
+                .visible
+                .push_str(visible.get(at..start).unwrap_or(""));
+            if !self.text.invisible.is_empty() {
+                self.text.invisible.push(' ');
+            }
+            self.text
+                .invisible
+                .push_str(visible.get(start..end).unwrap_or(""));
+            at = end;
+        }
+        self.text.visible.push_str(visible.get(at..).unwrap_or(""));
+    }
+
+    fn image_paint(&self, width: Option<f64>, height: Option<f64>) -> (Area, Paint) {
+        let area = transform_area(self.state.ctm, [0.0, 0.0, 1.0, 1.0]);
+        let pixels = |value: Option<f64>| value.is_some_and(|value| value >= MIN_SCAN_PIXELS);
+        let scan = pixels(width)
+            && pixels(height)
+            && area[2] - area[0] >= MIN_SCAN_PIXELS / 2.0
+            && area[3] - area[1] >= MIN_SCAN_PIXELS / 2.0;
+        (area, Paint::Image { scan })
     }
 
     fn inline_image(&mut self, lexer: &mut Lexer<'_>) {
-        let start = super::find_from(lexer.bytes, lexer.at, b"ID").unwrap_or(lexer.bytes.len());
-        let mut at = start + 2;
+        let mut entries = Vec::new();
+        loop {
+            match lexer.token() {
+                Some(Token::Keyword(word)) if word == "ID" => break,
+                Some(Token::Object(object)) if entries.len() < 64 => entries.push(object),
+                Some(_) => {}
+                None => break,
+            }
+        }
+        let value = |keys: [&str; 2]| {
+            entries
+                .chunks(2)
+                .find(|pair| {
+                    pair.first()
+                        .and_then(Object::name)
+                        .is_some_and(|name| keys.contains(&name))
+                })
+                .and_then(|pair| pair.get(1))
+                .and_then(Object::number)
+        };
+        let paint = self.image_paint(value(["W", "Width"]), value(["H", "Height"]));
+        let mut at = lexer.at + 1;
         loop {
             let Some(found) = super::find_from(lexer.bytes, at, b"EI") else {
                 lexer.at = lexer.bytes.len();
@@ -293,8 +446,7 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
             }
             at = found + 2;
         }
-        let area = transform_area(self.state.ctm, [0.0, 0.0, 1.0, 1.0]);
-        self.paints.push((area, Paint::Image));
+        self.paints.push(paint);
     }
 
     fn operator(
@@ -305,10 +457,20 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
         depth: usize,
     ) {
         let numbers: Vec<f64> = operands.iter().filter_map(Object::number).collect();
-        if self.set_color(operator, operands, &numbers) {
+        if self.set_color(operator, operands, &numbers, resources) {
             return;
         }
         let number = |index: usize| numbers.get(index).copied().unwrap_or(0.0);
+        let matrix = || {
+            [
+                number(0),
+                number(1),
+                number(2),
+                number(3),
+                number(4),
+                number(5),
+            ]
+        };
         match operator {
             "q" => {
                 if self.stack.len() < 256 {
@@ -320,19 +482,7 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
                     self.state = state;
                 }
             }
-            "cm" if numbers.len() == 6 => {
-                self.state.ctm = multiply(
-                    [
-                        number(0),
-                        number(1),
-                        number(2),
-                        number(3),
-                        number(4),
-                        number(5),
-                    ],
-                    self.state.ctm,
-                );
-            }
+            "cm" if numbers.len() == 6 => self.state.ctm = multiply(matrix(), self.state.ctm),
             "re" => {
                 let area = [
                     number(0),
@@ -368,7 +518,9 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
             "f" | "F" | "f*" | "B" | "B*" | "b" | "b*" => {
                 if let Some(area) = self.path.take() {
                     let paint = match self.state.fill {
-                        Some(color) if self.state.fill_alpha >= 0.9 => Paint::Color(color),
+                        Some(color) if self.state.fill_alpha >= 0.9 && color.alpha >= 0.9 => {
+                            Paint::Color(color)
+                        }
                         _ => Paint::Unknown,
                     };
                     self.paints.push((area, paint));
@@ -392,14 +544,15 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
             "BT" => {
                 self.text_matrix = IDENTITY;
                 self.line_matrix = IDENTITY;
+                self.last_end = None;
             }
             "ET" => self.text.separate("\n"),
             "Tf" => {
-                self.state.font = operands.first().and_then(Object::name).map(str::to_owned);
                 self.state.size = number(0);
-                if let Some(name) = self.state.font.clone() {
-                    self.load_font(&name, resources);
-                }
+                self.state.font = operands
+                    .first()
+                    .and_then(Object::name)
+                    .map(|name| self.font(name, resources));
             }
             "Tr" => {
                 self.state.render =
@@ -417,18 +570,9 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
             }
             "T*" => self.next_line(0.0, -self.state.leading),
             "Tm" if numbers.len() == 6 => {
-                let matrix = [
-                    number(0),
-                    number(1),
-                    number(2),
-                    number(3),
-                    number(4),
-                    number(5),
-                ];
-                let moved = (matrix[5] - self.line_matrix[5]).abs() > 0.01;
-                self.text.separate(if moved { "\n" } else { " " });
-                self.text_matrix = matrix;
-                self.line_matrix = matrix;
+                self.text_matrix = matrix();
+                self.line_matrix = self.text_matrix;
+                self.reposition();
             }
             "Tj" => self.show_operand(operands.first()),
             "'" => {
@@ -447,7 +591,7 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
                         Object::String(bytes) => self.show(bytes),
                         Object::Number(adjust) => {
                             if *adjust < -200.0 {
-                                self.push_separator(" ");
+                                self.text.separate(" ");
                             }
                             let shift = -adjust / 1000.0 * self.state.size * self.state.scale;
                             self.text_matrix =
@@ -485,10 +629,10 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
         else {
             return;
         };
-        if let Some(alpha) = get(&state, "ca").and_then(Object::number) {
+        if let Some(alpha) = self.document.value(&state, "ca").and_then(Object::number) {
             self.state.fill_alpha = alpha;
         }
-        if let Some(alpha) = get(&state, "CA").and_then(Object::number) {
+        if let Some(alpha) = self.document.value(&state, "CA").and_then(Object::number) {
             self.state.stroke_alpha = alpha;
         }
     }
@@ -499,27 +643,45 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
     }
 
     fn next_line(&mut self, x: f64, y: f64) {
-        let size = self.vertical_scale() * self.state.size.abs();
-        let gap = (y * self.vertical_scale()).abs();
-        let separator = if y == 0.0 {
-            " "
-        } else if size > 0.0 && gap > size * 1.8 {
-            "\n\n"
-        } else {
-            "\n"
-        };
-        self.push_separator(separator);
         self.line_matrix = multiply([1.0, 0.0, 0.0, 1.0, x, y], self.line_matrix);
         self.text_matrix = self.line_matrix;
+        self.reposition();
     }
 
-    fn push_separator(&mut self, separator: &str) {
-        self.text.separate(separator);
-    }
-
-    fn vertical_scale(&self) -> f64 {
-        let matrix = multiply(self.text_matrix, self.state.ctm);
-        (matrix[2] * matrix[2] + matrix[3] * matrix[3]).sqrt()
+    /// Separates the next text run from the last one by the move between
+    /// them. A run on the same line gets a space only when the gap is wider
+    /// than the error of the glyph widths, so text that a document writes
+    /// one glyph at a time stays one word.
+    fn reposition(&mut self) {
+        let Some((end, estimated)) = self.last_end else {
+            return;
+        };
+        let old = multiply(end, self.state.ctm);
+        let new = multiply(self.text_matrix, self.state.ctm);
+        let length = old[0].hypot(old[1]);
+        let em = self.state.size.abs() * length;
+        let height = self.state.size.abs() * old[2].hypot(old[3]);
+        let separator = if em <= 0.0 || height <= 0.0 {
+            " "
+        } else {
+            let (dx, dy) = (new[4] - old[4], new[5] - old[5]);
+            let (ux, uy) = (old[0] / length, old[1] / length);
+            let along = dx * ux + dy * uy;
+            let across = (dy * ux - dx * uy).abs();
+            let threshold = if estimated { 0.3 } else { 0.15 };
+            if across > height * 1.8 {
+                "\n\n"
+            } else if across > height * 0.5 {
+                "\n"
+            } else if along.abs() > em * threshold {
+                " "
+            } else {
+                ""
+            }
+        };
+        if !separator.is_empty() {
+            self.text.separate(separator);
+        }
     }
 
     fn show_operand(&mut self, operand: Option<&Object>) {
@@ -531,142 +693,190 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
     /// Sets the color of a color operator, or returns `false` for another
     /// operator. An operator in lowercase sets the fill color, and the same
     /// operator in uppercase sets the stroke color (ISO 32000-1, clause 8.6.8).
-    fn set_color(&mut self, operator: &str, operands: &[Object], numbers: &[f64]) -> bool {
-        let number = |index: usize| numbers.get(index).copied().unwrap_or(0.0) as f32;
-        let color = match operator {
-            "g" | "G" => Some(Rgb::new(number(0), number(0), number(0))),
-            "rg" | "RG" => Some(Rgb::new(number(0), number(1), number(2))),
-            "k" | "K" => Some(cmyk(numbers)),
-            "sc" | "scn" | "SC" | "SCN" => components(operands, numbers),
-            "cs" | "CS" => match operands.first().and_then(Object::name) {
-                Some("DeviceGray" | "DeviceRGB" | "DeviceCMYK" | "CalGray" | "CalRGB" | "Lab") => {
-                    Some(Rgb::new(0.0, 0.0, 0.0))
-                }
-                _ => None,
-            },
+    fn set_color(
+        &mut self,
+        operator: &str,
+        operands: &[Object],
+        numbers: &[f64],
+        resources: Option<&Dict>,
+    ) -> bool {
+        let stroke = operator.starts_with(|c: char| c.is_ascii_uppercase());
+        let current = if stroke {
+            &self.state.stroke_space
+        } else {
+            &self.state.fill_space
+        };
+        let (space, color) = match operator {
+            "g" | "G" => {
+                let space = Space::Device(Base::Gray);
+                let color = space.color(numbers);
+                (space, color)
+            }
+            "rg" | "RG" => {
+                let space = Space::Device(Base::Rgb);
+                let color = space.color(numbers);
+                (space, color)
+            }
+            "k" | "K" => {
+                let space = Space::Device(Base::Cmyk);
+                let color = space.color(numbers);
+                (space, color)
+            }
+            "sc" | "scn" | "SC" | "SCN" => {
+                let color = if operands
+                    .iter()
+                    .any(|operand| matches!(operand, Object::Name(_)))
+                {
+                    None
+                } else {
+                    current.color(numbers)
+                };
+                (current.clone(), color)
+            }
+            "cs" | "CS" => {
+                let space = operands
+                    .first()
+                    .and_then(Object::name)
+                    .map_or(Space::Other, |name| self.space(name, resources));
+                let color = space.initial();
+                (space, color)
+            }
             _ => return false,
         };
-        if operator.starts_with(|c: char| c.is_ascii_uppercase()) {
+        if stroke {
+            self.state.stroke_space = space;
             self.state.stroke = color;
         } else {
+            self.state.fill_space = space;
             self.state.fill = color;
         }
         true
+    }
+
+    fn space(&mut self, name: &str, resources: Option<&Dict>) -> Space {
+        if let Some(space) = self.scopes.last().and_then(|scope| scope.spaces.get(name)) {
+            return space.clone();
+        }
+        let space = space::read(self.document, self.sink, self.site, resources, name);
+        if let Some(scope) = self.scopes.last_mut() {
+            scope.spaces.insert(name.to_owned(), space.clone());
+        }
+        space
     }
 
     fn show(&mut self, bytes: &[u8]) {
         let font = self
             .state
             .font
-            .as_ref()
-            .and_then(|name| self.fonts.get(name))
-            .cloned()
-            .unwrap_or(Font {
-                readable: true,
-                ..Font::default()
-            });
+            .clone()
+            .unwrap_or_else(|| Rc::clone(&self.plain));
         if !font.readable {
             return;
         }
         let decoded = font.decode(bytes);
         let matrix = multiply(self.text_matrix, self.state.ctm);
         let origin = apply(matrix, 0.0, self.state.rise);
-        let size = self.state.size.abs() * self.vertical_scale();
+        let glyphs = (if font.wide {
+            bytes.len().div_ceil(2)
+        } else {
+            bytes.len()
+        }) as f64;
+        let spaces = bytes.iter().filter(|&&byte| byte == b' ').count() as f64;
+        let widths = font.advance(bytes);
+        let estimated = widths.is_none();
+        let advance = (widths.unwrap_or(glyphs * 0.5) * self.state.size
+            + glyphs * self.state.char_space
+            + spaces * self.state.word_space)
+            * self.state.scale;
+        let after = multiply([1.0, 0.0, 0.0, 1.0, advance, 0.0], self.text_matrix);
+        let end = apply(multiply(after, self.state.ctm), 0.0, self.state.rise);
+        let points = samples(origin, end);
+        let height = self.state.size.abs() * matrix[2].hypot(matrix[3]);
+        let width = self.state.size.abs() * matrix[0].hypot(matrix[1]) * self.state.scale.abs();
         let (color, alpha) = if self.state.render == RENDER_STROKE {
             (self.state.stroke, self.state.stroke_alpha)
         } else {
             (self.state.fill, self.state.fill_alpha)
         };
-        let under = self
-            .paints
-            .iter()
-            .rev()
-            .find(|(area, _)| contains(*area, origin))
-            .map_or(Paint::Color(Rgb::WHITE), |(_, paint)| *paint);
-        let blends = match (color, under) {
-            (Some(color), Paint::Color(background)) => color.hides_on(background),
+        let (top, background) = self.under(origin);
+        let blends = match (color, background) {
+            (Some(color), Some(background)) => color.hides_on(background),
             _ => false,
         };
-        let scanned = self.state.render == RENDER_INVISIBLE && matches!(under, Paint::Image);
+        let scanned = self.state.render == RENDER_INVISIBLE
+            && matches!(top, Some(Paint::Image { scan: true }));
         let clipped = self.state.clip.is_some_and(|clip| {
-            !contains(clip, origin) || clip[2] - clip[0] < 0.5 || clip[3] - clip[1] < 0.5
+            clip[2] - clip[0] < 0.5 || clip[3] - clip[1] < 0.5 || mostly_outside(clip, &points)
         });
         let invisible = (matches!(self.state.render, RENDER_INVISIBLE | RENDER_CLIP) && !scanned)
             || alpha < 0.1
-            || size <= 1.5
-            || self.state.scale.abs() <= 0.01
+            || height.min(width) <= 1.5
             || blends
             || clipped;
-        let buffer = if invisible {
-            &mut self.text.invisible
-        } else if !contains(self.page, origin) {
-            &mut self.text.outside
+        if invisible {
+            self.text.invisible.push_str(&decoded);
+        } else if mostly_outside(self.page, &points) {
+            self.text.outside.push_str(&decoded);
         } else {
-            &mut self.text.visible
-        };
-        buffer.push_str(&decoded);
-        let glyphs = (if font.wide {
-            bytes.len() / 2
-        } else {
-            bytes.len()
-        }) as f64;
-        let spaces = bytes.iter().filter(|&&byte| byte == b' ').count() as f64;
-        let advance = (glyphs * (self.state.size * 0.5 + self.state.char_space)
-            + spaces * self.state.word_space)
-            * self.state.scale;
-        self.text_matrix = multiply([1.0, 0.0, 0.0, 1.0, advance, 0.0], self.text_matrix);
+            let start = self.text.visible.len();
+            self.text.visible.push_str(&decoded);
+            self.text.runs.push(Run {
+                origin,
+                paints: self.paints.len(),
+                range: (start, self.text.visible.len()),
+            });
+        }
+        self.text_matrix = after;
+        self.last_end = Some((after, estimated));
     }
 
-    fn load_font(&mut self, name: &str, resources: Option<&Dict>) {
-        if self.fonts.contains_key(name) {
-            return;
+    /// Returns the font that `name` names in the resources. A font object
+    /// gets one load for the whole document, and a font that the resources
+    /// hold directly gets one load for each content stream.
+    fn font(&mut self, name: &str, resources: Option<&Dict>) -> Rc<Font> {
+        if let Some(font) = self.scopes.last().and_then(|scope| scope.fonts.get(name)) {
+            return Rc::clone(font);
         }
-        let font = match self
-            .resource(resources, "Font", name)
-            .and_then(|font| font.dict().cloned())
-        {
-            Some(dict) => self.read_font(&dict),
-            None => Font {
-                readable: true,
-                ..Font::default()
-            },
+        let entry = resources
+            .and_then(|resources| self.document.resolve_dict(get(resources, "Font")))
+            .and_then(|group| get(group, name));
+        let number = match entry {
+            Some(Object::Ref(number)) => Some(*number),
+            _ => None,
         };
-        if !font.readable {
-            self.sink.incomplete(
-                self.site,
-                format!(
-                    "The font {name} has no map to Unicode, so the scan could not read its text."
-                ),
-            );
-        }
-        self.fonts.insert(name.to_owned(), font);
-    }
-
-    fn read_font(&mut self, dict: &Dict) -> Font {
-        let composite = get(dict, "Subtype").and_then(Object::name) == Some("Type0");
-        let encoding = get(dict, "Encoding").map(|encoding| self.document.resolve(encoding));
-        let unicode_codes = composite
-            && encoding
-                .and_then(Object::name)
-                .is_some_and(|name| name.contains("UCS2") || name.contains("UTF16"));
-        let mut font = Font {
-            wide: composite,
-            map: HashMap::new(),
-            unicode_codes,
-            readable: true,
-        };
-        if let Some(Object::Dict(encoding)) = encoding {
-            differences(encoding, &mut font.map);
-        }
-        let to_unicode = get(dict, "ToUnicode").map(|map| self.document.resolve(map));
-        match to_unicode {
-            Some(stream @ Object::Stream(..)) => {
-                if let Some(data) = self.document.stream_data(self.sink, stream, self.site) {
-                    cmap(&data, &mut font.map);
+        let cached = number.and_then(|number| self.document.fonts.borrow().get(&number).cloned());
+        let font = match (cached, entry.map(|entry| self.document.resolve(entry))) {
+            (Some(font), _) => font,
+            (None, Some(Object::Dict(dict) | Object::Stream(dict, _, _))) => {
+                let mut entries = self.document.entries.borrow_mut();
+                let font = Rc::new(font::load(
+                    self.document,
+                    self.sink,
+                    self.site,
+                    dict,
+                    &mut entries,
+                ));
+                drop(entries);
+                if !font.readable {
+                    self.sink.incomplete(
+                        self.site,
+                        format!(
+                            "The font {name} has no map to Unicode, so the scan could not read its text."
+                        ),
+                    );
                 }
+                if let Some(number) = number {
+                    self.document
+                        .fonts
+                        .borrow_mut()
+                        .insert(number, Rc::clone(&font));
+                }
+                font
             }
-            _ if composite && !unicode_codes => font.readable = false,
-            _ => {}
+            (None, _) => Rc::clone(&self.plain),
+        };
+        if let Some(scope) = self.scopes.last_mut() {
+            scope.fonts.insert(name.to_owned(), Rc::clone(&font));
         }
         font
     }
@@ -692,9 +902,10 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
         let Some(dict) = object.dict() else {
             return;
         };
-        if get(dict, "Subtype").and_then(Object::name) != Some("Form") {
-            let area = transform_area(self.state.ctm, [0.0, 0.0, 1.0, 1.0]);
-            self.paints.push((area, Paint::Image));
+        if self.document.value(dict, "Subtype").and_then(Object::name) != Some("Form") {
+            let size = |key: &str| self.document.value(dict, key).and_then(Object::number);
+            let paint = self.image_paint(size("Width"), size("Height"));
+            self.paints.push(paint);
             return;
         }
         if depth >= self.document.max_depth || self.forms.contains(&number) {
@@ -705,15 +916,30 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
             );
             return;
         }
+        let left = self.document.forms_left.get();
+        if self.forms_drawn >= MAX_PAGE_FORMS || left == 0 {
+            if !self.noted.forms {
+                self.noted.forms = true;
+                self.sink.incomplete(
+                    self.site,
+                    "The page draws more forms than the limit, so the scan did not read the rest of the forms.".to_owned(),
+                );
+            }
+            return;
+        }
+        self.forms_drawn += 1;
+        self.document.forms_left.set(left - 1);
         let Some(data) = self.document.stream_data(self.sink, object, self.site) else {
             return;
         };
-        let matrix = get(dict, "Matrix")
+        let matrix = self
+            .document
+            .value(dict, "Matrix")
             .and_then(Object::array)
             .map(|items| {
                 items
                     .iter()
-                    .filter_map(Object::number)
+                    .filter_map(|item| self.document.resolve(item).number())
                     .collect::<Vec<f64>>()
             })
             .and_then(|values| <[f64; 6]>::try_from(values).ok())
@@ -722,12 +948,22 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
             .document
             .resolve_dict(get(dict, "Resources"))
             .or(resources);
-        let saved = (self.state.clone(), self.text_matrix, self.line_matrix);
+        let saved = (
+            self.state.clone(),
+            self.text_matrix,
+            self.line_matrix,
+            self.last_end,
+        );
         self.state.ctm = multiply(matrix, self.state.ctm);
         self.forms.push(number);
         self.run(&data, inner, depth + 1);
         self.forms.pop();
-        (self.state, self.text_matrix, self.line_matrix) = saved;
+        (
+            self.state,
+            self.text_matrix,
+            self.line_matrix,
+            self.last_end,
+        ) = saved;
     }
 
     fn marked(&mut self, operands: &[Object], resources: Option<&Dict>) {
@@ -739,188 +975,12 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
             _ => None,
         };
         for key in ["ActualText", "Alt", "E"] {
-            if let Some(Object::String(value)) = properties.as_ref().and_then(|dict| get(dict, key))
+            if let Some(Object::String(value)) = properties
+                .as_ref()
+                .and_then(|dict| self.document.value(dict, key))
             {
                 self.text.replacement.push(text_string(value));
             }
-        }
-    }
-}
-
-fn cmyk(numbers: &[f64]) -> Rgb {
-    let value = |index: usize| numbers.get(index).copied().unwrap_or(0.0) as f32;
-    let black = value(3);
-    Rgb::new(
-        (1.0 - value(0)) * (1.0 - black),
-        (1.0 - value(1)) * (1.0 - black),
-        (1.0 - value(2)) * (1.0 - black),
-    )
-}
-
-fn components(operands: &[Object], numbers: &[f64]) -> Option<Rgb> {
-    if operands
-        .iter()
-        .any(|operand| matches!(operand, Object::Name(_)))
-    {
-        return None;
-    }
-    let value = |index: usize| numbers.get(index).copied().unwrap_or(0.0) as f32;
-    match numbers.len() {
-        1 => Some(Rgb::new(value(0), value(0), value(0))),
-        3 => Some(Rgb::new(value(0), value(1), value(2))),
-        4 => Some(cmyk(numbers)),
-        _ => None,
-    }
-}
-
-fn differences(encoding: &Dict, map: &mut HashMap<u32, String>) {
-    let Some(items) = get(encoding, "Differences").and_then(Object::array) else {
-        return;
-    };
-    let mut code = 0u32;
-    for item in items {
-        match item {
-            Object::Number(value) => {
-                code = super::lex::whole(*value)
-                    .and_then(|value| u32::try_from(value).ok())
-                    .unwrap_or(0)
-            }
-            Object::Name(name) => {
-                if let Some(text) = glyph(name) {
-                    map.insert(code, text);
-                }
-                code += 1;
-            }
-            _ => {}
-        }
-    }
-}
-
-fn glyph(name: &str) -> Option<String> {
-    if let Some(hex) = name.strip_prefix("uni").or_else(|| name.strip_prefix('u'))
-        && let Ok(value) = u32::from_str_radix(hex.get(..hex.len().min(6))?, 16)
-    {
-        return char::from_u32(value).map(String::from);
-    }
-    let mut chars = name.chars();
-    if let (Some(single), None) = (chars.next(), chars.next()) {
-        return Some(single.to_string());
-    }
-    let text = match name {
-        "space" => " ",
-        "zero" => "0",
-        "one" => "1",
-        "two" => "2",
-        "three" => "3",
-        "four" => "4",
-        "five" => "5",
-        "six" => "6",
-        "seven" => "7",
-        "eight" => "8",
-        "nine" => "9",
-        "period" => ".",
-        "comma" => ",",
-        "colon" => ":",
-        "semicolon" => ";",
-        "hyphen" | "minus" => "-",
-        "exclam" => "!",
-        "question" => "?",
-        "quotedbl" => "\"",
-        "quotesingle" | "quoteright" => "'",
-        "quoteleft" => "\u{2018}",
-        "parenleft" => "(",
-        "parenright" => ")",
-        "slash" => "/",
-        "at" => "@",
-        "underscore" => "_",
-        "endash" => "\u{2013}",
-        "emdash" => "\u{2014}",
-        "bullet" => "\u{2022}",
-        "fi" => "fi",
-        "fl" => "fl",
-        _ => return None,
-    };
-    Some(text.to_owned())
-}
-
-fn cmap(data: &[u8], map: &mut HashMap<u32, String>) {
-    let mut lexer = Lexer::new(data, 0, 8);
-    let mut section = "";
-    let mut values: Vec<Object> = Vec::new();
-    while let Some(token) = lexer.token() {
-        match token {
-            Token::Keyword(word) if word == "beginbfchar" || word == "beginbfrange" => {
-                section = if word == "beginbfchar" {
-                    "char"
-                } else {
-                    "range"
-                };
-                values.clear();
-            }
-            Token::Keyword(word) if word == "endbfchar" || word == "endbfrange" => {
-                apply_cmap(section, &values, map);
-                section = "";
-                values.clear();
-            }
-            Token::Object(object) if !section.is_empty() && values.len() < 1 << 20 => {
-                values.push(object);
-            }
-            _ => {}
-        }
-    }
-}
-
-fn apply_cmap(section: &str, values: &[Object], map: &mut HashMap<u32, String>) {
-    let code = |object: &Object| match object {
-        Object::String(bytes) => Some(
-            bytes
-                .iter()
-                .fold(0u32, |code, &byte| code << 8 | u32::from(byte)),
-        ),
-        _ => None,
-    };
-    let unicode = |bytes: &[u8]| -> String {
-        let units = bytes.chunks(2).map(|pair| {
-            pair.iter()
-                .fold(0u16, |unit, &byte| unit << 8 | u16::from(byte))
-        });
-        char::decode_utf16(units)
-            .map(|unit| unit.unwrap_or(char::REPLACEMENT_CHARACTER))
-            .collect()
-    };
-    if section == "char" {
-        for pair in values.chunks(2) {
-            if let [source, Object::String(target)] = pair
-                && let Some(source) = code(source)
-            {
-                map.insert(source, unicode(target));
-            }
-        }
-        return;
-    }
-    for triple in values.chunks(3) {
-        let [low, high, target] = triple else {
-            continue;
-        };
-        let (Some(low), Some(high)) = (code(low), code(high)) else {
-            continue;
-        };
-        for (offset, source) in (low..=high.min(low.saturating_add(0xFFFF))).enumerate() {
-            let text = match target {
-                Object::String(bytes) => {
-                    let mut bytes = bytes.clone();
-                    if let Some(last) = bytes.last_mut() {
-                        *last = last.wrapping_add(u8::try_from(offset & 0xFF).unwrap_or(0));
-                    }
-                    unicode(&bytes)
-                }
-                Object::Array(items) => match items.get(offset) {
-                    Some(Object::String(bytes)) => unicode(bytes),
-                    _ => continue,
-                },
-                _ => continue,
-            };
-            map.insert(source, text);
         }
     }
 }

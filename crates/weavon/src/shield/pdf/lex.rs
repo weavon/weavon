@@ -58,11 +58,17 @@ pub(super) enum Token {
     Keyword(String),
 }
 
+/// A comment and the offset of its first byte after `%`.
+pub(super) type Comment = (usize, Vec<u8>);
+
 pub(super) struct Lexer<'a> {
     pub(super) bytes: &'a [u8],
     pub(super) at: usize,
     pub(super) max_depth: usize,
-    pub(super) comments: Vec<Vec<u8>>,
+    pub(super) comments: Vec<Comment>,
+    /// Tells if an array or a dictionary nests deeper than `max_depth`, so
+    /// the lexer read it as `null`.
+    pub(super) too_deep: bool,
 }
 
 pub(super) fn is_white(byte: u8) -> bool {
@@ -83,6 +89,7 @@ impl<'a> Lexer<'a> {
             at,
             max_depth,
             comments: Vec::new(),
+            too_deep: false,
         }
     }
 
@@ -103,7 +110,7 @@ impl<'a> Lexer<'a> {
                     self.at += 1;
                 }
                 if let Some(comment) = self.bytes.get(start..self.at) {
-                    self.comments.push(comment.to_vec());
+                    self.comments.push((start, comment.to_vec()));
                 }
             } else {
                 break;
@@ -283,6 +290,7 @@ impl<'a> Lexer<'a> {
 
     fn array(&mut self, depth: usize) -> Object {
         if depth >= self.max_depth {
+            self.too_deep = true;
             return Object::Null;
         }
         let mut items = Vec::new();
@@ -300,6 +308,7 @@ impl<'a> Lexer<'a> {
 
     fn dict(&mut self, depth: usize) -> Object {
         if depth >= self.max_depth {
+            self.too_deep = true;
             return Object::Null;
         }
         let mut items: Vec<Object> = Vec::new();
