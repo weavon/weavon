@@ -93,6 +93,17 @@ pub fn is_known_rule(code: &str) -> bool {
     KNOWN_RULES.iter().any(|(id, _, _)| *id == code)
 }
 
+/// The level of a lint rule in the `lint.rules` map of `weavon.yaml`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RuleLevel {
+    /// The rule does not run.
+    Off,
+    /// Each finding is a warning. This is the default level.
+    Warning,
+    /// Each finding is an error.
+    Error,
+}
+
 /// Returns `(short_description, help)` for a lint or parse diagnostic code.
 pub fn rule_metadata(code: &str) -> Option<(&'static str, &'static str)> {
     if let Some((_, short, help)) = KNOWN_RULES.iter().find(|(id, _, _)| *id == code) {
@@ -102,6 +113,10 @@ pub fn rule_metadata(code: &str) -> Option<(&'static str, &'static str)> {
         "E_PARSE" => Some((
             "Document parse error",
             "Fix the syntax error in the document source or YAML front matter.",
+        )),
+        "E_BIBLIOGRAPHY" => Some((
+            "Bibliography cannot be read",
+            "Fix the path or the syntax of the bibliography file. W009 does not run until every bibliography of the document can be read.",
         )),
         _ => None,
     }
@@ -458,6 +473,12 @@ struct Facts {
     headless_tables: Vec<(usize, Option<ByteSpan>)>,
     tables: usize,
     citations: Vec<(String, Option<ByteSpan>)>,
+    prose_refs: Vec<ProseRef>,
+}
+
+struct ProseRef {
+    key: String,
+    text_span: Option<ByteSpan>,
 }
 
 /// Collects the facts of a document with the recorded node spans.
@@ -541,6 +562,14 @@ fn collect(
                     return false;
                 }
                 Inline::Code(b) => id(&mut facts, &b.0, "code"),
+                Inline::Str(text) => {
+                    for key in prose_crossrefs(text) {
+                        facts.prose_refs.push(ProseRef {
+                            key: key.to_owned(),
+                            text_span: span(),
+                        });
+                    }
+                }
                 _ => {}
             },
             _ => {}
@@ -548,6 +577,32 @@ fn collect(
         true
     });
     facts
+}
+
+/// The key follows the citation key syntax of the Pandoc manual.
+fn prose_crossrefs(text: &str) -> impl Iterator<Item = &str> {
+    let may_precede_ref = |c: char| c.is_whitespace() || "([{<\"'-;".contains(c);
+    text.match_indices('@').filter_map(move |(at, _)| {
+        if !text[..at].chars().next_back().is_none_or(may_precede_ref) {
+            return None;
+        }
+        let rest = &text[at + 1..];
+        let word = |c: char| c.is_alphanumeric() || c == '_';
+        let mut end = 0;
+        let mut chars = rest.char_indices().peekable();
+        while let Some((index, c)) = chars.next() {
+            if word(c) {
+                end = index + c.len_utf8();
+            } else if end == 0
+                || !":.#$%&-+?<>~/".contains(c)
+                || !chars.peek().is_some_and(|&(_, next)| word(next))
+            {
+                break;
+            }
+        }
+        let key = &rest[..end];
+        crate::util::crossref_target(key).map(|_| key)
+    })
 }
 
 /// Maps a span of the reader input to a span of a file of the source map.

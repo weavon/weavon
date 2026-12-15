@@ -172,6 +172,25 @@ fn w008_unresolved_cross_reference() {
 }
 
 #[test]
+fn w008_finds_cross_references_in_plain_text() {
+    let text = "![A](a.png){#fig:a}\n\nSee @fig:a, (@tbl:gone), @fig:missing. Mail user@example.com, a@fig:x, `@fig:code`, \\@fig:escaped or @smith2020.\n";
+    let mut options = ReaderOptions::default();
+    options.extensions = default_extensions("markdown");
+    options
+        .extensions
+        .disable(weavon_core::Extension::Citations);
+    for track in [false, true] {
+        let mut context = native(&[]);
+        context.set_track_source_spans(track);
+        let doc = weavon_markdown::read_markdown(text, "doc.md", &options, &mut context).unwrap();
+        let diagnostics = lint_document(&doc, Some(text), &LintOptions::default(), &mut context);
+        assert_eq!(codes(&diagnostics), ["W008", "W008"], "{diagnostics:#?}");
+        let found: Vec<&str> = diagnostics.iter().map(|d| spanned(d, text)).collect();
+        assert_eq!(found, ["@tbl:gone", "@fig:missing"]);
+    }
+}
+
+#[test]
 fn w009_unknown_citation() {
     let text = "As @smith2020 and @smth2020 and @fig:a say.\n";
     let options = LintOptions {

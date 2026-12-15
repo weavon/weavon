@@ -21,7 +21,7 @@ pub use crate::template::{TemplateCandidate, clean_template, template_candidates
 pub(crate) use ast_cache::{finalize_recorded_deps, record_host_reads};
 pub(crate) use input::{check_utf8, native_format_spec, read_stdin_limited};
 pub use input::{decode, expand_tabs};
-pub(crate) use metadata::yaml_references;
+pub(crate) use metadata::{citation_keys, yaml_references};
 #[cfg(feature = "lua")]
 pub(crate) use metadata::{run_lua_citeproc, with_lua_citation_hooks};
 pub(crate) use output::replace_atomically;

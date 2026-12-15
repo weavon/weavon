@@ -4,9 +4,10 @@ use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 use weavon::ast::SortCold as _;
 
+use weavon::ast::{Meta, MetaValue};
 use weavon::lint::{
-    LintOptions, collect_document_ids, is_known_rule, lint_document, parse_error_line_col,
-    render_lint_sarif,
+    LintOptions, RuleLevel, collect_document_ids, is_known_rule, lint_document,
+    parse_error_line_col, render_lint_sarif,
 };
 use weavon::{
     ByteSpan, CompatMode, Context, Diagnostic, DiagnosticFormat, FileId, Host as _, Result,
@@ -17,8 +18,10 @@ use super::args::{Arg, Args};
 use super::document::{
     LoadOptions, Loaded, is_stdin, load_bytes, native_context, read_bytes, write_output,
 };
+use crate::native::config::Loaded as Project;
 
-const KNOWN: &str = "from diagnostics disable no-check-files fail-on config no-config help";
+const KNOWN: &str =
+    "from diagnostics disable no-check-files fail-on bibliography config no-config help";
 
 /// Maximum sibling book chapters scanned for cross-chapter target resolution.
 const MAX_BOOK_CHAPTERS: usize = 4096;
@@ -44,75 +47,137 @@ impl FailOn {
     }
 }
 
+struct Options {
+    from: Option<String>,
+    format: DiagnosticFormat,
+    disabled: BTreeSet<String>,
+    check_files: bool,
+    fail_on: FailOn,
+    config_path: Option<String>,
+    no_config: bool,
+    bibliographies: Vec<String>,
+    inputs: Vec<String>,
+}
+
+impl Options {
+    fn parse(arguments: &[String]) -> Result<Options> {
+        let mut args = Args::new("lint", KNOWN, arguments);
+        let mut from = None;
+        let mut format = DiagnosticFormat::Human;
+        let mut disabled = BTreeSet::new();
+        let mut check_files = true;
+        let mut fail_on = FailOn::Warning;
+        let mut config_path = None;
+        let mut no_config = false;
+        let mut bibliographies = Vec::new();
+        let mut inputs = Vec::new();
+        while let Some(arg) = args.next_arg() {
+            match arg {
+                Arg::Option(name, value) => match name.as_str() {
+                    "-f" | "--from" => from = Some(args.value(&name, value)?),
+                    "--config" => config_path = Some(args.value(&name, value)?),
+                    "--bibliography" => bibliographies.push(args.value(&name, value)?),
+                    "--no-config" => {
+                        args.flag(&name, value)?;
+                        no_config = true;
+                    }
+                    "--diagnostics" => {
+                        let value = args.value(&name, value)?;
+                        format = DiagnosticFormat::parse(&value).ok_or_else(|| {
+                            crate::opt_err_fmt(format_args!(
+                                "weavon lint: unknown --diagnostics value '{value}'. The values are human, json and sarif."
+                            ))
+                        })?;
+                    }
+                    "--disable" => {
+                        let rules = args.value(&name, value)?;
+                        for rule in rules
+                            .split(',')
+                            .map(str::trim)
+                            .filter(|rule| !rule.is_empty())
+                        {
+                            let code = rule.to_ascii_uppercase();
+                            if !is_known_rule(&code) {
+                                return Err(crate::opt_err_fmt(format_args!(
+                                    "weavon lint: unknown rule '{rule}' in --disable. Known rules are W001..W010."
+                                )));
+                            }
+                            disabled.insert(code);
+                        }
+                    }
+                    "--no-check-files" => {
+                        args.flag(&name, value)?;
+                        check_files = false;
+                    }
+                    "--fail-on" => {
+                        let value = args.value(&name, value)?;
+                        fail_on = match value.as_str() {
+                            "error" => FailOn::Error,
+                            "warning" => FailOn::Warning,
+                            "never" => FailOn::Never,
+                            _ => {
+                                return Err(crate::opt_err_fmt(format_args!(
+                                    "weavon lint: unknown --fail-on value '{value}'. The values are error, warning and never."
+                                )));
+                            }
+                        };
+                    }
+                    _ => return Err(args.unknown(&name)),
+                },
+                Arg::Positional(path) => inputs.push(path),
+            }
+        }
+        if inputs.is_empty() {
+            inputs.push("-".to_owned());
+        }
+        Ok(Options {
+            from,
+            format,
+            disabled,
+            check_files,
+            fail_on,
+            config_path,
+            no_config,
+            bibliographies,
+            inputs,
+        })
+    }
+}
+
 #[inline(never)]
 pub(super) fn run(arguments: &[String]) -> Result<i32> {
-    let mut args = Args::new("lint", KNOWN, arguments);
-    let mut from = None;
-    let mut format = DiagnosticFormat::Human;
-    let mut disabled = BTreeSet::new();
-    let mut check_files = true;
-    let mut fail_on = FailOn::Warning;
-    let mut config_path = None;
-    let mut no_config = false;
-    let mut inputs = Vec::new();
-    while let Some(arg) = args.next_arg() {
-        match arg {
-            Arg::Option(name, value) => match name.as_str() {
-                "-f" | "--from" => from = Some(args.value(&name, value)?),
-                "--config" => config_path = Some(args.value(&name, value)?),
-                "--no-config" => {
-                    args.flag(&name, value)?;
-                    no_config = true;
-                }
-                "--diagnostics" => {
-                    let value = args.value(&name, value)?;
-                    format = DiagnosticFormat::parse(&value).ok_or_else(|| {
-                        crate::opt_err_fmt(format_args!(
-                            "weavon lint: unknown --diagnostics value '{value}'. The values are human, json and sarif."
-                        ))
-                    })?;
-                }
-                "--disable" => {
-                    let rules = args.value(&name, value)?;
-                    for rule in rules
-                        .split(',')
-                        .map(str::trim)
-                        .filter(|rule| !rule.is_empty())
-                    {
-                        let code = rule.to_ascii_uppercase();
-                        if !is_known_rule(&code) {
-                            return Err(crate::opt_err_fmt(format_args!(
-                                "weavon lint: unknown rule '{rule}' in --disable. Known rules are W001..W010."
-                            )));
-                        }
-                        disabled.insert(code);
-                    }
-                }
-                "--no-check-files" => {
-                    args.flag(&name, value)?;
-                    check_files = false;
-                }
-                "--fail-on" => {
-                    let value = args.value(&name, value)?;
-                    fail_on = match value.as_str() {
-                        "error" => FailOn::Error,
-                        "warning" => FailOn::Warning,
-                        "never" => FailOn::Never,
-                        _ => {
-                            return Err(crate::opt_err_fmt(format_args!(
-                                "weavon lint: unknown --fail-on value '{value}'. The values are error, warning and never."
-                            )));
-                        }
-                    };
-                }
-                _ => return Err(args.unknown(&name)),
-            },
-            Arg::Positional(path) => inputs.push(path),
+    let Options {
+        from,
+        format,
+        mut disabled,
+        check_files,
+        fail_on,
+        config_path,
+        no_config,
+        bibliographies,
+        inputs,
+    } = Options::parse(arguments)?;
+    let project = if no_config {
+        None
+    } else {
+        let native = crate::native::NativeSettings {
+            config: config_path,
+            ..Default::default()
+        };
+        crate::native::config::load(&native, false, &inputs, None, &mut weavon::NativeHost)?
+    };
+    let rules = project.as_ref().map(|project| &project.config.lint_rules);
+    for (code, level) in rules.into_iter().flatten() {
+        if *level == RuleLevel::Off {
+            disabled.insert(code.clone());
         }
     }
-    if inputs.is_empty() {
-        inputs.push("-".to_owned());
-    }
+    let mut findings = Vec::new();
+    let shared_keys = if disabled.contains("W009") {
+        Keys::NoBibliography
+    } else {
+        read_shared_keys(bibliographies, project.as_ref(), &mut findings)
+    };
     let mut prepared = Vec::with_capacity(inputs.len());
     for input in &inputs {
         let mut context = native_context();
@@ -154,14 +219,9 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         }
     }
 
-    let book = if no_config {
-        BookTargets::default()
-    } else {
-        collect_book_chapter_targets(config_path.as_deref(), from.as_deref(), &inputs)?
-    };
+    let book = collect_book_chapter_targets(project.as_ref(), from.as_deref(), &inputs);
 
     let mut sources = SourceMap::new();
-    let mut findings = Vec::new();
     for idx in 0..prepared.len() {
         let mut known_targets = match &prepared[idx] {
             PreparedInput::Loaded { input, .. } if book.has_chapter(input) => book.targets.clone(),
@@ -181,21 +241,35 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
                 context,
                 ..
             } => {
+                let input = input.as_str();
+                let file = loaded.text.as_ref().map(|text| {
+                    let name = if input == "-" { "<stdin>" } else { input };
+                    sources.add_file(name, text.as_str())
+                });
+                let base_dir = parent_dir(input);
+                let own_keys = bibliography_meta(&loaded.doc.meta)
+                    .filter(|_| !disabled.contains("W009"))
+                    .map_or(Keys::NoBibliography, |meta| {
+                        let span = file.map(|file| ByteSpan::new(file, 0, 0));
+                        let base_dir = base_dir.as_deref().unwrap_or(".");
+                        read_keys(meta, base_dir, span, &mut findings)
+                    });
                 let options = LintOptions {
-                    base_dir: parent_dir(input),
+                    base_dir,
                     check_local_files: check_files,
-                    known_citations: None,
+                    known_citations: shared_keys.clone().join(own_keys).known(),
                     known_targets,
                     disabled_rules: disabled.clone(),
                 };
                 let diagnostics =
                     lint_document(&loaded.doc, loaded.text.as_deref(), &options, context);
-                let file = loaded.text.as_ref().map(|text| {
-                    let name = if input == "-" { "<stdin>" } else { input };
-                    sources.add_file(name, text.as_str())
-                });
                 findings.extend(diagnostics.into_iter().map(|mut diagnostic| {
                     move_spans(&mut diagnostic, file);
+                    if rules.and_then(|rules| rules.get(diagnostic.code.as_str()))
+                        == Some(&RuleLevel::Error)
+                    {
+                        diagnostic.severity = Severity::Error;
+                    }
                     diagnostic
                 }));
             }
@@ -242,6 +316,98 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     Ok(i32::from(
         findings.iter().any(|finding| fail_on.fails(finding)),
     ))
+}
+
+#[derive(Clone)]
+enum Keys {
+    NoBibliography,
+    Unreadable,
+    Known(BTreeSet<String>),
+}
+
+impl Keys {
+    fn join(self, other: Keys) -> Keys {
+        match (self, other) {
+            (Keys::Unreadable, _) | (_, Keys::Unreadable) => Keys::Unreadable,
+            (Keys::NoBibliography, keys) | (keys, Keys::NoBibliography) => keys,
+            (Keys::Known(mut first), Keys::Known(second)) => {
+                first.extend(second);
+                Keys::Known(first)
+            }
+        }
+    }
+
+    fn known(self) -> Option<BTreeSet<String>> {
+        match self {
+            Keys::Known(keys) => Some(keys),
+            Keys::NoBibliography | Keys::Unreadable => None,
+        }
+    }
+}
+
+fn read_shared_keys(
+    mut files: Vec<String>,
+    project: Option<&Project>,
+    findings: &mut Vec<Diagnostic>,
+) -> Keys {
+    if let Some(project) = project.filter(|project| !project.config.base.bibliography.is_empty()) {
+        if project.trust.is_trusted() {
+            files.extend(project.config.base.bibliography.iter().cloned());
+        } else {
+            crate::native::config::warn(&format!(
+                "{}: 'bibliography' needs trust and was skipped. Run 'weavon trust' to trust the file.",
+                project.name()
+            ));
+        }
+    }
+    if files.is_empty() {
+        return Keys::NoBibliography;
+    }
+    let mut meta = Meta::default();
+    meta.insert(
+        "bibliography",
+        MetaValue::MetaList(
+            files
+                .into_iter()
+                .map(|file| MetaValue::MetaString(file.into()))
+                .collect(),
+        ),
+    );
+    read_keys(meta, ".", None, findings)
+}
+
+fn bibliography_meta(meta: &Meta) -> Option<Meta> {
+    let mut out = Meta::default();
+    for key in ["bibliography", "references"] {
+        if let Some(value) = meta.get(key) {
+            out.insert(key, value.clone());
+        }
+    }
+    (!out.is_empty()).then_some(out)
+}
+
+fn read_keys(
+    meta: Meta,
+    base_dir: &str,
+    span: Option<ByteSpan>,
+    findings: &mut Vec<Diagnostic>,
+) -> Keys {
+    let mut context = native_context();
+    context.set_show_messages(false);
+    match crate::convert::citation_keys(meta, base_dir, &mut context) {
+        Ok(keys) => Keys::Known(keys),
+        Err(error) => {
+            let mut diagnostic = Diagnostic::error(
+                "E_BIBLIOGRAPHY",
+                format!("the bibliography cannot be read, so W009 did not run: {error}"),
+            );
+            if let Some(span) = span {
+                diagnostic = diagnostic.with_span(span);
+            }
+            findings.push(diagnostic);
+            Keys::Unreadable
+        }
+    }
 }
 
 /// Moves the spans of a diagnostic from the file of its own run to the
@@ -359,46 +525,28 @@ fn safe_sibling_format(spec: &str) -> String {
 /// bound, a trust check, a read error or a parse error skips counts in one
 /// `I_BOOK_SCAN` diagnostic.
 fn collect_book_chapter_targets(
-    explicit_config: Option<&str>,
+    project: Option<&Project>,
     from: Option<&str>,
     inputs: &[String],
-) -> Result<BookTargets> {
-    let file_inputs: Vec<String> = inputs
+) -> BookTargets {
+    let file_inputs: Vec<&String> = inputs
         .iter()
         .filter(|path| !is_stdin(Some(path.as_str())))
-        .cloned()
         .collect();
-    if file_inputs.is_empty() && explicit_config.is_none() {
-        return Ok(BookTargets::default());
-    }
-    let native = crate::native::NativeSettings {
-        config: explicit_config.map(str::to_owned),
-        ..Default::default()
+    let Some(config) = project.map(|project| &project.config.base) else {
+        return BookTargets::default();
     };
+    if config.chapters.is_empty() || file_inputs.is_empty() {
+        return BookTargets::default();
+    }
     let mut host = weavon::NativeHost;
-    let loaded_config =
-        match crate::native::config::load(&native, false, &file_inputs, None, &mut host) {
-            Ok(cfg) => cfg,
-            Err(err) if explicit_config.is_some() => return Err(err),
-            Err(_) => return Ok(BookTargets::default()),
-        };
-    let Some(crate::native::config::Loaded {
-        config: weavon::config::ExtendedConfig { base: config, .. },
-        ..
-    }) = loaded_config
-    else {
-        return Ok(BookTargets::default());
-    };
-    if config.chapters.is_empty() {
-        return Ok(BookTargets::default());
-    }
     let project_dir = config
         .config_path
         .as_deref()
         .map(crate::native::config::parent_folder)
         .unwrap_or_else(|| ".".to_owned());
     let Ok(canonical_project_root) = std::fs::canonicalize(&project_dir) else {
-        return Ok(BookTargets::default());
+        return BookTargets::default();
     };
 
     let inputs: HashSet<PathBuf> = file_inputs
@@ -446,11 +594,11 @@ fn collect_book_chapter_targets(
             MAX_SIBLING_CHAPTER_BYTES >> 20
         ))
     });
-    Ok(BookTargets {
+    BookTargets {
         chapters,
         targets,
         note,
-    })
+    }
 }
 
 /// Returns the context that parses a sibling chapter of a book. Its host

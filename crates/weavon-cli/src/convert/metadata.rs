@@ -612,6 +612,34 @@ fn report_citeproc_style(doc: &Pandoc, settings: &Settings, context: &mut Contex
     }
 }
 
+#[cold]
+#[inline(never)]
+pub(crate) fn citation_keys(
+    meta: Meta,
+    base_dir: &str,
+    context: &mut Context,
+) -> Result<std::collections::BTreeSet<String>> {
+    let doc = Pandoc {
+        meta,
+        blocks: Vec::new(),
+    };
+    let options = metadata_options(&ReaderOptions::default(), "");
+    let resource_path = VecDeque::from([base_dir.to_owned()]);
+    let references = with_citation_hooks(
+        &resource_path,
+        &options,
+        false,
+        None,
+        context,
+        |context, mut hooks| weavon_citeproc::filter::collect_references(context, &doc, &mut hooks),
+    )?;
+    let mut keys = std::collections::BTreeSet::new();
+    for reference in references {
+        keys.insert(reference.id);
+    }
+    Ok(keys)
+}
+
 #[cfg(feature = "lua")]
 pub(crate) fn run_lua_citeproc(
     context: &mut Context,
