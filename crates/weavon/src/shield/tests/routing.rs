@@ -281,6 +281,33 @@ fn a_dropped_finding_is_not_found() {
 }
 
 #[test]
+fn a_repeated_finding_at_the_cap_does_not_truncate() {
+    let options = ShieldOptions {
+        max_findings: 1,
+        ..ShieldOptions::default()
+    };
+    let mut sink = Sink::new(&options);
+    for _ in 0..2 {
+        sink.push(
+            &rules::ROLE_OVERRIDE,
+            ShieldSeverity::High,
+            &Site::default(),
+            "snippet",
+            "message".to_owned(),
+        );
+    }
+    assert!(!sink.truncated);
+    sink.push(
+        &rules::ROLE_OVERRIDE,
+        ShieldSeverity::High,
+        &Site::default(),
+        "another snippet",
+        "message".to_owned(),
+    );
+    assert!(sink.truncated);
+}
+
+#[test]
 fn more_unicode_hits_than_the_cap_make_the_scan_incomplete() {
     let text = "Note x\u{e0041}x and more.\n".repeat(40);
     let report = report(text.as_bytes(), Some(FormatId::Plain));

@@ -828,23 +828,23 @@ impl<'a> Sink<'a> {
             return;
         }
         let snippet = unicode::sanitize_snippet(snippet);
-        if !self
-            .seen
-            .insert((rule.id, site.part.clone(), site.span, snippet.clone()))
-        {
+        let key = (rule.id, site.part.clone(), site.span, snippet.clone());
+        if self.findings.len() >= self.options.max_findings {
+            if !self.seen.contains(&key) {
+                self.truncated = true;
+                self.findings.push(rules::INCOMPLETE.finding(
+                    ShieldSeverity::Low,
+                    &Site::default(),
+                    String::new(),
+                    format!(
+                        "The scan found more than {} findings and kept only the first {}.",
+                        self.options.max_findings, self.options.max_findings
+                    ),
+                ));
+            }
             return;
         }
-        if self.findings.len() >= self.options.max_findings {
-            self.truncated = true;
-            self.findings.push(rules::INCOMPLETE.finding(
-                ShieldSeverity::Low,
-                &Site::default(),
-                String::new(),
-                format!(
-                    "The scan found more than {} findings and kept only the first {}.",
-                    self.options.max_findings, self.options.max_findings
-                ),
-            ));
+        if !self.seen.insert(key) {
             return;
         }
         let site = Site {
