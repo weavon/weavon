@@ -1302,6 +1302,46 @@ fn gantt_rejects_metadata_that_the_oracle_rejects() {
 }
 
 #[test]
+fn gantt_date_format_sets_the_field_order() {
+    let expected = render(
+        "mermaid",
+        "gantt\n  dateFormat YYYY-MM-DD\n  A : 2024-03-05, 1d\n",
+    );
+    for source in [
+        "gantt\n  dateFormat DD.MM.YYYY\n  A : 05.03.2024, 1d\n",
+        "gantt\n  dateFormat MM/DD/YYYY\n  A : 03/05/2024, 1d\n",
+        "gantt\n  dateFormat YYYY-MM-DD HH:mm\n  A : 2024-03-05 00:00, 1d\n",
+    ] {
+        assert_eq!(render("mermaid", source), expected, "{source}");
+    }
+}
+
+#[test]
+fn gantt_rejects_an_unsupported_date_format() {
+    for source in [
+        "gantt\n  dateFormat YY-MM-DD\n  A : 24-03-05, 1d\n",
+        "gantt\n  dateFormat DD MMM YYYY\n  A : 05 Mar 2024, 1d\n",
+        "gantt\n  dateFormat YYYY-MM-YYYY\n  A : 2024-03-05, 1d\n",
+    ] {
+        let err = render_diagram_svg("mermaid", source, &DiagramOptions::default()).unwrap_err();
+        assert!(err.contains("dateFormat"), "{source}: {err}");
+    }
+}
+
+#[test]
+fn gantt_axis_format_expands_the_date_specifiers() {
+    let svg = render(
+        "mermaid",
+        "gantt\n  dateFormat YYYY-MM-DD\n  axisFormat %e|%A|%j|%U|%W|%H\n  A : 2024-01-01, 1d\n",
+    );
+    assert_svg(&svg);
+    assert!(svg.contains(" 1|Monday|001|00|01|00"), "{svg}");
+    // An inline `%%` is a Mermaid comment to the shared preprocessor, so
+    // the percent specifier is tested on the formatter alone.
+    assert_eq!(gantt::format_axis_day("%%|%e", 0), "%| 1");
+}
+
+#[test]
 fn svg_escape_strips_xml_1_0_forbidden_characters() {
     let escaped = svg::escape("ok\u{FFFE}\u{FFFF}\x00\x08\x0B\x0C\x1F\t!");
     assert_eq!(escaped, "ok\t!");

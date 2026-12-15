@@ -86,7 +86,7 @@ pub(crate) fn render_gantt(
                 continue;
             }
             "dateFormat" => {
-                date_order = parse_date_format(rest);
+                date_order = parse_date_format(rest).map_err(fail)?;
                 continue;
             }
             "axisFormat" => {
@@ -170,14 +170,42 @@ pub(crate) fn render_gantt(
     )
 }
 
-fn parse_date_format(fmt: &str) -> DateOrder {
-    let upper = fmt.trim().to_ascii_uppercase();
-    if upper.starts_with("DD") {
-        DateOrder::Dmy
-    } else if upper.starts_with("MM") {
-        DateOrder::Mdy
-    } else {
-        DateOrder::Ymd
+/// Reads a `dateFormat` value: `YYYY`, `MM` (or `M`) and `DD` (or `D`) in
+/// any order, separated by `-`, `/` or `.`, with an optional `HH:mm`.
+/// Any other token is an error, so a format never silently changes the
+/// order of the fields.
+fn parse_date_format(fmt: &str) -> crate::StrResult<DateOrder> {
+    let unsupported = || {
+        format!("the dateFormat '{fmt}' is not supported: use YYYY, MM and DD in any order").into()
+    };
+    let fmt = fmt.trim();
+    let date = match fmt.split_once(' ') {
+        Some((date, "HH:mm")) => date,
+        Some(_) => return Err(unsupported()),
+        None => fmt,
+    };
+    let sep = date
+        .chars()
+        .find(|c| matches!(c, '-' | '/' | '.'))
+        .ok_or_else(unsupported)?;
+    let mut order = String::with_capacity(3);
+    for field in date.split(sep) {
+        let kind = match field {
+            "YYYY" => 'Y',
+            "MM" | "M" => 'M',
+            "DD" | "D" => 'D',
+            _ => return Err(unsupported()),
+        };
+        if order.contains(kind) {
+            return Err(unsupported());
+        }
+        order.push(kind);
+    }
+    match order.as_str() {
+        "YMD" => Ok(DateOrder::Ymd),
+        "DMY" => Ok(DateOrder::Dmy),
+        "MDY" => Ok(DateOrder::Mdy),
+        _ => Err(unsupported()),
     }
 }
 
@@ -324,7 +352,8 @@ fn parse_duration(tok: &str) -> crate::StrResult<Option<f64>> {
 }
 
 /// Parses a date string (`YYYY-MM-DD`, `YYYY/MM/DD`, `DD-MM-YYYY`, `MM-DD-YYYY`,
-/// with optional `HH:mm` suffix) into civil day number (days since 1970-01-01).
+/// `DD.MM.YYYY`, with optional `HH:mm` suffix) into civil day number (days
+/// since 1970-01-01).
 ///
 /// An invalid time of day is an error: the oracle rejects it too, and
 /// dropping it would move the task silently.
@@ -337,6 +366,8 @@ fn parse_date(tok: &str, order: DateOrder) -> crate::StrResult<Option<f64>> {
         '-'
     } else if date_part.contains('/') {
         '/'
+    } else if date_part.contains('.') {
+        '.'
     } else {
         return Ok(None);
     };
@@ -406,7 +437,40 @@ fn civil_from_days(days: i64) -> (i64, u32, u32) {
     (year, m as u32, d as u32)
 }
 
-const MONTH_ABBR: &str = "JanFebMarAprMayJunJulAugSepOctNovDec";
+const MONTH_NAMES: [&str; 12] = [
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+];
+
+const WEEKDAY_NAMES: [&str; 7] = [
+    "Sunday",
+    "Monday",
+    "Tuesday",
+    "Wednesday",
+    "Thursday",
+    "Friday",
+    "Saturday",
+];
+
+/// The name of a month, 1 for January. `full` gives `January`, else `Jan`.
+fn month_name(month: u32, full: bool) -> &'static str {
+    let name = MONTH_NAMES[(month as usize).clamp(1, 12) - 1];
+    if full {
+        name
+    } else {
+        name.get(..3).unwrap_or(name)
+    }
+}
 
 fn format_tick_day(day: f64, is_calendar: bool, axis_format: Option<&str>) -> String {
     let clamped_day = if day.is_finite() {
@@ -418,17 +482,74 @@ fn format_tick_day(day: f64, is_calendar: bool, axis_format: Option<&str>) -> St
     if !is_calendar {
         return format!("Day {clamped_day}");
     }
-    let (year, month, d) = civil_from_days(clamped_day);
-    let m_off = (month.saturating_sub(1) as usize).saturating_mul(3);
-    let mon_name = MONTH_ABBR.get(m_off..m_off + 3).unwrap_or("Jan");
-    if let Some(fmt) = axis_format {
-        return fmt
-            .replace("%Y", &format!("{year:04}"))
-            .replace("%m", &format!("{month:02}"))
-            .replace("%d", &format!("{d:02}"))
-            .replace("%b", mon_name);
+    match axis_format {
+        Some(format) => format_axis_day(format, clamped_day),
+        None => {
+            let (_, month, d) = civil_from_days(clamped_day);
+            format!("{} {d:02}", month_name(month, false))
+        }
     }
-    format!("{mon_name} {d:02}")
+}
+
+/// Expands the d3-time-format specifiers of an `axisFormat` for a day.
+/// A specifier without a value stays as it is written.
+pub(crate) fn format_axis_day(format: &str, days: i64) -> String {
+    let (year, month, day) = civil_from_days(days);
+    // 1970-01-01 was a Thursday, 4 in a week that starts on Sunday.
+    let weekday = (days + 4).rem_euclid(7) as usize;
+    let monday_weekday = (weekday + 6) % 7;
+    let day_of_year = days - days_from_civil(year, 1, 1) + 1;
+    let mut out = String::with_capacity(format.len() + 8);
+    let mut chars = format.chars();
+    while let Some(c) = chars.next() {
+        if c != '%' {
+            out.push(c);
+            continue;
+        }
+        let Some(specifier) = chars.next() else {
+            out.push('%');
+            break;
+        };
+        match specifier {
+            'Y' => out.push_str(&format!("{year:04}")),
+            'y' => out.push_str(&format!("{:02}", year.rem_euclid(100))),
+            'm' => out.push_str(&format!("{month:02}")),
+            'd' => out.push_str(&format!("{day:02}")),
+            'e' => out.push_str(&format!("{day:2}")),
+            'b' => out.push_str(month_name(month, false)),
+            'B' => out.push_str(month_name(month, true)),
+            'a' => out.push_str(&WEEKDAY_NAMES[weekday][..3]),
+            'A' => out.push_str(WEEKDAY_NAMES[weekday]),
+            'j' => out.push_str(&format!("{day_of_year:03}")),
+            'q' => out.push_str(&format!("{}", (month - 1) / 3 + 1)),
+            'u' => out.push_str(&format!("{}", monday_weekday + 1)),
+            'w' => out.push_str(&format!("{weekday}")),
+            'U' => out.push_str(&format!("{:02}", (day_of_year + 6 - weekday as i64) / 7)),
+            'W' => out.push_str(&format!(
+                "{:02}",
+                (day_of_year + 6 - monday_weekday as i64) / 7
+            )),
+            // A tick is a whole day, so the time of day is midnight.
+            'H' => out.push_str("00"),
+            'k' => out.push_str(" 0"),
+            'I' | 'l' => out.push_str("12"),
+            'M' | 'S' => out.push_str("00"),
+            'L' => out.push_str("000"),
+            'f' => out.push_str("000000"),
+            'p' => out.push_str("AM"),
+            'x' => out.push_str(&format!("{month}/{day}/{year}")),
+            'X' => out.push_str("12:00:00 AM"),
+            'c' => out.push_str(&format!("{month}/{day}/{year}, 12:00:00 AM")),
+            's' => out.push_str(&format!("{}", days * 86_400)),
+            'Q' => out.push_str(&format!("{}", days * 86_400_000)),
+            '%' => out.push('%'),
+            other => {
+                out.push('%');
+                out.push(other);
+            }
+        }
+    }
+    out
 }
 
 fn pick_tick_step(span: f64) -> f64 {
