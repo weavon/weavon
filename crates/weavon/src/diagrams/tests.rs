@@ -423,6 +423,24 @@ fn d2_container_direction_is_not_a_node() {
 }
 
 #[test]
+fn titles_are_drawn_in_sequence_state_and_er() {
+    for source in [
+        "sequenceDiagram\n title My Title\n A->>B: hi\n",
+        "stateDiagram-v2\n title My Title\n A --> B\n",
+        "erDiagram\n title My Title\n A ||--o{ B : has\n",
+    ] {
+        let svg = render("mermaid", source);
+        assert_svg(&svg);
+        assert!(svg.contains(">My Title<"), "{source}: {svg}");
+        assert!(svg.contains("aria-label=\"My Title\""), "{source}: {svg}");
+    }
+    // Mermaid 12.4.1 does not draw the title of a class diagram.
+    let svg = render("mermaid", "classDiagram\n title My Title\n class A\n");
+    assert_svg(&svg);
+    assert!(!svg.contains("My Title"), "{svg}");
+}
+
+#[test]
 fn labels_are_escaped_for_xml() {
     let svg = render(
         "mermaid",

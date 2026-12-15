@@ -16,6 +16,10 @@ pub(crate) const LINE_HEIGHT: f64 = 18.0;
 const MARGIN: f64 = 16.0;
 /// The largest width and height of a drawing, in pixels.
 const MAX_CANVAS: f64 = 16_384.0;
+/// The font size of a diagram title, in pixels.
+const TITLE_FONT: f64 = 16.0;
+/// The space between a diagram title and the content, in pixels.
+const TITLE_GAP: f64 = 12.0;
 
 /// Appends XML-escaped text (including braces for MDX safety) without `core::fmt`.
 #[inline(never)]
@@ -613,6 +617,37 @@ impl Svg {
         for (used, other) in self.markers.iter_mut().zip(other.markers) {
             *used |= other;
         }
+    }
+
+    /// Returns the SVG document, with `title` drawn above the content when
+    /// it is given. `title` is also the accessible name; `label` is used
+    /// when there is no title.
+    pub(crate) fn finish_titled(
+        mut self,
+        label: &str,
+        title: Option<&str>,
+    ) -> crate::StrResult<String> {
+        let Some(title) = title else {
+            return self.finish(label);
+        };
+        let title: String = title.split_whitespace().collect::<Vec<_>>().join(" ");
+        let (min, max) = if self.min.0.is_finite() {
+            (self.min, self.max)
+        } else {
+            ((0.0, 0.0), (0.0, 0.0))
+        };
+        let ink = self.theme.ink;
+        self.text_styled(
+            (min.0 + max.0) / 2.0,
+            min.1 - TITLE_GAP,
+            &title,
+            Anchor::Middle,
+            TITLE_FONT,
+            ink,
+            true,
+            false,
+        );
+        self.finish(&title)
     }
 
     /// Returns the SVG document. `label` is the accessible name.
