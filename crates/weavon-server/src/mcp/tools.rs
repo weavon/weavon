@@ -701,7 +701,7 @@ fn base64_decoded_len(base64: &str) -> usize {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeSet;
+    use std::collections::{BTreeMap, BTreeSet};
 
     use serde_json::{Value, json};
 
@@ -839,8 +839,7 @@ mod tests {
             let result = &reply["result"];
             assert_eq!(result["isError"], false, "{name} {args}: {result}");
             let root = &result["structuredContent"];
-            let untrusted = find(name).unwrap().untrusted.then_some(&Value::Bool(true));
-            assert_eq!(root.get("untrusted"), untrusted, "{name}");
+            assert_eq!(root["untrusted"], true, "{name}");
             let schema = match *name {
                 "lint" => "weavon.diagnostics".to_owned(),
                 name => format!("weavon.mcp.{name}"),
@@ -862,11 +861,102 @@ mod tests {
         assert_eq!(called.len(), TOOLS.len() + UNLISTED.len());
         let older = session(&server, "2025-03-26", &requests);
         for ((name, _), reply) in calls.iter().zip(&older) {
-            let meta = find(name)
-                .unwrap()
-                .untrusted
-                .then(|| json!({"untrusted": true}));
-            assert_eq!(reply["result"].get("_meta").cloned(), meta, "{name}");
+            let meta = &reply["result"]["_meta"];
+            assert_eq!(*meta, json!({"untrusted": true}), "{name}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn each_listed_tool_gives_its_fields_with_their_json_types() {
+        let dir = temp_root("fields");
+        std::fs::write(dir.join("a.md"), "# A\n\nHello world.\n").unwrap();
+        let server = McpServer::new(McpConfig {
+            root: Some(dir.clone()),
+            ..McpConfig::default()
+        })
+        .unwrap();
+        let revision = ("revision", "object");
+        let calls = [
+            (
+                "find",
+                json!({"query": "hello", "path": "a.md"}),
+                vec![("matches", "array"), ("truncated", "boolean"), revision],
+            ),
+            (
+                "inspect",
+                json!({"path": "a.md"}),
+                vec![
+                    ("format", "string"),
+                    ("blocks", "number"),
+                    ("metadata", "array"),
+                    ("outline", "array"),
+                    ("parts", "array"),
+                    revision,
+                ],
+            ),
+            (
+                "read",
+                json!({"path": "a.md", "address": "b2"}),
+                vec![
+                    ("text", "string"),
+                    ("tokens", "number"),
+                    ("truncated", "boolean"),
+                    ("address", "string"),
+                    revision,
+                ],
+            ),
+            (
+                "edit",
+                json!({"path": "a.md", "old": "world", "new": "there", "dry_run": true}),
+                vec![
+                    ("old_sha256", "string"),
+                    ("new_sha256", "string"),
+                    ("output_path", "string"),
+                    ("in_place", "boolean"),
+                    ("dry_run", "boolean"),
+                    ("changes", "array"),
+                ],
+            ),
+            (
+                "check",
+                json!({"path": "a.md"}),
+                vec![("findings", "array"), revision],
+            ),
+            (
+                "convert",
+                json!({"input": "# Hi"}),
+                vec![("text", "string")],
+            ),
+        ];
+        let names: Vec<&str> = calls.iter().map(|(name, ..)| *name).collect();
+        assert_eq!(names, LISTED);
+        let requests: Vec<Value> = calls
+            .iter()
+            .map(|(tool, args, _)| tool_call(tool, args.clone()))
+            .collect();
+        let replies = session(&server, "2025-06-18", &requests);
+        let json_type = |value: &Value| match value {
+            Value::Null => "null",
+            Value::Bool(_) => "boolean",
+            Value::Number(_) => "number",
+            Value::String(_) => "string",
+            Value::Array(_) => "array",
+            Value::Object(_) => "object",
+        };
+        for ((name, _, fields), reply) in calls.iter().zip(&replies) {
+            let root = reply["result"]["structuredContent"].as_object().unwrap();
+            let given: BTreeMap<&str, &str> = root
+                .iter()
+                .map(|(key, value)| (key.as_str(), json_type(value)))
+                .collect();
+            let common = [
+                ("schema", "string"),
+                ("schema_version", "string"),
+                ("untrusted", "boolean"),
+            ];
+            let expected = common.into_iter().chain(fields.iter().copied()).collect();
+            assert_eq!(given, expected, "{name}");
         }
         std::fs::remove_dir_all(&dir).unwrap();
     }

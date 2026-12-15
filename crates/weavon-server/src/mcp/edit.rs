@@ -443,6 +443,7 @@ mod tests {
             json!({
                 "schema": "weavon.mcp.edit",
                 "schema_version": "1.0",
+                "untrusted": true,
                 "old_sha256": sha256(TEXT.as_bytes()),
                 "new_sha256": sha256(edited.as_bytes()),
                 "output_path": "a.edited.md",
@@ -607,7 +608,8 @@ mod tests {
             json!({"path": "a.md", "old": "30", "new": "60", "output": "../out.md"}),
             json!({"path": "a.md", "old": "30", "new": "60", "output": "link.md"}),
             json!({"path": "a.md", "old": "30", "new": "60", "output": "missing/out.md"}),
-            json!({"path": "../outside.md", "old": "30", "new": "60", "in_place": true, "expect_sha256": hash}),
+            json!({"path": "a.md", "old": "30", "new": "60", "output": dir.join("out.md")}),
+            json!({"path": "../outside.md","old": "30", "new": "60", "in_place": true, "expect_sha256": hash}),
             json!({"path": "link.md", "old": "30", "new": "60", "in_place": true, "expect_sha256": hash}),
             json!({"path": "inner.md", "old": "30", "new": "60", "in_place": true, "expect_sha256": hash}),
         ];
@@ -803,7 +805,6 @@ mod tests {
         std::fs::remove_dir_all(&root).unwrap();
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_dry_run_checks_the_place_to_write() {
         let dir = temp_root("edit-dry-place");
@@ -811,14 +812,13 @@ mod tests {
         std::fs::create_dir_all(&root).unwrap();
         std::fs::write(root.join("a.md"), TEXT).unwrap();
         std::fs::write(root.join("a.edited.md"), TEXT).unwrap();
-        std::os::unix::fs::symlink("a.md", root.join("inner.md")).unwrap();
         let server = McpServer::new(McpConfig {
             root: Some(root.clone()),
             ..McpConfig::default()
         })
         .unwrap();
-        let hash = sha256(TEXT.as_bytes());
-        let attempts = [
+        let no_name = "argument `output` must end with a file name";
+        let mut attempts = vec![
             (
                 json!({"output": "../outside.md"}),
                 "../outside.md: permission denied",
@@ -829,10 +829,22 @@ mod tests {
                 "a.md/out.md: cannot be written",
             ),
             (
+                json!({"output": "missing/out.md"}),
+                "missing/out.md: its folder does not exist",
+            ),
+            (json!({"output": "out.md/"}), no_name),
+            (json!({"output": "missing/."}), no_name),
+            (json!({"output": ""}), no_name),
+        ];
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink("a.md", root.join("inner.md")).unwrap();
+            let hash = sha256(TEXT.as_bytes());
+            attempts.push((
                 json!({"path": "inner.md", "in_place": true, "expect_sha256": hash}),
                 "inner.md is not a regular file",
-            ),
-        ];
+            ));
+        }
         for (extra, reason) in attempts {
             let mut args = json!({"path": "a.md", "old": "30", "new": "60", "dry_run": true});
             args.as_object_mut()
@@ -884,24 +896,29 @@ mod tests {
                 "{name}"
             );
         }
-        std::fs::write(root.join("locked.md"), TEXT).unwrap();
-        set_mode("locked.md", 0o444);
-        for dry_run in [false, true] {
-            let args = json!({"path": "locked.md", "old": "30", "new": "60", "in_place": true, "expect_sha256": hash, "dry_run": dry_run});
-            let (failed, refused) = structured(&server, "edit", args);
-            assert!(failed, "{refused}");
-            assert_eq!(refusal(&refused), ("E_IO", "locked.md: permission denied"));
+        for (name, bits, copied) in [("locked.md", 0o444, 0o644), ("group.md", 0o464, 0o664)] {
+            std::fs::write(root.join(name), TEXT).unwrap();
+            set_mode(name, bits);
+            for dry_run in [false, true] {
+                let args = json!({"path": name, "old": "30", "new": "60", "in_place": true, "expect_sha256": hash, "dry_run": dry_run});
+                let (failed, refused) = structured(&server, "edit", args);
+                assert!(failed, "{name}: {refused}");
+                let denied = format!("{name}: permission denied");
+                assert_eq!(refusal(&refused), ("E_IO", denied.as_str()));
+            }
+            assert_eq!(std::fs::read_to_string(root.join(name)).unwrap(), TEXT);
+            assert_eq!(mode(name), bits, "{name}");
+            let args = json!({"path": name, "old": "30", "new": "60"});
+            let (failed, copy) = structured(&server, "edit", args);
+            assert!(!failed, "{name}: {copy}");
+            assert_eq!(
+                mode(copy["output_path"].as_str().unwrap()),
+                copied,
+                "{name}"
+            );
         }
-        assert_eq!(
-            std::fs::read_to_string(root.join("locked.md")).unwrap(),
-            TEXT
-        );
-        assert_eq!(mode("locked.md"), 0o444);
-        let args = json!({"path": "locked.md", "old": "30", "new": "60"});
-        let (failed, copy) = structured(&server, "edit", args);
-        assert!(!failed, "{copy}");
-        assert_eq!(mode("locked.edited.md"), 0o644);
-        let args = json!({"path": "locked.edited.md", "old": "60", "new": "90", "in_place": true, "expect_sha256": copy["new_sha256"]});
+        let copy_hash = sha256(TEXT.replace("30", "60").as_bytes());
+        let args = json!({"path": "locked.edited.md", "old": "60", "new": "90", "in_place": true, "expect_sha256": copy_hash});
         let (failed, receipt) = structured(&server, "edit", args);
         assert!(!failed, "{receipt}");
         assert!(names(&root).iter().all(|name| !name.starts_with(".wv.")));
@@ -910,38 +927,64 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn a_file_system_with_no_hard_links_gets_a_new_file_and_never_one_through_a_link() {
+    fn only_a_file_system_with_no_hard_links_gets_a_new_file() {
         use std::os::unix::fs::PermissionsExt;
-        let root = temp_root("edit-no-links");
-        std::fs::write(root.join("staged"), b"new").unwrap();
-        std::fs::write(root.join("outside.md"), TEXT).unwrap();
-        std::os::unix::fs::symlink("outside.md", root.join("link.md")).unwrap();
-        let permissions = Permissions::from_mode(0o640);
-        let make = |name: &str| {
-            link_or_create(
-                &root.join("staged"),
-                &root.join(name),
-                b"new",
-                &permissions,
-                |_, _| Err(io::Error::other("the file system has no hard links")),
-            )
+
+        use nix::errno::Errno;
+        type HardLink = fn(&Path, &Path) -> io::Result<()>;
+        let dir = temp_root("edit-no-links");
+        let folder = dir.join("root/sub");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::create_dir_all(dir.join("outside")).unwrap();
+        let make = |name: &str, hard_link: HardLink| {
+            let staged = folder.join(".staged");
+            std::fs::write(&staged, b"new").unwrap();
+            let permissions = Permissions::from_mode(0o640);
+            link_or_create(&staged, &folder.join(name), b"new", &permissions, hard_link).is_ok()
         };
-        make("new.md").unwrap();
-        assert_eq!(std::fs::read(root.join("new.md")).unwrap(), b"new");
-        let mode = std::fs::metadata(root.join("new.md"))
-            .unwrap()
-            .permissions()
-            .mode();
-        assert_eq!(mode & 0o7777, 0o640);
-        for name in ["new.md", "link.md"] {
-            let error = make(name).unwrap_err();
-            assert_eq!(error.kind(), io::ErrorKind::AlreadyExists, "{name}");
+        let no_links: [HardLink; 4] = [
+            |_, _| Err(io::Error::from_raw_os_error(Errno::EPERM as i32)),
+            |_, _| Err(io::Error::from_raw_os_error(Errno::ENOTSUP as i32)),
+            |_, _| Err(io::Error::from_raw_os_error(Errno::EOPNOTSUPP as i32)),
+            |_, _| Err(io::ErrorKind::Unsupported.into()),
+        ];
+        for (number, hard_link) in no_links.into_iter().enumerate() {
+            let name = format!("new-{number}.md");
+            assert!(make(&name, hard_link), "{name}");
+            assert_eq!(std::fs::read(folder.join(&name)).unwrap(), b"new");
+            let mode = std::fs::metadata(folder.join(&name))
+                .unwrap()
+                .permissions()
+                .mode();
+            assert_eq!(mode & 0o7777, 0o640, "{name}");
         }
-        assert_eq!(
-            std::fs::read_to_string(root.join("outside.md")).unwrap(),
-            TEXT
-        );
-        std::fs::remove_dir_all(&root).unwrap();
+        let failures: [HardLink; 6] = [
+            |_, _| Err(io::ErrorKind::NotFound.into()),
+            |_, _| Err(io::Error::from_raw_os_error(Errno::EACCES as i32)),
+            |_, _| Err(io::Error::from_raw_os_error(Errno::EXDEV as i32)),
+            |_, _| Err(io::Error::from_raw_os_error(Errno::EROFS as i32)),
+            |_, _| Err(io::Error::from_raw_os_error(Errno::ENOSPC as i32)),
+            |_, _| Err(io::Error::other("the link failed")),
+        ];
+        for (number, hard_link) in failures.into_iter().enumerate() {
+            assert!(!make("failed.md", hard_link), "{number}");
+            assert!(!folder.join("failed.md").exists(), "{number}");
+        }
+        std::os::unix::fs::symlink("../../outside/link.md", folder.join("link.md")).unwrap();
+        for name in ["new-0.md", "link.md"] {
+            assert!(!make(name, no_links[0]), "{name}");
+        }
+        assert_eq!(std::fs::read(folder.join("new-0.md")).unwrap(), b"new");
+        let swap_the_folder: HardLink = |_, path| {
+            let folder = path.parent().unwrap();
+            std::fs::rename(folder, folder.with_file_name("moved"))?;
+            let outside = folder.parent().unwrap().with_file_name("outside");
+            std::os::unix::fs::symlink(outside, folder)?;
+            Err(io::Error::from_raw_os_error(Errno::EPERM as i32))
+        };
+        assert!(!make("swapped.md", swap_the_folder));
+        assert_eq!(names(&dir.join("outside")), Vec::<String>::new());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[cfg(unix)]
