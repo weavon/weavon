@@ -67,6 +67,21 @@ impl McpServer {
         text
     }
 
+    fn lint_options(&self, path: Option<&str>) -> LintOptions {
+        let base_dir = match (&self.root, path) {
+            (Some(root), Some(path)) => Path::new(root)
+                .join(path)
+                .parent()
+                .map(|folder| folder.to_string_lossy().into_owned()),
+            (root, _) => root.clone(),
+        };
+        LintOptions {
+            base_dir,
+            check_local_files: self.root.is_some(),
+            ..LintOptions::default()
+        }
+    }
+
     fn lockfile(&self) -> Result<String, ToolError> {
         match (
             &self.root,
@@ -182,11 +197,7 @@ impl McpServer {
 
     pub(super) fn lint(&self, a: Args<'_>, cx: &mut Context) -> Result<Out, ToolError> {
         let input = self.read(a, cx)?;
-        let options = LintOptions {
-            base_dir: self.root.clone(),
-            check_local_files: self.root.is_some(),
-            ..LintOptions::default()
-        };
+        let options = self.lint_options(a.str("path"));
         let mut diagnostics = lint_document(&input.document, input.text.as_deref(), &options, cx);
         for diagnostic in &mut diagnostics {
             diagnostic.message = self.redact_root(&diagnostic.message);
@@ -774,6 +785,37 @@ mod tests {
             let text = format!(r"{root}\a.md, {plain}\b.md, {plain}");
             assert_eq!(server.redact_root(&text), "a.md, b.md, .", "{root}");
         }
+    }
+
+    #[test]
+    fn lint_finds_a_relative_link_in_the_folder_of_the_file() {
+        let root = std::env::temp_dir().join(format!("weavon-mcp-sibling-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("sub")).unwrap();
+        std::fs::write(root.join("sub/img.png"), b"png").unwrap();
+        std::fs::write(root.join("top.png"), b"png").unwrap();
+        std::fs::write(root.join("sub/a.md"), "![a](img.png) ![b](top.png)\n").unwrap();
+        let server = McpServer::new(McpConfig {
+            root: Some(root.clone()),
+            ..McpConfig::default()
+        })
+        .unwrap();
+        let lint = crate::mcp::tool_call("lint", serde_json::json!({"path": "sub/a.md"}));
+        let reply = crate::mcp::session(&server, "2025-06-18", &[lint]).remove(0);
+        let diagnostics = reply["result"]["structuredContent"]["diagnostics"]
+            .as_array()
+            .unwrap();
+        let missing: Vec<&str> = diagnostics
+            .iter()
+            .filter(|diagnostic| diagnostic["code"] == "W006")
+            .filter_map(|diagnostic| diagnostic["message"].as_str())
+            .collect();
+        assert_eq!(
+            missing,
+            ["the image target top.png is not a file (sub/top.png)"],
+            "{reply}"
+        );
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
