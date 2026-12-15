@@ -1,5 +1,5 @@
 use std::io;
-use std::path::Path;
+use std::path::{Component, Path, Prefix};
 
 use weavon::ast::diff::{DiffOptions, diff_documents_with_check, render_criticmarkup_diff};
 use weavon::ast::walk::query_inlines;
@@ -333,11 +333,16 @@ fn io_error(path: &str, kind: io::ErrorKind, limit: u64) -> ToolError {
 }
 
 fn is_file_system_root(root: &str) -> bool {
-    Path::new(root).parent().is_none()
+    let mut parts = Path::new(root).components();
+    match (parts.next(), parts.next(), parts.next()) {
+        (Some(Component::RootDir), None, _) => true,
+        (Some(Component::Prefix(prefix)), Some(Component::RootDir), None) => {
+            matches!(prefix.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_))
+        }
+        _ => false,
+    }
 }
 
-/// Returns the form of a Windows root with no `\\?\` prefix. A message can
-/// hold either form.
 #[cfg(windows)]
 fn plain_root(root: &str) -> Option<String> {
     root.strip_prefix(r"\\?\UNC\")
@@ -762,13 +767,19 @@ mod tests {
 
     #[test]
     fn redact_root_keeps_a_file_system_root() {
-        let slash = McpServer::new(McpConfig {
-            root: Some("/".into()),
-            ..McpConfig::default()
-        })
-        .unwrap();
-        let text = "/etc/hosts: permission denied; see a/b";
-        assert_eq!(slash.redact_root(text), text);
+        let roots: &[&str] = if cfg!(windows) {
+            &["/", r"C:\", r"\\?\C:\"]
+        } else {
+            &["/"]
+        };
+        for root in roots {
+            let server = McpServer {
+                root: Some((*root).to_owned()),
+                ..McpServer::new(McpConfig::default()).unwrap()
+            };
+            let text = r"/etc/hosts: permission denied; see a/b, C:\data\a.md";
+            assert_eq!(server.redact_root(text), text, "{root}");
+        }
     }
 
     #[cfg(windows)]
@@ -812,7 +823,10 @@ mod tests {
             .collect();
         assert_eq!(
             missing,
-            ["the image target top.png is not a file (sub/top.png)"],
+            [format!(
+                "the image target top.png is not a file (sub{}top.png)",
+                std::path::MAIN_SEPARATOR
+            )],
             "{reply}"
         );
         std::fs::remove_dir_all(&root).unwrap();
