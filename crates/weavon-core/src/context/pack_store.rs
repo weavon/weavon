@@ -51,7 +51,14 @@ impl FsPackStore {
 }
 
 fn installed_name(name: &PackName) -> String {
-    format!("{name}.wvpk")
+    concat2(name.as_str(), ".wvpk")
+}
+
+fn concat2(a: &str, b: &str) -> String {
+    let mut text = String::with_capacity(a.len() + b.len());
+    text.push_str(a);
+    text.push_str(b);
+    text
 }
 
 fn unique_tmp_name(name: &PackName) -> String {
@@ -82,7 +89,7 @@ impl PackStore for FsPackStore {
         let Some(folder) = self.folder()? else {
             return Ok(());
         };
-        let prefix = format!("{name}.wvpk.");
+        let prefix = concat2(name.as_str(), ".wvpk.");
         for entry in fs::read_dir(&self.dir)? {
             if let Some(file_name) = entry?.file_name().to_str()
                 && file_name.starts_with(&prefix)

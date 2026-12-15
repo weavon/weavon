@@ -175,14 +175,14 @@ impl PackIndex {
             .array("keys")?
             .map(parse_key)
             .collect::<Result<Vec<_>, _>>()?;
-        if let Some(key_id) = first_repeat(keys.iter().map(|key| key.key_id.as_str())) {
+        if let Some(key_id) = first_repeat(keys.iter().map(|key| key.key_id.as_str()).collect()) {
             return Err(format!("The key_id {key_id:?} occurs two times."));
         }
         let packs = object
             .array("packs")?
             .map(parse_pack)
             .collect::<Result<Vec<_>, _>>()?;
-        if let Some(name) = first_repeat(packs.iter().map(|pack| pack.name.as_str())) {
+        if let Some(name) = first_repeat(packs.iter().map(|pack| pack.name.as_str()).collect()) {
             return Err(format!("The pack name {name:?} occurs two times."));
         }
         let revoked_keys = object

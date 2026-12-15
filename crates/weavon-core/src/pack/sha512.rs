@@ -182,6 +182,7 @@ impl Sha512Hasher {
     }
 }
 
+#[inline(never)]
 fn compress(state: &mut [u64; 8], block: &[u8; 128]) {
     let mut w = [0u64; 80];
     for (slot, word) in w.iter_mut().zip(block.as_chunks::<8>().0) {
