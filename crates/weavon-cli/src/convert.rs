@@ -549,9 +549,16 @@ pub(crate) fn run_with(
     }
     match result {
         Ok(Converted::Streamed) => Ok(()),
-        Ok(mut converted) => {
+        Ok(converted) => {
+            let enveloped = if settings.native.envelope {
+                output::envelope(converted, input_digest, &inputs)
+            } else {
+                Ok(converted)
+            };
             // A `--fail-if-warnings` error goes into the same diagnostics.
-            let finalized = finalize_log_and_warnings(&settings, &context);
+            let finalized = enveloped.and_then(|converted| {
+                finalize_log_and_warnings(&settings, &context).map(|()| converted)
+            });
             if settings.native.mode.is_native() {
                 native_steps::print_diagnostics(
                     &settings.native,
@@ -576,10 +583,7 @@ pub(crate) fn run_with(
                     let _ = crate::stderr::styled(&text);
                 }
             }
-            finalized?;
-            if settings.native.envelope {
-                converted = output::envelope(converted, input_digest, &inputs)?;
-            }
+            let mut converted = finalized?;
             if let Some(slot) = output {
                 if let Converted::Bytes(bytes) | Converted::ChunkedHtml(bytes) = converted {
                     *slot = Some(bytes);

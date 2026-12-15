@@ -2,23 +2,32 @@ use std::fmt::Write as _;
 
 use weavon::revision::Sha256Digest;
 use weavon::shield::{EnvelopeMeta, UntrustedEnvelope};
-use weavon::{Host, NativeHost};
+use weavon::{Error, Result};
 
-pub(crate) fn wrap(text: &str, digest: Sha256Digest, source: Option<&str>) -> String {
-    let mut meta = EnvelopeMeta::unscanned(&[]).with_boundary_token(random_boundary_token());
+pub(crate) fn wrap(text: &str, digest: Sha256Digest, source: Option<&str>) -> Result<String> {
+    let mut meta = EnvelopeMeta::unscanned(&[]).with_boundary_token(random_boundary_token()?);
     meta.source_sha256 = digest;
     if let Some(source) = source {
         meta = meta.with_source(source);
     }
-    let mut wrapped = UntrustedEnvelope::wrap(text, meta).text().to_owned();
+    let mut wrapped = UntrustedEnvelope::wrap_text(text, meta);
     wrapped.push('\n');
-    wrapped
+    Ok(wrapped)
 }
 
-fn random_boundary_token() -> String {
+fn random_boundary_token() -> Result<String> {
+    let mut bytes = [0; 8];
+    getrandom::fill(&mut bytes).map_err(|error| {
+        Error::Io(
+            format!(
+                "weavon: --envelope needs random bytes, and the operating system gave none ({error})."
+            )
+            .into(),
+        )
+    })?;
     let mut token = String::with_capacity(16);
-    for byte in NativeHost.random_bytes(8) {
+    for byte in bytes {
         let _ = write!(token, "{byte:02x}");
     }
-    token
+    Ok(token)
 }

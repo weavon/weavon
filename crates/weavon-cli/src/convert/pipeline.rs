@@ -569,6 +569,12 @@ fn prepare_writer(
         let mut script =
             crate::lua::load_custom(&to_spec.name, settings, data_dir, script_options, context)?;
         let kind = script.writer_kind()?;
+        if settings.native.envelope && matches!(kind, ScriptKind::Binary) {
+            return Err(crate::opt_err_fmt(format_args!(
+                "weavon: --envelope needs text output, and {} output is not text.",
+                to_spec.name
+            )));
+        }
         script_template = script.template(context)?;
         let (mut names, known) = script.extensions(to_spec)?;
         if citeproc_enabled {

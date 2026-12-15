@@ -77,7 +77,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     let chunks = chunk_document(&loaded.doc, &chunk_options, &mut context)?;
     let mut jsonl = chunks_to_jsonl(&chunks);
     if let Some(digest) = input_digest {
-        jsonl = crate::envelope::wrap(&jsonl, digest, input.as_deref());
+        jsonl = crate::envelope::wrap(&jsonl, digest, input.as_deref())?;
     }
     write_output(output.as_deref(), jsonl.as_bytes())?;
     Ok(0)

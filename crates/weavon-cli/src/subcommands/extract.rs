@@ -106,7 +106,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     }
     if let Some(digest) = input_digest {
         let source = (input != "-").then_some(input.as_str());
-        result = crate::envelope::wrap(&result, digest, source);
+        result = crate::envelope::wrap(&result, digest, source)?;
     }
     write_output(output.as_deref(), result.as_bytes())?;
     Ok(0)

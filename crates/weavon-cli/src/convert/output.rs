@@ -334,7 +334,7 @@ pub(super) fn envelope(
             )
         })?;
         Ok(Converted::Bytes(
-            crate::envelope::wrap(&text, digest, source).into_bytes(),
+            crate::envelope::wrap(&text, digest, source)?.into_bytes(),
         ))
     };
     match converted {

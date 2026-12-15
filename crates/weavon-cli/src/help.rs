@@ -31,7 +31,7 @@ pub(crate) fn run(arguments: &[String]) -> Result<i32> {
         return Ok(0);
     }
     if topic == "convert" {
-        write_stdout_text(local(LOCAL_CONVERT_HELP))?;
+        write_stdout(local(LOCAL_CONVERT_HELP).as_bytes())?;
         return Ok(0);
     }
     #[cfg(feature = "server")]

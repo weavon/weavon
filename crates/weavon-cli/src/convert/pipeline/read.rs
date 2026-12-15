@@ -122,6 +122,7 @@ pub(super) fn read_document(
             && reader.is_builtin()
             && !needs_source_layout
             && !inputs.iter().any(|p| is_http_url(p))
+            && input_digest.is_none()
     }) {
         read_cached_document(
             pc,

@@ -307,6 +307,53 @@ fn binary_output_is_refused_before_the_input_is_read() {
     }
 }
 
+#[cfg(feature = "lua")]
+#[test]
+fn a_byte_string_writer_is_refused_before_the_input_is_read() {
+    let work = Work::new("byte-writer");
+    work.write("doc.md", b"# Report\n\n![](pic.png)\n");
+    work.write("pic.png", b"\x89PNG\r\n\x1a\n");
+    work.write(
+        "pdf.lua",
+        br"function ByteStringWriter() return '%PDF-1.4\n' end",
+    );
+    work.write(
+        "raw.lua",
+        br"function ByteStringWriter() return '\255\254' end",
+    );
+    for script in ["pdf.lua", "raw.lua"] {
+        for input in ["doc.md", "missing.md"] {
+            let output = work.run(&[
+                input,
+                "-t",
+                script,
+                "--envelope",
+                "--extract-media",
+                "media",
+                "--log",
+                "log.json",
+            ]);
+            assert_eq!(
+                output.status.code(),
+                Some(6),
+                "{script}: {}",
+                stderr(&output)
+            );
+            assert!(
+                stderr(&output).contains(&format!("and {script} output is not text")),
+                "{script}: {}",
+                stderr(&output)
+            );
+            assert!(output.stdout.is_empty(), "{script}");
+            assert_eq!(
+                work.files(),
+                ["doc.md", "pdf.lua", "pic.png", "raw.lua"],
+                "{script} {input}"
+            );
+        }
+    }
+}
+
 #[test]
 fn output_dir_refuses_envelope_before_any_file_is_written() {
     let work = Work::new("output-dir");

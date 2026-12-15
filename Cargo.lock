@@ -775,6 +775,7 @@ name = "weavon-cli"
 version = "0.3.1"
 dependencies = [
  "flate2",
+ "getrandom",
  "nix",
  "rustix",
  "serde",
