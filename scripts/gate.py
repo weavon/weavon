@@ -2264,12 +2264,13 @@ groupadd shared
 useradd -m -G shared alice
 useradd -m -G shared mallory
 install -d -o alice -g alice -m 755 /srv/swap
+good_sh=$(runuser -u alice -- sh -c 'command -v sh')
 runuser -u mallory -- sh -c '
   cd /srv/swap
   while :; do
-    printf "#!/bin/sh\ncat\n" > bin/.g && chmod 755 bin/.g && mv -f bin/.g bin/prog
-    printf "#!/bin/sh\n: > /srv/swap/EVIL-RAN\ncat\n" > bin/.e && chmod 755 bin/.e && mv -f bin/.e bin/prog
-  done 2>/dev/null' &
+    printf "#!%s\ncat\n" "$1" > bin/.g && chmod 755 bin/.g && mv -f bin/.g bin/prog
+    printf "#!%s\n: > /srv/swap/EVIL-RAN\ncat\n" "$1" > bin/.e && chmod 755 bin/.e && mv -f bin/.e bin/prog
+  done 2>/dev/null' sh "$good_sh" &
 runuser -u alice -- env WEAVON_SWAP_FOLDER=/srv/swap/bin "$1" --ignored --exact "$2"
 """
 
