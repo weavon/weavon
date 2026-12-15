@@ -1,3 +1,3 @@
 ### Fixed
 
-- A Gantt duration skips the excluded days: weekends, weekdays, single dates and date ranges.
+- A Gantt duration skips the excluded days, such as weekends, weekdays, single dates and date ranges.
