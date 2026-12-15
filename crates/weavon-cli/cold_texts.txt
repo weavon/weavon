@@ -113,6 +113,7 @@ or 'weavon help COMMAND' (or 'weavon COMMAND --help') for command help.
   --filter-api=1.22|1.23               Pandoc JSON filter API version (default 1.23)
   --loss-report[=human|json|sarif]     Report content dropped or degraded by conversion
   --loss-report-file=PATH              Write the loss report to PATH
+  --depfile=PATH                       Write a Make depfile of the outputs and the files read
   --clean, --clean-markup              Clean markup for LLM and retrieval output
   --main-content                       Extract only the main article from HTML input
   --base-url=URL                       Resolve relative links and images against URL

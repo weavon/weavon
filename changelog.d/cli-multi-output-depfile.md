@@ -1,0 +1,4 @@
+### Added
+
+- In native mode, give `-o` more than one time to write each output from one read of the input. Each output gets the format of its extension, or the format of `-t`, and runs the filters with its own format in `FORMAT`. Weavon refuses a list of outputs that names one file two times, names standard output, names an input file, or has an extension that names no format. In compat mode the last `-o` stays the output, as in Pandoc.
+- Add `--depfile=PATH` in native mode. After a conversion that succeeds, Weavon writes a Make rule that names each output and each file that the conversion read, for example the input, an include, a bibliography, a CSL style, a template, a metadata file, a filter, or a local image. A file name with a space, a `#`, a `$`, a `:`, or a backslash gets the escape of Make. A failed conversion writes no depfile.

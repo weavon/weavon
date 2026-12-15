@@ -6,7 +6,10 @@ use super::*;
 mod read;
 mod transform;
 
-use read::{ReadDocument, ReadOutcome, ReadRequest, expand_document, read_document};
+use read::{
+    ReadAudit, ReadDocument, ReadOutcome, ReadRequest, expand_document, read_document,
+    resolve_document,
+};
 pub(crate) use transform::apply_filters;
 use transform::{audit_loss, finish_document, run_filters, set_writer_options};
 
@@ -39,9 +42,21 @@ struct FormatPlan<'a> {
     needs_source_layout: bool,
 }
 
+impl FormatPlan<'_> {
+    fn preserves_office_shadow(&self) -> bool {
+        self.mode.is_native()
+            && self.from_spec.name == self.to_spec.name
+            && matches!(
+                FormatId::from_name(&self.from_spec.name),
+                Some(FormatId::Docx | FormatId::Pptx)
+            )
+    }
+}
+
 /// The reader of one conversion and the input that `resolve_formats` read
 /// before the reader phase.
 struct ReaderSetup {
+    from: String,
     reader: InputReader,
     reader_options: ReaderOptions,
     clipped_page: Option<clipper::ClippedPage>,
@@ -63,6 +78,64 @@ struct WriterSetup {
     citeproc_enabled: bool,
 }
 
+#[derive(PartialEq)]
+struct ReadKey {
+    options: ReaderOptions,
+    east_asian_line_breaks: bool,
+}
+
+fn read_key(
+    format: &FormatPlan<'_>,
+    reader: &InputReader,
+    options: &ReaderOptions,
+    east_asian_line_breaks: bool,
+) -> Option<ReadKey> {
+    if format.needs_source_layout || format.preserves_office_shadow() {
+        return None;
+    }
+    let from = FormatId::from_name(&format.from_spec.name);
+    let mut options = options.clone();
+    if from != Some(FormatId::Ipynb) {
+        options.output_format = None;
+    }
+    if from != Some(FormatId::T2t) && reader.is_builtin() {
+        options.standalone = false;
+    }
+    Some(ReadKey {
+        options,
+        east_asian_line_breaks,
+    })
+}
+
+#[derive(Default)]
+pub(super) struct SharedRead {
+    pub(super) from: Option<String>,
+    pub(super) last: bool,
+    kept: Option<(ReadKey, Pandoc)>,
+}
+
+impl SharedRead {
+    fn reuse(&mut self, key: Option<&ReadKey>) -> Option<Pandoc> {
+        let (kept, doc) = self.kept.as_ref()?;
+        if Some(kept) != key {
+            None
+        } else if self.last {
+            self.kept.take().map(|(_, doc)| doc)
+        } else {
+            Some(doc.clone())
+        }
+    }
+
+    fn keep(&mut self, key: Option<ReadKey>, doc: &Pandoc) {
+        if let Some(key) = key
+            && self.kept.is_none()
+            && !self.last
+        {
+            self.kept = Some((key, doc.clone()));
+        }
+    }
+}
+
 #[expect(
     clippy::too_many_arguments,
     reason = "conversion pipeline receives settings, inputs, context, capture hooks, and optional build cache"
@@ -79,7 +152,11 @@ pub(super) fn convert_with_cache(
     persistent_cache: Option<&weavon::cache::PersistentCache>,
     build_dep_hash: Option<&str>,
 ) -> Result<Converted> {
-    let Captures { doc: capture, loss } = captures;
+    let Captures {
+        doc: capture,
+        loss,
+        mut shared,
+    } = captures;
     let mut loss = loss;
     let mode = settings.native.mode;
     // Standalone `--pdf-check`: when the caller passes a PDF input without `-o` or `-t`,
@@ -106,6 +183,7 @@ pub(super) fn convert_with_cache(
     };
     let (format, reader_setup) = resolve_formats(&job, context)?;
     let ReaderSetup {
+        from,
         mut reader,
         mut reader_options,
         clipped_page,
@@ -119,38 +197,72 @@ pub(super) fn convert_with_cache(
             .extensions
             .contains(Extension::EastAsianLineBreaks)
             && settings.wrap == WrapOption::WrapPreserve);
-    let request = ReadRequest {
-        reader: &mut reader,
-        reader_options: &reader_options,
-        setup: &mut setup,
-        clipped_page,
-        stdin_bytes,
-        apply_east_asian,
+    let key = shared
+        .as_ref()
+        .and_then(|_| read_key(&format, &reader, &reader_options, apply_east_asian));
+    let later_output = shared
+        .as_deref_mut()
+        .is_some_and(|shared| shared.from.replace(from).is_some());
+    let reused = shared
+        .as_deref_mut()
+        .and_then(|shared| shared.reuse(key.as_ref()));
+    let (mut doc, read_blocks, include_deps, audit) = match reused {
+        Some(doc) => (doc, None, Vec::new(), ReadAudit::default()),
+        None => {
+            let streamed = inputs.is_empty()
+                || inputs
+                    .iter()
+                    .any(|input| input == "-" || is_http_url(input));
+            if later_output && streamed {
+                return Err(crate::opt_err(
+                    "weavon: these outputs need separate reads of the input, but standard input and a URL are read one time only. Give the input as a file.",
+                ));
+            }
+            let request = ReadRequest {
+                reader: &mut reader,
+                reader_options: &reader_options,
+                setup: &mut setup,
+                clipped_page,
+                stdin_bytes,
+                apply_east_asian,
+            };
+            context.report_progress(&ProgressEvent::new(Stage::Read));
+            let ReadDocument {
+                mut doc,
+                cached,
+                audit,
+            } = match read_document(
+                &job,
+                &format,
+                request,
+                &capture,
+                &loss,
+                &post_process,
+                context,
+            )? {
+                ReadOutcome::Document(read) => read,
+                ReadOutcome::Finished(converted) => return Ok(converted),
+            };
+            let read_blocks = (!context.span_table().is_empty()).then(|| doc.blocks.clone());
+            resolve_document(
+                &job,
+                &mut doc,
+                &cached,
+                &mut setup.file_metadata,
+                &reader_options,
+                context,
+            )?;
+            if let Some(shared) = shared {
+                shared.keep(key, &doc);
+            }
+            (doc, read_blocks, cached.include_deps, audit)
+        }
     };
-    context.report_progress(&ProgressEvent::new(Stage::Read));
-    let ReadDocument {
-        mut doc,
-        cached,
-        audit,
-    } = match read_document(
-        &job,
-        &format,
-        request,
-        &capture,
-        &loss,
-        &post_process,
-        context,
-    )? {
-        ReadOutcome::Document(read) => read,
-        ReadOutcome::Finished(converted) => return Ok(converted),
-    };
-    let read_blocks = (!context.span_table().is_empty()).then(|| doc.blocks.clone());
     expand_document(
         &job,
         &format,
         &mut doc,
-        &cached,
-        &mut setup.file_metadata,
+        &include_deps,
         &reader_options,
         context,
     )?;
@@ -335,6 +447,7 @@ fn resolve_formats<'a>(
         needs_source_layout,
     };
     let reader_setup = ReaderSetup {
+        from,
         reader,
         reader_options,
         clipped_page,
@@ -535,13 +648,7 @@ fn configure_run(
     if pdf_output && settings.output_file.is_none() && std::io::stdout().is_terminal() {
         return Err(terminal_output_error("pdf"));
     }
-    let preserve_office_shadow = mode.is_native()
-        && from_spec.name == to_spec.name
-        && matches!(
-            FormatId::from_name(&from_spec.name),
-            Some(FormatId::Docx | FormatId::Pptx)
-        );
-    context.set_preserve_office_shadow(preserve_office_shadow);
+    context.set_preserve_office_shadow(format.preserves_office_shadow());
     context.scene = None;
     context.set_capture_scene(needs_source_layout);
     if mode.is_native()

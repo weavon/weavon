@@ -25,10 +25,28 @@ use weavon::{
 use crate::native::NativeSettings;
 use crate::settings::Settings;
 
-/// Runs the steps before the filters, in this order: `x_include`,
-/// `x_diagrams` and `x_crossref` when the reader has the extension, then
-/// the citation resolver of `--resolve-citations`. Thus `--citeproc` sees
-/// the numbered cross-references and the resolved references.
+#[cold]
+#[inline(never)]
+pub(super) fn include(
+    doc: &mut Pandoc,
+    inputs: &[String],
+    reader_options: &ReaderOptions,
+    settings: &Settings,
+    context: &mut Context,
+) -> Result<()> {
+    if reader_options.extensions.contains(Extension::XInclude) {
+        let include = IncludeOptions {
+            source_file: inputs.first().filter(|input| *input != "-").cloned(),
+            reader_options: reader_options.clone(),
+            root: settings.native.include_root.clone(),
+            allow_outside_root: settings.native.allow_include_outside,
+            ..IncludeOptions::default()
+        };
+        expand_includes(doc, &include, context)?;
+    }
+    Ok(())
+}
+
 #[expect(
     clippy::too_many_arguments,
     reason = "native expansion takes document, inputs, options, settings, optional persistent cache state, and context"
@@ -41,23 +59,12 @@ pub(super) fn expand(
     reader_options: &ReaderOptions,
     writer: &str,
     settings: &Settings,
-    already_expanded_include: bool,
     persistent_cache: Option<&PersistentCache>,
     build_dep_hash: Option<&str>,
     include_deps: &[DepDigest],
     context: &mut Context,
 ) -> Result<()> {
     let extensions = reader_options.extensions;
-    if !already_expanded_include && extensions.contains(Extension::XInclude) {
-        let include = IncludeOptions {
-            source_file: inputs.first().filter(|input| *input != "-").cloned(),
-            reader_options: reader_options.clone(),
-            root: settings.native.include_root.clone(),
-            allow_outside_root: settings.native.allow_include_outside,
-            ..IncludeOptions::default()
-        };
-        expand_includes(doc, &include, context)?;
-    }
     let diagram_output = if matches!(
         FormatId::from_name(writer),
         Some(FormatId::Latex | FormatId::Beamer)

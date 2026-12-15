@@ -535,6 +535,38 @@ weavon report.md --filter-api=1.22 --filter old-pandoc2-filter -o report.html
 
 When `--filter-api=1.22` is active, Weavon writes `pandoc-api-version` 1.22.2.1 JSON, sets `PANDOC_API_VERSION=1.22.2.1` and `PANDOC_VERSION=2.19.2` for the filter process, and accepts both 1.22 and 1.23 filter output without emitting `I_FILTER_API`. Because Pandoc API 1.22 has no `Figure` block type, simple single-image `Figure` blocks downgrade losslessly into Pandoc 2 implicit figures and complex figures (multi-block figures, figure classes or extra attributes, separate figure and image identifiers, rich image descriptions, or short captions) downgrade one-way into `Div` containers with the `figure` class and caption blocks after the body, omitting short captions. Compatibility mode (`--compat=pandoc` or running as `pandoc`) rejects `--filter-api` as an unknown option to preserve <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> parity.
 
+## More than one output with one read of the input
+
+Give `-o` more than one time to write each output from one read of the input. Each output gets the format of its extension. When you give `-t`, each output gets that format. The filters run one time for each output, with the format of that output in `FORMAT`.
+
+```sh
+weavon report.md --citeproc -o report.html -o report.docx -o report.pdf
+```
+
+Weavon parses the input, applies the metadata, and expands `x_include` one time for all outputs. When two outputs need a different read of the input, Weavon reads the input again for the second output. For example, a PDF output of a Word input reads the page layout of the Word file, and a notebook input gives each output the cell outputs of its format. Standard input and a URL are read one time only, so Weavon refuses such outputs for them.
+
+Weavon refuses these lists of outputs before it writes a file:
+
+- a list with more than 16 outputs
+- a list that names one file two times
+- a list that names standard output (`-o -`)
+- a list that names an input file
+- an output with an extension that names no format, when you do not give `-t`
+
+Compat mode keeps the rule of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->. The last `-o` is the output.
+
+### Make dependency files with `--depfile`
+
+`--depfile=PATH` writes a Make rule after a conversion that succeeds. The rule names each output, and each file that the conversion read. Examples are the input, an include, a bibliography, a CSL style, a template, a metadata file, a filter, and a local image. Make and Ninja can then run the conversion again only when one of these files changes.
+
+```sh
+weavon "my doc.md" --bibliography refs.bib --citeproc -o out.html -o out.docx --depfile=out.d
+cat out.d
+# out.html out.docx: my\ doc.md refs.bib
+```
+
+The names in the rule are relative to the current folder, sorted, and given one time each. A space, a `#`, a `:`, or a backslash in a name gets a backslash before it, and a `$` becomes `$$`. A name with a line break or a NUL character is an error. A failed conversion writes no depfile. Weavon writes the depfile to a temporary file and then renames it, so a depfile is never incomplete. `--depfile` needs an output file, so `-o -` is an error. Compat mode does not know the option.
+
 ## Native workflow subcommands
 
 ### `weavon merge`
