@@ -59,15 +59,20 @@ fn media_root_keeps_a_root_and_rejects_an_empty_folder() {
     assert_eq!(files::media_root("/").unwrap(), "/");
     assert_eq!(files::media_root("///").unwrap(), "/");
     assert_eq!(files::media_root("out//").unwrap(), "out");
-    assert_eq!(files::media_root("C:/").unwrap(), "C:/");
+    assert_eq!(files::media_root("out/./.").unwrap(), "out");
+    assert_eq!(files::media_root("./").unwrap(), ".");
     assert_eq!(files::media_root("C:").unwrap(), "C:");
     #[cfg(windows)]
     {
+        assert_eq!(files::media_root("C:/").unwrap(), "C:/");
         assert_eq!(files::media_root("C:\\").unwrap(), "C:\\");
         assert_eq!(files::media_root("out\\").unwrap(), "out");
     }
     #[cfg(not(windows))]
-    assert_eq!(files::media_root("out\\").unwrap(), "out\\");
+    {
+        assert_eq!(files::media_root("C:/").unwrap(), "C:");
+        assert_eq!(files::media_root("out\\").unwrap(), "out\\");
+    }
     for root in ["", "/", "out"] {
         let result = write_real_media_file(root, "../a.png", b"x");
         assert_eq!(result.unwrap_err().kind(), io::ErrorKind::InvalidInput);

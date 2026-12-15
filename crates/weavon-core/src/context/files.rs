@@ -82,22 +82,18 @@ pub(super) fn validate_relative_media_path(rel_path: &str) -> io::Result<(&str, 
 /// The path separators of the platform.
 pub(super) const SEPARATORS: &[char] = if cfg!(windows) { &['/', '\\'] } else { &['/'] };
 
-/// Removes the trailing separators of `root_dir` but keeps a root such as
-/// `/` or `C:/`, because `C:` alone is the current folder of drive C.
+/// Removes the trailing separators and `.` components of `root_dir`, so that
+/// the last component names the folder and `O_NOFOLLOW` checks it. The root
+/// `/` stays. On Windows, a root such as `C:/` also stays, because `C:` alone
+/// is the current folder of drive C.
 pub(super) fn media_root(root_dir: &str) -> io::Result<&str> {
-    let trimmed = root_dir.trim_end_matches(SEPARATORS);
-    let root = if trimmed.is_empty() || trimmed.ends_with(':') {
-        root_dir.get(..trimmed.len() + 1).unwrap_or(trimmed)
-    } else {
-        trimmed
-    };
-    if root.is_empty() {
-        return Err(io::Error::new(
+    match Path::new(root_dir).components().as_path().to_str() {
+        Some(root) if !root.is_empty() => Ok(root),
+        _ => Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "empty media extraction directory",
-        ));
+        )),
     }
-    Ok(root)
 }
 
 /// Writes `contents` to `rel_path` inside `root_dir` on the real filesystem,
