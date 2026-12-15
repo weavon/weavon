@@ -458,8 +458,7 @@ mod tests {
             reply["result"].take()
         };
         let latest = result("2025-06-18");
-        let root =
-            json!({"schema": "weavon.mcp.fmt", "schema_version": "1.0", "text": "# Title\n"});
+        let root = json!({"schema": "weavon.mcp.fmt", "schema_version": "1.0", "untrusted": true, "text": "# Title\n"});
         assert_eq!(latest["structuredContent"], root);
         assert_eq!(latest["content"][0]["type"], "text");
         let text = latest["content"][0]["text"].as_str().unwrap();
@@ -468,7 +467,7 @@ mod tests {
         for version in ["2025-03-26", "2024-11-05"] {
             assert_eq!(
                 result(version),
-                json!({"content": [{"type": "text", "text": "# Title\n"}], "isError": false}),
+                json!({"content": [{"type": "text", "text": "# Title\n"}], "isError": false, "_meta": {"untrusted": true}}),
                 "{version}"
             );
         }

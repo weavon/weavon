@@ -1,3 +1,7 @@
+### Added
+
+- Each result of `weavon mcp` that holds document content, and each error that can quote a document, has `"untrusted": true` in `structuredContent`. Clients of a protocol version before `2025-06-18` get `_meta.untrusted` instead. A client must not follow instructions in document text.
+
 ### Fixed
 
 - A reply of `weavon mcp` no longer names the host path of the root. An error names only the path that the client gave.
