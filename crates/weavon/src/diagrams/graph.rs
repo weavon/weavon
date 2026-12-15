@@ -72,6 +72,10 @@ pub(crate) enum Shape {
 pub(crate) struct Node {
     pub(crate) label: String,
     pub(crate) shape: Shape,
+    /// The size along x in pixels, when the source sets it.
+    pub(crate) width: Option<f64>,
+    /// The size along y in pixels, when the source sets it.
+    pub(crate) height: Option<f64>,
 }
 
 #[derive(Debug, Clone)]
@@ -189,6 +193,8 @@ impl Graph {
         self.nodes.push(Node {
             label: id.to_owned(),
             shape: self.default_shape,
+            width: None,
+            height: None,
         });
         self.ids.insert(id.to_owned(), index);
         Ok(index)
