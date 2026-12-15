@@ -86,7 +86,7 @@ pub(super) enum JsonOutcome {
     PandocAst,
 }
 
-pub(crate) fn decode_delimited(
+pub(super) fn decode_delimited(
     bytes: Vec<u8>,
     path: &str,
     context: &mut Context,

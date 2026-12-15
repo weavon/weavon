@@ -166,7 +166,7 @@ mod encoding_detect {
         let mut bytes = WINDOWS_1252_BYTES.to_vec();
         bytes.push(b'\n');
         work.write("doc.md", &bytes);
-        let out = run(&work.0, &["doc.md", "-t", "plain"], None);
+        let out = run(&work.0, &["doc.md", "-t", "plain", "--eol=lf"], None);
         assert_eq!(out.code, 0, "{}", out.stderr);
         assert_eq!(out.stdout, format!("{WINDOWS_1252_TEXT}\n"));
         assert!(
@@ -180,6 +180,95 @@ mod encoding_detect {
             None,
         );
         assert_ne!(strict.code, 0, "{}", strict.stderr);
+    }
+
+    #[test]
+    fn subcommands_and_book_builds_show_the_windows_1252_warning() {
+        let work = Work::new("subcommands-1252");
+        let mut bytes = b"# T\n\n".to_vec();
+        bytes.extend_from_slice(WINDOWS_1252_BYTES);
+        bytes.push(b'\n');
+        work.write("ch.md", &bytes);
+        work.write("weavon.yaml", b"output-dir: out\nchapters: [ch.md]\n");
+        for args in [
+            &["build", "--config", "weavon.yaml"][..],
+            &["inspect", "ch.md"],
+            &["chunk", "ch.md"],
+        ] {
+            let out = run(&work.0, args, None);
+            assert_eq!(out.code, 0, "{args:?}: {}", out.stderr);
+            assert_eq!(
+                out.stderr.matches(&windows_1252_warning("ch.md")).count(),
+                1,
+                "{args:?}: {}",
+                out.stderr
+            );
+        }
+    }
+
+    #[test]
+    fn quiet_and_log_keep_one_windows_1252_warning() {
+        let work = Work::new("quiet-1252");
+        work.write("doc.md", WINDOWS_1252_BYTES);
+        let warning = windows_1252_warning("doc.md");
+        for format in ["human", "json", "sarif"] {
+            let diagnostics = format!("--diagnostics={format}");
+            let args = ["doc.md", "-t", "plain", diagnostics.as_str()];
+            let loud = run(&work.0, &args, None);
+            assert_eq!(loud.code, 0, "{format}: {}", loud.stderr);
+            assert_eq!(
+                loud.stderr.matches(&warning).count(),
+                1,
+                "{format}: {}",
+                loud.stderr
+            );
+            let quiet = run(&work.0, &[&args[..], &["--quiet"]].concat(), None);
+            assert_eq!(quiet.code, 0, "{format}: {}", quiet.stderr);
+            assert!(
+                !quiet.stderr.contains("W_NOT_UTF8_ENCODED") && !quiet.stderr.contains(&warning),
+                "{format}: {}",
+                quiet.stderr
+            );
+            if format == "json" {
+                assert_eq!(quiet.stderr.trim_end(), "[]");
+            }
+        }
+
+        let out = run(&work.0, &["doc.md", "-t", "plain", "--log=log.json"], None);
+        assert_eq!(out.code, 0, "{}", out.stderr);
+        assert_eq!(out.stderr.matches(&warning).count(), 1, "{}", out.stderr);
+        assert!(!out.stderr.contains("latin1"), "{}", out.stderr);
+        let log = fs::read_to_string(work.0.join("log.json")).expect("read log.json");
+        assert!(
+            log.contains("\"type\": \"NotUTF8Encoded\"") && log.contains("\"source\": \"doc.md\""),
+            "{log}"
+        );
+    }
+
+    #[test]
+    fn standard_input_in_utf16_or_utf32_gets_its_format_from_its_text() {
+        let work = Work::new("sniff");
+        let html = "<!DOCTYPE html><p>hi</p>";
+        let json = r#"{"pandoc-api-version":[1,23,1],"meta":{},"blocks":[{"t":"Para","c":[{"t":"Str","c":"hi"}]}]}"#;
+        for (label, bytes) in [
+            ("UTF-16LE HTML", utf16(b"", html, u16::to_le_bytes)),
+            (
+                "UTF-32BE HTML",
+                utf32(b"\x00\x00\xFE\xFF", html, u32::to_be_bytes),
+            ),
+            (
+                "UTF-32BE JSON",
+                utf32(b"\x00\x00\xFE\xFF", json, u32::to_be_bytes),
+            ),
+        ] {
+            let out = run(&work.0, &["-t", "plain", "--eol=lf"], Some(&bytes));
+            assert_eq!(
+                (out.code, out.stdout.as_str()),
+                (0, "hi\n"),
+                "{label}: {}",
+                out.stderr
+            );
+        }
     }
 
     #[test]
@@ -331,7 +420,7 @@ mod encoding_detect {
         type Case<'a> = (&'a [&'a str], Option<&'a [u8]>, Output);
         let cases: [Case; 4] = [
             (
-                &["--compat=pandoc", "latin.md", "-t", "native"],
+                &["--compat=pandoc", "latin.md", "-t", "native", "--eol=lf"],
                 None,
                 Output {
                     code: 0,
@@ -341,7 +430,7 @@ mod encoding_detect {
                 },
             ),
             (
-                &["--compat=pandoc", "u16.md", "-t", "native"],
+                &["--compat=pandoc", "u16.md", "-t", "native", "--eol=lf"],
                 None,
                 Output {
                     code: 0,

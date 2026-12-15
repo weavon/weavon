@@ -23,7 +23,7 @@ pub enum TextEncoding {
 
 impl TextEncoding {
     /// Returns the name of the encoding, for example `UTF-16LE`.
-    pub fn name(self) -> &'static str {
+    pub const fn name(self) -> &'static str {
         match self {
             TextEncoding::Utf8 => "UTF-8",
             TextEncoding::Utf16Le => "UTF-16LE",
@@ -61,6 +61,7 @@ const UTF16_SAMPLE_BYTES: usize = 512;
 
 /// Text that [`decode_text`] decoded.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct DecodedText {
     /// The text, without the byte order mark.
     pub text: String,
@@ -86,8 +87,9 @@ impl DecodedText {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum DecodeTextError {
-    /// The bytes are not UTF-8 and start with the header of a binary
-    /// document, as [`is_binary_input`] finds.
+    /// The bytes are binary data. Examples are bytes that are not UTF-8 and
+    /// have a zero byte or the header of a binary file, and UTF-16 without a
+    /// byte order mark that has control codes.
     Binary,
     /// The text ends inside a character. Examples are an odd number of
     /// UTF-16 bytes, a number of UTF-32 bytes that is not a multiple of 4,
@@ -161,11 +163,15 @@ impl std::error::Error for DecodeTextError {}
 ///    The number of bytes is even and 4 or more. The bytes do not start with
 ///    the header of a binary document. More than half of the code units at
 ///    the start have a zero byte on the same side, and no code unit there is
-///    two zero bytes. All bytes decode to UTF-16 text without U+0000. For
-///    example, `H\0i\0` is `Hi` in UTF-16LE.
+///    two zero bytes. Code units with a zero byte on the other side and an
+///    ASCII text byte are fewer than a tenth of that number. All bytes decode
+///    to UTF-16. For example, `H\0i\0` is `Hi` in UTF-16LE. When that text
+///    has a control code other than tab, line feed, form feed and carriage
+///    return, the bytes give [`DecodeTextError::Binary`].
 /// 3. Other bytes are UTF-8 when they are valid UTF-8.
-/// 4. Bytes that are not UTF-8 and start with the header of a binary
-///    document give [`DecodeTextError::Binary`].
+/// 4. Bytes that are not UTF-8 give [`DecodeTextError::Binary`] when they
+///    have a zero byte or start with the header of a binary file, for example
+///    PNG, JPEG, gzip, ELF or a ZIP archive.
 /// 5. All other bytes are Windows-1252.
 ///
 /// # Errors
@@ -179,19 +185,18 @@ pub fn decode_text(bytes: Vec<u8>) -> Result<DecodedText, DecodeTextError> {
         .filter(|(mark, _)| bytes.starts_with(mark))
         .max_by_key(|(mark, _)| mark.len())
     {
-        let body = bytes.get(mark.len()..).unwrap_or_default();
-        let text = decode_as(encoding, body, mark.len())?;
+        let text = decode_as(encoding, bytes, mark.len())?;
         return Ok(DecodedText { text, encoding });
     }
     if let Some(decoded) = utf16_without_mark(&bytes) {
-        return Ok(decoded);
+        return decoded;
     }
     match String::from_utf8(bytes) {
         Ok(text) => Ok(DecodedText {
             text,
             encoding: TextEncoding::Utf8,
         }),
-        Err(error) if is_binary_input(error.as_bytes()) => Err(DecodeTextError::Binary),
+        Err(error) if is_binary(error.as_bytes()) => Err(DecodeTextError::Binary),
         Err(error) => Ok(DecodedText {
             text: windows_1252(error.as_bytes()),
             encoding: TextEncoding::Windows1252,
@@ -199,31 +204,60 @@ pub fn decode_text(bytes: Vec<u8>) -> Result<DecodedText, DecodeTextError> {
     }
 }
 
+const BINARY_HEADERS: [&[u8]; 13] = [
+    b"\x89PNG\r\n\x1A\n",
+    b"\xFF\xD8\xFF",
+    b"GIF87a",
+    b"GIF89a",
+    b"\x7FELF",
+    b"\xFE\xED\xFA\xCE",
+    b"\xFE\xED\xFA\xCF",
+    b"\xCE\xFA\xED\xFE",
+    b"\xCF\xFA\xED\xFE",
+    b"\xCA\xFE\xBA\xBE",
+    b"\x1F\x8B",
+    b"\x28\xB5\x2F\xFD",
+    b"PK\x05\x06",
+];
+
+fn is_binary(bytes: &[u8]) -> bool {
+    bytes.contains(&0)
+        || is_binary_input(bytes)
+        || BINARY_HEADERS
+            .iter()
+            .any(|header| bytes.starts_with(header))
+        || (bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP"))
+        || (bytes.starts_with(b"BZh") && bytes.get(4..10) == Some(b"1AY&SY"))
+}
+
 fn decode_as(
     encoding: TextEncoding,
-    body: &[u8],
-    body_offset: usize,
+    bytes: Vec<u8>,
+    mark: usize,
 ) -> Result<String, DecodeTextError> {
+    let body = bytes.get(mark..).unwrap_or_default();
     match encoding {
-        TextEncoding::Utf8 => match std::str::from_utf8(body) {
-            Ok(text) => Ok(text.to_owned()),
+        TextEncoding::Utf8 => match String::from_utf8(bytes) {
+            Ok(mut text) => {
+                text.drain(..mark);
+                Ok(text)
+            }
             Err(error) => {
-                let valid = error.valid_up_to();
-                let offset = body_offset + valid;
-                Err(match error.error_len() {
+                let offset = error.utf8_error().valid_up_to();
+                Err(match error.utf8_error().error_len() {
                     None => DecodeTextError::Truncated { encoding, offset },
                     Some(_) => DecodeTextError::Invalid {
                         encoding,
                         offset,
-                        value: body.get(valid).copied().map_or(0, u32::from),
+                        value: error.as_bytes().get(offset).copied().map_or(0, u32::from),
                     },
                 })
             }
         },
-        TextEncoding::Utf16Le => utf16(body, body_offset, encoding, u16::from_le_bytes),
-        TextEncoding::Utf16Be => utf16(body, body_offset, encoding, u16::from_be_bytes),
-        TextEncoding::Utf32Le => utf32(body, body_offset, encoding, u32::from_le_bytes),
-        TextEncoding::Utf32Be => utf32(body, body_offset, encoding, u32::from_be_bytes),
+        TextEncoding::Utf16Le => utf16(body, mark, encoding, u16::from_le_bytes),
+        TextEncoding::Utf16Be => utf16(body, mark, encoding, u16::from_be_bytes),
+        TextEncoding::Utf32Le => utf32(body, mark, encoding, u32::from_le_bytes),
+        TextEncoding::Utf32Be => utf32(body, mark, encoding, u32::from_be_bytes),
         TextEncoding::Windows1252 => Ok(windows_1252(body)),
     }
 }
@@ -238,10 +272,18 @@ fn utf16(
     let mut text = String::with_capacity(pairs.len());
     let mut units = 0;
     for decoded in char::decode_utf16(pairs.iter().map(|&pair| unit(pair))) {
-        let c = decoded.map_err(|error| DecodeTextError::Invalid {
-            encoding,
-            offset: body_offset + 2 * units,
-            value: u32::from(error.unpaired_surrogate()),
+        let c = decoded.map_err(|error| {
+            let offset = body_offset + 2 * units;
+            let value = error.unpaired_surrogate();
+            if units + 1 == pairs.len() && !rest.is_empty() && (0xD800..0xDC00).contains(&value) {
+                DecodeTextError::Truncated { encoding, offset }
+            } else {
+                DecodeTextError::Invalid {
+                    encoding,
+                    offset,
+                    value: u32::from(value),
+                }
+            }
         })?;
         text.push(c);
         units += c.len_utf16();
@@ -281,32 +323,44 @@ fn utf32(
     Ok(text)
 }
 
-fn utf16_without_mark(bytes: &[u8]) -> Option<DecodedText> {
+fn utf16_without_mark(bytes: &[u8]) -> Option<Result<DecodedText, DecodeTextError>> {
     if bytes.len() < 4 || !bytes.len().is_multiple_of(2) || is_binary_input(bytes) {
         return None;
     }
     let sample = bytes.get(..bytes.len().min(UTF16_SAMPLE_BYTES))?;
     let (units, _) = sample.as_chunks::<2>();
-    let (mut little, mut big) = (0usize, 0usize);
+    let (mut little, mut big, mut little_text, mut big_text) = (0usize, 0usize, 0usize, 0usize);
     for &pair in units {
         match pair {
             [0, 0] => return None,
-            [_, 0] => little += 1,
-            [0, _] => big += 1,
+            [byte, 0] => {
+                little += 1;
+                little_text += usize::from(is_text(byte));
+            }
+            [0, byte] => {
+                big += 1;
+                big_text += usize::from(is_text(byte));
+            }
             _ => {}
         }
     }
-    let (encoding, unit): (_, fn([u8; 2]) -> u16) = if 2 * little > units.len() {
-        (TextEncoding::Utf16Le, u16::from_le_bytes)
-    } else if 2 * big > units.len() {
-        (TextEncoding::Utf16Be, u16::from_be_bytes)
-    } else {
-        return None;
-    };
-    let text = utf16(bytes, 0, encoding, unit)
-        .ok()
-        .filter(|text| !text.contains('\0'))?;
-    Some(DecodedText { text, encoding })
+    let (encoding, unit): (_, fn([u8; 2]) -> u16) =
+        if 2 * little > units.len() && 10 * big_text < little {
+            (TextEncoding::Utf16Le, u16::from_le_bytes)
+        } else if 2 * big > units.len() && 10 * little_text < big {
+            (TextEncoding::Utf16Be, u16::from_be_bytes)
+        } else {
+            return None;
+        };
+    let text = utf16(bytes, 0, encoding, unit).ok()?;
+    if text.bytes().any(|byte| byte.is_ascii() && !is_text(byte)) {
+        return Some(Err(DecodeTextError::Binary));
+    }
+    Some(Ok(DecodedText { text, encoding }))
+}
+
+fn is_text(byte: u8) -> bool {
+    matches!(byte, b'\t' | b'\n' | 0x0C | b'\r' | b' '..=b'~')
 }
 
 fn windows_1252(bytes: &[u8]) -> String {
@@ -397,7 +451,7 @@ mod tests {
 
     #[test]
     fn bytes_that_break_the_encoding_of_the_mark_are_errors() {
-        let cases: [(&[u8], DecodeTextError); 9] = [
+        let cases: [(&[u8], DecodeTextError); 10] = [
             (
                 b"\xFF\xFEh\x00i",
                 DecodeTextError::Truncated {
@@ -427,6 +481,13 @@ mod tests {
                     encoding: TextEncoding::Utf16Be,
                     offset: 2,
                     value: 0xD83D,
+                },
+            ),
+            (
+                b"\xFE\xFF\xD8\x3D\xDE",
+                DecodeTextError::Truncated {
+                    encoding: TextEncoding::Utf16Be,
+                    offset: 2,
                 },
             ),
             (
@@ -525,7 +586,15 @@ mod tests {
             decoded(utf16_bytes(b"", text, u16::to_be_bytes)),
             (text.to_owned(), TextEncoding::Utf16Be)
         );
-        for utf8 in ["a\0bc", "a\0\0b", "ab\0\0cd\0\0", "h\0i\0\0\0", "x\0y", ""] {
+        for utf8 in [
+            "a\0bc",
+            "a\0\0b",
+            "ab\0\0cd\0\0",
+            "h\0i\0\0\0",
+            "x\0y",
+            "",
+            "a\0b\0\0c",
+        ] {
             assert_eq!(
                 decoded(utf8.as_bytes().to_vec()),
                 (utf8.to_owned(), TextEncoding::Utf8),
@@ -537,9 +606,28 @@ mod tests {
             TextEncoding::Utf8
         );
         assert_eq!(
-            decoded(b"a\0b\0\x00\xD8c\0".to_vec()).1,
-            TextEncoding::Windows1252
+            decoded(utf16_bytes(b"", "Hi \u{1f600}\n", u16::to_le_bytes)),
+            ("Hi \u{1f600}\n".to_owned(), TextEncoding::Utf16Le)
         );
+        assert_eq!(
+            decode_text(b"a\0b\0\x00\xD8c\0".to_vec()),
+            Err(DecodeTextError::Binary)
+        );
+    }
+
+    #[test]
+    fn utf16_without_a_mark_that_has_control_codes_is_binary() {
+        for bytes in [
+            b"\x01\x00\x02\x00\x03\x00\x04\x00".as_slice(),
+            b"\x00\x01\x00\x02\x00\x03\x00\x04",
+            b"a\x00b\x00\x1B\x00c\x00",
+        ] {
+            assert_eq!(
+                decode_text(bytes.to_vec()),
+                Err(DecodeTextError::Binary),
+                "{bytes:?}"
+            );
+        }
     }
 
     #[test]
@@ -609,6 +697,41 @@ mod tests {
             assert_eq!(decode_text(bytes.to_vec()), Err(DecodeTextError::Binary));
         }
         assert_eq!(decoded(b"PK\x03\x04hello".to_vec()).1, TextEncoding::Utf8);
+    }
+
+    #[test]
+    fn bytes_that_are_not_utf8_with_a_zero_byte_or_a_file_header_are_binary() {
+        let headers: [(&str, &[u8]); 16] = [
+            ("PNG", b"\x89PNG\r\n\x1a\n"),
+            ("JPEG", b"\xFF\xD8\xFF\xE0"),
+            ("GIF87a", b"GIF87a"),
+            ("GIF89a", b"GIF89a"),
+            ("WebP", b"RIFF\x24\x08\x01\x01WEBPVP8 "),
+            ("ELF", b"\x7FELF\x02\x01\x01"),
+            ("Mach-O 32-bit", b"\xFE\xED\xFA\xCE"),
+            ("Mach-O 64-bit", b"\xCF\xFA\xED\xFE"),
+            ("universal Mach-O", b"\xCA\xFE\xBA\xBE"),
+            ("gzip", b"\x1F\x8B\x08\x08"),
+            ("bzip2", b"BZh91AY&SY"),
+            ("xz", b"\xFD7zXZ\x00"),
+            ("zstd", b"\x28\xB5\x2F\xFD"),
+            ("SQLite", b"SQLite format 3\x00"),
+            ("WebAssembly", b"\x00asm\x01\x00\x00\x00"),
+            ("empty ZIP", b"PK\x05\x06"),
+        ];
+        for (name, header) in headers {
+            let mut bytes = header.to_vec();
+            bytes.extend_from_slice(b"\x93caf\xE9\x94");
+            assert_eq!(decode_text(bytes), Err(DecodeTextError::Binary), "{name}");
+        }
+        assert_eq!(
+            decode_text(b"caf\xE9\x00".to_vec()),
+            Err(DecodeTextError::Binary)
+        );
+        assert_eq!(
+            decoded(b"GIF89a is a format.".to_vec()),
+            ("GIF89a is a format.".to_owned(), TextEncoding::Utf8)
+        );
     }
 
     #[test]

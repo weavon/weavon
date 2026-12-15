@@ -172,6 +172,10 @@ pub(crate) fn decode_owned(name: &str, bytes: Vec<u8>, context: &mut Context) ->
         })?;
         if let Some(warning) = decoded.warning(source) {
             context.emit_diagnostic(warning);
+            let shows = context.shows_messages();
+            context.set_show_messages(false);
+            context.report(LogMessage::NotUtf8Encoded(source.into()));
+            context.set_show_messages(shows);
         }
         decoded.text
     } else {

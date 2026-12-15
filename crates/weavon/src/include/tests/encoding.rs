@@ -194,3 +194,25 @@ fn binary_data_stays_an_input_that_is_not_text() {
         Err(Error::InputNotText("file 'b.md'".into()))
     );
 }
+
+#[cfg(feature = "format-office")]
+#[test]
+fn csv_includes_of_image_and_archive_files_are_binary_without_a_warning() {
+    for (name, bytes) in [
+        ("png.csv", b"\x89PNG\r\n\x1a\n\xC8\xD3".as_slice()),
+        ("gzip.csv", b"\x1F\x8B\x08\x08\xC8\xD3"),
+    ] {
+        let mut context = context_bytes(&[(name, bytes)]);
+        let mut doc = read(&format!("!include {name}\n"), &mut context);
+        assert_eq!(
+            expand_includes(&mut doc, &options("main.md"), &mut context),
+            Err(Error::InputNotText(format!("file '{name}'").into())),
+            "{name}"
+        );
+        assert!(
+            context.diagnostics().is_empty(),
+            "{name}: {:?}",
+            context.diagnostics()
+        );
+    }
+}

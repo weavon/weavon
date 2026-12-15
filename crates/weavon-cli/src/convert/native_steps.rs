@@ -357,6 +357,13 @@ pub(super) fn print_diagnostics(native: &NativeSettings, context: &Context, erro
             return;
         }
     };
+    let diagnostics: Vec<Diagnostic> = diagnostics
+        .iter()
+        .filter(|diagnostic| {
+            diagnostic.severity == Severity::Error || context.state.verbosity >= Verbosity::Warning
+        })
+        .cloned()
+        .collect();
     if format == DiagnosticFormat::Human {
         if let Some(error) = error
             && diagnostics
@@ -366,7 +373,7 @@ pub(super) fn print_diagnostics(native: &NativeSettings, context: &Context, erro
             *SHOWN_ERROR.lock().unwrap_or_else(PoisonError::into_inner) = Some(error.to_string());
         }
         let text = render_terminal(
-            diagnostics,
+            &diagnostics,
             context.source_map(),
             crate::terminal::stderr_surface().styled(),
         );
@@ -378,7 +385,10 @@ pub(super) fn print_diagnostics(native: &NativeSettings, context: &Context, erro
     let mut all: Vec<Diagnostic> = context
         .log()
         .iter()
-        .filter(|message| message.level() <= context.state.verbosity)
+        .filter(|message| {
+            message.level() <= context.state.verbosity
+                && !matches!(message, LogMessage::NotUtf8Encoded(_))
+        })
         .map(log_diagnostic)
         .collect();
     all.extend(diagnostics.iter().cloned());
