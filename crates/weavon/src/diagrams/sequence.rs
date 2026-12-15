@@ -48,6 +48,12 @@ enum Event {
         text: String,
     },
     FrameEnd,
+    /// A `box` around participants, with an optional title and color.
+    BoxStart {
+        title: String,
+        color: Option<String>,
+    },
+    BoxEnd,
 }
 
 /// The arrows, the longest first: text bytes, len, stroke and head.
@@ -115,8 +121,10 @@ pub(crate) fn render_sequence(
         events: Vec::new(),
         max_nodes: limits.max_nodes,
     };
-    let mut autonumber = false;
-    let mut number = 0usize;
+    // The next message number and the step, while numbering is on.
+    let mut autonumber: Option<(usize, usize)> = None;
+    // The state of numbering when it was stopped, for `resume`.
+    let mut paused: Option<(usize, usize)> = None;
     let mut frames = 0usize;
     // `true` for a frame, `false` for a `box` that `end` also closes.
     let mut open: Vec<bool> = Vec::new();
@@ -130,7 +138,27 @@ pub(crate) fn render_sequence(
         match first {
             "" | "title" | "activate" | "deactivate" | "accTitle" | "accDescr" | "links"
             | "link" | "create" | "destroy" => {}
-            "autonumber" => autonumber = true,
+            "autonumber" => {
+                let mut words = rest.split_whitespace();
+                match words.next() {
+                    Some("off" | "stop") => paused = autonumber.take(),
+                    Some("resume") => {
+                        if autonumber.is_none() {
+                            autonumber = paused.take();
+                        }
+                    }
+                    Some(first) => {
+                        let start = first.parse().unwrap_or(1);
+                        let step = words.next().and_then(|w| w.parse().ok()).unwrap_or(1);
+                        autonumber = Some((start, step));
+                    }
+                    None => {
+                        if autonumber.is_none() {
+                            autonumber = Some((1, 1));
+                        }
+                    }
+                }
+            }
             "participant" | "actor" => {
                 let (id, label) = match rest.split_once(" as ") {
                     Some((id, label)) => (id.trim(), Some(label.trim())),
@@ -151,10 +179,15 @@ pub(crate) fn render_sequence(
                     ).into()));
                 }
                 open.push(false);
+                let (color, title) = split_box_header(rest);
+                diagram.events.push(Event::BoxStart {
+                    title: title.to_owned(),
+                    color,
+                });
             }
             "end" => match open.pop() {
                 Some(true) => diagram.events.push(Event::FrameEnd),
-                Some(false) => {}
+                Some(false) => diagram.events.push(Event::BoxEnd),
                 None => return Err(fail("'end' without a frame".into())),
             },
             "else" | "and" => {
@@ -179,7 +212,7 @@ pub(crate) fn render_sequence(
                     ).into()));
                 }
                 open.push(true);
-                let text = if word == "rect" { "" } else { rest };
+                let text = rest;
                 diagram.events.push(Event::FrameStart {
                     kind: word.to_owned(),
                     text: text.to_owned(),
@@ -191,9 +224,11 @@ pub(crate) fn render_sequence(
             }
             _ => {
                 let mut event = parse_message(&mut diagram, line).map_err(fail)?;
-                if autonumber && let Event::Message { text, .. } = &mut event {
-                    number += 1;
-                    *text = format!("{number}. {text}");
+                if let Some((next, step)) = autonumber.as_mut()
+                    && let Event::Message { text, .. } = &mut event
+                {
+                    *text = format!("{next}. {text}");
+                    *next += *step;
                 }
                 diagram.events.push(event);
             }
@@ -219,7 +254,8 @@ pub(crate) fn render_sequence(
             | Event::Note { text, .. }
             | Event::FrameStart { text, .. }
             | Event::FrameElse { text } => check_label(text)?,
-            Event::FrameEnd => {}
+            Event::BoxStart { title, .. } => check_label(title)?,
+            Event::BoxEnd | Event::FrameEnd => {}
         }
     }
     layout(&diagram, ids, theme)
@@ -318,12 +354,36 @@ fn layout(diagram: &Diagram, ids: &str, theme: &Theme) -> crate::StrResult<Strin
         later,
         frames,
         bottom,
+        boxes,
     } = place_events(diagram, &xs, ids, theme);
     // Frames go first, behind the lines.
     let (left_edge, right_edge) = (
         xs.first().copied().unwrap_or(0.0) - widths.first().copied().unwrap_or(80.0) / 2.0,
         xs.last().copied().unwrap_or(0.0) + widths.last().copied().unwrap_or(80.0) / 2.0,
     );
+    // A `box` band goes behind the frames.
+    for (start, end, title, color) in boxes {
+        let fill = color.as_deref().unwrap_or(theme.group_fill);
+        svg.rect_styled(
+            left_edge - 8.0,
+            start,
+            right_edge - left_edge + 16.0,
+            (end - start).max(0.0),
+            0.0,
+            fill,
+            theme.group_stroke,
+            false,
+        );
+        if !title.is_empty() {
+            svg.text(
+                left_edge,
+                start + LINE_HEIGHT / 2.0 + 2.0,
+                &[title],
+                Anchor::Start,
+                true,
+            );
+        }
+    }
     draw_frames(&mut svg, frames, left_edge, right_edge);
     // Lifelines. An actor has its name under the figure.
     for (participant, &x) in diagram.participants.iter().zip(&xs) {
@@ -397,6 +457,8 @@ struct PlacedEvents {
     later: Svg,
     frames: Vec<Frame>,
     bottom: f64,
+    /// The `box` bands: top, bottom, title and color.
+    boxes: Vec<(f64, f64, String, Option<String>)>,
 }
 
 fn place_events(diagram: &Diagram, xs: &[f64], ids: &str, theme: &Theme) -> PlacedEvents {
@@ -404,6 +466,8 @@ fn place_events(diagram: &Diagram, xs: &[f64], ids: &str, theme: &Theme) -> Plac
     let mut frames: Vec<Frame> = Vec::new();
     let mut drawn_frames: Vec<Frame> = Vec::new();
     let mut later = Svg::new(ids, *theme);
+    let mut boxes: Vec<(f64, f64, String, Option<String>)> = Vec::new();
+    let mut box_start: Option<(f64, String, Option<String>)> = None;
     for event in &diagram.events {
         match event {
             Event::Message {
@@ -499,6 +563,14 @@ fn place_events(diagram: &Diagram, xs: &[f64], ids: &str, theme: &Theme) -> Plac
                 );
                 y += height + 14.0;
             }
+            Event::BoxStart { title, color } => {
+                box_start = Some((y, title.clone(), color.clone()));
+            }
+            Event::BoxEnd => {
+                if let Some((start, title, color)) = box_start.take() {
+                    boxes.push((start, y, title, color));
+                }
+            }
             Event::FrameStart { kind, text } => {
                 frames.push(Frame {
                     kind: kind.clone(),
@@ -525,10 +597,14 @@ fn place_events(diagram: &Diagram, xs: &[f64], ids: &str, theme: &Theme) -> Plac
             }
         }
     }
+    if let Some((start, title, color)) = box_start.take() {
+        boxes.push((start, y, title, color));
+    }
     PlacedEvents {
         later,
         frames: drawn_frames,
         bottom: y + 8.0,
+        boxes,
     }
 }
 
@@ -549,15 +625,8 @@ fn draw_frames(svg: &mut Svg, mut frames: Vec<Frame>, left_edge: f64, right_edge
         // A deep frame in a narrow diagram keeps a positive width.
         let x1 = (right_edge + 12.0 - inset).max(x0 + 24.0);
         if kind == "rect" {
-            svg.rect(
-                x0,
-                *start,
-                x1 - x0,
-                end - start,
-                0.0,
-                theme.group_fill,
-                false,
-            );
+            let fill = rect_color(text).unwrap_or_else(|| theme.group_fill.to_owned());
+            svg.rect(x0, *start, x1 - x0, end - start, 0.0, &fill, false);
             continue;
         }
         svg.rect(x0, *start, x1 - x0, end - start, 0.0, "none", false);
@@ -601,6 +670,48 @@ fn draw_frames(svg: &mut Svg, mut frames: Vec<Frame>, left_edge: f64, right_edge
             }
         }
     }
+}
+
+/// Reads the color and the title of a `box`. The color is `rgb(r, g, b)`
+/// or a hex value; the rest of the line is the title.
+fn split_box_header(rest: &str) -> (Option<String>, &str) {
+    let rest = rest.trim();
+    if rest.starts_with("rgb(")
+        && let Some(close) = rest.find(')')
+    {
+        let (color, title) = rest.split_at(close + 1);
+        if let Some(color) = rect_color(color) {
+            return (Some(color), title.trim());
+        }
+    }
+    match rest.split_once(char::is_whitespace) {
+        Some((first, title)) => match rect_color(first) {
+            Some(color) => (Some(color), title.trim()),
+            None => (None, rest),
+        },
+        None => (rect_color(rest), ""),
+    }
+}
+
+/// Reads the color of a `rect` frame: `rgb(r, g, b)` or a hex value.
+fn rect_color(text: &str) -> Option<String> {
+    let text = text.trim();
+    if let Some(inner) = text
+        .strip_prefix("rgb(")
+        .and_then(|rest| rest.strip_suffix(')'))
+    {
+        let mut parts = inner.split(',');
+        let r: u8 = parts.next()?.trim().parse().ok()?;
+        let g: u8 = parts.next()?.trim().parse().ok()?;
+        let b: u8 = parts.next()?.trim().parse().ok()?;
+        if parts.next().is_some() {
+            return None;
+        }
+        return Some(format!("#{r:02x}{g:02x}{b:02x}"));
+    }
+    let hex = text.strip_prefix('#')?;
+    (matches!(hex.len(), 3 | 6) && hex.chars().all(|c| c.is_ascii_hexdigit()))
+        .then(|| text.to_owned())
 }
 
 fn draw_participant(svg: &mut Svg, participant: &Participant, x: f64, top: f64, width: f64) {

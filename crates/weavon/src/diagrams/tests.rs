@@ -274,6 +274,33 @@ fn cyclic_graphs_end_and_draw_each_edge() {
 }
 
 #[test]
+fn sequence_autonumber_reads_its_arguments_and_rect_reads_its_color() {
+    let svg = render(
+        "mermaid",
+        "sequenceDiagram\n A->>B: one\n autonumber 10 5\n A->>B: two\n A->>B: three\n autonumber off\n A->>B: four\n",
+    );
+    assert!(svg.contains(">10. two<"), "{svg}");
+    assert!(svg.contains(">15. three<"), "{svg}");
+    assert!(svg.contains(">four<"), "{svg}");
+    assert!(!svg.contains("16. four"), "{svg}");
+
+    // A rect frame uses its own color.
+    let svg = render(
+        "mermaid",
+        "sequenceDiagram\n rect rgb(191, 223, 255)\n A->>B: hi\n end\n",
+    );
+    assert!(svg.contains("#bfdfff"), "{svg}");
+
+    // A box draws its title and color.
+    let svg = render(
+        "mermaid",
+        "sequenceDiagram\n box rgb(255, 0, 0) Group\n A->>B: hi\n end\n",
+    );
+    assert!(svg.contains(">Group<"), "{svg}");
+    assert!(svg.contains("#ff0000"), "{svg}");
+}
+
+#[test]
 fn sequence_diagrams_draw_participants_messages_notes_and_frames() {
     let svg = render(
         "mermaid",
