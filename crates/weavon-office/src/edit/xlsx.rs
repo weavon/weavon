@@ -13,6 +13,7 @@ use super::types::{
 use crate::xlsx::XlsxReader;
 
 mod book;
+pub(crate) mod chart;
 mod rows;
 mod sheet;
 mod template;

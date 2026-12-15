@@ -5,8 +5,10 @@ use super::markup;
 use super::session::Parts;
 use super::tree::{Tree, Vocab, XmlPart};
 use super::types::{EditResult, parse_error, unsupported};
+use crate::pptx::relative_target;
 
 pub(super) const CONTENT_TYPES: &str = "[Content_Types].xml";
+const PACKAGE_RELS: &str = "http://schemas.openxmlformats.org/package/2006/relationships";
 
 #[derive(Debug, Clone)]
 pub(super) struct Rel {
@@ -124,6 +126,63 @@ impl Rels {
         let bytes = markup::apply(&part.bytes, edit(&part.tree()))?;
         parts.replace(part, bytes)
     }
+
+    /// Adds the relationship `id` of type `kind` to the part `target`, and
+    /// makes the relationship part when the owner has none.
+    pub(super) fn append(
+        &self,
+        parts: &mut Parts<'_>,
+        id: &str,
+        kind: &str,
+        target: &str,
+    ) -> EditResult<()> {
+        let target = relative_target(&self.owner, target);
+        if self.part.is_some() {
+            return self.edit(parts, |tree| {
+                vec![markup::append_child(
+                    tree,
+                    0,
+                    &relationship(tree, id, kind, &target),
+                )]
+            });
+        }
+        let text = format!(
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="{PACKAGE_RELS}"><Relationship Id="{}" Type="{}" Target="{}"/></Relationships>"#,
+            markup::attr(id),
+            markup::attr(kind),
+            markup::attr(&target)
+        );
+        parts.add(&self.path(), text.into_bytes())
+    }
+}
+
+/// Chart embedding writes Transitional namespaces, so it refuses a part
+/// whose root has a Strict namespace.
+pub(super) fn refuse_strict(part: &XmlPart) -> EditResult<()> {
+    let strict = part
+        .tree()
+        .el(0)
+        .and_then(|el| el.name.ns.as_deref())
+        .is_some_and(|ns| ns.starts_with("http://purl.oclc.org/ooxml/"));
+    if strict {
+        return Err(unsupported(
+            "Chart embedding supports Transitional OOXML only",
+        ));
+    }
+    Ok(())
+}
+
+/// Returns one more than the largest `cNvPr` id of the part, so that a new
+/// shape has an id that no other shape has.
+pub(super) fn next_shape_id(tree: &Tree<'_>) -> EditResult<u32> {
+    (0..)
+        .map_while(|idx| tree.node(idx).map(|_| idx))
+        .filter(|&idx| tree.local(idx) == "cNvPr")
+        .filter_map(|idx| tree.attr(idx, "id")?.trim().parse::<u32>().ok())
+        .max()
+        .unwrap_or(1)
+        .checked_add(1)
+        .ok_or_else(|| unsupported("The part has no free shape id"))
 }
 
 pub(super) fn relationship(tree: &Tree<'_>, id: &str, kind: &str, target: &str) -> Vec<u8> {
@@ -167,6 +226,26 @@ pub(super) fn retarget(target: &str, path: &str) -> String {
     }
 }
 
+/// Returns the smallest number `n` for which each name of `names(n)` is
+/// free. A name is free when no part has it in any case of ASCII letters
+/// and no `Override` names it.
+pub(super) fn free_number(
+    parts: &Parts<'_>,
+    types: &ContentTypes,
+    names: impl Fn(u32) -> Vec<String>,
+) -> EditResult<u32> {
+    let taken = |name: &String| {
+        parts
+            .names()
+            .iter()
+            .any(|known| known.eq_ignore_ascii_case(name))
+            || types.override_of(name).is_some()
+    };
+    (1..=u32::MAX)
+        .find(|&number| !names(number).iter().any(taken))
+        .ok_or_else(|| unsupported("The package has no free part name"))
+}
+
 pub(super) struct ContentTypes {
     pub(super) part: XmlPart,
 }
@@ -205,6 +284,24 @@ impl ContentTypes {
             )
             .into_bytes(),
         })
+    }
+
+    /// Appends an `Override` for each new part, given by its name and its
+    /// content type.
+    pub(super) fn add(&self, new_parts: &[(&str, &str)]) -> Splice {
+        let tree = self.part.tree();
+        let element = tree.sibling_name(0, "Override");
+        let overrides: String = new_parts
+            .iter()
+            .map(|(name, content_type)| {
+                format!(
+                    r#"<{element} PartName="/{}" ContentType="{}"/>"#,
+                    markup::attr(name),
+                    markup::attr(content_type)
+                )
+            })
+            .collect();
+        markup::append_child(&tree, 0, overrides.as_bytes())
     }
 
     pub(super) fn remove(&self, name: &str) -> Option<Splice> {

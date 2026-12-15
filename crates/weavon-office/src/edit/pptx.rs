@@ -10,6 +10,7 @@ use super::types::{
 };
 use crate::pptx::PptxReader;
 
+pub(crate) mod chart;
 mod deck;
 mod slides;
 mod text;

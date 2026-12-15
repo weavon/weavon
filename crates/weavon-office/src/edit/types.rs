@@ -6,6 +6,8 @@ use weavon_core::diagnostics::{Diagnostic, DiagnosticEntry, DiagnosticFix};
 use weavon_core::locator::{Loc, Locator, PlainPath};
 use weavon_core::revision::{Receipt, Sha256Digest};
 
+use crate::charts::{ChartError, ChartErrorKind};
+
 /// The version of the block division that numbers the blocks `pN/bM` of a
 /// PPTX file in an edit. It is the `segmentation_version` of the revisions
 /// in a [`Receipt`].
@@ -305,6 +307,17 @@ impl fmt::Display for EditError {
 }
 
 impl std::error::Error for EditError {}
+
+impl From<ChartError> for EditError {
+    fn from(error: ChartError) -> Self {
+        let kind = match error.kind() {
+            ChartErrorKind::Parse => EditErrorKind::Parse,
+            ChartErrorKind::InvalidValue => EditErrorKind::InvalidValue,
+            ChartErrorKind::Limit => EditErrorKind::Limit,
+        };
+        EditError::new(kind, error.message())
+    }
+}
 
 pub(super) type EditResult<T> = Result<T, EditError>;
 
