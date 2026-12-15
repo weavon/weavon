@@ -3451,6 +3451,12 @@
       "reason": "ADR CFF font subsetter binary-size and PDF-size trade study record"
     },
     {
+      "path": "docs/adr/0014-text-measurement.md",
+      "text": "5. The result is calibrated against the oracle, Mermaid 12.4.1. On 88 labels of the diagram corpus at 14 pixels, the estimate is on average 0.6 percent wider than the browser and at most 2.6 percent wider. It is never narrower.",
+      "class": "record",
+      "reason": "ADR 0014 calibration of diagram text widths against Mermaid 12.4.1 on 2026-12-15"
+    },
+    {
       "path": "docs/ARCHITECTURE.md",
       "text": "(under the 4 MB core gzipped budget), and shared parsed `.bib` files, CSL",
       "class": "not-a-fact",
