@@ -489,7 +489,7 @@ pub fn scan_with_stages(
 }
 
 fn scan_text(sink: &mut Sink<'_>, bytes: &[u8], kind: TextKind, offset: usize) {
-    let text = decode_text(bytes);
+    let text = decode_lossy(bytes);
     let base = if text.as_bytes() == bytes {
         Site::span(offset, offset + text.len())
     } else {
@@ -532,7 +532,7 @@ fn text_after_pdf(sink: &mut Sink<'_>, bytes: &[u8], archive: Option<Range<usize
             );
             continue;
         }
-        let kind = markup::sniff(&decode_text(rest));
+        let kind = markup::sniff(&decode_lossy(rest));
         scan_text(sink, rest, kind, from);
     }
 }
@@ -689,7 +689,7 @@ fn detect(input: &ShieldInput<'_>, has_archive: bool) -> Vec<DocumentKind> {
     let text = matches!(declared, Some(DocumentKind::Text(_)));
     let plain = declared == Some(DocumentKind::Text(TextKind::Plain));
     let sniffed = || {
-        DocumentKind::Text(markup::sniff(&decode_text(
+        DocumentKind::Text(markup::sniff(&decode_lossy(
             bytes.get(..64 * 1024).unwrap_or(bytes),
         )))
     };
@@ -735,10 +735,7 @@ fn is_binary(bytes: &[u8]) -> bool {
     !(head.starts_with(&[0xFF, 0xFE]) || head.starts_with(&[0xFE, 0xFF])) && head.contains(&0)
 }
 
-/// Decodes text for the scan. Unlike `weavon_core::decode_text`, it never
-/// fails, because the scan also reads binary and broken text. It also keeps
-/// a UTF-8 byte order mark, so that byte spans stay exact.
-pub(crate) fn decode_text(bytes: &[u8]) -> String {
+pub(crate) fn decode_lossy(bytes: &[u8]) -> String {
     if let Some(rest) = bytes.strip_prefix(&[0xFF, 0xFE]) {
         return decode_utf16(rest, u16::from_le_bytes);
     }

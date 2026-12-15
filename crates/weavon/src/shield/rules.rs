@@ -1,7 +1,5 @@
 use super::{Channel, ShieldFinding, ShieldSeverity, Site, tables};
 
-/// A rule of the scan. It is an index into the tables of this module, so that
-/// the program holds no pointer for each rule.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Rule(u8);
 
@@ -24,8 +22,6 @@ impl Code {
     }
 }
 
-/// Returns the end of each string in the concatenation of strings with the
-/// lengths `lengths`.
 const fn ends<const N: usize>(lengths: [usize; N]) -> [u16; N] {
     let mut ends = [0; N];
     let mut end = 0;
@@ -92,14 +88,14 @@ impl Rule {
             .map_or(Channel::IncompleteInspection, |&channel| channel)
     }
 
-    /// Returns what the rule finds, for example `A hidden HTML comment`.
     pub(crate) fn subject(self) -> &'static str {
-        tables::rule_text(self.index()).0
+        let (subject, _) = tables::rule_text(self.index());
+        subject
     }
 
-    /// Returns what to do about a finding of the rule.
     pub(crate) fn fix(self) -> &'static str {
-        tables::rule_text(self.index()).1
+        let (_, fix) = tables::rule_text(self.index());
+        fix
     }
 
     pub(crate) fn finding(

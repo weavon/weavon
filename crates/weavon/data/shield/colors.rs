@@ -1,5 +1,3 @@
-/// The named colors that the scan reads, with the sRGB value of each as six
-/// hexadecimal digits. `transparent` is not here, because it has no value.
 pub(crate) const COLORS: &[(&str, &str)] = &[
     ("white", "ffffff"),
     ("snow", "fffafa"),

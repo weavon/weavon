@@ -15,8 +15,6 @@ use super::Sink;
 #[cfg(any(feature = "format-html", feature = "format-office"))]
 use package::{MainScan, PackageScan};
 
-/// The package formats that the office stages read. A format whose field is
-/// `None` gives a `W_SHIELD_INCOMPLETE` finding when a package has it.
 #[derive(Clone, Copy)]
 pub(crate) struct Formats {
     package: fn(&mut Sink<'_>, &[u8], Formats),

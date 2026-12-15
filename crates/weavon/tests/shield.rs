@@ -762,10 +762,6 @@ fn report_digest_is_the_sha256_of_the_input() {
     assert_eq!(report.source_name(), Some(fixture.name.as_str()));
 }
 
-/// The SHA-256 digest of the reports of the full corpus under two option
-/// sets. A change of the scan that changes a report also changes the digest.
-/// When the change of a report is intended, set the digest that the failure
-/// prints.
 const FULL_CORPUS_REPORTS_SHA256: &str =
     "6234b4226b419b2e4ca89e9d3608d29bba30bfda52d9f43a79a81ec1b2fce548";
 

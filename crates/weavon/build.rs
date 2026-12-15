@@ -1,8 +1,4 @@
 //! Packs the string tables of `weavon::shield` into zlib blobs.
-//!
-//! The pattern terms, the named colors and the text of the rules are many
-//! short strings. As static `&str` tables, each string costs a pointer and a
-//! relocation in the program. `src/shield/tables.rs` reads the blobs.
 
 use std::env;
 use std::fs;
@@ -19,6 +15,11 @@ mod patterns;
 #[path = "data/shield/colors.rs"]
 mod colors;
 
+#[path = "src/shield/tables/format.rs"]
+mod format;
+
+use format::{PATTERN_END, STEP_END};
+
 macro_rules! rules {
     ($($name:ident = $id:literal, $code:ident, $channel:ident, $subject:literal, $fix:literal;)*) => {
         const RULES: &[(&str, &str)] = &[$(($subject, $fix)),*];
@@ -27,16 +28,10 @@ macro_rules! rules {
 
 include!("data/shield/rules.rs");
 
-/// Separates the patterns of the pattern blob.
-const PATTERN_END: char = '\u{1E}';
-/// Separates the head of a pattern and its steps.
-const STEP_END: char = '\u{1F}';
-
 fn invalid(what: &str) -> io::Error {
     io::Error::other(format!("cannot pack {what}"))
 }
 
-/// Joins pairs as `a\0b\0a\0b`.
 fn pairs(rows: &[(&str, &str)]) -> io::Result<String> {
     let mut fields = Vec::with_capacity(rows.len() * 2);
     for &(first, second) in rows {
@@ -48,7 +43,6 @@ fn pairs(rows: &[(&str, &str)]) -> io::Result<String> {
     Ok(fields.join("\0"))
 }
 
-/// Packs the colors in the order of their names, which the reader searches.
 fn pack_colors() -> io::Result<String> {
     let mut rows = colors::COLORS.to_vec();
     rows.sort_unstable();
@@ -58,9 +52,6 @@ fn pack_colors() -> io::Result<String> {
     pairs(&rows)
 }
 
-/// Packs each pattern as the index of its kind, a space and its gap, and then
-/// each step after a `STEP_END`, with the terms of a step separated by `\0`.
-/// A `PATTERN_END` ends each pattern.
 fn pack_patterns() -> io::Result<String> {
     let mut out = String::new();
     for pattern in patterns::all() {

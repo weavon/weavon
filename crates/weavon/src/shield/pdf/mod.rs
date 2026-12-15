@@ -97,7 +97,6 @@ struct Document<'a> {
     forms_left: Cell<usize>,
 }
 
-/// The stage that reads the text that the content streams of a PDF draw.
 #[derive(Clone, Copy)]
 pub(crate) struct Content {
     page: fn(&Document<'_>, &mut Sink<'_>, &Page, &Site),

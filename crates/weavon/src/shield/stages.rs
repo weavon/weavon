@@ -1,6 +1,5 @@
 use super::{Sink, intent, markup, office, pdf, unicode};
 
-/// A family of formats or a check that a build of the scan can leave out.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(
     not(any(feature = "format-html", feature = "format-office")),

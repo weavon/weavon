@@ -1,22 +1,13 @@
-//! The string tables of the scan, which `build.rs` packs into zlib blobs.
-//!
-//! A static table of `&str` costs a pointer and a relocation for each
-//! string. The blobs hold the strings as text, and each reader inflates its
-//! blob on its first use. The scan reads only blobs that the build wrote, so
-//! a blob that does not inflate gives an empty table.
+mod format;
 
 use std::sync::OnceLock;
 
 use super::intent::{Kind, Pattern};
+use format::{PATTERN_END, STEP_END};
 
 static RULES: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/shield_rules.zlib"));
 static COLORS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/shield_colors.zlib"));
 static PATTERNS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/shield_patterns.zlib"));
-
-/// Separates the patterns of the pattern blob.
-const PATTERN_END: char = '\u{1E}';
-/// Separates the head of a pattern and its steps.
-const STEP_END: char = '\u{1F}';
 
 fn inflate(cell: &'static OnceLock<String>, blob: &[u8]) -> &'static str {
     cell.get_or_init(|| {
@@ -27,7 +18,6 @@ fn inflate(cell: &'static OnceLock<String>, blob: &[u8]) -> &'static str {
     })
 }
 
-/// Returns the pairs of a text of the form `a\0b\0a\0b`.
 fn pairs(text: &'static str) -> Vec<(&'static str, &'static str)> {
     let mut fields = text.split('\0');
     let mut pairs = Vec::new();
@@ -37,7 +27,6 @@ fn pairs(text: &'static str) -> Vec<(&'static str, &'static str)> {
     pairs
 }
 
-/// Returns the subject and the fix of the rule with the index `index`.
 pub(crate) fn rule_text(index: usize) -> (&'static str, &'static str) {
     static TEXT: OnceLock<String> = OnceLock::new();
     static TABLE: OnceLock<Vec<(&str, &str)>> = OnceLock::new();
@@ -48,7 +37,6 @@ pub(crate) fn rule_text(index: usize) -> (&'static str, &'static str) {
         .unwrap_or_default()
 }
 
-/// Returns the six hexadecimal digits of the named color `name`.
 pub(crate) fn color(name: &str) -> Option<&'static str> {
     static TEXT: OnceLock<String> = OnceLock::new();
     static TABLE: OnceLock<Vec<(&str, &str)>> = OnceLock::new();
@@ -57,7 +45,6 @@ pub(crate) fn color(name: &str) -> Option<&'static str> {
     table.get(index).map(|&(_, hex)| hex)
 }
 
-/// Returns the patterns of the intent check, in the order of the scan.
 pub(crate) fn patterns() -> &'static [Pattern] {
     static TEXT: OnceLock<String> = OnceLock::new();
     static TABLE: OnceLock<Vec<Pattern>> = OnceLock::new();
@@ -69,8 +56,6 @@ pub(crate) fn patterns() -> &'static [Pattern] {
     })
 }
 
-/// Reads one pattern: the index of its kind, a space, its gap, and then each
-/// step after a [`STEP_END`], with the terms of a step separated by `\0`.
 fn pattern(text: &'static str) -> Option<Pattern> {
     let mut fields = text.split(STEP_END);
     let (kind, gap) = fields.next()?.split_once(' ')?;
@@ -79,4 +64,19 @@ fn pattern(text: &'static str) -> Option<Pattern> {
         gap: gap.parse().ok()?,
         steps: fields.map(|step| step.split('\0').collect()).collect(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{PATTERN_END, PATTERNS, patterns};
+
+    #[test]
+    fn each_record_of_the_pattern_blob_parses() {
+        let text = weavon_data::inflate_zlib(PATTERNS).unwrap_or_default();
+        let records = String::from_utf8_lossy(&text)
+            .split_terminator(PATTERN_END)
+            .count();
+        assert!(records > 0);
+        assert_eq!(patterns().len(), records);
+    }
 }

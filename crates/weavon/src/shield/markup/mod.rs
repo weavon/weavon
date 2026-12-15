@@ -110,10 +110,8 @@ pub(crate) fn sniff(text: &str) -> TextKind {
     TextKind::Markdown
 }
 
-/// A stage that reads the text of some kinds of [`TextKind`].
 pub(crate) type TextScan = fn(&mut Sink<'_>, &str, TextKind, &Site);
 
-/// The HTML and CSS stage, which Markdown and EPUB also use.
 #[derive(Clone, Copy)]
 pub(crate) struct Html {
     pub(crate) scan: fn(&mut Sink<'_>, &str, html::Mode, &css::Sheet, &Site),
@@ -397,10 +395,9 @@ pub(crate) fn decode_entities(raw: &str) -> String {
 
 const MAX_NAME: usize = 32;
 
-/// Pushes the text of the character reference at the start of `text`, the
-/// text after `&`, and returns the number of bytes that the reference used.
-/// A name without `;` is a reference only when the name is a legacy name of
-/// HTML and no `=` follows it.
+// A name without `;` is a reference only when it is a legacy name and no `=`
+// follows it, as in an attribute value (HTML Living Standard, named character
+// reference state).
 fn reference(text: &str, out: &mut String) -> Option<usize> {
     let bytes = text.as_bytes();
     if let Some(number) = text.strip_prefix('#') {

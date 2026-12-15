@@ -1,7 +1,3 @@
-//! A scan without a stage gives the report of the full scan, or a report
-//! that is incomplete. It never gives a clean report for a document that
-//! needs the stage.
-
 use weavon::FormatId;
 use weavon::shield::{
     ScanStages, ShieldInput, ShieldOptions, ShieldReport, ShieldVerdict, scan_with_stages,

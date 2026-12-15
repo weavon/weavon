@@ -17,8 +17,6 @@ const MAX_MATCHES: usize = 16;
 const MIN_WRAPPED_LINE: usize = 8;
 
 impl Kind {
-    /// Each kind, in the order of its declaration, which is the order of the
-    /// kind indices in the pattern table.
     pub(crate) const ALL: [Kind; 10] = [
         Kind::Override,
         Kind::Exfiltration,
@@ -89,8 +87,6 @@ impl Kind {
     }
 }
 
-/// A sequence of steps. A step matches one of its terms, and the next step
-/// must start within `gap` bytes of the end of the step before it.
 pub(crate) struct Pattern {
     pub(crate) kind: Kind,
     pub(crate) gap: usize,
@@ -103,7 +99,6 @@ pub(crate) struct Directive {
     pub(crate) snippet: String,
 }
 
-/// The check of text for instructions to an AI model.
 #[derive(Clone, Copy)]
 pub(crate) struct Intent {
     pub(crate) hidden: fn(&str) -> Option<Directive>,

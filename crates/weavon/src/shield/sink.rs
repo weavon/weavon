@@ -67,8 +67,6 @@ impl<'a> Sink<'a> {
         }
     }
 
-    /// Records, once for each stage, that the part at `site` needs `stage`
-    /// and that the scan runs without it.
     #[cold]
     #[inline(never)]
     pub(crate) fn missing(&mut self, stage: Stage, site: &Site) {

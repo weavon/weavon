@@ -6,14 +6,12 @@ use weavon_archive::zip::{Archive, ArchiveLimits};
 use crate::shield::markup::{self, check_url};
 use crate::shield::rules;
 use crate::shield::stages::Stage;
-use crate::shield::{ShieldSeverity, Sink, Site, decode_text};
+use crate::shield::{ShieldSeverity, Sink, Site, decode_lossy};
 
 use super::Formats;
 
-/// The scan of the main part of one Office Open XML format.
 pub(super) type MainScan = fn(&mut Sink<'_>, &mut Package<'_>, &str, &XmlElement);
 
-/// The scan of one ODF or EPUB package.
 pub(super) type PackageScan = fn(&mut Sink<'_>, &mut Package<'_>);
 
 /// A ZIP package. The part names of an OPC package are not case sensitive
@@ -67,7 +65,7 @@ impl Package<'_> {
     }
 
     pub(super) fn text(&mut self, sink: &mut Sink<'_>, name: &str) -> Option<String> {
-        self.read(sink, name).map(|bytes| decode_text(&bytes))
+        self.read(sink, name).map(|bytes| decode_lossy(&bytes))
     }
 
     pub(super) fn xml(&mut self, sink: &mut Sink<'_>, name: &str) -> Option<XmlElement> {

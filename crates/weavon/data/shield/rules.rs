@@ -1,7 +1,3 @@
-// The rules of the scan. `src/shield/rules.rs` and `build.rs` both include
-// this list. The crate keeps the identifier, the code and the channel of each
-// rule, and `build.rs` packs the subject and the fix into a compressed table.
-
 rules! {
     UNI_TAG = "SHIELD-UNI-TAG", HiddenChannel, UnicodeSteganography,
         "Invisible Unicode tag characters",
