@@ -48,6 +48,10 @@ FIGURE = re.compile(
     )
 )
 EARLIER_FEATURES = ("Notion", "Confluence", "x_charts", "weavon merge", "mail merge")
+_MAJOR, _MINOR, _PATCH = D.WEAVON_VERSION.split(".")
+RELEASE_LINE_NAME = rf"(?:\bv|\b(?:Weavon|[Vv]ersion|release) ){_MAJOR}\.{_MINOR}(?![.\d])"
+EARLIER_PATCH_NAMES = [rf"(?<![\w.])v?{_MAJOR}\.{_MINOR}\.{patch}(?!\.?\d)" for patch in range(int(_PATCH))]
+EARLIER_NAME = re.compile("|".join([RELEASE_LINE_NAME, *EARLIER_PATCH_NAMES]))
 # A chart, a figure, a table, or a fold names its version once, in its title, caption, or legend.
 CONTAINER = re.compile(
     r'<details class="fold".*?</details>|<figure\b.*?</figure>|<table\b.*?</table>|<svg\b.*?</svg>'
@@ -144,6 +148,20 @@ class ReleaseAttributionTest(unittest.TestCase):
                 if added in unit:
                     with self.subTest(file=name, claim=unit[:120]):
                         self.assertFalse([f for f in EARLIER_FEATURES if f in unit])
+
+    def test_live_text_names_the_current_release(self) -> None:
+        published = claims()
+        feed = (SITE / "feed.xml").read_text(encoding="utf-8")
+        published["feed.xml"] = sentences(unescape(re.search(r"<summary>(.*?)</summary>", feed, re.S)[1]))
+        for path in sorted(SITE.glob("data/*.json")):
+            published[f"data/{path.name}"] = strings(json.loads(path.read_text(encoding="utf-8")))
+        for path in sorted(SITE.glob("*.js")):
+            published[path.name] = path.read_text(encoding="utf-8").splitlines()
+        for name, units in published.items():
+            for unit in units:
+                if EARLIER_NAME.search(unit):
+                    with self.subTest(file=name, claim=unit[:120]):
+                        self.assertIsNone(EARLIER_NAME.search(unit))
 
 
 if __name__ == "__main__":

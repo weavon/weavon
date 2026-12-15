@@ -80,6 +80,16 @@ class WorkloadChartTest(unittest.TestCase):
                 self.assertGreaterEqual(axes[metric], round(largest, 1))
 
 
+class ReleaseSectionTest(unittest.TestCase):
+    def test_heading_and_dock_name_the_current_release(self) -> None:
+        release = f"v{D.WEAVON_VERSION}"
+        markup = site_home.v03_section(FACTS, site_home.release_cases(DATA))
+        self.assertIn(f'<h2 class="h2" id="v03-h">{release}</h2>', markup)
+        dock = site_home.home_extras()
+        self.assertIn(f'<a href="#v03" data-sec="v03" aria-label="{release}">', dock)
+        self.assertIn(f'<span class="lbl">{release}</span>', dock)
+
+
 class ExamplesTest(unittest.TestCase):
     def test_each_change_has_a_command(self) -> None:
         markup = site_home.v03_section(FACTS, site_home.release_cases(DATA))

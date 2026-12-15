@@ -797,7 +797,6 @@ CRATES_FORBID_UNSAFE = _REPO["cratesForbidUnsafe"]
 CRATES_UNSAFE_BOUNDARY = _REPO["cratesUnsafeBoundary"]
 RELEASE_TARGETS = _REPO["releaseTargetCount"]
 
-# Result-file-backed v0.3.0 measurements (loaded from `benchmarks/results/` and `spec/`).
 COLD_START = _REPO["coldStart"]
 WALL_METHOD = _REPO["wallMethod"]
 WALL_ROWS = _REPO["wallRows"]
@@ -873,10 +872,6 @@ INPUT_TEXT = f"{round(HEADLINE_BENCH['inputBytes']['md-html'] / 1e6)} MB"
 INPUT_DOCX = f"{round(HEADLINE_BENCH['inputBytes']['docx-json'] / 1e3)} KB"
 _CONF_PCT = f"{100 * CONFORMANCE['passing'] / CONFORMANCE['total']:.2f}%"
 
-# facts:history-start
-V03_FIRST_RELEASE = "0.3.0"
-# facts:history-end
-
 # Release comparison between previous and current release in plain language.
 # Lead with substantial improvements, additions, and fixes; place speed and size at the end.
 V02_VS_V03_ROWS = [
@@ -885,13 +880,13 @@ V02_VS_V03_ROWS = [
         # facts:history-start
         "Pandoc 3.13 (65,891 of 65,937 units, 99.93%)",
         # facts:history-end
-        f"Pandoc {PANDOC_VERSION} ({CONFORMANCE['passing']:,} of {CONFORMANCE['total']:,} stored conformance units, {_CONF_PCT}, {CONFORMANCE['regressions']} regressions) via `--compat=pandoc`",
+        f"Pandoc {PANDOC_VERSION} ({CONFORMANCE['passing']:,} of {CONFORMANCE['total']:,} stored conformance units, {_CONF_PCT}, {CONFORMANCE['deliberate']} intentional differences, {CONFORMANCE['regressions']} regressions) via `--compat=pandoc` and the `pandoc` link of `weavon setup pandoc`",
     ),
-    ("Embedded PDF engine", "Croscore fonts, presets, SVG vectors, basic layout", "CSS Paged Media, Knuth-Plass line breaking, hyphenation, microtypography, colored code highlighting, SVG `<text>` and `<tspan>` hardening, `.ttc` font collections, CID CFF CJK fonts, prepend and append, watermarks, Bates numbers, and built-in PDF/A-2u and PDF/UA-1 checks"),
+    ("Embedded PDF engine", "Croscore fonts, presets, SVG vectors, basic layout", "Word to PDF with open substitutes for the Office fonts (`weavon setup --fonts office`), CSS Paged Media, Knuth-Plass line breaking, hyphenation, microtypography, colored code highlighting, SVG `<text>` and `<tspan>` hardening, `.ttc` font collections, CID CFF CJK fonts, prepend and append, watermarks, Bates numbers, and built-in PDF/A-2u and PDF/UA-1 checks"),
     ("PDF reading and redaction", "Tagged PDF and basic tables, basic redaction", "Layout-aware academic multi-column PDF reader with PDF/UA `/WritingMode` RTL and LTR fidelity and `weavon redact --verify`"),
-    ("Document workflows", "Batch build, watch, diff, chunk, MCP, LSP, HTML books", "Persistent `.weavon-cache`, `weavon merge` mail merge, live Word citation fields, CriticMarkup round-trips, Notion, Confluence, and Google Docs HTML import, `x_charts`, expanded Mermaid diagrams, `weavon audit` loss reports, book `syntax-definitions` and `.columns` CSS, cross-chapter `weavon lint`, grid-table code formatting in `weavon fmt`, and bidirectional preview scroll sync"),
+    ("Document workflows", "Batch build, watch, diff, chunk, MCP, LSP, HTML books", "Persistent `.weavon-cache`, `weavon merge` mail merge, live Word citation fields, CriticMarkup round-trips, Notion, Confluence, and Google Docs HTML import, `x_charts`, expanded Mermaid diagrams, `weavon audit` loss reports with one `W_PDF_MATH_FALLBACK` event for each formula that the PDF engine cannot typeset, book `syntax-definitions` and `.columns` CSS, cross-chapter `weavon lint`, grid-table code formatting in `weavon fmt`, bidirectional preview scroll sync, and terminal progress for long conversions, `weavon build`, and `weavon watch`"),
     ("Filters and source spans", "Lua 5.4, JSON 1.23, sandboxed WebAssembly filters", "Bidirectional 1.22 JSON filter support (`--filter-api=1.22`) and exact source spans for lint and LSP"),
-    ("CLI, multilingual, and fixes", "Flat help output, baseline script handling", "Grouped `weavon --help` with typo hints, `weavon build` `dist/` defaults, proxy and `--from DIR` font setup, CJK, RTL, Thai, Devanagari, and emoji ZWJ hardening, `\\tag*` math, 41-language LaTeX `babel`, chained abbreviations, stricter `--sandbox` for Typst and Org includes, LSP, MCP, and RST crash fixes, lossless WebP, PPTX SVG cache, PDF gradient fixes, and macOS APFS `ENOATTR` resilience"),
+    ("CLI, multilingual, and fixes", "Flat help output, baseline script handling", "`--max-memory` for one native conversion, a memory limit for each `weavon server` conversion and `weavon mcp` tool call, `weavon mcp --max-input`, grouped `weavon --help` with typo hints, `weavon build` `dist/` defaults, proxy and `--from DIR` font setup, CJK, RTL, Thai, Devanagari, and emoji ZWJ hardening, `\\tag*` math, 41-language LaTeX `babel`, chained abbreviations, stricter `--sandbox` for Typst and Org includes, LSP, MCP, and RST crash fixes, lossless WebP, PPTX SVG cache, PDF gradient fixes, and macOS APFS `ENOATTR` resilience"),
     (
         "Bindings, releases, and Rust",
         # facts:history-start
@@ -904,32 +899,32 @@ V02_VS_V03_ROWS = [
 V03_HIGHLIGHTS = [
     (
         f"{_CONF_PCT} of stored Pandoc {PANDOC_VERSION} conformance tests pass",
-        "Use the same commands and options as Pandoc. The compatibility report lists the test results for each format.",
+        f"{CONFORMANCE['passing']:,} of {CONFORMANCE['total']:,} test units give the output of Pandoc, and {CONFORMANCE['deliberate']} differ on purpose. Link `pandoc` to Weavon to keep your scripts as they are.",
         "weavon setup pandoc",
     ),
     (
-        "Create and read PDF files",
-        "Set page breaks with CSS. Check the PDF during conversion or read text from a document with multiple columns.",
-        "weavon in.md -o out.pdf --pdf-check",
+        "Convert Word files to PDF",
+        "Weavon uses open fonts in place of the Office fonts, for example Carlito in place of Calibri. `weavon setup --fonts office` installs them.",
+        "weavon report.docx -o report.pdf",
     ),
     (
-        "Books, mail merge, charts, and audits",
-        "Build the chapters that changed. Use a template to make a document for each row in a spreadsheet.",
-        "weavon merge letter.md -d people.csv --output-dir out",
+        "Set memory and input limits",
+        "`--max-memory` stops a native conversion above the limit and writes no output file. `weavon mcp --max-input` sets the largest input document of the MCP server.",
+        "weavon in.docx -o out.md --max-memory 512",
     ),
     (
-        f"Legacy 1.22 filters, WASM logs, and Rust {MSRV}",
-        "Run an older JSON filter with its original interface. In the browser, use `convertWithLog` to read conversion messages.",
-        "weavon in.md --filter ./legacy.py --filter-api=1.22",
+        "Create and check PDF files",
+        "Set page breaks with CSS. `weavon audit` reports each formula that the PDF engine cannot typeset, with its TeX and its place in the document.",
+        "weavon audit in.md -t pdf",
     ),
     (
-        "Command help and language support",
-        "Find options by group and get spelling suggestions. Set up fonts from a local folder for use offline.",
-        "weavon --help",
+        "Progress in the terminal",
+        "Long conversions, `weavon build`, and `weavon watch` show their progress in a terminal. Pipes, files, and `--quiet` get no progress display.",
+        "weavon build",
     ),
     (
         f"Weavon {HEADLINE_BENCH['versions']['weavon']} is {HEADLINE_SUMMARY['speedGeomeanText']} faster than Pandoc {HEADLINE_BENCH['versions']['pandoc']}",
-        f"The geometric mean covers {len(WALL_ROWS)} workloads on {WALL_METHOD['where']}. Choose a workload below to compare the measurements.",
+        f"The geometric mean covers {len(WALL_ROWS)} workloads on {WALL_METHOD['where']}. The workloads run {HEADLINE_SUMMARY['speedRangeText']} faster. Choose a workload below to compare the measurements.",
         "weavon --compat=pandoc -f markdown -t html suite-1m.md",
     ),
     (

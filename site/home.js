@@ -555,11 +555,7 @@ srows.forEach((row, i) => {
 
 const go = (id) => document.getElementById(id)?.scrollIntoView({ behavior: isReduced() ? "auto" : "smooth" });
 addCommands([
-  { t: "v0.3", k: "1", f: () => go("v03") },
-  { t: "bench", k: "2", f: () => go("bench") },
-  { t: "try", k: "3", f: () => go("try") },
-  { t: "spec", k: "4", f: () => go("spec") },
-  { t: "install", k: "5", f: () => go("install") },
+  ...dockLinks.slice(1).map((a, i) => ({ t: a.getAttribute("aria-label"), k: String(i + 1), f: () => go(a.dataset.sec) })),
   { t: "replay bench", k: "r", f: () => { go("bench"); runRace(); } },
   { t: "shuffle format deck", f: () => { go("hero"); shuffleDeck(); } },
   { t: "copy install command", f: () => copyText($("#heroTerm .copy"), heroCmd.textContent) },

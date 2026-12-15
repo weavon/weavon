@@ -212,7 +212,6 @@ html.js .sec-head:not(.in)::after { transform: scaleX(0); }
 html.js .rv { transition: transform .7s var(--ease); transition-delay: calc(var(--d, 0) * 70ms); }
 html.js .rv:not(.in) { transform: translateY(26px); }
 
-/* Release v0.3: one sentence, a ledger of deltas, the speed jump, and the change index */
 .v3-lead { max-width: 34ch; margin: 0 0 clamp(48px, 6vw, 80px); font: 500 clamp(26px, 2.7vw, 40px)/1.12 var(--sans); letter-spacing: -.032em; color: var(--ink); }
 .v3-lead span { color: var(--muted); }
 .v3-ledger { container-type: inline-size; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); margin: 0 0 clamp(72px, 8vw, 120px); border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule); }

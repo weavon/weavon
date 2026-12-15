@@ -1591,7 +1591,7 @@ def benchmarks_body(data: dict) -> str:
 </section>
 <section id="v02-vs-v03" aria-labelledby="v02-vs-v03-title">
 <h2 id="v02-vs-v03-title">What changed from v0.2.0 to v{D.WEAVON_VERSION}</h2>
-<p class="prose">Version {D.V03_FIRST_RELEASE} added Pandoc {D.PANDOC_VERSION} parity, CSS Paged Media PDF with colored code highlighting, mail merge, 1.22 filters, WASM warning logs, and Rust {D.MSRV}.</p>
+<p class="prose">Weavon added Pandoc {D.PANDOC_VERSION} parity, CSS Paged Media PDF, mail merge, and Rust {D.MSRV}. Version {D.WEAVON_VERSION} adds Word to PDF with open Office fonts, <code>weavon setup pandoc</code>, <code>--max-memory</code>, <code>weavon mcp --max-input</code>, formula fallback events in <code>weavon audit</code>, and terminal progress.</p>
 <details class="fold"><summary>Feature, fix, and platform changes</summary>
 {table("bench-v02-v03-changes", f"Side-by-side feature, parity, fix, and platform changes between Weavon v0.2.0 and v{D.WEAVON_VERSION}.", [("Area", False), ("Weavon 0.2.0", False), (f"Weavon {D.WEAVON_VERSION}", False)], v02_v03_change_rows)}
 </details>
@@ -1903,7 +1903,7 @@ def render_benchmarks(data: dict) -> str:
     spec["body"] = benchmarks_body(data)
     spec["lead"] = bench_lead(data)
     spec["scripts"] = ["bench.js"]
-    spec["toc"] = {"wall-time": "Wall time", "platforms": "Platforms", "v02-vs-v03": "v0.2 vs v0.3", "corpus": "Real documents", "size": "Binary size", "pdf-engines": "PDF engines", "release": "Release 0.1.0", "method": "Reproduce"}
+    spec["toc"] = {"wall-time": "Wall time", "platforms": "Platforms", "v02-vs-v03": "What changed", "corpus": "Real documents", "size": "Binary size", "pdf-engines": "PDF engines", "release": "Release 0.1.0", "method": "Reproduce"}
     spec["dataset"] = dataset(
         "benchmarks.html",
         f"Weavon {D.MEASURED_VERSION} benchmarks against Pandoc {D.PANDOC_VERSION}",

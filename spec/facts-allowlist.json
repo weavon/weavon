@@ -5455,12 +5455,6 @@
       "reason": "site generator template or historical benchmark copy"
     },
     {
-      "path": "tools/site/site_data.py",
-      "text": "# Result-file-backed v0.3.0 measurements (loaded from `benchmarks/results/` and `spec/`).",
-      "class": "record",
-      "reason": "recorded v0.3.0 benchmark result-file comment"
-    },
-    {
       "path": "tools/site/site_home.py",
       "text": "\"<ul>\\n<li>56 native readers</li>\\n<li>83 native writers</li>\\n</ul>\\n<blockquote>\\n<p>PDF without TeX.</p>\\n</blockquote>\\n\"",
       "class": "not-a-fact",
@@ -5469,12 +5463,6 @@
     {
       "path": "tools/site/site_home.py",
       "text": "# The Pandoc 3.14 HTML output of SAMPLE_MD. The preview shows it before the WebAssembly module loads.",
-      "class": "record",
-      "reason": "recorded past run, probe, or generated output provenance against Pandoc 3.14"
-    },
-    {
-      "path": "tools/site/site_home.py",
-      "text": "# The tools in the primary release race, in lane order (same-session v0.3.0 vs Pandoc 3.14 run).",
       "class": "record",
       "reason": "recorded past run, probe, or generated output provenance against Pandoc 3.14"
     },

@@ -28,7 +28,6 @@ REPLAY_SVG = (
 )
 LOGO = brand.origami_body("currentColor")
 
-# The tools in the primary release race, in lane order (same-session v0.3.0 vs Pandoc 3.14 run).
 LANES = [("weavon", "me"), ("pandoc", "ref")]
 DEFAULT_CASE = "md-html"
 
@@ -321,7 +320,7 @@ def v03_section(facts: dict, cases: dict[str, dict]) -> str:
     side = '<a class="link" href="./benchmarks.html#wall-time">All benchmarks</a>'
     return f"""<section class="sec v03-sec" id="v03" aria-labelledby="v03-h">
 <div class="hw">
-{sec_head("v03", "v0.3", side)}
+{sec_head("v03", f"v{D.WEAVON_VERSION}", side)}
 <p class="v3-lead rv">Version {D.WEAVON_VERSION} matches {facts["units_pass"]} of {facts["units_total"]} Pandoc {D.PANDOC_VERSION} test units. <span>The report lists <a href="./dashboard.html">{facts["deliberate_units"]} intentional differences</a>.</span></p>
 <dl class="v3-ledger rv">{cells}</dl>
 <div class="v3-grid">
@@ -523,7 +522,7 @@ def colophon() -> str:
 </div>"""
 
 
-HOME_DOCK_ITEMS = [("hero", "weavon"), ("v03", "v0.3"), ("bench", "bench"), ("try", "try"), ("spec", "spec"), ("install", "install")]
+HOME_DOCK_ITEMS = [("hero", "weavon"), ("v03", f"v{D.WEAVON_VERSION}"), ("bench", "bench"), ("try", "try"), ("spec", "spec"), ("install", "install")]
 
 
 def dock_item(href: str, num: str, label: str, attrs: str = "") -> str:

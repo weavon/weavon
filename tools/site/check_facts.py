@@ -1731,7 +1731,7 @@ def _check_structured_manifests(
     measured = PR.check_version(repo["measuredVersion"], ver, list(repo["releaseDates"]), bench_path)
     findings.append(Finding(fact="measured_version", path=bench_path, line=0, status="ok" if measured.ok else "stale", found=measured.found, expected=measured.expected, kind="manifest"))
 
-    # 6. Generated site JSON data files (latest.json, facts.json, benchmarks-0.3.0.json)
+    # 6. Generated site JSON data files (latest.json and facts.json)
     latest_path = root / "site/data/latest.json"
     if latest_path.is_file():
         latest = json.loads(latest_path.read_text(encoding="utf-8"))
