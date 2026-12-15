@@ -363,9 +363,6 @@ impl Folder {
         use std::time::{Duration, Instant};
         const LONGEST_WAIT: Duration = Duration::from_secs(10);
         const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
-        const ERROR_ACCESS_DENIED: i32 = 5;
-        const ERROR_SHARING_VIOLATION: i32 = 32;
-        const ERROR_LOCK_VIOLATION: i32 = 33;
         let path = self.0.join(LOCK_FILE);
         let deadline = Instant::now() + LONGEST_WAIT;
         let mut pause = Duration::from_millis(1);
@@ -393,22 +390,29 @@ impl Folder {
                 }
                 Err(error) => error,
             };
-            let held = match error.raw_os_error() {
-                Some(ERROR_SHARING_VIOLATION | ERROR_LOCK_VIOLATION) => true,
-                // CreateFileW fails with ERROR_ACCESS_DENIED while a delete of the file is pending.
-                // https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-deletefilew
-                Some(ERROR_ACCESS_DENIED) => match fs::symlink_metadata(&path) {
-                    Ok(meta) => is_lock_file(&meta) && !meta.permissions().readonly(),
-                    Err(stat) => stat.kind() != io::ErrorKind::NotFound,
-                },
-                _ => false,
-            };
-            if !held || Instant::now() >= deadline {
+            if !may_retry(&error, &path) || Instant::now() >= deadline {
                 return Err(error);
             }
             std::thread::sleep(pause);
             pause = (pause * 2).min(Duration::from_millis(16));
         }
+    }
+}
+
+#[cfg(windows)]
+fn may_retry(error: &io::Error, lock_file: &Path) -> bool {
+    const ERROR_ACCESS_DENIED: i32 = 5;
+    const ERROR_SHARING_VIOLATION: i32 = 32;
+    const ERROR_LOCK_VIOLATION: i32 = 33;
+    match error.raw_os_error() {
+        Some(ERROR_SHARING_VIOLATION | ERROR_LOCK_VIOLATION) => true,
+        // CreateFileW fails with ERROR_ACCESS_DENIED while a delete of the file is pending.
+        // https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-deletefilew
+        Some(ERROR_ACCESS_DENIED) => match fs::symlink_metadata(lock_file) {
+            Ok(meta) => is_lock_file(&meta) && !meta.permissions().readonly(),
+            Err(stat) => stat.kind() != io::ErrorKind::NotFound,
+        },
+        _ => false,
     }
 }
 
@@ -681,13 +685,25 @@ mod tests {
     fn a_store_refuses_a_folder_at_its_lock_file_at_once() {
         let dir = temp_dir("lock-folder");
         std::fs::create_dir_all(dir.join("index.lock")).unwrap();
-        let started = std::time::Instant::now();
         let error = SignedIndex::new(1, &[])
             .accept(&FsPackStore::new(&dir))
             .unwrap_err();
         assert!(matches!(error, PackError::Io(_)), "{error:?}");
-        assert!(started.elapsed() < Duration::from_secs(5));
         assert_eq!(file_names(&dir), ["index.lock"]);
+        let writable = dir.join("writable");
+        let read_only = dir.join("read-only");
+        std::fs::write(&writable, b"").unwrap();
+        std::fs::write(&read_only, b"").unwrap();
+        let writable_permissions = std::fs::metadata(&writable).unwrap().permissions();
+        let mut permissions = writable_permissions.clone();
+        permissions.set_readonly(true);
+        std::fs::set_permissions(&read_only, permissions).unwrap();
+        let access_denied = io::Error::from_raw_os_error(5);
+        assert!(super::may_retry(&access_denied, &writable));
+        assert!(!super::may_retry(&access_denied, &dir.join("index.lock")));
+        assert!(!super::may_retry(&access_denied, &dir.join("missing")));
+        assert!(!super::may_retry(&access_denied, &read_only));
+        std::fs::set_permissions(&read_only, writable_permissions).unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
