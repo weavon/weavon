@@ -23,7 +23,10 @@ impl FileByteSource {
     /// The path does not name a regular file, the last part of the path is
     /// a symbolic link, or the file does not open.
     pub fn open(path: &Path) -> io::Result<Self> {
-        let file = open_regular_nofollow(path)?;
+        FileByteSource::from_file(open_regular_nofollow(path)?)
+    }
+
+    pub(super) fn from_file(file: File) -> io::Result<Self> {
         let len = file.metadata()?.len();
         Ok(FileByteSource { file, len })
     }

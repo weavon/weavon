@@ -9,6 +9,8 @@ mod lent;
 mod limits;
 mod native;
 mod net;
+#[cfg(any(unix, windows))]
+mod pack_store;
 mod policy;
 mod recording;
 mod scoped;
@@ -56,6 +58,8 @@ pub use net::{
     follow_redirects, invalid_scheme_message, local_resource, resolve_redirect,
     resolve_resource_url,
 };
+#[cfg(any(unix, windows))]
+pub use pack_store::FsPackStore;
 pub use policy::{CapabilityPolicy, PolicyHost};
 pub use recording::{DependencyLog, ReadDigest, RecordingHost};
 pub use scoped::ScopedNativeHost;

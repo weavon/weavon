@@ -1,0 +1,105 @@
+//! Typed reads of the JSON objects of a manifest and of an index.
+//!
+//! An object with a repeated key is an error, so that different readers of
+//! a signed document cannot take different values from it. A key that
+//! the schema does not name is ignored.
+
+use weavon_ast::json::{JsonItems, JsonKind, JsonTape, JsonValue};
+
+use crate::revision::Sha256Digest;
+
+pub(super) fn parse(bytes: &[u8]) -> Result<JsonTape<'_>, String> {
+    JsonTape::parse_with_max_values(bytes, bytes.len().max(1)).map_err(|error| error.to_string())
+}
+
+pub(super) fn first_repeat<'a>(items: impl Iterator<Item = &'a str>) -> Option<&'a str> {
+    let mut sorted: Vec<&str> = items.collect();
+    sorted.sort_unstable();
+    sorted
+        .windows(2)
+        .find(|pair| pair[0] == pair[1])
+        .map(|pair| pair[0])
+}
+
+pub(super) struct Object<'t> {
+    what: &'static str,
+    entries: Vec<(&'t str, JsonValue<'t>)>,
+}
+
+impl<'t> Object<'t> {
+    pub(super) fn new(value: JsonValue<'t>, what: &'static str) -> Result<Object<'t>, String> {
+        if value.kind() != JsonKind::Object {
+            return Err(format!("{what} is not a JSON object."));
+        }
+        let entries: Vec<_> = value.entries().collect();
+        if let Some(key) = first_repeat(entries.iter().map(|(key, _)| *key)) {
+            return Err(format!("{what} has the key {key:?} two times."));
+        }
+        Ok(Object { what, entries })
+    }
+
+    fn required(&self, key: &str) -> Result<JsonValue<'t>, String> {
+        self.entries
+            .iter()
+            .find(|(name, _)| *name == key)
+            .map(|(_, value)| *value)
+            .ok_or_else(|| format!("{} has no key {key:?}.", self.what))
+    }
+
+    fn wrong_type(&self, key: &str, expected: &str) -> String {
+        format!(
+            "{} has the key {key:?}, but its value is not {expected}.",
+            self.what
+        )
+    }
+
+    pub(super) fn str(&self, key: &str) -> Result<&'t str, String> {
+        self.required(key)?
+            .as_str()
+            .ok_or_else(|| self.wrong_type(key, "a string"))
+    }
+
+    pub(super) fn non_empty_str(&self, key: &str) -> Result<&'t str, String> {
+        let text = self.str(key)?;
+        if text.is_empty() {
+            Err(format!(
+                "{} has an empty value for the key {key:?}.",
+                self.what
+            ))
+        } else {
+            Ok(text)
+        }
+    }
+
+    pub(super) fn optional_str(&self, key: &str) -> Result<Option<&'t str>, String> {
+        if self.entries.iter().any(|(name, _)| *name == key) {
+            self.str(key).map(Some)
+        } else {
+            Ok(None)
+        }
+    }
+
+    pub(super) fn u64(&self, key: &str) -> Result<u64, String> {
+        match self.required(key)?.kind() {
+            JsonKind::Number(text) if text.bytes().all(|byte| byte.is_ascii_digit()) => text
+                .parse()
+                .map_err(|_| self.wrong_type(key, "an integer that fits in 64 bits")),
+            _ => Err(self.wrong_type(key, "an integer of zero or more")),
+        }
+    }
+
+    pub(super) fn sha256(&self, key: &str) -> Result<Sha256Digest, String> {
+        self.str(key)?
+            .parse()
+            .map_err(|_| self.wrong_type(key, "64 lowercase hexadecimal digits"))
+    }
+
+    pub(super) fn array(&self, key: &str) -> Result<JsonItems<'t>, String> {
+        let value = self.required(key)?;
+        if value.kind() == JsonKind::Array {
+            Ok(value.items())
+        } else {
+            Err(self.wrong_type(key, "an array"))
+        }
+    }
+}

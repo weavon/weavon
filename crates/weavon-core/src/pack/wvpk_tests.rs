@@ -1,0 +1,513 @@
+use serde_json::{Value, json};
+
+use super::test_support::{
+    CountingByteSource, KEY_ID, data_pack, index_json, name, signer, verified_index,
+};
+use super::wvpk::FRAME_LEN;
+use super::{
+    PACK_DOMAIN, PackBuilder, PackError, PackIndex, PackKind, PackLimits, READ_CHUNK, SigningKey,
+    verify_pack,
+};
+use crate::byte_source::{BoundedByteSource, SliceSource};
+use crate::revision::Sha256Digest;
+
+const RAW_MANIFEST_LEN: usize = 4096;
+const RAW_PAYLOAD_START: u64 = FRAME_LEN + RAW_MANIFEST_LEN as u64;
+
+fn raw_pack(manifest: &Value, payload: &[u8], key: &SigningKey) -> Vec<u8> {
+    raw_text_pack(&manifest.to_string(), payload, key)
+}
+
+fn raw_text_pack(manifest: &str, payload: &[u8], key: &SigningKey) -> Vec<u8> {
+    let mut json = manifest.as_bytes().to_vec();
+    assert!(json.len() <= RAW_MANIFEST_LEN);
+    json.resize(RAW_MANIFEST_LEN, b' ');
+    let mut pack = b"WVPK".to_vec();
+    pack.extend_from_slice(&1u16.to_le_bytes());
+    pack.extend_from_slice(&(RAW_MANIFEST_LEN as u32).to_le_bytes());
+    pack.extend_from_slice(&json);
+    pack.extend_from_slice(&key.sign_with_domain(PACK_DOMAIN, &json).to_bytes());
+    pack.extend_from_slice(payload);
+    pack
+}
+
+fn entry(path: &str, payload_offset: u64, bytes: &[u8], licence: &str) -> Value {
+    json!({
+        "path": path,
+        "offset": RAW_PAYLOAD_START + payload_offset,
+        "size": bytes.len(),
+        "sha256": Sha256Digest::of(bytes).to_string(),
+        "licence": licence,
+        "notice": "",
+    })
+}
+
+fn manifest(kind: &str, files: Vec<Value>) -> Value {
+    json!({"name": "fonts", "version": "1.0.0", "kind": kind, "key_id": KEY_ID, "files": files})
+}
+
+fn empty_index() -> PackIndex {
+    verified_index(&index_json(1, &[]))
+}
+
+fn check(pack: &[u8]) -> Result<super::VerifiedPack, PackError> {
+    verify_pack(
+        &SliceSource(pack),
+        &empty_index(),
+        None,
+        &PackLimits::default(),
+    )
+}
+
+#[test]
+fn a_built_pack_passes_and_reads_each_file() {
+    let pack = data_pack(
+        "fonts",
+        &[("a.txt", b"alpha"), ("dir/b.bin", b"\x00\x01\x02")],
+    );
+    let index = verified_index(&index_json(4, &[("fonts", &pack)]));
+    let source = SliceSource(pack.as_slice());
+    let verified = verify_pack(
+        &source,
+        &index,
+        index.pack(&name("fonts")),
+        &PackLimits::default(),
+    )
+    .unwrap();
+    let manifest = verified.manifest();
+    assert_eq!(manifest.name, name("fonts"));
+    assert_eq!(manifest.kind, PackKind::Data);
+    assert_eq!(manifest.key_id, KEY_ID);
+    assert_eq!(manifest.target, None);
+    assert_eq!(verified.pack_sha256(), Sha256Digest::of(&pack));
+    assert_eq!(verified.pack_size(), pack.len() as u64);
+    let b = verified.file_entry("dir/b.bin").unwrap();
+    assert_eq!(b.offset + b.size, pack.len() as u64);
+    assert_eq!(verified.read_file(&source, "a.txt", 64).unwrap(), b"alpha");
+    assert_eq!(
+        verified.read_file(&source, "dir/b.bin", 3).unwrap(),
+        b"\x00\x01\x02"
+    );
+    assert!(matches!(
+        verified.read_file(&source, "dir/b.bin", 2),
+        Err(PackError::FileTooLarge {
+            size: 3,
+            limit: 2,
+            ..
+        })
+    ));
+    assert!(matches!(
+        verified.read_file(&source, "c", 9),
+        Err(PackError::NoSuchFile(_))
+    ));
+}
+
+#[test]
+fn a_read_after_the_check_finds_a_changed_file() {
+    let pack = data_pack("fonts", &[("a.txt", b"alpha")]);
+    let verified = check(&pack).unwrap();
+    let mut changed = pack.clone();
+    *changed.last_mut().unwrap() = b'A';
+    let result = verified.read_file(&SliceSource(changed.as_slice()), "a.txt", 64);
+    assert!(matches!(result, Err(PackError::FileHashMismatch(_))));
+    let shorter = &pack[..pack.len() - 1];
+    let result = verified.read_file(&SliceSource(shorter), "a.txt", 64);
+    assert!(matches!(result, Err(PackError::SizeMismatch { .. })));
+}
+
+#[test]
+fn the_builder_gives_the_same_bytes_for_the_same_input() {
+    let files: &[(&str, &[u8])] = &[("a", b"1"), ("b", &[7; 300])];
+    assert_eq!(data_pack("fonts", files), data_pack("fonts", files));
+    assert_ne!(data_pack("fonts", files), data_pack("fonts", &files[..1]));
+}
+
+#[test]
+fn the_header_checks_come_first() {
+    let pack = data_pack("fonts", &[("a.txt", b"alpha")]);
+    let mut bad_magic = pack.clone();
+    bad_magic[0] = b'X';
+    assert!(matches!(check(&bad_magic), Err(PackError::BadMagic)));
+    let mut version_two = pack.clone();
+    version_two[4] = 2;
+    assert!(matches!(
+        check(&version_two),
+        Err(PackError::UnsupportedVersion(2))
+    ));
+    assert!(matches!(check(&pack[..9]), Err(PackError::Truncated)));
+    assert!(matches!(check(&pack[..80]), Err(PackError::Truncated)));
+}
+
+#[test]
+fn an_oversized_manifest_fails_after_a_read_of_the_header_only() {
+    let mut pack = data_pack("fonts", &[("a.txt", b"alpha")]);
+    let limits = PackLimits::default();
+    let too_long = u32::try_from(limits.max_manifest_bytes + 1).unwrap();
+    pack[6..10].copy_from_slice(&too_long.to_le_bytes());
+    pack.resize(too_long as usize + 200, 0);
+    let source = CountingByteSource::new(SliceSource(pack));
+    let result = verify_pack(&source, &empty_index(), None, &limits);
+    assert!(
+        matches!(result, Err(PackError::ManifestTooLarge { .. })),
+        "{result:?}"
+    );
+    assert_eq!(source.bytes_read(), 10);
+}
+
+#[test]
+fn a_changed_manifest_fails_the_signature() {
+    let pack = data_pack("fonts", &[("a.txt", b"alpha")]);
+    let mut changed = pack.clone();
+    let at = pack
+        .windows(5)
+        .position(|window| window == b"1.0.0")
+        .unwrap();
+    changed[at + 4] = b'1';
+    assert!(matches!(check(&changed), Err(PackError::BadSignature)));
+    let other_signer = raw_pack(
+        &manifest("data", vec![]),
+        b"",
+        &SigningKey::from_seed([8; 32]),
+    );
+    assert!(matches!(check(&other_signer), Err(PackError::BadSignature)));
+}
+
+#[test]
+fn a_changed_payload_byte_fails_the_file_sha256_or_the_index_sha256() {
+    let pack = data_pack("fonts", &[("a.txt", b"alpha")]);
+    let mut changed = pack.clone();
+    *changed.last_mut().unwrap() ^= 0x20;
+    assert!(matches!(check(&changed), Err(PackError::FileHashMismatch(path)) if path == "a.txt"));
+    let index = verified_index(&index_json(1, &[("fonts", &pack)]));
+    let entry = index.pack(&name("fonts"));
+    let result = verify_pack(
+        &SliceSource(changed.as_slice()),
+        &index,
+        entry,
+        &PackLimits::default(),
+    );
+    assert!(matches!(result, Err(PackError::PackHashMismatch { .. })));
+    let longer = [pack.as_slice(), b"x"].concat();
+    let result = verify_pack(
+        &SliceSource(longer.as_slice()),
+        &index,
+        entry,
+        &PackLimits::default(),
+    );
+    assert!(matches!(result, Err(PackError::SizeMismatch { .. })));
+}
+
+#[test]
+fn a_revoked_or_unknown_key_fails_before_the_signature() {
+    let pack = data_pack("fonts", &[("a.txt", b"alpha")]);
+    let mut revoked = index_json(1, &[]);
+    revoked["revoked_keys"] = json!([KEY_ID]);
+    let result = verify_pack(
+        &SliceSource(pack.as_slice()),
+        &verified_index(&revoked),
+        None,
+        &PackLimits::default(),
+    );
+    assert!(matches!(result, Err(PackError::RevokedKey(key)) if key == KEY_ID));
+    let mut unknown = index_json(1, &[]);
+    unknown["keys"] = json!([]);
+    let result = verify_pack(
+        &SliceSource(pack.as_slice()),
+        &verified_index(&unknown),
+        None,
+        &PackLimits::default(),
+    );
+    assert!(matches!(result, Err(PackError::UnknownKey(key)) if key == KEY_ID));
+}
+
+#[test]
+fn a_revoked_pack_fails_to_load() {
+    let pack = data_pack("fonts", &[("a.txt", b"alpha")]);
+    let mut index = index_json(1, &[]);
+    index["revoked_packs"] = json!([Sha256Digest::of(&pack).to_string()]);
+    let result = verify_pack(
+        &SliceSource(pack.as_slice()),
+        &verified_index(&index),
+        None,
+        &PackLimits::default(),
+    );
+    assert!(matches!(result, Err(PackError::RevokedPack(sha)) if sha == Sha256Digest::of(&pack)));
+}
+
+#[test]
+fn files_must_lie_after_the_signature_inside_the_pack_and_apart() {
+    let payload = b"abcdef";
+    let cases = [
+        (
+            vec![entry("a", 0, b"abc", "MIT"), entry("b", 2, b"cde", "MIT")],
+            "overlap",
+        ),
+        (
+            vec![entry("a", 0, b"abcdef", "MIT"), entry("b", 5, b"f", "MIT")],
+            "overlap",
+        ),
+        (
+            vec![entry("a", 4, b"ef", "MIT"), entry("b", 3, b"def", "MIT")],
+            "overlap",
+        ),
+    ];
+    for (files, what) in cases {
+        let result = check(&raw_pack(&manifest("data", files), payload, &signer()));
+        assert!(
+            matches!(result, Err(PackError::OverlappingFiles { .. })),
+            "{what} {result:?}"
+        );
+    }
+    let mut before = entry("a", 0, b"abc", "MIT");
+    before["offset"] = json!(RAW_PAYLOAD_START - 1);
+    let past_end = entry("a", 4, b"efg", "MIT");
+    for file in [before, past_end] {
+        let result = check(&raw_pack(&manifest("data", vec![file]), payload, &signer()));
+        assert!(
+            matches!(result, Err(PackError::FileOutOfRange(_))),
+            "{result:?}"
+        );
+    }
+    let mut huge = entry("a", 0, b"abc", "MIT");
+    huge["size"] = json!(u64::MAX);
+    let result = check(&raw_pack(&manifest("data", vec![huge]), payload, &signer()));
+    assert!(
+        matches!(
+            result,
+            Err(PackError::TooLarge {
+                total: u64::MAX,
+                ..
+            })
+        ),
+        "{result:?}"
+    );
+    let touching = vec![
+        entry("a", 0, b"abc", "MIT"),
+        entry("b", 3, b"def", "MIT"),
+        entry("c", 6, b"", "MIT"),
+    ];
+    check(&raw_pack(&manifest("data", touching), payload, &signer())).unwrap();
+}
+
+#[test]
+fn an_unsafe_or_repeated_path_fails() {
+    for path in ["../a", "/abs", "a\\b", "a/../b", "a//b", "C:a", ""] {
+        let files = vec![entry(path, 0, b"x", "MIT")];
+        let result = check(&raw_pack(&manifest("data", files), b"x", &signer()));
+        assert!(
+            matches!(result, Err(PackError::InvalidPath(_))),
+            "{path:?} {result:?}"
+        );
+    }
+    let files = vec![entry("a", 0, b"x", "MIT"), entry("a", 1, b"y", "MIT")];
+    let result = check(&raw_pack(&manifest("data", files), b"xy", &signer()));
+    assert!(
+        matches!(result, Err(PackError::InvalidManifest(_))),
+        "{result:?}"
+    );
+}
+
+#[test]
+fn a_copyleft_or_unknown_licence_fails() {
+    for licence in [
+        "GPL-3.0-only",
+        "AGPL-3.0-or-later",
+        "MIT OR GPL-2.0-only",
+        "LicenseRef-Proprietary",
+        "",
+    ] {
+        let files = vec![entry("a", 0, b"x", licence)];
+        let result = check(&raw_pack(&manifest("data", files), b"x", &signer()));
+        assert!(
+            matches!(result, Err(PackError::LicenceRefused { .. })),
+            "{licence:?} {result:?}"
+        );
+    }
+}
+
+#[test]
+fn only_an_executable_pack_has_a_target() {
+    let result = check(&raw_pack(&manifest("executable", vec![]), b"", &signer()));
+    assert!(matches!(
+        result,
+        Err(PackError::InvalidTarget(PackKind::Executable))
+    ));
+    for kind in ["data", "wasm"] {
+        let mut with_target = manifest(kind, vec![]);
+        with_target["target"] = json!("x86_64-unknown-linux-gnu");
+        let result = check(&raw_pack(&with_target, b"", &signer()));
+        assert!(matches!(result, Err(PackError::InvalidTarget(_))), "{kind}");
+    }
+    for target in [
+        "x",
+        "linux-gnu",
+        "a-b-c-d-e",
+        "x86_64--linux",
+        "x86_64-unknown-linux/gnu",
+    ] {
+        let mut executable = manifest("executable", vec![]);
+        executable["target"] = json!(target);
+        let result = check(&raw_pack(&executable, b"", &signer()));
+        assert!(
+            matches!(result, Err(PackError::InvalidTarget(_))),
+            "{target}"
+        );
+    }
+    let mut executable = manifest("executable", vec![]);
+    executable["target"] = json!("aarch64-apple-darwin");
+    let verified = check(&raw_pack(&executable, b"", &signer())).unwrap();
+    assert_eq!(
+        verified.manifest().target.as_deref(),
+        Some("aarch64-apple-darwin")
+    );
+}
+
+#[test]
+fn a_manifest_with_a_schema_error_fails() {
+    let mut unknown_kind = manifest("data", vec![]);
+    unknown_kind["kind"] = json!("library");
+    let mut negative = manifest("data", vec![entry("a", 0, b"x", "MIT")]);
+    negative["files"][0]["size"] = json!(-1);
+    let mut no_notice = manifest("data", vec![entry("a", 0, b"x", "MIT")]);
+    no_notice["files"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("notice");
+    let mut bad_name = manifest("data", vec![]);
+    bad_name["name"] = json!("../fonts");
+    for (value, payload) in [
+        (unknown_kind, &b""[..]),
+        (negative, b"x"),
+        (no_notice, b"x"),
+        (bad_name, b""),
+    ] {
+        let result = check(&raw_pack(&value, payload, &signer()));
+        assert!(
+            matches!(
+                result,
+                Err(PackError::InvalidManifest(_) | PackError::InvalidName(_))
+            ),
+            "{result:?}"
+        );
+    }
+    let fields =
+        format!(r#""name":"fonts","version":"1","kind":"data","key_id":"{KEY_ID}","files":[]"#);
+    for text in [
+        format!(r#"{{{fields},"kind":"wasm"}}"#),
+        format!("{{{fields}}} x"),
+    ] {
+        let result = check(&raw_text_pack(&text, b"", &signer()));
+        assert!(
+            matches!(result, Err(PackError::InvalidManifest(_))),
+            "{text} {result:?}"
+        );
+    }
+}
+
+#[test]
+fn the_count_and_the_total_size_of_the_files_have_limits() {
+    let pack = data_pack("fonts", &[("a", b"12345"), ("b", b"678")]);
+    let limits = PackLimits {
+        max_files: 1,
+        ..PackLimits::default()
+    };
+    let result = verify_pack(&SliceSource(pack.as_slice()), &empty_index(), None, &limits);
+    assert!(matches!(
+        result,
+        Err(PackError::TooManyFiles { count: 2, limit: 1 })
+    ));
+    let limits = PackLimits {
+        max_total_bytes: 7,
+        ..PackLimits::default()
+    };
+    let result = verify_pack(&SliceSource(pack.as_slice()), &empty_index(), None, &limits);
+    assert!(matches!(
+        result,
+        Err(PackError::TooLarge { total: 8, limit: 7 })
+    ));
+}
+
+#[test]
+fn the_builder_refuses_a_manifest_that_the_check_refuses() {
+    let file = SliceSource(&b"x"[..]);
+    let cases = [
+        PackBuilder::new(name("p"), "1", PackKind::Data, KEY_ID).file("../x", "MIT", "", &file),
+        PackBuilder::new(name("p"), "1", PackKind::Data, KEY_ID).file(
+            "x",
+            "GPL-3.0-only",
+            "",
+            &file,
+        ),
+        PackBuilder::new(name("p"), "1", PackKind::Executable, KEY_ID),
+        PackBuilder::new(name("p"), "1", PackKind::Wasm, KEY_ID).target("wasm32-unknown-unknown"),
+        PackBuilder::new(name("p"), "", PackKind::Data, KEY_ID),
+    ];
+    for builder in cases {
+        let mut out = Vec::new();
+        assert!(builder.write_to(&signer(), &mut out).is_err());
+        assert!(out.is_empty());
+    }
+}
+
+#[test]
+fn a_large_pack_streams_in_bounded_reads() {
+    let big: Vec<u8> = (0..3_000_000u32).map(|n| (n % 251) as u8).collect();
+    let small = vec![9u8; 70_000];
+    let pack = data_pack("big", &[("big.bin", &big), ("small.bin", &small)]);
+    let manifest_len = u64::from(u32::from_le_bytes(pack[6..10].try_into().unwrap()));
+    let needed = 10 + manifest_len + 64 + pack.len() as u64 + (big.len() + small.len()) as u64;
+    let source =
+        CountingByteSource::new(BoundedByteSource::new(SliceSource(pack.as_slice()), needed));
+    let verified = verify_pack(&source, &empty_index(), None, &PackLimits::default()).unwrap();
+    assert_eq!(verified.manifest().files.len(), 2);
+    assert_eq!(source.bytes_read(), needed);
+    assert!(
+        source.largest_read() <= READ_CHUNK,
+        "{}",
+        source.largest_read()
+    );
+    let short = BoundedByteSource::new(SliceSource(pack.as_slice()), needed - 1);
+    let result = verify_pack(&short, &empty_index(), None, &PackLimits::default());
+    assert!(matches!(result, Err(PackError::Io(_))));
+}
+
+#[test]
+fn each_error_has_its_stable_code() {
+    let cases = [
+        (PackError::BadMagic, "E_PACK_FORMAT"),
+        (PackError::BadSignature, "E_PACK_SIGNATURE"),
+        (PackError::RevokedKey("k".into()), "E_PACK_REVOKED"),
+        (
+            PackError::RevokedPack(Sha256Digest::of(b"")),
+            "E_PACK_REVOKED",
+        ),
+        (
+            PackError::RollbackDetected {
+                previous: 5,
+                received: 4,
+            },
+            "E_PACK_ROLLBACK",
+        ),
+        (PackError::UnknownKey("k".into()), "E_PACK_UNKNOWN_KEY"),
+        (
+            PackError::LicenceRefused {
+                path: "a".into(),
+                licence: "GPL-3.0-only".into(),
+            },
+            "E_PACK_LICENCE",
+        ),
+        (PackError::FileHashMismatch("a".into()), "E_PACK_HASH"),
+        (
+            PackError::TooManyFiles { count: 2, limit: 1 },
+            "E_PACK_LIMIT",
+        ),
+        (PackError::UnknownPack("p".into()), "E_PACK_NOT_FOUND"),
+        (PackError::InvalidIndex("x".into()), "E_PACK_INDEX"),
+        (PackError::Io(std::io::ErrorKind::NotFound.into()), "E_IO"),
+    ];
+    for (error, code) in cases {
+        let entry = error.to_diagnostic_entry();
+        assert_eq!(entry.diagnostic().code, code);
+        assert_eq!(entry.diagnostic().message, error.to_string());
+    }
+}
