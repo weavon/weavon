@@ -136,7 +136,7 @@ fn write(
         }
         fields.insert("cover-image-width", Val::text(width.to_string()));
         fields.insert("cover-image-height", Val::text(height.to_string()));
-        Some(pages.render(&fields)?)
+        Some(pages.render(&fields, context)?)
     } else {
         None
     };
@@ -147,7 +147,7 @@ fn write(
         let mut fields = pages.context(&metadata.title, Some("frontmatter"), "../");
         fields.insert("titlepage", Val::Bool(true));
         fields.0.extend(title_content.0);
-        Some((pages.render(&fields)?, has_title))
+        Some((pages.render(&fields, context)?, has_title))
     } else {
         None
     };
@@ -233,7 +233,7 @@ fn render_chapters(
                 .0
                 .insert("highlighting-css".into(), Val::text(css.as_str()))
         });
-        let output = pages.render(&chapter_fields)?;
+        let output = pages.render(&chapter_fields, context)?;
         if let Some(saved_css) = saved_css {
             if let Some(css) = saved_css {
                 chapter_fields.insert("highlighting-css", css);
@@ -280,7 +280,7 @@ fn nav_page(
         nav_fields.insert("title", metadata_value(value, options, context, version)?);
     }
     nav_fields.insert("body", Val::text(nav_body));
-    pages.render(&nav_fields)
+    pages.render(&nav_fields, context)
 }
 
 /// Returns the name of the source file without its folder and its extension,
@@ -472,10 +472,10 @@ impl Pages<'_> {
         fields
     }
 
-    fn render(&self, fields: &TemplateContext) -> Result<String> {
-        (self
-            .template
-            .render_limited(fields, self.page_limit, self.page_limit)
+    fn render(&self, fields: &TemplateContext, context: &Context) -> Result<String> {
+        let limit = self.page_limit;
+        let page = context.render_template_limited(&self.template, fields, None, limit, limit)?;
+        (page
             .map(|mut page| {
                 weavon_archive::xml::strip_illegal_xml_1_0_chars(&mut page);
                 if !self.custom_template && !page.ends_with('\n') {

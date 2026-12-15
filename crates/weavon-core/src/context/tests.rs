@@ -1821,6 +1821,41 @@ fn canonical_windows_paths_lose_the_verbatim_prefix_only_when_the_plain_form_is_
 }
 
 #[test]
+fn a_cancel_token_stops_the_template_renders() {
+    let source = "$for(list)$$it$\n$endfor$$body$";
+    let template =
+        weavon_templates::Template::compile("t", source, 16, &mut |_| Err::<String, ()>(()))
+            .expect("the template compiles");
+    let mut fields = weavon_templates::Context::new();
+    fields.insert(
+        "list",
+        weavon_templates::Val::List(vec!["a".into(), "b".into()]),
+    );
+    let mut whole = fields.clone();
+    whole.insert("body", weavon_layout::literal("c"));
+    let mut context = Context::pure();
+    let token = crate::CancelToken::new();
+    context.set_cancel_token(Some(token.clone()));
+    let render = |context: &Context, output_bytes| {
+        context.render_template_limited(&template, &whole, None, 1 << 20, output_bytes)
+    };
+    assert_eq!(render(&context, 64), Ok(Some("a\nb\nc".to_owned())));
+    assert_eq!(render(&context, 2), Ok(None));
+    assert!(
+        context
+            .template_body(&template, &mut fields, None)
+            .is_some()
+    );
+    token.cancel();
+    assert_eq!(render(&context, 64), Err(Error::Cancelled));
+    assert!(
+        context
+            .template_body(&template, &mut fields, None)
+            .is_none()
+    );
+}
+
+#[test]
 fn a_large_body_renders_as_in_one_piece() {
     use weavon_layout::{Doc, Parts, blankline, cr, literal, space};
     let compile = |source: &str| {
