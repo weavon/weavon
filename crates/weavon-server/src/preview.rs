@@ -4,10 +4,11 @@
 //!
 //! A watcher thread checks the modification time and the size of the input
 //! and of its `x_include` files every 100 ms. After a change, the server
-//! renders the document again with source-span tracking enabled, annotates
-//! rendered HTML blocks with `data-source-line` and `data-source-line-end`
-//! attributes, updates `/sourcemap`, and broadcasts a `reload` event to
-//! WebSocket and SSE clients.
+//! waits until one more check reads the same files and the same input (five
+//! more for an empty input). Then it renders the document again with
+//! source-span tracking enabled, annotates rendered HTML blocks with
+//! `data-source-line` and `data-source-line-end` attributes, updates
+//! `/sourcemap`, and broadcasts a `reload` event to WebSocket and SSE clients.
 //!
 //! Bidirectional scroll sync endpoints:
 //! - `GET /sourcemap`: JSON mapping of rendered blocks to 1-based source line ranges.
@@ -28,7 +29,7 @@
 
 use std::io::{self, Write as _};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
@@ -138,6 +139,10 @@ const MAX_WS_CLIENTS: usize = 16;
 const MAX_SYNC_BODY_BYTES: usize = 64 << 10;
 /// Maximum number of JSON values parsed in sync/cursor payloads.
 const MAX_SYNC_JSON_VALUES: usize = 1024;
+const SETTLE_POLLS: u32 = 1;
+/// A writer that truncates a file and then writes it leaves the file empty
+/// between the two calls.
+const SETTLE_EMPTY_POLLS: u32 = 5;
 
 /// The content security policy of a rendered document.
 ///
@@ -332,51 +337,75 @@ impl Drop for PreviewHandle {
 
 type Stamp = Option<(SystemTime, u64)>;
 
-/// The stamp of the input and the stamps of the include files of the page.
-type Stamps = (Stamp, Vec<Stamp>);
+#[derive(Default, PartialEq)]
+struct Stamps {
+    input: Stamp,
+    deps: Vec<Stamp>,
+}
 
 fn stamp(path: &PathBuf) -> Stamp {
     let meta = std::fs::metadata(path).ok()?;
     Some((meta.modified().ok()?, meta.len()))
 }
 
-fn deps(state: &State) -> Vec<Stamp> {
-    lock(&state.page).deps.iter().map(stamp).collect()
+fn stamps(input: Stamp, state: &State) -> Stamps {
+    let deps = lock(&state.page).deps.iter().map(stamp).collect();
+    Stamps { input, deps }
 }
 
-/// Watches the input file and its include files.
+fn contents(path: &Path) -> Result<Vec<u8>, String> {
+    std::fs::read(path).map_err(|error| error.to_string())
+}
+
 struct Watch {
     input: PathBuf,
-    /// The stamps of the files of the page.
     shown: Stamps,
+    seen: Stamps,
+    seen_contents: Result<Vec<u8>, String>,
+    quiet_polls: u32,
 }
 
 impl Watch {
-    /// Renders the input for the first time.
     fn start(state: &State, input: PathBuf) -> Self {
         let mut watch = Watch {
+            shown: Stamps::default(),
+            seen: stamps(stamp(&input), state),
+            seen_contents: contents(&input),
             input,
-            shown: (None, Vec::new()),
+            quiet_polls: 0,
         };
         watch.show(state);
         watch
     }
 
-    /// Renders the input again when a file changed.
     fn poll(&mut self, state: &State) {
-        if (stamp(&self.input), deps(state)) != self.shown {
+        let now = stamps(stamp(&self.input), state);
+        if now == self.seen && now == self.shown {
+            return;
+        }
+        let read = contents(&self.input);
+        if now != self.seen || read != self.seen_contents {
+            (self.seen, self.seen_contents, self.quiet_polls) = (now, read, 0);
+            return;
+        }
+        self.quiet_polls += 1;
+        let settle = match &self.seen_contents {
+            Ok(bytes) if bytes.is_empty() => SETTLE_EMPTY_POLLS,
+            _ => SETTLE_POLLS,
+        };
+        if self.quiet_polls >= settle {
             self.show(state);
             state.reload();
         }
     }
 
     fn show(&mut self, state: &State) {
-        let page = match std::fs::read(&self.input) {
-            Ok(bytes) => state.render(&self.input.to_string_lossy(), &bytes),
-            Err(error) => error_page(&format!("{}: {}", self.input.display(), error)),
+        let page = match &self.seen_contents {
+            Ok(bytes) => state.render(&self.input.to_string_lossy(), bytes),
+            Err(error) => error_page(&format!("{}: {error}", self.input.display())),
         };
         state.set_page(page);
-        self.shown = (stamp(&self.input), deps(state));
+        self.shown = stamps(self.seen.input, state);
     }
 }
 
