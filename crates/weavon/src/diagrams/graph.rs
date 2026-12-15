@@ -242,16 +242,8 @@ impl Graph {
         Ok(self.groups.len() - 1)
     }
 
-    /// Adds a node to each open group when no group holds it yet. A node
-    /// stays in the first group that names it.
+    /// Adds a node to each open group.
     pub(crate) fn place_in_groups(&mut self, groups: &[usize], node: usize) {
-        if self
-            .groups
-            .iter()
-            .any(|group| group.members.contains(&node))
-        {
-            return;
-        }
         for &group in groups {
             self.add_member(group, node);
         }

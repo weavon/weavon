@@ -964,6 +964,24 @@ fn dot_plus_joins_only_strings() {
 }
 
 #[test]
+fn a_node_belongs_to_each_naming_group() {
+    let mut graph = graph::Graph::new(graph::Limits::new(10, 10));
+    let node = graph.node("n").unwrap();
+    let outer = graph.group("outer".to_owned(), 0).unwrap();
+    let inner = graph.group("inner".to_owned(), 1).unwrap();
+    graph.place_in_groups(&[outer, inner], node);
+    assert_eq!(graph.groups[outer].members, vec![node]);
+    assert_eq!(graph.groups[inner].members, vec![node]);
+
+    // The nested drawing still lays out.
+    let svg = render(
+        "mermaid",
+        "flowchart TB\nsubgraph outer\nsubgraph inner\nn\nend\nend\n",
+    );
+    assert_svg(&svg);
+}
+
+#[test]
 fn multiline_group_titles_keep_a_space() {
     let svg = render(
         "dot",
