@@ -1,10 +1,11 @@
 //! The parser of a basic subset of D2.
 //!
 //! It reads `direction`, node labels (`a: Label`), shapes (`a.shape:
-//! circle` and `shape: circle` in a block), connections with labels and
-//! chains (`a -> b -> c: label`, `<-`, `<->`, `--`), containers (`c: Title
-//! { ... }`) and dotted paths (`c.a -> c.b`). Style keys have no effect on
-//! the layout, so the parser skips them.
+//! circle` and `shape: circle` in a block), sizes (`a.width: 120`),
+//! connections with labels and chains (`a -> b -> c: label`, `<-`, `<->`,
+//! `--`), containers (`c: Title { ... }`) and dotted paths (`c.a -> c.b`).
+//! Style and icon keys have no effect on the layout, so the parser skips
+//! them.
 
 use std::collections::HashMap;
 use weavon_ast::SortCold as _;
@@ -30,15 +31,24 @@ struct Block {
     edge: bool,
 }
 
+/// The properties of a node that are set before the node is made.
+#[derive(Debug, Clone, Default)]
+struct Pending {
+    label: Option<String>,
+    shape: Option<Shape>,
+    width: Option<f64>,
+    height: Option<f64>,
+}
+
 struct Parser {
     graph: Graph,
     /// The groups by container path.
     groups: HashMap<String, usize>,
     /// Labels of containers that a statement set.
     labels: HashMap<String, String>,
-    /// Shapes and labels of nodes that are not made yet: a block owner
-    /// becomes a node only when it has no children.
-    pending: Vec<(String, Option<String>, Option<Shape>)>,
+    /// Shapes, labels and sizes of nodes that are not made yet: a block
+    /// owner becomes a node only when it has no children.
+    pending: Vec<(String, Pending)>,
 }
 
 pub(crate) fn parse_d2(source: &str, limits: Limits) -> crate::StrResult<Graph> {
@@ -126,6 +136,23 @@ pub(crate) fn parse_d2(source: &str, limits: Limits) -> crate::StrResult<Graph> 
             parser.set_label(&prefix, value.map(unquote).unwrap_or_default());
             continue;
         }
+        if key == "width" || key == "height" {
+            if !prefix.is_empty() {
+                let size = parse_size(value.map(unquote).unwrap_or_default().as_str());
+                if key == "width" {
+                    parser.set_size(&prefix, size, None);
+                } else {
+                    parser.set_size(&prefix, None, size);
+                }
+            }
+            if opens {
+                stack.push(Block {
+                    path: String::new(),
+                    edge: true,
+                });
+            }
+            continue;
+        }
         if is_property(&key) {
             if opens {
                 stack.push(Block {
@@ -154,6 +181,16 @@ pub(crate) fn parse_d2(source: &str, limits: Limits) -> crate::StrResult<Graph> 
                     parser.set_shape(&owner, value.map(unquote).unwrap_or_default().as_str())
                 }
                 "label" => parser.set_label(&owner, value.map(unquote).unwrap_or_default()),
+                "width" => parser.set_size(
+                    &owner,
+                    parse_size(value.map(unquote).unwrap_or_default().as_str()),
+                    None,
+                ),
+                "height" => parser.set_size(
+                    &owner,
+                    None,
+                    parse_size(value.map(unquote).unwrap_or_default().as_str()),
+                ),
                 _ => {}
             }
             continue;
@@ -198,6 +235,18 @@ pub(crate) fn parse_d2(source: &str, limits: Limits) -> crate::StrResult<Graph> 
 }
 
 impl Parser {
+    /// Returns the pending properties of a path, adding an empty entry.
+    fn pending(&mut self, path: &str) -> &mut Pending {
+        let index = match self.pending.iter().position(|(key, _)| key == path) {
+            Some(index) => index,
+            None => {
+                self.pending.push((path.to_owned(), Pending::default()));
+                self.pending.len() - 1
+            }
+        };
+        &mut self.pending[index].1
+    }
+
     fn set_label(&mut self, path: &str, label: String) {
         self.labels.insert(path.to_owned(), label.clone());
         match self.graph.find(path) {
@@ -206,13 +255,7 @@ impl Parser {
                     node.label = label;
                 }
             }
-            None => {
-                if let Some(entry) = self.pending.iter_mut().find(|(k, _, _)| k == path) {
-                    entry.1 = Some(label);
-                } else {
-                    self.pending.push((path.to_owned(), Some(label), None));
-                }
-            }
+            None => self.pending(path).label = Some(label),
         }
     }
 
@@ -224,37 +267,56 @@ impl Parser {
                     node.shape = shape;
                 }
             }
+            None => self.pending(path).shape = Some(shape),
+        }
+    }
+
+    /// Sets the size of a node. A dimension that is not given is kept.
+    fn set_size(&mut self, path: &str, width: Option<f64>, height: Option<f64>) {
+        match self.graph.find(path) {
+            Some(node) => {
+                if let Some(node) = self.graph.nodes.get_mut(node) {
+                    if width.is_some() {
+                        node.width = width;
+                    }
+                    if height.is_some() {
+                        node.height = height;
+                    }
+                }
+            }
             None => {
-                if let Some(entry) = self.pending.iter_mut().find(|(k, _, _)| k == path) {
-                    entry.2 = Some(shape);
-                } else {
-                    self.pending.push((path.to_owned(), None, Some(shape)));
+                let pending = self.pending(path);
+                if width.is_some() {
+                    pending.width = width;
+                }
+                if height.is_some() {
+                    pending.height = height;
                 }
             }
         }
     }
 
-    /// Makes the node for a path, with its pending label and shape.
+    /// Makes the node for a path, with its pending label, shape and size.
     fn make_pending(&mut self, path: &str) -> crate::StrResult<usize> {
         let is_new = self.graph.find(path).is_none();
         let node = self.graph.node(path)?;
         if is_new {
-            let (label, shape) = self
+            let pending = self
                 .pending
                 .iter()
-                .position(|(k, _, _)| k == path)
-                .map(|idx| {
-                    let (_, l, s) = self.pending.swap_remove(idx);
-                    (l, s)
-                })
+                .position(|(k, _)| k == path)
+                .map(|idx| self.pending.swap_remove(idx).1)
                 .unwrap_or_default();
             if let Some(target) = self.graph.nodes.get_mut(node) {
-                target.label = label
+                target.label = pending
+                    .label
                     .or_else(|| self.labels.get(path).cloned())
                     .unwrap_or_else(|| last_segment(path).to_owned());
-                if let Some(shape) = shape {
+                if let Some(shape) = pending.shape {
                     target.shape = shape;
                 }
+                target.width = pending.width;
+                target.height = pending.height;
             }
         }
         Ok(node)
@@ -402,6 +464,16 @@ fn unquote(text: &str) -> String {
         })
         .unwrap_or(text)
         .to_owned()
+}
+
+/// Reads a size in pixels. A percentage, a non-positive number and a unit
+/// other than `px` are not sizes that the layered layout can use, so they
+/// are ignored.
+fn parse_size(text: &str) -> Option<f64> {
+    let text = text.trim();
+    let number = text.strip_suffix("px").unwrap_or(text).trim();
+    let value: f64 = number.parse().ok()?;
+    (value.is_finite() && value > 0.0).then_some(value)
 }
 
 fn join(prefix: &str, key: &str) -> String {

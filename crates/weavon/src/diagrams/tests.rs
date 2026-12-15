@@ -449,6 +449,31 @@ fn class_note_is_drawn_next_to_its_class() {
 }
 
 #[test]
+fn d2_reads_node_width_and_height() {
+    for source in [
+        "a\na.width: 120\na.height: 60\n",
+        "a: {\n  width: 120\n  height: 60\n}\n",
+        "a -> b\na.width: 120\na.height: 60\n",
+    ] {
+        let svg = render("d2", source);
+        assert_svg(&svg);
+        assert!(
+            svg.contains("width=\"120\" height=\"60\""),
+            "{source}: {svg}"
+        );
+    }
+
+    // A percentage and a non-positive size are not usable sizes.
+    let plain = render("d2", "a\n");
+    for source in [
+        "a\na.width: 50%\na.height: 0\n",
+        "a.width: 50%\na.height: 0\na\n",
+    ] {
+        assert_eq!(render("d2", source), plain, "{source}");
+    }
+}
+
+#[test]
 fn labels_are_escaped_for_xml() {
     let svg = render(
         "mermaid",
