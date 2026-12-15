@@ -19,7 +19,6 @@ use crate::pptx::{PptxReader, PptxWriter};
 
 /// The slide size of a presentation with no `p:sldSz`, in EMU.
 const DEFAULT_SLIDE: (u64, u64) = (9_144_000, 6_858_000);
-/// The sheet of the embedded workbook that holds the data table.
 const DATA_SHEET: &str = "Sheet1";
 
 /// Adds the chart of `spec` to slide `slide`. The data table goes into a
@@ -55,8 +54,6 @@ pub fn build_pptx_with_chart(spec: &ChartSpec, limits: &Limits) -> Result<Vec<u8
         blocks: vec![Block::Div(Box::new((Attr::default(), Vec::new())))],
         ..Pandoc::default()
     };
-    // An empty division makes one slide with no shape. The fixed blank
-    // deck fails only when it is larger than a limit.
     let deck = PptxWriter
         .write(&blank, &WriterOptions::default(), &mut context)
         .map_err(|error| EditError::new(EditErrorKind::Limit, error.message()))?;

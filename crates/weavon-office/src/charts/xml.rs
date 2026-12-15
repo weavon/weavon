@@ -1,6 +1,3 @@
-//! The data table of a chart, its `c:chartSpace` part, and the package
-//! parts that hold a chart in a worksheet or on a slide.
-
 use std::fmt::Write as _;
 
 use weavon_archive::xml::{escape_xml_text, escape_xml_text_apos};
@@ -30,11 +27,9 @@ const XML_DECLARATION: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone
 /// The two axis ids. A chart part needs two distinct ids that are not zero.
 const X_AXIS: u32 = 500_000_001;
 const Y_AXIS: u32 = 500_000_002;
-/// A chart anchored in a worksheet spans this many columns and rows.
 const ANCHOR_COLS: u32 = 8;
 const ANCHOR_ROWS: u32 = 15;
 
-/// The cell `A1`.
 pub(crate) fn top_left() -> Option<Cell> {
     Some(Cell {
         col: ColNo::new(1)?,
@@ -46,7 +41,6 @@ pub(crate) fn rel_type(kind: &str) -> String {
     format!("{REL_NS}/{kind}")
 }
 
-/// The text of a number in a cache or a cell. Validated input is finite.
 pub(crate) fn number(value: f64) -> String {
     let size = value.abs();
     if value == 0.0 {
@@ -126,7 +120,6 @@ fn is_r1c1_like(name: &str) -> bool {
     }
 }
 
-/// The formulas of one series.
 struct Refs {
     name: String,
     category: String,
@@ -134,8 +127,6 @@ struct Refs {
     values: String,
 }
 
-/// The data table of a chart at a cell of a sheet, and the formulas that
-/// name its parts.
 pub(crate) struct Placed {
     pub(crate) from: Cell,
     pub(crate) to: Cell,
@@ -143,8 +134,6 @@ pub(crate) struct Placed {
 }
 
 impl Placed {
-    /// The zero-based column and row of the top-left corner of the chart:
-    /// one empty column right of the table, at the row of its header.
     pub(crate) fn anchor(&self) -> (u32, u32) {
         let col = (u32::from(self.to.col.get()) + 1).min(u32::from(ColNo::MAX) - 1 - ANCHOR_COLS);
         let row = (self.from.row.get() - 1).min(RowNo::MAX - 1 - ANCHOR_ROWS);
@@ -202,7 +191,6 @@ pub(crate) fn place(spec: &ChartSpec, sheet: &str, at: Cell) -> Result<Placed, C
     })
 }
 
-/// The cells of the data table, row by row.
 pub(crate) fn table(spec: &ChartSpec) -> Vec<Vec<CellValue>> {
     let label = |text: &Option<String>| text.clone().map_or(CellValue::Empty, CellValue::Text);
     if spec.kind.is_categorical() {
@@ -525,9 +513,7 @@ fn axes(out: &mut String, spec: &ChartSpec) {
     }
 }
 
-/// The `c:chartSpace` part. `external` is the relationship id of the
-/// embedded workbook of a chart on a slide.
-pub(crate) fn chart_space(spec: &ChartSpec, placed: &Placed, external: Option<&str>) -> String {
+pub(crate) fn chart_space(spec: &ChartSpec, placed: &Placed, workbook_rel: Option<&str>) -> String {
     let mut out = format!(
         r#"{XML_DECLARATION}<c:chartSpace xmlns:c="{CHART_NS}" xmlns:a="{DRAWINGML_NS}" xmlns:r="{REL_NS}"><c:date1904 val="0"/><c:roundedCorners val="0"/><c:chart>"#
     );
@@ -556,7 +542,7 @@ pub(crate) fn chart_space(spec: &ChartSpec, placed: &Placed, external: Option<&s
         );
     }
     out.push_str(r#"<c:plotVisOnly val="1"/><c:dispBlanksAs val="gap"/></c:chart>"#);
-    if let Some(id) = external {
+    if let Some(id) = workbook_rel {
         let _ = write!(
             out,
             r#"<c:externalData r:id="{}"><c:autoUpdate val="0"/></c:externalData>"#,
@@ -574,17 +560,14 @@ fn chart_reference(rel_id: &str) -> String {
     )
 }
 
-/// One `twoCellAnchor` of a worksheet drawing. `x` is the written prefix
-/// of the spreadsheet drawing elements, such as `xdr:`.
-pub(crate) fn anchor(x: &str, (col, row): (u32, u32), id: u32, rel_id: &str) -> String {
+pub(crate) fn anchor(prefix: &str, (col, row): (u32, u32), id: u32, rel_id: &str) -> String {
     let (to_col, to_row) = (col + ANCHOR_COLS, row + ANCHOR_ROWS);
     format!(
-        r#"<{x}twoCellAnchor xmlns:a="{DRAWINGML_NS}"><{x}from><{x}col>{col}</{x}col><{x}colOff>0</{x}colOff><{x}row>{row}</{x}row><{x}rowOff>0</{x}rowOff></{x}from><{x}to><{x}col>{to_col}</{x}col><{x}colOff>0</{x}colOff><{x}row>{to_row}</{x}row><{x}rowOff>0</{x}rowOff></{x}to><{x}graphicFrame macro=""><{x}nvGraphicFramePr><{x}cNvPr id="{id}" name="Chart {id}"/><{x}cNvGraphicFramePr/></{x}nvGraphicFramePr><{x}xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/></{x}xfrm>{}</{x}graphicFrame><{x}clientData/></{x}twoCellAnchor>"#,
+        r#"<{prefix}twoCellAnchor xmlns:a="{DRAWINGML_NS}"><{prefix}from><{prefix}col>{col}</{prefix}col><{prefix}colOff>0</{prefix}colOff><{prefix}row>{row}</{prefix}row><{prefix}rowOff>0</{prefix}rowOff></{prefix}from><{prefix}to><{prefix}col>{to_col}</{prefix}col><{prefix}colOff>0</{prefix}colOff><{prefix}row>{to_row}</{prefix}row><{prefix}rowOff>0</{prefix}rowOff></{prefix}to><{prefix}graphicFrame macro=""><{prefix}nvGraphicFramePr><{prefix}cNvPr id="{id}" name="Chart {id}"/><{prefix}cNvGraphicFramePr/></{prefix}nvGraphicFramePr><{prefix}xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/></{prefix}xfrm>{}</{prefix}graphicFrame><{prefix}clientData/></{prefix}twoCellAnchor>"#,
         chart_reference(rel_id)
     )
 }
 
-/// A new worksheet drawing part with one chart.
 pub(crate) fn drawing(at: (u32, u32), id: u32, rel_id: &str) -> String {
     format!(
         r#"{XML_DECLARATION}<xdr:wsDr xmlns:xdr="{SHEET_DRAWING_NS}" xmlns:a="{DRAWINGML_NS}">{}</xdr:wsDr>"#,
@@ -592,11 +575,9 @@ pub(crate) fn drawing(at: (u32, u32), id: u32, rel_id: &str) -> String {
     )
 }
 
-/// One `graphicFrame` of a slide. `p` is the written prefix of the
-/// PresentationML elements, such as `p:`.
-pub(crate) fn graphic_frame(p: &str, id: u32, frame: ChartFrame, rel_id: &str) -> String {
+pub(crate) fn graphic_frame(prefix: &str, id: u32, frame: ChartFrame, rel_id: &str) -> String {
     format!(
-        r#"<{p}graphicFrame xmlns:a="{DRAWINGML_NS}"><{p}nvGraphicFramePr><{p}cNvPr id="{id}" name="Chart {id}"/><{p}cNvGraphicFramePr/><{p}nvPr/></{p}nvGraphicFramePr><{p}xfrm><a:off x="{}" y="{}"/><a:ext cx="{}" cy="{}"/></{p}xfrm>{}</{p}graphicFrame>"#,
+        r#"<{prefix}graphicFrame xmlns:a="{DRAWINGML_NS}"><{prefix}nvGraphicFramePr><{prefix}cNvPr id="{id}" name="Chart {id}"/><{prefix}cNvGraphicFramePr/><{prefix}nvPr/></{prefix}nvGraphicFramePr><{prefix}xfrm><a:off x="{}" y="{}"/><a:ext cx="{}" cy="{}"/></{prefix}xfrm>{}</{prefix}graphicFrame>"#,
         frame.x,
         frame.y,
         frame.width,
@@ -605,8 +586,6 @@ pub(crate) fn graphic_frame(p: &str, id: u32, frame: ChartFrame, rel_id: &str) -
     )
 }
 
-/// A relationship part. Each entry is an id, a relationship type URI and a
-/// target.
 pub(crate) fn rels(list: &[(&str, &str, &str)]) -> String {
     let mut out = format!(r#"{XML_DECLARATION}<Relationships xmlns="{PACKAGE_RELS_NS}">"#);
     for (id, kind, target) in list {
@@ -667,8 +646,6 @@ fn worksheet(rows: &[Vec<CellValue>]) -> String {
 
 const STYLES: &str = r#"<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>"#;
 
-/// A workbook with the one worksheet `sheet` that holds `rows` from `A1`.
-/// The entries have a fixed order, so the bytes depend only on the input.
 pub(crate) fn workbook(sheet: &str, rows: &[Vec<CellValue>]) -> Result<Vec<u8>, ArchiveError> {
     let types = format!(
         r#"{XML_DECLARATION}<Types xmlns="{CONTENT_TYPES_NS}"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="{SML_TYPE}.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="{SML_TYPE}.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="{SML_TYPE}.styles+xml"/></Types>"#

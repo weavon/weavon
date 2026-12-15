@@ -1,24 +1,15 @@
-//! The value tree of a chart block, read from JSON or from a YAML subset.
-//!
-//! The YAML subset has block mappings and sequences, flow collections that
-//! can span lines, plain, double-quoted and single-quoted scalars, and
-//! comments. It has no anchors, tags, block scalars or documents.
-
 use std::collections::HashSet;
 
 use weavon_ast::json::{JsonKind, JsonTape, JsonValue};
 
 use super::model::ChartError;
 
-/// The deepest nesting of collections that a chart block can have.
 pub(crate) const MAX_DEPTH: usize = 64;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Val {
     Null,
-    /// An unquoted scalar, such as a number, a boolean or a word.
     Plain(String),
-    /// A quoted scalar.
     Text(String),
     Seq(Vec<Val>),
     Map(Vec<(String, Val)>),
@@ -60,9 +51,6 @@ impl Val {
         }
     }
 
-    /// Returns the number of a plain scalar. A YAML `.nan` or `.inf` and a
-    /// number too large for `f64` give a value that is not finite, which
-    /// the check of the chart names with its series and point.
     pub(crate) fn as_f64(&self) -> Option<f64> {
         let Val::Plain(text) = self else {
             return None;
@@ -97,8 +85,6 @@ fn too_deep() -> ChartError {
     ))
 }
 
-/// The entries of one mapping while it is read. The set of keys finds a key
-/// that occurs twice without a scan of the earlier entries.
 #[derive(Default)]
 struct Entries {
     list: Vec<(String, Val)>,
@@ -121,13 +107,14 @@ impl Entries {
     }
 }
 
-/// Reads JSON text with at most `max_values` values.
 pub(crate) fn from_json(text: &str, max_values: usize) -> Result<Val, ChartError> {
     let tape = JsonTape::parse_with_max_values(text.as_bytes(), max_values).map_err(|error| {
         if error.is_too_deep() || error.is_too_many_values() {
-            ChartError::limit(format!("The JSON of the chart is too large: {error}"))
+            ChartError::limit(format!(
+                "The JSON of the chart is larger than a limit ({error})"
+            ))
         } else {
-            ChartError::parse(format!("The chart is not valid JSON: {error}"))
+            ChartError::parse(format!("The chart is not valid JSON ({error})"))
         }
     })?;
     json_value(tape.root(), 1)
@@ -156,7 +143,6 @@ fn json_value(value: JsonValue<'_>, depth: usize) -> Result<Val, ChartError> {
     })
 }
 
-/// Reads the YAML subset.
 pub(crate) fn from_yaml(text: &str) -> Result<Val, ChartError> {
     let mut parser = Parser {
         lines: lines(text)?,
@@ -181,8 +167,6 @@ struct Line {
     number: usize,
 }
 
-/// Returns the characters of `text` that are outside quoted scalars, with
-/// their byte offsets. A quote opens a scalar only where a token starts.
 fn plain_chars(text: &str) -> Vec<(usize, char)> {
     let mut out = Vec::new();
     let mut quote: Option<char> = None;
@@ -223,7 +207,6 @@ fn strip_comment(text: &str) -> &str {
     .trim_end()
 }
 
-/// Returns the text after the sequence dashes and the key of a line.
 fn value_part(text: &str) -> &str {
     let mut rest = text;
     while let Some(after) = rest
@@ -371,8 +354,6 @@ impl Parser {
         Ok(entries.into_map())
     }
 
-    /// The value of a key with no text after its colon. The value is the
-    /// deeper lines, a sequence at the column of the key, or null.
     fn nested(&mut self, indent: usize, depth: usize) -> Result<Val, ChartError> {
         match self.lines.get(self.at) {
             Some(next) if next.indent > indent => self.block(next.indent, depth + 1),
@@ -427,11 +408,8 @@ fn scalar_or_flow(text: &str, depth: usize) -> Result<Val, ChartError> {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Stop {
-    /// The whole rest of the line.
     Value,
-    /// A value in a flow collection.
     Item,
-    /// A key in a flow mapping.
     Key,
 }
 
@@ -527,7 +505,6 @@ impl<'t> Cursor<'t> {
         }
     }
 
-    /// Returns true and reads `closing` when it comes next.
     fn empty(&mut self, closing: char) -> bool {
         self.skip_space();
         let found = self.peek() == Some(closing);
@@ -537,8 +514,6 @@ impl<'t> Cursor<'t> {
         found
     }
 
-    /// Reads the separator after an item of a flow collection. Returns
-    /// true at the closing bracket.
     fn after_item(&mut self, closing: char) -> Result<bool, ChartError> {
         if self.empty(closing) {
             return Ok(true);

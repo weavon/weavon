@@ -16,8 +16,6 @@ enum Target {
     Xlsx(&'static str),
 }
 
-/// The chart that a user reads back: each value comes from the input text
-/// of the case, not from the code under test.
 struct Want {
     plot: &'static str,
     dir: Option<&'static str>,
@@ -28,7 +26,6 @@ struct Want {
     cats: &'static [&'static str],
     values: &'static [&'static [f64]],
     xs: &'static [&'static [f64]],
-    /// The formula of the name of the first series.
     name_ref: Option<&'static str>,
 }
 

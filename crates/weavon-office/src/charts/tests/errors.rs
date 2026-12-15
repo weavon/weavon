@@ -219,8 +219,6 @@ fn vega_lite_features_outside_the_subset_are_invalid_values() {
     }
 }
 
-/// Texts that would end a CDATA section, an element or an attribute come
-/// back as the same literal text from the chart caches and the cells.
 #[test]
 fn markup_in_texts_stays_literal_text() {
     let texts = ["]]>", "</c:v>", r#"" onload="x""#, "a\r\nb"];

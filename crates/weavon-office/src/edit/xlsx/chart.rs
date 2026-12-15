@@ -75,8 +75,9 @@ pub fn build_xlsx_with_chart(
 }
 
 fn check_sheet_name(name: &str) -> EditResult<()> {
-    SheetName::new(name)
-        .map_err(|error| invalid_value(format!("The sheet name {name:?} is not valid: {error}")))?;
+    SheetName::new(name).map_err(|error| {
+        invalid_value(format!("The sheet name {name:?} is not valid ({error})"))
+    })?;
     if first_invalid_xml_char(name).is_some() {
         return Err(invalid_value(format!(
             "The sheet name {name:?} has a character that XML does not allow"
@@ -130,9 +131,6 @@ fn embed(
     })
 }
 
-/// Puts the chart into the drawing of the worksheet, and makes the drawing
-/// when the worksheet has none. Returns the drawing part, and true for a
-/// new drawing.
 fn attach(
     parts: &mut Parts<'_>,
     types: &ContentTypes,

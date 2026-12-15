@@ -6,7 +6,6 @@ use crate::charts::model::{
 };
 use crate::charts::value::Val;
 
-/// The Vega-Lite features that a chart block cannot hold.
 const VEGA_UNSUPPORTED: &[&str] = &[
     "transform",
     "layer",
@@ -17,7 +16,6 @@ const VEGA_UNSUPPORTED: &[&str] = &[
     "vconcat",
 ];
 
-/// One encoding channel of a Vega-Lite specification.
 struct Channel<'v> {
     value: &'v Val,
 }
@@ -210,8 +208,6 @@ fn need<'v>(found: Option<Channel<'v>>, name: &str) -> Result<Channel<'v>, Chart
     })
 }
 
-/// A chart with no color field has one series, so it has no legend. An
-/// arc always has a color field, which names its slices.
 fn vega_legend(color: Option<&Channel<'_>>, split: bool) -> LegendPosition {
     if !split {
         return LegendPosition::None;
@@ -239,8 +235,6 @@ fn field_value<'v>(row: &'v Val, field: &str, at: usize) -> Result<&'v Val, Char
         .ok_or_else(|| ChartError::invalid(format!("The data value {at} has no field {field}")))
 }
 
-/// Names in the order of their first use, with an index from each name to
-/// its position.
 #[derive(Default)]
 struct FirstSeen {
     names: Vec<String>,

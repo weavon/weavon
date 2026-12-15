@@ -10,14 +10,10 @@ use vega::vega_lite;
 
 mod vega;
 
-/// The JSON values that one cell of the data table can need.
 const JSON_VALUES_PER_CELL: usize = 4;
 
-/// The JSON values that a chart block can have besides
-/// [`JSON_VALUES_PER_CELL`] for each cell of its data table.
-const JSON_SLACK: usize = 4096;
+const JSON_METADATA_VALUES: usize = 4096;
 
-/// The CSS basic colors and `orange`, as red, green and blue.
 const NAMED_COLORS: &[(&str, [u8; 3])] = &[
     ("black", [0x00, 0x00, 0x00]),
     ("silver", [0xC0, 0xC0, 0xC0]),
@@ -42,8 +38,7 @@ const NAMED_COLORS: &[(&str, [u8; 3])] = &[
 impl ChartSpec {
     /// Reads a chart block. A chart block is the YAML or JSON mapping of a
     /// fenced `chart` block of `x_charts`, or a Vega-Lite specification with
-    /// inline data.
-    /// The result passed [`ChartSpec::validate`].
+    /// inline data. The result has passed [`ChartSpec::validate`].
     ///
     /// # Errors
     ///
@@ -67,7 +62,7 @@ impl ChartSpec {
             let max_values = limits
                 .max_table_cells
                 .saturating_mul(JSON_VALUES_PER_CELL)
-                .saturating_add(JSON_SLACK);
+                .saturating_add(JSON_METADATA_VALUES);
             from_json(text, max_values)?
         } else {
             from_yaml(text)?
@@ -279,8 +274,6 @@ struct Data {
     labels: Option<Vec<String>>,
 }
 
-/// The values of one list of points in the form `[y, ...]`, `[[x, y], ...]` or
-/// `[{x, y}, ...]`. A categorical chart reads `x` as a label.
 struct Points {
     values: Vec<f64>,
     xs: Vec<f64>,

@@ -7,7 +7,6 @@ use weavon_core::diagnostics::{Diagnostic, DiagnosticEntry};
 
 /// The most series that one spreadsheet chart holds.
 pub(crate) const MAX_SERIES: usize = 255;
-/// The label limit of the chart blocks of `x_charts`.
 pub(crate) const MAX_TEXT_CHARS: usize = 256;
 
 /// The form of a chart.
@@ -63,7 +62,7 @@ pub enum ChartGrouping {
     Clustered,
     /// Each value on top of the values of the series before it.
     Stacked,
-    /// Stacked, with each category scaled to one hundred percent.
+    /// Stacked, with each value shown as a share of its category total.
     PercentStacked,
     /// Each series on its own.
     Standard,
@@ -250,7 +249,6 @@ impl ChartSpec {
         Ok(())
     }
 
-    /// Returns the number of rows and columns of the data table.
     pub(crate) fn table_size(&self) -> (usize, usize) {
         if self.kind.is_categorical() {
             (self.categories.len() + 1, self.series.len() + 1)

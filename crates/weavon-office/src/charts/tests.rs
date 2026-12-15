@@ -10,7 +10,6 @@ mod embed;
 mod errors;
 mod scale;
 
-/// One series of a chart part, as a program reads it back.
 #[derive(Debug)]
 struct ReadSeries {
     name: String,
@@ -23,7 +22,6 @@ struct ReadSeries {
     x_ref: Option<String>,
 }
 
-/// A chart part, as a program reads it back.
 #[derive(Debug)]
 struct ReadChart {
     plot: String,
@@ -137,7 +135,6 @@ fn read_chart(part: &str) -> ReadChart {
     }
 }
 
-/// The cells of a sheet from `A1`, row by row.
 fn sheet_cells(xlsx: &[u8], sheet: &str) -> Vec<Vec<SheetValue>> {
     extract_sheet_values(
         xlsx,
@@ -157,8 +154,6 @@ fn column_number(letters: &str) -> usize {
         .fold(0, |col, letter| col * 26 + usize::from(letter - b'A' + 1))
 }
 
-/// Splits a formula such as `'O''Brien'!$B$2:$B$5` into the sheet name and
-/// the cells, as one-based rows and columns.
 fn resolve(formula: &str) -> (String, Vec<(usize, usize)>) {
     let (sheet, range) = formula.rsplit_once('!').unwrap();
     let sheet = match sheet.strip_prefix('\'') {
@@ -208,8 +203,6 @@ fn number_cells(cells: &[Vec<SheetValue>], formula: &str) -> Vec<f64> {
         .collect()
 }
 
-/// Checks that each formula of the chart names the cells of the sheet
-/// `sheet` of `workbook` that hold the cached values.
 fn check_formulas(chart: &ReadChart, workbook: &[u8], sheet: &str) {
     let cells = sheet_cells(workbook, sheet);
     for series in &chart.series {
@@ -234,7 +227,6 @@ fn check_formulas(chart: &ReadChart, workbook: &[u8], sheet: &str) {
     }
 }
 
-/// The embedded workbook of a chart part of a presentation.
 fn embedded_workbook(pptx: &[u8], chart: &str) -> Vec<u8> {
     let rels = xml(&entry_text(
         pptx,
@@ -271,8 +263,6 @@ fn two_slide_deck() -> Vec<u8> {
         .unwrap()
 }
 
-/// A workbook with the sheets `Summary` and `Data`, shared strings and
-/// styles. `strict` gives it the namespaces of Strict OOXML.
 fn two_sheet_workbook(strict: bool) -> Vec<u8> {
     let (main, rel) = if strict {
         (
@@ -357,7 +347,6 @@ fn two_sheet_workbook(strict: bool) -> Vec<u8> {
     writer.finish().unwrap()
 }
 
-/// The `Sales` chart, with two series over three quarters.
 fn sales_spec() -> crate::charts::ChartSpec {
     use crate::charts::{ChartKind, ChartSeries, ChartSpec};
     let mut spec = ChartSpec::new(ChartKind::Column);

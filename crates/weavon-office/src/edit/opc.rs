@@ -129,8 +129,6 @@ impl Rels {
         parts.replace(part, bytes)
     }
 
-    /// Adds the relationship `id` of type `kind` to the part `target`, and
-    /// makes the relationship part when the owner has none.
     pub(super) fn append(
         &self,
         parts: &mut Parts<'_>,
@@ -158,8 +156,6 @@ impl Rels {
     }
 }
 
-/// Chart embedding writes Transitional namespaces, so it refuses a part
-/// whose root has a Strict namespace.
 pub(super) fn refuse_strict(part: &XmlPart) -> EditResult<()> {
     let strict = part
         .tree()
@@ -174,8 +170,6 @@ pub(super) fn refuse_strict(part: &XmlPart) -> EditResult<()> {
     Ok(())
 }
 
-/// Returns one more than the largest `cNvPr` id of the part, so that a new
-/// shape has an id that no other shape has.
 pub(super) fn next_shape_id(tree: &Tree<'_>) -> EditResult<u32> {
     (0..)
         .map_while(|idx| tree.node(idx).map(|_| idx))
@@ -228,9 +222,8 @@ pub(super) fn retarget(target: &str, path: &str) -> String {
     }
 }
 
-/// Returns the smallest number `n` for which each name of `names(n)` is
-/// free. A name is free when no part has it in any case of ASCII letters
-/// and no `Override` names it.
+/// A name is free when no part has it in any case of ASCII letters and no
+/// `Override` names it.
 pub(super) fn free_number(
     parts: &Parts<'_>,
     types: &ContentTypes,
@@ -296,8 +289,6 @@ impl ContentTypes {
         })
     }
 
-    /// Appends an `Override` for each new part, given by its name and its
-    /// content type.
     pub(super) fn add(&self, new_parts: &[(&str, &str)]) -> Splice {
         let tree = self.part.tree();
         let element = tree.sibling_name(0, "Override");

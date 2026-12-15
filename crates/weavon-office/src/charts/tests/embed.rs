@@ -27,7 +27,6 @@ fn strings(list: &[&str]) -> Vec<String> {
     list.iter().map(|text| (*text).to_owned()).collect()
 }
 
-/// The `a:off` and `a:ext` values of each chart frame of a slide.
 fn frames(slide: &str) -> Vec<(String, [u64; 4])> {
     let root = xml(slide);
     let tree = child(&root, &["cSld", "spTree"]).unwrap();
