@@ -35,8 +35,10 @@ pub enum CfbError {
         /// The limit.
         limit: usize,
     },
-    /// The FAT or the mini FAT has more sectors than
-    /// [`CfbLimits::max_fat_sectors`](super::CfbLimits::max_fat_sectors).
+    /// The FAT has more sectors than
+    /// [`CfbLimits::max_fat_sectors`](super::CfbLimits::max_fat_sectors), or
+    /// the mini FAT has more sectors than
+    /// [`CfbLimits::max_mini_fat_sectors`](super::CfbLimits::max_mini_fat_sectors).
     TooManyFatSectors {
         /// The limit.
         limit: usize,
@@ -110,7 +112,7 @@ pub enum CfbFault {
     RootEntry,
     /// The name of a directory entry has a length that is odd, zero, or
     /// larger than the field, has no terminating null character, or holds a
-    /// slash.
+    /// null character or a slash.
     EntryName {
         /// The directory entry number.
         id: u32,
@@ -129,6 +131,12 @@ pub enum CfbFault {
     /// The tree reaches a directory entry a second time, through a cycle or
     /// through two parents.
     EntryRevisited {
+        /// The directory entry number.
+        id: u32,
+    },
+    /// A directory entry has the same name as another entry of its storage,
+    /// when MS-CFB compares the names.
+    DuplicateName {
         /// The directory entry number.
         id: u32,
     },
@@ -169,6 +177,10 @@ impl fmt::Display for CfbFault {
             CfbFault::EntryRevisited { id } => {
                 write!(f, "the directory tree reaches entry {id} a second time")
             }
+            CfbFault::DuplicateName { id } => write!(
+                f,
+                "directory entry {id} has the same name as another entry of its storage"
+            ),
         }
     }
 }

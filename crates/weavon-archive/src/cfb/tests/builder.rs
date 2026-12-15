@@ -4,7 +4,7 @@ use crate::cfb::CfbVersion;
 
 pub(super) const FREE: u32 = 0xFFFF_FFFF;
 pub(super) const END: u32 = 0xFFFF_FFFE;
-const FAT_MARK: u32 = 0xFFFF_FFFD;
+pub(super) const FAT_MARK: u32 = 0xFFFF_FFFD;
 const DIFAT_MARK: u32 = 0xFFFF_FFFC;
 pub(super) const CREATED: u64 = 0x01D9_0000_0000_0001;
 pub(super) const MODIFIED: u64 = 0x01D9_0000_0000_0002;

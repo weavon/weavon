@@ -26,8 +26,9 @@ mod sectors;
 
 pub use error::{CfbError, CfbFault};
 
+use directory::Directory;
 use header::{HEADER_LEN, Header, MINI_STREAM_CUTOFF};
-use sectors::{Geometry, Layout, MiniStream, Piece, Pieces};
+use sectors::{Chain, Geometry, Layout, MiniStream, Piece, Pieces};
 
 /// Resource bounds of one [`CfbArchive`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -43,24 +44,32 @@ pub struct CfbLimits {
     pub max_stream_bytes: u64,
     /// The largest sum, in bytes, of the streams that one archive reads.
     pub max_total_bytes: u64,
-    /// The largest number of sectors in the FAT, and in the mini FAT.
+    /// The largest number of sectors in the FAT.
     pub max_fat_sectors: usize,
+    /// The largest number of sectors in the mini FAT.
+    pub max_mini_fat_sectors: usize,
 }
 
 impl CfbLimits {
-    /// Derives the bounds from [`weavon_core::Limits`]. The FAT limit is the
-    /// number of FAT sectors that an input of `max_input_size` bytes needs
-    /// with the smallest sectors of MS-CFB.
+    /// Derives the bounds from [`weavon_core::Limits`]. The FAT and mini FAT
+    /// limits are the numbers of sectors that an input of `max_input_size`
+    /// bytes needs with the smallest sectors of MS-CFB. The mini FAT limit is
+    /// the larger one, because a mini FAT sector maps mini sectors, which are
+    /// smaller than the sectors that a FAT sector maps.
     pub fn from_limits(limits: &Limits) -> Self {
+        let sectors_to_map = |shift: u32| {
+            usize::try_from(limits.max_input_size >> shift)
+                .unwrap_or(usize::MAX)
+                .saturating_add(1)
+        };
         CfbLimits {
             max_input_bytes: limits.max_input_size,
             max_entries: limits.max_archive_entries,
             max_depth: limits.max_nesting_depth,
             max_stream_bytes: limits.max_resource_size.min(limits.max_archive_size),
             max_total_bytes: limits.max_archive_size,
-            max_fat_sectors: usize::try_from(limits.max_input_size >> 16)
-                .unwrap_or(usize::MAX)
-                .saturating_add(1),
+            max_fat_sectors: sectors_to_map(16),
+            max_mini_fat_sectors: sectors_to_map(13),
         }
     }
 }
@@ -172,18 +181,14 @@ impl<'a> CfbArchive<'a> {
         let header = read_header(input)?;
         let geometry = Geometry::new(header.shift, len);
         let fat = sectors::read_fat(input, &header, geometry, &limits)?;
-        let per_sector = geometry.sector_len() / directory::ENTRY_LEN;
-        let directory = sectors::read_chain(
-            input,
+        let directory = Directory {
+            source: input,
             geometry,
-            &fat,
-            header.first_directory,
-            limits.max_entries.div_ceil(per_sector),
-            || CfbError::TooManyEntries {
-                limit: limits.max_entries,
-            },
-        )?;
-        let entries = directory::walk(&directory, header.version, &limits)?;
+            sectors: Chain::new(&fat, header.first_directory, geometry.count)
+                .collect::<Result<_, _>>()?,
+            version: header.version,
+        };
+        let entries = directory::walk(&directory, &limits)?;
         Ok(CfbArchive {
             limits,
             version: header.version,
@@ -211,8 +216,8 @@ impl<'a> CfbArchive<'a> {
 
     /// Returns the first entry whose path matches `path`. The match ignores
     /// empty components, so `/a//b/` matches `a/b`. Names match when they
-    /// are equal after each character becomes its uppercase form, when that
-    /// form is one character.
+    /// are equal after each character becomes its simple uppercase form of
+    /// Unicode, as MS-CFB compares names.
     pub fn entry(&self, path: &str) -> Option<&CfbEntry> {
         self.entries
             .iter()
@@ -258,12 +263,14 @@ impl<'a> CfbArchive<'a> {
                 limit: self.limits.max_stream_bytes,
             });
         }
-        for piece in self.pieces(entry)? {
+        let mut pieces = self.pieces(entry)?;
+        for piece in pieces.by_ref() {
             piece?;
         }
         self.charge(entry.size)?;
+        pieces.rewind();
         let mut buf = [0; 1 << 12];
-        for piece in self.pieces(entry)? {
+        for piece in pieces {
             let Piece { offset, len } = piece?;
             let chunk = &mut buf[..len];
             sectors::read_exact(self.input(), offset, chunk)?;
@@ -368,7 +375,20 @@ fn same_name(a: &str, b: &str) -> bool {
     a.chars().map(simple_upper).eq(b.chars().map(simple_upper))
 }
 
+/// Returns the simple uppercase mapping of `c` (field 12 of
+/// `UnicodeData.txt`). [`char::to_uppercase`] gives the full mapping, which
+/// differs where it has more than one character. Of those characters, only
+/// the Greek letters with ypogegrammeni have a simple mapping, to the
+/// letter with prosgegrammeni.
 fn simple_upper(c: char) -> char {
+    let prosgegrammeni = match c {
+        '\u{1F80}'..='\u{1F87}' | '\u{1F90}'..='\u{1F97}' | '\u{1FA0}'..='\u{1FA7}' => 8,
+        '\u{1FB3}' | '\u{1FC3}' | '\u{1FF3}' => 9,
+        _ => 0,
+    };
+    if prosgegrammeni > 0 {
+        return char::from_u32(u32::from(c) + prosgegrammeni).unwrap_or(c);
+    }
     let mut upper = c.to_uppercase();
     match (upper.next(), upper.next()) {
         (Some(one), None) => one,

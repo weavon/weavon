@@ -1,9 +1,10 @@
 use std::io;
+use std::sync::Mutex;
 
 use weavon_core::byte_source::ByteSource;
 
 use super::builder::{
-    self, Built, CHILD, END, FREE, LEFT, Node, RIGHT, SIZE, START, Spec, storage, stream,
+    self, Built, CHILD, END, FAT_MARK, FREE, LEFT, Node, RIGHT, SIZE, START, Spec, storage, stream,
 };
 use crate::cfb::{CfbArchive, CfbError, CfbFault, CfbLimits, CfbVersion};
 
@@ -456,4 +457,200 @@ fn a_failing_source_gives_an_io_error() {
     let source = Failing(v3(vec![stream("S", vec![1])]).bytes);
     let error = CfbArchive::open(&source, CfbLimits::default()).unwrap_err();
     assert!(matches!(error, CfbError::Io { detail } if detail.contains("disk gone")));
+}
+
+fn v4(children: Vec<Node>) -> Built {
+    builder::build(&Spec::new(CfbVersion::V4, children))
+}
+
+#[test]
+fn the_last_link_of_a_regular_stream_must_end_the_chain_or_name_a_new_sector() {
+    let mut built = v4(vec![stream("S", vec![7; 4096])]);
+    let start = built.entry_u32("S", START);
+    built.set_fat(start, FAT_MARK);
+    assert_eq!(
+        read_error(&built.bytes, "S"),
+        malformed(CfbFault::SectorOutOfRange { sector: FAT_MARK })
+    );
+    built.set_fat(start, start);
+    assert_eq!(
+        read_error(&built.bytes, "S"),
+        malformed(CfbFault::ChainLoop { sector: start })
+    );
+}
+
+#[test]
+fn a_chain_that_closes_into_a_cycle_at_the_stream_size_is_a_loop() {
+    let mut built = v3(vec![stream("S", vec![7; 5120])]);
+    let start = built.entry_u32("S", START);
+    built.set_fat(start + 9, start);
+    assert_eq!(
+        read_error(&built.bytes, "S"),
+        malformed(CfbFault::ChainLoop { sector: start })
+    );
+}
+
+#[test]
+fn the_last_link_of_a_mini_stream_must_end_the_chain() {
+    let mut built = v3(vec![stream("S", vec![7; 10])]);
+    let start = built.entry_u32("S", START);
+    built.set_mini_fat(start, FREE);
+    assert_eq!(
+        read_error(&built.bytes, "S"),
+        malformed(CfbFault::SectorOutOfRange { sector: FREE })
+    );
+}
+
+#[test]
+fn the_last_link_of_the_mini_stream_host_chain_must_end_the_chain() {
+    let mut built = v3(vec![stream("S", vec![7; 10])]);
+    let root_start = built.entry_u32("", START);
+    built.set_fat(root_start, FAT_MARK);
+    assert_eq!(
+        read_error(&built.bytes, "S"),
+        malformed(CfbFault::SectorOutOfRange { sector: FAT_MARK })
+    );
+    built.set_fat(root_start, root_start);
+    assert_eq!(
+        read_error(&built.bytes, "S"),
+        malformed(CfbFault::ChainLoop { sector: root_start })
+    );
+}
+
+#[test]
+fn a_mini_stream_cannot_read_past_the_size_of_the_root_entry() {
+    let mut built = v3(vec![stream("S", vec![7; 50])]);
+    built.set_entry_u32("", SIZE, 10);
+    assert_eq!(
+        read_error(&built.bytes, "S"),
+        malformed(CfbFault::SectorOutOfRange { sector: 0 })
+    );
+}
+
+#[test]
+fn sibling_names_that_match_without_case_fail_the_open() {
+    for (children, names) in [
+        (
+            vec![
+                stream("WordDocument", vec![1]),
+                stream("worddocument", vec![2]),
+            ],
+            ["WordDocument", "worddocument"],
+        ),
+        (
+            vec![storage("Data", vec![]), stream("data", vec![2])],
+            ["Data", "data"],
+        ),
+    ] {
+        let built = v3(children);
+        let ids = names.map(|name| built.ids[name]);
+        let error = open_error(&built.bytes, CfbLimits::default());
+        assert!(
+            matches!(error, CfbError::Malformed(CfbFault::DuplicateName { id }) if ids.contains(&id)),
+            "{error:?}"
+        );
+    }
+    let built = v3(vec![
+        storage("One", vec![stream("Same", vec![1])]),
+        storage("Two", vec![stream("same", vec![2])]),
+    ]);
+    let archive = CfbArchive::open_slice(&built.bytes, CfbLimits::default()).unwrap();
+    assert_eq!(archive.read_stream("Two/SAME").unwrap(), vec![2]);
+}
+
+#[test]
+fn a_null_character_inside_a_name_fails_the_open() {
+    for units in [
+        vec![0u16, 0, 0],
+        vec![u16::from(b'A'), 0, u16::from(b'B'), 0],
+    ] {
+        let mut built = three_streams();
+        let at = built.entry_offset("B");
+        built.bytes[at..at + 64].fill(0);
+        for (index, unit) in units.iter().enumerate() {
+            built.bytes[at + index * 2..at + index * 2 + 2].copy_from_slice(&unit.to_le_bytes());
+        }
+        let len = (units.len() * 2) as u16;
+        built.bytes[at + 0x40..at + 0x42].copy_from_slice(&len.to_le_bytes());
+        let id = built.ids["B"];
+        assert_eq!(
+            open_error(&built.bytes, CfbLimits::default()),
+            malformed(CfbFault::EntryName { id }),
+            "{units:?}"
+        );
+    }
+}
+
+struct Recording {
+    bytes: Vec<u8>,
+    offsets: Mutex<Vec<u64>>,
+}
+
+impl ByteSource for Recording {
+    fn len(&self) -> u64 {
+        self.bytes.len() as u64
+    }
+
+    fn read_at(&self, offset: u64, buf: &mut [u8]) -> io::Result<usize> {
+        self.offsets.lock().unwrap().push(offset);
+        let rest = self.bytes.get(offset as usize..).unwrap_or_default();
+        let count = rest.len().min(buf.len());
+        buf[..count].copy_from_slice(&rest[..count]);
+        Ok(count)
+    }
+}
+
+#[test]
+fn a_fat_sector_number_outside_the_file_fails_the_open_before_any_fat_read() {
+    let mut spec = Spec::new(CfbVersion::V3, vec![stream("S", vec![1])]);
+    spec.extra_fat_sectors = 2;
+    let mut built = builder::build(&spec);
+    let last = built.fat_sectors.len() - 1;
+    built.put_u32(0x4C + last * 4, FREE);
+    let source = Recording {
+        bytes: built.bytes.clone(),
+        offsets: Mutex::new(Vec::new()),
+    };
+    assert_eq!(
+        CfbArchive::open(&source, CfbLimits::default()).unwrap_err(),
+        malformed(CfbFault::SectorOutOfRange { sector: FREE })
+    );
+    let fat_offsets: Vec<u64> = built
+        .fat_sectors
+        .iter()
+        .map(|&sector| built.sector_offset(sector) as u64)
+        .collect();
+    let offsets = source.offsets.lock().unwrap();
+    assert!(
+        offsets.iter().all(|offset| !fat_offsets.contains(offset)),
+        "{offsets:?}"
+    );
+}
+
+#[test]
+fn free_directory_entries_do_not_count_toward_the_entry_limit() {
+    let mut built = v3(vec![
+        stream("A", vec![1]),
+        stream("B", vec![2]),
+        stream("C", vec![3]),
+        stream("D", vec![4]),
+    ]);
+    assert_eq!(built.directory_sectors.len(), 2);
+    let removed = built.ids["A"];
+    assert_eq!(built.entry_u32("B", LEFT), removed);
+    built.set_entry_u32("B", LEFT, FREE);
+    let at = built.entry_offset("A");
+    built.bytes[at..at + 128].fill(0);
+    let limits = |max_entries| CfbLimits {
+        max_entries,
+        ..CfbLimits::default()
+    };
+    let archive = CfbArchive::open_slice(&built.bytes, limits(4)).unwrap();
+    assert_eq!(archive.entries().len(), 4);
+    assert!(archive.entry("A").is_none());
+    assert_eq!(archive.read_stream("D").unwrap(), vec![4]);
+    assert_eq!(
+        open_error(&built.bytes, limits(3)),
+        CfbError::TooManyEntries { limit: 3 }
+    );
 }

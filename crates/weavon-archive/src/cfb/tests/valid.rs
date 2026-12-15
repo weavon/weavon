@@ -295,6 +295,7 @@ fn limits_from_the_restricted_limits_follow_them() {
     assert_eq!(limits.max_total_bytes, restricted.max_archive_size);
     assert_eq!(limits.max_stream_bytes, restricted.max_resource_size);
     assert_eq!(limits.max_fat_sectors, (64 << 20 >> 16) + 1);
+    assert_eq!(limits.max_mini_fat_sectors, (64 << 20 >> 13) + 1);
     assert_eq!(
         CfbLimits::default(),
         CfbLimits::from_limits(&Limits::default())
@@ -318,4 +319,42 @@ fn each_error_has_a_stable_diagnostic_code() {
         assert_eq!(entry.diagnostic().message, error.to_string());
         assert!(!error.to_string().contains(':'));
     }
+}
+
+#[test]
+fn a_version_3_mini_fat_can_need_more_sectors_than_the_fat() {
+    let names: Vec<&'static str> = (0..48)
+        .map(|index| &*Box::leak(format!("S{index:02}").into_boxed_str()))
+        .collect();
+    let children = names
+        .iter()
+        .zip(0u8..)
+        .map(|(name, seed)| stream(name, pattern(3 << 10, seed)))
+        .collect();
+    let built = builder::build(&Spec::new(CfbVersion::V3, children));
+    let limits = CfbLimits::from_limits(&Limits {
+        max_input_size: 1 << 20,
+        ..Limits::restricted()
+    });
+    assert_eq!(built.mini_fat_sectors.len(), 18);
+    assert!(limits.max_fat_sectors < 18);
+    let archive = CfbArchive::open_slice(&built.bytes, limits).unwrap();
+    for (name, seed) in names.iter().zip(0u8..) {
+        assert_eq!(archive.read_stream(name).unwrap(), pattern(3 << 10, seed));
+    }
+}
+
+#[test]
+fn greek_letters_with_ypogegrammeni_match_their_simple_uppercase() {
+    let bytes = build(
+        CfbVersion::V4,
+        vec![
+            stream("\u{1F80}x", pattern(3, 1)),
+            stream("\u{1FB3}", pattern(4, 2)),
+        ],
+    );
+    let archive = CfbArchive::open_slice(&bytes, CfbLimits::default()).unwrap();
+    assert_eq!(archive.read_stream("\u{1F88}X").unwrap(), pattern(3, 1));
+    assert_eq!(archive.read_stream("\u{1FBC}").unwrap(), pattern(4, 2));
+    assert!(archive.entry("\u{1F81}x").is_none());
 }
