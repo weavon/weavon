@@ -417,9 +417,11 @@ pub struct ExtendedConfig {
     /// Live citation and cross-reference fields in DOCX output
     /// (`docx-live-fields`).
     pub docx_live_fields: Option<bool>,
-    /// The level of each lint rule that `lint.rules` names, by rule code,
-    /// for `weavon lint`.
-    pub lint_rules: BTreeMap<String, RuleLevel>,
+    /// The level of each lint rule that `lint.rules` names, for
+    /// `weavon lint`. Each entry holds the rule code in uppercase and the
+    /// last level that the file gives to the code. The entries are in the
+    /// order in which the file first names each code.
+    pub lint_rules: Vec<(String, RuleLevel)>,
 }
 
 impl From<ResolvedConfig> for ExtendedConfig {

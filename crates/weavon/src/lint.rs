@@ -18,6 +18,7 @@
 //!
 //! [`weavon_core::render_sarif`] writes the result as SARIF 2.1.0.
 
+mod markup;
 mod rules;
 
 use std::collections::BTreeSet;
@@ -555,9 +556,11 @@ fn collect(
                 Inline::Image(b) => {
                     let (attr, alt, target) = &**b;
                     id(&mut facts, attr, "image");
+                    let span = span();
                     facts
                         .images
-                        .push((stringify(alt), target.url.to_string(), span()));
+                        .push((stringify(alt), target.url.to_string(), span));
+                    facts.literals.extend(span);
                     // The rules do not check the description of an image.
                     return false;
                 }
@@ -565,11 +568,11 @@ fn collect(
                     id(&mut facts, &b.0, "code");
                     facts.literals.extend(span());
                 }
-                Inline::RawInline(_) => facts.literals.extend(span()),
+                Inline::RawInline(_) | Inline::Math(..) => facts.literals.extend(span()),
                 Inline::Str(text) => facts.prose_refs.extend(
-                    crossref_keys(text)
-                        .filter(|(at, _)| !text[..*at].ends_with('\\'))
-                        .map(|(_, key)| key.to_owned()),
+                    text.match_indices('@')
+                        .filter_map(|(at, _)| crossref_key(text, at))
+                        .map(str::to_owned),
                 ),
                 _ => {}
             },
@@ -581,40 +584,35 @@ fn collect(
 }
 
 /// The key follows the citation key syntax of the Pandoc manual.
-fn crossref_keys(text: &str) -> impl Iterator<Item = (usize, &str)> {
-    text.match_indices('@').filter_map(move |(at, _)| {
-        if !may_precede_ref(text[..at].trim_end_matches('\\')) {
-            return None;
-        }
-        let rest = &text[at + 1..];
-        let word = |c: char| c.is_alphanumeric() || c == '_';
-        let mut end = 0;
-        let mut chars = rest.char_indices().peekable();
-        while let Some((index, c)) = chars.next() {
-            if word(c) {
-                end = index + c.len_utf8();
-            } else if end == 0
-                || !":.#$%&-+?<>~/".contains(c)
-                || !chars.peek().is_some_and(|&(_, next)| word(next))
-            {
-                break;
-            }
-        }
-        let key = &rest[..end];
-        crate::util::crossref_target(key).map(|_| (at, key))
-    })
-}
-
-fn may_precede_ref(before: &str) -> bool {
-    let mut chars = before.chars().rev();
-    match chars.next() {
+fn crossref_key(text: &str, at: usize) -> Option<&str> {
+    let mut before = text[..at].trim_end_matches('\\').chars().rev();
+    let ends_word = match before.next() {
         None => true,
-        Some('-') => chars
+        Some('-') => before
             .next()
             .is_none_or(|c| c.is_whitespace() || "[({;".contains(c)),
-        Some('\'') => !chars.next().is_some_and(char::is_alphanumeric),
-        Some(c) => c.is_whitespace() || "([{<\";“‘（【「『«".contains(c),
+        Some('\'') => !before.next().is_some_and(char::is_alphanumeric),
+        Some(c) => c.is_whitespace() || "*_([{<\";“‘（【「『«".contains(c),
+    };
+    if !ends_word {
+        return None;
     }
+    let rest = &text[at + 1..];
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    let mut end = 0;
+    let mut chars = rest.char_indices().peekable();
+    while let Some((index, c)) = chars.next() {
+        if word(c) {
+            end = index + c.len_utf8();
+        } else if end == 0
+            || !":.#$%&-+?<>~/".contains(c)
+            || !chars.peek().is_some_and(|&(_, next)| word(next))
+        {
+            break;
+        }
+    }
+    let key = &rest[..end];
+    crate::util::crossref_target(key).map(|_| key)
 }
 
 /// Maps a span of the reader input to a span of a file of the source map.

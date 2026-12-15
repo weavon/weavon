@@ -409,7 +409,7 @@ pub struct DataConfig {
     /// Live DOCX fields (`docx-live-fields`).
     pub docx_live_fields: Option<bool>,
     /// The levels of the lint rules (`lint.rules`).
-    pub lint_rules: BTreeMap<String, RuleLevel>,
+    pub lint_rules: Vec<(String, RuleLevel)>,
     /// The line width (`columns`).
     pub columns: Option<usize>,
     /// The line wrapping (`wrap`).

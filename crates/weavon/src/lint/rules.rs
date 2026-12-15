@@ -6,12 +6,8 @@ use weavon_core::{ByteSpan, Context, Diagnostic, FileId, PathKind};
 
 use crate::util::{crossref_target, has_scheme, join_path, percent_decode};
 
-use super::{Facts, LintOptions, crossref_keys};
-
-enum KeyInSource {
-    OnlyEscaped,
-    First(Option<ByteSpan>),
-}
+use super::markup::{Markup, front_matter_end};
+use super::{Facts, LintOptions, crossref_key};
 
 pub(super) struct Linter<'a> {
     options: &'a LintOptions,
@@ -365,9 +361,9 @@ impl Linter<'_> {
                 continue;
             }
             let span = match located.get(&target) {
-                Some(KeyInSource::OnlyEscaped) if in_prose => continue,
-                Some(KeyInSource::First(span)) => *span,
-                _ => None,
+                Some(&start) => self.span(start, start + 1 + target.len()),
+                None if in_prose && self.source.is_some() => continue,
+                None => None,
             };
             let diagnostic =
                 Diagnostic::warning("W008", format!("the cross-reference @{} has no target", id))
@@ -380,7 +376,7 @@ impl Linter<'_> {
         }
     }
 
-    fn locate_crossrefs(&self, literals: &[ByteSpan]) -> HashMap<String, KeyInSource> {
+    fn locate_crossrefs(&self, literals: &[ByteSpan]) -> HashMap<String, usize> {
         let mut located = HashMap::new();
         let Some(source) = self.source else {
             return located;
@@ -391,20 +387,27 @@ impl Linter<'_> {
             .map(|span| (span.start as usize, span.end as usize))
             .collect();
         skip.sort_unstable();
-        skip.push((source.len(), source.len()));
-        let mut from = 0;
-        for (start, end) in skip {
-            let text = source.get(from..start).unwrap_or_default();
-            for (at, key) in crossref_keys(text) {
-                let Some((_, target)) = crossref_target(key) else {
-                    continue;
-                };
-                let found = located.entry(target).or_insert(KeyInSource::OnlyEscaped);
-                if matches!(found, KeyInSource::OnlyEscaped) && !text[..at].ends_with('\\') {
-                    *found = KeyInSource::First(self.span(from + at, from + at + 1 + key.len()));
+        let mut skip = skip.iter();
+        let mut markup = Markup::new(source);
+        let bytes = source.as_bytes();
+        let mut at = front_matter_end(source);
+        while at < bytes.len() {
+            if let Some(&(_, end)) = skip.as_slice().first().filter(|(start, _)| *start <= at) {
+                skip.next();
+                at = at.max(end);
+            } else if let Some(end) = markup.end(at) {
+                at = end;
+            } else {
+                if bytes[at] == b'@'
+                    && !is_escaped(source, at)
+                    && let Some(key) = crossref_key(source, at)
+                    && let Some((_, target)) = crossref_target(key)
+                {
+                    located.entry(target).or_insert(at);
+                    at += key.len();
                 }
+                at += 1;
             }
-            from = from.max(end);
         }
         located
     }
@@ -549,4 +552,8 @@ fn is_float_hazard(value: &str) -> bool {
 /// gives `2`.
 fn trim_float(value: &str) -> &str {
     value.trim_end_matches('0').trim_end_matches('.')
+}
+
+fn is_escaped(source: &str, at: usize) -> bool {
+    !(at - source[..at].trim_end_matches('\\').len()).is_multiple_of(2)
 }

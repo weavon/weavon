@@ -1,7 +1,5 @@
 //! Reads the values of the keys of a project file.
 
-use std::collections::BTreeMap;
-
 use weavon_core::{Error, did_you_mean};
 use weavon_yaml::{Kind, Node, Value};
 
@@ -442,11 +440,11 @@ fn apply_base(
     Ok(())
 }
 
-fn lint_rules(path: &str, key: &str, node: &Node) -> Result<BTreeMap<String, RuleLevel>> {
+fn lint_rules(path: &str, key: &str, node: &Node) -> Result<Vec<(String, RuleLevel)>> {
     let Kind::Mapping(entries) = &node.kind else {
         return Err(type_error(path, key, node, "a mapping"));
     };
-    let mut levels = BTreeMap::new();
+    let mut levels = Vec::new();
     for (name, value) in entries {
         if name.scalar_text() != Some("rules") {
             return Err(type_error(
@@ -476,7 +474,10 @@ fn lint_rules(path: &str, key: &str, node: &Node) -> Result<BTreeMap<String, Rul
                 Some("error") => RuleLevel::Error,
                 _ => return Err(type_error(path, &rule_key, level, "off, warning or error")),
             };
-            levels.insert(code, level);
+            match levels.iter_mut().find(|(known, _)| *known == code) {
+                Some(entry) => entry.1 = level,
+                None => levels.push((code, level)),
+            }
         }
     }
     Ok(levels)

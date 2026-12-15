@@ -168,8 +168,10 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         };
         crate::native::config::load(&native, false, &inputs, None, &mut weavon::NativeHost)?
     };
-    let rules = project.as_ref().map(|project| &project.config.lint_rules);
-    for (code, level) in rules.into_iter().flatten() {
+    let rules = project
+        .as_ref()
+        .map_or(&[][..], |project| &project.config.lint_rules);
+    for (code, level) in rules {
         if *level == RuleLevel::Off {
             disabled.insert(code.clone());
         }
@@ -248,14 +250,16 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
                     let name = if input == "-" { "<stdin>" } else { input };
                     sources.add_file(name, text.as_str())
                 });
-                let base_dir = parent_dir(input);
+                let base_dir = (input != "-").then(|| crate::native::config::parent_folder(input));
                 let own_keys = bibliography_meta(&loaded.doc.meta)
                     .filter(|_| !disabled.contains("W009"))
                     .map_or(Keys::NoBibliography, |meta| {
                         let span = file.map(|file| ByteSpan::new(file, 0, 0));
+                        let reach = base_dir.as_deref().map_or(Reach::Nothing, |dir| {
+                            Reach::Folder(project_root(project.as_ref(), dir))
+                        });
                         let base_dir = base_dir.as_deref().unwrap_or(".");
-                        let root = project_root(project.as_ref(), base_dir);
-                        read_keys(meta, base_dir, Some(root), span, &mut findings)
+                        read_keys(meta, base_dir, reach, span, &mut findings)
                     });
                 let options = LintOptions {
                     base_dir,
@@ -268,9 +272,9 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
                     lint_document(&loaded.doc, loaded.text.as_deref(), &options, context);
                 findings.extend(diagnostics.into_iter().map(|mut diagnostic| {
                     move_spans(&mut diagnostic, file);
-                    if rules.and_then(|rules| rules.get(diagnostic.code.as_str()))
-                        == Some(&RuleLevel::Error)
-                    {
+                    if rules.iter().any(|(code, level)| {
+                        *level == RuleLevel::Error && *code == diagnostic.code.as_str()
+                    }) {
                         diagnostic.severity = Severity::Error;
                     }
                     diagnostic
@@ -376,7 +380,7 @@ fn read_shared_keys(
                 .collect(),
         ),
     );
-    read_keys(meta, ".", None, None, findings)
+    read_keys(meta, ".", Reach::Any, None, findings)
 }
 
 fn bibliography_meta(meta: &Meta) -> Option<Meta> {
@@ -386,81 +390,124 @@ fn bibliography_meta(meta: &Meta) -> Option<Meta> {
         value => value.map_or(&[][..], std::slice::from_ref),
     }
     .iter()
-    .filter(|file| !weavon::shared::stringify_meta(file).trim().is_empty())
+    .filter(|file| has_text(file))
     .cloned()
     .collect();
     if !files.is_empty() {
         out.insert("bibliography", MetaValue::MetaList(files));
     }
     if let Some(references @ MetaValue::MetaList(items)) = meta.get("references")
-        && items
-            .iter()
-            .any(|item| matches!(item, MetaValue::MetaMap(_)))
+        && items.iter().any(|item| {
+            matches!(item, MetaValue::MetaMap(fields)
+                if fields.iter().any(|(key, id)| key.eq_ignore_ascii_case("id") && has_text(id)))
+        })
     {
         out.insert("references", references.clone());
     }
     (!out.is_empty()).then_some(out)
 }
 
+fn has_text(value: &MetaValue) -> bool {
+    matches!(
+        value,
+        MetaValue::MetaString(_) | MetaValue::MetaInlines(_) | MetaValue::MetaBlocks(_)
+    ) && !weavon::shared::stringify_meta(value).trim().is_empty()
+}
+
 fn project_root(project: Option<&Project>, dir: &str) -> PathBuf {
-    let real = |path: &str| std::fs::canonicalize(path).unwrap_or_else(|_| PathBuf::from(path));
-    if let Some(config) = project.and_then(|project| project.config.base.config_path.as_deref()) {
-        return real(&crate::native::config::parent_folder(config));
-    }
-    let dir = real(dir);
+    let real = |path: &Path| std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let dir = real(Path::new(dir));
     let home = ["HOME", "USERPROFILE"]
         .into_iter()
-        .find_map(|name| weavon::NativeHost.environment_variable(name))
-        .map(|home| real(&home));
-    dir.ancestors()
-        .take_while(|folder| Some(*folder) != home.as_deref())
-        .find(|folder| folder.join(".git").exists())
-        .unwrap_or(&dir)
-        .to_path_buf()
+        .find_map(|name| {
+            weavon::NativeHost
+                .environment_variable(name)
+                .filter(|home| !home.is_empty())
+        })
+        .map(|home| real(Path::new(&home)));
+    let temp = real(&std::env::temp_dir());
+    let holds_other_projects = |folder: &Path| {
+        folder.parent().is_none() || Some(folder) == home.as_deref() || folder == temp.as_path()
+    };
+    project
+        .filter(|project| project.trust.is_trusted())
+        .and_then(|project| project.config.base.config_path.as_deref())
+        .map(|config| real(Path::new(&crate::native::config::parent_folder(config))))
+        .filter(|folder| dir.starts_with(folder) && !holds_other_projects(folder))
+        .or_else(|| {
+            dir.ancestors()
+                .take_while(|folder| !holds_other_projects(folder))
+                .find(|folder| folder.join(".git").exists())
+                .map(Path::to_path_buf)
+        })
+        .unwrap_or(dir)
+}
+
+enum Reach {
+    Any,
+    Folder(PathBuf),
+    Nothing,
 }
 
 struct BibliographyHost {
-    confine_to: Option<PathBuf>,
+    reach: Reach,
 }
 
 impl BibliographyHost {
-    fn confine(&self, path: &str) -> std::io::Result<String> {
-        let real = std::fs::canonicalize(path)?;
-        match &self.confine_to {
-            Some(root) if !real.starts_with(root) => Err(std::io::Error::new(
-                std::io::ErrorKind::PermissionDenied,
-                "outside the project folder",
-            )),
-            _ => Ok(real.to_string_lossy().into_owned()),
+    fn confine(&self, path: &str) -> std::io::Result<PathBuf> {
+        let network_path = matches!(path.as_bytes(), [b'/' | b'\\', b'/' | b'\\', ..]);
+        match &self.reach {
+            Reach::Any => std::fs::canonicalize(path),
+            Reach::Folder(root) if !network_path => std::fs::canonicalize(path).and_then(|real| {
+                if real.starts_with(root) {
+                    Ok(real)
+                } else {
+                    Err(outside())
+                }
+            }),
+            _ => Err(outside()),
         }
     }
 }
 
+#[cold]
+#[inline(never)]
+fn outside() -> std::io::Error {
+    std::io::Error::new(
+        std::io::ErrorKind::PermissionDenied,
+        "outside the project folder",
+    )
+}
+
 impl weavon::Host for BibliographyHost {
     fn read_file_limited(&mut self, path: &str, max_bytes: usize) -> std::io::Result<Vec<u8>> {
-        weavon::NativeHost.read_regular_file(&self.confine(path)?, Some(max_bytes))
+        weavon::read_regular_nofollow_file(&self.confine(path)?, Some(max_bytes))
     }
 
     fn file_exists(&mut self, path: &str) -> bool {
-        self.confine(path)
-            .is_ok_and(|path| Path::new(&path).is_file())
+        self.confine(path).is_ok_and(|path| path.is_file())
     }
 }
 
 fn read_keys(
     meta: Meta,
     base_dir: &str,
-    confine_to: Option<PathBuf>,
+    reach: Reach,
     span: Option<ByteSpan>,
     findings: &mut Vec<Diagnostic>,
 ) -> Keys {
-    let help = confine_to.as_ref().map(|root| {
-        format!(
+    let help = match &reach {
+        Reach::Any => None,
+        Reach::Folder(root) => Some(format!(
             "the front matter can name only a regular file in the project folder {}",
             root.display()
-        )
-    });
-    let mut context = Context::new(Box::new(BibliographyHost { confine_to }));
+        )),
+        Reach::Nothing => Some(
+            "standard input has no folder, so its front matter can name no file. Use --bibliography."
+                .to_owned(),
+        ),
+    };
+    let mut context = Context::new(Box::new(BibliographyHost { reach }));
     context.set_compat_mode(CompatMode::Native);
     context.set_show_messages(false);
     context.limits.max_nesting_depth = crate::CLI_MAX_NESTING_DEPTH;
@@ -527,17 +574,6 @@ fn span_from_error_message(message: &str, text: &str, file: FileId) -> Option<By
     }
     let eof = u32::try_from(offset).ok()?;
     Some(ByteSpan::new(file, eof, eof))
-}
-
-fn parent_dir(input: &str) -> Option<String> {
-    if input == "-" {
-        return None;
-    }
-    Some(match input.rfind(['/', '\\']) {
-        Some(0) => "/".to_owned(),
-        Some(end) => input[..end].to_owned(),
-        None => ".".to_owned(),
-    })
 }
 
 enum PreparedInput {
@@ -757,7 +793,7 @@ mod tests {
     #[test]
     fn a_front_matter_names_no_network_path() {
         let host = BibliographyHost {
-            confine_to: Some(PathBuf::from("/project")),
+            reach: Reach::Folder(PathBuf::from("/project")),
         };
         for path in [r"\\attacker\share\refs.bib", "//attacker/share/refs.bib"] {
             let error = host.confine(path).expect_err(path);
@@ -767,16 +803,13 @@ mod tests {
 
     #[test]
     fn the_folder_of_a_file_at_a_root_is_the_root() {
-        assert_eq!(parent_dir("C:\\doc.md").as_deref(), Some("C:\\"));
-        assert_eq!(parent_dir("C:/doc.md").as_deref(), Some("C:/"));
-        assert_eq!(parent_dir("/doc.md").as_deref(), Some("/"));
-        assert_eq!(parent_dir("docs/doc.md").as_deref(), Some("docs"));
-        assert_eq!(parent_dir("doc.md").as_deref(), Some("."));
-        assert_eq!(parent_dir("-"), None);
-        assert_eq!(
-            crate::native::config::parent_folder("C:/weavon.yaml"),
-            "C:/"
-        );
+        use crate::native::config::parent_folder;
+        assert_eq!(parent_folder("C:/doc.md"), "C:/");
+        assert_eq!(parent_folder("/doc.md"), "/");
+        assert_eq!(parent_folder("docs/doc.md"), "docs");
+        assert_eq!(parent_folder("doc.md"), ".");
+        #[cfg(windows)]
+        assert_eq!(parent_folder("C:\\doc.md"), "C:\\");
     }
 
     #[test]

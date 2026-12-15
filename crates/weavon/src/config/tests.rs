@@ -243,18 +243,18 @@ fn lint_rules_are_data_with_a_level_for_each_rule() {
     let mut host = host(&[
         (
             "weavon.yaml",
-            "lint:\n  rules:\n    w007: off\n    W009: error\n    W001: warning\n",
+            "lint:\n  rules:\n    w007: error\n    W009: error\n    W001: warning\n    W007: off\n",
         ),
         ("code.yaml", "lint:\n  rules:\n    W999: off\n"),
         ("level.yaml", "lint:\n  rules:\n    W007: never\n"),
         ("key.yaml", "lint:\n  disable: [W007]\n"),
     ]);
     let cfg = load("weavon.yaml", None, &mut host).unwrap();
-    let expected = BTreeMap::from([
-        ("W001".to_owned(), RuleLevel::Warning),
+    let expected = [
         ("W007".to_owned(), RuleLevel::Off),
         ("W009".to_owned(), RuleLevel::Error),
-    ]);
+        ("W001".to_owned(), RuleLevel::Warning),
+    ];
     assert!(cfg.base.unknown_key_warnings.is_empty());
     assert_eq!(cfg.split().0.into_config().lint_rules, expected);
     let mut error = |path: &str| load(path, None, &mut host).unwrap_err();
