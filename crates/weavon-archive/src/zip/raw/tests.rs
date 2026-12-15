@@ -2,8 +2,8 @@ use weavon_core::CompatMode;
 
 use super::super::writer::deflate_into;
 use super::super::{
-    ArchiveLimits, ArchiveWriter, CENTRAL_SIG, DEFLATED, EOCD_SIG, HOST_UNIX, LOCAL_SIG,
-    crc32_bytes, put16, put32, put64,
+    ArchiveLimits, ArchiveOpenError, ArchiveWriter, CENTRAL_SIG, DEFLATED, EOCD_SIG, HOST_UNIX,
+    LOCAL_SIG, Malformed, crc32_bytes, put16, put32, put64,
 };
 use super::*;
 
@@ -24,6 +24,7 @@ struct Spec<'a> {
     /// 8-byte sizes.
     local_zip64: bool,
     central_zip64: bool,
+    central_version_needed: u16,
     declared_size: Option<u64>,
 }
 
@@ -35,6 +36,7 @@ fn spec<'a>(name: &'a str, payload: &'a [u8]) -> Spec<'a> {
         descriptor: Descriptor::None,
         local_zip64: false,
         central_zip64: false,
+        central_version_needed: 45,
         declared_size: None,
     }
 }
@@ -96,7 +98,14 @@ fn build(prefix: &[u8], entries: &[Spec<'_>]) -> Vec<u8> {
             }
         }
         put32(&mut central, CENTRAL_SIG);
-        for value in [HOST_UNIX | 45, 45, flags, method, 0, 33] {
+        for value in [
+            HOST_UNIX | 45,
+            entry.central_version_needed,
+            flags,
+            method,
+            0,
+            33,
+        ] {
             put16(&mut central, value);
         }
         let central_size = if size_zip64 { u32::MAX } else { size as u32 };
@@ -272,6 +281,36 @@ fn a_copy_writes_the_new_offset_into_a_zip64_extra_field() {
     let far = 1 << 33;
     let patched = second.central_header_at(far).unwrap();
     assert_eq!(&patched[patched.len() - 8..], &far.to_le_bytes());
+}
+
+#[test]
+fn only_native_mode_reads_a_local_header_offset_from_the_zip64_extra_field() {
+    // The oracle refuses a central version needed above 2.0 before it looks
+    // for the data.
+    let entries = [
+        spec("first.txt", b"first"),
+        Spec {
+            central_zip64: true,
+            ..spec("second.txt", b"second")
+        },
+    ]
+    .map(|entry| Spec {
+        central_version_needed: 20,
+        ..entry
+    });
+    let bytes = build(b"", &entries);
+    assert_eq!(
+        open(&bytes).read("second.txt").unwrap().as_deref(),
+        Some(&b"second"[..])
+    );
+    let compat =
+        Archive::open_in_mode(&bytes, ArchiveLimits::default(), CompatMode::Pandoc3_14).err();
+    assert_eq!(
+        compat,
+        Some(ArchiveOpenError::Malformed(Malformed::NoDataAtOffset(
+            SENTINEL32
+        )))
+    );
 }
 
 fn read_central(header: &[u8]) -> (u64, u64, Vec<u8>) {
