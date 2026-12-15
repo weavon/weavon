@@ -141,7 +141,7 @@ fn locate(address: &str) -> Result<Locator, ToolError> {
         })
 }
 
-fn upper_token_estimate(text: &str) -> usize {
+pub(super) fn upper_token_estimate(text: &str) -> usize {
     let mut words_and_marks = 0;
     let mut in_word = false;
     for c in text.chars() {

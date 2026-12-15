@@ -677,17 +677,6 @@ mod tests {
         })
         .unwrap();
 
-        let list = server
-            .handle(br#"{"jsonrpc":"2.0","id":10,"method":"tools/list"}"#)
-            .unwrap();
-        let rc_pos = list.find(r#""name":"resolve_citations""#).unwrap();
-        let rc_schema = &list[rc_pos..];
-        assert!(
-            rc_schema.contains(r#""path":{"type":"string"}"#),
-            "{rc_schema}"
-        );
-        assert!(rc_schema.contains(r#""required":[]"#), "{rc_schema}");
-
         let ok = call(
             &server,
             "resolve_citations",

@@ -536,7 +536,7 @@ mod tests {
     }
 
     #[test]
-    fn initializes_and_lists_eight_tools() {
+    fn initializes_and_lists_six_tools() {
         let server = McpServer::new(McpConfig::default()).unwrap();
         let init = server
             .handle(br#"{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-03-26"}}"#)
@@ -550,7 +550,7 @@ mod tests {
         let list = server
             .handle(br#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#)
             .unwrap();
-        assert_eq!(list.matches(r#""inputSchema""#).count(), 8);
+        assert_eq!(list.matches(r#""inputSchema""#).count(), 6);
         assert!(
             server
                 .handle(br#"{"jsonrpc":"2.0","id":3,"method":"nope"}"#)

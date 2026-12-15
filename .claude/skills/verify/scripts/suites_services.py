@@ -213,7 +213,7 @@ def suite_mcp(paths: dict[str, Path | None], work_dir: Path, evidence_dir: Path)
         ev_stdio = rec.save_text("stdio-transcript.json", json.dumps(transcript, indent=2))
         ok_stdio = (
             r_init.get("result", {}).get("protocolVersion") == "2025-03-26"
-            and set(["convert", "extract", "chunk", "diff", "lint", "inspect", "fmt"]).issubset(set(tool_names))
+            and tool_names == ["find", "inspect", "read", "edit", "check", "convert"]
             and "<em>mcp</em>" in conv_text
             and "W001" in lint_text
         )
