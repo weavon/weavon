@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use weavon_core::Limits;
 
@@ -10,9 +10,9 @@ use vega::vega_lite;
 
 mod vega;
 
-const JSON_VALUES_PER_CELL: usize = 4;
+const VALUES_PER_CELL: usize = 4;
 
-const JSON_METADATA_VALUES: usize = 4096;
+const METADATA_VALUES: usize = 4096;
 
 const NAMED_COLORS: &[(&str, [u8; 3])] = &[
     ("black", [0x00, 0x00, 0x00]),
@@ -58,14 +58,14 @@ impl ChartSpec {
         if text.is_empty() {
             return Err(ChartError::parse("The chart block is empty"));
         }
+        let max_values = limits
+            .max_table_cells
+            .saturating_mul(VALUES_PER_CELL)
+            .saturating_add(METADATA_VALUES);
         let root = if text.starts_with('{') {
-            let max_values = limits
-                .max_table_cells
-                .saturating_mul(JSON_VALUES_PER_CELL)
-                .saturating_add(JSON_METADATA_VALUES);
             from_json(text, max_values)?
         } else {
-            from_yaml(text)?
+            from_yaml(text, max_values)?
         };
         if root.as_map().is_none() {
             return Err(ChartError::parse("The chart block is not a mapping"));
@@ -244,7 +244,7 @@ fn block(root: &Val) -> Result<ChartSpec, ChartError> {
     )?;
     spec.legend = block_legend(root.get("legend"))?;
     spec.grouping = block_grouping(root, kind)?;
-    let labels = match root.get("labels") {
+    let mut labels = match root.get("labels") {
         Some(value) => Some(
             seq(value, "labels")?
                 .iter()
@@ -253,25 +253,21 @@ fn block(root: &Val) -> Result<ChartSpec, ChartError> {
         ),
         None => None,
     };
-    let data = block_data(root, kind)?;
-    spec.series = data.series;
-    if kind.is_categorical() {
-        let count = spec
-            .series
-            .iter()
-            .map(|series| series.values.len())
-            .max()
-            .unwrap_or(0);
-        spec.categories = labels
-            .or(data.labels)
-            .unwrap_or_else(|| (1..=count).map(|n| n.to_string()).collect());
-    }
+    spec.series = block_data(root, kind, &mut labels)?;
+    spec.categories = match labels {
+        Some(labels) => labels,
+        None if kind.is_categorical() => {
+            let count = spec
+                .series
+                .iter()
+                .map(|series| series.values.len())
+                .max()
+                .unwrap_or(0);
+            (1..=count).map(|n| n.to_string()).collect()
+        }
+        None => Vec::new(),
+    };
     Ok(spec)
-}
-
-struct Data {
-    series: Vec<ChartSeries>,
-    labels: Option<Vec<String>>,
 }
 
 struct Points {
@@ -375,14 +371,29 @@ fn x_y_series(
     Ok((series, Vec::new()))
 }
 
-fn first_labels(found: &mut Option<Vec<String>>, labels: Vec<String>) {
-    if found.is_none() && !labels.is_empty() {
-        *found = Some(labels);
+fn join_labels(
+    known: &mut Option<Vec<String>>,
+    labels: Vec<String>,
+    series: &str,
+) -> Result<(), ChartError> {
+    match known {
+        _ if labels.is_empty() => Ok(()),
+        None => {
+            *known = Some(labels);
+            Ok(())
+        }
+        Some(known) if *known == labels => Ok(()),
+        Some(_) => Err(ChartError::invalid(format!(
+            "The series {series} has other categories than the chart"
+        ))),
     }
 }
 
-fn block_data(root: &Val, kind: ChartKind) -> Result<Data, ChartError> {
-    let mut labels = None;
+fn block_data(
+    root: &Val,
+    kind: ChartKind,
+    labels: &mut Option<Vec<String>>,
+) -> Result<Vec<ChartSeries>, ChartError> {
     let root_name = |default: &str| -> Result<String, ChartError> {
         Ok(optional_text(root.get("name"), "series name")?.unwrap_or_else(|| default.to_owned()))
     };
@@ -394,7 +405,7 @@ fn block_data(root: &Val, kind: ChartKind) -> Result<Data, ChartError> {
                     let default = format!("Series {}", at + 1);
                     if item.as_seq().is_some() {
                         let mut points = points(item, kind, &default)?;
-                        first_labels(&mut labels, std::mem::take(&mut points.labels));
+                        join_labels(labels, std::mem::take(&mut points.labels), &default)?;
                         series.push(series_of(default, points, kind));
                         continue;
                     }
@@ -409,7 +420,7 @@ fn block_data(root: &Val, kind: ChartKind) -> Result<Data, ChartError> {
                     let color = color(item.get("color"))?;
                     let mut one = if let (Some(xs), Some(ys)) = (item.get("x"), item.get("y")) {
                         let (one, found) = x_y_series(name, xs, ys, kind)?;
-                        first_labels(&mut labels, found);
+                        join_labels(labels, found, &one.name)?;
                         one
                     } else {
                         let values =
@@ -417,7 +428,7 @@ fn block_data(root: &Val, kind: ChartKind) -> Result<Data, ChartError> {
                                 ChartError::invalid(format!("The series {name} has no values"))
                             })?;
                         let mut points = points(values, kind, &name)?;
-                        first_labels(&mut labels, std::mem::take(&mut points.labels));
+                        join_labels(labels, std::mem::take(&mut points.labels), &name)?;
                         series_of(name, points, kind)
                     };
                     one.color_rgb = color;
@@ -427,7 +438,7 @@ fn block_data(root: &Val, kind: ChartKind) -> Result<Data, ChartError> {
             Val::Map(entries) => {
                 for (name, values) in entries {
                     let mut points = points(values, kind, name)?;
-                    first_labels(&mut labels, std::mem::take(&mut points.labels));
+                    join_labels(labels, std::mem::take(&mut points.labels), name)?;
                     series.push(series_of(name.clone(), points, kind));
                 }
             }
@@ -437,16 +448,13 @@ fn block_data(root: &Val, kind: ChartKind) -> Result<Data, ChartError> {
                 ));
             }
         }
-        return Ok(Data { series, labels });
+        return Ok(series);
     }
     if let (Some(xs @ Val::Seq(_)), Some(ys @ Val::Seq(_))) = (root.get("x"), root.get("y")) {
         let (mut one, found) = x_y_series(root_name("Series 1")?, xs, ys, kind)?;
         one.color_rgb = color(root.get("color"))?;
-        first_labels(&mut labels, found);
-        return Ok(Data {
-            series: vec![one],
-            labels,
-        });
+        join_labels(labels, found, &one.name)?;
+        return Ok(vec![one]);
     }
     let Some(data) = root.get("data") else {
         return Err(ChartError::parse(
@@ -471,10 +479,10 @@ fn block_data(root: &Val, kind: ChartKind) -> Result<Data, ChartError> {
             );
         }
         one.color_rgb = color(root.get("color"))?;
-        return Ok(Data {
-            series: vec![one],
-            labels: kind.is_categorical().then_some(keys),
-        });
+        if kind.is_categorical() {
+            join_labels(labels, keys, &one.name)?;
+        }
+        return Ok(vec![one]);
     }
     let rows = seq(data, "data")?;
     let scatter_points = |row: &Val| {
@@ -485,20 +493,23 @@ fn block_data(root: &Val, kind: ChartKind) -> Result<Data, ChartError> {
     if rows.first().is_some_and(|row| row.as_map().is_some())
         && !(kind == ChartKind::Scatter && rows.iter().all(scatter_points))
     {
-        return row_objects(root, rows, kind);
+        return row_objects(root, rows, kind, labels);
     }
     let name = root_name("Series 1")?;
     let mut points = points(data, kind, &name)?;
-    first_labels(&mut labels, std::mem::take(&mut points.labels));
+    join_labels(labels, std::mem::take(&mut points.labels), &name)?;
     let mut one = series_of(name, points, kind);
     one.color_rgb = color(root.get("color"))?;
-    Ok(Data {
-        series: vec![one],
-        labels,
-    })
+    Ok(vec![one])
 }
 
-fn row_objects(root: &Val, rows: &[Val], kind: ChartKind) -> Result<Data, ChartError> {
+fn row_objects(
+    root: &Val,
+    rows: &[Val],
+    kind: ChartKind,
+    labels: &mut Option<Vec<String>>,
+) -> Result<Vec<ChartSeries>, ChartError> {
+    let mut maps = Vec::with_capacity(rows.len());
     let mut keys: Vec<&str> = Vec::new();
     let mut known: HashSet<&str> = HashSet::new();
     for row in rows {
@@ -510,6 +521,7 @@ fn row_objects(root: &Val, rows: &[Val], kind: ChartKind) -> Result<Data, ChartE
                 keys.push(key);
             }
         }
+        maps.push(entries);
     }
     let x_column = match root.get_any(&["x", "x_column", "x-column"]) {
         Some(value) => text_of(value, "x column")?,
@@ -536,39 +548,64 @@ fn row_objects(root: &Val, rows: &[Val], kind: ChartKind) -> Result<Data, ChartE
             y_columns.len()
         )));
     }
+    let mut series_of_column: HashMap<&str, usize> = HashMap::with_capacity(y_columns.len());
+    for (at, column) in y_columns.iter().enumerate() {
+        if series_of_column.insert(column, at).is_some() {
+            return Err(ChartError::invalid(format!(
+                "The y columns name {column} twice"
+            )));
+        }
+    }
     let missing = |row: usize, column: &str| {
         ChartError::invalid(format!("The data row {row} has no value for {column}"))
     };
-    let mut labels = Vec::new();
+    let mut row_labels = Vec::new();
     let mut xs = Vec::new();
-    for (at, row) in rows.iter().enumerate() {
-        let x = row
-            .get(&x_column)
-            .ok_or_else(|| missing(at + 1, &x_column))?;
+    let mut values = vec![Vec::with_capacity(maps.len()); y_columns.len()];
+    for (at, entries) in maps.iter().enumerate() {
+        let row = at + 1;
+        let mut x = None;
+        let mut found = 0;
+        for (key, value) in entries.iter() {
+            if *key == x_column {
+                x = Some(value);
+            }
+            if let Some(list) = series_of_column
+                .get(key.as_str())
+                .and_then(|&series| values.get_mut(series))
+            {
+                list.push(number(value, key, row)?);
+                found += 1;
+            }
+        }
+        let x = x.ok_or_else(|| missing(row, &x_column))?;
         if kind.is_categorical() {
-            labels.push(text_of(x, "label")?);
+            row_labels.push(text_of(x, "label")?);
         } else {
-            xs.push(number(x, &x_column, at + 1)?);
+            xs.push(number(x, &x_column, row)?);
+        }
+        if found < y_columns.len() {
+            let column = values
+                .iter()
+                .zip(&y_columns)
+                .find(|(list, _)| list.len() < row)
+                .map_or("", |(_, column)| column.as_str());
+            return Err(missing(row, column));
         }
     }
-    let mut series = Vec::new();
-    for column in y_columns {
-        let values = rows
-            .iter()
-            .enumerate()
-            .map(|(at, row)| {
-                let value = row.get(&column).ok_or_else(|| missing(at + 1, &column))?;
-                number(value, &column, at + 1)
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        let mut one = ChartSeries::new(column, values);
-        if !kind.is_categorical() {
-            one.x_values = Some(xs.clone());
-        }
-        series.push(one);
+    if kind.is_categorical() {
+        let first = y_columns.first().map_or("", String::as_str);
+        join_labels(labels, row_labels, first)?;
     }
-    Ok(Data {
-        series,
-        labels: kind.is_categorical().then_some(labels),
-    })
+    Ok(y_columns
+        .into_iter()
+        .zip(values)
+        .map(|(column, values)| {
+            let mut one = ChartSeries::new(column, values);
+            if !kind.is_categorical() {
+                one.x_values = Some(xs.clone());
+            }
+            one
+        })
+        .collect())
 }

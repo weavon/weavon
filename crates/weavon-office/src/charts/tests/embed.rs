@@ -1,16 +1,17 @@
 use std::num::NonZeroU32;
 
 use weavon_archive::zip::{ArchiveLimits, ArchiveOverlay};
-use weavon_core::Limits;
-use weavon_core::locator::{Cell, ColNo, PageNo, RowNo};
+use weavon_core::locator::{Cell, ColNo, Locator, PageNo, RowNo};
+use weavon_core::revision::EditChange;
+use weavon_core::{Context, Limits};
 
 use super::{
     check_formulas, child, embedded_workbook, entry_text, names, read_chart, sales_spec,
     sheet_cells, two_sheet_workbook, two_slide_deck, xml,
 };
-use crate::SheetValue;
-use crate::charts::{ChartFrame, embed_pptx_chart, embed_xlsx_chart};
-use crate::edit::EditOptions;
+use crate::charts::{ChartFrame, ChartSpec, embed_pptx_chart, embed_xlsx_chart};
+use crate::edit::{CellTarget, CellValue, EditOptions, XlsxEdit, edit_xlsx};
+use crate::{SheetValue, extract_sheet_values};
 
 fn at(col: u16, row: u32) -> Cell {
     Cell {
@@ -279,4 +280,245 @@ fn a_series_color_becomes_a_fill() {
     let bytes = crate::charts::build_xlsx_with_chart(&spec, "Colors", &Limits::default()).unwrap();
     let chart = entry_text(&bytes, "xl/charts/chart1.xml");
     assert_eq!(chart.matches(r#"<a:srgbClr val="2563EB"/>"#).count(), 1);
+}
+
+fn with_part(bytes: &[u8], name: &str, text: &str) -> Vec<u8> {
+    let mut overlay = ArchiveOverlay::open(bytes, ArchiveLimits::default()).unwrap();
+    if overlay.part(name).unwrap().is_some() {
+        overlay.replace(name, text.as_bytes().to_vec()).unwrap();
+    } else {
+        overlay.add(name, text.as_bytes().to_vec()).unwrap();
+    }
+    overlay.write().unwrap().bytes
+}
+
+fn relationship_ids(bytes: &[u8], rels: &str) -> Vec<String> {
+    xml(&entry_text(bytes, rels))
+        .children_local("Relationship")
+        .map(|rel| rel.attr_unqualified("Id").unwrap().to_owned())
+        .collect()
+}
+
+const MC: &str = r#"xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main""#;
+
+#[test]
+fn a_drawing_goes_before_controls_in_alternate_content() {
+    let book = two_sheet_workbook(false);
+    let sheet = entry_text(&book, "xl/worksheets/sheet2.xml").replace(
+        "<extLst>",
+        &format!(
+            r#"<mc:AlternateContent {MC}><mc:Choice Requires="x14"><controls><control shapeId="1025" name="Button 1"/></controls></mc:Choice></mc:AlternateContent><extLst>"#
+        ),
+    );
+    let book = with_part(&book, "xl/worksheets/sheet2.xml", &sheet);
+    let options = EditOptions::new("book.xlsx");
+    let outcome = embed_xlsx_chart(&book, "Data", at(3, 3), &sales_spec(), &options).unwrap();
+    let sheet = entry_text(outcome.bytes(), "xl/worksheets/sheet2.xml");
+    assert_eq!(sheet.matches("<drawing ").count(), 1);
+    assert!(sheet.find("<drawing ").unwrap() < sheet.find("<mc:AlternateContent").unwrap());
+}
+
+#[test]
+fn a_drawing_in_alternate_content_takes_the_next_chart() {
+    let options = EditOptions::new("book.xlsx");
+    let first = embed_xlsx_chart(
+        &two_sheet_workbook(false),
+        "Data",
+        at(3, 3),
+        &sales_spec(),
+        &options,
+    )
+    .unwrap()
+    .into_bytes();
+    let sheet = entry_text(&first, "xl/worksheets/sheet2.xml");
+    let start = sheet.find("<drawing ").unwrap();
+    let end = start + sheet[start..].find("/>").unwrap() + 2;
+    let wrapped = format!(
+        r#"{}<mc:AlternateContent {MC}><mc:Choice Requires="x14">{}</mc:Choice></mc:AlternateContent>{}"#,
+        &sheet[..start],
+        &sheet[start..end],
+        &sheet[end..]
+    );
+    let first = with_part(&first, "xl/worksheets/sheet2.xml", &wrapped);
+    let outcome = embed_xlsx_chart(&first, "Data", at(3, 20), &sales_spec(), &options).unwrap();
+    assert!(
+        !outcome
+            .touched_parts()
+            .iter()
+            .any(|part| part.contains("drawing2"))
+    );
+    let bytes = outcome.bytes();
+    assert_eq!(
+        entry_text(bytes, "xl/worksheets/sheet2.xml")
+            .matches("<drawing ")
+            .count(),
+        1
+    );
+    let drawing = xml(&entry_text(bytes, "xl/drawings/drawing1.xml"));
+    assert_eq!(drawing.children_local("twoCellAnchor").count(), 2);
+    check_formulas(
+        &read_chart(&entry_text(bytes, "xl/charts/chart2.xml")),
+        bytes,
+        "Data",
+    );
+}
+
+#[test]
+fn an_orphan_relationship_part_keeps_its_part_number_taken() {
+    let orphan = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart" Target="../charts/chart9.xml"/></Relationships>"#;
+    let deck = with_part(
+        &two_slide_deck(),
+        "ppt/charts/_rels/chart1.xml.rels",
+        orphan,
+    );
+    let options = EditOptions::new("deck.pptx");
+    let outcome = embed_pptx_chart(&deck, page(1), None, &sales_spec(), &options).unwrap();
+    let bytes = outcome.bytes();
+    assert_eq!(
+        relationship_ids(bytes, "ppt/charts/_rels/chart2.xml.rels"),
+        ["rId1"]
+    );
+    assert_eq!(
+        relationship_ids(bytes, "ppt/charts/_rels/chart1.xml.rels"),
+        ["rId1"]
+    );
+    check_formulas(
+        &read_chart(&entry_text(bytes, "ppt/charts/chart2.xml")),
+        &embedded_workbook(bytes, "ppt/charts/chart2.xml"),
+        "Sheet1",
+    );
+
+    let book = with_part(
+        &two_sheet_workbook(false),
+        "xl/drawings/_rels/drawing1.xml.rels",
+        orphan,
+    );
+    let options = EditOptions::new("book.xlsx");
+    let outcome = embed_xlsx_chart(&book, "Data", at(3, 3), &sales_spec(), &options).unwrap();
+    assert_eq!(
+        relationship_ids(outcome.bytes(), "xl/drawings/_rels/drawing2.xml.rels"),
+        ["rId1"]
+    );
+}
+
+#[test]
+fn a_chart_on_a_slide_is_a_change_of_the_slide() {
+    let deck = two_slide_deck();
+    let options = EditOptions::new("deck.pptx");
+    let outcome = embed_pptx_chart(&deck, page(2), None, &sales_spec(), &options).unwrap();
+    match outcome.receipt().changes.as_slice() {
+        [
+            EditChange::Replaced {
+                locator,
+                before,
+                after,
+            },
+        ] => {
+            assert_eq!(locator.to_string(), "deck.pptx#p2");
+            assert_ne!(before, after);
+        }
+        other => panic!("the receipt has {other:?}"),
+    }
+}
+
+#[test]
+fn a_worksheet_drawing_must_be_transitional_spreadsheet_drawing_ml() {
+    let options = EditOptions::new("book.xlsx");
+    let first = embed_xlsx_chart(
+        &two_sheet_workbook(false),
+        "Data",
+        at(3, 3),
+        &sales_spec(),
+        &options,
+    )
+    .unwrap()
+    .into_bytes();
+    let drawing = entry_text(&first, "xl/drawings/drawing1.xml");
+    let transitional = "http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing";
+    for other in [
+        "http://purl.oclc.org/ooxml/drawingml/spreadsheetDrawing",
+        "urn:example:drawing",
+    ] {
+        assert!(drawing.contains(transitional));
+        let book = with_part(
+            &first,
+            "xl/drawings/drawing1.xml",
+            &drawing.replace(transitional, other),
+        );
+        let error =
+            embed_xlsx_chart(&book, "Data", at(3, 20), &sales_spec(), &options).unwrap_err();
+        assert_eq!(error.code(), "E_PARSE", "{other}");
+    }
+}
+
+fn window(bytes: &[u8], sheet: &str, area: (usize, usize, usize, usize)) -> Vec<Vec<SheetValue>> {
+    extract_sheet_values(
+        bytes,
+        Some(sheet),
+        Some(area),
+        None,
+        None,
+        &mut Context::pure(),
+    )
+    .unwrap()
+    .rows
+}
+
+fn quarters(count: usize) -> ChartSpec {
+    let mut spec = sales_spec();
+    spec.categories = (1..=count).map(|n| format!("Q{n}")).collect();
+    for series in &mut spec.series {
+        series.values = (1..=count).map(|n| n as f64).collect();
+    }
+    spec
+}
+
+#[test]
+fn a_chart_far_from_the_first_cell_of_a_sheet_verifies() {
+    for limits in [Limits::default(), Limits::restricted()] {
+        let options = EditOptions::new("book.xlsx").with_limits(limits);
+        let book = two_sheet_workbook(false);
+        let low = embed_xlsx_chart(&book, "Data", at(3, 100_000), &sales_spec(), &options)
+            .unwrap()
+            .into_bytes();
+        let chart = read_chart(&entry_text(&low, "xl/charts/chart1.xml"));
+        assert_eq!(chart.series[0].name_ref, "Data!$D$100000");
+        assert_eq!(
+            window(&low, "Data", (100_000, 3, 100_003, 5))[3],
+            [
+                SheetValue::String("Q3".to_owned()),
+                SheetValue::Number("30".to_owned()),
+                SheetValue::Number("25".to_owned()),
+            ]
+        );
+        assert_eq!(
+            window(&low, "Data", (1, 1, 1, 1))[0][0],
+            SheetValue::String("Title".to_owned())
+        );
+
+        let wide = embed_xlsx_chart(&book, "Data", at(16_382, 1), &quarters(15), &options)
+            .unwrap()
+            .into_bytes();
+        let chart = read_chart(&entry_text(&wide, "xl/charts/chart1.xml"));
+        assert_eq!(chart.series[1].name_ref, "Data!$XFD$1");
+        assert_eq!(
+            window(&wide, "Data", (16, 16_382, 16, 16_384))[0],
+            [
+                SheetValue::String("Q15".to_owned()),
+                SheetValue::Number("15".to_owned()),
+                SheetValue::Number("15".to_owned()),
+            ]
+        );
+
+        let cell: Locator = "book.xlsx#Data/C100000:C100000".parse().unwrap();
+        let edit = XlsxEdit::SetCells {
+            target: CellTarget::Part(cell.part().clone()),
+            values: vec![vec![CellValue::Number(7.0)]],
+        };
+        let sparse = edit_xlsx(&book, &edit, &options).unwrap();
+        assert_eq!(
+            window(sparse.bytes(), "Data", (100_000, 3, 100_000, 3))[0],
+            [SheetValue::Number("7".to_owned())]
+        );
+    }
 }

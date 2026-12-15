@@ -6,6 +6,7 @@ use weavon_core::{Context, Limits};
 use crate::{SheetValue, extract_sheet_values};
 
 mod cases;
+mod chart_part;
 mod embed;
 mod errors;
 mod scale;

@@ -18,7 +18,7 @@
 //! `E_ADDRESS_STALE`.
 
 mod fill;
-mod markup;
+pub(crate) mod markup;
 mod opc;
 pub(crate) mod pptx;
 mod session;

@@ -50,3 +50,80 @@ fn a_row_with_many_columns_is_a_limit_error() {
     );
     assert_eq!(parse(&input).unwrap_err(), "E_LIMIT");
 }
+
+#[test]
+fn yaml_values_count_against_the_value_limit_of_json() {
+    let limits = Limits {
+        max_table_cells: 1_000,
+        ..Limits::default()
+    };
+    let code = |input: &str| ChartSpec::parse_block(input, &limits).map_err(|error| error.code());
+    let zeros = |count: usize| vec!["0"; count].join(",");
+    let keys: Vec<String> = (0..20_000).map(|n| format!("k{n}: 0")).collect();
+    let chart = "type: bar\nlabels: [a]\nseries: [[1]]";
+    for input in [
+        format!(
+            "# a comment\n{{\"type\":\"bar\",\"labels\":[\"a\"],\"series\":[[1]],\"extra\":[{}]}}",
+            zeros(20_000)
+        ),
+        format!("{chart}\nextra: [{}]", zeros(20_000)),
+        format!("{chart}\nextra: {{{}}}", keys.join(", ")),
+        format!("{chart}\nextra:\n{}", vec!["  - 0"; 20_000].join("\n")),
+        format!("{chart}\nextra:\n  {}", keys.join("\n  ")),
+    ] {
+        assert_eq!(code(&input).unwrap_err(), "E_LIMIT", "{}", &input[..40]);
+    }
+    assert!(code(&format!("{chart}\nextra: [{}]", zeros(5_000))).is_ok());
+    let large = format!(
+        "# a comment\n{{\"type\":\"bar\",\"extra\":[{}]}}",
+        zeros(1_000_000)
+    );
+    assert_eq!(parse(&large).unwrap_err(), "E_LIMIT");
+}
+
+#[test]
+fn row_objects_with_many_series_and_columns_keep_each_value() {
+    let series = 255;
+    let rows = 700;
+    let unused = 800;
+    let y: Vec<String> = (0..series).map(|n| format!(r#""s{n}""#)).collect();
+    let data: Vec<String> = (0..rows)
+        .map(|row| {
+            let cells: Vec<String> = (0..unused)
+                .map(|n| format!(r#""u{n}":0"#))
+                .chain(
+                    (0..series)
+                        .rev()
+                        .map(|n| format!(r#""s{n}":{}"#, row * 1000 + n)),
+                )
+                .collect();
+            format!(r#"{{"k":"r{row}",{}}}"#, cells.join(","))
+        })
+        .collect();
+    let input = format!(
+        r#"{{"type":"column","x":"k","y":[{}],"data":[{}]}}"#,
+        y.join(","),
+        data.join(",")
+    );
+    let started = std::time::Instant::now();
+    let spec = parse(&input).unwrap();
+    let elapsed = started.elapsed();
+    assert_eq!(spec.series.len(), series);
+    assert_eq!(spec.categories.len(), rows);
+    assert_eq!(spec.categories[rows - 1], format!("r{}", rows - 1));
+    assert_eq!(spec.series[254].name, "s254");
+    assert_eq!(spec.series[254].values[699], 699_254.0);
+    assert_eq!(spec.series[3].values[2], 2_003.0);
+    if std::env::var_os("WEAVON_TIMING").is_some() {
+        assert!(
+            elapsed.as_secs() < 5,
+            "255 series of 700 rows took {elapsed:?}"
+        );
+    }
+}
+
+#[test]
+fn a_y_column_named_twice_is_an_invalid_value() {
+    let input = r#"{"type":"column","x":"k","y":["v","v"],"data":[{"k":"a","v":1}]}"#;
+    assert_eq!(parse(input).unwrap_err(), "E_INVALID_VALUE");
+}

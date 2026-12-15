@@ -8,11 +8,11 @@ use crate::charts::xml;
 use crate::edit::markup;
 use crate::edit::opc::{ContentTypes, Rels, free_number, next_shape_id, refuse_strict};
 use crate::edit::session::{Parts, Session, archive_error};
-use crate::edit::tree::Vocab;
+use crate::edit::tree::{Tree, Vocab};
 use crate::edit::types::{
     EditError, EditOptions, EditOutcome, EditResult, invalid_value, parse_error, verify_failed,
 };
-use crate::xlsx::XlsxReader;
+use crate::xlsx::read_without_tables;
 
 /// The children of `worksheet` that come after `drawing`, in schema order.
 const AFTER_DRAWING: &[&str] = &[
@@ -125,7 +125,7 @@ fn embed(
     let types_bytes = markup::apply(&types.part.bytes, vec![types.add(&new_parts)])?;
     parts.replace(&types.part, types_bytes)?;
     let sheet_path = sheet.path;
-    session.finish(&XlsxReader, bytes, |output, limits| {
+    session.finish(read_without_tables, bytes, |output, limits| {
         check_cells(output, limits, &[written])?;
         check_chart(output, limits, &sheet_path, &drawing, &chart)
     })
@@ -141,7 +141,7 @@ fn attach(
     let part = parts.xml(sheet)?;
     let tree = part.tree();
     let sheet_rels = Rels::load(parts, sheet)?;
-    if let Some(node) = tree.child(0, Vocab::Spreadsheet, "drawing") {
+    if let Some(node) = sheet_drawing(&tree) {
         let path = tree
             .rel_id(node)
             .and_then(|id| sheet_rels.get(id))
@@ -149,7 +149,11 @@ fn attach(
             .ok_or_else(|| parse_error(format!("The drawing of {sheet} has no relationship")))?;
         let drawing = parts.xml(&path)?;
         let drawing_tree = drawing.tree();
-        if drawing_tree.local(0) != "wsDr" {
+        let is_drawing = drawing_tree.el(0).is_some_and(|root| {
+            root.name.local.as_str() == "wsDr"
+                && root.name.ns.as_deref() == Some(xml::SHEET_DRAWING_NS)
+        });
+        if !is_drawing {
             return Err(parse_error(format!(
                 "The part {path} is not a worksheet drawing"
             )));
@@ -180,7 +184,9 @@ fn attach(
     )
     .into_bytes();
     let later = tree.children(0).find(|&child| {
-        tree.vocab(child) == Vocab::Spreadsheet && AFTER_DRAWING.contains(&tree.local(child))
+        held_elements(&tree, child).into_iter().any(|held| {
+            tree.vocab(held) == Vocab::Spreadsheet && AFTER_DRAWING.contains(&tree.local(held))
+        })
     });
     let splice = match later {
         Some(next) => {
@@ -197,6 +203,25 @@ fn attach(
     Ok((path, true))
 }
 
+fn held_elements(tree: &Tree<'_>, child: usize) -> Vec<usize> {
+    if !tree.is(child, Vocab::Compatibility, "AlternateContent") {
+        return vec![child];
+    }
+    tree.children(child)
+        .filter(|&branch| {
+            tree.is(branch, Vocab::Compatibility, "Choice")
+                || tree.is(branch, Vocab::Compatibility, "Fallback")
+        })
+        .flat_map(|branch| tree.children(branch))
+        .collect()
+}
+
+fn sheet_drawing(tree: &Tree<'_>) -> Option<usize> {
+    tree.children(0)
+        .flat_map(|child| held_elements(tree, child))
+        .find(|&held| tree.is(held, Vocab::Spreadsheet, "drawing"))
+}
+
 fn check_chart(
     output: &[u8],
     limits: &Limits,
@@ -211,8 +236,7 @@ fn check_chart(
     let part = parts.xml(sheet)?;
     let tree = part.tree();
     let rels = Rels::load(&mut parts, sheet)?;
-    let named = tree
-        .child(0, Vocab::Spreadsheet, "drawing")
+    let named = sheet_drawing(&tree)
         .and_then(|node| tree.rel_id(node))
         .and_then(|id| rels.get(id))
         .and_then(|rel| rels.target(rel));

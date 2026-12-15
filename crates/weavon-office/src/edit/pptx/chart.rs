@@ -3,9 +3,11 @@ use std::num::NonZeroU32;
 use weavon_archive::xml::Splice;
 use weavon_ast::{Attr, Block, Pandoc};
 use weavon_core::locator::{PageNo, Part};
+use weavon_core::revision::{EditChange, Sha256Digest};
 use weavon_core::{BinaryWriter, Context, Limits, PureHost, WriterOptions};
 
 use super::deck::Deck;
+use super::read_deck;
 use crate::charts::xml;
 use crate::charts::{ChartFrame, ChartSpec};
 use crate::edit::markup;
@@ -15,7 +17,7 @@ use crate::edit::tree::{Tree, Vocab};
 use crate::edit::types::{
     EditError, EditErrorKind, EditOptions, EditOutcome, EditResult, parse_error, verify_failed,
 };
-use crate::pptx::{PptxReader, PptxWriter};
+use crate::pptx::PptxWriter;
 
 /// The slide size of a presentation with no `p:sldSz`, in EMU.
 const DEFAULT_SLIDE: (u64, u64) = (9_144_000, 6_858_000);
@@ -128,8 +130,16 @@ fn embed(
         None => markup::append_child(&tree, tree_node, &shape),
     };
     let slide_bytes = markup::apply(&part.bytes, vec![splice])?;
+    let before = Sha256Digest::of(&part.bytes);
+    let after = Sha256Digest::of(&slide_bytes);
     parts.replace(&part, slide_bytes)?;
-    session.finish(&PptxReader, bytes, |output, limits| {
+    let locator = session.locator(Part::Page { page })?;
+    session.changes.push(EditChange::Replaced {
+        locator,
+        before,
+        after,
+    });
+    session.finish(read_deck, bytes, |output, limits| {
         check(output, limits, &slide.path, &rel_id, &chart, &embedding)
     })
 }

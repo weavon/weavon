@@ -21,7 +21,7 @@ pub enum ChartKind {
     Line,
     /// Filled areas below the values of each series.
     Area,
-    /// One pie of the values of the first series.
+    /// One pie of the values of its one series.
     Pie,
     /// Points at x and y values.
     Scatter,
@@ -148,8 +148,9 @@ impl ChartSpec {
     ///
     /// # Errors
     ///
-    /// Returns `E_INVALID_VALUE` for data that does not match the kind, a
-    /// value that is not finite, or a character that XML does not allow.
+    /// Returns `E_INVALID_VALUE` for data that does not match the kind, such
+    /// as a pie chart with more than one series, a value that is not finite,
+    /// or a character that XML does not allow.
     /// Returns `E_LIMIT` for more series than a spreadsheet chart holds, a
     /// text longer than the label limit, or a data table with more cells
     /// than `limits.max_table_cells`.
@@ -180,6 +181,12 @@ impl ChartSpec {
             return Err(ChartError::invalid(format!(
                 "A {} chart cannot stack its series",
                 kind_name(self.kind)
+            )));
+        }
+        if self.kind == ChartKind::Pie && self.series.len() > 1 {
+            return Err(ChartError::invalid(format!(
+                "A pie chart takes one series, not {}",
+                self.series.len()
             )));
         }
         if self.kind.is_categorical() && self.categories.is_empty() {

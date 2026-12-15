@@ -463,13 +463,17 @@ const CASES: &[Case] = &[
     },
     Case {
         name: "sheet-like-r1c1",
-        input: Input::Spec(|| sales(ChartKind::Pie)),
+        input: Input::Spec(|| {
+            let mut spec = sales(ChartKind::Pie);
+            spec.series.truncate(1);
+            spec
+        }),
         target: Target::Xlsx("R1C1"),
         want: Want {
             title: Some("Sales"),
-            names: &["North", "South"],
+            names: &["North"],
             cats: SALES,
-            values: &[&[10.0, 20.0, 30.0], &[5.0, 15.0, 25.0]],
+            values: &[&[10.0, 20.0, 30.0]],
             name_ref: Some("'R1C1'!$B$1"),
             ..PIE
         },

@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 
 use weavon_core::locator::{BlockNo, FormatFamily, PageNo, Part};
+use weavon_core::{BinaryReader, Context, ReaderOptions};
 
 use super::fill::Tally;
 use super::session::Session;
@@ -188,23 +189,29 @@ fn apply(bytes: &[u8], edit: &PptxEdit, options: &EditOptions) -> EditResult<Edi
         PptxEdit::DuplicateSlide { slide, to } => {
             let page = slide_page(slide)?;
             let order = slides::duplicate(&mut session, &deck, page, *to)?;
-            session.finish(&PptxReader, bytes, |output, limits| {
+            session.finish(read_deck, bytes, |output, limits| {
                 slides::check(output, limits, &order)
             })
         }
         PptxEdit::DeleteSlide { slide } => {
             let order = slides::delete(&mut session, &deck, slide_page(slide)?)?;
-            session.finish(&PptxReader, bytes, |output, limits| {
+            session.finish(read_deck, bytes, |output, limits| {
                 slides::check(output, limits, &order)
             })
         }
         PptxEdit::MoveSlide { slide, to } => {
             let order = slides::move_slide(&mut session, &deck, slide_page(slide)?, *to)?;
-            session.finish(&PptxReader, bytes, |output, limits| {
+            session.finish(read_deck, bytes, |output, limits| {
                 slides::check(output, limits, &order)
             })
         }
     }
+}
+
+pub(super) fn read_deck(bytes: &[u8], context: &mut Context) -> weavon_core::Result<()> {
+    PptxReader
+        .read(bytes, &ReaderOptions::default(), context)
+        .map(drop)
 }
 
 fn target_part(edit: &PptxEdit) -> Option<&Part> {
@@ -244,7 +251,7 @@ fn finish_text(
     bytes: &[u8],
     changes: Vec<SlideChange>,
 ) -> EditResult<EditOutcome> {
-    session.finish(&PptxReader, bytes, |output, limits| {
+    session.finish(read_deck, bytes, |output, limits| {
         text::check(output, limits, &changes)
     })
 }

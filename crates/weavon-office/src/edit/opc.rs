@@ -222,8 +222,8 @@ pub(super) fn retarget(target: &str, path: &str) -> String {
     }
 }
 
-/// A name is free when no part has it in any case of ASCII letters and no
-/// `Override` names it.
+/// OPC finds the relationships of a part at its relationship part name. A
+/// new part must not take a name whose relationship part already exists.
 pub(super) fn free_number(
     parts: &Parts<'_>,
     types: &ContentTypes,
@@ -242,9 +242,10 @@ pub(super) fn free_number(
         .collect();
     (1..=u32::MAX)
         .find(|&number| {
-            !names(number)
-                .iter()
-                .any(|name| taken.contains(&name.to_ascii_lowercase()))
+            !names(number).iter().any(|name| {
+                taken.contains(&name.to_ascii_lowercase())
+                    || taken.contains(&rels_part_for(name).to_ascii_lowercase())
+            })
         })
         .ok_or_else(|| unsupported("The package has no free part name"))
 }

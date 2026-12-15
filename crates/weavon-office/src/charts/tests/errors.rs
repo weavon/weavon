@@ -323,3 +323,53 @@ fn a_chart_error_keeps_its_code_everywhere() {
     );
     assert_eq!(EditError::from(error).code(), "E_INVALID_VALUE");
 }
+
+#[test]
+fn series_whose_inline_categories_differ_are_invalid_values() {
+    for input in [
+        "type: bar\nseries:\n  - name: A\n    values: [[Q1, 10], [Q2, 20]]\n  - name: B\n    values: [[Q2, 30], [Q1, 40]]",
+        "type: bar\nseries:\n  A: [[Q1, 10], [Q2, 20]]\n  B: [[Q3, 30], [Q4, 40]]",
+        "type: bar\nseries:\n  - name: A\n    x: [Q1, Q2]\n    y: [10, 20]\n  - name: B\n    x: [Q3, Q4]\n    y: [30, 40]",
+        "type: bar\nlabels: [Q1, Q2]\nseries:\n  - name: A\n    values: [[Q2, 10], [Q1, 20]]",
+        "type: bar\nlabels: [Q1, Q2]\nx: [Q3, Q4]\ny: [1, 2]",
+        "type: bar\nlabels: [a, b]\ndata: {c: 1, d: 2}",
+        "type: bar\nlabels: [a, b]\ndata:\n  - {k: c, v: 1}\n  - {k: d, v: 2}",
+    ] {
+        assert_eq!(parse_code(input), "E_INVALID_VALUE", "{input}");
+    }
+    let same = "type: bar\nlabels: [Q1, Q2]\nseries:\n  - name: A\n    values: [[Q1, 10], [Q2, 20]]\n  - name: B\n    values: [[Q1, 30], [Q2, 40]]";
+    let spec = ChartSpec::parse_block(same, &Limits::default()).unwrap();
+    assert_eq!(spec.categories, ["Q1", "Q2"]);
+    assert_eq!(spec.series[1].values, [30.0, 40.0]);
+}
+
+#[test]
+fn a_pie_chart_with_more_than_one_series_is_an_invalid_value() {
+    let input = "type: pie\nlabels: [a, b]\nseries:\n  - name: s\n    values: [1, 2]\n  - name: t\n    values: [3, 4]";
+    assert_eq!(parse_code(input), "E_INVALID_VALUE");
+    let mut pie = column(vec![1.0, 2.0]);
+    pie.kind = ChartKind::Pie;
+    pie.series.push(ChartSeries::new("t", vec![3.0, 4.0]));
+    assert_eq!(spec_code(&pie), "E_INVALID_VALUE");
+    pie.series.truncate(1);
+    assert!(pie.validate(&Limits::default()).is_ok());
+}
+
+#[test]
+fn a_unicode_escape_takes_four_hex_digits_and_no_sign() {
+    let escape = |code: &str| format!("type: bar\nlabels: [\"\\u{code}\"]\nseries: [[1]]");
+    assert_eq!(parse_code(&escape("+041")), "E_PARSE");
+    assert_eq!(parse_code(&escape("-041")), "E_PARSE");
+    let spec = ChartSpec::parse_block(&escape("0041"), &Limits::default()).unwrap();
+    assert_eq!(spec.categories, ["A"]);
+}
+
+#[test]
+fn labels_on_a_scatter_chart_are_an_invalid_value() {
+    let input = "type: scatter\nlabels: [a, b]\ndata: [[1, 2], [3, 4]]";
+    let error = ChartSpec::parse_block(input, &Limits::default()).unwrap_err();
+    assert_eq!(error.kind(), ChartErrorKind::InvalidValue);
+    assert!(
+        ChartSpec::parse_block("type: scatter\ndata: [[1, 2], [3, 4]]", &Limits::default()).is_ok()
+    );
+}

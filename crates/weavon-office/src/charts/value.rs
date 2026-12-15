@@ -143,10 +143,16 @@ fn json_value(value: JsonValue<'_>, depth: usize) -> Result<Val, ChartError> {
     })
 }
 
-pub(crate) fn from_yaml(text: &str) -> Result<Val, ChartError> {
+pub(crate) fn from_yaml(text: &str, max_values: usize) -> Result<Val, ChartError> {
+    let mut budget = Budget {
+        left: max_values,
+        limit: max_values,
+    };
+    let lines = lines(text, &mut budget)?;
     let mut parser = Parser {
-        lines: lines(text)?,
+        lines,
         at: 0,
+        budget,
     };
     let Some(first) = parser.lines.first() else {
         return Err(ChartError::parse("The chart block is empty"));
@@ -161,43 +167,86 @@ pub(crate) fn from_yaml(text: &str) -> Result<Val, ChartError> {
     }
 }
 
+struct Budget {
+    left: usize,
+    limit: usize,
+}
+
+impl Budget {
+    fn take(&mut self) -> Result<(), ChartError> {
+        self.left = self.left.checked_sub(1).ok_or_else(|| {
+            ChartError::limit(format!(
+                "The chart block has more than {} lines and values",
+                self.limit
+            ))
+        })?;
+        Ok(())
+    }
+}
+
 struct Line {
     indent: usize,
     text: String,
     number: usize,
 }
 
-fn plain_chars(text: &str) -> Vec<(usize, char)> {
-    let mut out = Vec::new();
-    let mut quote: Option<char> = None;
-    let mut previous: Option<char> = None;
-    let mut chars = text.char_indices().peekable();
-    while let Some((at, ch)) = chars.next() {
-        match quote {
-            Some('"') if ch == '\\' => {
-                chars.next();
+struct UnquotedChars<'t> {
+    chars: std::iter::Peekable<std::str::CharIndices<'t>>,
+    quote: Option<char>,
+    previous: Option<char>,
+}
+
+impl Iterator for UnquotedChars<'_> {
+    type Item = (usize, char);
+
+    fn next(&mut self) -> Option<(usize, char)> {
+        loop {
+            let (at, ch) = self.chars.next()?;
+            let plain = match self.quote {
+                Some('"') if ch == '\\' => {
+                    self.chars.next();
+                    false
+                }
+                Some('\'')
+                    if ch == '\'' && self.chars.peek().is_some_and(|(_, next)| *next == '\'') =>
+                {
+                    self.chars.next();
+                    false
+                }
+                Some(open) if ch == open => {
+                    self.quote = None;
+                    false
+                }
+                Some(_) => false,
+                None if matches!(ch, '"' | '\'')
+                    && self
+                        .previous
+                        .is_none_or(|before| before.is_whitespace() || "[{,:".contains(before)) =>
+                {
+                    self.quote = Some(ch);
+                    false
+                }
+                None => true,
+            };
+            self.previous = Some(ch);
+            if plain {
+                return Some((at, ch));
             }
-            Some('\'') if ch == '\'' && chars.peek().is_some_and(|(_, next)| *next == '\'') => {
-                chars.next();
-            }
-            Some(open) if ch == open => quote = None,
-            Some(_) => {}
-            None if matches!(ch, '"' | '\'')
-                && previous
-                    .is_none_or(|before| before.is_whitespace() || "[{,:".contains(before)) =>
-            {
-                quote = Some(ch);
-            }
-            None => out.push((at, ch)),
         }
-        previous = Some(ch);
     }
-    out
+}
+
+fn unquoted_chars(text: &str) -> UnquotedChars<'_> {
+    UnquotedChars {
+        chars: text.char_indices().peekable(),
+        quote: None,
+        previous: None,
+    }
 }
 
 fn strip_comment(text: &str) -> &str {
     let bytes = text.as_bytes();
-    let comment = plain_chars(text).into_iter().find(|&(at, ch)| {
+    let comment = unquoted_chars(text).find(|&(at, ch)| {
         ch == '#' && (at == 0 || bytes.get(at - 1).is_some_and(u8::is_ascii_whitespace))
     });
     match comment {
@@ -222,8 +271,7 @@ fn value_part(text: &str) -> &str {
 }
 
 fn bracket_depth(text: &str) -> isize {
-    plain_chars(text)
-        .into_iter()
+    unquoted_chars(text)
         .map(|(_, ch)| match ch {
             '[' | '{' => 1,
             ']' | '}' => -1,
@@ -232,7 +280,7 @@ fn bracket_depth(text: &str) -> isize {
         .sum()
 }
 
-fn lines(text: &str) -> Result<Vec<Line>, ChartError> {
+fn lines(text: &str, budget: &mut Budget) -> Result<Vec<Line>, ChartError> {
     let mut out = Vec::new();
     let mut raw = text.split('\n').enumerate();
     while let Some((index, line)) = raw.next() {
@@ -249,12 +297,14 @@ fn lines(text: &str) -> Result<Vec<Line>, ChartError> {
                 index + 1
             )));
         }
+        budget.take()?;
         let mut content = content.to_owned();
         let value = value_part(&content).trim_start();
         if value.starts_with(['[', '{']) {
             let mut depth = bracket_depth(value);
             while depth > 0 {
                 let Some((_, next)) = raw.next() else { break };
+                budget.take()?;
                 let next = strip_comment(next.trim());
                 depth += bracket_depth(next);
                 content.push(' ');
@@ -270,14 +320,12 @@ fn lines(text: &str) -> Result<Vec<Line>, ChartError> {
     Ok(out)
 }
 
-/// Splits `key: value` at the first colon outside quotes and brackets that
-/// a space or the end follows. A flow collection is not a key.
 fn split_key(text: &str) -> Option<(&str, &str)> {
     if text.starts_with(['[', '{']) {
         return None;
     }
     let mut depth = 0_isize;
-    for (at, ch) in plain_chars(text) {
+    for (at, ch) in unquoted_chars(text) {
         match ch {
             '[' | '{' => depth += 1,
             ']' | '}' => depth -= 1,
@@ -311,6 +359,7 @@ fn key_text(raw: &str) -> Result<String, ChartError> {
 struct Parser {
     lines: Vec<Line>,
     at: usize,
+    budget: Budget,
 }
 
 impl Parser {
@@ -321,7 +370,7 @@ impl Parser {
         match self.lines.get(self.at) {
             Some(line) if is_item(&line.text) => self.seq(indent, depth),
             Some(line) if split_key(&line.text).is_none() => {
-                let value = scalar_or_flow(&line.text, depth)?;
+                let value = scalar_or_flow(&line.text, depth, &mut self.budget)?;
                 self.at += 1;
                 Ok(value)
             }
@@ -330,6 +379,7 @@ impl Parser {
     }
 
     fn map(&mut self, indent: usize, depth: usize) -> Result<Val, ChartError> {
+        self.budget.take()?;
         let mut entries = Entries::default();
         while let Some(line) = self.lines.get(self.at).filter(|line| line.indent == indent) {
             let number = line.number;
@@ -347,7 +397,7 @@ impl Parser {
             let value = if rest.is_empty() {
                 self.nested(indent, depth)?
             } else {
-                scalar_or_flow(&rest, depth)?
+                scalar_or_flow(&rest, depth, &mut self.budget)?
             };
             entries.push(key, value)?;
         }
@@ -360,7 +410,10 @@ impl Parser {
             Some(next) if next.indent == indent && is_item(&next.text) => {
                 self.seq(indent, depth + 1)
             }
-            _ => Ok(Val::Null),
+            _ => {
+                self.budget.take()?;
+                Ok(Val::Null)
+            }
         }
     }
 
@@ -368,6 +421,7 @@ impl Parser {
         if depth > MAX_DEPTH {
             return Err(too_deep());
         }
+        self.budget.take()?;
         let mut items = Vec::new();
         while let Some(line) = self
             .lines
@@ -381,7 +435,10 @@ impl Parser {
                 self.at += 1;
                 match self.lines.get(self.at) {
                     Some(next) if next.indent > indent => self.block(next.indent, depth + 1)?,
-                    _ => Val::Null,
+                    _ => {
+                        self.budget.take()?;
+                        Val::Null
+                    }
                 }
             } else if is_item(&rest) || split_key(&rest).is_some() {
                 if let Some(line) = self.lines.get_mut(self.at) {
@@ -391,7 +448,7 @@ impl Parser {
                 self.block(column, depth + 1)?
             } else {
                 self.at += 1;
-                scalar_or_flow(&rest, depth + 1)?
+                scalar_or_flow(&rest, depth + 1, &mut self.budget)?
             };
             items.push(value);
         }
@@ -399,9 +456,9 @@ impl Parser {
     }
 }
 
-fn scalar_or_flow(text: &str, depth: usize) -> Result<Val, ChartError> {
+fn scalar_or_flow(text: &str, depth: usize, budget: &mut Budget) -> Result<Val, ChartError> {
     let mut cursor = Cursor::new(text);
-    let value = cursor.flow(depth, Stop::Value)?;
+    let value = cursor.flow(depth, Stop::Value, budget)?;
     cursor.end()?;
     Ok(value)
 }
@@ -464,7 +521,8 @@ impl<'t> Cursor<'t> {
         }
     }
 
-    fn flow(&mut self, depth: usize, stop: Stop) -> Result<Val, ChartError> {
+    fn flow(&mut self, depth: usize, stop: Stop, budget: &mut Budget) -> Result<Val, ChartError> {
+        budget.take()?;
         self.skip_space();
         match self.peek() {
             Some('[' | '{') if depth > MAX_DEPTH => Err(too_deep()),
@@ -473,7 +531,7 @@ impl<'t> Cursor<'t> {
                 let mut items = Vec::new();
                 if !self.empty(']') {
                     loop {
-                        items.push(self.flow(depth + 1, Stop::Item)?);
+                        items.push(self.flow(depth + 1, Stop::Item, budget)?);
                         if self.after_item(']')? {
                             break;
                         }
@@ -486,12 +544,12 @@ impl<'t> Cursor<'t> {
                 let mut entries = Entries::default();
                 if !self.empty('}') {
                     loop {
-                        let key = match self.flow(depth + 1, Stop::Key)? {
+                        let key = match self.flow(depth + 1, Stop::Key, budget)? {
                             Val::Plain(key) | Val::Text(key) => key,
                             _ => return Err(ChartError::parse("A flow mapping has an empty key")),
                         };
                         self.expect(':')?;
-                        let value = self.flow(depth + 1, Stop::Item)?;
+                        let value = self.flow(depth + 1, Stop::Item, budget)?;
                         entries.push(key, value)?;
                         if self.after_item('}')? {
                             break;
@@ -592,13 +650,14 @@ impl<'t> Cursor<'t> {
 
 fn hex4(chars: &mut std::str::CharIndices<'_>) -> Result<u32, ChartError> {
     let digits: String = chars.by_ref().take(4).map(|(_, ch)| ch).collect();
-    if digits.len() != 4 {
-        return Err(ChartError::parse(
+    match u32::from_str_radix(&digits, 16) {
+        Ok(code) if digits.len() == 4 && digits.bytes().all(|byte| byte.is_ascii_hexdigit()) => {
+            Ok(code)
+        }
+        _ => Err(ChartError::parse(
             "A \\u escape of the chart block has no four hex digits",
-        ));
+        )),
     }
-    u32::from_str_radix(&digits, 16)
-        .map_err(|_| ChartError::parse("A \\u escape of the chart block has no four hex digits"))
 }
 
 fn unicode_escape(chars: &mut std::str::CharIndices<'_>) -> Result<char, ChartError> {

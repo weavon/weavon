@@ -1,11 +1,11 @@
 use std::fmt::Write as _;
 
-use weavon_archive::xml::{escape_xml_text, escape_xml_text_apos};
 use weavon_archive::zip::{ArchiveError, ArchiveWriter};
 use weavon_core::locator::{Cell, ColNo, RowNo};
 
 use super::model::{ChartError, ChartFrame, ChartGrouping, ChartKind, ChartSpec, LegendPosition};
 use crate::edit::CellValue;
+use crate::edit::markup::{attr, number, text};
 
 pub(crate) const CHART_TYPE: &str =
     "application/vnd.openxmlformats-officedocument.drawingml.chart+xml";
@@ -20,7 +20,7 @@ const SML_NS: &str = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
 const SML_TYPE: &str = "application/vnd.openxmlformats-officedocument.spreadsheetml";
 const CHART_NS: &str = "http://schemas.openxmlformats.org/drawingml/2006/chart";
 const DRAWINGML_NS: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
-const SHEET_DRAWING_NS: &str =
+pub(crate) const SHEET_DRAWING_NS: &str =
     "http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing";
 const XML_DECLARATION: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#;
 
@@ -41,38 +41,8 @@ pub(crate) fn rel_type(kind: &str) -> String {
     format!("{REL_NS}/{kind}")
 }
 
-pub(crate) fn number(value: f64) -> String {
-    let size = value.abs();
-    if value == 0.0 {
-        "0".to_owned()
-    } else if (1e-6..1e15).contains(&size) {
-        format!("{value}")
-    } else {
-        format!("{value:e}")
-    }
-}
-
-/// XML end-of-line handling reads a literal carriage return as a line feed,
-/// so a carriage return becomes the character reference `&#13;`.
-fn text(value: &str) -> String {
-    let mut out = String::with_capacity(value.len());
-    for (idx, line) in value.split('\r').enumerate() {
-        if idx > 0 {
-            out.push_str("&#13;");
-        }
-        escape_xml_text(line, &mut out);
-    }
-    out
-}
-
-fn attr(value: &str) -> String {
-    let mut out = String::with_capacity(value.len());
-    escape_xml_text_apos(value, &mut out);
-    out
-}
-
 /// A formula names a sheet without quotes only when the name cannot read
-/// as a cell or as an R1C1 reference.
+/// as a cell, as an R1C1 reference, or as the boolean `TRUE` or `FALSE`.
 pub(crate) fn sheet_ref(name: &str) -> String {
     let mut chars = name.chars();
     let plain = chars
@@ -80,7 +50,9 @@ pub(crate) fn sheet_ref(name: &str) -> String {
         .is_some_and(|first| first.is_ascii_alphabetic() || first == '_')
         && chars.all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '.')
         && !is_cell_like(name)
-        && !is_r1c1_like(name);
+        && !is_r1c1_like(name)
+        && !name.eq_ignore_ascii_case("true")
+        && !name.eq_ignore_ascii_case("false");
     if plain {
         name.to_owned()
     } else {
@@ -320,7 +292,7 @@ fn series(out: &mut String, spec: &ChartSpec, placed: &Placed) {
                 if let Some(color) = &color {
                     let _ = write!(
                         out,
-                        r#"<c:spPr><a:ln w="28575" cap="rnd"><a:solidFill>{color}</a:solidFill><a:round/></a:ln></c:spPr>"#
+                        r#"<c:spPr><a:ln w="28575" cap="rnd"><a:solidFill>{color}</a:solidFill><a:round/></a:ln></c:spPr><c:marker><c:spPr><a:solidFill>{color}</a:solidFill><a:ln><a:solidFill>{color}</a:solidFill></a:ln></c:spPr></c:marker>"#
                     );
                 }
                 categories(out);
