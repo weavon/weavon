@@ -583,22 +583,34 @@ The rule names only the files that the run read with success. A file that Weavon
 - the files of `--metadata-file`, `--bibliography`, `--csl`, `--citation-abbreviations`, `-H`, `-B`, `-A`, `--css`, and `--reference-doc`
 - the files of `--epub-cover-image`, `--epub-metadata`, `--epub-embed-font`, `--syntax-definition`, and `--highlight-style`
 - the programs of `--filter`, also when Weavon found them on the `PATH`, the WebAssembly filters, and the scripts of `--lua-filter`
+- a custom Lua reader or writer, the `init.lua` file of the data folder, and a JSON filter that a Lua filter runs
+- a file that a Lua filter reads through Weavon, for example the bibliography of `pandoc.utils.citeproc`
 - the files of `--pdf-prepend` and `--pdf-append`, and a style sheet of `pdf-css`
-- the images, the media, and the files of `x_include`
-- a font file that a font variable names, for example `-V mainfont=fonts/body.ttf`
+- the images, the media, and the files of `x_include`, also when an external PDF engine makes the PDF
+- a font file that a font variable or the metadata names, for example `-V mainfont=fonts/body.ttf` or `mainfont: fonts/body.ttf` in the front matter
 
-Standard input, URLs, the output files, and the dependency file are not prerequisites. The drawings of the `--diagram-cache` folder, the system fonts, and the cache of the system font index are also not prerequisites. With `--sandbox`, the rule names only the files that the sandbox let the run read.
+Standard input, URLs, the output files, and the dependency file are not prerequisites. The system fonts, the fontconfig files, and the cache of the system font index are also not prerequisites. A drawing that Weavon keeps in the `--diagram-cache` folder is not a prerequisite, but another file in that folder can be one. A temporary file or folder of the run is not a prerequisite, because the run deletes it. With `--sandbox`, the rule names only the files that the sandbox let the run read. The rule also names a symbolic link by its own path, not by the path of its target.
 
-A file in the working folder has a path relative to that folder. Another file has an absolute path. The rule names each file one time, in sorted order. Weavon writes `$` as `$$`, and it writes a backslash before a space, a tab, `#`, and `:`. On Windows, the rule uses `/` as the path separator, and the colon of a drive (`C:/`) stays as it is. GNU Make 3.81 cannot read a name that contains a colon or that ends with a backslash.
+A file in the working folder has a path relative to that folder. Another file has an absolute path. A name that starts with `~` also has an absolute path, because Make reads `~/` as the home folder. The rule names each file one time, in sorted order. Weavon writes `$` as `$$`, and it writes a backslash before a space, a tab, `#`, and `:`. In a target, Weavon also writes `%` as `\%`, so Make does not read the rule as a pattern rule. Make reads a line that starts with a word such as `-include` or `export` as a directive. So when the first word of the first target has only lowercase letters, with an optional `-` before them, Weavon writes `./` before the target. On Windows, the rule uses `/` as the path separator, and the colon of a drive (`C:/`) stays as it is. GNU Make 3.81 cannot read a name that contains a colon or that ends with a backslash.
 
 Weavon refuses `--depfile` before it reads the input in these cases:
 
 - the run writes to standard output, with no `-o` or with `-o -`
-- the file name is empty or `-`
+- the file name is empty or `-`, the file name ends with a path separator, or the file is a folder
 - the dependency file is an input file, an output file, the `--log` file, or the `--loss-report-file` file
-- the command converts more than one input with `--output-dir`
+- the command uses `--output-dir`
 
-A Make rule cannot hold a name with `;`, `=`, a line break, or NUL. Weavon refuses such a name after the conversion and before it writes an output, so each output file and the old dependency file stay as they were. With one output, the media files of `--extract-media` are an exception, because Weavon writes them during the conversion. When the outputs are written, Weavon writes the dependency file to a temporary file and then gives it its name. When the run fails, Weavon does not write the dependency file. Compat mode refuses `--depfile` as an unknown option.
+Make reads these names in another way, so a Make rule cannot hold them:
+
+- an empty name
+- a name with `;`, `=`, `|`, `*`, `?`, `[`, `]`, a line break, or NUL
+- an archive member, such as `lib(file)`
+- a special target, such as `.PHONY`
+- a target with a tab
+
+Weavon refuses an output with such a name before it reads the input. It refuses another file with such a name after the conversion. After the conversion, it also refuses a dependency file that the run read, for example a template. In these cases, Weavon writes no output file and no media file. Each output file and the old dependency file stay as they were.
+
+When the conversion and the rule are ready, Weavon writes each output and the dependency file to a temporary file. Then it writes the media files of `--extract-media` and gives each temporary file its name. The dependency file gets its name last. When the run fails, Weavon does not write the dependency file. Compat mode refuses `--depfile` as an unknown option.
 
 ## Native workflow subcommands
 

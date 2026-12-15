@@ -1,8 +1,9 @@
+use std::cell::RefCell;
 use std::collections::{BTreeSet, HashSet};
 use std::io;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use weavon::ast::Text;
+use weavon::ast::{Meta, Text};
 use weavon::{
     Accounts, CancelToken, EntryAccess, FetchRequest, FetchResponse, Host, LentHost, PathKind,
     PathTimes, ProcessOutput, ProcessRequest, StandardStream, Timestamp,
@@ -16,7 +17,13 @@ use super::*;
 pub struct Depfile {
     /// The path of the dependency file.
     pub path: String,
-    reads: Arc<Mutex<BTreeSet<String>>>,
+    record: Arc<Mutex<Record>>,
+}
+
+#[derive(Debug, Default)]
+struct Record {
+    reads: BTreeSet<String>,
+    named_fonts: HashSet<String>,
 }
 
 impl PartialEq for Depfile {
@@ -31,23 +38,71 @@ impl Depfile {
     pub(crate) fn new(path: String) -> Self {
         Depfile {
             path,
-            reads: Arc::default(),
+            record: Arc::default(),
         }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Record> {
+        self.record.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     pub(crate) fn record(&self, path: &str) {
-        let mut reads = self.reads.lock().unwrap_or_else(PoisonError::into_inner);
-        if !reads.contains(path) {
-            reads.insert(path.to_owned());
+        let mut record = self.lock();
+        if !record.reads.contains(path) {
+            record.reads.insert(path.to_owned());
         }
     }
 
-    pub(crate) fn layer(&self, lent: LentHost, caller_fonts: HashSet<String>) -> Box<dyn Host> {
-        Box::new(RecordingHost {
-            inner: lent,
+    fn record_unless_temporary(&self, temporary: &[Text], path: &str) {
+        if !temporary
+            .iter()
+            .any(|dir| Path::new(path).starts_with(&**dir))
+        {
+            self.record(path);
+        }
+    }
+
+    pub(crate) fn name_fonts(&self, meta: &Meta) {
+        let mut record = self.lock();
+        for field in weavon_pdf::EMBEDDED_FONT_FIELDS {
+            let values = match meta.0.get(field) {
+                Some(MetaValue::MetaList(items)) => &items[..],
+                value => value.map_or(&[][..], std::slice::from_ref),
+            };
+            let texts = values.iter().map(weavon_pdf::embedded_font_meta_text);
+            record
+                .named_fonts
+                .extend(texts.filter_map(|text| weavon_pdf::embedded_font_path(&text)));
+        }
+    }
+
+    pub(crate) fn host<H: Host>(&self, inner: H) -> RecordingHost<H> {
+        RecordingHost {
+            inner,
             depfile: self.clone(),
-            caller_fonts,
-        })
+            temporary: Vec::new(),
+        }
+    }
+
+    pub(crate) fn layer(&self, lent: LentHost) -> Box<dyn Host> {
+        Box::new(self.host(lent))
+    }
+}
+
+thread_local! {
+    static ACTIVE: RefCell<Option<Depfile>> = const { RefCell::new(None) };
+}
+
+#[cfg(feature = "lua")]
+pub(crate) fn active() -> Option<Depfile> {
+    ACTIVE.with_borrow(Clone::clone)
+}
+
+struct RestoreActive(Option<Depfile>);
+
+impl Drop for RestoreActive {
+    fn drop(&mut self) {
+        ACTIVE.set(self.0.take());
     }
 }
 
@@ -73,18 +128,25 @@ impl<'a> Rule<'a> {
             ));
         }
         let targets = targets(settings);
-        if targets.is_empty() {
+        let Some(first) = targets.first() else {
             return Err(crate::opt_err(
                 "weavon: --depfile needs an output file. Give the output with -o FILE.",
             ));
-        }
+        };
         check_written_file("--depfile", &depfile.path, settings, inputs)?;
-        let mut text = String::new();
-        for target in targets {
-            if !text.is_empty() {
+        // Make reads a line that starts with a word such as `-include` or
+        // `export` as a directive, and it removes `./` from a name.
+        let directive = first.split(' ').next().is_some_and(|word| {
+            word.trim_start_matches('-')
+                .bytes()
+                .all(|b| b.is_ascii_lowercase())
+        });
+        let mut text = if directive { "./" } else { "" }.to_owned();
+        for (index, target) in targets.iter().enumerate() {
+            if index > 0 {
                 text.push(' ');
             }
-            escape(target, cfg!(windows), &mut text)?;
+            escape(target, true, cfg!(windows), &mut text)?;
         }
         text.push(':');
         Ok(Some(Rule { depfile, text }))
@@ -96,49 +158,51 @@ impl<'a> Rule<'a> {
         context: &mut Context,
         convert: impl FnOnce(&mut Context) -> Result<T>,
     ) -> Result<T> {
-        let converted = context.with_host_layer(
-            |lent| {
-                let caller_fonts = resources::caller_font_files(settings);
-                self.depfile.layer(lent, caller_fonts)
-            },
-            convert,
-        )?;
+        let depfile = self.depfile;
+        depfile
+            .lock()
+            .named_fonts
+            .extend(resources::caller_font_files(settings));
+        let converted = {
+            let _active = RestoreActive(ACTIVE.replace(Some(depfile.clone())));
+            context.with_host_layer(|lent| depfile.layer(lent), convert)?
+        };
         self.add_prerequisites(settings, context)?;
         Ok(converted)
     }
 
     fn add_prerequisites(&mut self, settings: &Settings, context: &mut Context) -> Result<()> {
-        let reads = std::mem::take(
-            &mut *self
-                .depfile
-                .reads
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner),
-        );
-        let font_index = weavon_pdf::embedded_font_index_cache(context);
+        let reads = std::mem::take(&mut self.depfile.lock().reads);
+        let resolve_links = !context.host().is_sandboxed();
         let diagrams = settings
             .native
             .diagram_cache
             .as_deref()
-            .map(|dir| real_path(Path::new(dir)));
+            .map(|dir| real_path(Path::new(dir), resolve_links));
+        let is_drawing = |real: &Path| {
+            let key = real
+                .file_name()
+                .and_then(|name| name.to_str()?.strip_suffix(".svg"));
+            real.parent() == diagrams.as_deref()
+                && key.is_some_and(|key| {
+                    key.len() == 64 && key.bytes().all(|b| b.is_ascii_hexdigit())
+                })
+        };
         let own = Path::new(&self.depfile.path);
         let targets = targets(settings);
-        let cwd = real_path(Path::new("."));
-        let written = |file: &Path| {
-            same_file(file, own)
-                || targets
-                    .iter()
-                    .any(|target| same_file(file, Path::new(target)))
-        };
-        let cached = |read: &str, real: &Path| {
-            font_index.as_deref() == Some(read)
-                || diagrams.as_ref().is_some_and(|dir| real.starts_with(dir))
-        };
+        let cwd = real_path(Path::new("."), resolve_links);
         let mut prerequisites = BTreeSet::new();
         for read in &reads {
             let file = Path::new(read);
-            let real = real_path(file);
-            if written(file) || cached(read, &real) {
+            if same_file(file, own) {
+                return Err(overwrite_error("--depfile", &self.depfile.path, "an input"));
+            }
+            let real = real_path(file, resolve_links);
+            if is_drawing(&real)
+                || targets
+                    .iter()
+                    .any(|target| same_file(file, Path::new(target)))
+            {
                 continue;
             }
             prerequisites.insert(match real.strip_prefix(&cwd) {
@@ -148,14 +212,28 @@ impl<'a> Rule<'a> {
         }
         for prerequisite in &prerequisites {
             self.text.push(' ');
-            escape(prerequisite, cfg!(windows), &mut self.text)?;
+            escape(prerequisite, false, cfg!(windows), &mut self.text)?;
         }
         self.text.push('\n');
         Ok(())
     }
 
-    pub(crate) fn write(&self) -> Result<()> {
-        replace_atomically(&self.depfile.path, self.text.as_bytes())
+    pub(super) fn into_targets(
+        self,
+        converted: Converted,
+        path: Option<&str>,
+        media: Vec<output::StagedMedia>,
+    ) -> Converted {
+        let (mut outputs, media) = match converted {
+            Converted::Targets { outputs, media } => (outputs, media),
+            converted => (
+                vec![(path.unwrap_or_default().to_owned(), converted)],
+                media,
+            ),
+        };
+        let rule = Converted::Bytes(self.text.into_bytes());
+        outputs.push((self.depfile.path.clone(), rule));
+        Converted::Targets { outputs, media }
     }
 }
 
@@ -172,34 +250,55 @@ fn targets(settings: &Settings) -> Vec<&str> {
         .collect()
 }
 
-/// Appends `path` to a rule as GNU Make reads it. A Make rule cannot hold
-/// `;`, `=`, a line break or NUL, so they are errors. With `windows`, `\`
-/// becomes `/` and the colon of a drive (`C:/`) stays as it is.
-fn escape(path: &str, windows: bool, out: &mut String) -> Result<()> {
-    if let Some(bad) = path
-        .chars()
-        .find(|c| matches!(c, ';' | '=' | '\r' | '\n' | '\0'))
-    {
-        return Err(unwritable(path, bad));
+/// GNU Make reads `~/` and `./~/` as the home folder, so a name that starts
+/// with `~` becomes an absolute path. Make reads `%` in a target as a
+/// pattern, so a target gets `\%`.
+fn escape(path: &str, target: bool, windows: bool, out: &mut String) -> Result<()> {
+    if path.starts_with('~') {
+        let absolute = std::path::absolute(path).map_err(|_| unwritable(path))?;
+        return escape(&absolute.to_string_lossy(), target, windows, out);
     }
-    let path = if windows {
+    let slashed = if windows {
         std::borrow::Cow::Owned(path.replace('\\', "/"))
     } else {
         std::borrow::Cow::Borrowed(path)
     };
+    let name = slashed.rsplit('/').next().unwrap_or_default();
+    let special = name.len() > 1
+        && name.starts_with('.')
+        && name[1..]
+            .bytes()
+            .all(|b| b.is_ascii_uppercase() || b == b'_');
+    if path.is_empty()
+        || special
+        || path.ends_with(')') && path.contains('(')
+        || path.chars().any(|c| {
+            matches!(
+                c,
+                ';' | '=' | '|' | '*' | '?' | '[' | ']' | '\r' | '\n' | '\0'
+            ) || target && c == '\t'
+        })
+    {
+        return Err(unwritable(path));
+    }
     let drive = windows
-        && path.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
-        && path[1..].starts_with(":/");
+        && slashed
+            .as_bytes()
+            .first()
+            .is_some_and(u8::is_ascii_alphabetic)
+        && slashed[1..].starts_with(":/");
     // Make reads a run of backslashes in pairs before an escaped character
     // and at the end of a name, so such a run is written two times. GNU Make
     // 3.81 reads a run at the end of a line as it is.
     let mut backslashes = 0;
-    for (index, c) in path.char_indices() {
+    for (index, c) in slashed.char_indices() {
         if c == '\\' {
             backslashes += 1;
             continue;
         }
-        let quoted = matches!(c, ' ' | '\t' | '#') || c == ':' && !(drive && index == 1);
+        let quoted = matches!(c, ' ' | '\t' | '#')
+            || c == ':' && !(drive && index == 1)
+            || c == '%' && target;
         let run = if quoted { 2 * backslashes } else { backslashes };
         out.extend(std::iter::repeat_n('\\', run));
         backslashes = 0;
@@ -218,9 +317,9 @@ fn escape(path: &str, windows: bool, out: &mut String) -> Result<()> {
 
 #[cold]
 #[inline(never)]
-fn unwritable(path: &str, bad: char) -> Error {
+fn unwritable(path: &str) -> Error {
     Error::Option(
-        format!("weavon: --depfile cannot hold the path {path:?}, because a Make rule cannot hold the character {bad:?}.")
+        format!("weavon: --depfile cannot write the path {path:?}, because GNU Make reads this name in another way.")
             .into(),
     )
 }
@@ -228,7 +327,7 @@ fn unwritable(path: &str, bad: char) -> Error {
 pub(crate) struct RecordingHost<H> {
     inner: H,
     depfile: Depfile,
-    caller_fonts: HashSet<String>,
+    temporary: Vec<Text>,
 }
 
 macro_rules! recorded {
@@ -236,7 +335,7 @@ macro_rules! recorded {
         $(fn $name(&mut self, path: &str $(, $arg: $ty)*) -> $ret {
             let result = self.inner.$name(path $(, $arg)*);
             if result.is_ok() {
-                self.depfile.record(path);
+                self.depfile.record_unless_temporary(&self.temporary, path);
             }
             result
         })*
@@ -274,10 +373,16 @@ impl<H: Host> Host for RecordingHost<H> {
 
     fn read_font(&mut self, path: &str, max_bytes: usize) -> io::Result<Vec<u8>> {
         let result = self.inner.read_font(path, max_bytes);
-        if result.is_ok() && self.caller_fonts.contains(path) {
+        if result.is_ok() && self.depfile.lock().named_fonts.contains(path) {
             self.depfile.record(path);
         }
         result
+    }
+
+    fn create_temporary_directory(&mut self, parent: &str, template: &str) -> io::Result<Text> {
+        let dir = self.inner.create_temporary_directory(parent, template)?;
+        self.temporary.push(dir.clone());
+        Ok(dir)
     }
 
     recorded! {
@@ -318,8 +423,15 @@ impl<H: Host> Host for RecordingHost<H> {
         fn run_process_with(&mut self, request: &ProcessRequest<'_>) -> io::Result<ProcessOutput>;
         fn run_process_until(&mut self, request: &ProcessRequest<'_>, deadline: Option<std::time::Instant>, cancel: Option<&CancelToken>) -> io::Result<ProcessOutput>;
         fn run_process_with_idle(&mut self, request: &ProcessRequest<'_>, idle_timeout: Option<std::time::Duration>) -> io::Result<ProcessOutput>;
-        fn create_temporary_directory(&mut self, parent: &str, template: &str) -> io::Result<Text>;
         fn processor_time(&mut self) -> io::Result<std::time::Duration>;
+    }
+}
+
+impl weavon_pdf::PdfHost for RecordingHost<weavon::NativeHost> {
+    fn create_new_file(&mut self, path: &str, contents: &[u8]) -> io::Result<()> {
+        self.inner.create_new_file(path, contents)?;
+        self.temporary.push(path.into());
+        Ok(())
     }
 }
 
@@ -328,9 +440,9 @@ mod tests {
     use super::*;
     use weavon::PureHost;
 
-    fn escaped(path: &str, windows: bool) -> Result<String> {
+    fn escaped(path: &str, target: bool, windows: bool) -> Result<String> {
         let mut out = String::new();
-        escape(path, windows, &mut out).map(|()| out)
+        escape(path, target, windows, &mut out).map(|()| out)
     }
 
     #[test]
@@ -343,6 +455,9 @@ mod tests {
             ("a$b.md", "a$$b.md"),
             ("a:b.md", r"a\:b.md"),
             ("100%.md", "100%.md"),
+            ("a(b).md", "a(b).md"),
+            ("a(b)/c.md", "a(b)/c.md"),
+            (".git/HEAD", ".git/HEAD"),
             (r"a\b.md", r"a\b.md"),
             (r"a\\b.md", r"a\\b.md"),
             (r"a\$b.md", r"a\$$b.md"),
@@ -354,8 +469,30 @@ mod tests {
             (r"end\\", r"end\\\\"),
             ("C:/doc.md", r"C\:/doc.md"),
         ] {
-            assert_eq!(escaped(path, false).unwrap(), rule, "{path:?}");
+            assert_eq!(escaped(path, false, false).unwrap(), rule, "{path:?}");
         }
+        for path in ["~doc.md", "~/doc.md"] {
+            let absolute = std::path::absolute(path).unwrap();
+            assert_eq!(
+                escaped(path, false, cfg!(windows)).unwrap(),
+                escaped(&absolute.to_string_lossy(), false, cfg!(windows)).unwrap()
+            );
+        }
+    }
+
+    #[test]
+    fn a_target_escapes_the_percent_sign_and_refuses_a_tab() {
+        for (path, rule) in [
+            ("100%.html", r"100\%.html"),
+            (r"a\%.html", r"a\\\%.html"),
+            ("a b.html", r"a\ b.html"),
+        ] {
+            assert_eq!(escaped(path, true, false).unwrap(), rule, "{path:?}");
+        }
+        assert!(matches!(
+            escaped("a\tb.html", true, false),
+            Err(Error::Option(_))
+        ));
     }
 
     #[test]
@@ -371,24 +508,43 @@ mod tests {
             ("dir/C:/doc.md", r"dir/C\:/doc.md"),
             ("é:/doc.md", r"é\:/doc.md"),
         ] {
-            assert_eq!(escaped(path, true).unwrap(), rule, "{path:?}");
+            assert_eq!(escaped(path, false, true).unwrap(), rule, "{path:?}");
         }
     }
 
     #[test]
-    fn a_name_that_make_cannot_hold_is_an_option_error() {
+    fn a_name_that_make_reads_in_another_way_is_an_option_error() {
         for windows in [false, true] {
-            for bad in ["a;b.md", "a=b.md", "a\rb.md", "a\nb.md", "a\0b.md"] {
-                assert!(
-                    matches!(escaped(bad, windows), Err(Error::Option(_))),
-                    "{bad:?}"
-                );
+            for target in [false, true] {
+                for bad in [
+                    "",
+                    "a;b.md",
+                    "a=b.md",
+                    "a|b.md",
+                    "a*.md",
+                    "a?.md",
+                    "a[b].md",
+                    "a]b.md",
+                    "lib.a(doc.o)",
+                    "dir/x()",
+                    ".PHONY",
+                    ".SECONDEXPANSION",
+                    "dir/.WAIT",
+                    "a\rb.md",
+                    "a\nb.md",
+                    "a\0b.md",
+                ] {
+                    assert!(
+                        matches!(escaped(bad, target, windows), Err(Error::Option(_))),
+                        "{bad:?}"
+                    );
+                }
             }
         }
     }
 
     fn recorded(depfile: &Depfile) -> Vec<String> {
-        depfile.reads.lock().unwrap().iter().cloned().collect()
+        depfile.lock().reads.iter().cloned().collect()
     }
 
     #[test]
@@ -398,11 +554,8 @@ mod tests {
             inner.files.insert(path.into(), b"bytes".to_vec());
         }
         let depfile = Depfile::new("out.d".into());
-        let mut host = RecordingHost {
-            inner,
-            depfile: depfile.clone(),
-            caller_fonts: HashSet::from(["named.ttf".to_owned()]),
-        };
+        depfile.lock().named_fonts.insert("named.ttf".to_owned());
+        let mut host = depfile.host(inner);
         assert!(host.read_file("doc.md").is_ok());
         assert!(host.read_file_limited("part.md", 100).is_ok());
         assert!(host.read_regular_file("logo.png", None).is_ok());
@@ -417,6 +570,46 @@ mod tests {
             recorded(&depfile),
             ["doc.md", "logo.png", "named.ttf", "part.md"]
         );
+    }
+
+    #[test]
+    fn a_read_in_a_temporary_file_or_folder_of_the_run_is_not_recorded() {
+        let parent =
+            std::env::temp_dir().join(format!("weavon-depfile-temp-{}", std::process::id()));
+        std::fs::create_dir_all(&parent).unwrap();
+        let depfile = Depfile::new("out.d".into());
+        let mut host = depfile.host(weavon::NativeHost);
+        let dir = host
+            .create_temporary_directory(&parent.to_string_lossy(), "fragment")
+            .unwrap();
+        let inside = format!("{dir}/fragment.pdf");
+        let beside = format!("{dir}x.md");
+        let engine = format!("{dir}-1.pdf");
+        std::fs::write(&inside, "pdf").unwrap();
+        std::fs::write(&beside, "md").unwrap();
+        weavon_pdf::PdfHost::create_new_file(&mut host, &engine, b"pdf").unwrap();
+        for path in [&inside, &beside, &engine] {
+            assert!(host.read_file_limited(path, 100).is_ok(), "{path}");
+        }
+        assert_eq!(recorded(&depfile), [beside]);
+        std::fs::remove_dir_all(&parent).unwrap();
+    }
+
+    #[test]
+    fn a_font_file_of_the_document_metadata_is_named() {
+        let mut meta = Meta::default();
+        let text = |text: &str| MetaValue::MetaString(text.into());
+        meta.0.insert("mainfont".into(), text("fonts/body.ttf"));
+        meta.0.insert(
+            "monofont".into(),
+            MetaValue::MetaList(vec![text("Noto Mono"), text("fonts/mono.otf#1")]),
+        );
+        meta.0.insert("title".into(), text("other.ttf"));
+        let depfile = Depfile::new("out.d".into());
+        depfile.name_fonts(&meta);
+        let mut named: Vec<_> = depfile.lock().named_fonts.iter().cloned().collect();
+        named.sort();
+        assert_eq!(named, ["fonts/body.ttf", "fonts/mono.otf"]);
     }
 
     fn settings(output_file: Option<&str>, outputs: &[&str]) -> Settings {
@@ -440,12 +633,16 @@ mod tests {
         plain.native.depfile = None;
         assert!(Rule::start(&plain, &[], false).unwrap().is_none());
         assert_eq!(
-            head(&settings(Some("out put.html"), &[]), false).unwrap(),
-            r"out\ put.html:"
+            head(&settings(Some("Out put.html"), &[]), false).unwrap(),
+            r"Out\ put.html:"
         );
         assert_eq!(
             head(&settings(None, &["a.html", "-", "b.pdf"]), false).unwrap(),
             "a.html b.pdf:"
+        );
+        assert_eq!(
+            head(&settings(None, &["100%.html", "b.pdf"]), false).unwrap(),
+            r"100\%.html b.pdf:"
         );
         for (output, outputs) in [(None, &[][..]), (Some("-"), &[]), (None, &["-", "-"])] {
             assert!(matches!(
@@ -457,7 +654,7 @@ mod tests {
             head(&settings(Some("out.html"), &[]), true),
             Err(Error::Option(_))
         ));
-        for target in ["a;b.html", "a=b.html", "out.d"] {
+        for target in ["a;b.html", "a=b.html", "out.d", ""] {
             assert!(matches!(
                 head(&settings(Some(target), &[]), false),
                 Err(Error::Option(_))
@@ -465,40 +662,120 @@ mod tests {
         }
     }
 
+    #[test]
+    fn the_dependency_file_is_the_last_target_of_the_commit() {
+        let names = |converted| match converted {
+            Converted::Targets { outputs, .. } => {
+                outputs.into_iter().map(|(path, _)| path).collect()
+            }
+            _ => Vec::new(),
+        };
+        let single = settings(Some("out.html"), &[]);
+        let rule = Rule::start(&single, &[], false).unwrap().unwrap();
+        let bytes = Converted::Bytes(Vec::new());
+        assert_eq!(
+            names(rule.into_targets(bytes, Some("out.html"), Vec::new())),
+            ["out.html", "out.d"]
+        );
+        let fan_out = settings(None, &["a.html", "b.txt"]);
+        let rule = Rule::start(&fan_out, &[], false).unwrap().unwrap();
+        let outputs =
+            ["a.html", "b.txt"].map(|name| (name.to_owned(), Converted::Bytes(Vec::new())));
+        let targets = Converted::Targets {
+            outputs: outputs.into(),
+            media: Vec::new(),
+        };
+        assert_eq!(
+            names(rule.into_targets(targets, None, Vec::new())),
+            ["a.html", "b.txt", "out.d"]
+        );
+    }
+
+    #[test]
+    fn a_first_target_that_make_can_read_as_a_directive_gets_a_folder() {
+        for (outputs, rule) in [
+            (&["-include", "b.html"][..], "./-include b.html:"),
+            (&["export", "b.html"], "./export b.html:"),
+            (&["define"], "./define:"),
+            (&["vpath x", "b.html"], r"./vpath\ x b.html:"),
+            (&["out put.html"], r"./out\ put.html:"),
+            (&["b.html", "include"], "b.html include:"),
+            (&["Makefile.in"], "Makefile.in:"),
+            (&["/out/export"], "/out/export:"),
+        ] {
+            assert_eq!(head(&settings(None, outputs), false).unwrap(), rule);
+        }
+    }
+
     #[cfg(unix)]
     #[test]
-    fn the_rule_lists_each_read_file_once_in_order_without_outputs_or_caches() {
+    fn the_rule_lists_each_read_file_once_in_order_without_outputs_or_drawings() {
         let dir = std::env::temp_dir().join(format!("weavon-depfile-{}", std::process::id()));
-        std::fs::create_dir_all(dir.join("diagrams")).unwrap();
-        for name in ["b.md", "a b.md", "out.html", "out.d", "diagrams/x.svg"] {
+        let drawing = format!("cache/{}.svg", "a".repeat(64));
+        std::fs::create_dir_all(dir.join("cache")).unwrap();
+        for name in ["b.md", "a b.md", "out.html", "cache/x.svg", &drawing] {
             std::fs::write(dir.join(name), "x").unwrap();
         }
         let link = dir.join("link.md");
         let _ = std::fs::remove_file(&link);
         std::os::unix::fs::symlink(dir.join("b.md"), &link).unwrap();
         let path = |name: &str| dir.join(name).to_string_lossy().into_owned();
-        let depfile = Depfile::new(path("out.d"));
-        for name in [
-            "b.md",
-            "./b.md",
-            "link.md",
-            "a b.md",
-            "out.html",
-            "out.d",
-            "diagrams/x.svg",
+        let root = real_path(&dir, true).to_string_lossy().into_owned();
+        for (sandboxed, expected) in [
+            (
+                false,
+                format!("{root}/a\\ b.md {root}/b.md {root}/cache/x.svg"),
+            ),
+            (
+                true,
+                format!("{root}/a\\ b.md {root}/b.md {root}/cache/x.svg {root}/link.md"),
+            ),
         ] {
-            depfile.record(&path(name));
+            let depfile = Depfile::new(path("out.d"));
+            for name in [
+                "b.md",
+                "./b.md",
+                "link.md",
+                "a b.md",
+                "out.html",
+                "cache/x.svg",
+                &drawing,
+            ] {
+                depfile.record(&path(name));
+            }
+            let mut settings = settings(Some(&path("out.html")), &[]);
+            settings.native.diagram_cache = Some(path("cache"));
+            settings.native.depfile = Some(depfile);
+            let mut rule = Rule::start(&settings, &[], false).unwrap().unwrap();
+            let host = PureHost {
+                sandboxed,
+                ..PureHost::default()
+            };
+            let mut context = Context::new(Box::new(host));
+            rule.add_prerequisites(&settings, &mut context).unwrap();
+            assert_eq!(rule.text, format!("{}: {expected}\n", path("out.html")));
         }
-        let mut settings = settings(Some(&path("out.html")), &[]);
-        settings.native.diagram_cache = Some(path("diagrams"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_dependency_file_that_the_run_read_is_an_option_error() {
+        let dir = std::env::temp_dir().join(format!("weavon-depfile-read-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let own = dir.join("tmpl.html").to_string_lossy().into_owned();
+        std::fs::write(&own, "x").unwrap();
+        let depfile = Depfile::new(own.clone());
+        depfile.record(&own);
+        let mut settings = settings(Some("out.html"), &[]);
         settings.native.depfile = Some(depfile);
         let mut rule = Rule::start(&settings, &[], false).unwrap().unwrap();
         let mut context = Context::new(Box::new(PureHost::default()));
-        rule.add_prerequisites(&settings, &mut context).unwrap();
-        let root = real_path(&dir).to_string_lossy().into_owned();
-        assert_eq!(
-            rule.text,
-            format!("{}: {root}/a\\ b.md {root}/b.md\n", path("out.html"))
+        let error = rule.add_prerequisites(&settings, &mut context).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("is an input file, so the dependency file"),
+            "{error}"
         );
         std::fs::remove_dir_all(&dir).unwrap();
     }

@@ -21,6 +21,8 @@ mod tests;
 pub use crate::template::{TemplateCandidate, clean_template, template_candidates};
 pub(crate) use ast_cache::{finalize_recorded_deps, record_host_reads};
 pub use depfile::Depfile;
+#[cfg(feature = "lua")]
+pub(crate) use depfile::active as active_depfile;
 pub(crate) use input::{check_utf8, native_format_spec, read_stdin_limited};
 pub use input::{decode, expand_tabs};
 pub(crate) use metadata::yaml_references;
@@ -535,10 +537,11 @@ pub(crate) fn run_with(
         check_written_file("--loss-report-file", report, &settings, &inputs)?;
     }
     let mut loss = LossCapture::default();
+    let mut single = pipeline::SharedRead::single(&context);
     let captures = Captures {
         doc: capture,
         loss: loss_format.map(|_| &mut loss),
-        shared: None,
+        shared: rule.is_some().then_some(&mut single),
     };
     let convert = |context: &mut Context| {
         if settings.native.outputs.is_empty() {
@@ -576,7 +579,7 @@ pub(crate) fn run_with(
     }
     match result {
         Ok(Converted::Streamed) => Ok(()),
-        Ok(converted) => {
+        Ok(mut converted) => {
             // A `--fail-if-warnings` error goes into the same diagnostics.
             let finalized = finalize_log_and_warnings(&settings, &context);
             if settings.native.mode.is_native() {
@@ -611,6 +614,9 @@ pub(crate) fn run_with(
                 return Ok(());
             }
             let path = settings.output_file.as_deref().filter(|path| *path != "-");
+            if let Some(rule) = rule {
+                converted = rule.into_targets(converted, path, single.staged);
+            }
             match (path, converted) {
                 (_, Converted::Targets { outputs, media }) => {
                     output::commit(outputs, media, &mut context)
@@ -623,7 +629,6 @@ pub(crate) fn run_with(
                 }
                 (_, Converted::Streamed) => Ok(()),
             }
-            .and_then(|()| rule.map_or(Ok(()), |rule| rule.write()))
             .map_err(|error| error.uncaught_io(settings.native.mode))
         }
         Err(error) => {
@@ -677,11 +682,6 @@ fn check_written_file(
     settings: &Settings,
     inputs: &[String],
 ) -> Result<()> {
-    let what = if flag == "--depfile" {
-        "the dependency file"
-    } else {
-        "the report"
-    };
     let inputs = inputs
         .iter()
         .filter(|input| *input != "-" && !is_http_url(input))
@@ -707,18 +707,29 @@ fn check_written_file(
         .map(|report| ("the --loss-report-file", report));
     for (role, path) in inputs.chain(outputs).chain(log).chain(report) {
         if same_file(Path::new(file), Path::new(path)) {
-            let mut message = weavon_data::concat5(flag, " ", file, " is ", role);
-            message.push_str(&weavon_data::concat5(
-                " file, so ",
-                what,
-                " would overwrite it. Give ",
-                what,
-                " another file name.",
-            ));
-            return Err(Error::Option(message.into()));
+            return Err(overwrite_error(flag, file, role));
         }
     }
     Ok(())
+}
+
+#[cold]
+#[inline(never)]
+fn overwrite_error(flag: &str, file: &str, role: &str) -> Error {
+    let what = if flag == "--depfile" {
+        "the dependency file"
+    } else {
+        "the report"
+    };
+    let mut message = weavon_data::concat5(flag, " ", file, " is ", role);
+    message.push_str(&weavon_data::concat5(
+        " file, so ",
+        what,
+        " would overwrite it. Give ",
+        what,
+        " another file name.",
+    ));
+    Error::Option(message.into())
 }
 
 /// Returns `true` when two paths name the same file.
@@ -730,13 +741,13 @@ fn same_file(a: &Path, b: &Path) -> bool {
             return a.dev() == b.dev() && a.ino() == b.ino();
         }
     }
-    let (a, b) = (real_path(a), real_path(b));
+    let (a, b) = (real_path(a, true), real_path(b, true));
     a == b
         || cfg!(any(target_os = "macos", target_os = "windows"))
             && a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase()
 }
 
-fn real_path(path: &Path) -> std::path::PathBuf {
+fn real_path(path: &Path, resolve_links: bool) -> std::path::PathBuf {
     let mut real = std::path::PathBuf::new();
     for part in std::path::absolute(path)
         .unwrap_or_else(|_| path.to_path_buf())
@@ -749,7 +760,8 @@ fn real_path(path: &Path) -> std::path::PathBuf {
             }
             part => {
                 real.push(part);
-                if matches!(part, std::path::Component::Normal(_))
+                if resolve_links
+                    && matches!(part, std::path::Component::Normal(_))
                     && let Ok(resolved) = real.canonicalize()
                 {
                     real = resolved;

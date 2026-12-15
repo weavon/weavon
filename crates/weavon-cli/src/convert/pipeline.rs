@@ -140,6 +140,13 @@ impl SharedRead {
         }
     }
 
+    pub(super) fn single(context: &Context) -> Self {
+        Self {
+            last: true,
+            ..Self::new(context)
+        }
+    }
+
     fn reuse(&mut self, key: Option<&ReadKey>, context: &mut Context) -> Option<Pandoc> {
         let kept = self.kept.as_ref().filter(|kept| Some(&kept.key) == key)?;
         let kept = if self.last {

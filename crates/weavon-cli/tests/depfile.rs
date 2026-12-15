@@ -367,6 +367,13 @@ fn the_system_fonts_and_their_index_cache_are_not_prerequisites() {
     let work = Work::new("fonts");
     work.write("doc.md", "# Doc\n");
     work.write(
+        "fonts.conf",
+        &format!(
+            "<fontconfig><dir>{}</dir></fontconfig>\n",
+            work.0.join("data").display()
+        ),
+    );
+    work.write(
         "fonts.css",
         "body { font-family: \"Helvetica\", \"DejaVu Sans\", sans-serif; }\n",
     );
@@ -384,7 +391,9 @@ fn the_system_fonts_and_their_index_cache_are_not_prerequisites() {
                 "out.d",
             ],
             |command| {
-                command.env("WEAVON_FONT_CACHE", work.0.join("index.bin"));
+                command
+                    .env("WEAVON_FONT_CACHE", work.0.join("index.bin"))
+                    .env("FONTCONFIG_FILE", work.0.join("fonts.conf"));
             },
         );
         assert!(output.status.success(), "{}", stderr(&output));
@@ -394,26 +403,70 @@ fn the_system_fonts_and_their_index_cache_are_not_prerequisites() {
 }
 
 #[test]
+fn a_font_file_that_the_metadata_names_is_a_prerequisite() {
+    let work = Work::new("named-fonts");
+    let fonts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../weavon-data/data/fonts");
+    work.write("fonts/keep", "");
+    fs::copy(
+        fonts.join("arimo-regular.ttf"),
+        work.0.join("fonts/body.ttf"),
+    )
+    .unwrap();
+    fs::copy(
+        fonts.join("cousine-regular.ttf"),
+        work.0.join("fonts/code.ttf"),
+    )
+    .unwrap();
+    work.write(
+        "doc.md",
+        "---\nmainfont: fonts/body.ttf\n---\n# Doc\n\n`code`\n",
+    );
+    work.write("meta.yaml", "monofont: fonts/code.ttf\n");
+    assert_eq!(
+        work.rule(&[
+            "doc.md",
+            "--metadata-file",
+            "meta.yaml",
+            "-o",
+            "out.pdf",
+            "--depfile",
+            "out.d",
+        ]),
+        "out.pdf: doc.md fonts/body.ttf fonts/code.ttf meta.yaml\n"
+    );
+}
+
+#[test]
 fn a_drawing_of_the_diagram_cache_is_not_a_prerequisite() {
     let work = Work::new("diagrams");
     work.write("doc.md", "```d2\na -> b\n```\n");
-    for _ in 0..2 {
-        assert_eq!(
-            work.rule(&[
-                "doc.md",
-                "-f",
-                "markdown+x_diagrams",
-                "--diagram-cache",
-                "cache",
-                "-o",
-                "out.html",
-                "--depfile",
-                "out.d",
-            ]),
-            "out.html: doc.md\n"
-        );
+    for cache in ["cache", "."] {
+        for _ in 0..2 {
+            assert_eq!(
+                work.rule(&[
+                    "doc.md",
+                    "-f",
+                    "markdown+x_diagrams",
+                    "--diagram-cache",
+                    cache,
+                    "-o",
+                    "out.html",
+                    "--depfile",
+                    "out.d",
+                ]),
+                "out.html: doc.md\n",
+                "{cache}"
+            );
+        }
+        let drawings = fs::read_dir(work.0.join(cache))
+            .unwrap()
+            .filter(|entry| {
+                let path = entry.as_ref().unwrap().path();
+                path.extension().is_some_and(|extension| extension == "svg")
+            })
+            .count();
+        assert_eq!(drawings, 1, "{cache}");
     }
-    assert_eq!(fs::read_dir(work.0.join("cache")).unwrap().count(), 1);
 }
 
 #[test]
@@ -465,6 +518,36 @@ fn the_depfile_never_replaces_another_file_of_the_run() {
 }
 
 #[test]
+fn the_depfile_never_replaces_a_file_that_the_run_reads() {
+    let work = Work::with_every_input("read-clash");
+    work.write("weavon.yaml", "metadata:\n  lang: en\n");
+    for (args, file) in [
+        (&["doc.md"][..], "weavon.yaml"),
+        (&["doc.md", "--defaults", "defs.yaml"], "defs.yaml"),
+        (&["doc.md", "-s", "--template", "tmpl.html"], "tmpl.html"),
+        (
+            &["doc.md", "--citeproc", "--bibliography", "refs.bib"],
+            "refs.bib",
+        ),
+        (&["inc.md", "-f", "markdown+x_include"], "part.md"),
+        (
+            &["doc.md", "-s", "--css", "style.css", "--embed-resources"],
+            "style.css",
+        ),
+    ] {
+        let before = fs::read(work.0.join(file)).unwrap();
+        let output = work.run(&[args, &["-o", "out.html", "--depfile", file]].concat());
+        assert_eq!(output.status.code(), Some(6), "{file}: {}", stderr(&output));
+        let message = format!(
+            "--depfile {file} is an input file, so the dependency file would overwrite it."
+        );
+        assert!(stderr(&output).contains(&message), "{}", stderr(&output));
+        assert_eq!(fs::read(work.0.join(file)).unwrap(), before, "{file}");
+        assert!(!work.exists("out.html"), "{file}");
+    }
+}
+
+#[test]
 fn the_depfile_needs_a_file_output_and_native_mode() {
     let work = Work::new("refused");
     work.write("doc.md", "# Doc\n");
@@ -484,6 +567,14 @@ fn the_depfile_needs_a_file_output_and_native_mode() {
         ),
         (
             &["doc.md", "-o", "out.html", "--depfile", "-"],
+            "needs a file name",
+        ),
+        (
+            &["doc.md", "-o", "out.html", "--depfile", "data"],
+            "needs a file name",
+        ),
+        (
+            &["doc.md", "-o", "out.html", "--depfile", "sub/"],
             "needs a file name",
         ),
         (
@@ -517,7 +608,7 @@ fn the_depfile_needs_a_file_output_and_native_mode() {
             stderr(&output)
         );
     }
-    for name in ["out.d", "out.html", "site"] {
+    for name in ["out.d", "out.html", "site", "sub"] {
         assert!(!work.exists(name), "{name}");
     }
 }
@@ -525,32 +616,208 @@ fn the_depfile_needs_a_file_output_and_native_mode() {
 #[test]
 fn a_run_that_fails_leaves_each_output_and_the_depfile_as_they_were() {
     let work = Work::new("unwritable");
-    work.write("a=b.md", "# Equals\n");
+    work.write("a=b.md", "# Equals\n\n![A pixel](pic.png)\n");
+    work.write("x(y)", "# Member\n");
     work.write("ok.md", "# Ok\n");
+    fs::write(work.0.join("pic.png"), PIXEL_PNG).unwrap();
     for name in ["out.html", "a.html", "out.d"] {
         work.write(name, "old\n");
     }
-    for args in [
+    let mut runs = vec![
         &["a=b.md", "-o", "out.html"][..],
         &["a=b.md", "-o", "a.html", "-o", "b.txt"],
+        &["a=b.md", "--extract-media", "media", "-o", "out.html"],
+        &["x(y)", "-o", "out.html"],
         &["ok.md", "-o", "x;y.html"],
+        &["ok.md", "-o", ""],
+        &["ok.md", "-t", "html", "-o", ".PHONY"],
         &["ok.md", "-H", "missing.html", "-o", "out.html"],
-    ] {
+    ];
+    if cfg!(unix) {
+        for name in ["a|b.md", "a*.md", "a?.md", "a[1].md"] {
+            work.write(name, "# Name\n");
+        }
+        runs.extend([
+            &["a|b.md", "-o", "out.html"][..],
+            &["a*.md", "-o", "out.html"],
+            &["a?.md", "-o", "out.html"],
+            &["a[1].md", "-o", "out.html"],
+            &["ok.md", "-o", "a\tb.html"],
+        ]);
+    }
+    for args in runs {
         let output = work.run(&[args, &["--depfile", "out.d"]].concat());
         assert!(!output.status.success(), "{args:?}");
         for name in ["out.html", "a.html", "out.d"] {
             assert_eq!(work.text(name), "old\n", "{args:?}: {name}");
         }
-        for name in ["b.txt", "x;y.html"] {
+        for name in ["b.txt", "x;y.html", "media", ".PHONY", "a\tb.html"] {
             assert!(!work.exists(name), "{args:?}: {name}");
         }
     }
     let output = work.run(&["a=b.md", "-o", "out.html", "--depfile", "out.d"]);
     assert_eq!(output.status.code(), Some(6));
     assert!(
-        stderr(&output).contains("cannot hold the character '='"),
+        stderr(&output).contains(
+            "cannot write the path \"a=b.md\", because GNU Make reads this name in another way."
+        ),
         "{}",
         stderr(&output)
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_depfile_that_cannot_be_written_leaves_each_output_as_it_was() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let work = Work::new("locked");
+    work.write("doc.md", "# Doc\n");
+    work.write("out.html", "old\n");
+    work.write("locked/keep", "");
+    let locked = work.0.join("locked");
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o555)).unwrap();
+    let writable = fs::write(locked.join("probe"), "").is_ok();
+    let output = work.run(&["doc.md", "-o", "out.html", "--depfile", "locked/out.d"]);
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+    if writable {
+        eprintln!("skipped: this user can write a read-only folder");
+        return;
+    }
+    assert!(!output.status.success());
+    assert_eq!(work.text("out.html"), "old\n");
+    let mut names: Vec<_> = fs::read_dir(&work.0)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    names.sort();
+    assert_eq!(names, ["data", "doc.md", "locked", "out.html"]);
+    assert!(!work.exists("locked/out.d"));
+}
+
+#[cfg(unix)]
+#[test]
+fn the_sandbox_rule_keeps_a_symbolic_link_as_the_run_named_it() {
+    let work = Work::new("link");
+    let outside = Work::new("link-target");
+    outside.write("real.md", "# Real\n");
+    std::os::unix::fs::symlink(outside.0.join("real.md"), work.0.join("link.md")).unwrap();
+    assert_eq!(
+        work.rule(&[
+            "link.md",
+            "--sandbox",
+            "-o",
+            "out.html",
+            "--depfile",
+            "out.d"
+        ]),
+        "out.html: link.md\n"
+    );
+    assert_eq!(
+        work.rule(&["link.md", "-o", "out.html", "--depfile", "out.d"]),
+        format!("out.html: {}/real.md\n", rule_path(&outside.0))
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn an_external_pdf_engine_run_names_each_file_that_the_run_read() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let work = Work::new("engine");
+    work.write("doc.md", "# Doc\n\n![A pixel](pic.png)\n");
+    fs::write(work.0.join("pic.png"), PIXEL_PNG).unwrap();
+    work.write(
+        "bin/weasyprint",
+        "#!/bin/sh\nfor last; do :; done\nprintf '%%PDF-1.4\\n' > \"$last\"\n",
+    );
+    let engine = work.0.join("bin/weasyprint");
+    fs::set_permissions(&engine, fs::Permissions::from_mode(0o755)).unwrap();
+    let path = format!("{}:/usr/bin:/bin", work.0.join("bin").display());
+    let output = work.run_in(
+        &work.0,
+        &[
+            "doc.md",
+            "--pdf-engine",
+            "weasyprint",
+            "-o",
+            "out.pdf",
+            "--depfile",
+            "out.d",
+        ],
+        |command| {
+            command.env("PATH", &path);
+        },
+    );
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(work.text("out.pdf"), "%PDF-1.4\n");
+    assert_eq!(work.text("out.d"), "out.pdf: doc.md pic.png\n");
+}
+
+#[cfg(feature = "lua")]
+#[test]
+fn each_lua_script_that_the_run_loads_is_a_prerequisite() {
+    let work = Work::new("lua-scripts");
+    work.write("data/init.lua", "-- init\n");
+    work.write(
+        "reader.lua",
+        "function Reader(input)\n  return pandoc.Pandoc({pandoc.Para({pandoc.Str(tostring(input))})})\nend\n",
+    );
+    work.write(
+        "writer.lua",
+        "function Writer(doc, opts)\n  return pandoc.write(doc, \"html\")\nend\n",
+    );
+    work.write("doc.txt", "text\n");
+    assert_eq!(
+        work.rule(&[
+            "-f",
+            "reader.lua",
+            "doc.txt",
+            "-t",
+            "writer.lua",
+            "-o",
+            "out.html",
+            "--depfile",
+            "out.d",
+        ]),
+        "out.html: data/init.lua doc.txt reader.lua writer.lua\n"
+    );
+}
+
+#[cfg(all(unix, feature = "lua"))]
+#[test]
+fn a_file_that_a_lua_filter_reads_through_weavon_is_a_prerequisite() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let work = Work::new("lua-reads");
+    work.write("doc.md", "---\nbibliography: refs.bib\n---\nText [@key].\n");
+    work.write(
+        "refs.bib",
+        "@book{key, title={A}, author={B, C}, year={2000}}\n",
+    );
+    work.write("pass.sh", "#!/bin/sh\ncat\n");
+    fs::set_permissions(work.0.join("pass.sh"), fs::Permissions::from_mode(0o755)).unwrap();
+    work.write(
+        "run.lua",
+        "function Pandoc(doc)\n\
+         \x20 doc = pandoc.utils.run_json_filter(doc, \"./pass.sh\")\n\
+         \x20 pandoc.system.with_temporary_directory(\"probe\", function(dir)\n\
+         \x20   local file = io.open(dir .. \"/t.txt\", \"w\")\n\
+         \x20   file:write(\"x\")\n\
+         \x20   file:close()\n\
+         \x20   pandoc.mediabag.fetch(dir .. \"/t.txt\")\n\
+         \x20 end)\n\
+         \x20 return pandoc.utils.citeproc(doc)\n\
+         end\n",
+    );
+    assert_eq!(
+        work.rule(&[
+            "doc.md",
+            "-L",
+            "run.lua",
+            "-o",
+            "out.html",
+            "--depfile",
+            "out.d"
+        ]),
+        "out.html: doc.md pass.sh refs.bib run.lua\n"
     );
 }
 
@@ -583,22 +850,47 @@ fn a_filter_found_on_the_path_is_a_prerequisite() {
     assert_eq!(work.text("out.d"), "out.html: bin/passthrough doc.md\n");
 }
 
-/// `make -q` exits 0 when the target is newer than each prerequisite, 1 when
-/// a prerequisite is newer, and 2 when it cannot find a prerequisite.
 #[cfg(unix)]
-#[test]
-fn gnu_make_reads_each_prerequisite_of_the_rule() {
-    let has_make = Command::new("make")
+fn has_gnu_make() -> bool {
+    let found = Command::new("make")
         .arg("--version")
         .output()
         .is_ok_and(|output| String::from_utf8_lossy(&output.stdout).starts_with("GNU Make"));
-    if !has_make {
+    if !found {
         eprintln!("skipped: GNU Make is not installed");
+    }
+    found
+}
+
+#[cfg(unix)]
+fn set_time(work: &Work, name: &str, time: std::time::SystemTime) {
+    let file = fs::File::options()
+        .write(true)
+        .open(work.0.join(name))
+        .unwrap();
+    file.set_modified(time).unwrap();
+}
+
+/// Runs `make -q GOAL`, which exits 0 when the goal is newer than each
+/// prerequisite, 1 when a prerequisite is newer, and 2 on an error.
+#[cfg(unix)]
+fn make_question(work: &Work, goal: &str) -> Output {
+    Command::new("make")
+        .args(["-q", goal])
+        .current_dir(&work.0)
+        .output()
+        .unwrap()
+}
+
+#[cfg(unix)]
+#[test]
+fn gnu_make_reads_each_prerequisite_of_the_rule() {
+    if !has_gnu_make() {
         return;
     }
     let work = Work::new("make");
     let names = [
-        "a b.md", "a#b.md", "a$b.md", "a\tb.md", r"a\b.md", r"a\ b.md", "100%.md",
+        "a b.md", "a#b.md", "a$b.md", "a\tb.md", r"a\b.md", r"a\ b.md", "100%.md", "~/x.md",
     ];
     for name in names {
         work.write(name, "Text.\n");
@@ -612,29 +904,65 @@ fn gnu_make_reads_each_prerequisite_of_the_rule() {
         .modified()
         .unwrap();
     let age = std::time::Duration::from_secs(60);
-    let touch = |name: &str, time| {
-        let file = fs::File::options()
-            .write(true)
-            .open(work.0.join(name))
-            .unwrap();
-        file.set_modified(time).unwrap();
-    };
-    let make = || {
-        Command::new("make")
-            .args(["-q", "out.html"])
-            .current_dir(&work.0)
-            .output()
-            .unwrap()
-    };
     for name in names {
-        touch(name, built - age);
+        set_time(&work, name, built - age);
     }
-    let fresh = make();
+    let fresh = make_question(&work, "out.html");
     assert_eq!(fresh.status.code(), Some(0), "{}", stderr(&fresh));
     for name in names {
-        touch(name, built + age);
-        let stale = make();
+        set_time(&work, name, built + age);
+        let stale = make_question(&work, "out.html");
         assert_eq!(stale.status.code(), Some(1), "{name:?}: {}", stderr(&stale));
-        touch(name, built - age);
+        set_time(&work, name, built - age);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn gnu_make_reads_each_target_of_the_rule() {
+    if !has_gnu_make() {
+        return;
+    }
+    let work = Work::new("make-targets");
+    work.write("doc.md", "# Doc\n\n$(info INJECTED)\n");
+    work.write("~/keep", "");
+    work.rule(&[
+        "doc.md",
+        "-t",
+        "html",
+        "-o",
+        "-include",
+        "-o",
+        "100%.html",
+        "-o",
+        "~/a.html",
+        "--depfile",
+        "out.d",
+    ]);
+    let rule = work.text("out.d");
+    let (head, _) = rule.split_once(": doc.md").unwrap();
+    work.write(
+        "Makefile",
+        &format!("include out.d\n{head}:\n\t@echo rebuild\n"),
+    );
+    let home = format!("{}/~/a.html", rule_path(&work.0));
+    let goals = ["./-include", "100%.html", &home];
+    let built = fs::metadata(work.0.join("100%.html"))
+        .unwrap()
+        .modified()
+        .unwrap();
+    let age = std::time::Duration::from_secs(60);
+    for (time, code) in [(built - age, 0), (built + age, 1)] {
+        set_time(&work, "doc.md", time);
+        for goal in goals {
+            let output = make_question(&work, goal);
+            let shown = format!(
+                "{}{}",
+                String::from_utf8_lossy(&output.stdout),
+                stderr(&output)
+            );
+            assert_eq!(output.status.code(), Some(code), "{rule}{goal}: {shown}");
+            assert!(!shown.contains("INJECTED"), "{rule}{goal}: {shown}");
+        }
     }
 }

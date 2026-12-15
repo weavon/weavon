@@ -398,9 +398,13 @@ pub fn apply(native: &mut NativeSettings, action: &NativeAction) -> Result<()> {
             native.loss_report_file = Some(value);
         }
         "depfile" => {
-            if value.is_empty() || value == "-" {
+            if value.is_empty()
+                || value == "-"
+                || value.ends_with(std::path::is_separator)
+                || std::path::Path::new(&value).is_dir()
+            {
                 return Err(crate::opt_err(
-                    "--depfile needs a file name. Standard output cannot hold the dependency file.",
+                    "--depfile needs a file name, not a folder or standard output.",
                 ));
             }
             native.depfile = Some(crate::convert::Depfile::new(value));

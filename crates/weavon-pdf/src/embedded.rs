@@ -81,9 +81,7 @@ use options::{
     parse_pdf_max_image_mib_val, parse_pdf_max_pages_val, parse_points, translated_notes_title,
     variable_flag, variable_texts, warn_help, warn_help_str,
 };
-pub use render_setup::{
-    EMBEDDED_FONT_FIELDS, embedded_font_index_cache, embedded_font_pack_paths, embedded_font_path,
-};
+pub use render_setup::{EMBEDDED_FONT_FIELDS, embedded_font_pack_paths, embedded_font_path};
 use render_setup::{
     apply_heading_rules, apply_preamble_page, apply_running_texts, apply_sheet_options,
     apply_typography, check_attachment_standards, check_preamble, css_family_names, document_css,

@@ -139,6 +139,9 @@ pub(super) fn write_embedded_pdf_output(
         remaining_bytes = remaining_bytes.saturating_sub(bytes.len());
         append_pdfs.push(bytes);
     }
+    if let Some(depfile) = &settings.native.depfile {
+        depfile.name_fonts(&doc.meta);
+    }
     let result = weavon_pdf::write_embedded_pdf_from_writer_options_with_assembly(
         doc,
         writer_options,
@@ -189,13 +192,23 @@ pub(super) fn write_external_pdf_output(
         .pdf_engine
         .as_deref()
         .is_none_or(|engine| settings.native.guards(engine));
+    let mut native = weavon::NativeHost;
+    let mut recording = settings
+        .native
+        .depfile
+        .as_ref()
+        .map(|depfile| depfile.host(weavon::NativeHost));
+    let host: &mut dyn weavon_pdf::PdfHost = match &mut recording {
+        Some(recording) => recording,
+        None => &mut native,
+    };
     let result = crate::native::run_step(guarded, context, |context| {
         weavon_pdf::make_pdf(
             plan,
             doc,
             writer_options,
             context,
-            &mut weavon::NativeHost,
+            host,
             weavon_pdf::PdfOptions {
                 engine_arguments: &engine_arguments,
                 variables,

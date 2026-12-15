@@ -65,12 +65,6 @@ pub fn embedded_font_pack_paths(user_data_dir: &str) -> Vec<String> {
     font::font_pack_paths(user_data_dir)
 }
 
-/// Returns the cache file of the system font index that the embedded engine
-/// reads and writes, or `None` when the engine keeps no such file.
-pub fn embedded_font_index_cache(context: &mut weavon_core::Context) -> Option<String> {
-    super::font_index::cache_file_path(context)
-}
-
 /// The most distinct `font-family` names that one document may collect
 /// before resolution.
 pub(super) const MAX_CSS_FAMILY_NAMES: usize = 64;

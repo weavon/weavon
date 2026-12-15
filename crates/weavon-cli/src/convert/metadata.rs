@@ -718,10 +718,9 @@ fn with_citation_hooks<T>(
         bib_references: Some(&mut bib),
     };
     match depfile.filter(|_| guard.saved.is_some()) {
-        Some(depfile) => guard.context.with_host_layer(
-            |lent| depfile.layer(lent, std::collections::HashSet::new()),
-            |context| run(context, hooks),
-        ),
+        Some(depfile) => guard
+            .context
+            .with_host_layer(|lent| depfile.layer(lent), |context| run(context, hooks)),
         None => run(&mut *guard.context, hooks),
     }
 }
