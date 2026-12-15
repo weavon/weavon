@@ -127,8 +127,12 @@ def command(argv: list[str], log: Path, env: dict[str, str] | None = None) -> st
     with open(log, "a", encoding="utf-8") as stream:
         stream.write(f"$ {' '.join(argv)}\n")
         stream.flush()
-        code = subprocess.run(argv, cwd=ROOT, stdout=stream, stderr=subprocess.STDOUT,
-                              env={**os.environ, **(env or {})}).returncode
+        try:
+            code = subprocess.run(argv, cwd=ROOT, stdout=stream, stderr=subprocess.STDOUT,
+                                  env={**os.environ, **(env or {})}).returncode
+        except OSError as error:
+            stream.write(f"{error}\n")
+            return str(error)
     return None if code == 0 else f"exit code {code} of {' '.join(argv)[:160]}"
 
 
@@ -385,7 +389,7 @@ def main(argv: list[str] | None = None) -> int:
         commit = measure.git("rev-parse", "HEAD")
         changed = changed_files()
         _, evidence = measure.new_evidence_dir("gate", commit)
-    except measure.ToolError as error:
+    except (measure.ToolError, OSError) as error:
         print(f"gate: FAIL before the first step: {error}")
         return 1
     gate = Gate(evidence, args.base, args.quick, metrics)
