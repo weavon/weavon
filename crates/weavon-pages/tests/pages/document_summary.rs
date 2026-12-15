@@ -1,6 +1,7 @@
 use weavon_pages::{
     AnalysisMode, DocumentSummary, DocumentSummaryBuilder, GlyphRun, Page, PageBoxes, PageImage,
-    PageItem, SummaryLimits, TextRenderMode, Transform2D, VectorPath, WritingDirection,
+    PageItem, RepeatedBand, SummaryLimits, TextRenderMode, Transform2D, VectorPath,
+    WritingDirection,
 };
 
 use crate::common::{page_number, rect};
@@ -315,6 +316,9 @@ fn running_text_normalizes_digits_and_white_space() {
         ("Page 10 of 500", "Page # of #"),
         ("  Page\t10\n\u{3000}of  500 ", "Page # of #"),
         ("2026-12-14", "#-#-#"),
+        ("C##", "C##"),
+        ("### Draft", "### Draft"),
+        ("Issue #12", "Issue ##"),
         ("Seite ٣", "Seite ٣"),
         ("", ""),
         (" \t ", ""),
@@ -366,6 +370,70 @@ fn band_ratios_stay_between_zero_and_half_the_page() {
     assert_eq!(header_pages(-1.0), 0);
     assert_eq!(header_pages(0.12), 1);
     assert_eq!(header_pages(0.9), 2, "the band stops at half the page");
+}
+
+fn band_texts(bands: &[RepeatedBand]) -> Vec<&str> {
+    bands.iter().map(|band| band.text.as_str()).collect()
+}
+
+#[test]
+fn a_band_holds_only_runs_on_the_page() {
+    let summarize = |ratio: f32| {
+        let mut limits = SummaryLimits::default();
+        limits.header_band_ratio = ratio;
+        limits.footer_band_ratio = ratio;
+        let mut builder = DocumentSummaryBuilder::new(limits);
+        for n in 1..=3 {
+            let mut page = Page::new(page_number(n), PageBoxes::new(rect(0.0, 0.0, 612.0, 792.0)));
+            for (text, baseline) in [
+                ("Crop mark", -8.0),
+                ("Running head", 40.0),
+                ("Running foot", 770.0),
+                ("Slug line", 812.0),
+            ] {
+                page.items
+                    .push(PageItem::GlyphRun(run(12.0, text, 72.0, baseline)));
+            }
+            builder.observe(&page);
+        }
+        builder.finish()
+    };
+    let none = summarize(0.0);
+    assert!(none.repeated_header_patterns().is_empty());
+    assert!(none.repeated_footer_patterns().is_empty());
+    let bands = summarize(SummaryLimits::default().header_band_ratio);
+    assert_eq!(
+        band_texts(bands.repeated_header_patterns()),
+        ["Running head"]
+    );
+    assert_eq!(
+        band_texts(bands.repeated_footer_patterns()),
+        ["Running foot"]
+    );
+}
+
+#[test]
+fn a_tall_blank_run_does_not_join_two_header_lines() {
+    let mut builder = DocumentSummaryBuilder::default();
+    for n in 1..=3 {
+        let mut page = Page::new(page_number(n), PageBoxes::new(rect(0.0, 0.0, 612.0, 792.0)));
+        let blank = GlyphRun::new("Serif", 40.0, " ", rect(300.0, 15.0, 310.0, 55.0));
+        page.items.push(PageItem::GlyphRun(blank));
+        page.items
+            .push(PageItem::GlyphRun(run(9.0, "Annual report", 72.0, 29.0)));
+        page.items.push(PageItem::GlyphRun(run(
+            9.0,
+            &format!("Draft {n}"),
+            72.0,
+            49.0,
+        )));
+        builder.observe(&page);
+    }
+    let summary = builder.finish();
+    assert_eq!(
+        band_texts(summary.repeated_header_patterns()),
+        ["Annual report", "Draft #"]
+    );
 }
 
 #[test]
@@ -431,4 +499,22 @@ fn the_fingerprint_is_stable_and_follows_the_facts() {
 
     let shorter = observe_report(SummaryLimits::default(), 1..=PAGES - 1).finish();
     assert_ne!(shorter.fingerprint(), first.fingerprint());
+}
+
+#[test]
+fn the_largest_page_size_and_no_page_size_have_different_fingerprints() {
+    let huge = Page::new(page_number(1), PageBoxes::new(rect(0.0, 0.0, 1e15, 1e15)));
+    let mut builder = DocumentSummaryBuilder::default();
+    builder.observe(&huge);
+    let largest = builder.finish();
+    let mut limits = SummaryLimits::default();
+    limits.max_page_size_buckets = 0;
+    let mut builder = DocumentSummaryBuilder::new(limits);
+    builder.observe(&huge);
+    let unknown = builder.finish();
+
+    let side = u32::MAX as f32;
+    assert_eq!(largest.median_page_size(), Some((side, side)));
+    assert_eq!(unknown.median_page_size(), None);
+    assert_ne!(largest.fingerprint(), unknown.fingerprint());
 }

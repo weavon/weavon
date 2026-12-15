@@ -204,9 +204,10 @@ impl DocumentSummaryBuilder {
     /// The font size of a visible run counts in bins of a quarter point,
     /// with the number of characters of the run that are not white space.
     /// A size that is NaN, infinite, or rounds to less than a quarter point
-    /// does not count. A visible run whose middle is in a margin band joins
-    /// the line of the runs above it whose vertical extent holds its middle.
-    /// Each line counts once for each page, as its template.
+    /// does not count. A margin band holds each visible run that is not all
+    /// white space and whose middle is in the band, on the page. The run
+    /// joins the line of the runs above it whose vertical extent holds its
+    /// middle. Each line counts once for each page, as its template.
     pub fn observe(&mut self, page: &Page) {
         self.page_count = self.page_count.saturating_add(1);
         let (width, height) = page.boxes.display_size();
@@ -234,15 +235,18 @@ impl DocumentSummaryBuilder {
             }
             let characters = run.text.chars().filter(|c| !c.is_whitespace()).count();
             let weight = u64::try_from(characters).unwrap_or(u64::MAX);
+            if weight == 0 {
+                continue;
+            }
             if let Some(size) = quarter_points(run.font_size) {
                 self.font_sizes.add(size, weight);
             }
             let direction = &mut self.directions[direction_index(run.direction)];
             *direction = direction.saturating_add(weight);
             let middle = run.bbox.center().y();
-            if middle < header_end {
+            if (0.0..header_end).contains(&middle) {
                 header.push(run);
-            } else if middle > footer_start {
+            } else if middle > footer_start && middle <= height {
                 footer.push(run);
             }
         }
@@ -443,7 +447,7 @@ impl DocumentSummary {
     }
 
     /// The median page width and the median page height, each to a whole
-    /// point. `None` when the summary has no page.
+    /// point. `None` when the summary has no page or no page size bucket.
     pub fn median_page_size(&self) -> Option<(f32, f32)> {
         self.median_page_size
             .map(|(width, height)| (width as f32, height as f32))
@@ -463,9 +467,11 @@ impl DocumentSummary {
         hash.u64(self.total_paths);
         hash.u64(self.total_images);
         hash.u64(self.body_quarters.map_or(u64::MAX, u64::from));
-        let (width, height) = self.median_page_size.unwrap_or((u32::MAX, u32::MAX));
-        hash.u64(width.into());
-        hash.u64(height.into());
+        let (width, height) = self
+            .median_page_size
+            .map_or((u64::MAX, u64::MAX), |(w, h)| (u64::from(w), u64::from(h)));
+        hash.u64(width);
+        hash.u64(height);
         hash.u64(direction_index(self.direction) as u64);
         hash.u64(self.max_margin_text_bytes as u64);
         for band in [&self.headers, &self.footers] {
@@ -504,6 +510,7 @@ struct Template {
     text: String,
     max_bytes: usize,
     full: bool,
+    in_digits: bool,
 }
 
 impl Template {
@@ -512,6 +519,7 @@ impl Template {
             text: String::new(),
             max_bytes,
             full: false,
+            in_digits: false,
         }
     }
 
@@ -520,17 +528,15 @@ impl Template {
             return;
         }
         for character in text.chars() {
-            let character = if character.is_ascii_digit() {
-                '#'
+            let digit = character.is_ascii_digit();
+            let (character, repeated) = if digit {
+                ('#', self.in_digits)
             } else if character.is_whitespace() {
-                ' '
+                (' ', self.text.is_empty() || self.text.ends_with(' '))
             } else {
-                character
+                (character, false)
             };
-            let repeated = match self.text.chars().next_back() {
-                None => character == ' ',
-                Some(last) => last == character && matches!(character, '#' | ' '),
-            };
+            self.in_digits = digit;
             if repeated {
                 continue;
             }

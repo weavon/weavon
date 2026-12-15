@@ -155,6 +155,42 @@ fn paths_keep_their_segments_fill_rule_and_dashes() {
 }
 
 #[test]
+fn a_negative_dash_length_draws_a_solid_line() {
+    for (dash, drawn) in [
+        (vec![-3.0, 2.0], None),
+        (vec![3.0, -0.5], None),
+        (vec![0.0, 2.0], Some("0 2")),
+    ] {
+        let mut page = letter_page();
+        let mut path = VectorPath::new(
+            vec![
+                PathOp::MoveTo {
+                    to: point(10.0, 10.0),
+                },
+                PathOp::LineTo {
+                    to: point(90.0, 10.0),
+                },
+            ],
+            rect(10.0, 10.0, 90.0, 10.0),
+        );
+        let mut stroke = Stroke::new(Color::Gray { level: 0 }, 1.0);
+        stroke.dash = dash;
+        stroke.dash_phase = 1.0;
+        path.stroke = Some(stroke);
+        page.items.push(PageItem::Path(path));
+        let elements = xml::parse(&render_page_svg(&page, &OverlayOptions::default()).unwrap());
+        let path = named(&elements, "path")[0];
+        assert_eq!(path.attr("stroke"), Some("#000000"));
+        assert_eq!(path.attr("stroke-dasharray"), drawn);
+        assert_eq!(
+            path.attr("stroke-dashoffset"),
+            drawn.map(|_| "1"),
+            "{drawn:?}"
+        );
+    }
+}
+
+#[test]
 fn a_turned_or_hidden_run_keeps_its_place() {
     let mut page = letter_page();
     let mut turned = line("Serif", 10.0, "up", point(100.0, 200.0));
@@ -322,6 +358,63 @@ fn many_boxes_or_a_hostile_page_stop_at_the_limit() {
         render_page_svg(&letter_page(), &options),
         Err(RenderError::OutputLimit { limit: 0 })
     );
+}
+
+#[test]
+fn many_ordered_boxes_stop_at_the_limit() {
+    let overlays: Vec<OverlayBox> = (0..200_000)
+        .rev()
+        .map(|order| {
+            let mut overlay = OverlayBox::new(
+                format!("b{order}"),
+                OverlayKind::Paragraph,
+                rect(1.0, 1.0, 2.0, 2.0),
+            );
+            overlay.reading_order = Some(order);
+            overlay
+        })
+        .collect();
+    for limit in [0, 4096] {
+        let mut options = OverlayOptions::default();
+        options.max_svg_bytes = limit;
+        assert_eq!(
+            render_overlay_svg(&letter_page(), &overlays, &options),
+            Err(RenderError::OutputLimit { limit })
+        );
+    }
+}
+
+#[test]
+fn the_arrow_marker_needs_two_shown_reading_orders() {
+    let ordered = |locator: &str, order: Option<u32>| {
+        let mut overlay = OverlayBox::new(
+            locator,
+            OverlayKind::Paragraph,
+            rect(10.0, 10.0, 50.0, 50.0),
+        );
+        overlay.reading_order = order;
+        overlay
+    };
+    let markers = |overlays: &[OverlayBox], show_reading_order: bool| {
+        let mut options = OverlayOptions::default();
+        options.show_reading_order = show_reading_order;
+        let svg = render_overlay_svg(&letter_page(), overlays, &options).unwrap();
+        named(&xml::parse(&svg), "marker").len()
+    };
+    let one = [
+        ordered("a", None),
+        ordered("b", Some(1)),
+        ordered("c", None),
+    ];
+    let two = [
+        ordered("a", Some(2)),
+        ordered("b", None),
+        ordered("c", Some(1)),
+    ];
+    assert_eq!(markers(&[], true), 0);
+    assert_eq!(markers(&one, true), 0);
+    assert_eq!(markers(&two, true), 1);
+    assert_eq!(markers(&two, false), 0);
 }
 
 #[test]

@@ -315,12 +315,6 @@ pub fn render_overlay_svg(
     {
         return Err(RenderError::InvalidBox { index });
     }
-    let mut ordered: Vec<(u32, &OverlayBox)> = boxes
-        .iter()
-        .filter(|_| options.show_reading_order)
-        .filter_map(|overlay| Some((overlay.reading_order?, overlay)))
-        .collect();
-    ordered.sort_by_key(|&(order, _)| order);
     let mut svg = Svg::new(options.max_svg_bytes);
     let scale = f64::from(options.scale);
     let drawing = Drawing {
@@ -328,12 +322,26 @@ pub fn render_overlay_svg(
         points_per_pixel: 1.0 / scale,
         id: page.number.get(),
     };
-    drawing.open(&mut svg, scale, ordered.len() > 1)?;
+    let arrows = options.show_reading_order
+        && boxes
+            .iter()
+            .filter(|overlay| overlay.reading_order.is_some())
+            .take(2)
+            .count()
+            == 2;
+    drawing.open(&mut svg, scale, arrows)?;
     if options.show_page_items {
         drawing.items(&mut svg)?;
     }
     drawing.boxes(&mut svg, boxes)?;
-    drawing.reading_order(&mut svg, &ordered)?;
+    if options.show_reading_order {
+        let mut ordered: Vec<(u32, &OverlayBox)> = boxes
+            .iter()
+            .filter_map(|overlay| Some((overlay.reading_order?, overlay)))
+            .collect();
+        ordered.sort_by_key(|&(order, _)| order);
+        drawing.reading_order(&mut svg, &ordered)?;
+    }
     if options.show_labels {
         drawing.labels(&mut svg, boxes, options.show_reading_order)?;
     }
@@ -450,7 +458,7 @@ impl Drawing<'_> {
                     self.points_per_pixel
                 },
             )?;
-            if !stroke.dash.is_empty() {
+            if !stroke.dash.is_empty() && stroke.dash.iter().all(|&length| length >= 0.0) {
                 svg.raw(" stroke-dasharray=\"")?;
                 for (index, length) in stroke.dash.iter().enumerate() {
                     if index > 0 {
