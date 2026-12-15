@@ -48,6 +48,7 @@ enum Type {
 enum Effect {
     ReadOnly,
     AdditiveIdempotent,
+    Destructive,
 }
 
 pub(super) enum Out {
@@ -343,6 +344,34 @@ const UNLISTED: &[Tool] = &[
         open_world: false,
         run: McpServer::check,
     },
+    Tool {
+        name: "edit",
+        params: &[
+            required(PATH),
+            required(document("old", "text")),
+            required(document("new", "text")),
+            text("output"),
+            boolean("in_place"),
+            text("expect_sha256"),
+            boolean("replace_all"),
+            boolean("dry_run"),
+        ],
+        output: Output {
+            schema: "weavon.mcp.edit",
+            fields: &[
+                ("old_sha256", Type::String),
+                ("new_sha256", Type::String),
+                ("output_path", Type::String),
+                ("in_place", Type::Boolean),
+                ("dry_run", Type::Boolean),
+                ("changes", Type::Array),
+            ],
+        },
+        untrusted: false,
+        effect: Effect::Destructive,
+        open_world: false,
+        run: McpServer::edit,
+    },
 ];
 
 pub(super) fn find(name: &str) -> Option<&'static Tool> {
@@ -435,6 +464,7 @@ impl Tool {
                 Effect::AdditiveIdempotent => {
                     r#","annotations":{"readOnlyHint":false,"destructiveHint":false,"idempotentHint":true"#
                 }
+                Effect::Destructive => r#","annotations":{"readOnlyHint":false"#,
             });
             json.push_str(&format!(r#","openWorldHint":{}}}"#, self.open_world));
         }
@@ -900,7 +930,7 @@ mod tests {
                 );
             }
         }
-        assert_eq!(writers, ["resolve_citations"]);
+        assert_eq!(writers, ["resolve_citations", "edit"]);
         std::fs::remove_dir_all(&root).unwrap();
     }
 
@@ -934,6 +964,10 @@ mod tests {
             ("find", json!({"query": "HELLO", "path": "."})),
             ("read", json!({"path": "a.md", "address": "b2"})),
             ("check", json!({"path": "a.md"})),
+            (
+                "edit",
+                json!({"path": "a.md", "old": "world", "new": "there", "dry_run": true}),
+            ),
         ];
         let requests: Vec<Value> = calls
             .iter()
@@ -1026,6 +1060,12 @@ mod tests {
                 false,
             ),
             ("check", json!({"path": "a.md"}), "E_OPTION", false),
+            (
+                "edit",
+                json!({"path": "a.md", "old": "a", "new": "b"}),
+                "E_OPTION",
+                false,
+            ),
         ];
         let requests: Vec<Value> = failures
             .iter()
@@ -1100,11 +1140,18 @@ mod tests {
         let big = "a".repeat(usize::try_from(MIB).unwrap() + 1);
         for tool in all_tools() {
             let keys = documents(tool);
+            let required = tool
+                .params
+                .iter()
+                .filter(|param| param.required && matches!(param.kind, Kind::Text))
+                .map(|param| param.name);
             for key in &keys {
                 let args: Vec<String> = keys
                     .iter()
+                    .copied()
+                    .chain(required.clone())
                     .map(|other| {
-                        let value = if other == key { big.as_str() } else { "a" };
+                        let value = if other == *key { big.as_str() } else { "a" };
                         format!("{}:{}", q(other), q(value))
                     })
                     .collect();

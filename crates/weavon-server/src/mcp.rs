@@ -23,6 +23,7 @@ use crate::worker::Isolation;
 use tools::{Tool, ToolError};
 mod child;
 mod document;
+mod edit;
 mod handlers;
 mod tools;
 mod transport;
@@ -50,7 +51,8 @@ pub struct McpConfig {
     /// The folder that file paths of tool calls must be in. `None` is
     /// sandbox mode: tools take only inline input.
     pub root: Option<PathBuf>,
-    /// Permits writes in the root (the citation lockfile).
+    /// Permits the `edit` tool to write files in the root, and
+    /// `resolve_citations` to write the citation lockfile.
     pub allow_write: bool,
     /// Permits fetches from the citation services.
     pub allow_network: bool,

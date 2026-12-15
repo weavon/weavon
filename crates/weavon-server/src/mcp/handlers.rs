@@ -870,6 +870,7 @@ mod tests {
         }
         let server = McpServer::new(McpConfig {
             root: Some(root.clone()),
+            allow_write: true,
             ..McpConfig::default()
         })
         .unwrap();
@@ -901,6 +902,8 @@ mod tests {
             ("read", ""),
             ("check", ""),
             ("find", r#","query":"Secret""#),
+            ("edit", r#","old":"Secret","new":"Public""#),
+            ("edit", r#","old":"Secret","new":"Public","dry_run":true"#),
         ] {
             for path in paths {
                 let args = weavon_data::concat4(r#"{"path":"#, &q(path), more, "}");
@@ -916,6 +919,13 @@ mod tests {
             );
             assert!(read.contains(r#""isError":true"#), "{read}");
             replies.push(read);
+        }
+        for output in paths {
+            let args = format!(
+                r#"{{"path":"ok.md","old":"Ok","new":"No","output":{}}}"#,
+                q(output)
+            );
+            replies.push(call(&server, "edit", &args));
         }
         for path in ["inc.md", "up.md"] {
             let args = format!(r#"{{"path":{},"from":"markdown+x_include"}}"#, q(path));
@@ -947,6 +957,10 @@ mod tests {
                 );
             }
         }
+        assert_eq!(
+            std::fs::read_to_string(dir.join("outside.md")).unwrap(),
+            "Secret.\n"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
