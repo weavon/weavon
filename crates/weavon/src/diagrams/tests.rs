@@ -964,6 +964,33 @@ fn dot_plus_joins_only_strings() {
 }
 
 #[test]
+fn dot_strict_merges_an_edge_and_a_root_label_names_the_graph() {
+    let plain = render("dot", "digraph { a -> b; a -> b }");
+    assert_eq!(plain.matches("marker-end=").count(), 2, "{plain}");
+    let strict = render("dot", "strict digraph { a -> b; a -> b }");
+    assert_eq!(strict.matches("marker-end=").count(), 1, "{strict}");
+
+    // An undirected pair is one edge in both directions.
+    let undirected = render("dot", "strict graph { a -- b; b -- a }");
+    assert_eq!(undirected.matches("marker-end=").count(), 0, "{undirected}");
+    assert_eq!(undirected.matches("<path d=").count(), 1, "{undirected}");
+
+    let labelled = render("dot", "digraph { label=\"My graph\"; a -> b }");
+    assert!(labelled.contains("aria-label=\"My graph\""), "{labelled}");
+    let attributed = render("dot", "digraph { graph [label=\"Attr graph\"]; a -> b }");
+    assert!(
+        attributed.contains("aria-label=\"Attr graph\""),
+        "{attributed}"
+    );
+}
+
+#[test]
+fn dot_html_line_break_becomes_a_space() {
+    let svg = render("dot", "digraph { a [label=<line1<BR/>line2>] }");
+    assert!(svg.contains(">line1 line2<"), "{svg}");
+}
+
+#[test]
 fn multiline_group_titles_keep_a_space() {
     let svg = render(
         "dot",

@@ -117,6 +117,13 @@ fn tokenize(source: &str) -> crate::StrResult<Vec<Token>> {
                         depth += 1;
                         if depth > 1 {
                             in_tag = true;
+                            // A line break tag becomes a space in the text.
+                            let tag: String =
+                                chars.get(at..).unwrap_or_default().iter().take(3).collect();
+                            let tag = tag.to_ascii_lowercase();
+                            if tag.starts_with("br") || tag.starts_with("/br") {
+                                text.push(' ');
+                            }
                         }
                     }
                     '>' => {
@@ -174,6 +181,8 @@ struct Parser {
     tokens: Vec<Token>,
     at: usize,
     directed: bool,
+    /// `strict` merges an edge that repeats an existing pair.
+    strict: bool,
     graph: Graph,
 }
 
@@ -190,10 +199,12 @@ pub(crate) fn parse_dot(source: &str, limits: Limits) -> crate::StrResult<Graph>
         tokens,
         at: 0,
         directed: false,
+        strict: false,
         graph: Graph::new(limits),
     };
     parser.graph.default_shape = Shape::Ellipse;
     if parser.peek_word("strict") {
+        parser.strict = true;
         parser.at += 1;
     }
     if parser.peek_word("digraph") {
@@ -306,6 +317,14 @@ impl Parser {
                 for (key, value) in attributes {
                     match (kind.as_str(), key.as_str()) {
                         ("graph", "rankdir") => self.set_rankdir(&value),
+                        ("graph", "label") => match groups.last() {
+                            Some(&group) => {
+                                if let Some(group) = self.graph.groups.get_mut(group) {
+                                    group.title = value;
+                                }
+                            }
+                            None => self.graph.title = Some(value),
+                        },
                         ("node", "shape") => defaults.shape = Some(shape(&value)),
                         ("edge", "style") => defaults.edge_style = Some(edge_style(&value)),
                         _ => {}
@@ -324,11 +343,15 @@ impl Parser {
             let value = self.id()?;
             if key == "rankdir" {
                 self.set_rankdir(&value);
-            } else if key == "label"
-                && let Some(&group) = groups.last()
-                && let Some(group) = self.graph.groups.get_mut(group)
-            {
-                group.title = value;
+            } else if key == "label" {
+                match groups.last() {
+                    Some(&group) => {
+                        if let Some(group) = self.graph.groups.get_mut(group) {
+                            group.title = value;
+                        }
+                    }
+                    None => self.graph.title = Some(value),
+                }
             }
             return Ok(());
         }
@@ -368,6 +391,9 @@ impl Parser {
         for pair in operands.windows(2) {
             for &from in pair[0].nodes() {
                 for &to in pair[1].nodes() {
+                    if self.strict && self.has_edge(from, to) {
+                        continue;
+                    }
                     self.graph.edge(Edge {
                         from,
                         to,
@@ -380,6 +406,15 @@ impl Parser {
             }
         }
         Ok(())
+    }
+
+    /// Whether the pair of nodes already has an edge. In an undirected graph
+    /// the two directions are the same edge.
+    fn has_edge(&self, from: usize, to: usize) -> bool {
+        self.graph.edges.iter().any(|edge| {
+            (edge.from == from && edge.to == to)
+                || (!self.directed && edge.from == to && edge.to == from)
+        })
     }
 
     fn set_rankdir(&mut self, value: &str) {
