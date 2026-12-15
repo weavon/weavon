@@ -1,9 +1,9 @@
 use std::collections::BTreeMap;
 
 use weavon_core::locator::{BlockNo, Part};
-use weavon_core::{BinaryReader, Context, ReaderOptions};
+use weavon_core::{BinaryReader, Context, Limits, ReaderOptions};
 
-use super::pptx::{SLIDE1, code, edit, paras, set};
+use super::pptx::{NOTES1, SLIDE1, code, edit, paras, set};
 use super::{TRANSITIONAL, block, changed_entries, deck, page, part, patched};
 use crate::edit::{FillMode, PptxEdit, TextTarget, edit_pptx, fill_pptx};
 use crate::pptx::PptxReader;
@@ -123,4 +123,21 @@ fn text_that_grows_past_the_limits_is_refused_before_it_is_built() {
     };
     let error = edit_pptx(&input, &long, &super::options().with_limits(limits)).unwrap_err();
     assert_eq!(error.code(), "E_LIMIT");
+}
+
+#[test]
+fn replace_text_counts_only_the_paragraphs_that_it_changes() {
+    let input = deck(TRANSITIONAL);
+    let slide = part(&input, SLIDE1).replace("Total: {{ amount }}", &"s".repeat(10_000));
+    let notes = part(&input, NOTES1).replace("Speaker notes for {{name}}", &"n".repeat(10_000));
+    let input = patched(&input, &[(SLIDE1, Some(&slide)), (NOTES1, Some(&notes))]);
+    let limits = Limits {
+        max_resource_size: 15_000,
+        ..Limits::default()
+    };
+    for with in ["Annual", "Half-year"] {
+        let edit = replace(1, "Quarterly", with, false);
+        let outcome = edit_pptx(&input, &edit, &super::options().with_limits(limits)).unwrap();
+        assert_eq!(paras(outcome.bytes(), SLIDE1)[0], format!("{with} Report"));
+    }
 }

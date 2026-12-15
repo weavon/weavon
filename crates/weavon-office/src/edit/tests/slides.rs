@@ -177,3 +177,26 @@ fn delete_refuses_notes_that_another_part_links_to() {
     assert_eq!(error.code(), "E_UNSUPPORTED_EDIT");
     assert!(error.message().contains(NOTES1), "{}", error.message());
 }
+
+#[test]
+fn delete_refuses_a_slide_that_a_relationship_part_in_upper_case_links_to() {
+    let input = deck(TRANSITIONAL);
+    let lower = "ppt/slides/_rels/slide2.xml.rels";
+    let links = part(&input, lower);
+    let delete = PptxEdit::DeleteSlide {
+        slide: Part::Page { page: page(3) },
+    };
+    for name in [
+        "ppt/slides/_rels/slide2.xml.RELS",
+        "ppt/slides/_RELS/slide2.xml.rels",
+    ] {
+        let renamed = patched(&input, &[(lower, None), (name, Some(&links))]);
+        let error = edit_pptx(&renamed, &delete, &options()).unwrap_err();
+        assert_eq!(error.code(), "E_UNSUPPORTED_EDIT", "{name}");
+        assert!(
+            error.message().contains("ppt/slides/slide2.xml links to"),
+            "{}",
+            error.message()
+        );
+    }
+}

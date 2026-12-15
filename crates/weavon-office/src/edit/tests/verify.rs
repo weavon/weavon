@@ -1,12 +1,15 @@
 use weavon_archive::zip::{ArchiveLimits, ArchiveOverlay, OverlayOutput};
-use weavon_core::Limits;
+use weavon_ast::Pandoc;
+use weavon_core::{BinaryReader, Context, Limits, ReaderOptions};
 
-use super::{Entry, PNG, TRANSITIONAL, deck, names, zip};
+use super::pptx::set;
+use super::{Entry, PNG, TRANSITIONAL, block, deck, names, options, zip};
 use crate::edit::verify::package;
-use crate::edit::{EditError, EditErrorKind};
+use crate::edit::{EditError, EditErrorKind, edit_pptx};
 use crate::pptx::PptxReader;
 
 const SLIDE1: &str = "ppt/slides/slide1.xml";
+const IMAGE: &str = "ppt/media/image1.png";
 
 fn written(input: &[u8], change: impl FnOnce(&mut ArchiveOverlay<'_>)) -> OverlayOutput {
     let mut overlay = ArchiveOverlay::open(input, ArchiveLimits::default()).unwrap();
@@ -16,6 +19,14 @@ fn written(input: &[u8], change: impl FnOnce(&mut ArchiveOverlay<'_>)) -> Overla
 
 fn check(input: &[u8], output: &OverlayOutput) -> Result<usize, EditError> {
     package(input, output, &Limits::default(), &PptxReader)
+}
+
+struct EmptyDocumentReader;
+
+impl BinaryReader for EmptyDocumentReader {
+    fn read(&self, _: &[u8], _: &ReaderOptions, _: &mut Context) -> weavon_core::Result<Pandoc> {
+        Ok(Pandoc::default())
+    }
 }
 
 fn edited_slide(input: &[u8]) -> OverlayOutput {
@@ -35,6 +46,39 @@ fn position(bytes: &[u8], what: &[u8]) -> usize {
         .collect();
     assert_eq!(found.len(), 1);
     found[0]
+}
+
+fn with_central_header(bytes: &[u8], name: &str, change: impl FnOnce(&mut Vec<u8>)) -> Vec<u8> {
+    let name = name.as_bytes();
+    let start = bytes
+        .windows(46 + name.len())
+        .position(|window| window.starts_with(b"PK\x01\x02") && window.ends_with(name))
+        .unwrap();
+    let field = |at: usize| {
+        usize::from(u16::from_le_bytes([
+            bytes[start + at],
+            bytes[start + at + 1],
+        ]))
+    };
+    let end = start + 46 + field(28) + field(30) + field(32);
+    let mut header = bytes[start..end].to_vec();
+    change(&mut header);
+    let mut out = [&bytes[..start], &header, &bytes[end..]].concat();
+    let record = out.len() - 22;
+    assert_eq!(&out[record..record + 4], b"PK\x05\x06");
+    let size = u32::from_le_bytes(out[record + 12..record + 16].try_into().unwrap());
+    let size = size + u32::try_from(header.len() - (end - start)).unwrap();
+    out[record + 12..record + 16].copy_from_slice(&size.to_le_bytes());
+    out
+}
+
+fn add_extra(header: &mut Vec<u8>, field: &[u8]) {
+    let name_len = usize::from(u16::from_le_bytes([header[28], header[29]]));
+    let extra_len = u16::from_le_bytes([header[30], header[31]]);
+    let at = 46 + name_len + usize::from(extra_len);
+    header.splice(at..at, field.iter().copied());
+    let extra_len = extra_len + u16::try_from(field.len()).unwrap();
+    header[30..32].copy_from_slice(&extra_len.to_le_bytes());
 }
 
 fn refused(result: Result<usize, EditError>) -> String {
@@ -155,4 +199,41 @@ fn an_added_part_in_upper_case_is_checked_as_xml() {
         let message = refused(check(&input, &output));
         assert!(message.contains(name), "{message}");
     }
+}
+
+#[test]
+fn padding_after_the_extra_fields_of_an_untouched_entry_is_kept() {
+    let input = with_central_header(&deck(TRANSITIONAL), IMAGE, |header| {
+        add_extra(header, b"\x00\x00");
+    });
+    let outcome = edit_pptx(&input, &set(block(1, 1), "Annual Report"), &options()).unwrap();
+    assert_eq!(outcome.untouched_entries(), names(&input).len() - 1);
+}
+
+#[test]
+fn a_copy_that_moves_its_offset_to_zip64_needs_version_4_5() {
+    let input = deck(TRANSITIONAL);
+    let promoted = |version_4_5: bool| {
+        let mut output = edited_slide(&input);
+        output.bytes = with_central_header(&output.bytes, IMAGE, |header| {
+            let offset = u64::from(u32::from_le_bytes(header[42..46].try_into().unwrap()));
+            if version_4_5 {
+                header[6..8].copy_from_slice(&45_u16.to_le_bytes());
+            }
+            header[42..46].copy_from_slice(&u32::MAX.to_le_bytes());
+            add_extra(
+                header,
+                &[&b"\x01\x00\x08\x00"[..], &offset.to_le_bytes()].concat(),
+            );
+        });
+        output
+    };
+    let check_archive =
+        |output: &OverlayOutput| package(&input, output, &Limits::default(), &EmptyDocumentReader);
+    assert_eq!(
+        check_archive(&promoted(true)).unwrap(),
+        names(&input).len() - 1
+    );
+    let message = refused(check_archive(&promoted(false)));
+    assert!(message.contains(IMAGE), "{message}");
 }

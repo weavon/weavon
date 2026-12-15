@@ -5,7 +5,7 @@ use weavon_core::revision::{AddressMove, EditChange, Sha256Digest};
 use super::book::{Book, SheetRef};
 use super::sheet::{Area, Grid, RowAt, cell_at};
 use crate::edit::markup;
-use crate::edit::opc::{Rels, owner_of};
+use crate::edit::opc::{CONTENT_TYPES, ContentTypes, Rels, is_rels_part};
 use crate::edit::session::{Parts, Session, text_digest};
 use crate::edit::tree::{Tree, Vocab};
 use crate::edit::types::{EditResult, invalid_value, parse_error, unsupported, verify_failed};
@@ -39,6 +39,12 @@ const ROW_FREE_RELS: &[&str] = &["printerSettings", "image"];
 const FORMULAS: &[&str] = &["f", "formula", "formula1", "formula2"];
 
 const CHART_RELS: &[&str] = &["chart", "chartEx", "chartsheet"];
+
+const CHART_TYPES: &[&str] = &[
+    "application/vnd.openxmlformats-officedocument.drawingml.chart+xml",
+    "application/vnd.ms-office.chartex+xml",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.chartsheet+xml",
+];
 
 #[derive(Debug, Clone, Copy)]
 pub(super) enum RowEdit {
@@ -343,31 +349,49 @@ fn refuse_dependents(parts: &mut Parts<'_>, book: &Book, sheet: &SheetRef) -> Ed
             )));
         }
     }
-    if let Some(chart) = parts
-        .names()
-        .iter()
-        .find(|name| name.to_ascii_lowercase().contains("/charts/"))
-    {
+    if let Some(chart) = parts.names().iter().find(|name| {
+        let name = name.to_ascii_lowercase();
+        name.starts_with("charts/") || name.contains("/charts/")
+    }) {
         return Err(unsupported(format!(
             "The chart {chart} can name cells, and a row edit does not rewrite it"
         )));
     }
-    let owners: Vec<String> = parts
+    if parts.has(CONTENT_TYPES) {
+        let types = ContentTypes::load(parts)?;
+        let declared = types.part.tree();
+        if let Some(kind) = declared
+            .find(Vocab::ContentTypes, "Override")
+            .chain(declared.find(Vocab::ContentTypes, "Default"))
+            .filter_map(|node| declared.attr(node, "ContentType"))
+            .find(|kind| {
+                let kind = kind.split(';').next().unwrap_or_default().trim();
+                CHART_TYPES
+                    .iter()
+                    .any(|chart| kind.eq_ignore_ascii_case(chart))
+            })
+        {
+            return Err(unsupported(format!(
+                "The package has a part of the content type {kind}, which can name cells, and a row edit does not rewrite it"
+            )));
+        }
+    }
+    let rels_parts: Vec<String> = parts
         .names()
         .iter()
-        .filter(|name| name.to_ascii_lowercase().ends_with(".rels"))
-        .map(|name| owner_of(name))
+        .filter(|name| is_rels_part(name))
+        .cloned()
         .collect();
-    for owner in owners {
-        let rels = Rels::load(parts, &owner)?;
+    for name in rels_parts {
+        let rels = Rels::load_part(parts, &name)?;
         if let Some(rel) = rels
             .list
             .iter()
             .find(|rel| CHART_RELS.iter().any(|kind| rel.is(kind)))
         {
             return Err(unsupported(format!(
-                "The part {owner} has a part of the type {}, which can name cells, and a row edit does not rewrite it",
-                rel.kind
+                "The part {} has a part of the type {}, which can name cells, and a row edit does not rewrite it",
+                rels.owner, rel.kind
             )));
         }
     }

@@ -118,10 +118,15 @@ fn has_extension(name: &str, extension: &str) -> bool {
 /// becomes 4.5.
 fn same_central_header(entry: &RawEntry<'_>, copy: &RawEntry<'_>) -> bool {
     let (before, after) = (entry.central_header(), copy.central_header());
-    let promoted = le_u32(after, LOCAL_HEADER_OFFSET_AT) == Some(SENTINEL32)
-        && le_u32(before, LOCAL_HEADER_OFFSET_AT) != Some(SENTINEL32);
-    let kept = |header| without_offset(header, promoted);
-    kept(before).is_some_and(|kept_before| kept(after) == Some(kept_before))
+    let in_zip64 = |header| le_u32(header, LOCAL_HEADER_OFFSET_AT) == Some(SENTINEL32);
+    if !in_zip64(before) && !in_zip64(after) {
+        let offset_end = LOCAL_HEADER_OFFSET_AT + 4;
+        return before.get(..LOCAL_HEADER_OFFSET_AT) == after.get(..LOCAL_HEADER_OFFSET_AT)
+            && before.get(offset_end..) == after.get(offset_end..);
+    }
+    let promoted = !in_zip64(before);
+    without_offset(before, promoted)
+        .is_some_and(|kept_before| without_offset(after, false) == Some(kept_before))
 }
 
 /// Returns the fields of a central header that a byte copy keeps. The

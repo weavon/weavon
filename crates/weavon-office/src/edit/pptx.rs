@@ -179,8 +179,9 @@ fn apply(bytes: &[u8], edit: &PptxEdit, options: &EditOptions) -> EditResult<Edi
                     return Err(error);
                 }
             }
+            let changed: Vec<usize> = found.iter().map(|&(idx, _)| idx).collect();
             let op = TextOp::Replace { find, replace };
-            let change = text::edit_slide(&mut session, &deck, page, &targets, &op, &mut budget)?;
+            let change = text::edit_slide(&mut session, &deck, page, &changed, &op, &mut budget)?;
             finish_text(session, bytes, vec![change])
         }
         PptxEdit::DuplicateSlide { slide, to } => {

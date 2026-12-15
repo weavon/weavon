@@ -5,7 +5,9 @@ use weavon_core::Limits;
 use weavon_core::locator::Cell;
 
 use super::book::{Book, SheetRef};
-use super::sheet::{Grid, MAX_TEXT_CHARS, Shown, cell_at, number_text, show};
+use super::sheet::{
+    Grid, MAX_TEXT_CHARS, Shown, cell_at, check_cell_text, formula_text, number_text, show,
+};
 use crate::edit::fill::{self, Tally};
 use crate::edit::session::Parts;
 use crate::edit::types::{Budget, CellValue, EditResult, invalid_value, limit, parse_error};
@@ -77,8 +79,16 @@ fn filled(
         && one.range == (0..text.len())
     {
         let value = tally.take(one.key);
-        if let Some(CellValue::Text(text)) = value {
-            budget.take(text.len())?;
+        match value {
+            Some(CellValue::Text(text)) => {
+                check_cell_text(text)?;
+                budget.take(text.len())?;
+            }
+            Some(CellValue::Formula(formula)) => {
+                formula_text(formula)?;
+                budget.take(formula.len())?;
+            }
+            _ => {}
         }
         return Ok(value.cloned());
     }

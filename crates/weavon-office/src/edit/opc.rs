@@ -41,7 +41,14 @@ impl Rels {
                 list: Vec::new(),
             });
         }
-        let part = parts.xml(&path)?;
+        Ok(Rels::parse(owner.to_owned(), parts.xml(&path)?))
+    }
+
+    pub(super) fn load_part(parts: &mut Parts<'_>, name: &str) -> EditResult<Self> {
+        Ok(Rels::parse(owner_of(name), parts.xml(name)?))
+    }
+
+    fn parse(owner: String, part: XmlPart) -> Self {
         let tree = part.tree();
         let list = tree
             .find(Vocab::PackageRels, "Relationship")
@@ -57,11 +64,11 @@ impl Rels {
                 })
             })
             .collect();
-        Ok(Rels {
-            owner: owner.to_owned(),
+        Rels {
+            owner,
             part: Some(part),
             list,
-        })
+        }
     }
 
     pub(super) fn path(&self) -> String {
@@ -130,11 +137,26 @@ pub(super) fn relationship(tree: &Tree<'_>, id: &str, kind: &str, target: &str) 
     .into_bytes()
 }
 
+/// OPC compares part names without the case of ASCII letters, so
+/// `_RELS/a.xml.rels` and `_rels/a.xml.RELS` are relationship parts too.
+pub(super) fn is_rels_part(name: &str) -> bool {
+    rels_part_for(&owner_of(name)).eq_ignore_ascii_case(name)
+}
+
 pub(super) fn owner_of(rels: &str) -> String {
     let (folder, file) = rels.rsplit_once('/').unwrap_or(("", rels));
-    let owner_folder = folder.strip_suffix("_rels").unwrap_or(folder);
-    let owner_file = file.strip_suffix(".rels").unwrap_or(file);
-    format!("{owner_folder}{owner_file}")
+    format!("{}{}", without(folder, "_rels"), without(file, ".rels"))
+}
+
+fn without<'a>(text: &'a str, suffix: &str) -> &'a str {
+    text.len()
+        .checked_sub(suffix.len())
+        .filter(|&at| {
+            text.get(at..)
+                .is_some_and(|end| end.eq_ignore_ascii_case(suffix))
+        })
+        .and_then(|at| text.get(..at))
+        .unwrap_or(text)
 }
 
 pub(super) fn retarget(target: &str, path: &str) -> String {

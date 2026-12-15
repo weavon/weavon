@@ -3,12 +3,13 @@ use weavon_core::Limits;
 use super::xlsx::{
     REPORT, SALES, code, edit, fill_values, insert, one, options, string, text, values,
 };
-use super::{TRANSITIONAL, changed_entries, part, patched, workbook};
-use crate::edit::{CellTarget, CellValue, FillMode, XlsxEdit, fill_xlsx};
+use super::{SML, TRANSITIONAL, changed_entries, inline, part, patched, workbook};
+use crate::edit::{CellTarget, CellValue, EditOptions, FillMode, XlsxEdit, fill_xlsx};
 
 const BOOK: &str = "xl/workbook.xml";
 const BOOK_RELS: &str = "xl/_rels/workbook.xml.rels";
 const CHAIN: &str = "xl/calcChain.xml";
+const TYPES: &str = "[Content_Types].xml";
 
 fn changed(input: &[u8], name: &str, from: &str, to: &str) -> Vec<u8> {
     let text = part(input, name);
@@ -96,10 +97,49 @@ fn a_row_edit_is_refused_when_a_name_spans_the_sheet() {
 #[test]
 fn a_row_edit_is_refused_when_a_chart_can_name_cells() {
     let input = workbook(TRANSITIONAL, false);
-    let upper = patched(&input, &[("xl/Charts/chart1.xml", Some("<c:chartSpace/>"))]);
-    assert_eq!(code(&upper, &insert("Report", 2, 1)), "E_UNSUPPORTED_EDIT");
+    for chart in ["xl/Charts/chart1.xml", "charts/chart1.xml"] {
+        let found = patched(&input, &[(chart, Some("<c:chartSpace/>"))]);
+        assert_eq!(
+            code(&found, &insert("Report", 2, 1)),
+            "E_UNSUPPORTED_EDIT",
+            "{chart}"
+        );
+    }
+    let chart = "application/vnd.openxmlformats-officedocument.drawingml.chart+xml";
+    let types = part(&input, TYPES);
+    for (name, declaration) in [
+        (
+            "xl/custom/c1.xml",
+            format!(r#"<Override PartName="/xl/custom/c1.xml" ContentType="{chart}"/>"#),
+        ),
+        (
+            "xl/custom/c1.xml",
+            r#"<Override PartName="/xl/custom/c1.xml" ContentType="application/vnd.ms-office.chartex+xml"/>"#.to_owned(),
+        ),
+        (
+            "xl/custom/c1.xml",
+            format!(r#"<Override PartName="/xl/custom/c1.xml" ContentType="{SML}.chartsheet+xml"/>"#),
+        ),
+        (
+            "xl/custom/c1.chart",
+            format!(r#"<Default Extension="chart" ContentType="{chart}"/>"#),
+        ),
+    ] {
+        let declared = types.replace("</Types>", &format!("{declaration}</Types>"));
+        let typed = patched(
+            &input,
+            &[(name, Some("<c:chartSpace/>")), (TYPES, Some(&declared))],
+        );
+        assert_eq!(
+            code(&typed, &insert("Report", 2, 1)),
+            "E_UNSUPPORTED_EDIT",
+            "{declaration}"
+        );
+    }
     for (owner, kind) in [
         ("xl/drawings/_rels/drawing1.xml.rels", "chart"),
+        ("xl/drawings/_rels/drawing1.xml.RELS", "chart"),
+        ("xl/drawings/_RELS/drawing1.xml.rels", "chart"),
         (BOOK_RELS, "chartsheet"),
     ] {
         let rel = format!(
@@ -116,7 +156,7 @@ fn a_row_edit_is_refused_when_a_chart_can_name_cells() {
         assert_eq!(
             code(&linked, &insert("Report", 2, 1)),
             "E_UNSUPPORTED_EDIT",
-            "{kind}"
+            "{owner}"
         );
     }
 }
@@ -211,4 +251,38 @@ fn a_fill_that_grows_past_the_limits_is_refused_before_it_is_built() {
         "{}",
         error.message()
     );
+}
+
+#[test]
+fn a_whole_cell_fill_value_is_checked_before_it_is_copied() {
+    let cells: String = ["A", "B", "C", "D", "E", "F", "G", "H"]
+        .iter()
+        .map(|col| inline(&format!("{col}5"), "{{value}}"))
+        .collect();
+    let input = changed(
+        &workbook(TRANSITIONAL, false),
+        SALES,
+        &inline("A5", "Note: {{ name }} owes {{amount}}"),
+        &cells,
+    );
+    let small = options().with_limits(Limits {
+        max_output_size: 40_000,
+        ..Limits::default()
+    });
+    let fill = |value: CellValue, options: &EditOptions| {
+        fill_xlsx(
+            &input,
+            &fill_values(&[("value", value)]),
+            FillMode::BestEffort,
+            options,
+        )
+        .unwrap_err()
+        .code()
+    };
+    let sum: String = (1..1_500).map(|number| format!("{number}+")).collect();
+    let formula = CellValue::Formula(format!("={sum}0"));
+    assert_eq!(fill(formula, &small), "E_LIMIT");
+    let long_formula = CellValue::Formula(format!("={}", "1".repeat(9_000)));
+    assert_eq!(fill(long_formula, &options()), "E_INVALID_VALUE");
+    assert_eq!(fill(text(&"x".repeat(33_000)), &small), "E_INVALID_VALUE");
 }

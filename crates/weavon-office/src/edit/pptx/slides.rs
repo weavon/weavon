@@ -7,7 +7,7 @@ use weavon_core::revision::{AddressMove, EditChange};
 
 use super::deck::{Deck, SlideText};
 use crate::edit::markup::{self, Item};
-use crate::edit::opc::{ContentTypes, Rels, owner_of, relationship, retarget};
+use crate::edit::opc::{ContentTypes, Rels, is_rels_part, owner_of, relationship, retarget};
 use crate::edit::session::{Parts, Session, text_digest};
 use crate::edit::tree::{Tree, Vocab};
 use crate::edit::types::{EditResult, invalid_value, parse_error, unsupported, verify_failed};
@@ -208,12 +208,11 @@ pub(super) fn delete(session: &mut Session<'_>, deck: &Deck, page: PageNo) -> Ed
     let others: Vec<String> = parts
         .names()
         .iter()
-        .filter(|name| name.ends_with(".rels") && !own.contains(name))
+        .filter(|name| is_rels_part(name) && !own.contains(name))
         .cloned()
         .collect();
     for name in others {
-        let owner = owner_of(&name);
-        let links = Rels::load(parts, &owner)?;
+        let links = Rels::load_part(parts, &name)?;
         if let Some(target) = links
             .list
             .iter()
@@ -221,7 +220,8 @@ pub(super) fn delete(session: &mut Session<'_>, deck: &Deck, page: PageNo) -> Ed
             .find(|target| *target == slide.path || notes.as_ref() == Some(target))
         {
             return Err(unsupported(format!(
-                "The part {owner} links to {target}, which goes with slide {page}"
+                "The part {} links to {target}, which goes with slide {page}",
+                links.owner
             )));
         }
     }

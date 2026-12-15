@@ -326,7 +326,7 @@ pub(super) fn number_text(number: f64) -> EditResult<String> {
     })
 }
 
-fn formula_text(formula: &str) -> EditResult<&str> {
+pub(super) fn formula_text(formula: &str) -> EditResult<&str> {
     let formula = formula.strip_prefix('=').unwrap_or(formula);
     if formula.trim().is_empty() {
         return Err(invalid_value("The formula is empty"));
@@ -340,6 +340,16 @@ fn formula_text(formula: &str) -> EditResult<&str> {
     Ok(formula)
 }
 
+pub(super) fn check_cell_text(text: &str) -> EditResult<()> {
+    markup::check_text(text)?;
+    if text.chars().count() > MAX_TEXT_CHARS {
+        return Err(invalid_value(format!(
+            "The text has more than {MAX_TEXT_CHARS} characters"
+        )));
+    }
+    Ok(())
+}
+
 fn content(
     tree: &Tree<'_>,
     like: usize,
@@ -349,12 +359,7 @@ fn content(
     Ok(match value {
         CellValue::Empty => (None, String::new()),
         CellValue::Text(text) => {
-            markup::check_text(text)?;
-            if text.chars().count() > MAX_TEXT_CHARS {
-                return Err(invalid_value(format!(
-                    "The text has more than {MAX_TEXT_CHARS} characters"
-                )));
-            }
+            check_cell_text(text)?;
             let edge = |ch: char| matches!(ch, ' ' | '\t' | '\n' | '\r');
             let preserve = text.starts_with(edge) || text.ends_with(edge) || text.contains('\n');
             let space = if preserve {
