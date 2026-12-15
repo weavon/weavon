@@ -49,6 +49,23 @@ enum DateOrder {
     Mdy,
 }
 
+/// The step between axis ticks, from `tickInterval`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TickInterval {
+    Days(i64),
+    Weeks(i64),
+    Months(i64),
+}
+
+/// The axis settings of a Gantt chart.
+#[derive(Debug, Clone, Copy)]
+struct Axis<'a> {
+    format: Option<&'a str>,
+    interval: Option<TickInterval>,
+    /// The first day of the week, 0 for Sunday.
+    week_start: usize,
+}
+
 /// Parses a Mermaid `gantt` chart and renders it to SVG.
 pub(crate) fn render_gantt(
     body: &[(usize, &str)],
@@ -59,6 +76,8 @@ pub(crate) fn render_gantt(
     let mut title: Option<String> = None;
     let mut date_order = DateOrder::Ymd;
     let mut axis_format: Option<String> = None;
+    let mut tick_interval: Option<TickInterval> = None;
+    let mut week_start: usize = 0;
     let mut sections: Vec<String> = Vec::new();
     let mut current_section: Option<usize> = None;
     let mut tasks: Vec<Task> = Vec::new();
@@ -109,8 +128,18 @@ pub(crate) fn render_gantt(
                 current_section = Some(sections.len() - 1);
                 continue;
             }
-            "excludes" | "todayMarker" | "tickInterval" | "weekday" | "weekend" | "accTitle"
-            | "accDescr" | "click" => continue,
+            "tickInterval" => {
+                tick_interval = Some(parse_tick_interval(rest).map_err(fail)?);
+                continue;
+            }
+            "weekday" => {
+                week_start = weekday_number(rest)
+                    .ok_or_else(|| fail(format!("unknown weekday '{rest}'").into()))?;
+                continue;
+            }
+            "excludes" | "todayMarker" | "weekend" | "accTitle" | "accDescr" | "click" => {
+                continue;
+            }
             _ => {}
         }
 
@@ -164,7 +193,11 @@ pub(crate) fn render_gantt(
         &sections,
         &tasks,
         has_calendar_dates,
-        axis_format.as_deref(),
+        Axis {
+            format: axis_format.as_deref(),
+            interval: tick_interval,
+            week_start,
+        },
         ids,
         theme,
     )
@@ -179,6 +212,43 @@ fn parse_date_format(fmt: &str) -> DateOrder {
     } else {
         DateOrder::Ymd
     }
+}
+
+/// Reads a `tickInterval` value: a count and `day`, `week` or `month`.
+/// A sub-day interval is not supported, because a tick has no time of day.
+fn parse_tick_interval(text: &str) -> crate::StrResult<TickInterval> {
+    let unsupported = || {
+        format!("the tickInterval '{text}' is not supported: use N day, N week or N month").into()
+    };
+    let text = text.trim();
+    let split = text
+        .find(|c: char| !c.is_ascii_digit())
+        .ok_or_else(unsupported)?;
+    let (count, unit) = text.split_at(split);
+    let count: i64 = count.parse().map_err(|_| unsupported())?;
+    if count <= 0 {
+        return Err(unsupported());
+    }
+    match unit.trim().to_ascii_lowercase().trim_end_matches('s') {
+        "day" => Ok(TickInterval::Days(count)),
+        "week" => Ok(TickInterval::Weeks(count)),
+        "month" => Ok(TickInterval::Months(count)),
+        _ => Err(unsupported()),
+    }
+}
+
+/// The number of a weekday name, 0 for Sunday.
+fn weekday_number(name: &str) -> Option<usize> {
+    Some(match name.trim().to_ascii_lowercase().as_str() {
+        "sunday" => 0,
+        "monday" => 1,
+        "tuesday" => 2,
+        "wednesday" => 3,
+        "thursday" => 4,
+        "friday" => 5,
+        "saturday" => 6,
+        _ => return None,
+    })
 }
 
 #[allow(
@@ -452,7 +522,7 @@ fn draw_gantt(
     sections: &[String],
     tasks: &[Task],
     is_calendar: bool,
-    axis_format: Option<&str>,
+    axis: Axis<'_>,
     ids: &str,
     theme: &Theme,
 ) -> crate::StrResult<String> {
@@ -607,7 +677,7 @@ fn draw_gantt(
         }
     }
 
-    draw_ticks(&mut svg, &timeline, is_calendar, axis_format);
+    draw_ticks(&mut svg, &timeline, is_calendar, axis);
 
     // Left sidebar divider & outer border.
     svg.line_styled(
@@ -656,7 +726,7 @@ impl Timeline {
     }
 }
 
-fn draw_ticks(svg: &mut Svg, timeline: &Timeline, is_calendar: bool, axis_format: Option<&str>) {
+fn draw_ticks(svg: &mut Svg, timeline: &Timeline, is_calendar: bool, axis: Axis<'_>) {
     let theme = svg.theme();
     let &Timeline {
         min_day,
@@ -669,15 +739,12 @@ fn draw_ticks(svg: &mut Svg, timeline: &Timeline, is_calendar: bool, axis_format
         grid_bottom,
         ..
     } = timeline;
-    let step = pick_tick_step(span);
-    let first_tick = (min_day / step).ceil() * step;
-    let mut tick = first_tick;
-    let mut tick_count = 0usize;
     let mut prev_label_right = label_col_w;
-    while tick <= max_day + 1e-6 && tick_count < 32 {
+    let ticks = tick_days(min_day, max_day, span, axis.interval, axis.week_start);
+    for (tick_count, &tick) in ticks.iter().enumerate() {
         let x = timeline.day_to_x(tick);
         svg.line_styled((x, grid_top), (x, grid_bottom), theme.grid, false);
-        let text = format_tick_day(tick, is_calendar, axis_format);
+        let text = format_tick_day(tick, is_calendar, axis.format);
         let label_w = text_width(&text) * (AXIS_FONT / FONT_SIZE);
         let (label_x, anchor, left, right) = if x - label_w / 2.0 < label_col_w + 4.0 {
             let start = label_col_w + 4.0;
@@ -701,9 +768,62 @@ fn draw_ticks(svg: &mut Svg, timeline: &Timeline, is_calendar: bool, axis_format
             );
             prev_label_right = right;
         }
-        tick += step;
-        tick_count += 1;
     }
+}
+
+/// The days of the axis ticks, at most 32, from the interval or the span.
+fn tick_days(
+    min_day: f64,
+    max_day: f64,
+    span: f64,
+    interval: Option<TickInterval>,
+    week_start: usize,
+) -> Vec<f64> {
+    let mut ticks = Vec::new();
+    match interval {
+        None => {
+            let step = pick_tick_step(span);
+            let mut tick = (min_day / step).ceil() * step;
+            while tick <= max_day + 1e-6 && ticks.len() < 32 {
+                ticks.push(tick);
+                tick += step;
+            }
+        }
+        Some(TickInterval::Days(count)) => {
+            let step = count as f64;
+            let mut tick = min_day;
+            while tick <= max_day + 1e-6 && ticks.len() < 32 {
+                ticks.push(tick);
+                tick += step;
+            }
+        }
+        Some(TickInterval::Weeks(count)) => {
+            let step = 7.0 * count as f64;
+            let first = min_day.floor() as i64;
+            // 1970-01-01 was a Thursday, 4 in a week that starts on Sunday.
+            let offset = (week_start as i64 - (first + 4).rem_euclid(7)).rem_euclid(7);
+            let mut tick = (first + offset) as f64;
+            while tick <= max_day + 1e-6 && ticks.len() < 32 {
+                ticks.push(tick);
+                tick += step;
+            }
+        }
+        Some(TickInterval::Months(count)) => {
+            let (year, month, day) = civil_from_days(min_day.floor() as i64);
+            let mut index = year * 12 + i64::from(month) - 1 + i64::from(day > 1);
+            loop {
+                let tick =
+                    days_from_civil(index.div_euclid(12), (index.rem_euclid(12) + 1) as u32, 1)
+                        as f64;
+                if tick > max_day + 1e-6 || ticks.len() >= 32 {
+                    break;
+                }
+                ticks.push(tick);
+                index += count;
+            }
+        }
+    }
+    ticks
 }
 
 fn draw_rows(svg: &mut Svg, rows: &[Row<'_>], timeline: &Timeline) {

@@ -1302,6 +1302,71 @@ fn gantt_rejects_metadata_that_the_oracle_rejects() {
 }
 
 #[test]
+fn gantt_tick_interval_sets_the_axis_step() {
+    let plain = render(
+        "mermaid",
+        "gantt\n  dateFormat YYYY-MM-DD\n  A : 2024-01-03, 10d\n",
+    );
+    let daily = render(
+        "mermaid",
+        "gantt\n  dateFormat YYYY-MM-DD\n  tickInterval 1day\n  A : 2024-01-03, 10d\n",
+    );
+    assert_svg(&daily);
+    assert!(!plain.contains("Jan 03"), "{plain}");
+    assert!(daily.contains("Jan 03"), "{daily}");
+
+    // A week interval starts on Sunday, or on the day that `weekday` names.
+    let week = render(
+        "mermaid",
+        "gantt\n  dateFormat YYYY-MM-DD\n  tickInterval 1week\n  A : 2024-01-03, 20d\n",
+    );
+    assert!(week.contains("Jan 07") && week.contains("Jan 14"), "{week}");
+    assert!(!week.contains("Jan 08"), "{week}");
+    let monday = render(
+        "mermaid",
+        "gantt\n  dateFormat YYYY-MM-DD\n  tickInterval 1week\n  weekday monday\n  A : 2024-01-03, 20d\n",
+    );
+    assert!(
+        monday.contains("Jan 08") && monday.contains("Jan 15"),
+        "{monday}"
+    );
+    assert!(!monday.contains("Jan 07"), "{monday}");
+
+    // A month interval starts on the first day of each month.
+    let month = render(
+        "mermaid",
+        "gantt\n  dateFormat YYYY-MM-DD\n  tickInterval 1month\n  A : 2024-01-03, 80d\n",
+    );
+    assert!(
+        month.contains("Feb 01") && month.contains("Mar 01"),
+        "{month}"
+    );
+
+    // A weekday alone changes nothing.
+    assert_eq!(
+        render(
+            "mermaid",
+            "gantt\n  dateFormat YYYY-MM-DD\n  weekday monday\n  A : 2024-01-03, 10d\n"
+        ),
+        plain
+    );
+
+    for setting in [
+        "tickInterval 1hour",
+        "tickInterval nope",
+        "tickInterval 0day",
+        "weekday someday",
+    ] {
+        let source = format!("gantt\n  dateFormat YYYY-MM-DD\n  {setting}\n  A : 2024-01-03, 1d\n");
+        let err = render_diagram_svg("mermaid", &source, &DiagramOptions::default()).unwrap_err();
+        assert!(
+            err.contains("tickInterval") || err.contains("weekday"),
+            "{setting}: {err}"
+        );
+    }
+}
+
+#[test]
 fn svg_escape_strips_xml_1_0_forbidden_characters() {
     let escaped = svg::escape("ok\u{FFFE}\u{FFFF}\x00\x08\x0B\x0C\x1F\t!");
     assert_eq!(escaped, "ok\t!");
