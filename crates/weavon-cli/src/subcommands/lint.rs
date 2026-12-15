@@ -29,6 +29,8 @@ const MAX_BOOK_CHAPTERS: usize = 4096;
 /// Maximum cumulative bytes read from sibling book chapters during lint.
 const MAX_SIBLING_CHAPTER_BYTES: usize = 32 << 20;
 
+const MAX_BIBLIOGRAPHY_BYTES: u64 = 32 << 20;
+
 /// The lowest severity that gives exit code 1.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum FailOn {
@@ -252,7 +254,8 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
                     .map_or(Keys::NoBibliography, |meta| {
                         let span = file.map(|file| ByteSpan::new(file, 0, 0));
                         let base_dir = base_dir.as_deref().unwrap_or(".");
-                        read_keys(meta, base_dir, span, &mut findings)
+                        let root = project_root(project.as_ref(), base_dir);
+                        read_keys(meta, base_dir, Some(root), span, &mut findings)
                     });
                 let options = LintOptions {
                     base_dir,
@@ -373,27 +376,95 @@ fn read_shared_keys(
                 .collect(),
         ),
     );
-    read_keys(meta, ".", None, findings)
+    read_keys(meta, ".", None, None, findings)
 }
 
 fn bibliography_meta(meta: &Meta) -> Option<Meta> {
     let mut out = Meta::default();
-    for key in ["bibliography", "references"] {
-        if let Some(value) = meta.get(key) {
-            out.insert(key, value.clone());
-        }
+    let files: Vec<MetaValue> = match meta.get("bibliography") {
+        Some(MetaValue::MetaList(items)) => items.as_slice(),
+        value => value.map_or(&[][..], std::slice::from_ref),
+    }
+    .iter()
+    .filter(|file| !weavon::shared::stringify_meta(file).trim().is_empty())
+    .cloned()
+    .collect();
+    if !files.is_empty() {
+        out.insert("bibliography", MetaValue::MetaList(files));
+    }
+    if let Some(references @ MetaValue::MetaList(items)) = meta.get("references")
+        && items
+            .iter()
+            .any(|item| matches!(item, MetaValue::MetaMap(_)))
+    {
+        out.insert("references", references.clone());
     }
     (!out.is_empty()).then_some(out)
+}
+
+fn project_root(project: Option<&Project>, dir: &str) -> PathBuf {
+    let real = |path: &str| std::fs::canonicalize(path).unwrap_or_else(|_| PathBuf::from(path));
+    if let Some(config) = project.and_then(|project| project.config.base.config_path.as_deref()) {
+        return real(&crate::native::config::parent_folder(config));
+    }
+    let dir = real(dir);
+    let home = ["HOME", "USERPROFILE"]
+        .into_iter()
+        .find_map(|name| weavon::NativeHost.environment_variable(name))
+        .map(|home| real(&home));
+    dir.ancestors()
+        .take_while(|folder| Some(*folder) != home.as_deref())
+        .find(|folder| folder.join(".git").exists())
+        .unwrap_or(&dir)
+        .to_path_buf()
+}
+
+struct BibliographyHost {
+    confine_to: Option<PathBuf>,
+}
+
+impl BibliographyHost {
+    fn confine(&self, path: &str) -> std::io::Result<String> {
+        let real = std::fs::canonicalize(path)?;
+        match &self.confine_to {
+            Some(root) if !real.starts_with(root) => Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "outside the project folder",
+            )),
+            _ => Ok(real.to_string_lossy().into_owned()),
+        }
+    }
+}
+
+impl weavon::Host for BibliographyHost {
+    fn read_file_limited(&mut self, path: &str, max_bytes: usize) -> std::io::Result<Vec<u8>> {
+        weavon::NativeHost.read_regular_file(&self.confine(path)?, Some(max_bytes))
+    }
+
+    fn file_exists(&mut self, path: &str) -> bool {
+        self.confine(path)
+            .is_ok_and(|path| Path::new(&path).is_file())
+    }
 }
 
 fn read_keys(
     meta: Meta,
     base_dir: &str,
+    confine_to: Option<PathBuf>,
     span: Option<ByteSpan>,
     findings: &mut Vec<Diagnostic>,
 ) -> Keys {
-    let mut context = native_context();
+    let help = confine_to.as_ref().map(|root| {
+        format!(
+            "the front matter can name only a regular file in the project folder {}",
+            root.display()
+        )
+    });
+    let mut context = Context::new(Box::new(BibliographyHost { confine_to }));
+    context.set_compat_mode(CompatMode::Native);
     context.set_show_messages(false);
+    context.limits.max_nesting_depth = crate::CLI_MAX_NESTING_DEPTH;
+    context.limits.max_resource_size = MAX_BIBLIOGRAPHY_BYTES;
     match crate::convert::citation_keys(meta, base_dir, &mut context) {
         Ok(keys) => Keys::Known(keys),
         Err(error) => {
@@ -403,6 +474,9 @@ fn read_keys(
             );
             if let Some(span) = span {
                 diagnostic = diagnostic.with_span(span);
+            }
+            if let Some(help) = help {
+                diagnostic = diagnostic.with_help(help);
             }
             findings.push(diagnostic);
             Keys::Unreadable

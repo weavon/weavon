@@ -725,7 +725,7 @@ Options are `-f` (`--from`), `--diagnostics` (`human`, `json`, `sarif`), `--disa
 - the `references` of the front matter
 - the `bibliography` of a trusted `weavon.yaml`
 
-Weavon reads BibTeX, BibLaTeX, RIS, CSL JSON, and CSL YAML files with the readers of `--citeproc`. A document with no bibliography gets no `W009` finding. A bibliography that cannot be read gives the error `E_BIBLIOGRAPHY`, and `W009` does not run for that document. `W008` also finds a cross-reference in plain text, for example `@fig:missing` in GFM. An e-mail address, a code span, an escaped `\@`, and a citation such as `@smith2020` give no `W008` finding.
+Weavon reads BibTeX, BibLaTeX, RIS, CSL JSON, and CSL YAML files with the readers of `--citeproc`. It reads only regular files, up to a size limit. A bibliography of the front matter must be in the project folder. The project folder is the folder of `weavon.yaml`, else the nearest folder with `.git` below the home folder, else the folder of the document. An empty `bibliography`, and `references` with no entry, do not count. A document with no bibliography gets no `W009` finding. A bibliography that cannot be read gives the error `E_BIBLIOGRAPHY`, and `W009` does not run for that document. `W008` also finds a cross-reference in plain text, for example `@fig:missing` in GFM. An e-mail address, a code span, an escaped `\@`, and a citation such as `@smith2020` give no `W008` finding.
 
 Set the level of a rule with `lint.rules` in `weavon.yaml`. The levels are `off`, `warning`, and `error`. `--disable` turns a rule off over `weavon.yaml`, and `--no-config` ignores the file.
 

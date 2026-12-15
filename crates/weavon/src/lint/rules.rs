@@ -1,12 +1,17 @@
 //! Runs the lint rules over one document.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use weavon_core::{ByteSpan, Context, Diagnostic, FileId, PathKind};
 
 use crate::util::{crossref_target, has_scheme, join_path, percent_decode};
 
-use super::{Facts, LintOptions};
+use super::{Facts, LintOptions, crossref_keys};
+
+enum KeyInSource {
+    OnlyEscaped,
+    First(Option<ByteSpan>),
+}
 
 pub(super) struct Linter<'a> {
     options: &'a LintOptions,
@@ -345,32 +350,25 @@ impl Linter<'_> {
         }
         let mut ids: HashSet<&str> = facts.ids.iter().map(|(id, _, _)| id.as_str()).collect();
         ids.extend(self.options.known_targets.iter().map(String::as_str));
+        let located = self.locate_crossrefs(&facts.literals);
         let mut reported = HashSet::new();
         let cites = facts
             .citations
             .iter()
             .map(|(id, exact)| (id, *exact, false));
-        let prose = facts
-            .prose_refs
-            .iter()
-            .map(|prose| (&prose.key, prose.text_span, true));
+        let prose = facts.prose_refs.iter().map(|id| (id, None, true));
         for (id, exact, in_prose) in cites.chain(prose) {
             let Some((_, target)) = crossref_target(id) else {
                 continue;
             };
-            if ids.contains(target.as_str()) || reported.contains(&target) {
+            if ids.contains(target.as_str()) || !reported.insert(target.clone()) {
                 continue;
             }
-            let key = format!("@{}", id);
-            let span = match exact {
-                Some(text) if in_prose => self.find_in(text, &key).or(exact),
-                Some(_) => exact,
-                None => self.find(&key),
+            let span = match located.get(&target) {
+                Some(KeyInSource::OnlyEscaped) if in_prose => continue,
+                Some(KeyInSource::First(span)) => *span,
+                _ => None,
             };
-            if in_prose && span.is_some_and(|span| self.escaped(span)) {
-                continue;
-            }
-            reported.insert(target.clone());
             let diagnostic =
                 Diagnostic::warning("W008", format!("the cross-reference @{} has no target", id))
                     .with_help(crate::util::cat3(
@@ -378,24 +376,37 @@ impl Linter<'_> {
                         &target,
                         "} to the element",
                     ));
-            self.emit(diagnostic, span);
+            self.emit(diagnostic, exact.or(span));
         }
     }
 
-    fn find_in(&self, outer: ByteSpan, needle: &str) -> Option<ByteSpan> {
-        if Some(outer.file) != self.file {
-            return None;
+    fn locate_crossrefs(&self, literals: &[ByteSpan]) -> HashMap<String, KeyInSource> {
+        let mut located = HashMap::new();
+        let Some(source) = self.source else {
+            return located;
+        };
+        let mut skip: Vec<_> = literals
+            .iter()
+            .filter(|span| Some(span.file) == self.file)
+            .map(|span| (span.start as usize, span.end as usize))
+            .collect();
+        skip.sort_unstable();
+        skip.push((source.len(), source.len()));
+        let mut from = 0;
+        for (start, end) in skip {
+            let text = source.get(from..start).unwrap_or_default();
+            for (at, key) in crossref_keys(text) {
+                let Some((_, target)) = crossref_target(key) else {
+                    continue;
+                };
+                let found = located.entry(target).or_insert(KeyInSource::OnlyEscaped);
+                if matches!(found, KeyInSource::OnlyEscaped) && !text[..at].ends_with('\\') {
+                    *found = KeyInSource::First(self.span(from + at, from + at + 1 + key.len()));
+                }
+            }
+            from = from.max(end);
         }
-        let text = self.source?.get(outer.start as usize..outer.end as usize)?;
-        let start = outer.start as usize + text.find(needle)?;
-        self.span(start, start + needle.len())
-    }
-
-    fn escaped(&self, span: ByteSpan) -> bool {
-        let start = span.start as usize;
-        Some(span.file) == self.file
-            && start > 0
-            && self.source.and_then(|source| source.get(start - 1..=start)) == Some("\\@")
+        located
     }
 
     pub(super) fn citations(&mut self, facts: &Facts) {

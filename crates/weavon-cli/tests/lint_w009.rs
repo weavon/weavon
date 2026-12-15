@@ -249,6 +249,109 @@ fn lint_w009_reports_a_bibliography_that_cannot_be_read() {
     );
 }
 
+fn codes(findings: &[Finding]) -> Vec<&str> {
+    findings
+        .iter()
+        .map(|finding| finding.code.as_str())
+        .collect()
+}
+
+#[test]
+fn lint_w009_reads_a_front_matter_bibliography_only_in_the_project_folder() {
+    let work = Work::new("confined");
+    let secret = work.0.join("secret.yaml");
+    let outside = work.0.join("outside.yaml");
+    std::fs::write(&secret, "references: [SECRET-0123456789\n").expect("write secret");
+    std::fs::write(&outside, "references:\n- id: outside2020\n  title: X\n").expect("write file");
+    let front = |bibliography: &str| {
+        format!("---\nbibliography: '{bibliography}'\n---\n\nSee @outside2020.\n")
+    };
+    work.write("relative.md", &front("../secret.yaml"));
+    work.write("absolute.md", &front(&secret.to_string_lossy()));
+    work.write("read.md", &front("../outside.yaml"));
+    let mut docs = vec!["relative.md", "absolute.md", "read.md"];
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&secret, work.project().join("link.yaml")).expect("symlink");
+        work.write("link.md", &front("link.yaml"));
+        docs.push("link.md");
+    }
+    for doc in docs {
+        let run = work.run(&["lint", "--no-config", "--diagnostics=json", doc]);
+        assert!(!run.stdout.contains("SECRET"), "{doc}: {}", run.stdout);
+        let (code, findings) = work.lint(&["--no-config", doc]);
+        assert_eq!(
+            (code, codes(&findings)),
+            (1, vec!["E_BIBLIOGRAPHY"]),
+            "{doc}"
+        );
+    }
+
+    work.write("plain.md", "See @outside2020.\n");
+    let option = format!("--bibliography={}", outside.to_string_lossy());
+    let (code, findings) = work.lint(&["--no-config", &option, "plain.md"]);
+    assert_eq!(
+        (code, findings),
+        (0, Vec::new()),
+        "an option can name any file"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn lint_w009_reads_no_device_and_no_pipe_as_a_bibliography() {
+    let work = Work::new("special");
+    let pipe = work.project().join("pipe.bib");
+    let made = Command::new("mkfifo")
+        .arg(&pipe)
+        .status()
+        .expect("run mkfifo");
+    assert!(made.success());
+    let pipe = pipe.to_string_lossy().into_owned();
+    work.write("plain.md", "See @smith2020.\n");
+    for file in ["/dev/zero", pipe.as_str()] {
+        let option = format!("--bibliography={file}");
+        let (code, findings) = work.lint(&["--no-config", &option, "plain.md"]);
+        assert_eq!(
+            (code, codes(&findings)),
+            (1, vec!["E_BIBLIOGRAPHY"]),
+            "{file}"
+        );
+        assert!(
+            findings[0].message.contains("not a regular file"),
+            "{findings:?}"
+        );
+
+        work.write(
+            "front.md",
+            &format!("---\nbibliography: '{file}'\n---\n\nSee @smith2020.\n"),
+        );
+        let (code, findings) = work.lint(&["--no-config", "front.md"]);
+        assert_eq!(
+            (code, codes(&findings)),
+            (1, vec!["E_BIBLIOGRAPHY"]),
+            "{file}"
+        );
+    }
+}
+
+#[test]
+fn lint_w009_skips_an_empty_bibliography_and_references_without_an_entry() {
+    let work = Work::new("empty");
+    for front in [
+        "references: null",
+        "references: See appendix",
+        "references: []",
+        "bibliography:",
+        "bibliography: ''",
+        "bibliography: ['', ' ']",
+    ] {
+        work.write("doc.md", &format!("---\n{front}\n---\n\nSee @smith2020.\n"));
+        let (code, findings) = work.lint(&["--no-config", "doc.md"]);
+        assert_eq!((code, findings), (0, Vec::new()), "{front}");
+    }
+}
+
 #[test]
 fn lint_w009_prose_cross_references_without_a_target_give_w008() {
     let work = Work::new("prose");

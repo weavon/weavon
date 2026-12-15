@@ -190,6 +190,96 @@ fn w008_finds_cross_references_in_plain_text() {
     }
 }
 
+fn lint_as(text: &str, from: &str) -> Vec<Diagnostic> {
+    let mut context = native(&[]);
+    context.set_track_source_spans(true);
+    let read = crate::pipeline::read_bytes(
+        text.as_bytes(),
+        "doc.md",
+        Some(from),
+        false,
+        false,
+        &mut context,
+    )
+    .unwrap();
+    lint_document(
+        &read.document,
+        read.text.as_deref(),
+        &LintOptions::default(),
+        &mut context,
+    )
+}
+
+fn w008_keys<'a>(diagnostics: &[Diagnostic], text: &'a str) -> Vec<&'a str> {
+    diagnostics
+        .iter()
+        .filter(|d| d.code == "W008")
+        .map(|d| spanned(d, text))
+        .collect()
+}
+
+#[test]
+fn w008_skips_a_key_in_code_and_a_key_after_a_backslash() {
+    let text = "Syntax: `@fig:missing`.\n\nEscaped: \\@fig:missing.\n";
+    for from in ["markdown", "gfm", "commonmark"] {
+        assert_eq!(codes(&lint_as(text, from)), [""; 0], "{from}");
+    }
+}
+
+#[test]
+fn w008_points_at_the_key_without_a_backslash() {
+    let text = "Write \\@fig:missing to escape it.\n\nSee @fig:missing below.\n";
+    for from in ["gfm", "commonmark"] {
+        let diagnostics = lint_as(text, from);
+        assert_eq!(w008_keys(&diagnostics, text), ["@fig:missing"], "{from}");
+        let span = diagnostics[0].primary.unwrap();
+        assert_eq!(span.start as usize, text.rfind('@').unwrap(), "{from}");
+    }
+}
+
+#[test]
+fn w008_points_at_the_whole_key() {
+    let text = "![Plot](a.png){#fig:a10}\n\nSee @fig:a10 and @fig:a1.\n";
+    for from in ["gfm+attributes", "markdown-citations"] {
+        let diagnostics = lint_as(text, from);
+        assert_eq!(w008_keys(&diagnostics, text), ["@fig:a1"], "{from}");
+        let span = diagnostics[0].primary.unwrap();
+        assert_eq!(span.start as usize, text.rfind('@').unwrap(), "{from}");
+    }
+}
+
+#[test]
+fn w008_finds_each_key_of_a_large_text_at_its_own_place() {
+    let count = 20_000;
+    let mut text = "\\@fig:x ".repeat(count);
+    for n in (0..count).rev() {
+        text.push_str(&format!("@fig:{n} "));
+    }
+    text.push('\n');
+    let diagnostics = lint_as(&text, "gfm");
+    assert_eq!(diagnostics.len(), count);
+    for diagnostic in &diagnostics {
+        let key = spanned(diagnostic, &text);
+        assert_eq!(
+            diagnostic.message,
+            format!("the cross-reference {key} has no target")
+        );
+        let end = diagnostic.primary.unwrap().end as usize;
+        assert_eq!(&text[end..=end], " ", "{key}");
+    }
+}
+
+#[test]
+fn w008_needs_a_word_boundary_before_the_key() {
+    let text = "Visit https://user-@fig:8080/path, test-@fig:x.com and o'@sec:x.com. See \
+                “@fig:q1”, ‘@fig:q2’, （@fig:q3）, 【@fig:q4】, 「@fig:q5」, 『@fig:q6』, \
+                «@fig:q7», -@fig:q8, (-@fig:q9) and '@fig:q10'.\n";
+    let keys: Vec<String> = (1..=10).map(|n| format!("@fig:q{n}")).collect();
+    for from in ["gfm", "commonmark"] {
+        assert_eq!(w008_keys(&lint_as(text, from), text), keys, "{from}");
+    }
+}
+
 #[test]
 fn w009_unknown_citation() {
     let text = "As @smith2020 and @smth2020 and @fig:a say.\n";

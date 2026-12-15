@@ -473,12 +473,8 @@ struct Facts {
     headless_tables: Vec<(usize, Option<ByteSpan>)>,
     tables: usize,
     citations: Vec<(String, Option<ByteSpan>)>,
-    prose_refs: Vec<ProseRef>,
-}
-
-struct ProseRef {
-    key: String,
-    text_span: Option<ByteSpan>,
+    prose_refs: Vec<String>,
+    literals: Vec<ByteSpan>,
 }
 
 /// Collects the facts of a document with the recorded node spans.
@@ -504,7 +500,11 @@ fn collect(
         };
         match node {
             NodeRef::Block(block) => match block {
-                Block::CodeBlock(b) => id(&mut facts, &b.0, "code block"),
+                Block::CodeBlock(b) => {
+                    id(&mut facts, &b.0, "code block");
+                    facts.literals.extend(span());
+                }
+                Block::RawBlock(_) => facts.literals.extend(span()),
                 Block::Header(b) => {
                     let (level, attr, inlines) = &**b;
                     id(&mut facts, attr, "heading");
@@ -561,15 +561,16 @@ fn collect(
                     // The rules do not check the description of an image.
                     return false;
                 }
-                Inline::Code(b) => id(&mut facts, &b.0, "code"),
-                Inline::Str(text) => {
-                    for key in prose_crossrefs(text) {
-                        facts.prose_refs.push(ProseRef {
-                            key: key.to_owned(),
-                            text_span: span(),
-                        });
-                    }
+                Inline::Code(b) => {
+                    id(&mut facts, &b.0, "code");
+                    facts.literals.extend(span());
                 }
+                Inline::RawInline(_) => facts.literals.extend(span()),
+                Inline::Str(text) => facts.prose_refs.extend(
+                    crossref_keys(text)
+                        .filter(|(at, _)| !text[..*at].ends_with('\\'))
+                        .map(|(_, key)| key.to_owned()),
+                ),
                 _ => {}
             },
             _ => {}
@@ -580,10 +581,9 @@ fn collect(
 }
 
 /// The key follows the citation key syntax of the Pandoc manual.
-fn prose_crossrefs(text: &str) -> impl Iterator<Item = &str> {
-    let may_precede_ref = |c: char| c.is_whitespace() || "([{<\"'-;".contains(c);
+fn crossref_keys(text: &str) -> impl Iterator<Item = (usize, &str)> {
     text.match_indices('@').filter_map(move |(at, _)| {
-        if !text[..at].chars().next_back().is_none_or(may_precede_ref) {
+        if !may_precede_ref(text[..at].trim_end_matches('\\')) {
             return None;
         }
         let rest = &text[at + 1..];
@@ -601,8 +601,20 @@ fn prose_crossrefs(text: &str) -> impl Iterator<Item = &str> {
             }
         }
         let key = &rest[..end];
-        crate::util::crossref_target(key).map(|_| key)
+        crate::util::crossref_target(key).map(|_| (at, key))
     })
+}
+
+fn may_precede_ref(before: &str) -> bool {
+    let mut chars = before.chars().rev();
+    match chars.next() {
+        None => true,
+        Some('-') => chars
+            .next()
+            .is_none_or(|c| c.is_whitespace() || "[({;".contains(c)),
+        Some('\'') => !chars.next().is_some_and(char::is_alphanumeric),
+        Some(c) => c.is_whitespace() || "([{<\";“‘（【「『«".contains(c),
+    }
 }
 
 /// Maps a span of the reader input to a span of a file of the source map.
