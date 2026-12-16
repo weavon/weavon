@@ -360,7 +360,7 @@ impl PdfPageFallback for Ocr<'_> {
 }
 
 fn ocr_blocks(text: &str, context: &mut Context) -> Result<Vec<Block>> {
-    let text = text.replace('\x0c', "\n");
+    let text = text.replace('\x0c', "\n").replace('\r', "");
     let mode = CompatMode::Native;
     let mut read = |format: &str| {
         let reader = formats::text_reader_with_mode(format, mode)

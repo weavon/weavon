@@ -240,28 +240,46 @@ fn ocr_bridge_keeps_headings_and_tables_of_each_output_format() {
         "# Quarterly report\n\n| Region | Total |\n|--------|------:|\n| North  | 1,200 |\n| South  |   950 |\n",
     );
     for format in ["markdown", "json", "html"] {
-        let command = format!("'{WEAVON}' page.md -f markdown -t {format}");
-        let data = work.json(&["scan.pdf", "--ocr", &command]);
-        let headings: Vec<_> = data["headings"]
-            .as_array()
-            .expect("headings")
-            .iter()
-            .map(|heading| (heading["level"].clone(), heading["text"].clone()))
-            .collect();
-        assert_eq!(
-            headings,
-            [(json!(1), json!("Quarterly report"))],
-            "{format}"
-        );
-        assert_eq!(
-            data["tables"],
-            json!([{
-                "headers": [["Region", "Total"]],
-                "rows": [["North", "1,200"], ["South", "950"]],
-            }]),
-            "{format}"
-        );
+        for eol in ["lf", "crlf"] {
+            let command = format!("'{WEAVON}' page.md -f markdown -t {format} --eol={eol}");
+            let data = work.json(&["scan.pdf", "--ocr", &command]);
+            let headings: Vec<_> = data["headings"]
+                .as_array()
+                .expect("headings")
+                .iter()
+                .map(|heading| (heading["level"].clone(), heading["text"].clone()))
+                .collect();
+            assert_eq!(
+                headings,
+                [(json!(1), json!("Quarterly report"))],
+                "{format} {eol}"
+            );
+            assert_eq!(
+                data["tables"],
+                json!([{
+                    "headers": [["Region", "Total"]],
+                    "rows": [["North", "1,200"], ["South", "950"]],
+                }]),
+                "{format} {eol}"
+            );
+        }
     }
+}
+
+#[test]
+fn ocr_bridge_reads_plain_text_with_crlf_line_endings() {
+    let work = Work::new();
+    work.put("scan.pdf", scanned_pdf(1));
+    work.put(
+        "page.txt",
+        "Text of page 1\non two lines.\n\nA second paragraph.\n",
+    );
+    let command = format!("'{WEAVON}' page.txt -f markdown -t plain --eol=crlf");
+    let data = work.json(&["scan.pdf", "--ocr", &command]);
+    assert_eq!(
+        data["markdown"],
+        json!("Text of page 1 on two lines.\n\nA second paragraph.\n")
+    );
 }
 
 #[test]
