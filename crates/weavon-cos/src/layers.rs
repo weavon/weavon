@@ -8,7 +8,7 @@ use crate::limits::{CosLimits, Limit};
 use crate::object::{Dict, Name, ObjRef, Object};
 use crate::rewrite::{Copier, Source};
 
-const LABELS: [&str; 3] = ["Name", "Creator", "ListMode"];
+const PLAIN_KEYS: [&str; 3] = ["Name", "Creator", "ListMode"];
 
 pub(crate) fn optional_content(
     copier: &Copier<'_, '_>,
@@ -38,14 +38,17 @@ pub(crate) fn optional_content(
             Some(Object::Dict(own_default)) => own_default,
             _ => Dict::new(),
         };
-        read.add(&mut default, &own_default, Some(true))?;
+        read.add(&mut default, &own_default)?;
         if let Some(Object::Array(configs)) = resolved(doc, properties.get(b"Configs"))? {
             for config in &configs {
                 limits.check()?;
                 if let Some(Object::Dict(config)) = resolved(doc, Some(config))? {
-                    let mut alternate = Config::default();
-                    read.add(&mut alternate, &config, None)?;
-                    alternates.push(Object::Dict(alternate.into_dict(Some("Unchanged"))));
+                    let mut alternate = Config {
+                        kind: Kind::Alternate,
+                        ..Config::default()
+                    };
+                    read.add(&mut alternate, &config)?;
+                    alternates.push(Object::Dict(alternate.into_dict()));
                 }
             }
         }
@@ -56,7 +59,7 @@ pub(crate) fn optional_content(
     }
     let mut properties = Dict::new();
     properties.insert("OCGs", Object::Array(all));
-    properties.insert("D", Object::Dict(default.into_dict(None)));
+    properties.insert("D", Object::Dict(default.into_dict()));
     if !alternates.is_empty() {
         properties.insert("Configs", Object::Array(alternates));
     }
@@ -87,7 +90,8 @@ impl Layers {
 /// 32000-1, Table 101).
 #[derive(Default)]
 struct Config {
-    labels: Dict,
+    kind: Kind,
+    plain: Dict,
     intents: Vec<Name>,
     on: Vec<Object>,
     off: Vec<Object>,
@@ -97,11 +101,25 @@ struct Config {
     usage: Vec<Object>,
 }
 
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    #[default]
+    Default,
+    Alternate,
+}
+
+#[derive(Clone, Copy)]
+enum State {
+    On,
+    Off,
+    Unchanged,
+}
+
 impl Config {
-    fn into_dict(self, base_state: Option<&str>) -> Dict {
-        let mut dict = self.labels;
-        if let Some(base_state) = base_state {
-            dict.insert("BaseState", Object::Name(Name::from(base_state)));
+    fn into_dict(self) -> Dict {
+        let mut dict = self.plain;
+        if self.kind == Kind::Alternate {
+            dict.insert("BaseState", Object::Name(Name::from("Unchanged")));
         }
         match self.intents.as_slice() {
             [] => {}
@@ -137,15 +155,15 @@ struct Reader<'r> {
 }
 
 impl Reader<'_> {
-    fn add(&self, config: &mut Config, own: &Dict, base: Option<bool>) -> Result<()> {
-        for key in LABELS {
-            if config.labels.get(key.as_bytes()).is_none()
-                && let Some(value) = self.label(own.get(key.as_bytes()))?
+    fn add(&self, config: &mut Config, own: &Dict) -> Result<()> {
+        for key in PLAIN_KEYS {
+            if config.plain.get(key.as_bytes()).is_none()
+                && let Some(value) = self.plain(own.get(key.as_bytes()))?
             {
-                config.labels.insert(key, value);
+                config.plain.insert(key, value);
             }
         }
-        let intents = match self.label(own.get(b"Intent"))? {
+        let intents = match self.plain(own.get(b"Intent"))? {
             Some(Object::Name(intent)) => vec![intent],
             Some(Object::Array(intents)) => intents
                 .into_iter()
@@ -158,25 +176,26 @@ impl Reader<'_> {
                 config.intents.push(intent);
             }
         }
+        // ISO 32000-1, Table 101 gives /BaseState the default ON.
         let base = match own.get_name(b"BaseState").map(Name::as_bytes) {
-            Some(b"ON") => Some(true),
-            Some(b"OFF") => Some(false),
-            _ => base,
+            Some(b"OFF") => State::Off,
+            Some(b"Unchanged") if config.kind == Kind::Alternate => State::Unchanged,
+            _ => State::On,
         };
         let on = self.refs(own.get(b"ON"))?;
         let off = self.refs(own.get(b"OFF"))?;
         for &(from, to) in &self.layers.order {
             let state = if off.contains(&from) {
-                Some(false)
+                State::Off
             } else if on.contains(&from) {
-                Some(true)
+                State::On
             } else {
                 base
             };
             match state {
-                Some(true) => config.on.push(Object::Ref(to)),
-                Some(false) => config.off.push(Object::Ref(to)),
-                None => {}
+                State::On => config.on.push(Object::Ref(to)),
+                State::Off => config.off.push(Object::Ref(to)),
+                State::Unchanged => {}
             }
         }
         match own.get(b"Order") {
@@ -208,9 +227,9 @@ impl Reader<'_> {
         Ok(())
     }
 
-    fn label(&self, value: Option<&Object>) -> Result<Option<Object>> {
+    fn plain(&self, value: Option<&Object>) -> Result<Option<Object>> {
         Ok(match resolved(self.doc, value)? {
-            Some(label @ (Object::String(_) | Object::Name(_))) => Some(label),
+            Some(plain @ (Object::String(_) | Object::Name(_))) => Some(plain),
             Some(Object::Array(names)) if names.iter().all(|name| name.as_name().is_some()) => {
                 Some(Object::Array(names))
             }
@@ -242,10 +261,10 @@ impl Reader<'_> {
             return Ok(None);
         }
         let mut copy = Dict::new();
-        if let Some(event) = self.label(usage.get(b"Event"))? {
+        if let Some(event) = self.plain(usage.get(b"Event"))? {
             copy.insert("Event", event);
         }
-        if let Some(category) = self.label(usage.get(b"Category"))? {
+        if let Some(category) = self.plain(usage.get(b"Category"))? {
             copy.insert("Category", category);
         }
         copy.insert("OCGs", Object::Array(layers));
