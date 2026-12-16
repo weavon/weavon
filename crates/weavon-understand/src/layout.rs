@@ -115,13 +115,16 @@ struct StripGaps {
     interior: Vec<Gap>,
 }
 
-fn strip_gaps(strip: &Strip<'_>, extent: Gap, em: f32) -> StripGaps {
-    let mut occupied: Vec<Gap> = Vec::new();
-    let mut spans: Vec<Gap> = strip
+fn spans<'s>(strip: &'s Strip<'_>) -> impl Iterator<Item = Gap> + 's {
+    strip
         .elements
         .iter()
         .map(|element| (element.bbox().x0(), element.bbox().x1()))
-        .collect();
+}
+
+fn strip_gaps(spans: impl Iterator<Item = Gap>, extent: Gap, em: f32) -> StripGaps {
+    let mut occupied: Vec<Gap> = Vec::new();
+    let mut spans: Vec<Gap> = spans.collect();
     spans.sort_by(|a, b| a.0.total_cmp(&b.0));
     for (x0, x1) in spans {
         match occupied.last_mut() {
@@ -188,24 +191,24 @@ fn sections(strips: Vec<Strip<'_>>, em: f32) -> Vec<Section<'_>> {
     };
     let gaps: Vec<StripGaps> = strips
         .iter()
-        .map(|strip| strip_gaps(strip, extent, em))
+        .map(|strip| strip_gaps(spans(strip), extent, em))
         .collect();
-    let mut spans = Vec::new();
+    let mut found = Vec::new();
     let mut index = 0;
     while index < strips.len() {
-        if gaps[index].interior.is_empty() {
+        let Some(seed) = seed(&strips, &gaps, index, extent, em) else {
             index += 1;
             continue;
-        }
-        let floor = spans.last().map_or(0, |span: &Span| span.end);
-        let span = grow_span(&strips, &gaps, index, floor, em);
+        };
+        let floor = found.last().map_or(0, |span: &Span| span.end);
+        let span = grow_span(&strips, &gaps, seed, floor, em);
         index = span.end;
-        spans.push(span);
+        found.push(span);
     }
     let mut rest = strips.into_iter();
     let mut next = 0;
     let mut sections = Vec::new();
-    for span in spans {
+    for span in found {
         if span.start > next {
             sections.push(Section {
                 strips: rest.by_ref().take(span.start - next).collect(),
@@ -228,31 +231,77 @@ fn sections(strips: Vec<Strip<'_>>, em: f32) -> Vec<Section<'_>> {
     sections
 }
 
-fn grow_span(strips: &[Strip<'_>], gaps: &[StripGaps], seed: usize, floor: usize, em: f32) -> Span {
-    let mut gutters = gaps[seed].interior.clone();
-    let (mut start, mut end) = (seed, seed + 1);
-    while end < strips.len() {
-        let joined = intersect(&gutters, &gaps[end].free, em);
+/// Starts a span at a strip with a gutter between wide blocks. Two close
+/// strips with such a gutter between their blocks also start a span when
+/// no close strip above or below continues the column of either strip.
+/// So lines of two columns at alternate heights start a span, but a term
+/// above a deeply indented block of lines stays in one column.
+fn seed(
+    strips: &[Strip<'_>],
+    gaps: &[StripGaps],
+    index: usize,
+    extent: Gap,
+    em: f32,
+) -> Option<Span> {
+    if !gaps[index].interior.is_empty() {
+        return Some(Span {
+            start: index,
+            end: index + 1,
+            gutters: gaps[index].interior.clone(),
+        });
+    }
+    let upper = &strips[index];
+    let lower = strips
+        .get(index + 1)
+        .filter(|lower| close(upper, lower, em))?;
+    let continued = |upper: &Strip<'_>, lower: &Strip<'_>| {
+        close(upper, lower, em)
+            && upper.bbox.x0() < lower.bbox.x1()
+            && lower.bbox.x0() < upper.bbox.x1()
+    };
+    let above = index.checked_sub(1).map(|above| &strips[above]);
+    if above.is_some_and(|above| continued(above, upper))
+        || strips
+            .get(index + 2)
+            .is_some_and(|below| continued(lower, below))
+    {
+        return None;
+    }
+    let gutters = strip_gaps(spans(upper).chain(spans(lower)), extent, em).interior;
+    (!gutters.is_empty()).then_some(Span {
+        start: index,
+        end: index + 2,
+        gutters,
+    })
+}
+
+fn grow_span(
+    strips: &[Strip<'_>],
+    gaps: &[StripGaps],
+    mut span: Span,
+    floor: usize,
+    em: f32,
+) -> Span {
+    while span.end < strips.len() {
+        let end = span.end;
+        let joined = intersect(&span.gutters, &gaps[end].free, em);
         let near = !gaps[end].interior.is_empty() || close(&strips[end - 1], &strips[end], em);
         if joined.is_empty() || !near {
             break;
         }
-        gutters = joined;
-        end += 1;
+        span.gutters = joined;
+        span.end += 1;
     }
-    while start > floor {
-        let joined = intersect(&gutters, &gaps[start - 1].free, em);
+    while span.start > floor {
+        let start = span.start;
+        let joined = intersect(&span.gutters, &gaps[start - 1].free, em);
         if joined.is_empty() || !close(&strips[start - 1], &strips[start], em) {
             break;
         }
-        gutters = joined;
-        start -= 1;
+        span.gutters = joined;
+        span.start -= 1;
     }
-    Span {
-        start,
-        end,
-        gutters,
-    }
+    span
 }
 
 fn columns(section: Section<'_>) -> Vec<Vec<Element<'_>>> {

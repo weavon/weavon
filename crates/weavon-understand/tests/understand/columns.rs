@@ -230,3 +230,70 @@ fn only_a_real_roman_numeral_in_the_margin_is_a_page_number() {
         assert_eq!(kept, !page_number, "{word}");
     }
 }
+
+#[test]
+fn columns_with_lines_at_alternate_heights_read_one_column_at_a_time() {
+    let left = [
+        "Left entry one is a line of its own.",
+        "Left entry two sits a line lower.",
+        "Left entry three ends the column.",
+    ];
+    let right = [
+        "Right entry one starts lower down.",
+        "Right entry two shares no height.",
+        "Right entry three ends the page.",
+    ];
+    let title = "Two Columns at Alternate Heights";
+    let footer = "A full-width closing line below both columns ends the page for the reader here.";
+    let mut page = page(1);
+    text(&mut page, SERIF_BOLD, 14.0, 54.0, 100.0, title);
+    for (index, (left, right)) in left.iter().zip(right).enumerate() {
+        let baseline = 160.0 + 24.0 * index as f32;
+        text(&mut page, SERIF, 10.0, 54.0, baseline, left);
+        text(&mut page, SERIF, 10.0, 318.0, baseline + 12.0, right);
+    }
+    text(&mut page, SERIF, 10.0, 54.0, 260.0, footer);
+
+    let understood = understand(&page, None);
+
+    let expected: Vec<&str> = [title]
+        .into_iter()
+        .chain(left)
+        .chain(right)
+        .chain([footer])
+        .collect();
+    assert_eq!(texts(&understood), expected);
+}
+
+#[test]
+fn a_term_above_a_deeply_indented_definition_stays_in_one_column() {
+    let entries = [
+        (
+            "Reading order",
+            [
+                "The order in which a person reads the blocks of a",
+                "page, from the top left to the bottom right.",
+            ],
+        ),
+        (
+            "Gutter space",
+            [
+                "The empty band between two columns of running",
+                "text on one page of the document.",
+            ],
+        ),
+    ];
+    let mut page = page(1);
+    let mut baseline = 100.0;
+    let mut expected = Vec::new();
+    for (term, definition) in entries {
+        text(&mut page, SERIF_BOLD, 10.0, 54.0, baseline, term);
+        lines(&mut page, 160.0, baseline + 12.0, &definition);
+        baseline += 36.0;
+        expected.extend([term.to_owned(), definition.join(" ")]);
+    }
+
+    let understood = understand(&page, None);
+
+    assert_eq!(texts(&understood), expected);
+}
