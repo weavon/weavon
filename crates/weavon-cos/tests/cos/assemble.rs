@@ -479,6 +479,37 @@ fn the_merge_limits_count_the_objects_and_the_bytes_of_all_files() {
     );
 }
 
+#[test]
+fn a_new_file_at_the_object_limit_opens_under_the_same_limits() {
+    let a = three_pages();
+    let source = SliceSource(merged(&[&a]));
+    let doc = CosDoc::open(&source, no_repair()).unwrap();
+    let entries = doc.trailer().get_int(b"Size").unwrap() as u32;
+    for max_objects in [entries - 1, entries] {
+        let limits = CosLimits {
+            max_objects,
+            ..no_repair()
+        };
+        let sources = [SliceSource(a.as_slice())];
+        let docs = [CosDoc::open(&sources[0], CosLimits::default()).unwrap()];
+        let mut out = Vec::new();
+        match merge_documents(&[&docs[0]], &limits, &mut out) {
+            Ok(()) => {
+                let written = SliceSource(out.as_slice());
+                let reopened = CosDoc::open(&written, limits.clone());
+                assert!(reopened.is_ok(), "{max_objects}: {reopened:?}");
+            }
+            Err(error) => {
+                assert!(
+                    matches!(error, CosError::Limit(Limit::Objects)),
+                    "{error:?}"
+                );
+                assert_eq!(max_objects, entries - 1);
+            }
+        }
+    }
+}
+
 fn merged_with(files: &[&[u8]], limits: &CosLimits) -> Vec<u8> {
     let sources: Vec<SliceSource<&[u8]>> = files.iter().map(|bytes| SliceSource(*bytes)).collect();
     let docs: Vec<CosDoc<'_>> = sources
