@@ -83,6 +83,17 @@ fn tnef_attachment_data_with_a_bad_checksum_is_malformed() {
 }
 
 #[test]
+fn tnef_checksum_covers_each_piece_of_long_attachment_data() {
+    let mut file = tnef();
+    file.extend(tnef_record(2, 0x0006_9002, &[0; 14]));
+    file.extend(tnef_record(2, 0x0006_800F, &[0xA5; 10_000]));
+    assert!(convert(&file).ends_with("row: (no name) |  | 10000"));
+    let len = file.len();
+    file[len - 3] ^= 1;
+    assert_eq!(status(&file), Failure::Malformed.status());
+}
+
+#[test]
 fn msg_gives_the_fields_body_and_attachment() {
     assert_eq!(convert(&msg()), MSG_OUTLINE);
 }

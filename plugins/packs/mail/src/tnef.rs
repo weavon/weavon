@@ -9,9 +9,9 @@
 //! `attAttachment` hold MAPI properties, and those properties replace the
 //! fields of the plain attributes.
 //!
-//! The reader checks the checksum of each value that it reads. It skips
-//! the bytes of the values that it does not use, such as the attachment
-//! data, without a read.
+//! The reader checks the checksum of each value. It reads a value that it
+//! does not use, such as the attachment data, in pieces of `PIECE` bytes,
+//! and keeps no copy of it.
 
 use std::collections::BTreeMap;
 
@@ -25,6 +25,7 @@ use crate::{MAX_ATTACHMENTS, MAX_VALUE_BYTES, MailError, date, strings};
 pub(crate) const SIGNATURE: [u8; 4] = 0x223E_9F78_u32.to_le_bytes();
 
 const MAX_RECORDS: usize = 1 << 16;
+const PIECE: usize = 4 << 10;
 const MAX_PROPERTIES: u32 = 1 << 16;
 
 #[derive(Debug, Clone, Copy)]
@@ -89,16 +90,15 @@ pub(crate) fn read(source: &dyn ByteSource) -> Result<Mail, MailError> {
         if len + 2 > cursor.remaining() {
             return Err(MailError::Malformed);
         }
-        let value = if ATTRIBUTES_READ.contains(&attribute) {
+        let (sum, value) = if ATTRIBUTES_READ.contains(&attribute) {
             let value = cursor.bytes(len, MAX_VALUE_BYTES)?;
-            if checksum(&value) != cursor.u16()? {
-                return Err(MailError::Malformed);
-            }
-            value
+            (checksum(0, &value), value)
         } else {
-            cursor.skip(len + 2)?;
-            Vec::new()
+            (skipped_checksum(&mut cursor, len)?, Vec::new())
         };
+        if sum != cursor.u16()? {
+            return Err(MailError::Malformed);
+        }
         match level {
             Level::Message => tnef.message_attribute(attribute, &value)?,
             Level::Attachment => tnef.attachment_attribute(attribute, &value, len)?,
@@ -107,10 +107,24 @@ pub(crate) fn read(source: &dyn ByteSource) -> Result<Mail, MailError> {
     tnef.finish()
 }
 
-fn checksum(value: &[u8]) -> u16 {
-    value
+fn checksum(sum: u16, bytes: &[u8]) -> u16 {
+    bytes
         .iter()
-        .fold(0u16, |sum, &byte| sum.wrapping_add(u16::from(byte)))
+        .fold(sum, |sum, &byte| sum.wrapping_add(u16::from(byte)))
+}
+
+fn skipped_checksum(cursor: &mut Cursor<'_>, len: u64) -> Result<u16, MailError> {
+    let mut piece = [0; PIECE];
+    let mut sum = 0;
+    let mut left = len;
+    while left > 0 {
+        let take = usize::try_from(left).map_or(PIECE, |left| left.min(PIECE));
+        let piece = piece.get_mut(..take).unwrap_or_default();
+        cursor.fill(piece)?;
+        sum = checksum(sum, piece);
+        left -= take as u64;
+    }
+    Ok(sum)
 }
 
 #[derive(Default)]

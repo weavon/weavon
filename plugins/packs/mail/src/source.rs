@@ -87,10 +87,14 @@ impl<'a> Cursor<'a> {
         self.skip((4 - len % 4) % 4)
     }
 
+    pub(crate) fn fill(&mut self, buf: &mut [u8]) -> Result<(), MailError> {
+        let start = self.take(buf.len() as u64)?;
+        read_exact(self.source, start, buf)
+    }
+
     pub(crate) fn array<const N: usize>(&mut self) -> Result<[u8; N], MailError> {
-        let start = self.take(N as u64)?;
         let mut bytes = [0; N];
-        read_exact(self.source, start, &mut bytes)?;
+        self.fill(&mut bytes)?;
         Ok(bytes)
     }
 
