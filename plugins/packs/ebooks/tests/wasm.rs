@@ -336,3 +336,18 @@ fn index_numbers_past_32_bits_are_malformed() {
     let length = kf8_book_with(|_, fragments| fragments[0].numbers[4] |= 1 << 32);
     assert_eq!(returned(&length), MALFORMED);
 }
+
+#[test]
+fn repeated_styles_wrap_the_text_once() {
+    let style = ["Bold"; 10_000].join("+");
+    let screenplay = format!(
+        "<FinalDraft><Content><Paragraph><Text Style=\"{style}\">loud</Text></Paragraph></Content><TitlePage><Content><Paragraph><Text Style=\"{style}\">Title</Text></Paragraph></Content></TitlePage></FinalDraft>"
+    );
+    assert_eq!(
+        convert(screenplay.as_bytes()),
+        "\
+meta title: Title
+div.title-page> para: [b:Title]
+para: [b:loud]"
+    );
+}

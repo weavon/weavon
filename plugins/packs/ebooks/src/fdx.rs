@@ -25,23 +25,84 @@ fn class(text: &str) -> Attr {
     Attr::new("", vec![name.into()], Vec::new())
 }
 
-fn styled(style: &str, inlines: Vec<Inline>) -> Vec<Inline> {
-    let mut inlines = inlines;
-    for part in style.split('+').map(str::trim) {
-        inlines = match part {
-            "Bold" => vec![Inline::Strong(inlines)],
-            "Italic" => vec![Inline::Emph(inlines)],
-            "Underline" => vec![Inline::Underline(inlines)],
-            "Strikeout" => vec![Inline::Strikeout(inlines)],
-            _ => inlines,
-        };
+type Wrap = fn(Vec<Inline>) -> Inline;
+
+const STYLES: [(&str, Wrap); 6] = [
+    ("Bold", Inline::Strong),
+    ("Italic", Inline::Emph),
+    ("Underline", Inline::Underline),
+    ("Strikeout", Inline::Strikeout),
+    ("Superscript", Inline::Superscript),
+    ("Subscript", Inline::Subscript),
+];
+
+/// The styles of a text run. Each bit of `wraps` is a row of [`STYLES`], so
+/// a style that repeats a name wraps the text once.
+#[derive(Debug, Clone, Copy, Default)]
+struct Style {
+    wraps: u8,
+    all_caps: bool,
+}
+
+impl Style {
+    fn parse(text: &str) -> Style {
+        let mut style = Style::default();
+        for part in text.split('+').map(str::trim) {
+            if part == "AllCaps" {
+                style.all_caps = true;
+            } else if let Some(bit) = STYLES.iter().position(|(name, _)| *name == part) {
+                style.wraps |= 1 << bit;
+            }
+        }
+        style
     }
-    inlines
+
+    fn apply(self, inlines: Vec<Inline>) -> Vec<Inline> {
+        STYLES
+            .iter()
+            .enumerate()
+            .filter(|(bit, _)| self.wraps & (1 << bit) != 0)
+            .fold(inlines, |inner, (_, (_, wrap))| vec![wrap(inner)])
+    }
 }
 
 fn push_space(inlines: &mut Vec<Inline>) {
-    if !matches!(inlines.last(), None | Some(Inline::Space)) {
+    if !matches!(
+        inlines.last(),
+        None | Some(Inline::Space | Inline::LineBreak)
+    ) {
         inlines.push(Inline::Space);
+    }
+}
+
+fn push_line_break(inlines: &mut Vec<Inline>) {
+    if matches!(inlines.last(), Some(Inline::Space)) {
+        inlines.pop();
+    }
+    if !inlines.is_empty() {
+        inlines.push(Inline::LineBreak);
+    }
+}
+
+fn push_line(inlines: &mut Vec<Inline>, style: Style, line: &str) {
+    if line.starts_with(is_space) {
+        push_space(inlines);
+    }
+    let mut words = Vec::new();
+    push_words(&mut words, line.trim_matches(is_space));
+    if words.is_empty() {
+        return;
+    }
+    let mut words = style.apply(words).into_iter();
+    if let (Some(Inline::Str(last)), Some(Inline::Str(_))) =
+        (inlines.last_mut(), words.as_slice().first())
+        && let Some(Inline::Str(first)) = words.next()
+    {
+        last.push_str(&first);
+    }
+    inlines.extend(words);
+    if line.ends_with(is_space) {
+        push_space(inlines);
     }
 }
 
@@ -49,30 +110,17 @@ fn paragraph_inlines(paragraph: &XmlElement) -> Result<Vec<Inline>, Failure> {
     let mut inlines = Vec::new();
     for run in paragraph.children_local("Text") {
         let text = run.text();
-        let style = xml::attr(run, "Style").unwrap_or_default();
-        let text = if style.split('+').any(|part| part.trim() == "AllCaps") {
+        let style = Style::parse(xml::attr(run, "Style").unwrap_or_default());
+        let text = if style.all_caps {
             text.as_str().to_uppercase()
         } else {
             text.to_string()
         };
-        if text.starts_with(is_space) {
-            push_space(&mut inlines);
-        }
-        let mut words = Vec::new();
-        push_words(&mut words, text.trim_matches(is_space));
-        if words.is_empty() {
-            continue;
-        }
-        let mut words = styled(style, words).into_iter();
-        if let (Some(Inline::Str(last)), Some(Inline::Str(_))) =
-            (inlines.last_mut(), words.as_slice().first())
-            && let Some(Inline::Str(first)) = words.next()
-        {
-            last.push_str(&first);
-        }
-        inlines.extend(words);
-        if text.ends_with(is_space) {
-            push_space(&mut inlines);
+        for (number, line) in text.split('\n').enumerate() {
+            if number > 0 {
+                push_line_break(&mut inlines);
+            }
+            push_line(&mut inlines, style, line.strip_suffix('\r').unwrap_or(line));
         }
         if inlines.len() > MAX_INLINES {
             return Err(Failure::Limit);
@@ -159,11 +207,13 @@ fn plain_text(inlines: &[Inline]) -> String {
     for inline in inlines {
         match inline {
             Inline::Str(word) => text.push_str(word),
-            Inline::Space => text.push(' '),
+            Inline::Space | Inline::LineBreak => text.push(' '),
             Inline::Strong(inner)
             | Inline::Emph(inner)
             | Inline::Underline(inner)
-            | Inline::Strikeout(inner) => text.push_str(&plain_text(inner)),
+            | Inline::Strikeout(inner)
+            | Inline::Superscript(inner)
+            | Inline::Subscript(inner) => text.push_str(&plain_text(inner)),
             _ => {}
         }
     }
@@ -219,11 +269,11 @@ fn title_page(root: &XmlElement) -> Result<(Meta, Vec<Block>), Failure> {
 
 pub(crate) fn write(input: &Input, output: &mut Output) -> Result<(), Failure> {
     let bytes = read(input, 0, input.len(), MAX_XML_BYTES)?;
-    let head = bytes.get(..xml::SNIFF_BYTES as usize).unwrap_or(&bytes);
-    if !xml::has_start_tag(head, ROOT) {
-        return Err(Failure::UnknownFormat);
-    }
-    let tree = xml::parse(&bytes)?;
+    let tree = match xml::parse(&bytes) {
+        Ok(tree) => tree,
+        Err(_) if !xml::has_start_tag(&bytes, ROOT) => return Err(Failure::UnknownFormat),
+        Err(failure) => return Err(failure),
+    };
     drop(bytes);
     let root = &tree.root;
     if root.name.local != ROOT {

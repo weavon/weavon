@@ -472,6 +472,28 @@ fn large_or_aliased_huffman_dictionaries_are_limits() {
     assert_eq!(status(&huffman_book(&vec![wide; records as usize])), LIMIT);
 }
 
+fn fdx_of(content: &str, title_page: &str) -> String {
+    format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?><FinalDraft DocumentType=\"Script\" Version=\"5\"><Content>{content}</Content><TitlePage><Content>{title_page}</Content></TitlePage></FinalDraft>"
+    )
+}
+
+#[test]
+fn repeated_styles_wrap_the_text_once() {
+    let style = ["Bold"; 10_000].join("+");
+    let paragraph = format!(
+        "<Paragraph Type=\"Action\"><Text Style=\"{style}+Italic+AllCaps\">loud</Text></Paragraph>"
+    );
+    let title = format!("<Paragraph><Text Style=\"{style}\">Title</Text></Paragraph>");
+    assert_eq!(
+        convert(fdx_of(&paragraph, &title).as_bytes()),
+        "\
+meta title: Title
+div.title-page> para: [b:Title]
+para: [i:[b:LOUD]]"
+    );
+}
+
 #[test]
 fn index_numbers_past_32_bits_are_malformed() {
     let position = kf8_book_with(|skeletons, _| skeletons[0].numbers[1] |= 1 << 32);
@@ -609,4 +631,23 @@ fn entry_names_are_code_page_437_unless_marked_as_unicode() {
     let stale =
         RawEntry::stored(cp437, page).unicode_path(name_crc(b"other.jpg"), "\u{C9}t\u{E9}.jpg");
     assert_eq!(page_path(stale), "\u{E9}.jpg");
+}
+
+#[test]
+fn screenplay_line_breaks_in_a_text_run_are_kept() {
+    let paragraph = "<Paragraph Type=\"Action\"><Text xml:space=\"preserve\">First&#10;Second</Text><Text>&#13;&#10;Third</Text></Paragraph>";
+    assert_eq!(
+        convert(fdx_of(paragraph, "").as_bytes()),
+        "para: First<br>Second<br>Third"
+    );
+}
+
+#[test]
+fn screenplay_after_a_long_prolog_is_found() {
+    let comment = format!("<!--{}-->", "x".repeat(4096));
+    let screenplay = FDX.replacen("?>", &format!("?>{comment}<?app note?>"), 1);
+    assert_eq!(convert(screenplay.as_bytes()), FDX_OUTLINE);
+    let hinted = run_on_bytes(as_fdx, screenplay.as_bytes());
+    assert_eq!(hinted.status, 0);
+    assert_eq!(canonical_outline(&hinted.output), FDX_OUTLINE);
 }

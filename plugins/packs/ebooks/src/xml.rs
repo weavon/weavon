@@ -5,7 +5,7 @@ use weavon_plugin_sdk::Failure;
 
 use crate::{MAX_DEPTH, MAX_XML_BYTES};
 
-pub(crate) const SNIFF_BYTES: u64 = 4 << 10;
+pub(crate) const SNIFF_BYTES: u64 = 64 << 10;
 
 pub(crate) const LIMITS: XmlLimits = XmlLimits {
     max_depth: MAX_DEPTH,
@@ -16,16 +16,20 @@ pub(crate) const LIMITS: XmlLimits = XmlLimits {
     max_dom_bytes: 2 * MAX_XML_BYTES as usize,
 };
 
+fn utf16_unit(bytes: &[u8]) -> Option<fn([u8; 2]) -> u16> {
+    match bytes {
+        [0xFF, 0xFE, ..] => Some(u16::from_le_bytes),
+        [0xFE, 0xFF, ..] => Some(u16::from_be_bytes),
+        _ => None,
+    }
+}
+
 fn decode(bytes: &[u8]) -> Result<Cow<'_, str>, Failure> {
-    let unit: fn([u8; 2]) -> u16 = match bytes {
-        [0xFF, 0xFE, ..] => u16::from_le_bytes,
-        [0xFE, 0xFF, ..] => u16::from_be_bytes,
-        _ => {
-            let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
-            return std::str::from_utf8(bytes)
-                .map(Cow::Borrowed)
-                .map_err(|_| Failure::Malformed);
-        }
+    let Some(unit) = utf16_unit(bytes) else {
+        let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
+        return std::str::from_utf8(bytes)
+            .map(Cow::Borrowed)
+            .map_err(|_| Failure::Malformed);
     };
     let (units, []) = bytes.get(2..).unwrap_or_default().as_chunks() else {
         return Err(Failure::Malformed);
@@ -45,17 +49,22 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<XmlDoc, Failure> {
 }
 
 pub(crate) fn has_start_tag(head: &[u8], root: &str) -> bool {
-    let even = head.len() & !1;
-    let text = match head {
-        [0xFF, 0xFE, ..] | [0xFE, 0xFF, ..] => decode(head.get(..even).unwrap_or_default()),
-        _ => Ok(String::from_utf8_lossy(head)),
+    let text = match utf16_unit(head) {
+        Some(unit) => {
+            let (units, _) = head.get(2..).unwrap_or_default().as_chunks();
+            let chars = char::decode_utf16(units.iter().copied().map(unit));
+            Cow::Owned(
+                chars
+                    .map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER))
+                    .collect(),
+            )
+        }
+        None => String::from_utf8_lossy(head),
     };
-    text.is_ok_and(|text| {
-        text.match_indices('<').any(|(at, _)| {
-            let name = text.get(at + 1..).unwrap_or_default();
-            name.strip_prefix(root).is_some_and(|rest| {
-                rest.starts_with(|c: char| c.is_whitespace() || c == '>' || c == '/')
-            })
+    text.match_indices('<').any(|(at, _)| {
+        let name = text.get(at + 1..).unwrap_or_default();
+        name.strip_prefix(root).is_some_and(|rest| {
+            rest.starts_with(|c: char| c.is_whitespace() || c == '>' || c == '/')
         })
     })
 }
