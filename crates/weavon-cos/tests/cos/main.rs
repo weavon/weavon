@@ -1,7 +1,7 @@
 //! The tests of the object syntax, the cross-reference chain, the object
 //! streams, the filters, the repair scan, the cancel checks, the
-//! incremental writer, the reads of a large file, the page tree and the page
-//! edits.
+//! incremental writer, the reads of a large file, the page tree, the page
+//! edits and the new files of the page operations.
 
 #![allow(
     clippy::unwrap_used,
@@ -9,6 +9,7 @@
     reason = "a fixture error must stop the test"
 )]
 
+mod assemble;
 mod cancel;
 mod common;
 mod edit;

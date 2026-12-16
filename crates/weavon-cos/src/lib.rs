@@ -45,7 +45,9 @@
 #![forbid(unsafe_code)]
 #![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
+mod assemble;
 mod cursor;
+mod dests;
 mod doc;
 mod edit;
 mod error;
@@ -59,10 +61,12 @@ mod page_range;
 mod pages;
 mod parser;
 mod repair;
+mod rewrite;
 mod serialize;
 mod stream;
 mod xref;
 
+pub use assemble::{extract_pages, merge_documents, repair_document};
 pub use doc::CosDoc;
 pub use edit::{InfoKey, Rect, Rotation, Turn, crop_pages, rotate_pages, set_info};
 pub use error::CosError;

@@ -500,3 +500,7 @@ pub(crate) fn all_contents(doc: &CosDoc<'_>) -> Vec<Vec<u8>> {
     let pages = doc.pages().unwrap();
     pages.iter().map(|page| contents(doc, page)).collect()
 }
+
+pub(crate) fn contains(bytes: &[u8], needle: &[u8]) -> bool {
+    bytes.windows(needle.len()).any(|window| window == needle)
+}

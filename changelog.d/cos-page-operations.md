@@ -1,0 +1,8 @@
+### Added
+
+- `weavon-cos` adds `CosDoc::pages`. It lists the pages of the page tree in order, with the `/Resources`, `/MediaBox`, `/CropBox` and `/Rotate` that each page inherits. A `null` value on a page does not hide the value of its ancestor. A page tree that contains itself is the error `CosError::Cycle`.
+- `weavon-cos` adds `PageRange`, a list of 1-based pages such as `5,1,3`, `2-4` or `8-`. A page 0, a reversed span, a page above the page count, and a page that occurs two times are typed errors.
+- `rotate_pages`, `crop_pages` and `set_info` write an incremental update, so each byte of the source stays unchanged. `rotate_pages` sets the rotation or adds a quarter turn to the rotation that a page inherits. `crop_pages` clips the crop box to the media box of each page. `set_info` sets or removes `/Title`, `/Author`, `/Subject`, `/Keywords`, `/Creator` and `/Producer`, and writes text that is not ASCII as UTF-16BE.
+- `extract_pages` writes a new file with the selected pages in the order of the list, so it splits a file, changes the order of its pages, or deletes pages. The new file holds only the objects that the selected pages reach. Each stream keeps its bytes, and a link to a named destination becomes a link to its page.
+- `merge_documents` writes one file from two or more files with new object numbers, one page tree, and the top-level bookmarks of each file in order. `repair_document` writes a damaged file again after a repair scan reads it. The new file has one cross-reference table and the exact `/Length` of each stream.
+- Each new file has the same bytes for the same input. `CosLimits::max_objects` and the new `CosLimits::max_output_len` limit it before the first byte, and a cancel token or a deadline stops each operation.

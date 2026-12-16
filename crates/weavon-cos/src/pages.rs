@@ -44,6 +44,7 @@ impl Page {
 
 pub(crate) struct PageTree {
     pub(crate) pages: Vec<Page>,
+    pub(crate) nodes: Vec<ObjRef>,
 }
 
 impl CosDoc<'_> {
@@ -71,7 +72,10 @@ impl CosDoc<'_> {
             walk_limits,
             path: Vec::new(),
             seen: BTreeSet::new(),
-            tree: PageTree { pages: Vec::new() },
+            tree: PageTree {
+                pages: Vec::new(),
+                nodes: Vec::new(),
+            },
         };
         walk.node(root, &Dict::new())?;
         walk_limits.check()?;
@@ -133,6 +137,7 @@ impl Walk<'_, '_> {
             None => Vec::new(),
             Some(_) => return Err(CosError::malformed(0, "a /Kids value is not an array")),
         };
+        self.tree.nodes.push(r);
         self.path.push(r);
         for kid in kids {
             let Object::Ref(kid) = kid else {
