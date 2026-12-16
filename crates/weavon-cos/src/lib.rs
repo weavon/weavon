@@ -65,6 +65,7 @@ mod lexer;
 mod limits;
 mod object;
 mod objstm;
+mod optimize;
 mod outline;
 mod output;
 mod overlay;
@@ -91,6 +92,7 @@ pub use forms::{
 pub use incremental::IncrementalWriter;
 pub use limits::{CosLimits, Limit};
 pub use object::{Dict, Indirect, Name, ObjRef, Object, PdfString, StreamRef, StringForm};
+pub use optimize::{OptimizeOptions, OptimizeStats, optimize_pdf};
 pub use page_range::{PageRange, PageRangeError};
 pub use pages::Page;
 pub use parser::parse_object;

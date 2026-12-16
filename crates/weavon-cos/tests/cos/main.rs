@@ -17,6 +17,7 @@ mod filters;
 mod forms;
 mod incremental;
 mod objstm;
+mod optimize;
 mod pages;
 mod poppler;
 mod random_access;
