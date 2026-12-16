@@ -567,3 +567,5 @@ mod attributes;
 mod paint;
 #[path = "pdf_pages/summary.rs"]
 mod summary;
+#[path = "pdf_pages/fonts.rs"]
+mod fonts;
