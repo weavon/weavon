@@ -240,10 +240,11 @@ impl ShownGlyphs {
         let range = u32::try_from(text_range.start)
             .ok()
             .zip(u32::try_from(text_range.end).ok());
-        let (Some((start, end)), Some(origin), Some(bbox)) = (
+        let (Some((start, end)), Some(origin), Some(bbox), Some(advance)) = (
             range,
             point(full, x, self.rise),
             quad_box(full, x, self.bottom, x + width, self.top),
+            narrow(advance * full[0].hypot(full[1])),
         ) else {
             return true;
         };
@@ -254,11 +255,16 @@ impl ShownGlyphs {
         if !geometry.take(bytes) {
             return false;
         }
-        let advance = (advance * full[0].hypot(full[1])) as f32;
         self.glyphs
             .push(Glyph::new(code, start..end, origin, advance, bbox));
         true
     }
+}
+
+/// The value as an `f32`, or `None` when the `f32` is not finite.
+fn narrow(value: f64) -> Option<f32> {
+    let narrow = value as f32;
+    narrow.is_finite().then_some(narrow)
 }
 
 fn point(m: &Matrix, x: f64, y: f64) -> Option<Point> {
@@ -447,15 +453,20 @@ impl Interpreter<'_, '_> {
             fill
         });
         if painting.stroke {
-            let mut stroke = Stroke::new(paint.stroke.color, (paint.line_width * scale) as f32);
-            stroke.opacity = paint.stroke_alpha;
-            stroke.dash = paint
-                .dash
-                .iter()
-                .map(|&dash| (dash * scale) as f32)
-                .collect();
-            stroke.dash_phase = (paint.dash_phase * scale) as f32;
-            path.stroke = Some(stroke);
+            path.stroke = (|| {
+                let mut stroke = Stroke::new(paint.stroke.color, narrow(paint.line_width * scale)?);
+                stroke.opacity = paint.stroke_alpha;
+                stroke.dash = paint
+                    .dash
+                    .iter()
+                    .map(|&dash| narrow(dash * scale))
+                    .collect::<Option<_>>()?;
+                stroke.dash_phase = narrow(paint.dash_phase * scale)?;
+                Some(stroke)
+            })();
+        }
+        if path.fill.is_none() && path.stroke.is_none() {
+            return;
         }
         path.mcid = mcid_of(self.mcid());
         self.push_item(PageItem::Path(path));
@@ -527,11 +538,13 @@ impl Interpreter<'_, '_> {
         let Some(transform) = Transform2D::new(full.map(|value| value as f32)) else {
             return;
         };
+        let Some(font_size) = narrow((self.state.font_size * full[2].hypot(full[3])).abs()) else {
+            return;
+        };
         if from_actual_text && !self.take_bytes(text.len()) {
             return;
         }
         let paint = &self.state.paint;
-        let font_size = (self.state.font_size * full[2].hypot(full[3])).abs() as f32;
         let mut run = GlyphRun::new(font.name.as_ref(), font_size, text, bbox);
         (run.color, run.opacity) = match paint.render_mode {
             TextRenderMode::Stroke | TextRenderMode::StrokeClip => {
