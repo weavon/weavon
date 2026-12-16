@@ -7,7 +7,7 @@ use crate::limits::CosLimits;
 use crate::object::{Dict, Indirect, Name, ObjRef, Object};
 use crate::page_range::{PageRange, PageRangeError};
 use crate::pages::{Page, PageTree};
-use crate::rewrite::{Copier, NamedLinks, Source, Trailer, Unreadable};
+use crate::rewrite::{Copier, Links, Source, Trailer, Unreadable};
 use crate::xref::Version;
 
 /// Writes to `out` a new file with the pages of `pages` in the order of
@@ -17,8 +17,11 @@ use crate::xref::Version;
 /// The new file holds only the objects that the selected pages reach, and
 /// the document information dictionary. Each page keeps the `/Resources`,
 /// `/MediaBox`, `/CropBox` and `/Rotate` that it inherits. A reference to
-/// a page that the list does not select becomes `null`, and a link to a
-/// named destination becomes a link to its explicit destination. Each
+/// a page that the list does not select becomes `null`. The destination of
+/// each link, `GoTo` action and outline item becomes an explicit
+/// destination to the new page. A link or an outline item loses its
+/// `/Dest`, or its `GoTo` action in `/A`, when the list does not select
+/// the page or the destination is not valid (ISO 32000-1, 12.3.2). Each
 /// stream keeps its bytes, and its `/Length` is their count.
 ///
 /// # Errors
@@ -81,7 +84,7 @@ pub fn merge_documents(
 /// errors of the source.
 pub fn repair_document(doc: &CosDoc<'_>, out: &mut dyn Write) -> Result<()> {
     let source = Source { index: 0, doc };
-    let mut copier = Copier::new(doc.limits(), Unreadable::Null, NamedLinks::Keep);
+    let mut copier = Copier::new(doc.limits(), Unreadable::Null, Links::Keep);
     let root = doc
         .root()
         .ok_or_else(|| CosError::malformed(0, "the trailer names no catalog dictionary"))?;
@@ -115,7 +118,7 @@ fn assemble(
     outlines: Outlines,
     out: &mut dyn Write,
 ) -> Result<()> {
-    let mut copier = Copier::new(limits, Unreadable::Error, NamedLinks::Resolve);
+    let mut copier = Copier::new(limits, Unreadable::Error, Links::Rewrite);
     let catalog = copier.reserve()?;
     let pages_root = copier.reserve()?;
     let mut kids: Vec<(Source<'_, '_>, &Page, ObjRef)> = Vec::new();
@@ -128,17 +131,15 @@ fn assemble(
             copier.redirect(source, root, Object::Ref(catalog));
         }
         let tree = &part.tree;
-        for r in tree
-            .nodes
-            .iter()
-            .map(|node| node.r)
-            .chain(tree.pages.iter().map(|page| page.r))
-        {
-            copier.redirect(source, r, Object::Null);
+        for node in tree.nodes.iter() {
+            copier.redirect(source, node.r, Object::Null);
+        }
+        for page in &tree.pages {
+            copier.page(source, page.r, None);
         }
         for page in part.picked.iter().filter_map(|&at| tree.pages.get(at)) {
             let to = copier.reserve()?;
-            copier.redirect(source, page.r, Object::Ref(to));
+            copier.page(source, page.r, Some(to));
             kids.push((source, page, to));
         }
     }

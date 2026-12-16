@@ -5,7 +5,7 @@ use std::io::Write;
 use weavon_core::byte_source::ByteSource;
 use weavon_core::shared::Sha256Hasher;
 
-use crate::dests::NamedDests;
+use crate::dests::{NamedDests, Target, resolved};
 use crate::doc::CosDoc;
 use crate::error::{CosError, Result, skip_damage};
 use crate::limits::{CosLimits, Limit};
@@ -25,10 +25,16 @@ pub(crate) enum Unreadable {
     Error,
 }
 
+/// What the copy does with the destination of a link, of a `GoTo` action
+/// and of an outline item.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum NamedLinks {
+pub(crate) enum Links {
+    /// Copies each destination as it is.
     Keep,
-    Resolve,
+    /// Writes each destination as an explicit destination to its new page,
+    /// and removes a destination to a page that the new file does not
+    /// have.
+    Rewrite,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -69,8 +75,9 @@ pub(crate) struct Trailer {
 pub(crate) struct Copier<'a, 's> {
     limits: &'a CosLimits,
     unreadable: Unreadable,
-    named_links: NamedLinks,
+    links: Links,
     redirects: BTreeMap<(usize, ObjRef), Object>,
+    pages: BTreeMap<(usize, ObjRef), Option<ObjRef>>,
     copied: BTreeMap<(usize, ObjRef), ObjRef>,
     queue: VecDeque<(Source<'a, 's>, ObjRef, ObjRef)>,
     bodies: BTreeMap<u32, Body<'s>>,
@@ -79,16 +86,13 @@ pub(crate) struct Copier<'a, 's> {
 }
 
 impl<'a, 's> Copier<'a, 's> {
-    pub(crate) fn new(
-        limits: &'a CosLimits,
-        unreadable: Unreadable,
-        named_links: NamedLinks,
-    ) -> Self {
+    pub(crate) fn new(limits: &'a CosLimits, unreadable: Unreadable, links: Links) -> Self {
         Copier {
             limits,
             unreadable,
-            named_links,
+            links,
             redirects: BTreeMap::new(),
+            pages: BTreeMap::new(),
             copied: BTreeMap::new(),
             queue: VecDeque::new(),
             bodies: BTreeMap::new(),
@@ -147,6 +151,13 @@ impl<'a, 's> Copier<'a, 's> {
         self.redirects.insert((source.index, from), to);
     }
 
+    /// Maps the page `from` of `source` to the page `to` of the new file,
+    /// or to no page. A reference to a page with no new page becomes
+    /// `null`.
+    pub(crate) fn page(&mut self, source: Source<'a, 's>, from: ObjRef, to: Option<ObjRef>) {
+        self.pages.insert((source.index, from), to);
+    }
+
     pub(crate) fn enqueue(&mut self, source: Source<'a, 's>, from: ObjRef) -> Result<ObjRef> {
         if let Some(&to) = self.copied.get(&(source.index, from)) {
             return Ok(to);
@@ -158,65 +169,106 @@ impl<'a, 's> Copier<'a, 's> {
     }
 
     pub(crate) fn remap(&mut self, source: Source<'a, 's>, object: &Object) -> Result<Object> {
+        self.remap_in(source, object, 0)
+    }
+
+    pub(crate) fn remap_dict(&mut self, source: Source<'a, 's>, dict: &Dict) -> Result<Dict> {
+        self.remap_dict_in(source, dict, 0)
+    }
+
+    fn remap_in(
+        &mut self,
+        source: Source<'a, 's>,
+        object: &Object,
+        depth: usize,
+    ) -> Result<Object> {
         Ok(match object {
-            Object::Ref(r) => match self.redirects.get(&(source.index, *r)) {
-                Some(to) => to.clone(),
-                None => Object::Ref(self.enqueue(source, *r)?),
-            },
+            Object::Ref(r) => self.remap_ref(source, *r)?,
             Object::Array(items) => {
+                self.check_depth(depth)?;
                 let mut copy = Vec::with_capacity(items.len());
                 for item in items {
-                    copy.push(self.remap(source, item)?);
+                    copy.push(self.remap_in(source, item, depth + 1)?);
                 }
                 Object::Array(copy)
             }
-            Object::Dict(dict) => Object::Dict(self.remap_dict(source, dict)?),
+            Object::Dict(dict) => Object::Dict(self.remap_dict_in(source, dict, depth)?),
             other => other.clone(),
         })
     }
 
-    pub(crate) fn remap_dict(&mut self, source: Source<'a, 's>, dict: &Dict) -> Result<Dict> {
-        let dest = self.named_dest(source, dict)?;
+    fn remap_ref(&mut self, source: Source<'a, 's>, r: ObjRef) -> Result<Object> {
+        if let Some(page) = self.pages.get(&(source.index, r)) {
+            return Ok(page.map_or(Object::Null, Object::Ref));
+        }
+        if let Some(to) = self.redirects.get(&(source.index, r)) {
+            return Ok(to.clone());
+        }
+        Ok(Object::Ref(self.enqueue(source, r)?))
+    }
+
+    fn remap_dict_in(&mut self, source: Source<'a, 's>, dict: &Dict, depth: usize) -> Result<Dict> {
+        self.check_depth(depth)?;
+        let go_to = dict.has_name(b"S", b"GoTo");
         let mut copy = Vec::with_capacity(dict.len());
         for (key, value) in dict.iter() {
-            let value = match &dest {
-                Some((dest_key, explicit)) if key.as_bytes() == *dest_key => explicit,
-                _ => value,
+            let value = match (self.links, key.as_bytes()) {
+                (Links::Rewrite, b"Dest") => self.destination(source, value)?,
+                (Links::Rewrite, b"D") if go_to => self.destination(source, value)?,
+                (Links::Rewrite, b"A") if self.is_dead_go_to(source, value)? => None,
+                _ => Some(self.remap_in(source, value, depth + 1)?),
             };
-            copy.push((key.clone(), self.remap(source, value)?));
+            if let Some(value) = value {
+                copy.push((key.clone(), value));
+            }
         }
         Ok(copy.into_iter().collect())
     }
 
-    fn named_dest(
-        &mut self,
-        source: Source<'a, 's>,
-        dict: &Dict,
-    ) -> Result<Option<(&'static [u8], Object)>> {
-        if self.named_links == NamedLinks::Keep {
-            return Ok(None);
+    fn check_depth(&self, depth: usize) -> Result<()> {
+        if depth >= self.limits.max_depth {
+            return Err(CosError::Limit(Limit::Depth));
         }
-        let key: &'static [u8] = if dict.has_name(b"S", b"GoTo") {
-            b"D"
-        } else {
-            b"Dest"
-        };
-        let Some(name @ (Object::String(_) | Object::Name(_))) = dict.get(key) else {
+        Ok(())
+    }
+
+    /// Returns the explicit destination (ISO 32000-1, 12.3.2.2) that
+    /// `value` is, refers to or names, with the page of the new file in it.
+    /// Returns `None` for a destination that is not valid or whose page
+    /// the new file does not have.
+    fn destination(&mut self, source: Source<'a, 's>, value: &Object) -> Result<Option<Object>> {
+        let mut found = resolved(source.doc, Some(value))?;
+        if let Some(name @ (Object::Name(_) | Object::String(_))) = &found {
+            let dests = match self.dests.entry(source.index) {
+                Entry::Occupied(entry) => entry.into_mut(),
+                Entry::Vacant(entry) => entry.insert(NamedDests::read(source.doc, self.limits)?),
+            };
+            let named = dests.get(name).cloned();
+            found = match resolved(source.doc, named.as_ref())? {
+                Some(Object::Dict(dict)) => resolved(source.doc, dict.get(b"D"))?,
+                other => other,
+            };
+        }
+        let Some(target) = found.as_ref().and_then(Target::parse) else {
             return Ok(None);
         };
-        let dests = match self.dests.entry(source.index) {
-            Entry::Occupied(entry) => entry.into_mut(),
-            Entry::Vacant(entry) => entry.insert(NamedDests::read(source.doc, self.limits)?),
-        };
-        let Some(dest) = dests.get(name) else {
-            return Ok(None);
-        };
-        let explicit = match skip_damage(source.doc.resolve(dest))? {
-            Some(Indirect::Object(Object::Dict(dict))) => dict.get(b"D").cloned(),
-            Some(Indirect::Object(array @ Object::Array(_))) => Some(array),
+        Ok(match self.pages.get(&(source.index, target.page)) {
+            Some(Some(page)) => Some(target.on(*page)),
             _ => None,
+        })
+    }
+
+    fn is_dead_go_to(&mut self, source: Source<'a, 's>, action: &Object) -> Result<bool> {
+        let Some(Object::Dict(action)) = resolved(source.doc, Some(action))? else {
+            return Ok(false);
         };
-        Ok(explicit.map(|explicit| (key, explicit)))
+        if !action.has_name(b"S", b"GoTo") {
+            return Ok(false);
+        }
+        Ok(match action.get(b"D") {
+            Some(dest) => self.destination(source, dest)?.is_none(),
+            None => true,
+        })
     }
 
     pub(crate) fn copy_info(&mut self, source: Source<'a, 's>) -> Result<Option<ObjRef>> {
@@ -279,7 +331,7 @@ impl<'a, 's> Copier<'a, 's> {
         let Object::Dict(dict) = object else {
             return false;
         };
-        let dropped = |page| self.redirects.get(&(source.index, page)) == Some(&Object::Null);
+        let dropped = |page| self.pages.get(&(source.index, page)) == Some(&None);
         dict.get(b"Subtype").is_some()
             && dict.get(b"Rect").is_some()
             && dict.get_ref(b"P").is_some_and(dropped)

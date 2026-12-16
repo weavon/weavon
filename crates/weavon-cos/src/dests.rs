@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::doc::CosDoc;
 use crate::error::{Result, skip_damage};
 use crate::limits::CosLimits;
-use crate::object::{Indirect, Object};
+use crate::object::{Indirect, ObjRef, Object};
 
 pub(crate) struct NamedDests {
     names: BTreeMap<Vec<u8>, Object>,
@@ -70,7 +70,54 @@ impl NamedDests {
     }
 }
 
-fn resolved(doc: &CosDoc<'_>, value: Option<&Object>) -> Result<Option<Object>> {
+/// An explicit destination: a page and the view of it (ISO 32000-1,
+/// Table 151).
+pub(crate) struct Target {
+    pub(crate) page: ObjRef,
+    view: Vec<Object>,
+}
+
+impl Target {
+    /// Returns the target of an array such as `[3 0 R /XYZ 0 792 null]`.
+    /// Returns `None` when the first item is not a reference, the second
+    /// item is not a view name, or the view has another number of
+    /// parameters.
+    pub(crate) fn parse(dest: &Object) -> Option<Self> {
+        let [Object::Ref(page), view @ ..] = dest.as_array()? else {
+            return None;
+        };
+        let [Object::Name(kind), parameters @ ..] = view else {
+            return None;
+        };
+        let (count, may_be_null) = match kind.as_bytes() {
+            b"Fit" | b"FitB" => (0, false),
+            b"FitH" | b"FitV" | b"FitBH" | b"FitBV" => (1, true),
+            b"XYZ" => (3, true),
+            b"FitR" => (4, false),
+            _ => return None,
+        };
+        let valid = parameters.len() == count
+            && parameters.iter().all(|parameter| match parameter {
+                Object::Int(_) | Object::Real(_) => true,
+                Object::Null => may_be_null,
+                _ => false,
+            });
+        valid.then(|| Target {
+            page: *page,
+            view: view.to_vec(),
+        })
+    }
+
+    /// Returns the destination with `page` in place of its page.
+    pub(crate) fn on(self, page: ObjRef) -> Object {
+        let mut dest = Vec::with_capacity(self.view.len() + 1);
+        dest.push(Object::Ref(page));
+        dest.extend(self.view);
+        Object::Array(dest)
+    }
+}
+
+pub(crate) fn resolved(doc: &CosDoc<'_>, value: Option<&Object>) -> Result<Option<Object>> {
     let Some(value) = value else {
         return Ok(None);
     };
