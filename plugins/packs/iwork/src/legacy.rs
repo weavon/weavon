@@ -2,6 +2,8 @@
 //! Numbers, and the root of `index.apxl` is `key:presentation`. Each
 //! `sf:p` element is one paragraph.
 
+use std::borrow::Cow;
+
 use weavon_archive::xml::{self, XmlDoc, XmlElement, XmlError, XmlLimits, XmlNode, XmlOptions};
 use weavon_ast::Block;
 use weavon_plugin_sdk::Failure;
@@ -33,9 +35,30 @@ fn is(element: &XmlElement, ns: &str, local: &str) -> bool {
     element.name.ns.as_deref() == Some(ns) && element.name.local == local
 }
 
+/// Returns the text of an index in UTF-8, or in UTF-16 with a byte order
+/// mark.
+fn decode(bytes: &[u8]) -> Result<Cow<'_, str>, Failure> {
+    let unit: fn([u8; 2]) -> u16 = match bytes {
+        [0xFF, 0xFE, ..] => u16::from_le_bytes,
+        [0xFE, 0xFF, ..] => u16::from_be_bytes,
+        _ => {
+            return std::str::from_utf8(bytes)
+                .map(Cow::Borrowed)
+                .map_err(|_| Failure::Malformed);
+        }
+    };
+    let (units, []) = bytes.as_chunks() else {
+        return Err(Failure::Malformed);
+    };
+    char::decode_utf16(units.iter().copied().map(unit))
+        .collect::<Result<String, _>>()
+        .map(Cow::Owned)
+        .map_err(|_| Failure::Malformed)
+}
+
 fn parse(bytes: &[u8]) -> Result<XmlDoc, Failure> {
-    let text = std::str::from_utf8(bytes).map_err(|_| Failure::Malformed)?;
-    xml::parse(text, &LIMITS, XmlOptions::default()).map_err(|error| match error {
+    let text = decode(bytes)?;
+    xml::parse(&text, &LIMITS, XmlOptions::default()).map_err(|error| match error {
         XmlError::Depth(_) | XmlError::EntityBudget | XmlError::DomBudget => Failure::Limit,
         _ => Failure::Malformed,
     })

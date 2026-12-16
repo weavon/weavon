@@ -94,6 +94,8 @@ The plugin reads one Apple iWork package. The package is a ZIP archive with its 
 
 An `.iwa` file is a sequence of Snappy chunks that hold Protocol Buffers messages. The plugin has its own Snappy decoder and its own Protocol Buffers reader. A paragraph is a heading when its style, or a parent style, has the name `Title`, `Heading`, or `Heading N`. A table cell gives its text, number, date, duration, or Boolean value.
 
+The XML of an iWork '09 package is UTF-8, or UTF-16 with a byte order mark.
+
 A package with a preview image and no text that the plugin can read gives a notice. The metadata `iwork-preview` names the image.
 
 ### Caps

@@ -207,8 +207,12 @@ fn iwork_09_index_in_utf16_or_with_a_byte_order_mark_gives_its_paragraphs() {
     let mut odd = utf16(LEGACY_PAGES_XML, true);
     odd.push(b'>');
     assert_eq!(status(&legacy_package(&odd)), MALFORMED);
-    let mut lone = vec![0xFF, 0xFE, 0x00, 0xD8];
-    lone.extend_from_slice(&utf16(LEGACY_PAGES_XML, true)[2..]);
+    let private = utf16(&LEGACY_PAGES_XML.replace("steps", "\u{E000}"), true);
+    let at = private
+        .windows(2)
+        .position(|unit| unit == [0x00, 0xE0])
+        .unwrap_or_default();
+    let lone = patched(&private, at, &[0x00, 0xD8]);
     assert_eq!(status(&legacy_package(&lone)), MALFORMED);
 }
 
