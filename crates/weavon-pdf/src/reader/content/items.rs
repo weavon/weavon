@@ -47,14 +47,21 @@ impl Geometry {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 enum ColorSpace {
     Gray,
     Rgb,
     Cmyk,
-    /// A `/Separation` space, where a tint of 1 is full ink.
-    Tint,
+    /// A `/Separation` space. `None` when the reader cannot use its tint
+    /// transform.
+    Tint(Option<Rc<Tint>>),
     Other,
+}
+
+/// The tint transform of a `/Separation` space and its alternate space.
+struct Tint {
+    function: Rc<Function>,
+    alternate: ColorSpace,
 }
 
 impl ColorSpace {
@@ -66,64 +73,84 @@ impl ColorSpace {
             _ => Self::Other,
         }
     }
+
+    /// The colour of the values of a device space.
+    fn color(&self, values: &[f64]) -> Option<Color> {
+        match (self, values) {
+            (Self::Gray, [level, ..]) => Some(Color::Gray {
+                level: byte(*level),
+            }),
+            (Self::Rgb, [r, g, b, ..]) => Some(Color::Rgba {
+                r: byte(*r),
+                g: byte(*g),
+                b: byte(*b),
+                a: 255,
+            }),
+            (Self::Cmyk, [c, m, y, k, ..]) => Some(Color::Cmyk {
+                c: byte(*c),
+                m: byte(*m),
+                y: byte(*y),
+                k: byte(*k),
+            }),
+            _ => None,
+        }
+    }
 }
 
-#[derive(Clone, Copy)]
+/// The colour of a tint, through the tint transform to the alternate
+/// space. Without a usable transform, the tint is a grey.
+fn tint_color(tint: Option<&Tint>, value: f64, steps_left: &mut usize) -> Color {
+    tint.and_then(|tint| {
+        let values = tint.function.eval(value, steps_left)?;
+        tint.alternate.color(&values)
+    })
+    .unwrap_or_else(|| Color::Gray {
+        level: 255 - byte(value),
+    })
+}
+
+fn byte(value: f64) -> u8 {
+    (value.clamp(0.0, 1.0) * 255.0).round() as u8
+}
+
+#[derive(Clone)]
 struct Brush {
     space: ColorSpace,
     color: Color,
 }
 
 impl Brush {
-    fn new(space: ColorSpace) -> Self {
-        Self {
-            space,
-            color: Color::BLACK,
-        }
+    /// A brush with the colour of `values` in a device space, or black.
+    fn device(space: ColorSpace, values: &[f64]) -> Self {
+        let color = space.color(values).unwrap_or(Color::BLACK);
+        Self { space, color }
     }
 
-    fn with(mut self, operands: &[Object]) -> Self {
-        let mut values = operands
-            .iter()
-            .map_while(Object::as_f64)
-            .map(|value| (value.clamp(0.0, 1.0) * 255.0).round() as u8);
-        let color = match self.space {
-            ColorSpace::Gray => values.next().map(|level| Color::Gray { level }),
-            ColorSpace::Tint => values.next().map(|tint| Color::Gray { level: 255 - tint }),
-            ColorSpace::Rgb => match (values.next(), values.next(), values.next()) {
-                (Some(r), Some(g), Some(b)) => Some(Color::Rgba { r, g, b, a: 255 }),
-                _ => None,
-            },
-            ColorSpace::Cmyk => {
-                match (values.next(), values.next(), values.next(), values.next()) {
-                    (Some(c), Some(m), Some(y), Some(k)) => Some(Color::Cmyk { c, m, y, k }),
-                    _ => None,
-                }
-            }
-            ColorSpace::Other => None,
+    /// A brush with the initial colour of a space: the full tint of a
+    /// `/Separation` space, and black for the other spaces (ISO 32000-1,
+    /// 8.6.8).
+    fn new(space: ColorSpace, steps_left: &mut usize) -> Self {
+        let color = match &space {
+            ColorSpace::Tint(tint) => tint_color(tint.as_deref(), 1.0, steps_left),
+            _ => Color::BLACK,
+        };
+        Self { space, color }
+    }
+
+    fn set(&mut self, values: &[f64], steps_left: &mut usize) {
+        let color = match &self.space {
+            ColorSpace::Tint(tint) => values
+                .first()
+                .map(|&value| tint_color(tint.as_deref(), value, steps_left)),
+            space => space.color(values),
         };
         self.color = color.unwrap_or(self.color);
-        self
     }
 }
 
-fn color_space(
-    document: &mut Document<'_>,
-    operands: &[Object],
-    resources: &Rc<Dict>,
-) -> Result<ColorSpace> {
-    let Some(name) = operands.first().and_then(Object::as_name) else {
-        return Ok(ColorSpace::Other);
-    };
-    let direct = ColorSpace::named(name);
-    if !matches!(direct, ColorSpace::Other) {
-        return Ok(direct);
-    }
-    let spaces = document.lookup_dict(resources, "ColorSpace")?;
-    let Some(entry) = spaces.get(name) else {
-        return Ok(ColorSpace::Other);
-    };
-    let entry = document.resolve(entry)?;
+/// The space of a colour space family name or array that is not a
+/// `/Separation` space.
+fn device_space(document: &mut Document<'_>, entry: &Object) -> Result<ColorSpace> {
     if let Some(family) = entry.as_name() {
         return Ok(ColorSpace::named(family));
     }
@@ -147,7 +174,6 @@ fn color_space(
                 _ => ColorSpace::Other,
             }
         }
-        Some("Separation") => ColorSpace::Tint,
         Some(family) => ColorSpace::named(family),
         None => ColorSpace::Other,
     })
@@ -168,8 +194,8 @@ pub(super) struct Paint {
 impl Default for Paint {
     fn default() -> Self {
         Self {
-            fill: Brush::new(ColorSpace::Gray),
-            stroke: Brush::new(ColorSpace::Gray),
+            fill: Brush::device(ColorSpace::Gray, &[]),
+            stroke: Brush::device(ColorSpace::Gray, &[]),
             fill_alpha: 1.0,
             stroke_alpha: 1.0,
             line_width: 1.0,
@@ -490,18 +516,35 @@ impl Interpreter<'_, '_> {
         resources: &Rc<Dict>,
     ) -> Result<()> {
         let number = |index: usize| operands.get(index).and_then(Object::as_f64);
+        let mut values = [0.0; 4];
+        let mut count = 0;
+        for (slot, value) in values
+            .iter_mut()
+            .zip(operands.iter().map_while(Object::as_f64))
+        {
+            *slot = value;
+            count += 1;
+        }
+        let values = values.get(..count).unwrap_or_default();
+        let steps_left = &mut self.cache.functions.steps_left;
         let paint = &mut self.state.paint;
         match operator {
-            b"g" => paint.fill = Brush::new(ColorSpace::Gray).with(operands),
-            b"G" => paint.stroke = Brush::new(ColorSpace::Gray).with(operands),
-            b"rg" => paint.fill = Brush::new(ColorSpace::Rgb).with(operands),
-            b"RG" => paint.stroke = Brush::new(ColorSpace::Rgb).with(operands),
-            b"k" => paint.fill = Brush::new(ColorSpace::Cmyk).with(operands),
-            b"K" => paint.stroke = Brush::new(ColorSpace::Cmyk).with(operands),
-            b"cs" => paint.fill = Brush::new(color_space(self.document, operands, resources)?),
-            b"CS" => paint.stroke = Brush::new(color_space(self.document, operands, resources)?),
-            b"sc" | b"scn" => paint.fill = paint.fill.with(operands),
-            b"SC" | b"SCN" => paint.stroke = paint.stroke.with(operands),
+            b"g" => paint.fill = Brush::device(ColorSpace::Gray, values),
+            b"G" => paint.stroke = Brush::device(ColorSpace::Gray, values),
+            b"rg" => paint.fill = Brush::device(ColorSpace::Rgb, values),
+            b"RG" => paint.stroke = Brush::device(ColorSpace::Rgb, values),
+            b"k" => paint.fill = Brush::device(ColorSpace::Cmyk, values),
+            b"K" => paint.stroke = Brush::device(ColorSpace::Cmyk, values),
+            b"cs" => {
+                let space = self.color_space(operands, resources)?;
+                self.state.paint.fill = Brush::new(space, &mut self.cache.functions.steps_left);
+            }
+            b"CS" => {
+                let space = self.color_space(operands, resources)?;
+                self.state.paint.stroke = Brush::new(space, &mut self.cache.functions.steps_left);
+            }
+            b"sc" | b"scn" => paint.fill.set(values, steps_left),
+            b"SC" | b"SCN" => paint.stroke.set(values, steps_left),
             b"w" => paint.line_width = number(0).unwrap_or(paint.line_width),
             b"d" => {
                 if let Some(dash) = operands.first().and_then(Object::as_array) {
@@ -532,6 +575,44 @@ impl Interpreter<'_, '_> {
             _ => {}
         }
         Ok(())
+    }
+
+    fn color_space(&mut self, operands: &[Object], resources: &Rc<Dict>) -> Result<ColorSpace> {
+        let Some(name) = operands.first().and_then(Object::as_name) else {
+            return Ok(ColorSpace::Other);
+        };
+        let direct = ColorSpace::named(name);
+        if !matches!(direct, ColorSpace::Other) {
+            return Ok(direct);
+        }
+        let spaces = self.document.lookup_dict(resources, "ColorSpace")?;
+        let Some(entry) = spaces.get(name) else {
+            return Ok(ColorSpace::Other);
+        };
+        let entry = self.document.resolve(entry)?;
+        let separation = match entry.as_array() {
+            Some(array) if array.first().and_then(Object::as_name) == Some("Separation") => array,
+            _ => return device_space(self.document, &entry),
+        };
+        let alternate = match separation.get(2) {
+            Some(alternate) => {
+                let alternate = self.document.resolve(alternate)?;
+                device_space(self.document, &alternate)?
+            }
+            None => ColorSpace::Other,
+        };
+        let function = match separation.get(3) {
+            Some(function) if !matches!(alternate, ColorSpace::Other) => {
+                self.cache.functions.load(self.document, function)?
+            }
+            _ => None,
+        };
+        Ok(ColorSpace::Tint(function.map(|function| {
+            Rc::new(Tint {
+                function,
+                alternate,
+            })
+        })))
     }
 
     fn graphics_state(&mut self, name: &str, resources: &Rc<Dict>) -> Result<()> {

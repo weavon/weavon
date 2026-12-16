@@ -20,6 +20,7 @@ use super::document::{Document, Page};
 use super::parser::{Dict, Object, Parser, Token, is_delimiter, is_white};
 
 mod bidi;
+mod function;
 mod graphics;
 mod items;
 mod text_ops;
@@ -31,6 +32,7 @@ pub(crate) use bidi::{
 };
 #[cfg(test)]
 use bidi::{visual_rtl_to_logical_with_actual, visual_rtl_to_logical_with_base};
+use function::{Function, Functions};
 use graphics::matrix_of;
 use items::{Geometry, Paint, Painting, Place, Segment};
 
@@ -208,13 +210,14 @@ struct Marked {
     actual_bbox: Option<[f64; 4]>,
 }
 
-/// The fonts and the decoded form XObjects of a document, by object
-/// number. Each loads once, also when many pages use it, so a shared form
-/// uses the decode budget once.
+/// The fonts, the decoded form XObjects and the functions of a document,
+/// by object number. Each loads once, also when many pages use it, so a
+/// shared form uses the decode budget once.
 #[derive(Default)]
 pub(crate) struct ResourceCache {
     fonts: Vec<(u32, Rc<Font>)>,
     forms: Vec<(u32, Rc<Vec<u8>>)>,
+    functions: Functions,
 }
 
 #[derive(Default)]
