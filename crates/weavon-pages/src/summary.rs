@@ -559,8 +559,6 @@ impl Template {
     }
 }
 
-/// The gap between two runs of a line, as a part of the font size, above
-/// which the template of the line has a space between them.
 const WORD_GAP: f32 = 0.15;
 
 fn line_templates(mut runs: Vec<&GlyphRun>, max_bytes: usize) -> Vec<String> {

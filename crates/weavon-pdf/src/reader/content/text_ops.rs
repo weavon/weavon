@@ -33,7 +33,6 @@ impl Interpreter<'_, '_> {
         self.move_line(0.0, -self.state.leading);
     }
 
-    /// Moves the text position by `(tx, ty)` in text space.
     pub(super) fn advance(&mut self, (tx, ty): (f64, f64)) {
         let matrix = &mut self.text_matrix;
         matrix[4] += tx * matrix[0] + ty * matrix[2];
@@ -49,8 +48,7 @@ impl Interpreter<'_, '_> {
 
     /// Shows a string. The text grows only to the text budget that is
     /// left, so a long CMap destination that repeats in one string cannot
-    /// build a large string before the budget check. Each glyph is one step
-    /// of the deadline checks.
+    /// build a large string before the budget check.
     pub(super) fn show(&mut self, bytes: &[u8]) -> Result<()> {
         if self.stopped {
             return Ok(());
@@ -99,18 +97,18 @@ impl Interpreter<'_, '_> {
             let spacing = char_spacing + if glyph.is_space { word_spacing } else { 0.0 };
             // Horizontal text moves by tx and vertical text by ty
             // (ISO 32000-1, 9.4.4).
-            let (start, step) = match glyph.vertical {
+            let (horizontal_origin, step) = match glyph.vertical {
                 None => (pen, ((glyph.width * size + spacing) * scale, 0.0)),
                 Some(vertical) => {
                     let (vx, vy) = vertical.origin;
-                    let start = (pen.0 - vx * size * scale, pen.1 - vy * size);
-                    (start, (0.0, vertical.advance * size + spacing))
+                    let origin = (pen.0 - vx * size * scale, pen.1 - vy * size);
+                    (origin, (0.0, vertical.advance * size + spacing))
                 }
             };
             if let (Some(shown), Some(geometry)) = (&mut shown, geometry.as_mut()) {
                 let place = Place {
                     pen,
-                    start,
+                    horizontal_origin,
                     width: glyph.width * size * scale,
                     step,
                 };

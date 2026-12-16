@@ -1,5 +1,3 @@
-//! The colour and the opacity of the items.
-
 use weavon_pages::Color;
 
 use super::{font, only_page, pdf, run, stream};

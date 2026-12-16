@@ -7,19 +7,17 @@ use weavon_pages::{
 
 use super::*;
 
-/// The largest number of bytes of items that the reader keeps for one page.
 const MAX_PAGE_ITEM_BYTES: usize = 64 << 20;
 const ITEM_BYTES: usize = size_of::<PageItem>();
 const OP_BYTES: usize = size_of::<PathOp>();
 const GLYPH_BYTES: usize = size_of::<Glyph>();
 const DASH_BYTES: usize = size_of::<f32>();
 
-/// A colour, line or clip operator with its operands and resources.
 type PaintOperator = fn(&mut Interpreter<'_, '_>, &[u8], &[Object], &Rc<Dict>) -> Result<()>;
 
 /// The page item code. The interpreter calls it only through the
 /// [`Geometry`] that the page reader makes, so a program that reads only
-/// text does not keep this code.
+/// text does not link this code.
 pub(super) struct Recorder {
     pub(super) push_segment: fn(&mut Interpreter<'_, '_>, Segment),
     pub(super) finish_path: fn(&mut Interpreter<'_, '_>, Option<&Painting>),
@@ -50,13 +48,11 @@ pub(super) struct Geometry {
     pub(super) recorder: &'static Recorder,
     page_to_display: Matrix,
     bytes_left: usize,
-    /// `true` after `W` or `W*`: the end of the path clips.
     clip_pending: bool,
     pub(super) items: Vec<PageItem>,
 }
 
 impl Geometry {
-    /// `max_output` is the output size limit of the context.
     pub(super) fn new(page_to_display: Transform2D, max_output: usize) -> Self {
         Self {
             recorder: &RECORDER,
@@ -86,13 +82,10 @@ enum ColorSpace {
     Gray,
     Rgb,
     Cmyk,
-    /// A `/Separation` space. `None` when the reader cannot use its tint
-    /// transform.
     Tint(Option<Rc<Tint>>),
     Other,
 }
 
-/// The tint transform of a `/Separation` space and its alternate space.
 struct Tint {
     function: Rc<Function>,
     alternate: ColorSpace,
@@ -108,7 +101,6 @@ impl ColorSpace {
         }
     }
 
-    /// The colour of the values of a device space.
     fn color(&self, values: &[f64]) -> Option<Color> {
         match (self, values) {
             (Self::Gray, [level, ..]) => Some(Color::Gray {
@@ -131,8 +123,6 @@ impl ColorSpace {
     }
 }
 
-/// The colour of a tint, through the tint transform to the alternate
-/// space. Without a usable transform, the tint is a grey.
 fn tint_color(tint: Option<&Tint>, value: f64, steps_left: &mut usize) -> Color {
     tint.and_then(|tint| {
         let values = tint.function.eval(value, steps_left)?;
@@ -154,15 +144,12 @@ struct Brush {
 }
 
 impl Brush {
-    /// A brush with the colour of `values` in a device space, or black.
     fn device(space: ColorSpace, values: &[f64]) -> Self {
         let color = space.color(values).unwrap_or(Color::BLACK);
         Self { space, color }
     }
 
-    /// A brush with the initial colour of a space: the full tint of a
-    /// `/Separation` space, and black for the other spaces (ISO 32000-1,
-    /// 8.6.8).
+    /// A `/Separation` space starts at the tint 1.0 (ISO 32000-1, 8.6.8).
     fn new(space: ColorSpace, steps_left: &mut usize) -> Self {
         let color = match &space {
             ColorSpace::Tint(tint) => tint_color(tint.as_deref(), 1.0, steps_left),
@@ -182,8 +169,6 @@ impl Brush {
     }
 }
 
-/// The space of a colour space family name or array that is not a
-/// `/Separation` space.
 fn device_space(document: &mut Document<'_>, entry: &Object) -> Result<ColorSpace> {
     if let Some(family) = entry.as_name() {
         return Ok(ColorSpace::named(family));
@@ -274,12 +259,8 @@ impl Painting {
     }
 }
 
-/// The glyphs of one shown string in display space. Each glyph takes its
-/// bytes and the bytes of its text from the page before the reader keeps
-/// it, and the first glyph also takes the bytes of the run.
 pub(super) struct ShownGlyphs {
-    /// From text space at the start of the string to display space.
-    full: Matrix,
+    text_to_display: Matrix,
     rise: f64,
     bottom: f64,
     top: f64,
@@ -287,20 +268,14 @@ pub(super) struct ShownGlyphs {
     glyphs: Vec<Glyph>,
 }
 
-/// The place of one glyph in the text space of its string.
 pub(super) struct Place {
-    /// The pen position before the glyph, without the rise.
     pub(super) pen: (f64, f64),
-    /// The horizontal origin of the glyph. For horizontal text, it is the
-    /// pen position.
-    pub(super) start: (f64, f64),
+    pub(super) horizontal_origin: (f64, f64),
     pub(super) width: f64,
-    /// The move of the pen to the next glyph.
     pub(super) step: (f64, f64),
 }
 
 impl ShownGlyphs {
-    /// Adds a glyph. Returns `false` when the page has no bytes for it.
     fn push(
         &mut self,
         geometry: &mut Geometry,
@@ -308,16 +283,15 @@ impl ShownGlyphs {
         text_range: Range<usize>,
         Place {
             pen,
-            start: (x, y),
+            horizontal_origin: (x, y),
             width,
             step,
         }: Place,
     ) -> bool {
-        let full = &self.full;
+        let full = &self.text_to_display;
         let range = u32::try_from(text_range.start)
             .ok()
             .zip(u32::try_from(text_range.end).ok());
-        // The advance of vertical text is positive down the column.
         let advance = step.0 * full[0].hypot(full[1]) - step.1 * full[2].hypot(full[3]);
         let (Some((start, end)), Some(origin), Some(bbox), Some(advance)) = (
             range,
@@ -340,7 +314,6 @@ impl ShownGlyphs {
     }
 }
 
-/// The value as an `f32`, or `None` when the `f32` is not finite.
 fn narrow(value: f64) -> Option<f32> {
     let narrow = value as f32;
     narrow.is_finite().then_some(narrow)
@@ -359,8 +332,6 @@ fn quad_box(m: &Matrix, x0: f64, y0: f64, x1: f64, y1: f64) -> Option<Rect> {
     Rect::from_points(a, c)?.union(Rect::from_points(b, d)?)
 }
 
-/// The box grown by `dx` on the left and the right and `dy` on the top and
-/// the bottom. A box that does not fit in an `f32` stays as it is.
 fn grow(bbox: Rect, (dx, dy): (f64, f64)) -> Rect {
     let edge = |value: f32, by: f64| (f64::from(value) + by) as f32;
     Rect::new(
@@ -386,8 +357,6 @@ fn path_box(ops: &[PathOp]) -> Option<Rect> {
         })
 }
 
-/// Calls `each` with the start and the end of each straight line of a path,
-/// and `true` for the first line of a subpath.
 fn for_each_line(ops: &[PathOp], mut each: impl FnMut(Point, Point, bool)) {
     let (mut start, mut current, mut first) = (None, None, true);
     for op in ops {
@@ -416,31 +385,23 @@ fn for_each_line(ops: &[PathOp], mut each: impl FnMut(Point, Point, bool)) {
     }
 }
 
-/// The scales of a stroke along one line in display space.
 #[derive(Clone, Copy)]
 struct Pen {
-    /// The stroke width for a line width of 1.
     width: f64,
-    /// The display length of one user-space unit along the line. It scales
-    /// the dashes.
-    length: f64,
+    dash_scale: f64,
 }
 
 impl Pen {
-    /// The pen of a matrix that scales all directions the same. For another
-    /// matrix it is the mean scale.
     fn mean(full: &Matrix) -> Self {
         let scale = (full[0] * full[3] - full[1] * full[2]).abs().sqrt();
         Pen {
             width: scale,
-            length: scale,
+            dash_scale: scale,
         }
     }
 
-    /// The pen of the line from `from` to `to` in display space, with the
-    /// length of the line in user space. The user-space pen is a circle that
-    /// `full` maps to an ellipse, so the width across a line depends on its
-    /// direction (ISO 32000-1, 8.4.3.2).
+    /// The user-space pen is a circle that `full` maps to an ellipse, so the
+    /// width across a line depends on its direction (ISO 32000-1, 8.4.3.2).
     fn of_line(full: &Matrix, from: Point, to: Point) -> Option<(Self, f64)> {
         let dx = f64::from(to.x()) - f64::from(from.x());
         let dy = f64::from(to.y()) - f64::from(from.y());
@@ -450,7 +411,10 @@ impl Pen {
         let user = ux.hypot(uy);
         let length = dx.hypot(dy) / user;
         let width = det.abs() / length;
-        let pen = Pen { width, length };
+        let pen = Pen {
+            width,
+            dash_scale: length,
+        };
         (length > 0.0 && length.is_finite() && width.is_finite()).then_some((pen, user))
     }
 
@@ -459,18 +423,12 @@ impl Pen {
     }
 }
 
-/// The pens of a stroked path.
 enum Pens {
-    /// One pen strokes the whole path.
     One(Pen),
-    /// The lines of the path need different pens.
     Each,
 }
 
 impl Pens {
-    /// A path of lines that need different widths gets a pen for each line.
-    /// A path with a curve has no exact single width, so it takes the mean
-    /// scale.
     fn of(full: &Matrix, ops: &[PathOp]) -> Self {
         let mean = Pen::mean(full);
         if ops.iter().any(|op| matches!(op, PathOp::CubicTo { .. })) {
@@ -497,9 +455,7 @@ fn mcid_of(mcid: Option<i64>) -> Option<u32> {
 }
 
 impl Interpreter<'_, '_> {
-    /// Takes `bytes` of the item bytes of the page before the reader
-    /// keeps them. A page without enough bytes stops.
-    fn take_bytes(&mut self, bytes: usize) -> bool {
+    fn take_bytes_or_stop(&mut self, bytes: usize) -> bool {
         let taken = self
             .geometry
             .as_mut()
@@ -527,15 +483,12 @@ impl Interpreter<'_, '_> {
             .is_some_and(|clip| clip.intersect(bbox).is_some())
     }
 
-    /// Clips to a region in display space. A region without a finite box
-    /// does not change the clip.
     fn clip_to(&mut self, region: Option<Rect>) {
         if let Some(region) = region {
             self.state.clip = self.state.clip.and_then(|clip| clip.intersect(region));
         }
     }
 
-    /// Clips to the `/BBox` of a form, in the user space of the form.
     fn clip_to_form(&mut self, [x0, y0, x1, y1]: [f64; 4]) {
         let region = self
             .to_display(&self.state.ctm)
@@ -689,15 +642,14 @@ impl Interpreter<'_, '_> {
             Segment::Close => Some(PathOp::Close),
         };
         if let Some(op) = op
-            && self.take_bytes(OP_BYTES)
+            && self.take_bytes_or_stop(OP_BYTES)
         {
             self.path.ops.push(op);
         }
     }
 
-    /// Ends the path with a painting operator, or with `n` for `None`. A
-    /// path that `W` or `W*` marks clips after the painting (ISO 32000-1,
-    /// 8.5.4).
+    /// A path that `W` or `W*` marks clips after the painting
+    /// (ISO 32000-1, 8.5.4).
     fn finish_path(&mut self, painting: Option<&Painting>) {
         let Some(geometry) = &mut self.geometry else {
             return;
@@ -743,7 +695,7 @@ impl Interpreter<'_, '_> {
         let painted = grow(bbox, if pen.is_some() { reach } else { (0.0, 0.0) });
         if (fill.is_some() || pen.is_some()) && self.is_visible(painted) {
             let bytes = ITEM_BYTES + usize::from(close) * OP_BYTES;
-            if !self.take_bytes(bytes + pen.map_or(0, |_| dash_bytes)) {
+            if !self.take_bytes_or_stop(bytes + pen.map_or(0, |_| dash_bytes)) {
                 return;
             }
             let stroke = pen.and_then(|pen| self.stroke(pen, 0.0));
@@ -765,7 +717,7 @@ impl Interpreter<'_, '_> {
             if !self.is_visible(grow(bbox, reach)) {
                 continue;
             }
-            if !self.take_bytes(ITEM_BYTES + 2 * OP_BYTES + dash_bytes) {
+            if !self.take_bytes_or_stop(ITEM_BYTES + 2 * OP_BYTES + dash_bytes) {
                 return;
             }
             let ops = vec![PathOp::MoveTo { to: from }, PathOp::LineTo { to }];
@@ -774,8 +726,6 @@ impl Interpreter<'_, '_> {
         }
     }
 
-    /// The stroke of the paint with `pen`, `offset` user-space units into
-    /// the subpath. `None` when a value does not fit in an `f32`.
     fn stroke(&self, pen: Pen, offset: f64) -> Option<Stroke> {
         let paint = &self.state.paint;
         let mut stroke = Stroke::new(paint.stroke.color, narrow(paint.line_width * pen.width)?);
@@ -783,9 +733,9 @@ impl Interpreter<'_, '_> {
         stroke.dash = paint
             .dash
             .iter()
-            .map(|&dash| narrow(dash * pen.length))
+            .map(|&dash| narrow(dash * pen.dash_scale))
             .collect::<Option<_>>()?;
-        stroke.dash_phase = narrow((paint.dash_phase + offset) * pen.length)?;
+        stroke.dash_phase = narrow((paint.dash_phase + offset) * pen.dash_scale)?;
         Some(stroke)
     }
 
@@ -817,7 +767,7 @@ impl Interpreter<'_, '_> {
         let Some(transform) = Transform2D::new(full.map(|value| value as f32)) else {
             return;
         };
-        if !self.is_visible(bbox) || !self.take_bytes(ITEM_BYTES + key.len()) {
+        if !self.is_visible(bbox) || !self.take_bytes_or_stop(ITEM_BYTES + key.len()) {
             return;
         }
         let mut image = PageImage::new(key, width, height, bbox, transform);
@@ -825,14 +775,12 @@ impl Interpreter<'_, '_> {
         self.push_item(PageItem::Image(image));
     }
 
-    /// Starts the glyphs of a string that starts at the text matrix.
-    /// `None` when the interpreter records no items.
     fn start_glyphs(&self, font: &Font) -> Option<ShownGlyphs> {
         let full = self.to_display(&multiply(&self.text_matrix, &self.state.ctm))?;
         let size = self.state.font_size;
         let rise = self.state.rise;
         Some(ShownGlyphs {
-            full,
+            text_to_display: full,
             rise,
             bottom: rise + font.descent * size,
             top: rise + font.ascent * size,
@@ -849,7 +797,9 @@ impl Interpreter<'_, '_> {
         from_actual_text: bool,
     ) {
         let Some(ShownGlyphs {
-            full, mut glyphs, ..
+            text_to_display: full,
+            mut glyphs,
+            ..
         }) = shown
         else {
             return;
@@ -875,7 +825,7 @@ impl Interpreter<'_, '_> {
         let Some(font_size) = narrow((self.state.font_size * full[2].hypot(full[3])).abs()) else {
             return;
         };
-        if from_actual_text && !self.take_bytes(text.len()) {
+        if from_actual_text && !self.take_bytes_or_stop(text.len()) {
             return;
         }
         let paint = &self.state.paint;

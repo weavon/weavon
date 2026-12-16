@@ -1,5 +1,3 @@
-//! The clip path and the box of a form hide the content outside them.
-
 use weavon_core::Context;
 use weavon_pages::{Page, PageItem};
 use weavon_pdf::extract_pdf_pages;

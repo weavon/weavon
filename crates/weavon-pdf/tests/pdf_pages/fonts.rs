@@ -1,5 +1,3 @@
-//! The glyphs of composite fonts.
-
 use weavon_pages::{GlyphRun, Page, PageItem, WritingDirection};
 
 use super::{assert_box, assert_point, only_page, pdf, stream};
@@ -8,11 +6,8 @@ const DESCRIPTOR: &str = "<< /Type /FontDescriptor /FontName /TestCid /Flags 4 \
                           /FontBBox [0 -200 1000 800] /ItalicAngle 0 /Ascent 800 \
                           /Descent -200 /CapHeight 700 /StemV 80 >>";
 
-/// A page with one Type 0 font, `/F1`, `/F2` and so on, for each pair of an
-/// encoding and the entries of the descendant font. The `extra` objects
-/// start at object 5.
-fn cid_page(fonts: &[(&str, &str)], extra: &[Vec<u8>], content: &[u8]) -> Page {
-    let first_font = 5 + extra.len();
+fn cid_page(fonts: &[(&str, &str)], objects_from_5: &[Vec<u8>], content: &[u8]) -> Page {
+    let first_font = 5 + objects_from_5.len();
     let names: Vec<String> = (0..fonts.len())
         .map(|index| format!("/F{} {} 0 R", index + 1, first_font + 2 * index))
         .collect();
@@ -26,7 +21,7 @@ fn cid_page(fonts: &[(&str, &str)], extra: &[Vec<u8>], content: &[u8]) -> Page {
         .into_bytes(),
         stream("", content),
     ];
-    objects.extend_from_slice(extra);
+    objects.extend_from_slice(objects_from_5);
     for (index, (encoding, descendant)) in fonts.iter().enumerate() {
         let id = first_font + 2 * index;
         objects.push(

@@ -1,27 +1,18 @@
-//! PDF functions of one input (ISO 32000-1, 7.10): sampled, exponential,
-//! stitching and PostScript calculator functions. The tint transform of a
+//! PDF functions of one input (ISO 32000-1, 7.10). The tint transform of a
 //! `/Separation` colour space is such a function.
 
 use super::*;
 
-/// The most outputs of a function.
 const MAX_OUTPUTS: usize = 32;
-/// The most functions in the tree of one function.
 const MAX_PARTS: usize = 64;
-/// The most samples of a sampled function, for all outputs.
 const MAX_SAMPLES: usize = 1 << 16;
-/// The most instructions of a calculator function.
 const MAX_PROGRAM: usize = 4096;
-/// The deepest nesting of the procedures of a calculator function.
 const MAX_NESTING: usize = 16;
 /// The deepest operand stack of a calculator function (ISO 32000-1,
 /// Annex C).
 const MAX_STACK: usize = 100;
-/// The most evaluation steps for all functions of a document.
-const MAX_STEPS: usize = 1 << 24;
+const MAX_STEPS_PER_DOCUMENT: usize = 1 << 24;
 
-/// The functions of a document by object number, and the evaluation steps
-/// that are left.
 pub(super) struct Functions {
     loaded: Vec<(u32, Option<Rc<Function>>)>,
     pub(super) steps_left: usize,
@@ -31,13 +22,12 @@ impl Default for Functions {
     fn default() -> Self {
         Self {
             loaded: Vec::new(),
-            steps_left: MAX_STEPS,
+            steps_left: MAX_STEPS_PER_DOCUMENT,
         }
     }
 }
 
 impl Functions {
-    /// Loads a function. `None` for a function that the reader cannot use.
     pub(super) fn load(
         &mut self,
         document: &mut Document<'_>,
@@ -196,11 +186,8 @@ impl Functions {
     }
 }
 
-/// A function of one input.
 pub(super) struct Function {
     domain: [f64; 2],
-    /// The lowest and the highest value of each output. Empty when the
-    /// function has no `/Range`.
     range: Vec<f64>,
     kind: Kind,
 }
@@ -227,8 +214,6 @@ enum Kind {
 }
 
 impl Function {
-    /// The outputs for the input `x`. `None` when the function fails or no
-    /// step is left.
     pub(super) fn eval(&self, x: f64, steps_left: &mut usize) -> Option<Vec<f64>> {
         let [low, high] = self.domain;
         let x = x.max(low).min(high);
@@ -292,13 +277,10 @@ impl Function {
     }
 }
 
-/// The two numbers of a slice of two numbers.
 fn pair(values: &[f64]) -> Option<[f64; 2]> {
     values.try_into().ok()
 }
 
-/// Maps `x` from the interval `from` to the interval `to`. An empty
-/// interval `from` gives the start of `to`.
 fn interpolate(x: f64, [x0, x1]: [f64; 2], [y0, y1]: [f64; 2]) -> f64 {
     let part = (x - x0) / (x1 - x0);
     if part.is_finite() {
@@ -320,8 +302,6 @@ fn sample(samples: &[u8], index: usize, bits: u32) -> Option<f64> {
     Some((window >> shift & ((1u64 << bits) - 1)) as f64)
 }
 
-// PostScript calculator functions (ISO 32000-1, 7.10.5).
-
 #[derive(Clone, Copy, PartialEq)]
 enum Value {
     Number(f64),
@@ -331,7 +311,6 @@ enum Value {
 enum Instruction {
     Push(Value),
     Apply(Operator),
-    /// Takes a boolean and skips the next instructions when it is false.
     SkipUnless(usize),
     Skip(usize),
 }
@@ -341,9 +320,8 @@ enum Operator {
     Unary(fn(f64) -> f64),
     Binary(fn(f64, f64) -> f64),
     Compare(fn(f64, f64) -> bool),
-    /// `eq` with `true`, `ne` with `false`.
-    Equal(bool),
-    /// An operator on two booleans, or on the bits of two integers.
+    Equal,
+    NotEqual,
     Logic(fn(bool, bool) -> bool, fn(i64, i64) -> i64),
     Not,
     Dup,
@@ -387,8 +365,8 @@ const OPERATORS: &[(&str, Operator)] = &[
     ("gt", Operator::Compare(|a, b| a > b)),
     ("le", Operator::Compare(|a, b| a <= b)),
     ("lt", Operator::Compare(|a, b| a < b)),
-    ("eq", Operator::Equal(true)),
-    ("ne", Operator::Equal(false)),
+    ("eq", Operator::Equal),
+    ("ne", Operator::NotEqual),
     ("and", Operator::Logic(|a, b| a & b, |a, b| a & b)),
     ("or", Operator::Logic(|a, b| a | b, |a, b| a | b)),
     ("xor", Operator::Logic(|a, b| a ^ b, |a, b| a ^ b)),
@@ -401,13 +379,11 @@ const OPERATORS: &[(&str, Operator)] = &[
     ("roll", Operator::Roll),
 ];
 
-/// `a` shifted left by `b` bits, or right for a negative `b`.
 fn shift(a: f64, b: f64) -> f64 {
     let (a, bits) = (a as i64, (b as i64).unsigned_abs().min(63) as u32);
     (if b >= 0.0 { a << bits } else { a >> bits }) as f64
 }
 
-/// The words of a program: `{`, `}`, numbers and operators.
 fn split_words(text: &[u8]) -> impl Iterator<Item = &[u8]> {
     let mut rest = text;
     std::iter::from_fn(move || {
@@ -426,9 +402,6 @@ fn split_words(text: &[u8]) -> impl Iterator<Item = &[u8]> {
     })
 }
 
-/// Compiles the procedure after its `{`, to the closing `}`. An `if` or
-/// `ifelse` takes the procedures just before it. `None` for a program that
-/// the reader cannot use.
 fn procedure<'a>(
     words: &mut impl Iterator<Item = &'a [u8]>,
     nesting: usize,
@@ -476,7 +449,6 @@ fn procedure<'a>(
     }
 }
 
-/// Runs a program on the input `x`. Each instruction takes one step.
 fn run(program: &[Instruction], x: f64, steps_left: &mut usize) -> Option<Vec<f64>> {
     let mut stack = vec![Value::Number(x)];
     let mut next = 0;
@@ -526,7 +498,8 @@ fn apply(operator: Operator, stack: &mut Vec<Value>, steps_left: &mut usize) -> 
             let b = number(stack.pop()?)?;
             Value::Bool(f(number(stack.pop()?)?, b))
         }
-        Operator::Equal(same) => Value::Bool((stack.pop()? == stack.pop()?) == same),
+        Operator::Equal => Value::Bool(stack.pop()? == stack.pop()?),
+        Operator::NotEqual => Value::Bool(stack.pop()? != stack.pop()?),
         Operator::Logic(on_bools, on_bits) => match (stack.pop()?, stack.pop()?) {
             (Value::Bool(b), Value::Bool(a)) => Value::Bool(on_bools(a, b)),
             (Value::Number(b), Value::Number(a)) => {
@@ -608,13 +581,13 @@ mod tests {
         ];
         for (program, x, out) in cases {
             assert_eq!(
-                calculate(program, x, MAX_STEPS).as_deref(),
+                calculate(program, x, MAX_STEPS_PER_DOCUMENT).as_deref(),
                 Some(out),
                 "{program}"
             );
         }
         assert_eq!(
-            calculate("{ 0.5 lt { 1 } if }", 0.8, MAX_STEPS),
+            calculate("{ 0.5 lt { 1 } if }", 0.8, MAX_STEPS_PER_DOCUMENT),
             Some(vec![])
         );
     }
@@ -629,7 +602,11 @@ mod tests {
             "{ 1 { 2 } 3 if }",
             "{ dup gt }",
         ] {
-            assert_eq!(calculate(program, 1.0, MAX_STEPS), None, "{program}");
+            assert_eq!(
+                calculate(program, 1.0, MAX_STEPS_PER_DOCUMENT),
+                None,
+                "{program}"
+            );
         }
         assert_eq!(calculate("{ 1 add 2 mul }", 1.0, 3), None);
     }

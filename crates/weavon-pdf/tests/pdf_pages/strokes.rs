@@ -1,5 +1,3 @@
-//! The width and the dashes of a stroke in display space.
-
 use weavon_pages::{Page, PageItem, PathOp, Point, Stroke};
 
 use super::{PageSource, TOLERANCE, document, only_page};
@@ -14,8 +12,6 @@ fn page_of(content: &str) -> Page {
     ))
 }
 
-/// The stroke of each stroked path, with `true` for a horizontal path and
-/// `false` for a vertical path.
 fn strokes(page: &Page) -> Vec<(bool, &Stroke)> {
     page.items
         .iter()

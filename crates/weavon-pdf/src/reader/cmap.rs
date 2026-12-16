@@ -33,8 +33,8 @@ const MAX_CMAP_TEXT_PER_CMAP: usize = 1 << 20;
 /// The number of CIDs, which is the largest number of entries of a
 /// `/CIDToGIDMap`.
 const CIDS: usize = 1 << 16;
-/// The default `/DW2` of a vertical font: the vertical origin `vy` and the
-/// vertical advance `w1y` (ISO 32000-1, 9.7.4.3).
+/// The default `/DW2` of a vertical font. It has the vertical origin `vy`
+/// and then the vertical advance `w1y` (ISO 32000-1, 9.7.4.3).
 const DEFAULT_DW2: [f64; 2] = [880.0, -1000.0];
 
 /// A byte range of a codespace: the code length and the lowest and
@@ -53,7 +53,6 @@ pub(crate) struct CMap {
     map: Vec<(u32, String)>,
     /// The bytes of text in `map`, replaced entries included.
     text: usize,
-    /// `true` for the `/WMode 1` of vertical writing.
     vertical: bool,
 }
 
@@ -144,19 +143,15 @@ enum Widths {
     Fixed(f64),
 }
 
-/// The metrics of a font in vertical writing mode, in glyph units.
 #[derive(Debug)]
 struct VerticalMetrics {
-    /// `/DW2`: the vertical origin `vy` and the vertical advance `w1y`.
     default: [f64; 2],
-    /// `/W2`: the vertical advance `w1y` and the vertical origin
-    /// `(vx, vy)` of each CID, sorted by CID.
     metrics: Vec<(u32, [f64; 3])>,
 }
 
 impl VerticalMetrics {
-    /// The metrics of a code with the horizontal width `width`. The default
-    /// vertical origin is at half of the width.
+    /// The default vertical origin is at half of the horizontal width
+    /// `width` (ISO 32000-1, 9.7.4.3).
     fn of(&self, code: u32, width: f64, scale: f64) -> Vertical {
         let [vy, w1y] = self.default;
         let [advance, x, y] = self
@@ -172,8 +167,6 @@ impl VerticalMetrics {
     }
 }
 
-/// The vertical metrics of one glyph in text space for a font size of 1
-/// (ISO 32000-1, 9.7.4.3).
 #[derive(Clone, Copy)]
 pub(crate) struct Vertical {
     /// The vertical advance `w1y`. A negative advance moves down.
@@ -193,11 +186,8 @@ pub(crate) struct Font {
     simple: Vec<Option<String>>,
     /// The code spaces of a composite font.
     codespaces: Vec<Codespace>,
-    /// The glyph id of each CID of a TrueType CID font with a
-    /// `/CIDToGIDMap` stream. `None` when the glyph id is the CID.
     cid_to_gid: Option<Vec<u16>>,
     widths: Widths,
-    /// The vertical metrics of a composite font in vertical writing mode.
     vertical: Option<VerticalMetrics>,
     /// The size of one width unit in text space: 1/1000, or the
     /// `/FontMatrix` scale of a Type 3 font.
@@ -221,7 +211,6 @@ pub(crate) struct Glyph<'f> {
     pub(crate) width: f64,
     /// `true` for the single-byte code 32, which takes word spacing.
     pub(crate) is_space: bool,
-    /// The vertical metrics of a font in vertical writing mode.
     pub(crate) vertical: Option<Vertical>,
 }
 
@@ -343,7 +332,6 @@ impl Font {
                         Err(_) => (Vec::new(), mode),
                     }
                 }
-                // A predefined CMap for vertical writing ends in `-V`.
                 Object::Name(name) => (Vec::new(), name.ends_with("-V")),
                 _ => (Vec::new(), false),
             };
@@ -455,15 +443,12 @@ impl Font {
         }
     }
 
-    /// `true` for a font in vertical writing mode.
     pub(crate) fn is_vertical(&self) -> bool {
         self.vertical.is_some()
     }
 
-    /// The glyph id of a code. The reader takes the code of a composite font
-    /// as its CID, and a TrueType CID font maps the CID through its
-    /// `/CIDToGIDMap` (ISO 32000-1, Table 117). A CID past the map is
-    /// glyph 0. A simple font gives the code.
+    /// A TrueType CID font maps the CID through its `/CIDToGIDMap`
+    /// (ISO 32000-1, Table 117).
     pub(crate) fn glyph_id(&self, code: u32) -> u32 {
         match &self.cid_to_gid {
             Some(map) => usize::try_from(code)
@@ -646,10 +631,7 @@ fn simple_widths(
 /// Reads a `/W` array of `N = 1` width or a `/W2` array of `N = 3`
 /// vertical metrics for each CID. A group is `c [v1 v2 ...]` with `N`
 /// values for each CID from `c`, or `c_first c_last v` with the `N`
-/// values `v` for each CID of the range.
-///
-/// Each group and each CID takes one step, so a range that repeats the
-/// same CIDs cannot do unlimited work.
+/// values `v` for each CID of the range (ISO 32000-1, 9.7.4.3).
 fn cid_metrics<const N: usize>(
     document: &mut Document<'_>,
     dict: &Dict,
@@ -719,7 +701,6 @@ fn cid_metrics<const N: usize>(
     Ok(out)
 }
 
-/// The `N` numbers of a slice of `N` objects.
 fn numbers<const N: usize>(items: &[Object]) -> Option<[f64; N]> {
     if items.len() != N {
         return None;
@@ -797,9 +778,6 @@ enum Section {
     Range,
 }
 
-/// Parses a CMap stream: the code spaces, `bfchar`, `bfrange` and the
-/// `/WMode`.
-///
 /// Each code space, each `bfchar` pair and each code of a `bfrange` takes
 /// one step, a duplicate code too. So a range such as `<0000> <FFFF>`
 /// that repeats many times cannot do unlimited work. Each destination is

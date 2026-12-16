@@ -1,5 +1,3 @@
-//! The output limit of `Context` holds each page to a fixed size.
-
 use weavon_core::Context;
 use weavon_pages::{Page, PageItem};
 use weavon_pdf::{PAGE_TRUNCATED_DIAGNOSTIC_CODE, extract_pdf_pages};

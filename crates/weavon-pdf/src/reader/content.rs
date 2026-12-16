@@ -50,7 +50,6 @@ const MAX_PAGE_RULES: usize = 4096;
 const MAX_PAGE_GRAPHICS: usize = 512;
 /// The largest number of segments or rectangles kept in one open path.
 const MAX_PATH_ITEMS: usize = 1024;
-/// The number of operators and glyphs between two checks of the deadline.
 const STEPS_PER_CHECK: usize = 4096;
 
 /// A 2D affine matrix `[a b c d e f]`.
@@ -79,8 +78,6 @@ fn extend_bbox(bbox: &mut Option<[f64; 4]>, x: f64, y: f64) {
     }
 }
 
-/// Counts one operator or one glyph, and checks the deadline and the cancel
-/// token every [`STEPS_PER_CHECK`] steps.
 fn take_step(steps: &mut usize, document: &Document<'_>) -> Result<()> {
     *steps += 1;
     if steps.is_multiple_of(STEPS_PER_CHECK) {
@@ -178,10 +175,6 @@ struct GraphicsState {
     leading: f64,
     rise: f64,
     paint: Paint,
-    /// The box in display space of the part of the page that painting can
-    /// change: the shown page, clipped by the clip path and by the boxes of
-    /// the forms. `None` when no part is left, and when the interpreter
-    /// records no items.
     clip: Option<Rect>,
 }
 
@@ -210,9 +203,6 @@ struct Marked {
     actual_bbox: Option<[f64; 4]>,
 }
 
-/// The fonts, the decoded form XObjects and the functions of a document,
-/// by object number. Each loads once, also when many pages use it, so a
-/// shared form uses the decode budget once.
 #[derive(Default)]
 pub(crate) struct ResourceCache {
     fonts: Vec<(u32, Rc<Font>)>,
@@ -263,7 +253,6 @@ struct Interpreter<'d, 'a> {
     forms: Vec<u32>,
     /// The content tokens of the page, the operands and the forms included.
     tokens: usize,
-    /// The operators and the glyphs of the page, the forms included.
     steps: usize,
     /// `true` after a limit stops the page.
     stopped: bool,
@@ -320,6 +309,7 @@ pub(crate) fn interpret_items(
     let mut interpreter = Interpreter::new(document, cache, budget, Some(geometry));
     interpreter.state.clip = Some(visible);
     interpreter.run_page(page)?;
+    interpreter.document.check_deadline()?;
     let items = interpreter
         .geometry
         .map(|geometry| geometry.items)
@@ -670,7 +660,6 @@ impl Interpreter<'_, '_> {
         })
     }
 
-    /// The page item code, or `None` when the interpreter reads only text.
     fn recorder(&self) -> Option<&'static Recorder> {
         self.geometry.as_ref().map(|geometry| geometry.recorder)
     }

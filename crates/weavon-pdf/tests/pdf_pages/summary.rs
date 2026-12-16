@@ -1,5 +1,3 @@
-//! The document summary of the pages.
-
 use weavon_core::Context;
 use weavon_pdf::extract_pdf_pages;
 

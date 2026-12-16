@@ -16,9 +16,10 @@ use crate::{PdfResult, pdf_err};
 /// Each [`Page`] is in display space. Its unit is the point, its origin is
 /// the top left of the visible crop box after the `/Rotate` turn, and y goes
 /// down. A page with a `/UserUnit` of `u` has `u` points for each unit of
-/// user space, so its boxes and its items are `u` times larger. The page has its glyph runs, paths and images in paint order. The
-/// reader resolves the `/MediaBox`, `/CropBox` and `/Rotate` that a page
-/// takes from the nodes above it in the page tree.
+/// user space, so its boxes and its items are `u` times larger. The page
+/// has its glyph runs, paths and images in paint order. The reader resolves
+/// the `/MediaBox`, `/CropBox` and `/Rotate` that a page takes from the
+/// nodes above it in the page tree.
 ///
 /// The reader has the limits of [`crate::read_pdf`]. The items of one page,
 /// with their dash arrays, glyphs and text, use at most the output size
@@ -153,8 +154,6 @@ impl PdfPages<'_> {
         }
         let mut out = Page::new(number, boxes);
         out.items = items;
-        // The context can stop the reader during the last operator.
-        self.document.check_deadline()?;
         Ok(out)
     }
 }
@@ -185,9 +184,8 @@ const MAX_COORDINATE: f64 = 1.0e6;
 /// The largest `/UserUnit` (ISO 32000-1, Annex C).
 const MAX_USER_UNIT: f64 = 75_000.0;
 
-/// The number of points in one unit of user space: the `/UserUnit` of the
-/// page when it is above 0 and at most [`MAX_USER_UNIT`], or else 1
-/// (ISO 32000-1, Table 30).
+/// The `/UserUnit` of a page is the number of points in one unit of user
+/// space (ISO 32000-1, Table 30).
 fn user_unit(document: &mut Document<'_>, page: &document::Page) -> PdfResult<f64> {
     let unit = document.lookup(&page.dict, "UserUnit")?.as_f64();
     Ok(unit
@@ -195,7 +193,6 @@ fn user_unit(document: &mut Document<'_>, page: &document::Page) -> PdfResult<f6
         .unwrap_or(1.0))
 }
 
-/// A rectangle of user space in points, for `unit` points per unit.
 fn rect([x0, y0, x1, y1]: [f64; 4], unit: f64) -> Option<Rect> {
     let edge = |value: f64| (value.clamp(-MAX_COORDINATE, MAX_COORDINATE) * unit) as f32;
     Rect::new(edge(x0), edge(y0), edge(x1), edge(y1))

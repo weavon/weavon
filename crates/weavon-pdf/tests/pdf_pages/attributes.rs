@@ -1,5 +1,3 @@
-//! The page attributes that change the boxes and the scale of a page.
-
 use weavon_pages::{PageItem, PathOp, Rect, Rotation};
 
 use super::{
