@@ -123,6 +123,7 @@ impl Tokens {
             }
             _ if HYPHENS.contains(&end) && digits => false,
             '\u{2013}' | '\u{2014}' | '/' => false,
+            _ if is_unspaced_script(end) && next_char.is_some_and(is_unspaced_script) => false,
             _ => {
                 self.0.push(Token::Space);
                 return;
@@ -135,6 +136,24 @@ impl Tokens {
             }
         }
     }
+}
+
+fn is_unspaced_script(c: char) -> bool {
+    matches!(
+        c,
+        '\u{2E80}'..='\u{2FDF}'
+            | '\u{2FF0}'..='\u{303F}'
+            | '\u{3040}'..='\u{312F}'
+            | '\u{3190}'..='\u{4DBF}'
+            | '\u{4E00}'..='\u{9FFF}'
+            | '\u{F900}'..='\u{FAFF}'
+            | '\u{FE10}'..='\u{FE1F}'
+            | '\u{FE30}'..='\u{FE4F}'
+            | '\u{FF00}'..='\u{FF9F}'
+            | '\u{FFE0}'..='\u{FFE6}'
+            | '\u{1B000}'..='\u{1B16F}'
+            | '\u{20000}'..='\u{3134F}'
+    )
 }
 
 fn script(run: &TextRun<'_>, size: f32, baseline: f32) -> Script {

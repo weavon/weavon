@@ -179,3 +179,25 @@ fn a_line_too_wide_for_an_f32_box_is_an_error() {
 
     assert!(matches!(result, Err(Error::Parse(_))), "{result:?}");
 }
+
+#[test]
+fn a_line_break_between_han_characters_adds_no_space() {
+    let mut page = page(1);
+    lines(&mut page, 72.0, 100.0, &["計算", "機科學"]);
+    lines(&mut page, 72.0, 160.0, &["ひらがな", "カタカナ"]);
+    lines(&mut page, 72.0, 220.0, &["Hello", "world"]);
+    lines(&mut page, 72.0, 280.0, &["한국어", "문장"]);
+
+    let understood = understand(&page, None);
+
+    let blocks: Vec<&Block> = understood.blocks.iter().map(|block| &block.block).collect();
+    assert_eq!(
+        blocks,
+        [
+            &para("計算機科學"),
+            &para("ひらがなカタカナ"),
+            &para("Hello world"),
+            &para("한국어 문장"),
+        ]
+    );
+}
