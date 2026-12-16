@@ -149,6 +149,12 @@ impl TerminalField {
     pub(crate) fn flag(&self, bit: u32) -> bool {
         self.flags & (1 << (bit - 1)) != 0
     }
+
+    /// Tells whether the field is a signature field that holds a signature.
+    pub(crate) fn signed(&self) -> bool {
+        self.kind == FieldKind::Signature
+            && matches!(self.inherited.get(b"V"), Some(Object::Dict(_)))
+    }
 }
 
 const INHERITED: [&str; 6] = ["FT", "Ff", "V", "DA", "Q", "MaxLen"];
@@ -388,4 +394,19 @@ pub(crate) fn annotation_pages(overlay: &Overlay<'_, '_>) -> Result<BTreeMap<Obj
         }
     }
     Ok(pages)
+}
+
+/// Tells whether a change to the file breaks a signature. A signature field
+/// can hold one, and each entry of the `/Perms` of the catalog certifies the
+/// document or grants usage rights with one (ISO 32000-1, 12.8).
+pub(crate) fn has_signature(overlay: &Overlay<'_, '_>, tree: Option<&FieldTree>) -> Result<bool> {
+    if tree.is_some_and(|tree| tree.fields.iter().any(TerminalField::signed)) {
+        return Ok(true);
+    }
+    let catalog = overlay
+        .dict(Some(&Object::Ref(overlay.root()?)))?
+        .unwrap_or_default();
+    Ok(overlay
+        .dict(catalog.get(b"Perms"))?
+        .is_some_and(|perms| !perms.is_empty()))
 }

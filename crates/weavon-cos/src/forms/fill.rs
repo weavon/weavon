@@ -17,7 +17,8 @@ pub enum FillValue {
     /// The text of a text field or of a combo box that takes any text.
     Text(String),
     /// Turns a check box on or off. `true` turns on a radio group whose
-    /// buttons share one on state.
+    /// buttons share one on state, when one button has it or the buttons
+    /// turn on in unison.
     Checked(bool),
     /// The on state of a check box or a radio button, or one option of a
     /// choice field.
@@ -34,7 +35,9 @@ pub struct FillOptions {
     /// then removes the widgets and the fields.
     pub flatten: bool,
     /// Also flattens the signature fields that hold a signature. Without
-    /// this option a signed field stays a field.
+    /// this option a flatten refuses a form with a signature and a
+    /// certified document, because the new page content breaks the
+    /// signature.
     pub flatten_signatures: bool,
 }
 
@@ -48,14 +51,16 @@ impl FillOptions {
     }
 }
 
-/// Bits of the `/Ff` entry (ISO 32000-1, Table 226, Table 228 and Table
+/// Bits of the `/Ff` entry (ISO 32000-1, Table 226 to Table 228 and Table
 /// 230).
 const MULTILINE: u32 = 13;
 const PASSWORD: u32 = 14;
+const NO_TOGGLE_TO_OFF: u32 = 15;
 const COMBO: u32 = 18;
 const EDIT: u32 = 19;
 const MULTI_SELECT: u32 = 22;
 const COMB: u32 = 25;
+const RADIOS_IN_UNISON: u32 = 26;
 
 /// Sets the value of each named field, gives each widget of the field an
 /// appearance that shows the value, and writes the source and an
@@ -63,16 +68,23 @@ const COMB: u32 = 25;
 /// `address.city`.
 ///
 /// A text field gets a new normal appearance in the font of its `/DA`, so
-/// a viewer shows the value without `/NeedAppearances`. A password field
-/// shows one `*` for each character. A check box and a radio group get
-/// the new `/V` and the `/AS` of each widget.
+/// a viewer shows the value without `/NeedAppearances`. A check box and a
+/// radio group get the new `/V` and the `/AS` of each widget. A password
+/// field takes a value only with [`FillOptions::flatten`], because its
+/// text must not go into the file (ISO 32000-1, Table 228). The page then
+/// shows one `*` for each character, and the file has no `/V` of the text.
 ///
 /// # Errors
 ///
 /// [`CosError::Field`] when no field has a name, when the list names a
 /// field twice, or when a field cannot take its value, such as a
-/// selection that is not an option. The errors of [`list_form_fields`]
-/// and of [`IncrementalWriter::write_to`](crate::IncrementalWriter::write_to).
+/// selection that is not an option, a password with no flatten, `Off` for
+/// a radio group that keeps one button on, or an on state that two radio
+/// buttons share when they do not turn on in unison.
+/// [`CosError::Invalid`] for a flatten of a form with a signature, or of a
+/// certified document, without [`FillOptions::flatten_signatures`]. The
+/// errors of [`list_form_fields`] and of
+/// [`IncrementalWriter::write_to`](crate::IncrementalWriter::write_to).
 ///
 /// [`list_form_fields`]: crate::list_form_fields
 pub fn fill_form(
@@ -84,6 +96,7 @@ pub fn fill_form(
     let mut overlay = Overlay::new(doc);
     let tree = FieldTree::read(&overlay)?;
     let mut named = BTreeSet::new();
+    let mut filled = BTreeSet::new();
     for (name, value) in values {
         overlay.limits().check()?;
         let refuse = |reason| CosError::Field {
@@ -99,15 +112,18 @@ pub fn fill_form(
         let Some((tree, field)) = found else {
             return Err(refuse("the form has no field with this name"));
         };
-        fill_field(&mut overlay, tree, field, value).map_err(|error| match error {
-            CosError::Invalid(reason) => refuse(reason),
-            error => error,
-        })?;
+        fill_field(&mut overlay, tree, field, value, options.flatten).map_err(
+            |error| match error {
+                CosError::Invalid(reason) => refuse(reason),
+                error => error,
+            },
+        )?;
+        filled.insert(field.r);
     }
     if options.flatten
         && let Some(tree) = FieldTree::read(&overlay)?
     {
-        flatten::flatten(&mut overlay, &tree, options.flatten_signatures)?;
+        flatten::flatten(&mut overlay, &tree, options.flatten_signatures, &filled)?;
     }
     overlay.write_update(out)
 }
@@ -117,6 +133,7 @@ fn fill_field(
     tree: &FieldTree,
     field: &TerminalField,
     value: &FillValue,
+    flatten: bool,
 ) -> Result<()> {
     match (field.kind, value) {
         (FieldKind::Text, FillValue::Text(text)) => {
@@ -125,6 +142,14 @@ fn fill_field(
                 return Err(CosError::Invalid(
                     "the text is longer than the /MaxLen of the field",
                 ));
+            }
+            if field.flag(PASSWORD) {
+                if !flatten {
+                    return Err(CosError::Invalid(
+                        "a password field takes a value only with a flatten",
+                    ));
+                }
+                return draw(overlay, tree, field, std::slice::from_ref(text));
             }
             update(overlay, field.r, |dict| {
                 dict.insert("V", Object::String(text_string(text)));
@@ -188,27 +213,38 @@ fn set_state(
     field: &TerminalField,
     state: Option<String>,
 ) -> Result<()> {
-    let mut found = state.is_none();
+    let radio = field.kind == FieldKind::Radio;
+    if radio && state.is_none() && field.flag(NO_TOGGLE_TO_OFF) {
+        return Err(CosError::Invalid("the radio group keeps one button on"));
+    }
+    let mut buttons = Vec::with_capacity(field.widgets.len());
     for &widget in &field.widgets {
         let dict = overlay
             .dict(Some(&Object::Ref(widget)))?
             .unwrap_or_default();
-        let own = on_state(overlay, &dict)?;
-        let own = match own {
+        let own = match on_state(overlay, &dict)? {
             Some(own) => own,
             None => add_check_appearances(overlay, widget, &dict)?,
         };
         let on = state.as_deref() == Some(own.as_str());
-        found |= on;
-        let shown = if on { own.as_str() } else { "Off" };
-        update(overlay, widget, |dict| {
-            dict.insert("AS", Object::Name(Name::from(shown)));
-        })?;
+        buttons.push((widget, own, on));
     }
-    if !found {
+    let on = buttons.iter().filter(|(_, _, on)| *on).count();
+    if state.is_some() && on == 0 {
         return Err(CosError::Invalid(
             "no button of the field has this on state",
         ));
+    }
+    if radio && on > 1 && !field.flag(RADIOS_IN_UNISON) {
+        return Err(CosError::Invalid(
+            "more than one radio button has this on state, and they do not turn on in unison",
+        ));
+    }
+    for (widget, own, on) in buttons {
+        let shown = if on { own } else { "Off".to_owned() };
+        update(overlay, widget, |dict| {
+            dict.insert("AS", Object::Name(Name::from(shown.as_str())));
+        })?;
     }
     let value = Name::from(state.as_deref().unwrap_or("Off"));
     update(overlay, field.r, |dict| {
@@ -314,6 +350,16 @@ pub(crate) fn refresh(
             .collect(),
         _ => Vec::new(),
     };
+    draw(overlay, tree, field, &texts)
+}
+
+/// Gives each widget of `field` a normal appearance that shows `texts`.
+fn draw(
+    overlay: &mut Overlay<'_, '_>,
+    tree: &FieldTree,
+    field: &TerminalField,
+    texts: &[String],
+) -> Result<()> {
     let shown = match field.kind {
         FieldKind::Text => {
             let mut text = texts.concat();
@@ -352,6 +398,9 @@ pub(crate) fn refresh(
                 .filter(|(_, option)| texts.contains(&option.export))
                 .map(|(index, _)| index)
                 .collect();
+            let own = overlay
+                .dict(Some(&Object::Ref(field.r)))?
+                .unwrap_or_default();
             let top = own
                 .get_int(b"TI")
                 .and_then(|top| usize::try_from(top).ok())

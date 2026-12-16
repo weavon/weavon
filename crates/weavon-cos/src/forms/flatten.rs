@@ -1,9 +1,9 @@
 use std::collections::BTreeSet;
 
 use crate::content;
-use crate::error::Result;
+use crate::error::{CosError, Result};
 use crate::forms::fill::{refresh, update};
-use crate::forms::{FieldKind, FieldTree, TerminalField};
+use crate::forms::{FieldKind, FieldTree, TerminalField, has_signature};
 use crate::geometry::{Bounds, Matrix};
 use crate::object::{Dict, Name, ObjRef, Object};
 use crate::overlay::{Node, Overlay};
@@ -13,27 +13,31 @@ use crate::page_edit::PageEdit;
 const HIDDEN: i64 = 1 << 1;
 const NO_VIEW: i64 = 1 << 5;
 
+/// Draws each widget into its page and removes the fields. The fields in
+/// `filled` keep the appearance that the fill drew.
 pub(crate) fn flatten(
     overlay: &mut Overlay<'_, '_>,
     tree: &FieldTree,
     signatures: bool,
+    filled: &BTreeSet<ObjRef>,
 ) -> Result<()> {
+    if !signatures && has_signature(overlay, Some(tree))? {
+        return Err(CosError::Invalid(
+            "a flatten breaks the signature of the document",
+        ));
+    }
     let regenerate = tree.form.get(b"NeedAppearances").and_then(Object::as_bool) == Some(true);
-    let mut picked: Vec<&TerminalField> = Vec::new();
     for field in &tree.fields {
         overlay.limits().check()?;
-        let signed = matches!(field.inherited.get(b"V"), Some(Object::Dict(_)));
-        if field.kind == FieldKind::Signature && signed && !signatures {
-            continue;
-        }
         if matches!(field.kind, FieldKind::Text | FieldKind::Choice)
+            && !filled.contains(&field.r)
             && (regenerate || !has_appearances(overlay, field)?)
         {
             refresh(overlay, tree, field)?;
         }
-        picked.push(field);
     }
-    let widgets: BTreeSet<ObjRef> = picked
+    let widgets: BTreeSet<ObjRef> = tree
+        .fields
         .iter()
         .flat_map(|field| field.widgets.iter().copied())
         .collect();
@@ -62,7 +66,7 @@ pub(crate) fn flatten(
         }
         edit.finish(overlay)?;
     }
-    let nodes: Vec<ObjRef> = picked.iter().map(|field| field.r).collect();
+    let nodes: Vec<ObjRef> = tree.fields.iter().map(|field| field.r).collect();
     prune_field_tree(overlay, tree, &nodes)
 }
 
