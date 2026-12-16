@@ -60,19 +60,19 @@ fn no_option_opens_a_file_with_only_an_owner_password() {
 fn password_opens_a_file_with_a_user_password() {
     let run = convert("rc4-128.pdf", &["--password", "user128"], &[]);
     assert_text(&run, "Weavon reads the RC4 128 bit text.");
-    let run = convert("aes-256-r6.pdf", &["--password=owner-r6"], &[]);
-    assert_text(&run, "Weavon reads the AES-256 revision 6 text.");
+    let run = convert("rc4-40.pdf", &["--password=owner40"], &[]);
+    assert_text(&run, "Weavon reads the RC4 40 bit text.");
 }
 
 #[test]
 fn password_env_reads_the_password_from_a_variable() {
-    let env = [("WEAVON_TEST_PASSWORD", "p\u{e4}ssw\u{f6}rd")];
+    let env = [("WEAVON_TEST_PASSWORD", "user128")];
     let run = convert(
-        "aes-256-r6.pdf",
+        "rc4-128.pdf",
         &["--password-env", "WEAVON_TEST_PASSWORD"],
         &env,
     );
-    assert_text(&run, "Weavon reads the AES-256 revision 6 text.");
+    assert_text(&run, "Weavon reads the RC4 128 bit text.");
 }
 
 #[test]

@@ -23,8 +23,9 @@
 //! An encrypted file with the standard security handler opens with
 //! [`ReaderOptions::password`], as the user password or as the owner
 //! password. The default password is empty, so a file with only an owner
-//! password opens with the default options. The reader supports RC4,
-//! AES-128 and AES-256.
+//! password opens with the default options. The reader supports revisions
+//! 2 to 4, with RC4 and AES-128 encryption. It refuses the AES-256
+//! encryption of revisions 5 and 6.
 
 pub(crate) mod budget;
 pub(crate) mod cmap;

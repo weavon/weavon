@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """Writes and checks the encrypted PDF files of the PDF decryption tests.
 
-The files use the standard security handler of ISO 32000-1, 7.6.3, and
-ISO 32000-2, 7.6.4. Revisions 2 and 3 use RC4 with 40 and 128 bit keys,
-revision 4 uses AES-128, and revisions 5 and 6 use AES-256.
+The files use the standard security handler of ISO 32000-1, 7.6.3.
+Revisions 2 and 3 use RC4 with 40 and 128 bit keys, and revision 4 uses
+AES-128.
 
-The script takes MD5 and SHA-2 from hashlib and AES from the openssl
-command, so it shares no code with the Rust reader. A fixed seed makes
-the output the same on each run.
+The script takes MD5 from hashlib and AES from the openssl command, so it
+shares no code with the Rust reader. A fixed seed for each file makes the
+output the same on each run.
 
 `write` writes the files to tests/fixtures/encrypted. `check` opens each
 file with Poppler (pdfinfo and pdftotext) and compares the text with the
@@ -44,10 +44,6 @@ def openssl(args, data):
 def aes_cbc(key, iv, data, pad=True):
     args = [f"-aes-{len(key) * 8}-cbc", "-K", key.hex(), "-iv", iv.hex(), "-nosalt"]
     return openssl(args if pad else [*args, "-nopad"], data)
-
-
-def aes_ecb(key, data):
-    return openssl([f"-aes-{len(key) * 8}-ecb", "-K", key.hex(), "-nosalt", "-nopad"], data)
 
 
 def rc4(key, data):
@@ -115,50 +111,6 @@ class Legacy:
         return digest[: min(len(self.key) + 5, 16)]
 
 
-def hash_2b(password, salt, user, revision):
-    """Returns the hash of revision 5 (SHA-256) or of revision 6 (ISO 32000-2,
-    7.6.4.3.4, Algorithm 2.B), and True when the revision 6 loop stops on a
-    last byte equal to the round count minus 32.
-
-    Only in that case does a count of finished rounds give a different hash
-    from a count that starts at zero.
-    """
-    k = hashlib.sha256(password + salt + user).digest()
-    if revision == 5:
-        return k, False
-    rounds = 0
-    while True:
-        e = aes_cbc(k[:16], k[16:32], (password + k + user) * 64, pad=False)
-        k = (hashlib.sha256, hashlib.sha384, hashlib.sha512)[int.from_bytes(e[:16], "big") % 3](e).digest()
-        rounds += 1
-        if rounds >= 64 and e[-1] <= rounds - 32:
-            return k[:32], e[-1] == rounds - 32
-
-
-class Modern:
-    """Revisions 5 and 6 (ISO 32000-2, 7.6.4.4, Algorithms 8 to 10)."""
-
-    def __init__(self, revision, user, owner, permissions, rng, boundary=False):
-        self.revision = revision
-        self.key = rng.randbytes(32)
-        while True:
-            user_salt = rng.randbytes(8)
-            check, at_boundary = hash_2b(user, user_salt, b"", revision)
-            if at_boundary or not boundary:
-                break
-        key_salt = rng.randbytes(8)
-        self.u = check + user_salt + key_salt
-        self.ue = aes_cbc(hash_2b(user, key_salt, b"", revision)[0], bytes(16), self.key, pad=False)
-        owner_salt, owner_key_salt = rng.randbytes(8), rng.randbytes(8)
-        self.o = hash_2b(owner, owner_salt, self.u, revision)[0] + owner_salt + owner_key_salt
-        self.oe = aes_cbc(hash_2b(owner, owner_key_salt, self.u, revision)[0], bytes(16), self.key, pad=False)
-        perms = permissions.to_bytes(4, "little", signed=True) + b"\xff\xff\xff\xffTadb" + rng.randbytes(4)
-        self.perms = aes_ecb(self.key, perms)
-
-    def object_key(self, number, aes):
-        return self.key
-
-
 def hexstring(data):
     return b"<" + data.hex().encode() + b">"
 
@@ -217,16 +169,11 @@ def encrypt_dict(handler, version, length, permissions, method=None, encrypt_met
     if version == 2 or version == 4:
         out += b" /Length %d" % (length * 8)
     if method:
-        out += b" /CF << /StdCF << /CFM /" + method + b" /AuthEvent /DocOpen /Length %d >> >>" % (
-            32 if version == 5 else 16
-        )
+        out += b" /CF << /StdCF << /CFM /" + method + b" /AuthEvent /DocOpen /Length 16 >> >>"
         out += b" /StmF /StdCF /StrF /StdCF"
     if not encrypt_metadata:
         out += b" /EncryptMetadata false"
     out += b" /O " + hexstring(handler.o) + b" /U " + hexstring(handler.u)
-    if version == 5:
-        out += b" /OE " + hexstring(handler.oe) + b" /UE " + hexstring(handler.ue)
-        out += b" /Perms " + hexstring(handler.perms)
     return out + b" >>"
 
 
@@ -234,7 +181,7 @@ FONT = b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiE
 
 
 def with_xref_table(handler, version, length, permissions, method, title, lines, rng):
-    aes = method in (b"AESV2", b"AESV3")
+    aes = method == b"AESV2"
     pdf = Builder(handler, aes, rng)
     pdf.dict(1, b"<< /Type /Catalog /Pages 2 0 R >>")
     pdf.dict(2, b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>")
@@ -331,8 +278,6 @@ def bad_padding(handler, permissions, rng):
     return pdf.write(b"/Root 1 0 R /Info 6 0 R /Encrypt 7 0 R /ID [" + ids + b"]")
 
 
-R6_USER = "pässwörd"
-
 Fixture = namedtuple("Fixture", "user owner lines algorithm")
 
 FIXTURES = {
@@ -349,39 +294,33 @@ FIXTURES = {
         ],
         "AES",
     ),
-    "aes-256-r5.pdf": Fixture("r5-user", "r5-owner", ["Weavon reads the AES-256 revision 5 text."], "AES-256"),
-    "aes-256-r6.pdf": Fixture(R6_USER, "owner-r6", ["Weavon reads the AES-256 revision 6 text."], "AES-256"),
     "aes-128-bad-padding.pdf": Fixture("", "owner-bad", ["The valid stream survives."], "AES"),
 }
 
 
 def build():
-    rng = random.Random(26)
+    def rng(name):
+        return random.Random(name)
 
     def lines(name):
         return FIXTURES[name].lines
 
     files = {}
+    name = "owner-only-rc4-128.pdf"
     handler = Legacy(3, 16, b"", b"owner-secret", RESTRICTED)
-    files["owner-only-rc4-128.pdf"] = with_xref_table(
-        handler, 2, 16, RESTRICTED, None, "Owner only", lines("owner-only-rc4-128.pdf"), rng
-    )
+    files[name] = with_xref_table(handler, 2, 16, RESTRICTED, None, "Owner only", lines(name), rng(name))
+    name = "rc4-40.pdf"
     handler = Legacy(2, 5, b"user40", b"owner40", ALL)
-    files["rc4-40.pdf"] = with_xref_table(handler, 1, 5, ALL, None, "RC4 40", lines("rc4-40.pdf"), rng)
+    files[name] = with_xref_table(handler, 1, 5, ALL, None, "RC4 40", lines(name), rng(name))
+    name = "rc4-128.pdf"
     handler = Legacy(3, 16, b"user128", b"owner128", ALL)
-    files["rc4-128.pdf"] = with_xref_table(handler, 2, 16, ALL, None, "RC4 128", lines("rc4-128.pdf"), rng)
+    files[name] = with_xref_table(handler, 2, 16, ALL, None, "RC4 128", lines(name), rng(name))
+    name = "aes-128.pdf"
     handler = Legacy(4, 16, b"aes128", b"owner-aes128", ALL, encrypt_metadata=False)
-    files["aes-128.pdf"] = with_object_stream(handler, ALL, "AES 128", rng)
-    handler = Modern(5, b"r5-user", b"r5-owner", ALL, rng)
-    files["aes-256-r5.pdf"] = with_xref_table(
-        handler, 5, 32, ALL, b"AESV3", "AES 256 R5", lines("aes-256-r5.pdf"), rng
-    )
-    handler = Modern(6, R6_USER.encode(), b"owner-r6", ALL, rng, boundary=True)
-    files["aes-256-r6.pdf"] = with_xref_table(
-        handler, 5, 32, ALL, b"AESV3", "AES 256 R6", lines("aes-256-r6.pdf"), rng
-    )
+    files[name] = with_object_stream(handler, ALL, "AES 128", rng(name))
+    name = "aes-128-bad-padding.pdf"
     handler = Legacy(4, 16, b"", b"owner-bad", ALL)
-    files["aes-128-bad-padding.pdf"] = bad_padding(handler, ALL, rng)
+    files[name] = bad_padding(handler, ALL, rng(name))
     return files
 
 

@@ -150,7 +150,7 @@ impl<'a> Document<'a> {
                 None => Object::Null,
             };
             let id = id.as_bytes().unwrap_or_default();
-            document.crypt = Some(Decryptor::new(&dict, id, reference, password, context)?);
+            document.crypt = Some(Decryptor::new(&dict, id, reference, password)?);
             document.cache.clear();
             document.object_streams.clear();
         }

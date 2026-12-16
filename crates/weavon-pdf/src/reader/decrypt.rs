@@ -1,16 +1,14 @@
 //! The standard security handler of encrypted PDF files (ISO 32000-1,
-//! 7.6.3, and ISO 32000-2, 7.6.4). Revisions 2 to 4 use RC4 with keys of 40
-//! to 128 bits, revision 4 also uses AES-128, and revisions 5 and 6 use
-//! AES-256.
+//! 7.6.3). Revisions 2 to 4 use RC4 with keys of 40 to 128 bits, and
+//! revision 4 also uses AES-128.
 
 mod crypto;
 
 use std::fmt;
 use std::rc::Rc;
 
-use weavon_core::pack::{sha384, sha512};
-use weavon_core::shared::{md5_parts, nfc, sha256, sha256_parts};
-use weavon_core::{Context, Password};
+use weavon_core::Password;
+use weavon_core::shared::md5_parts;
 
 use self::crypto::{Aes, rc4};
 use super::parser::{Dict, Object, Stream, parse_error};
@@ -29,13 +27,6 @@ enum Method {
     Identity,
     Rc4,
     Aes,
-}
-
-/// Revisions 2 to 4 make a key for each object from the file key with MD5.
-/// Revisions 5 and 6 use the file key for each object.
-enum FileKey {
-    Md5(Vec<u8>),
-    Sha([u8; 32]),
 }
 
 /// The cipher and the key of the strings or the stream data of one object.
@@ -65,7 +56,7 @@ impl Cipher {
         let (blocks, []) = body.as_chunks::<16>() else {
             return None;
         };
-        let mut plain = Aes::new(&self.key)?.cbc_decrypt(*iv, blocks);
+        let mut plain = Aes::new(self.key.as_slice().try_into().ok()?).cbc_decrypt(*iv, blocks);
         let pad = *plain.last()?;
         let kept = plain.len().checked_sub(usize::from(pad))?;
         if !(1..=16).contains(&pad) || plain[kept..].iter().any(|&byte| byte != pad) {
@@ -77,7 +68,7 @@ impl Cipher {
 }
 
 pub(crate) struct Decryptor {
-    key: FileKey,
+    key: Vec<u8>,
     strings: Method,
     streams: Method,
     embedded_files: Method,
@@ -122,7 +113,7 @@ fn method(crypt_filters: &Dict, name: &str) -> Result<Method> {
     {
         "None" => Ok(Method::Identity),
         "V2" => Ok(Method::Rc4),
-        "AESV2" | "AESV3" => Ok(Method::Aes),
+        "AESV2" => Ok(Method::Aes),
         other => Err(unsupported("the crypt filter method /", &other)),
     }
 }
@@ -155,7 +146,6 @@ impl Decryptor {
         file_id: &[u8],
         encrypt_object: Option<u32>,
         password: &Password,
-        context: &Context,
     ) -> Result<Self> {
         let int = |key| dict.get(key).and_then(Object::as_i64);
         let string = |key| dict.get(key).and_then(Object::as_bytes).unwrap_or_default();
@@ -166,6 +156,12 @@ impl Decryptor {
                 &handler.unwrap_or_default(),
             ));
         }
+        let revision = int("R").unwrap_or(0);
+        match revision {
+            2..=4 => {}
+            5 | 6 => return Err(unsupported("AES-256 encryption of revision ", &revision)),
+            _ => return Err(unsupported("/R ", &revision)),
+        }
         let version = int("V").unwrap_or(0);
         let encrypt_metadata = !matches!(dict.get("EncryptMetadata"), Some(Object::Bool(false)));
         let crypt_filters = dict
@@ -175,7 +171,7 @@ impl Decryptor {
             .unwrap_or_default();
         let (strings, streams, embedded_files) = match version {
             1 | 2 => (Method::Rc4, Method::Rc4, Method::Rc4),
-            4 | 5 => {
+            4 => {
                 let named = |key, default| match dict.get(key).and_then(Object::as_name) {
                     Some(name) => method(&crypt_filters, name),
                     None => Ok(default),
@@ -189,74 +185,30 @@ impl Decryptor {
             }
             _ => return Err(unsupported("/V ", &version)),
         };
-        let given = password.as_bytes();
-        let (owner, user) = (string("O"), string("U"));
-        let revision = int("R").unwrap_or(0);
-        let key = match revision {
-            2..=4 => {
-                let key_length = match (version, int("Length")) {
-                    (1, _) | (2, None) => 5,
-                    (4, None) => 16,
-                    (_, Some(bits)) if (40..=128).contains(&bits) && bits % 8 == 0 => {
-                        bits as usize / 8
-                    }
-                    (_, bits) => return Err(unsupported("the key /Length ", &bits.unwrap_or(0))),
-                };
-                let (Some(owner), Some(user), Some(permissions)) =
-                    (owner.first_chunk(), user.first_chunk(), int("P"))
-                else {
-                    return Err(not_valid());
-                };
-                let check = Md5Check {
-                    revision,
-                    key_length,
-                    owner,
-                    user,
-                    permissions: (permissions as i32).to_le_bytes(),
-                    file_id,
-                    encrypt_metadata,
-                };
-                let other = latin1_password(given).filter(|other| other.as_bytes() != given);
-                check
-                    .key(given)
-                    .or_else(|| check.key(other?.as_bytes()))
-                    .map(FileKey::Md5)
-            }
-            5 | 6 => {
-                let (Some(owner), Some(user), Some(owner_key), Some(user_key), Some(perms)) = (
-                    owner.first_chunk(),
-                    user.first_chunk(),
-                    string("OE").first_chunk(),
-                    string("UE").first_chunk(),
-                    string("Perms").first_chunk::<16>(),
-                ) else {
-                    return Err(not_valid());
-                };
-                let check = ShaCheck {
-                    revision,
-                    owner,
-                    user,
-                    owner_key,
-                    user_key,
-                    context,
-                };
-                let mut key = check.key(given)?;
-                let other = utf8_password(given).filter(|other| other.as_bytes() != given);
-                if let (None, Some(other)) = (key, other) {
-                    key = check.key(other.as_bytes())?;
-                }
-                if let Some(key) = &key {
-                    let mut perms = *perms;
-                    Aes::new(key).ok_or_else(not_valid)?.decrypt(&mut perms);
-                    let permissions = int("P").map(|p| (p as i32).to_le_bytes());
-                    if perms[9..12] != *b"adb" || permissions != perms.first_chunk().copied() {
-                        return Err(not_valid());
-                    }
-                }
-                key.map(FileKey::Sha)
-            }
-            _ => return Err(unsupported("/R ", &revision)),
+        let key_length = match (version, int("Length")) {
+            (1, _) | (2, None) => 5,
+            (4, None) => 16,
+            (_, Some(bits)) if (40..=128).contains(&bits) && bits % 8 == 0 => bits as usize / 8,
+            (_, bits) => return Err(unsupported("the key /Length ", &bits.unwrap_or(0))),
         };
+        let (owner, user) = (string("O"), string("U"));
+        let (Some(owner), Some(user), Some(permissions)) =
+            (owner.first_chunk(), user.first_chunk(), int("P"))
+        else {
+            return Err(not_valid());
+        };
+        let check = Md5Check {
+            revision,
+            key_length,
+            owner,
+            user,
+            permissions: (permissions as i32).to_le_bytes(),
+            file_id,
+            encrypt_metadata,
+        };
+        let given = password.as_bytes();
+        let other = latin1_password(given).filter(|other| other.as_bytes() != given);
+        let key = check.key(given).or_else(|| check.key(other?.as_bytes()));
         let Some(key) = key else {
             return Err(parse_error(if given.is_empty() {
                 "the file is encrypted and needs a password"
@@ -309,22 +261,17 @@ impl Decryptor {
     }
 
     /// Returns the cipher of the data of object `id` (ISO 32000-1, 7.6.2,
-    /// Algorithm 1, and ISO 32000-2, 7.6.3.3, Algorithm 1.A).
+    /// Algorithm 1).
     fn cipher(&self, method: Method, id: u32, generation: u16) -> Option<Cipher> {
         let aes = match method {
             Method::Identity => return None,
             Method::Rc4 => false,
             Method::Aes => true,
         };
-        let key = match &self.key {
-            FileKey::Sha(key) => key.to_vec(),
-            FileKey::Md5(key) => {
-                let salt: &[u8] = if aes { b"sAlT" } else { b"" };
-                let id = &id.to_le_bytes()[..3];
-                let hash = md5_parts(&[key, id, &generation.to_le_bytes(), salt]);
-                hash[..(key.len() + 5).min(16)].to_vec()
-            }
-        };
+        let salt: &[u8] = if aes { b"sAlT" } else { b"" };
+        let id = &id.to_le_bytes()[..3];
+        let hash = md5_parts(&[&self.key, id, &generation.to_le_bytes(), salt]);
+        let key = hash[..(self.key.len() + 5).min(16)].to_vec();
         Some(Cipher { aes, key })
     }
 }
@@ -446,64 +393,6 @@ impl Md5Check<'_> {
     }
 }
 
-/// The values of the dictionary of revisions 5 and 6.
-struct ShaCheck<'a> {
-    revision: i64,
-    owner: &'a [u8; 48],
-    user: &'a [u8; 48],
-    owner_key: &'a [u8; 32],
-    user_key: &'a [u8; 32],
-    context: &'a Context,
-}
-
-impl ShaCheck<'_> {
-    /// Returns the file key when `password` is the owner password or the
-    /// user password (ISO 32000-2, 7.6.4.3.3, Algorithm 2.A).
-    fn key(&self, password: &[u8]) -> Result<Option<[u8; 32]>> {
-        let password = &password[..password.len().min(127)];
-        let (owner, user) = (&self.owner[..], &self.user[..]);
-        let (salt, data, encrypted) = if self.hash(password, &owner[32..40], user)? == owner[..32] {
-            (&owner[40..], user, self.owner_key)
-        } else if self.hash(password, &user[32..40], &[])? == user[..32] {
-            (&user[40..], &[][..], self.user_key)
-        } else {
-            return Ok(None);
-        };
-        let aes = Aes::new(&self.hash(password, salt, data)?).ok_or_else(not_valid)?;
-        let key = aes.cbc_decrypt([0; 16], encrypted.as_chunks().0);
-        Ok(key.first_chunk().copied())
-    }
-
-    /// Revision 5 uses SHA-256, and revision 6 uses ISO 32000-2, 7.6.4.3.4,
-    /// Algorithm 2.B.
-    fn hash(&self, password: &[u8], salt: &[u8], data: &[u8]) -> Result<[u8; 32]> {
-        let mut hash = sha256_parts(&[password, salt, data]).to_vec();
-        if self.revision == 6 {
-            let mut rounds = 0;
-            loop {
-                self.context.check_deadline()?;
-                let (Some(aes), Some(iv)) = (Aes::new(&hash[..16]), hash[16..].first_chunk())
-                else {
-                    return Err(not_valid());
-                };
-                let input = [password, &hash, data].concat().repeat(64);
-                let encrypted = aes.cbc_encrypt(*iv, input.as_chunks().0);
-                hash = match encrypted[..16].iter().map(|&b| u32::from(b)).sum::<u32>() % 3 {
-                    0 => sha256(&encrypted).to_vec(),
-                    1 => sha384(&encrypted).to_vec(),
-                    _ => sha512(&encrypted).to_vec(),
-                };
-                rounds += 1;
-                let last = encrypted.last().map_or(0, |&byte| usize::from(byte));
-                if rounds >= 64 && last + 32 <= rounds {
-                    break;
-                }
-            }
-        }
-        hash.first_chunk().copied().ok_or_else(not_valid)
-    }
-}
-
 /// Returns a UTF-8 password as Latin-1 bytes when each character is in
 /// Latin-1. Revisions 2 to 4 take PDFDocEncoding, which is the same as
 /// Latin-1 for the printable characters from U+00A1.
@@ -516,62 +405,12 @@ fn latin1_password(given: &[u8]) -> Option<Password> {
         .map(Password::new)
 }
 
-/// Returns a UTF-8 password with the mapping of SASLprep (RFC 4013, 2.1)
-/// and NFC, for revisions 5 and 6. SASLprep uses NFKC, which differs from
-/// NFC only for compatibility characters.
-fn utf8_password(given: &[u8]) -> Option<Password> {
-    let mapped: String = std::str::from_utf8(given)
-        .ok()?
-        .chars()
-        .filter_map(|c| match c {
-            '\u{ad}'
-            | '\u{34f}'
-            | '\u{1806}'
-            | '\u{180b}'..='\u{180d}'
-            | '\u{200b}'..='\u{200d}'
-            | '\u{2060}'
-            | '\u{fe00}'..='\u{fe0f}'
-            | '\u{feff}' => None,
-            '\u{a0}'
-            | '\u{1680}'
-            | '\u{2000}'..='\u{200a}'
-            | '\u{202f}'
-            | '\u{205f}'
-            | '\u{3000}' => Some(' '),
-            c => Some(c),
-        })
-        .collect();
-    Some(Password::new(nfc(&mapped).into_owned()))
-}
-
 #[cfg(test)]
 mod tests {
-    use weavon_core::{CancelToken, Context, Error, Password};
+    use weavon_core::{Context, Password};
 
-    use super::ShaCheck;
     use crate::reader::document::Document;
     use crate::reader::parser::Object;
-
-    #[test]
-    fn a_cancelled_context_stops_the_revision_6_hash() {
-        let mut context = Context::pure();
-        let token = CancelToken::new();
-        token.cancel();
-        context.set_cancel_token(Some(token));
-        let check = ShaCheck {
-            revision: 6,
-            owner: &[0; 48],
-            user: &[0; 48],
-            owner_key: &[0; 32],
-            user_key: &[0; 32],
-            context: &context,
-        };
-        let result = check.hash(b"password", &[0; 8], &[]);
-        assert!(matches!(
-            result.map_err(|error| *error.0),
-            Err(Error::Cancelled)
-        ));
-    }
 
     #[test]
     fn metadata_stays_clear_when_encrypt_metadata_is_false() {

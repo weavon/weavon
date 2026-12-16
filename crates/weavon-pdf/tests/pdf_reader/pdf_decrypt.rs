@@ -10,7 +10,7 @@ struct Locked {
     title: &'static str,
 }
 
-const LOCKED: [Locked; 5] = [
+const LOCKED: [Locked; 3] = [
     Locked {
         name: "rc4-40.pdf",
         user: "user40",
@@ -33,20 +33,6 @@ const LOCKED: [Locked; 5] = [
                The identity crypt filter keeps this text clear.\n\
                The named crypt filter runs before Flate.\n",
         title: "AES 128",
-    },
-    Locked {
-        name: "aes-256-r5.pdf",
-        user: "r5-user",
-        owner: "r5-owner",
-        text: "Weavon reads the AES-256 revision 5 text.\n",
-        title: "AES 256 R5",
-    },
-    Locked {
-        name: "aes-256-r6.pdf",
-        user: "p\u{e4}ssw\u{f6}rd",
-        owner: "owner-r6",
-        text: "Weavon reads the AES-256 revision 6 text.\n",
-        title: "AES 256 R6",
     },
 ];
 
@@ -138,14 +124,6 @@ fn pdf_decrypt_refuses_a_wrong_password_and_does_not_show_it() {
 }
 
 #[test]
-fn pdf_decrypt_prepares_a_unicode_password_of_revision_6() {
-    let file = &LOCKED[4];
-    for password in ["pa\u{308}sswo\u{308}rd", "p\u{e4}ss\u{ad}w\u{f6}rd"] {
-        assert_reads(file.name, Some(password), file.text, file.title);
-    }
-}
-
-#[test]
 fn pdf_decrypt_skips_a_stream_with_aes_data_that_is_not_valid() {
     let (doc, context) = open("aes-128-bad-padding.pdf", None).expect("open the file");
     assert_eq!(block_text(&doc.blocks), "The valid stream survives.\n");
@@ -183,4 +161,37 @@ fn pdf_decrypt_refuses_a_security_handler_that_is_not_standard() {
         message.contains("which the reader does not support"),
         "{message}"
     );
+}
+
+#[test]
+fn pdf_decrypt_refuses_the_aes_256_revisions_5_and_6() {
+    for revision in [5, 6] {
+        let encrypt = format!(
+            "<< /Filter /Standard /V 5 /R {revision} /Length 256 /P -4 \
+             /CF << /StdCF << /CFM /AESV3 /Length 32 >> >> /StmF /StdCF /StrF /StdCF \
+             /O <{zeros}> /U <{zeros}> /OE <{zeros}> /UE <{zeros}> /Perms <{zeros}> >>",
+            zeros = "00".repeat(48),
+        );
+        let pdf = classic_pdf(
+            &[
+                b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+                b"<< /Type /Pages /Kids [] /Count 0 >>".to_vec(),
+                encrypt.into_bytes(),
+            ],
+            "/Root 1 0 R /Encrypt 3 0 R /ID [<00> <00>]",
+        );
+        let mut context = Context::pure();
+        let options = with_password(Some("any"));
+        let message = match read_pdf(&pdf, &options, &mut context) {
+            Err(error @ Error::Parse(_)) => error.to_string(),
+            other => panic!("revision {revision}: expected a parse error, got {other:?}"),
+        };
+        assert_eq!(
+            message,
+            format!(
+                "PDF: the file uses AES-256 encryption of revision {revision}, \
+                 which the reader does not support"
+            )
+        );
+    }
 }
