@@ -1,0 +1,307 @@
+//! An index file is deterministic, reads back as the same index, and a
+//! damaged or hostile file gives a typed error and never a panic.
+
+#![allow(clippy::unwrap_used, reason = "a failed step stops the test")]
+
+mod common;
+
+use std::sync::Arc;
+
+use common::{SplitMix64, build_index, source_document, synthetic_corpus};
+use weavon_core::CancelToken;
+use weavon_core::shared::{sha256, sha256_parts};
+use weavon_index::{
+    BlockKind, CorpusIndex, DictCjkSegmenter, EntityKind, FileStamp, IndexBuilder, IndexConfig,
+    IndexError, IndexLimits, Interrupt, KeyMatch, Query, QueryMode,
+};
+
+const HEADER_LEN: usize = 56;
+const TABLE_END: usize = HEADER_LEN + 7 * 24;
+
+fn encode(config: &IndexConfig, texts: &[(String, String)]) -> Vec<u8> {
+    let mut builder = IndexBuilder::new(config.clone());
+    for (path, text) in texts {
+        builder.insert(source_document(path, text)).unwrap();
+    }
+    builder.encode(&Interrupt::none()).unwrap()
+}
+
+fn open(bytes: &[u8]) -> Result<CorpusIndex, IndexError> {
+    CorpusIndex::open(bytes, &IndexConfig::default(), &Interrupt::none())
+}
+
+fn reseal(file: &mut [u8]) {
+    let checksum = sha256_parts(&[&file[..24], &[0u8; 32], &file[HEADER_LEN..]]);
+    file[24..HEADER_LEN].copy_from_slice(&checksum);
+}
+
+fn section_at(file: &[u8], index: usize) -> usize {
+    let entry = HEADER_LEN + index * 24 + 8;
+    u64::from_le_bytes(file[entry..entry + 8].try_into().unwrap()) as usize
+}
+
+fn small_corpus() -> Vec<(String, String)> {
+    synthetic_corpus(24, 7)
+}
+
+fn tiny_corpus() -> Vec<(String, String)> {
+    [
+        ("a.txt", "Deal\n# Fees\n\nThe Customer (the \"Buyer\") shall pay $1,000 by March 3, 2024 under Section 2.\n\n北京大学合同"),
+        ("b/c.txt", "Note\nThe agreement services and fees are in Exhibit A."),
+    ]
+    .map(|(path, text)| (path.to_owned(), text.to_owned()))
+    .to_vec()
+}
+
+#[test]
+fn the_same_documents_give_the_same_bytes_in_any_order() {
+    let config = IndexConfig::default();
+    let texts = small_corpus();
+    let mut reversed = texts.clone();
+    reversed.reverse();
+    let bytes = encode(&config, &texts);
+    assert_eq!(bytes, encode(&config, &reversed));
+    let index = open(&bytes).unwrap();
+    assert_eq!(
+        index.to_builder().encode(&Interrupt::none()).unwrap(),
+        bytes
+    );
+}
+
+#[test]
+fn an_index_reads_back_each_document_record() {
+    let text = "Supply Agreement\n# Fees\n\nThe Customer shall pay $1,000 by March 3, 2024.";
+    let mut document = source_document("deals/a.txt", text);
+    document.stamp = FileStamp {
+        mtime_secs: -5,
+        mtime_nanos: 999_999_999,
+        size: 77,
+    };
+    let mut builder = IndexBuilder::new(IndexConfig::default());
+    builder.insert(document).unwrap();
+    let index = open(&builder.encode(&Interrupt::none()).unwrap()).unwrap();
+    assert_eq!(index.len(), 1);
+    let info = index.document("deals/a.txt").unwrap();
+    assert_eq!(info.path(), "deals/a.txt");
+    assert_eq!(info.content_hash(), &sha256(text.as_bytes()));
+    assert_eq!(
+        info.stamp(),
+        FileStamp {
+            mtime_secs: -5,
+            mtime_nanos: 999_999_999,
+            size: 77
+        }
+    );
+    assert_eq!(info.format(), "text");
+    assert_eq!(info.title(), "Supply Agreement");
+    assert_eq!(info.token_count(), 2 + 1 + 10);
+    let blocks: Vec<_> = info.blocks().collect();
+    assert_eq!(
+        blocks,
+        [
+            (BlockKind::Heading, "b1", "Fees", Some(0..6)),
+            (
+                BlockKind::Body,
+                "b2",
+                "The Customer shall pay $1,000 by March 3, 2024.",
+                Some(8..55)
+            ),
+        ]
+    );
+    assert!(index.document("deals/b.txt").is_none());
+    let amounts = index.query_entities(EntityKind::Amount, "usd 1000", KeyMatch::Exact);
+    assert_eq!(amounts.len(), 1);
+    assert_eq!(amounts[0].locator, "b2");
+    assert_eq!(&blocks[1].2[amounts[0].span.clone()], "$1,000");
+}
+
+#[test]
+fn a_wrong_magic_version_or_flag_is_refused() {
+    let bytes = encode(&IndexConfig::default(), &small_corpus());
+    assert!(matches!(open(b""), Err(IndexError::NotAnIndex)));
+    assert!(matches!(
+        open(b"%PDF-1.7 and more bytes"),
+        Err(IndexError::NotAnIndex)
+    ));
+    let mut file = bytes.clone();
+    file[0] = b'X';
+    assert!(matches!(open(&file), Err(IndexError::NotAnIndex)));
+    let mut file = bytes.clone();
+    file[8] = 2;
+    reseal(&mut file);
+    assert!(matches!(
+        open(&file),
+        Err(IndexError::UnsupportedVersion(2))
+    ));
+    let mut file = bytes.clone();
+    file[10] = 1;
+    reseal(&mut file);
+    assert!(matches!(open(&file), Err(IndexError::UnsupportedFlags(1))));
+    let mut file = bytes;
+    file.push(0);
+    assert!(matches!(open(&file), Err(IndexError::Corrupt { .. })));
+}
+
+#[test]
+fn each_truncation_and_each_bit_flip_is_an_error() {
+    let bytes = encode(&IndexConfig::default(), &tiny_corpus());
+    for len in 0..bytes.len() {
+        assert!(open(&bytes[..len]).is_err(), "truncated to {len}");
+    }
+    for at in 0..bytes.len() {
+        let mut file = bytes.clone();
+        file[at] ^= 1 << (at % 8);
+        assert!(open(&file).is_err(), "flip at {at}");
+    }
+}
+
+#[test]
+fn a_huge_count_is_refused_before_allocation() {
+    let bytes = encode(&IndexConfig::default(), &small_corpus());
+    for section in 1..7 {
+        let at = section_at(&bytes, section);
+        let mut file = bytes.clone();
+        file[at..at + 4].copy_from_slice(&u32::MAX.to_le_bytes());
+        reseal(&mut file);
+        match open(&file) {
+            Err(IndexError::Corrupt { .. } | IndexError::LimitExceeded { .. }) => {}
+            other => panic!("section {section} gave {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn a_resealed_random_edit_gives_an_error_or_a_usable_index() {
+    let bytes = encode(&IndexConfig::default(), &tiny_corpus());
+    let mut rng = SplitMix64::new(99);
+    let (mut refused, mut opened) = (0, 0);
+    for _ in 0..2_000 {
+        let mut file = bytes.clone();
+        for _ in 0..1 + rng.below(4) {
+            let at = TABLE_END + rng.below(file.len() - TABLE_END);
+            file[at] = match rng.below(4) {
+                0 => 0,
+                1 => 0xFF,
+                2 => file[at] ^ (1 << rng.below(8)),
+                _ => rng.next_u64() as u8,
+            };
+        }
+        reseal(&mut file);
+        let Ok(index) = open(&file) else {
+            refused += 1;
+            continue;
+        };
+        opened += 1;
+        for query in ["the agreement", "合同", "services fees"] {
+            for mode in [QueryMode::All, QueryMode::Any] {
+                let query = Query {
+                    mode,
+                    ..Query::new(query)
+                };
+                index.search(&query, &Interrupt::none()).unwrap();
+            }
+        }
+        for kind in EntityKind::ALL {
+            index.query_entities(kind, "", KeyMatch::Prefix);
+        }
+        index.to_builder().encode(&Interrupt::none()).unwrap();
+    }
+    assert!(
+        refused > 0 && opened > 0,
+        "{refused} refused, {opened} opened"
+    );
+}
+
+#[test]
+fn the_limits_bound_what_a_file_may_hold() {
+    let bytes = encode(&IndexConfig::default(), &small_corpus());
+    let limits = |limits: IndexLimits| IndexConfig {
+        limits,
+        ..IndexConfig::default()
+    };
+    let cases = [
+        (
+            "max_documents",
+            IndexLimits {
+                max_documents: 23,
+                ..IndexLimits::default()
+            },
+        ),
+        (
+            "max_terms",
+            IndexLimits {
+                max_terms: 10,
+                ..IndexLimits::default()
+            },
+        ),
+        (
+            "max_entities",
+            IndexLimits {
+                max_entities: 1,
+                ..IndexLimits::default()
+            },
+        ),
+        (
+            "max_index_bytes",
+            IndexLimits {
+                max_index_bytes: 1_000,
+                ..IndexLimits::default()
+            },
+        ),
+    ];
+    for (name, case) in cases {
+        match CorpusIndex::open(&bytes, &limits(case), &Interrupt::none()) {
+            Err(IndexError::LimitExceeded { limit, .. }) => assert_eq!(limit, name),
+            other => panic!("{name} gave {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn a_file_opens_only_with_its_own_segmenter() {
+    let bytes = encode(&IndexConfig::default(), &small_corpus());
+    let dict = DictCjkSegmenter::from_utf8("合同 10\n".as_bytes()).unwrap();
+    let config = IndexConfig::new(Arc::new(dict));
+    match CorpusIndex::open(&bytes, &config, &Interrupt::none()) {
+        Err(IndexError::SegmenterMismatch { index, given }) => {
+            assert_eq!(index, "bigram");
+            assert!(given.starts_with("dictionary of 1 words ("), "{given}");
+        }
+        other => panic!("{other:?}"),
+    }
+    let dict_bytes = encode(&config, &small_corpus());
+    assert!(CorpusIndex::open(&dict_bytes, &config, &Interrupt::none()).is_ok());
+    assert!(matches!(
+        open(&dict_bytes),
+        Err(IndexError::SegmenterMismatch { .. })
+    ));
+}
+
+#[test]
+fn a_cancelled_token_stops_a_build_and_an_open() {
+    let config = IndexConfig::default();
+    let bytes = encode(&config, &small_corpus());
+    let token = CancelToken::new();
+    token.cancel();
+    let interrupt = Interrupt::none().with_cancel(token);
+    assert!(matches!(
+        CorpusIndex::open(&bytes, &config, &interrupt),
+        Err(IndexError::Cancelled)
+    ));
+    let mut builder = IndexBuilder::new(config);
+    builder
+        .insert(source_document("a.txt", "T\nwords"))
+        .unwrap();
+    assert!(matches!(
+        builder.build(&interrupt),
+        Err(IndexError::Cancelled)
+    ));
+}
+
+#[test]
+fn an_empty_index_is_valid() {
+    let index = build_index(&IndexConfig::default(), &[]);
+    assert!(index.is_empty());
+    assert_eq!(index.term_count(), 0);
+    assert_eq!(index.documents().len(), 0);
+}
