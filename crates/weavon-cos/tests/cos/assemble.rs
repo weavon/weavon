@@ -1092,3 +1092,77 @@ fn a_merge_keeps_each_layer_that_is_off_by_default_off() {
         ])
     );
 }
+
+fn outlined_page(items: &[(u32, &str)]) -> Vec<u8> {
+    let mut pdf = Pdf::new();
+    pdf.object(1, "<</Type /Catalog /Pages 2 0 R /Outlines 5 0 R>>")
+        .object(2, "<</Type /Pages /Kids [3 0 R] /Count 1>>")
+        .object(3, "<</Type /Page /Parent 2 0 R>>");
+    for (num, body) in items {
+        pdf.object(*num, body);
+    }
+    pdf.xref_table("/Root 1 0 R");
+    pdf.bytes
+}
+
+#[test]
+fn a_loop_of_outline_items_below_the_top_level_is_a_cycle() {
+    for child in [
+        "<</Title (child) /Parent 6 0 R /Next 7 0 R>>",
+        "<</Title (child) /Parent 6 0 R /First 6 0 R /Last 6 0 R /Count 1>>",
+    ] {
+        let bytes = outlined_page(&[
+            (5, "<</First 6 0 R /Last 6 0 R /Count 2>>"),
+            (
+                6,
+                "<</Title (top) /Parent 5 0 R /First 7 0 R /Last 7 0 R /Count 1>>",
+            ),
+            (7, child),
+        ]);
+        let error = merge_error(&[&bytes], &CosLimits::default());
+        assert!(matches!(error, CosError::Cycle(_)), "{child}: {error:?}");
+    }
+}
+
+#[test]
+fn a_merge_counts_the_open_outline_items_of_each_level() {
+    let bytes = outlined_page(&[
+        (5, "<</First 6 0 R /Last 6 0 R /Count 1>>"),
+        (6, "<</Title (top) /First 7 0 R /Last 8 0 R /Count 99>>"),
+        (7, "<</Title (a) /Parent 6 0 R /Next 8 0 R>>"),
+        (
+            8,
+            "<</Title (b) /Parent 6 0 R /Prev 7 0 R /First 9 0 R /Last 9 0 R /Count -5>>",
+        ),
+        (9, "<</Title (c) /Parent 8 0 R>>"),
+    ]);
+    let out = merged(&[&bytes]);
+    let source = SliceSource(out.as_slice());
+    let doc = CosDoc::open(&source, no_repair()).unwrap();
+    let catalog = doc.get_object(doc.root().unwrap()).unwrap();
+    let root_ref = catalog.dict().unwrap().get_ref(b"Outlines").unwrap();
+    let root = doc.get_object(root_ref).unwrap().dict().unwrap().clone();
+    assert_eq!(root.get_int(b"Count"), Some(3));
+
+    let top = outline_items(&doc, root.get_ref(b"First").unwrap());
+    assert_eq!(top.len(), 1);
+    let (top_ref, top) = &top[0];
+    assert_eq!(top.get_int(b"Count"), Some(2));
+    let children = outline_items(&doc, top.get_ref(b"First").unwrap());
+    let titles: Vec<&[u8]> = children.iter().map(|(_, dict)| title(dict)).collect();
+    assert_eq!(titles, [&b"a"[..], b"b"]);
+    assert_eq!(top.get_ref(b"Last"), Some(children[1].0));
+    for (at, (_, child)) in children.iter().enumerate() {
+        assert_eq!(child.get_ref(b"Parent"), Some(*top_ref));
+        assert_eq!(
+            child.get_ref(b"Prev"),
+            at.checked_sub(1).map(|prev| children[prev].0)
+        );
+    }
+    let (b_ref, b) = &children[1];
+    assert_eq!(b.get_int(b"Count"), Some(-1));
+    let grandchildren = outline_items(&doc, b.get_ref(b"First").unwrap());
+    assert_eq!(grandchildren.len(), 1);
+    assert_eq!(grandchildren[0].1.get_ref(b"Parent"), Some(*b_ref));
+    assert_eq!(b.get_ref(b"Last"), Some(grandchildren[0].0));
+}
