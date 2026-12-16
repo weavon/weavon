@@ -169,6 +169,7 @@ pub(crate) struct Graph {
     limits: Limits,
     /// The default shape of a new node.
     pub(crate) default_shape: Shape,
+    pub(crate) accessible_name: Option<String>,
 }
 
 impl Graph {
@@ -181,6 +182,7 @@ impl Graph {
             groups: Vec::new(),
             limits,
             default_shape: Shape::Box,
+            accessible_name: None,
         }
     }
 
@@ -256,13 +258,15 @@ impl Graph {
         Ok(self.groups.len() - 1)
     }
 
-    /// Adds a node to each open group when no group holds it yet. A node
-    /// stays in the first group that names it.
+    /// Adds a node to each open group. When a group that is not open already
+    /// holds the node, the node joins no new group, so the groups of a node
+    /// nest.
     pub(crate) fn place_in_groups(&mut self, groups: &[usize], node: usize) {
         if self
             .groups
             .iter()
-            .any(|group| group.members.contains(&node))
+            .enumerate()
+            .any(|(index, group)| group.members.contains(&node) && !groups.contains(&index))
         {
             return;
         }
@@ -299,6 +303,7 @@ pub(crate) fn render(
         .map(|node| node.label.as_str())
         .chain(graph.edges.iter().filter_map(|edge| edge.label.as_deref()))
         .chain(graph.groups.iter().map(|group| group.title.as_str()))
+        .chain(graph.accessible_name.as_deref())
     {
         check_label(label)?;
     }
@@ -393,7 +398,10 @@ pub(crate) fn render(
     for ((x, y), label) in place_edge_labels(labels, &boxes) {
         draw_edge_label(&mut svg, x, y, &label);
     }
-    svg.finish(title)
+    match &graph.accessible_name {
+        Some(name) => svg.finish(&one_line(name)),
+        None => svg.finish(title),
+    }
 }
 
 /// Returns a 4-point self-loop polyline on the right side of a node box.
