@@ -563,3 +563,5 @@ mod clip;
 mod strokes;
 #[path = "pdf_pages/attributes.rs"]
 mod attributes;
+#[path = "pdf_pages/paint.rs"]
+mod paint;
