@@ -108,8 +108,24 @@ fn gantt_date_format_sets_the_field_order() {
     );
     for source in [
         "gantt\n  dateFormat DD.MM.YYYY\n  A : 05.03.2024, 1d\n",
+        "gantt\n  dateFormat YYYY.MM.DD\n  A : 2024.03.05, 1d\n",
         "gantt\n  dateFormat MM/DD/YYYY\n  A : 03/05/2024, 1d\n",
         "gantt\n  dateFormat YYYY-MM-DD HH:mm\n  A : 2024-03-05 00:00, 1d\n",
+    ] {
+        assert_eq!(render("mermaid", source), expected, "{source}");
+    }
+}
+
+#[test]
+fn gantt_reads_a_task_id_without_a_four_digit_year_as_an_id() {
+    let expected = render(
+        "mermaid",
+        "gantt\n  dateFormat YYYY-MM-DD\n  A : a1, 2024-01-01, 5d\n  B : after a1, 2d\n",
+    );
+    for source in [
+        "gantt\n  dateFormat YYYY-MM-DD\n  A : 1.2.3, 2024-01-01, 5d\n  B : after 1.2.3, 2d\n",
+        "gantt\n  dateFormat YYYY-MM-DD\n  A : 1-2-3, 2024-01-01, 5d\n  B : after 1-2-3, 2d\n",
+        "gantt\n  dateFormat DD.MM.YYYY\n  A : 1.2.3, 01.01.2024, 5d\n  B : after 1.2.3, 2d\n",
     ] {
         assert_eq!(render("mermaid", source), expected, "{source}");
     }
