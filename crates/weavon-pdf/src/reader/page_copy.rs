@@ -80,7 +80,11 @@ pub fn copy_pdf_page(bytes: &[u8], page_number: usize, context: &Context) -> Res
         file.begin();
         match document.get(id).unwrap_or(Object::Null) {
             Object::Stream(stream) => {
-                let data = document.encoded_stream_bytes(&stream).unwrap_or_default();
+                let data = document
+                    .encoded_stream_bytes(&stream)
+                    .ok()
+                    .flatten()
+                    .unwrap_or_default();
                 file.out.extend_from_slice(b"<<");
                 for (key, value) in stream.dict.iter().filter(|(key, _)| *key != "Length") {
                     file.entry(key, value);

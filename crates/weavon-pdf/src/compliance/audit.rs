@@ -277,7 +277,7 @@ pub(super) fn audit_resources_recursive(
                             }
                             _ => false,
                         };
-                        if is_dct && let Some(data) = doc.encoded_stream_bytes(&stream) {
+                        if is_dct && let Ok(Some(data)) = doc.encoded_stream_bytes(&stream) {
                             surface
                                 .embedded_jpegs
                                 .push((format!("{loc_prefix}:image-{name}"), data.into_owned()));

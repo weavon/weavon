@@ -222,7 +222,7 @@ pub(super) fn check_descriptor_embedded(doc: &mut Document<'_>, fdict: &Dict) ->
         if let Ok(Object::Stream(stream)) = doc.lookup(fd, key)
             && doc
                 .encoded_stream_bytes(&stream)
-                .is_some_and(|data| !data.is_empty())
+                .is_ok_and(|data| data.is_some_and(|data| !data.is_empty()))
         {
             return true;
         }

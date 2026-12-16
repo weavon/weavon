@@ -196,17 +196,21 @@ fn pdf_decrypt_refuses_the_aes_256_revisions_5_and_6() {
     }
 }
 
-/// `tools/encrypted_fixtures.py check` shows with Poppler that the key of
-/// each stream is the key of the crypt filter that the stream names.
+/// The text of crypt-filters.pdf. `tools/encrypted_fixtures.py check`
+/// shows with Poppler that the key of each stream is the key of the crypt
+/// filter that the stream names.
+const CRYPT_FILTERS_TEXT: &str = "Weavon reads the default AES stream.\n\
+    The identity crypt filter keeps this text clear.\n\
+    An indirect identity filter keeps this text clear.\n\
+    The AES crypt filter runs before Flate.\n\
+    The RC4 crypt filter adds no salt to the key.\n\
+    An indirect filter list names the RC4 crypt filter.\n\
+    Indirect parameters name the AES crypt filter.\n\
+    An indirect filter name selects the RC4 crypt filter.\n";
+
 #[test]
 fn pdf_decrypt_uses_the_crypt_filter_that_a_stream_names() {
     let (doc, context) = open("crypt-filters.pdf", Some("crypt")).expect("open the file");
-    assert_eq!(
-        block_text(&doc.blocks),
-        "Weavon reads the default AES stream.\n\
-         The identity crypt filter keeps this text clear.\n\
-         The AES crypt filter runs before Flate.\n\
-         The RC4 crypt filter adds no salt to the key.\n"
-    );
+    assert_eq!(block_text(&doc.blocks), CRYPT_FILTERS_TEXT);
     assert!(!has_code(&context, STREAM_SKIPPED_DIAGNOSTIC_CODE));
 }

@@ -30,16 +30,9 @@ enum Method {
 }
 
 /// The cipher and the key of the strings or the stream data of one object.
-#[derive(Clone, PartialEq)]
 pub(crate) struct Cipher {
     aes: bool,
     key: Vec<u8>,
-}
-
-impl fmt::Debug for Cipher {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("Cipher(..)")
-    }
 }
 
 impl Cipher {
@@ -116,25 +109,6 @@ fn method(crypt_filters: &Dict, name: &str) -> Result<Method> {
         "AESV2" => Ok(Method::Aes),
         other => Err(unsupported("the crypt filter method /", &other)),
     }
-}
-
-/// Returns the `/Name` of the `/Crypt` filter of a stream, which is first
-/// in its filter list (ISO 32000-2, 7.4.10).
-fn crypt_filter(dict: &Dict) -> Option<&str> {
-    let first = |key| match dict.get(key) {
-        Some(Object::Array(items)) => items.first(),
-        other => other,
-    };
-    if first("Filter")?.as_name()? != "Crypt" {
-        return None;
-    }
-    Some(
-        first("DecodeParms")
-            .and_then(Object::as_dict)
-            .and_then(|parms| parms.get("Name"))
-            .and_then(Object::as_name)
-            .unwrap_or("Identity"),
-    )
 }
 
 impl Decryptor {
@@ -227,37 +201,33 @@ impl Decryptor {
         })
     }
 
-    /// Decrypts the strings of indirect object `id`, and gives its stream
-    /// the cipher of its data. The encryption dictionary, a cross-reference
-    /// stream and a metadata stream that the file does not encrypt stay as
-    /// they are.
+    /// Decrypts the strings of indirect object `id`. The encryption
+    /// dictionary stays as it is.
     pub(crate) fn object(&self, object: Object, id: u32, generation: u16) -> Result<Object> {
-        if Some(id) == self.encrypt_object {
-            return Ok(object);
+        match self.cipher(self.strings, id, generation) {
+            Some(cipher) if Some(id) != self.encrypt_object => decrypt_strings(object, &cipher, id),
+            _ => Ok(object),
         }
-        let mut stream_method = Method::Identity;
-        if let Object::Stream(stream) = &object {
-            let kind = stream.dict.get("Type").and_then(Object::as_name);
-            stream_method = match (kind, crypt_filter(&stream.dict)) {
-                (Some("XRef"), _) => return Ok(object),
-                (Some("Metadata"), _) if !self.encrypt_metadata => return Ok(object),
-                (_, Some(name)) => method(&self.crypt_filters, name)?,
-                (Some("EmbeddedFile"), None) => self.embedded_files,
-                _ => self.streams,
-            };
-        }
-        let object = match self.cipher(self.strings, id, generation) {
-            Some(cipher) => decrypt_strings(object, &cipher, id)?,
-            None => object,
+    }
+
+    /// Returns the cipher of the data of stream `id` from its `/Type` and
+    /// the `/Name` of its `/Crypt` filter. A cross-reference stream and a
+    /// metadata stream that the file does not encrypt have none.
+    pub(crate) fn stream_cipher(
+        &self,
+        kind: Option<&str>,
+        crypt: Option<&str>,
+        id: u32,
+        generation: u16,
+    ) -> Result<Option<Cipher>> {
+        let method = match (kind, crypt) {
+            (Some("XRef"), _) => return Ok(None),
+            (Some("Metadata"), _) if !self.encrypt_metadata => return Ok(None),
+            (_, Some(name)) => method(&self.crypt_filters, name)?,
+            (Some("EmbeddedFile"), None) => self.embedded_files,
+            _ => self.streams,
         };
-        Ok(match (object, self.cipher(stream_method, id, generation)) {
-            (Object::Stream(stream), Some(cipher)) => Object::Stream(Rc::new(Stream {
-                dict: stream.dict.clone(),
-                data: stream.data.clone(),
-                crypt: Some(cipher),
-            })),
-            (object, _) => object,
-        })
+        Ok(self.cipher(method, id, generation))
     }
 
     /// Returns the cipher of the data of object `id` (ISO 32000-1, 7.6.2,
@@ -294,7 +264,7 @@ fn decrypt_strings(object: Object, cipher: &Cipher, id: u32) -> Result<Object> {
         Object::Stream(stream) => Object::Stream(Rc::new(Stream {
             dict: Rc::new(dict_strings(&stream.dict, cipher, id)?),
             data: stream.data.clone(),
-            crypt: None,
+            crypt: stream.crypt,
         })),
         other => other,
     })

@@ -228,13 +228,43 @@ def text_at(y, line):
 
 
 CRYPT_FILTERS = b"/CF << /StdCF << /CFM /AESV2 /Length 16 >> /RC4CF << /CFM /V2 /Length 16 >> >>"
+FILTER_NAMES = {b"AESV2": b"StdCF", b"V2": b"RC4CF"}
 
-# The streams of crypt-filters.pdf that name a crypt filter: the object,
-# the name, the /CFM value and the line.
-NAMED = [
-    (8, b"StdCF", b"AESV2", "The AES crypt filter runs before Flate."),
-    (9, b"RC4CF", b"V2", "The RC4 crypt filter adds no salt to the key."),
+# The content streams of crypt-filters.pdf, in page order: the object, the
+# stream entries, `True` for Flate data, the /CFM value of the crypt filter
+# that the stream names (None for the default filter, b"" for clear data)
+# and the line. Each stream with an indirect entry names a crypt filter
+# that is not the default, so a reader that misses the entry fails.
+CRYPT_STREAMS = [
+    (5, b"", False, None, "Weavon reads the default AES stream."),
+    (10, b"/Filter /Crypt /DecodeParms << /Name /Identity >>", False, b"", "The identity crypt filter keeps this text clear."),
+    (18, b"/Filter /Crypt /DecodeParms 19 0 R", False, b"", "An indirect identity filter keeps this text clear."),
+    (
+        8,
+        b"/Filter [/Crypt /FlateDecode] /DecodeParms [<< /Name /StdCF >> null]",
+        True,
+        b"AESV2",
+        "The AES crypt filter runs before Flate.",
+    ),
+    (
+        9,
+        b"/Filter [/Crypt /FlateDecode] /DecodeParms [<< /Name /RC4CF >> null]",
+        True,
+        b"V2",
+        "The RC4 crypt filter adds no salt to the key.",
+    ),
+    (11, b"/Filter 12 0 R /DecodeParms [13 0 R null]", True, b"V2", "An indirect filter list names the RC4 crypt filter."),
+    (16, b"/Filter /Crypt /DecodeParms 17 0 R", False, b"AESV2", "Indirect parameters name the AES crypt filter."),
+    (20, b"/Filter [15 0 R] /DecodeParms [<< /Name /RC4CF >>]", False, b"V2", "An indirect filter name selects the RC4 crypt filter."),
 ]
+CRYPT_OBJECTS = {
+    12: b"[/Crypt /FlateDecode]",
+    13: b"<< /Name 14 0 R >>",
+    14: b"/RC4CF",
+    15: b"/Crypt",
+    17: b"<< /Name /StdCF >>",
+    19: b"<< /Name /Identity >>",
+}
 
 
 def crypt_filters_dict(handler, default):
@@ -248,27 +278,30 @@ def crypt_filters_dict(handler, default):
 
 
 def crypt_filters(handler, rng):
-    """Returns crypt-filters.pdf and its control files (see the module text)."""
+    """Returns crypt-filters.pdf and its control files (see the module text).
+
+    Poppler joins the content streams of a page, and the bytes of a stream
+    that it does not decrypt hide the text after them. So the streams that
+    name a crypt filter come last.
+    """
     pdf = Builder(handler, True, rng)
-    lines = FIXTURES["crypt-filters.pdf"].lines
-    # Poppler joins the content streams of a page, and the bytes of a
-    # stream that it does not decrypt hide the text after them. So the
-    # streams that name a crypt filter come last.
-    one_page(pdf, [5, 10, 8, 9])
-    pdf.stream(5, b"", text_at(700, lines[0]))
-    pdf.stream(10, b"/Filter /Crypt /DecodeParms << /Name /Identity >>", text_at(680, lines[1]), encrypt=False)
-    for (number, name, method, line), y in zip(NAMED, (660, 640)):
-        entries = b"/Filter [/Crypt /FlateDecode] /DecodeParms [<< /Name /" + name + b" >> null]"
-        pdf.stream(number, entries, zlib.compress(text_at(y, line)), method=method)
+    one_page(pdf, [number for number, *_ in CRYPT_STREAMS])
+    for index, (number, entries, flate, method, line) in enumerate(CRYPT_STREAMS):
+        data = text_at(700 - 20 * index, line)
+        data = zlib.compress(data) if flate else data
+        pdf.stream(number, entries, data, encrypt=method != b"", method=method)
+    for number, body in CRYPT_OBJECTS.items():
+        pdf.dict(number, body)
     pdf.dict(7, crypt_filters_dict(handler, b"StdCF"))
     trailer = b"/Root 1 0 R /Encrypt 7 0 R /ID [" + hexstring(FILE_ID) * 2 + b"]"
     controls = {}
-    for number, name, _, line in NAMED:
-        control = Builder(handler, True, rng)
-        one_page(control, [number])
-        control.stream(number, b"/Filter /FlateDecode", pdf.data[number], encrypt=False)
-        control.dict(7, crypt_filters_dict(handler, name))
-        controls[line] = control.write(trailer)
+    for number, _, flate, method, line in CRYPT_STREAMS:
+        if method:
+            control = Builder(handler, True, rng)
+            one_page(control, [number])
+            control.stream(number, b"/Filter /FlateDecode" if flate else b"", pdf.data[number], encrypt=False)
+            control.dict(7, crypt_filters_dict(handler, FILTER_NAMES[method]))
+            controls[line] = control.write(trailer)
     return pdf.write(trailer), controls
 
 
@@ -374,13 +407,9 @@ FIXTURES = {
     "crypt-filters.pdf": Fixture(
         "crypt",
         "owner-crypt",
-        [
-            "Weavon reads the default AES stream.",
-            "The identity crypt filter keeps this text clear.",
-            *(line for _, _, _, line in NAMED),
-        ],
+        [line for *_, line in CRYPT_STREAMS],
         "AES",
-        tuple(line for _, _, _, line in NAMED),
+        tuple(line for *_, method, line in CRYPT_STREAMS if method),
     ),
     "aes-128-bad-padding.pdf": Fixture("", "owner-bad", ["The valid stream survives."], "AES"),
 }

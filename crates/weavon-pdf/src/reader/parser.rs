@@ -107,8 +107,9 @@ impl<'a> IntoIterator for &'a Dict {
 pub(crate) struct Stream {
     pub(crate) dict: Rc<Dict>,
     pub(crate) data: Range<usize>,
-    /// The cipher of the data of a stream that the file encrypts.
-    pub(crate) crypt: Option<super::decrypt::Cipher>,
+    /// The object number and the generation of a stream in an encrypted
+    /// file. They give the key of its data.
+    pub(crate) crypt: Option<(u32, u16)>,
 }
 
 /// One PDF object.
