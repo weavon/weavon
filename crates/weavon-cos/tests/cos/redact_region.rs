@@ -107,6 +107,101 @@ fn a_region_leaves_no_byte_of_a_removed_image_or_of_the_form_that_it_redacts() {
 }
 
 #[test]
+fn a_region_leaves_no_byte_of_the_image_form_or_shading_that_a_page_inherits() {
+    const PIXELS: &[u8] = b"PIXELS OF THE INHERITED IMAGE 0123456789";
+    const FIRST: &[u8] = b"q 50 0 0 50 300 400 cm /Im1 Do Q\nq 1 0 0 1 72 500 cm /Fm1 Do Q\n\
+        q 300 300 100 100 re W n /Sh0 sh Q\nBT /F1 12 Tf 72 700 Td (Kept) Tj ET";
+    let tree = |second: bool| {
+        let kids = if second { "3 0 R 5 0 R" } else { "3 0 R" };
+        let mut pdf = Pdf::new();
+        pdf.object(1, "<</Type /Catalog /Pages 2 0 R>>")
+            .object(
+                2,
+                &format!(
+                    "<</Type /Pages /Kids [{kids}] /Count {} /MediaBox [0 0 612 792] \
+                     /Resources <</Font <</F1 9 0 R>> /XObject <</Im1 11 0 R /Fm1 10 0 R>> \
+                     /Shading <</Sh0 12 0 R>>>>>>",
+                    1 + usize::from(second)
+                ),
+            )
+            .object(3, "<</Type /Page /Parent 2 0 R /Contents 4 0 R>>")
+            .stream(4, "", FIRST)
+            .object(5, "<</Type /Page /Parent 2 0 R /Contents 6 0 R>>")
+            .stream(6, "", b"BT /F1 12 Tf 72 700 Td (Second page words) Tj ET")
+            .object(9, HELVETICA)
+            .stream(
+                10,
+                "/Type /XObject /Subtype /Form /BBox [0 0 300 60] /Resources <</Font <</F1 9 0 R>>>>",
+                b"BT /F1 10 Tf 0 0 Td (Form secret words) Tj ET\n\
+                  BT /F1 10 Tf 0 40 Td (Kept words) Tj ET",
+            )
+            .stream(
+                11,
+                &format!(
+                    "/Type /XObject /Subtype /Image /Width {} /Height 1 \
+                     /ColorSpace /DeviceGray /BitsPerComponent 8",
+                    PIXELS.len()
+                ),
+                PIXELS,
+            )
+            .object(
+                12,
+                "<</ShadingType 2 /ColorSpace /DeviceRGB /Coords [0 0 111 0] \
+                 /Function <</FunctionType 2 /Domain [0 1] /C0 [1 0 0] /C1 [0 0 1] /N 1>>>>",
+            );
+        pdf.xref_table("/Root 1 0 R");
+        pdf.bytes
+    };
+    let target = [region(60.0, 290.0, 420.0, 515.0)];
+    let (out, stats) = redacted(&tree(false), &target, &RedactOptions::default());
+    assert_eq!((stats.images, stats.shadings), (1, 1), "{stats:?}");
+    assert!(!contains(&out, PIXELS), "the inherited image stays");
+    assert!(
+        !contains(&out, b"Form secret words"),
+        "the inherited form stays"
+    );
+    assert!(!contains(&out, b"0 0 111 0"), "the inherited shading stays");
+    let found = report(&out, &["Form secret words"]);
+    assert!(found.clean, "{found:?}");
+    if let Some(text) = pdftotext(&out) {
+        assert!(
+            text.contains("Kept words") && text.contains("Kept"),
+            "{text:?}"
+        );
+    }
+
+    let (out, _) = redacted(&tree(true), &target, &RedactOptions::default());
+    let source = SliceSource(out.as_slice());
+    let doc = CosDoc::open(&source, no_repair()).unwrap();
+    let pages = doc.pages().unwrap();
+    let names = |page: usize, category: &[u8]| -> Vec<String> {
+        let resources = doc.resolve(pages[page].get(b"Resources").unwrap()).unwrap();
+        let named = resources
+            .as_object()
+            .unwrap()
+            .as_dict()
+            .unwrap()
+            .get(category);
+        let named = named.map(|value| doc.resolve(value).unwrap());
+        let mut names: Vec<String> = named
+            .iter()
+            .flat_map(|value| value.as_object().unwrap().as_dict().unwrap().iter())
+            .map(|(name, _)| String::from_utf8_lossy(name.as_bytes()).into_owned())
+            .collect();
+        names.sort();
+        names
+    };
+    assert_eq!(names(1, b"XObject"), ["Fm1", "Im1"]);
+    assert_eq!(names(1, b"Shading"), ["Sh0"]);
+    assert_eq!(names(1, b"Font"), ["F1"]);
+    assert!(!names(0, b"XObject").contains(&"Im1".to_owned()));
+    assert!(names(0, b"Shading").is_empty());
+    if let Some(text) = pdftotext(&out) {
+        assert!(text.contains("Second page words"), "{text:?}");
+    }
+}
+
+#[test]
 fn a_region_removes_a_tagged_annotation_from_the_structure_tree() {
     let mut pdf = Pdf::new();
     pdf.object(

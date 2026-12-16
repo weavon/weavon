@@ -21,7 +21,7 @@ use crate::object::{Dict, ObjRef, Object, PdfString};
 use crate::output::Layout;
 use crate::overlay::{Node, Overlay, Rewrite, Stream};
 use crate::page_edit::{PageEdit, content_refs, join_content};
-use crate::pages::Page;
+use crate::pages::{Page, PageTree};
 use crate::text::{self, text_string};
 use pattern::Pattern;
 use rewrite::{Redactor, encoded};
@@ -131,14 +131,16 @@ pub(crate) fn is_image(dict: &Dict) -> bool {
 /// that the rectangle overlaps. A page with a removed area gets a box of
 /// [`RedactOptions::fill`], and the page thumbnail goes.
 ///
-/// The resources of a changed page or form keep only the XObjects and the
-/// shadings that its content draws, so a removed image and the form that a
-/// redacted copy replaces leave the file. The replacement text, the
-/// alternate description and the expansion of marked content that lost
-/// glyphs go, in the content, in its property list and in the structure
-/// tree, with the structure elements above it. The structure tree loses
-/// each reference to a removed annotation. A stream that the redaction
-/// cannot decode stays, and [`RedactStats::unchecked`] counts it.
+/// Each page gets the resources that it inherits, and the page tree nodes
+/// lose theirs. The resources of a changed page or form keep only the
+/// XObjects and the shadings that its content draws, so a removed image
+/// and the form that a redacted copy replaces leave the file. The
+/// replacement text, the alternate description and the expansion of
+/// marked content that lost glyphs go, in the content, in its property
+/// list and in the structure tree, with the structure elements above it.
+/// The structure tree loses each reference to a removed annotation. A
+/// stream that the redaction cannot decode stays, and
+/// [`RedactStats::unchecked`] counts it.
 ///
 /// # Errors
 ///
@@ -159,7 +161,7 @@ pub fn redact_pdf(
     options: &RedactOptions,
     out: &mut dyn Write,
 ) -> Result<RedactStats> {
-    let pages = doc.pages()?;
+    let PageTree { pages, nodes } = doc.page_tree(doc.limits())?;
     let mut patterns = Vec::new();
     let mut regions: BTreeMap<usize, Vec<Bounds>> = BTreeMap::new();
     for target in targets {
@@ -214,6 +216,13 @@ pub fn redact_pdf(
         let empty = Vec::new();
         let regions = regions.get(&index).unwrap_or(&empty);
         run.page(&mut overlay, page, index + 1, regions)?;
+    }
+    for node in nodes.iter() {
+        if let Some(mut dict) = overlay.dict(Some(&Object::Ref(node.r)))?
+            && dict.remove(b"Resources").is_some()
+        {
+            overlay.set_object(node.r, Object::Dict(dict));
+        }
     }
     if let Some(tree) = &tree {
         let widgets: Vec<ObjRef> = run
@@ -275,6 +284,9 @@ impl Run<'_> {
             Some(Node::Object(Object::Dict(dict))) => dict.clone(),
             _ => page.dict.clone(),
         };
+        if let Some(inherited) = page.inherited(b"Resources") {
+            dict.insert("Resources", inherited.clone());
+        }
         let refuse = || CosError::Page {
             number,
             reason: "a content stream of the page cannot be decoded",
@@ -287,10 +299,7 @@ impl Run<'_> {
         }
         let items = skip_damage(content::parse(&data, overlay.limits()))?.ok_or_else(refuse)?;
         let stale = self.redactor.holds_pattern(&data);
-        let value = dict
-            .get(b"Resources")
-            .or_else(|| page.inherited(b"Resources"));
-        let resources = overlay.dict(value)?.unwrap_or_default();
+        let resources = overlay.dict(dict.get(b"Resources"))?.unwrap_or_default();
         let outcome = self
             .redactor
             .redact(overlay, items, resources, Matrix::IDENTITY, regions)?;
