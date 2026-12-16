@@ -200,7 +200,7 @@ impl<'a, 's> Copier<'a, 's> {
         Ok(match object {
             Object::Ref(r) => self.remap_ref(source, *r)?,
             Object::Array(items) => {
-                self.check_depth(depth)?;
+                self.enter(depth)?;
                 let mut copy = Vec::with_capacity(items.len());
                 for item in items {
                     copy.push(self.remap_in(source, item, depth + 1)?);
@@ -226,7 +226,7 @@ impl<'a, 's> Copier<'a, 's> {
     }
 
     fn remap_dict_in(&mut self, source: Source<'a, 's>, dict: &Dict, depth: usize) -> Result<Dict> {
-        self.check_depth(depth)?;
+        self.enter(depth)?;
         let go_to = dict.has_name(b"S", b"GoTo");
         let mut copy = Vec::with_capacity(dict.len());
         for (key, value) in dict.iter() {
@@ -258,7 +258,10 @@ impl<'a, 's> Copier<'a, 's> {
         Object::Array(kids.iter().filter(|kid| !dropped(kid)).cloned().collect())
     }
 
-    fn check_depth(&self, depth: usize) -> Result<()> {
+    /// Checks the limits before the copy goes into an array or a
+    /// dictionary at `depth`.
+    fn enter(&self, depth: usize) -> Result<()> {
+        self.limits.check()?;
         if depth >= self.limits.max_depth {
             return Err(CosError::Limit(Limit::Depth));
         }
@@ -427,10 +430,9 @@ impl<'a, 's> Copier<'a, 's> {
         sink.emit(&xref)?;
         let digest: Vec<u8> = sink.hasher.finish().into_iter().take(ID_LEN).collect();
         let digest = PdfString::hex(digest);
-        self.limits.check()?;
         sink.out
             .write_all(&trailer_bytes(trailer, size, &digest, end))?;
-        Ok(())
+        self.limits.check()
     }
 }
 

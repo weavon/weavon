@@ -188,8 +188,10 @@ impl<'d, 's> IncrementalWriter<'d, 's> {
     ///
     /// [`CosError::Overflow`] before any output when the update needs an
     /// object number above 4294967294, or when an offset of an update with
-    /// a cross-reference table has more than 10 digits. It also returns the
-    /// errors of the source and of `out`.
+    /// a cross-reference table has more than 10 digits.
+    /// [`CosError::Cancelled`] or [`CosError::Timeout`] when the limits of
+    /// the document stop the write, also in the last write to `out`. It also
+    /// returns the errors of the source and of `out`.
     pub fn write_to(&self, out: &mut dyn Write) -> Result<()> {
         let src = self.doc.source();
         let base_len = src.len();
@@ -200,6 +202,7 @@ impl<'d, 's> IncrementalWriter<'d, 's> {
         }
         let mut rows = BTreeMap::new();
         for (&num, change) in &self.changes {
+            self.doc.limits().check()?;
             let offset = base_len + update.len() as u64;
             rows.insert(num, write_change(num, change, offset, &mut update));
         }
@@ -217,7 +220,7 @@ impl<'d, 's> IncrementalWriter<'d, 's> {
         }
         update.extend_from_slice(format!("startxref\n{xref_offset}\n%%EOF\n").as_bytes());
         out.write_all(&update)?;
-        Ok(())
+        self.doc.limits().check()
     }
 
     fn size(&self) -> Result<u32> {

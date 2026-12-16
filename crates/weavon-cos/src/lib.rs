@@ -10,7 +10,8 @@
 //! window of the source, and a stream stays in the source until
 //! [`CosDoc::decode_stream`] decodes it, so a file of hundreds of megabytes
 //! never needs memory of its size. [`CosLimits`] limits each read of
-//! untrusted bytes, and a cancel token or a deadline can stop it.
+//! untrusted bytes, and a cancel token or a deadline can stop a read or a
+//! write.
 //!
 //! [`IncrementalWriter`] copies each byte of the source unchanged and adds
 //! the changed objects after it, as ADR 0008 asks of the `EditOverlay`
