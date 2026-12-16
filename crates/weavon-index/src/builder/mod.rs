@@ -336,9 +336,9 @@ impl IndexBuilder {
         let max_entities = u64::from(limits.max_entities);
         let mut entities = Vec::new();
         for (index, block) in text.blocks.iter().enumerate() {
-            let used = entities_before + entities.len() as u64;
+            let before = entities_before + entities.len() as u64;
             entities.extend(
-                extract(&block.text, used, max_entities, interrupt)?
+                extract(&block.text, before, max_entities, interrupt)?
                     .into_iter()
                     .map(|entity| StoredEntity {
                         block: index as u32,

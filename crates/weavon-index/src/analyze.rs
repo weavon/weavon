@@ -105,17 +105,14 @@ impl Analyzer {
             let span = base + part.start..base + part.end;
             match folded.get(span.clone()) {
                 Some(text) if !text.is_empty() && text.len() <= max => token(text, span),
-                Some(_) if mode == SegmentMode::Query => short_parts(folded, span, max, token),
+                Some(_) if mode == SegmentMode::Query => pairs_or_chars(folded, span, max, token),
                 _ => {}
             }
         });
     }
 }
 
-/// Splits a query token longer than `max` bytes into its pairs of characters,
-/// or into its characters when a pair is also longer. A document gives each
-/// character and each pair, so these parts still find it.
-fn short_parts(
+fn pairs_or_chars(
     folded: &str,
     span: Range<usize>,
     max: usize,

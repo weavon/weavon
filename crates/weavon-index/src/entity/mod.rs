@@ -34,7 +34,7 @@ pub enum EntityKind {
     /// A mention of a section, clause, article, exhibit, schedule, appendix
     /// or annex. It is a reference such as `under Section 4.2` or `§ 4.2`,
     /// or a heading such as `Article III`. The words exhibit, schedule and
-    /// annex count only with a capital letter, because they are also verbs.
+    /// annex count only with a capital letter.
     /// The key is the lowercase singular word, a space, and the lowercase
     /// identifier, with Roman article numbers as Arabic numbers, as in
     /// `article 3` or `section 4.2(a)`.
@@ -105,12 +105,10 @@ pub fn extract_entities(text: &str) -> Vec<Entity> {
     extract(text, 0, u64::MAX, &Interrupt::none()).unwrap_or_default()
 }
 
-/// Extracts the entities of `text` while `used` entities and the new ones
-/// stay within `max`, and stops at the interrupt.
 pub(crate) fn extract(
     text: &str,
-    used: u64,
-    max: u64,
+    entities_before: u64,
+    max_entities: u64,
     interrupt: &Interrupt,
 ) -> Result<Vec<Entity>, IndexError> {
     type Pass = fn(&Scan<'_>, &mut Found<'_>) -> Result<(), IndexError>;
@@ -118,8 +116,8 @@ pub(crate) fn extract(
     let mut found = Found {
         entities: Vec::new(),
         seen: FastHashSet::default(),
-        used,
-        max,
+        entities_before,
+        max_entities,
         interrupt,
     };
     for pass in [
@@ -139,8 +137,8 @@ pub(crate) fn extract(
 pub(super) struct Found<'a> {
     entities: Vec<Entity>,
     seen: FastHashSet<(EntityKind, usize, usize)>,
-    used: u64,
-    max: u64,
+    entities_before: u64,
+    max_entities: u64,
     interrupt: &'a Interrupt,
 }
 
@@ -152,8 +150,8 @@ impl Found<'_> {
         {
             return Ok(());
         }
-        let count = self.used + self.entities.len() as u64 + 1;
-        check_limit("max_entities", count, self.max)?;
+        let count = self.entities_before + self.entities.len() as u64 + 1;
+        check_limit("max_entities", count, self.max_entities)?;
         if self.entities.len().is_multiple_of(ENTITIES_PER_CHECK) {
             self.interrupt.check()?;
         }

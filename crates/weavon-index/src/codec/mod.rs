@@ -32,7 +32,6 @@ const BODY_AT: usize = HEADER_LEN + SECTIONS * ENTRY_LEN;
 /// The sections of an index file, in file order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Section {
-    /// The segmenter, the token limit and the totals.
     Meta,
     /// One record for each document, in path order.
     Docs,
