@@ -154,15 +154,29 @@ fn gantt_axis_format_expands_the_date_specifiers() {
     );
     assert_svg(&svg);
     assert!(svg.contains(" 1|Monday|001|00|01|00"), "{svg}");
-    // An inline `%%` is a Mermaid comment to the shared preprocessor, so
-    // the percent specifier is tested on the formatter alone.
-    assert_eq!(gantt::format_axis_day("%%|%e", 0), "%| 1");
 
     let source = "gantt\n  dateFormat YYYY-MM-DD\n  axisFormat <%d>&\n  A : 2024-01-01, 1d\n";
     let svg = render("mermaid", source);
     let key = cache_key("mermaid", source, &DiagramOptions::default());
     assert!(is_safe_svg(&svg, &key[..8]), "{svg}");
     assert!(svg.contains("&lt;01&gt;&amp;"), "{svg}");
+}
+
+#[test]
+fn gantt_axis_formatter_writes_a_percent_for_a_double_percent() {
+    assert_eq!(gantt::format_axis_day("%%|%e", 0), "%| 1");
+}
+
+#[test]
+fn gantt_axis_formatter_writes_each_specifier_at_midnight() {
+    let monday_2024_01_01 = 19_723;
+    let format =
+        "%a|%A|%b|%B|%c|%d|%e|%f|%H|%I|%j|%k|%l|%L|%m|%M|%p|%q|%Q|%s|%S|%u|%U|%w|%W|%x|%X|%y|%Y|%Z";
+    assert_eq!(
+        gantt::format_axis_day(format, monday_2024_01_01),
+        "Mon|Monday|Jan|January|1/1/2024, 12:00:00 AM|01| 1|000000|00|12|001| 0|12|000|01|00|AM|1|\
+         1704067200000|1704067200|00|1|00|1|01|1/1/2024|12:00:00 AM|24|2024|%Z"
+    );
 }
 
 #[test]

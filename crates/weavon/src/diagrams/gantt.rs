@@ -171,10 +171,6 @@ pub(crate) fn render_gantt(
     )
 }
 
-/// Reads a `dateFormat` value: `YYYY`, `MM` (or `M`) and `DD` (or `D`) in
-/// any order, separated by `-`, `/` or `.`, then an optional `HH:mm` or
-/// `HH:mm:ss` after a space or a `T`. Any other token is an error, so a
-/// format never silently changes the order of the fields.
 fn parse_date_format(fmt: &str) -> crate::StrResult<DateOrder> {
     let unsupported = || {
         format!(
@@ -355,11 +351,6 @@ fn parse_duration(tok: &str) -> crate::StrResult<Option<f64>> {
     Ok(Some(days))
 }
 
-/// Parses a date string (`YYYY-MM-DD`, `YYYY/MM/DD`, `DD-MM-YYYY`, `MM-DD-YYYY`,
-/// `DD.MM.YYYY`, with optional `HH:mm` suffix) into civil day number (days
-/// since 1970-01-01). The year has four digits, so a task ID such as
-/// `1.2.3` is not a date.
-///
 /// An invalid time of day is an error: the oracle rejects it too, and
 /// dropping it would move the task silently.
 fn parse_date(tok: &str, order: DateOrder) -> crate::StrResult<Option<f64>> {
@@ -468,14 +459,29 @@ const WEEKDAY_NAMES: [&str; 7] = [
     "Saturday",
 ];
 
-/// The name of a month, 1 for January. `full` gives `January`, else `Jan`.
-fn month_name(month: u32, full: bool) -> &'static str {
-    let name = MONTH_NAMES[(month as usize).clamp(1, 12) - 1];
-    if full {
-        name
-    } else {
-        name.get(..3).unwrap_or(name)
-    }
+const EPOCH_WEEKDAY: i64 = 4;
+
+const MIDNIGHT: &str = "12:00:00 AM";
+
+fn month_name(month: u32) -> &'static str {
+    MONTH_NAMES[(month as usize).clamp(1, 12) - 1]
+}
+
+fn abbreviation(name: &str) -> &str {
+    name.get(..3).unwrap_or(name)
+}
+
+fn midnight_field(specifier: char) -> Option<&'static str> {
+    Some(match specifier {
+        'H' | 'M' | 'S' => "00",
+        'k' => " 0",
+        'I' | 'l' => "12",
+        'L' => "000",
+        'f' => "000000",
+        'p' => "AM",
+        'X' => MIDNIGHT,
+        _ => return None,
+    })
 }
 
 fn format_tick_day(day: f64, is_calendar: bool, axis_format: Option<&str>) -> String {
@@ -492,17 +498,14 @@ fn format_tick_day(day: f64, is_calendar: bool, axis_format: Option<&str>) -> St
         Some(format) => format_axis_day(format, clamped_day),
         None => {
             let (_, month, d) = civil_from_days(clamped_day);
-            format!("{} {d:02}", month_name(month, false))
+            format!("{} {d:02}", abbreviation(month_name(month)))
         }
     }
 }
 
-/// Expands the d3-time-format specifiers of an `axisFormat` for a day.
-/// A specifier without a value stays as it is written.
 pub(crate) fn format_axis_day(format: &str, days: i64) -> String {
     let (year, month, day) = civil_from_days(days);
-    // 1970-01-01 was a Thursday, 4 in a week that starts on Sunday.
-    let weekday = (days + 4).rem_euclid(7) as usize;
+    let weekday = (days + EPOCH_WEEKDAY).rem_euclid(7) as usize;
     let monday_weekday = (weekday + 6) % 7;
     let day_of_year = days - days_from_civil(year, 1, 1) + 1;
     let mut out = String::with_capacity(format.len() + 8);
@@ -522,9 +525,9 @@ pub(crate) fn format_axis_day(format: &str, days: i64) -> String {
             'm' => out.push_str(&format!("{month:02}")),
             'd' => out.push_str(&format!("{day:02}")),
             'e' => out.push_str(&format!("{day:2}")),
-            'b' => out.push_str(month_name(month, false)),
-            'B' => out.push_str(month_name(month, true)),
-            'a' => out.push_str(&WEEKDAY_NAMES[weekday][..3]),
+            'b' => out.push_str(abbreviation(month_name(month))),
+            'B' => out.push_str(month_name(month)),
+            'a' => out.push_str(abbreviation(WEEKDAY_NAMES[weekday])),
             'A' => out.push_str(WEEKDAY_NAMES[weekday]),
             'j' => out.push_str(&format!("{day_of_year:03}")),
             'q' => out.push_str(&format!("{}", (month - 1) / 3 + 1)),
@@ -535,24 +538,18 @@ pub(crate) fn format_axis_day(format: &str, days: i64) -> String {
                 "{:02}",
                 (day_of_year + 6 - monday_weekday as i64) / 7
             )),
-            // A tick is a whole day, so the time of day is midnight.
-            'H' => out.push_str("00"),
-            'k' => out.push_str(" 0"),
-            'I' | 'l' => out.push_str("12"),
-            'M' | 'S' => out.push_str("00"),
-            'L' => out.push_str("000"),
-            'f' => out.push_str("000000"),
-            'p' => out.push_str("AM"),
             'x' => out.push_str(&format!("{month}/{day}/{year}")),
-            'X' => out.push_str("12:00:00 AM"),
-            'c' => out.push_str(&format!("{month}/{day}/{year}, 12:00:00 AM")),
+            'c' => out.push_str(&format!("{month}/{day}/{year}, {MIDNIGHT}")),
             's' => out.push_str(&format!("{}", days * 86_400)),
             'Q' => out.push_str(&format!("{}", days * 86_400_000)),
             '%' => out.push('%'),
-            other => {
-                out.push('%');
-                out.push(other);
-            }
+            other => match midnight_field(other) {
+                Some(field) => out.push_str(field),
+                None => {
+                    out.push('%');
+                    out.push(other);
+                }
+            },
         }
     }
     out
