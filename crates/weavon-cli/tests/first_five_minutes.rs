@@ -67,13 +67,7 @@ impl Work {
         edit(&mut cmd);
         let mut child = cmd.spawn().expect("spawn weavon");
         if let Some(input) = stdin {
-            use std::io::Write as _;
-            child
-                .stdin
-                .take()
-                .unwrap()
-                .write_all(input.as_bytes())
-                .expect("write stdin");
+            write_stdin(child.stdin.take().unwrap(), input.as_bytes());
         }
         let output = child.wait_with_output().expect("wait for weavon");
         Run {
@@ -82,6 +76,11 @@ impl Work {
             stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
         }
     }
+}
+
+fn write_stdin(mut stdin: std::process::ChildStdin, input: &[u8]) {
+    use std::io::Write as _;
+    stdin.write_all(input).expect("write stdin");
 }
 
 impl Drop for Work {
@@ -794,6 +793,23 @@ fn version_formats_and_options_hints_preserve_compat_parity() {
         "{}",
         help.stdout
     );
+}
+
+/// `--from=bogus` exits before it reads standard input. On a loaded machine
+/// the write of `run_stdin` can come after that exit, as it does here.
+#[test]
+fn input_for_a_program_that_exits_first_is_not_an_error() {
+    let mut child = Command::new(WEAVON)
+        .arg("--from=bogus")
+        .env_remove("WEAVON_COMPAT")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("spawn weavon");
+    let stdin = child.stdin.take().expect("stdin is piped");
+    assert_eq!(child.wait().expect("wait for weavon").code(), Some(21));
+    write_stdin(stdin, b"# hi\n");
 }
 
 #[test]
