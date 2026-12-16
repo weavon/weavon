@@ -94,12 +94,12 @@ pub(crate) fn write_dict_capped<C: Cap>(
 ) -> Result<(), C::Exceeded> {
     out.extend_from_slice(b"<<");
     for (index, (key, value)) in dict.iter().enumerate() {
+        cap.check(out.len().saturating_add(name_len(key)).saturating_add(2))?;
         if index > 0 {
             out.push(b' ');
         }
         write_name(key, out);
         out.push(b' ');
-        cap.check(out.len())?;
         write_capped(value, out, cap)?;
     }
     out.extend_from_slice(b">>");
