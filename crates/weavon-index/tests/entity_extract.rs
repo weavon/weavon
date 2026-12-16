@@ -10,9 +10,10 @@
 mod common;
 
 use std::collections::BTreeMap;
+use std::time::{Duration, Instant};
 
-use common::build_index;
-use weavon_index::{CorpusIndex, EntityKind, IndexConfig, KeyMatch};
+use common::{SplitMix64, build_index};
+use weavon_index::{CorpusIndex, EntityKind, IndexConfig, KeyMatch, extract_entities};
 
 use EntityKind::{Amount, CrossReference as Ref, Date, DefinedTerm as Term, Party};
 
@@ -229,4 +230,159 @@ fn a_key_matches_exactly_or_as_a_prefix() {
         index.query_entities(Amount, "eur ", KeyMatch::Prefix).len(),
         3
     );
+}
+
+fn keys(text: &str) -> Vec<(EntityKind, String)> {
+    extract_entities(text)
+        .into_iter()
+        .map(|entity| (entity.kind, entity.key))
+        .collect()
+}
+
+fn has(text: &str, kind: EntityKind, key: &str) -> bool {
+    keys(text).contains(&(kind, key.to_owned()))
+}
+
+#[test]
+fn multibyte_text_at_each_window_edge_does_not_panic() {
+    for wide in ["é", "€", "𝄞"] {
+        let run = wide.repeat(200);
+        for shift in 0..4 {
+            let pad = "y".repeat(shift);
+            let lookback = format!("{run}{pad} hereinafter \"Term\" applies.");
+            assert!(has(&lookback, Term, "term"), "{wide} {shift}");
+            let lookahead = format!("(\"Buyer\"){} {run}", " ".repeat(shift));
+            assert!(has(&lookahead, Term, "buyer"), "{wide} {shift}");
+        }
+    }
+}
+
+#[test]
+fn random_text_never_panics_and_each_raw_text_is_its_span() {
+    const PIECES: [&str; 30] = [
+        "(",
+        ")",
+        "\"",
+        "\u{201C}",
+        "\u{201D}",
+        "hereinafter ",
+        " ",
+        "é",
+        "€",
+        "𝄞",
+        "between ",
+        "Acme ",
+        "$",
+        "-",
+        ".",
+        ",",
+        "1",
+        "USD",
+        "January",
+        "§",
+        "Section ",
+        "\u{A0}",
+        "\n",
+        " means ",
+        "2024-01-02",
+        "(the \"X\")",
+        "17",
+        ";",
+        "€-.5",
+        "Schedule ",
+    ];
+    let mut rng = SplitMix64::new(404);
+    for _ in 0..4_000 {
+        let text: String = (0..rng.below(160)).map(|_| *rng.pick(&PIECES)).collect();
+        for entity in extract_entities(&text) {
+            assert_eq!(
+                text.get(entity.span.clone()),
+                Some(entity.raw.as_str()),
+                "{text:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn amounts_keep_their_sign_and_a_leading_decimal_point() {
+    let cases = [
+        ("-100 USD", "usd -100", "-100 USD"),
+        (".50 USD", "usd 0.5", ".50 USD"),
+        ("-.50 USD", "usd -0.5", "-.50 USD"),
+        ("-$100", "usd -100", "-$100"),
+        ("$-100", "usd -100", "$-100"),
+        ("$.50", "usd 0.5", "$.50"),
+        ("USD -1,250.75", "usd -1250.75", "USD -1,250.75"),
+        ("a loss of -€2.5 million", "eur -2500000", "-€2.5 million"),
+        ("-0 USD", "usd 0", "-0 USD"),
+        ("pages 10-100 USD", "usd 100", "100 USD"),
+        ("item-$5", "usd 5", "$5"),
+    ];
+    for (text, key, raw) in cases {
+        let found: Vec<(String, String)> = extract_entities(text)
+            .into_iter()
+            .filter(|entity| entity.kind == Amount)
+            .map(|entity| (entity.key, entity.raw))
+            .collect();
+        assert_eq!(found, [(key.to_owned(), raw.to_owned())], "{text}");
+    }
+}
+
+#[test]
+fn dates_accept_any_horizontal_space_and_verbs_are_not_references() {
+    let date = |key: &str| vec![(Date, key.to_owned())];
+    assert_eq!(
+        keys("Signed on 17\u{A0}January\u{A0}2026."),
+        date("2026-01-17")
+    );
+    assert_eq!(
+        keys("Signed on January\u{202F}17,\u{2009}2026."),
+        date("2026-01-17")
+    );
+    let verbs = "We can schedule 3 meetings, exhibit 2 charts and annex 4 towns.";
+    assert!(keys(verbs).is_empty(), "{:?}", keys(verbs));
+    let refs = |wanted: &[&str]| -> Vec<(EntityKind, String)> {
+        wanted.iter().map(|key| (Ref, (*key).to_owned())).collect()
+    };
+    assert_eq!(
+        keys("See Schedule 3, clause 12.2, § 4.2 and §5(a)."),
+        refs(&["schedule 3", "clause 12.2", "section 4.2", "section 5(a)"])
+    );
+    assert_eq!(
+        keys("Under §§ 4.2 and 4.3 and Schedules B and C."),
+        refs(&["section 4.2", "section 4.3", "schedule b", "schedule c"])
+    );
+}
+
+fn extraction_time(repeated: &str) -> (usize, Duration) {
+    let start = Instant::now();
+    let found = extract_entities(repeated).len();
+    (found, start.elapsed())
+}
+
+#[test]
+fn extraction_time_grows_linearly_with_repeated_patterns() {
+    type Shape = (&'static str, fn(usize) -> String, usize);
+    let shapes: [Shape; 4] = [
+        ("unclosed quotes", |n| "\u{201C}a ".repeat(n), 0),
+        ("quoted parentheticals", |n| "(\"A\") ".repeat(n), 1),
+        ("party lists", |n| "between Acme (\"A\") ".repeat(n), 2),
+        ("amounts", |n| "$1 ".repeat(n), 1),
+    ];
+    for (name, make, per_repeat) in shapes {
+        let (small_found, small_time) = extraction_time(&make(6_000));
+        let (large_found, large_time) = extraction_time(&make(24_000));
+        assert_eq!(
+            (small_found, large_found),
+            (6_000 * per_repeat, 24_000 * per_repeat),
+            "{name}"
+        );
+        if std::env::var_os("WEAVON_TIMING").is_some() {
+            assert!(
+                large_time <= small_time * 8 + Duration::from_millis(20),
+                "{name}: {small_time:?} for 6,000 repeats, {large_time:?} for 24,000"
+            );
+        }
+    }
 }

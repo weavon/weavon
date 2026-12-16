@@ -62,6 +62,28 @@ pub enum IndexError {
     },
     /// A [`Corpus`](crate::Corpus) listed the same path two times.
     DuplicatePath(String),
+    /// The source span of a block ends before it starts.
+    InvalidSourceSpan {
+        /// The start of the span.
+        start: u64,
+        /// The end of the span.
+        end: u64,
+    },
+    /// The index was made with a different
+    /// [`IndexLimits::max_token_bytes`](crate::IndexLimits::max_token_bytes).
+    TokenLimitMismatch {
+        /// The token limit of the index.
+        index: u32,
+        /// The token limit that the caller gave.
+        given: u32,
+    },
+    /// A ranking parameter of a [`Bm25Params`](crate::Bm25Params) is out of range.
+    InvalidParameter {
+        /// The name of the parameter, for example `body_weight`.
+        name: &'static str,
+        /// The value.
+        value: f32,
+    },
 }
 
 impl fmt::Display for IndexError {
@@ -113,6 +135,17 @@ impl fmt::Display for IndexError {
                 write!(f, "The corpus could not read {path} ({message}).")
             }
             IndexError::DuplicatePath(path) => write!(f, "The corpus lists {path} two times."),
+            IndexError::InvalidSourceSpan { start, end } => write!(
+                f,
+                "The source span {start}..{end} of a block ends before it starts."
+            ),
+            IndexError::TokenLimitMismatch { index, given } => write!(
+                f,
+                "The index uses a token limit of {index} bytes, not {given}. Rebuild the index to change it."
+            ),
+            IndexError::InvalidParameter { name, value } => {
+                write!(f, "The ranking parameter {name} is out of range ({value}).")
+            }
         }
     }
 }

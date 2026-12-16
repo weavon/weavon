@@ -13,7 +13,9 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use common::build_index;
-use weavon_index::{BigramSegmenter, CorpusIndex, DictCjkSegmenter, IndexConfig, Interrupt, Query};
+use weavon_index::{
+    BigramSegmenter, CorpusIndex, DictCjkSegmenter, IndexConfig, IndexLimits, Interrupt, Query,
+};
 
 const WORDS: &str = "\
 # A word list of the test, with frequencies.
@@ -257,4 +259,30 @@ fn a_word_list_with_no_words_is_empty() {
     let dict = DictCjkSegmenter::from_utf8(b"# only a comment\n\nabc 5\n").unwrap();
     assert!(dict.is_empty());
     assert_eq!(dict.len(), 0);
+}
+
+#[test]
+fn a_query_word_longer_than_the_token_limit_still_finds_its_documents() {
+    let long = "北".repeat(22);
+    let dict = DictCjkSegmenter::from_utf8(format!("{long} 5\n").as_bytes()).unwrap();
+    let text = format!("长词\n他写了{long}。");
+    let texts = [("a.txt", text.as_str()), ("b.txt", "短词\n北京。")];
+    let narrow = IndexConfig {
+        limits: IndexLimits {
+            max_token_bytes: 4,
+            ..IndexLimits::default()
+        },
+        ..IndexConfig::default()
+    };
+    for (config, query) in [
+        (IndexConfig::new(Arc::new(dict)), long.as_str()),
+        (narrow, "他写"),
+    ] {
+        let index = build_index(&config, &texts);
+        let hits = index
+            .search(&Query::new(query), &Interrupt::none())
+            .unwrap();
+        let paths: Vec<&str> = hits.iter().map(|hit| hit.path).collect();
+        assert_eq!(paths, ["a.txt"], "{query}");
+    }
 }

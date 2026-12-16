@@ -469,8 +469,11 @@ mod tests {
             "red",
             " red apple ",
             "x red apple2",
+            "ba a a",
+            "b a a a",
+            "aa a",
         ];
-        for phrase in ["red apple", "red", "apple", "a red", "1 2"] {
+        for phrase in ["red apple", "red", "apple", "a red", "1 2", "a a"] {
             for text in texts {
                 assert_eq!(
                     ascii_holds(text.as_bytes(), phrase.as_bytes()),

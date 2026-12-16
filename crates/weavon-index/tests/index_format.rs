@@ -11,8 +11,8 @@ use common::{SplitMix64, build_index, source_document, synthetic_corpus};
 use weavon_core::CancelToken;
 use weavon_core::shared::{sha256, sha256_parts};
 use weavon_index::{
-    BlockKind, CorpusIndex, DictCjkSegmenter, EntityKind, FileStamp, IndexBuilder, IndexConfig,
-    IndexError, IndexLimits, Interrupt, KeyMatch, Query, QueryMode,
+    BlockKind, BlockLocator, CorpusIndex, DictCjkSegmenter, EntityKind, FileStamp, IndexBuilder,
+    IndexConfig, IndexError, IndexLimits, Interrupt, KeyMatch, Query, QueryMode, TextBlock,
 };
 
 const HEADER_LEN: usize = 56;
@@ -304,4 +304,139 @@ fn an_empty_index_is_valid() {
     assert!(index.is_empty());
     assert_eq!(index.term_count(), 0);
     assert_eq!(index.documents().len(), 0);
+}
+
+fn with_limits(limits: IndexLimits) -> IndexConfig {
+    IndexConfig {
+        limits,
+        ..IndexConfig::default()
+    }
+}
+
+#[test]
+fn open_checks_the_postings_and_text_limits() {
+    let bytes = encode(
+        &IndexConfig::default(),
+        &[("a.txt".to_owned(), "A\nalpha".to_owned())],
+    );
+    let open_with =
+        |limits: IndexLimits| CorpusIndex::open(&bytes, &with_limits(limits), &Interrupt::none());
+    let postings = |max_postings| IndexLimits {
+        max_postings,
+        ..IndexLimits::default()
+    };
+    let text = |max_text_bytes| IndexLimits {
+        max_text_bytes,
+        ..IndexLimits::default()
+    };
+    for (limits, name, value, max) in [
+        (postings(0), "max_postings", 2, 0),
+        (postings(1), "max_postings", 2, 1),
+        (text(0), "max_text_bytes", 1, 0),
+        (text(5), "max_text_bytes", 6, 5),
+    ] {
+        match open_with(limits) {
+            Err(IndexError::LimitExceeded {
+                limit,
+                value: found,
+                max: limit_max,
+            }) => assert_eq!((limit, found, limit_max), (name, value, max)),
+            other => panic!("{name} {max} gave {other:?}"),
+        }
+    }
+    assert_eq!(open_with(postings(2)).unwrap().len(), 1);
+    assert_eq!(open_with(text(6)).unwrap().len(), 1);
+}
+
+#[test]
+fn the_segmenter_is_checked_before_the_tables_are_read() {
+    let bytes = encode(&IndexConfig::default(), &small_corpus());
+    let dict = DictCjkSegmenter::from_utf8("合同 10\n".as_bytes()).unwrap();
+    let config = IndexConfig {
+        limits: IndexLimits {
+            max_documents: 0,
+            max_terms: 0,
+            max_postings: 0,
+            ..IndexLimits::default()
+        },
+        ..IndexConfig::new(Arc::new(dict))
+    };
+    assert!(matches!(
+        CorpusIndex::open(&bytes, &config, &Interrupt::none()),
+        Err(IndexError::SegmenterMismatch { .. })
+    ));
+}
+
+#[test]
+fn a_file_opens_only_with_its_own_token_limit() {
+    let narrow = with_limits(IndexLimits {
+        max_token_bytes: 4,
+        ..IndexLimits::default()
+    });
+    let bytes = encode(&narrow, &tiny_corpus());
+    match open(&bytes) {
+        Err(IndexError::TokenLimitMismatch { index, given }) => assert_eq!((index, given), (4, 64)),
+        other => panic!("{other:?}"),
+    }
+    let index = CorpusIndex::open(&bytes, &narrow, &Interrupt::none()).unwrap();
+    assert!(matches!(
+        index.update(&mut common::MemCorpus::default(), &Interrupt::none()),
+        Ok((_, _))
+    ));
+}
+
+#[test]
+fn the_entity_limit_holds_while_documents_are_added() {
+    let mut builder = IndexBuilder::new(with_limits(IndexLimits {
+        max_entities: 3,
+        ..IndexLimits::default()
+    }));
+    builder
+        .insert(source_document("a.txt", "A\nPay $1 and $2."))
+        .unwrap();
+    match builder.insert(source_document("b.txt", "B\nPay $3 and $4.")) {
+        Err(IndexError::LimitExceeded { limit, value, max }) => {
+            assert_eq!((limit, value, max), ("max_entities", 4, 3))
+        }
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(builder.len(), 1);
+    builder
+        .insert(source_document("a.txt", "A\nPay $1."))
+        .unwrap();
+    builder
+        .insert(source_document("b.txt", "B\nPay $3 and $4."))
+        .unwrap();
+    assert!(builder.remove(&weavon_index::DocPath::new("a.txt").unwrap()));
+    builder
+        .insert(source_document("c.txt", "C\nPay $5."))
+        .unwrap();
+    let index = builder.build(&Interrupt::none()).unwrap();
+    assert_eq!(
+        index
+            .query_entities(EntityKind::Amount, "usd ", KeyMatch::Prefix)
+            .len(),
+        3
+    );
+}
+
+#[test]
+fn a_block_span_that_ends_before_it_starts_is_refused() {
+    let mut document = source_document("a.txt", "A\nalpha");
+    document.text.blocks.push(TextBlock {
+        kind: BlockKind::Body,
+        locator: BlockLocator::new("b9").unwrap(),
+        text: "beta".to_owned(),
+        source_span: Some(std::ops::Range { start: 2, end: 1 }),
+    });
+    let mut builder = IndexBuilder::new(IndexConfig::default());
+    match builder.insert(document) {
+        Err(IndexError::InvalidSourceSpan { start, end }) => assert_eq!((start, end), (2, 1)),
+        other => panic!("{other:?}"),
+    }
+    assert!(builder.is_empty());
+    let mut empty = source_document("b.txt", "B\nbeta");
+    empty.text.blocks[0].source_span = Some(7..7);
+    builder.insert(empty).unwrap();
+    assert!(builder.build(&Interrupt::none()).is_ok());
 }

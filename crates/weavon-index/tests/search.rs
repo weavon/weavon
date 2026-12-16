@@ -8,7 +8,8 @@ mod common;
 use common::build_index;
 use weavon_core::CancelToken;
 use weavon_index::{
-    CorpusIndex, IndexConfig, IndexError, IndexLimits, Interrupt, Query, QueryMode, SearchHit,
+    Bm25Params, CorpusIndex, IndexConfig, IndexError, IndexLimits, Interrupt, Query, QueryMode,
+    SearchHit,
 };
 
 fn paths<'a>(hits: &[SearchHit<'a>]) -> Vec<&'a str> {
@@ -293,4 +294,114 @@ fn a_cancelled_token_stops_a_search() {
         index.search(&Query::new("words"), &interrupt),
         Err(IndexError::Cancelled)
     ));
+}
+
+#[test]
+fn a_phrase_after_a_rejected_partial_match_still_counts() {
+    let index = build_index(
+        &IndexConfig::default(),
+        &[("a.txt", "T\né ba a a"), ("b.txt", "T\nba a a")],
+    );
+    let hits = search(&index, "a a");
+    assert_eq!(paths(&hits), ["b.txt", "a.txt"]);
+    assert!(hits.iter().all(|hit| hit.phrase), "{hits:?}");
+}
+
+#[test]
+fn ranking_parameters_out_of_range_are_refused() {
+    let index = build_index(
+        &IndexConfig::default(),
+        &[("a.txt", "T\nred apple"), ("b.txt", "T\napple red")],
+    );
+    let defaults = Bm25Params::default();
+    let cases = [
+        (
+            "k1",
+            Bm25Params {
+                k1: -0.1,
+                ..defaults
+            },
+        ),
+        (
+            "k1",
+            Bm25Params {
+                k1: f32::NAN,
+                ..defaults
+            },
+        ),
+        ("b", Bm25Params { b: 1.5, ..defaults }),
+        (
+            "b",
+            Bm25Params {
+                b: -0.5,
+                ..defaults
+            },
+        ),
+        (
+            "title_weight",
+            Bm25Params {
+                title_weight: f32::INFINITY,
+                ..defaults
+            },
+        ),
+        (
+            "heading_weight",
+            Bm25Params {
+                heading_weight: -1.0,
+                ..defaults
+            },
+        ),
+        (
+            "body_weight",
+            Bm25Params {
+                body_weight: -0.1,
+                ..defaults
+            },
+        ),
+        (
+            "phrase_boost",
+            Bm25Params {
+                phrase_boost: -0.5,
+                ..defaults
+            },
+        ),
+        (
+            "phrase_boost",
+            Bm25Params {
+                phrase_boost: f32::NAN,
+                ..defaults
+            },
+        ),
+    ];
+    for (name, params) in cases {
+        let query = Query {
+            limit: 1,
+            params,
+            ..Query::new("apple red")
+        };
+        match index.search(&query, &Interrupt::none()) {
+            Err(IndexError::InvalidParameter { name: found, .. }) => assert_eq!(found, name),
+            other => panic!("{name} gave {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn zero_weights_and_zero_saturation_give_finite_scores() {
+    let index = build_index(
+        &IndexConfig::default(),
+        &[("a.txt", "apple\nother words"), ("b.txt", "T\napple")],
+    );
+    let query = Query {
+        mode: QueryMode::Any,
+        params: Bm25Params {
+            k1: 0.0,
+            title_weight: 0.0,
+            ..Bm25Params::default()
+        },
+        ..Query::new("apple")
+    };
+    let hits = index.search(&query, &Interrupt::none()).unwrap();
+    assert_eq!(paths(&hits), ["b.txt", "a.txt"]);
+    assert!(hits[0].score > 0.0 && hits[1].score == 0.0, "{hits:?}");
 }
