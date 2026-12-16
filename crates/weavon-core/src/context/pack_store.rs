@@ -456,6 +456,10 @@ mod tests {
     };
 
     const WAIT: Duration = Duration::from_secs(20);
+    #[cfg(unix)]
+    const INDEX_FILES: &[&str] = &["index.signed"];
+    #[cfg(windows)]
+    const INDEX_FILES: &[&str] = &["index.lock", "index.signed"];
 
     fn file_names(dir: &Path) -> Vec<String> {
         let mut names: Vec<String> = std::fs::read_dir(dir)
@@ -532,7 +536,7 @@ mod tests {
         std::fs::write(dir.join("index.signed.tmp"), b"stale").unwrap();
         assert_eq!(three.accept(&store).unwrap(), 3);
         assert_eq!(kept(), three.kept_bytes());
-        assert_eq!(file_names(&dir), ["index.signed"]);
+        assert_eq!(file_names(&dir), INDEX_FILES);
 
         let mut tampered = three.kept_bytes();
         *tampered.last_mut().unwrap() ^= 1;
@@ -559,7 +563,7 @@ mod tests {
             first.kept_bytes()
         );
         assert_eq!(first.accept(&store).unwrap(), 2);
-        assert_eq!(file_names(&dir), ["index.signed"]);
+        assert_eq!(file_names(&dir), INDEX_FILES);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -623,7 +627,7 @@ mod tests {
             std::fs::read(dir.join("index.signed")).unwrap(),
             three.kept_bytes()
         );
-        assert_eq!(file_names(&dir), ["index.signed"]);
+        assert_eq!(file_names(&dir), INDEX_FILES);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -643,7 +647,7 @@ mod tests {
             std::fs::read(dir.join("index.signed")).unwrap(),
             two.kept_bytes()
         );
-        assert_eq!(file_names(&dir), ["index.signed"]);
+        assert_eq!(file_names(&dir), INDEX_FILES);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
