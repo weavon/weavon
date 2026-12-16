@@ -166,3 +166,21 @@ fn two_columns_of_prose_are_columns_and_not_a_table() {
     );
     assert_eq!(texts(&understood), [left.join(" "), right.join(" ")]);
 }
+
+#[test]
+fn a_ruled_table_box_holds_cell_text_that_crosses_the_grid_edge() {
+    let mut page = page(1);
+    for y in [100.0, 120.0, 140.0, 160.0] {
+        rule(&mut page, 72.0, y, 400.0, y);
+    }
+    for x in [72.0, 200.0, 300.0, 400.0] {
+        rule(&mut page, x, 100.0, x, 160.0);
+    }
+    cells(&mut page, 64.0, [296.0, 396.0], 114.0);
+
+    let understood = understand(&page, None);
+
+    let (table, bbox) = only_table(&understood);
+    assert_fruit_table(table);
+    assert_eq!(bbox, Rect::new(64.0, 100.0, 400.0, 160.0).unwrap());
+}

@@ -7,7 +7,7 @@ use weavon_pages::{Color, Page, PageItem, PathOp, Point, Rect, VectorPath};
 use crate::inlines::{Bold, Lexicon, paragraph_inlines};
 use crate::layout::{Element, Strip};
 use crate::lists::is_bare_marker;
-use crate::runs::{TextRun, union_all};
+use crate::runs::{TextRun, union, union_all};
 use crate::segments::{TextLine, cluster_lines};
 
 const THIN: f32 = 2.0;
@@ -263,6 +263,11 @@ fn grid_table<'p>(
     bbox: Rect,
     cells: Vec<Vec<Vec<TextRun<'p>>>>,
 ) -> Result<TableModel<'p>> {
+    let bbox = cells
+        .iter()
+        .flatten()
+        .flatten()
+        .try_fold(bbox, |bbox, run| union(bbox, run.bbox))?;
     let columns = grid.xs.len() - 1;
     let rows = cells
         .into_iter()
