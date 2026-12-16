@@ -66,7 +66,7 @@ fn mail(message: &Message) -> Result<Mail, MailError> {
         body,
         attachments: Vec::new(),
     };
-    for part in message.attachments() {
+    for part in message.parts().iter().filter(|part| part.is_attachment()) {
         let content_type = &part.content_type;
         mail.add_attachment(Attachment {
             name: part
