@@ -71,6 +71,45 @@ impl TextRun<'_> {
     pub(crate) fn is_rtl(&self) -> bool {
         self.direction == WritingDirection::HorizontalRtl
     }
+
+    pub(crate) fn is_vertical(&self) -> bool {
+        matches!(
+            self.direction,
+            WritingDirection::VerticalRl | WritingDirection::VerticalLr
+        )
+    }
+
+    pub(crate) fn into_line_frame(self) -> Result<Self> {
+        let bbox = into_line_frame(self.direction, self.bbox)?;
+        Ok(Self {
+            bbox,
+            baseline: bbox.y1() - DESCENT_RATIO * self.size,
+            direction: WritingDirection::HorizontalLtr,
+            ..self
+        })
+    }
+}
+
+pub(crate) fn into_line_frame(direction: WritingDirection, rect: Rect) -> Result<Rect> {
+    let turned = match direction {
+        WritingDirection::VerticalRl => Rect::new(rect.y0(), -rect.x1(), rect.y1(), -rect.x0()),
+        WritingDirection::VerticalLr => Rect::new(rect.y0(), rect.x0(), rect.y1(), rect.x1()),
+        _ => Some(rect),
+    };
+    turned.ok_or_else(too_large)
+}
+
+pub(crate) fn from_line_frame(direction: WritingDirection, rect: Rect) -> Result<Rect> {
+    let turned = match direction {
+        WritingDirection::VerticalRl => Rect::new(-rect.y1(), rect.x0(), -rect.y0(), rect.x1()),
+        WritingDirection::VerticalLr => Rect::new(rect.y0(), rect.x0(), rect.y1(), rect.x1()),
+        _ => Some(rect),
+    };
+    turned.ok_or_else(too_large)
+}
+
+fn too_large() -> Error {
+    Error::Parse("the box of a block is too large for an f32".into())
 }
 
 pub(crate) fn text_runs(page: &Page) -> Vec<TextRun<'_>> {
@@ -89,10 +128,6 @@ fn text_run(run: &GlyphRun) -> Option<TextRun<'_>> {
         return None;
     }
     let [a, b, ..] = run.transform.coefficients();
-    let horizontal = matches!(
-        run.direction,
-        WritingDirection::HorizontalLtr | WritingDirection::HorizontalRtl
-    );
     let baseline = run.glyphs.first().map_or_else(
         || run.bbox.y1() - DESCENT_RATIO * size,
         |glyph| glyph.origin.y(),
@@ -104,7 +139,7 @@ fn text_run(run: &GlyphRun) -> Option<TextRun<'_>> {
         baseline,
         style: FontStyle::of_font(&run.font),
         direction: run.direction,
-        upright: horizontal && b.abs() <= a * MAX_UPRIGHT_SLOPE,
+        upright: b.abs() <= a * MAX_UPRIGHT_SLOPE,
     })
 }
 
@@ -128,8 +163,7 @@ pub(crate) fn modal_size<'a, 'p: 'a>(
 }
 
 pub(crate) fn union(a: Rect, b: Rect) -> Result<Rect> {
-    a.union(b)
-        .ok_or_else(|| Error::Parse("the box of a block is too large for an f32".into()))
+    a.union(b).ok_or_else(too_large)
 }
 
 pub(crate) fn union_all(rects: impl IntoIterator<Item = Rect>) -> Result<Option<Rect>> {

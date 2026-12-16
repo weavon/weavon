@@ -10,6 +10,8 @@
 //!   margin bands.
 //! - It finds ruled tables from the vector rules of the page, and
 //!   borderless tables from cells that align in columns.
+//! - It reads vertical text top to bottom in each line, and its lines
+//!   right to left or left to right as their writing direction tells.
 //! - It puts the page in reading order with a recursive XY cut, so a page
 //!   with one, two or three columns and full-width elements above or below
 //!   them reads column by column.
@@ -73,12 +75,13 @@ mod tests;
 
 use weavon_ast::{Attr, Block, Pandoc};
 use weavon_core::{Context, Result};
-use weavon_pages::{DocumentSummary, Page, PageNumber, Rect, SummaryLimits};
+use weavon_pages::{DocumentSummary, Page, PageNumber, Rect, SummaryLimits, WritingDirection};
 
 use crate::flow::{Draft, PageFacts};
 use crate::inlines::{Bold, Lexicon, paragraph_inlines};
 use crate::layout::Element;
 use crate::margins::{Band, MarginLine};
+use crate::runs::TextRun;
 use crate::tables::CellBudget;
 
 const FALLBACK_BODY_SIZE: f32 = 10.0;
@@ -267,12 +270,13 @@ fn analyse_page(
     context.check_deadline()?;
     let (_, height) = page.boxes.display_size();
     let split = margins::split(runs::text_runs(page), height, summary, options, context)?;
-    let body: Vec<_> = split.body.into_iter().filter(|run| run.upright).collect();
+    let upright: Vec<_> = split.body.into_iter().filter(|run| run.upright).collect();
     let body_font_size = summary
         .and_then(DocumentSummary::dominant_body_font_size)
-        .or_else(|| runs::modal_size(&body));
+        .or_else(|| runs::modal_size(&upright));
     let em = body_font_size.unwrap_or(FALLBACK_BODY_SIZE);
-    let lexicon = Lexicon::new(&body);
+    let lexicon = Lexicon::new(&upright);
+    let (vertical, body): (Vec<_>, Vec<_>) = upright.into_iter().partition(TextRun::is_vertical);
     let (grid_tables, free) = tables::ruled(page, body, budget, context)?;
     context.check_deadline()?;
     let elements = segments::segments(free)?
@@ -293,10 +297,18 @@ fn analyse_page(
             .max(1),
         context,
     };
-    let mut drafts = Vec::new();
-    for flow in layout::reading_order(elements, em, context, budget)? {
-        context.check_deadline()?;
-        drafts.extend(flow::blocks(flow, &facts)?);
+    let mut drafts = flow_drafts(elements, &facts, budget)?;
+    for direction in [WritingDirection::VerticalRl, WritingDirection::VerticalLr] {
+        let lines = vertical_drafts(&vertical, direction, &facts, budget)?;
+        let top = lines
+            .iter()
+            .map(|draft| draft.bbox.y0())
+            .fold(f32::INFINITY, f32::min);
+        let at = drafts
+            .iter()
+            .position(|draft| draft.bbox.y0() >= top)
+            .unwrap_or(drafts.len());
+        drafts.splice(at..at, lines);
     }
     let drafts = figures::attach_captions(drafts, em)?;
     let (headers, footers): (Vec<_>, Vec<_>) = if options.keep_headers_footers {
@@ -328,6 +340,41 @@ fn analyse_page(
         body_font_size,
         blocks,
     })
+}
+
+fn flow_drafts(
+    elements: Vec<Element<'_>>,
+    facts: &PageFacts<'_>,
+    budget: &mut CellBudget,
+) -> Result<Vec<Draft>> {
+    let mut drafts = Vec::new();
+    for flow in layout::reading_order(elements, facts.body, facts.context, budget)? {
+        facts.context.check_deadline()?;
+        drafts.extend(flow::blocks(flow, facts)?);
+    }
+    Ok(drafts)
+}
+
+fn vertical_drafts(
+    vertical: &[TextRun<'_>],
+    direction: WritingDirection,
+    facts: &PageFacts<'_>,
+    budget: &mut CellBudget,
+) -> Result<Vec<Draft>> {
+    let turned = vertical
+        .iter()
+        .filter(|run| run.direction == direction)
+        .map(|run| run.into_line_frame())
+        .collect::<Result<Vec<_>>>()?;
+    let elements = segments::segments(turned)?
+        .into_iter()
+        .map(Element::Text)
+        .collect();
+    let mut drafts = flow_drafts(elements, facts, budget)?;
+    for draft in &mut drafts {
+        draft.bbox = runs::from_line_frame(direction, draft.bbox)?;
+    }
+    Ok(drafts)
 }
 
 fn running_draft(margin: MarginLine<'_>, lexicon: &Lexicon) -> Draft {

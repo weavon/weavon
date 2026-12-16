@@ -74,7 +74,13 @@ impl<'p> TextLine<'p> {
     pub(crate) fn words(&self) -> usize {
         self.runs
             .iter()
-            .map(|run| run.text.split_whitespace().count())
+            .flat_map(|run| run.text.split_whitespace())
+            .map(|word| {
+                word.chars()
+                    .filter(|&c| is_unspaced_script(c))
+                    .count()
+                    .max(1)
+            })
             .sum()
     }
 
@@ -173,4 +179,22 @@ pub(crate) fn segments(runs: Vec<TextRun<'_>>) -> Result<Vec<TextLine<'_>>> {
         .flat_map(split_at_gaps)
         .filter_map(|piece| TextLine::new(piece).transpose())
         .collect()
+}
+
+pub(crate) fn is_unspaced_script(c: char) -> bool {
+    matches!(
+        c,
+        '\u{2E80}'..='\u{2FDF}'
+            | '\u{2FF0}'..='\u{303F}'
+            | '\u{3040}'..='\u{312F}'
+            | '\u{3190}'..='\u{4DBF}'
+            | '\u{4E00}'..='\u{9FFF}'
+            | '\u{F900}'..='\u{FAFF}'
+            | '\u{FE10}'..='\u{FE1F}'
+            | '\u{FE30}'..='\u{FE4F}'
+            | '\u{FF00}'..='\u{FF9F}'
+            | '\u{FFE0}'..='\u{FFE6}'
+            | '\u{1B000}'..='\u{1B16F}'
+            | '\u{20000}'..='\u{3134F}'
+    )
 }
