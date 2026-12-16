@@ -171,16 +171,19 @@ pub(crate) fn render_gantt(
 }
 
 /// Reads a `dateFormat` value: `YYYY`, `MM` (or `M`) and `DD` (or `D`) in
-/// any order, separated by `-`, `/` or `.`, with an optional `HH:mm`.
-/// Any other token is an error, so a format never silently changes the
-/// order of the fields.
+/// any order, separated by `-`, `/` or `.`, then an optional `HH:mm` or
+/// `HH:mm:ss` after a space or a `T`. Any other token is an error, so a
+/// format never silently changes the order of the fields.
 fn parse_date_format(fmt: &str) -> crate::StrResult<DateOrder> {
     let unsupported = || {
-        format!("the dateFormat '{fmt}' is not supported: use YYYY, MM and DD in any order").into()
+        format!(
+            "the dateFormat '{fmt}' is not YYYY, MM and DD in any order with an optional HH:mm or HH:mm:ss"
+        )
+        .into()
     };
     let fmt = fmt.trim();
-    let date = match fmt.split_once(' ') {
-        Some((date, "HH:mm")) => date,
+    let date = match fmt.split_once([' ', 'T']) {
+        Some((date, "HH:mm" | "HH:mm:ss")) => date,
         Some(_) => return Err(unsupported()),
         None => fmt,
     };
