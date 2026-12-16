@@ -1,6 +1,5 @@
 //! The parts are at the top of the archive, or in one folder such as
-//! `Report.pages/` when a program zipped the document bundle. Other files
-//! next to the folder do not change the parts.
+//! `Report.pages/` when a program zipped the document bundle.
 
 use weavon_plugin_sdk::{Failure, Input};
 
@@ -73,10 +72,7 @@ fn relative<'n>(name: &'n str, root: &str) -> Option<&'n str> {
     normal.then_some(rest)
 }
 
-/// Returns the folder of the document bundle. It is the one folder with a
-/// part in `MARKERS`, and a folder inside it does not count. With no such
-/// folder, it is the top, or the one folder of each name.
-fn root_of<'n>(names: &[&'n str]) -> Result<&'n str, Failure> {
+fn marked_root<'n>(names: &[&'n str]) -> Result<Option<&'n str>, Failure> {
     let mut roots: Vec<&str> = names
         .iter()
         .filter(|name| relative(name, "").is_some())
@@ -85,28 +81,30 @@ fn root_of<'n>(names: &[&'n str]) -> Result<&'n str, Failure> {
         .collect();
     roots.sort_unstable();
     roots.dedup();
-    let mut outer = roots.iter().filter(|root| {
+    let mut outer = roots.iter().copied().filter(|root| {
         !roots
             .iter()
             .any(|other| other.len() < root.len() && root.starts_with(*other))
     });
     match (outer.next(), outer.next()) {
-        (Some(root), None) => return Ok(root),
-        (Some(_), Some(_)) => return Err(Failure::Malformed),
-        (None, _) => {}
+        (Some(_), Some(_)) => Err(Failure::Malformed),
+        (root, _) => Ok(root),
     }
+}
+
+fn fallback_root<'n>(names: &[&'n str]) -> &'n str {
     if names
         .iter()
         .any(|name| relative(name, "").and_then(Part::of).is_some())
     {
-        return Ok("");
+        return "";
     }
     let Some(first) = names.first() else {
-        return Ok("");
+        return "";
     };
     let folder = first.split_inclusive('/').next().unwrap_or_default();
     let shared = folder.ends_with('/') && names.iter().all(|name| name.starts_with(folder));
-    Ok(if shared { folder } else { "" })
+    if shared { folder } else { "" }
 }
 
 #[derive(Debug)]
@@ -132,7 +130,8 @@ impl<'i> Package<'i> {
             .filter(|(name, _)| !name.ends_with('/') && !name.starts_with(MAC_METADATA))
             .collect();
         names.sort_unstable();
-        let root = root_of(&names.iter().map(|(name, _)| *name).collect::<Vec<_>>())?;
+        let paths: Vec<&str> = names.iter().map(|(name, _)| *name).collect();
+        let root = marked_root(&paths)?.unwrap_or_else(|| fallback_root(&paths));
         let entries = names
             .iter()
             .filter_map(|(name, archive_index)| {
@@ -155,7 +154,6 @@ impl<'i> Package<'i> {
         self.entries.iter().position(|entry| entry.part == part)
     }
 
-    /// Reads entry `index` when it has at most `cap` bytes.
     pub(crate) fn read(&mut self, index: usize, cap: u64) -> Result<Vec<u8>, Failure> {
         let entry = self.entries.get(index).ok_or(Failure::Malformed)?;
         self.archive.read(entry.archive_index, cap)

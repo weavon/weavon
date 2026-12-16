@@ -32,7 +32,8 @@ use package::{Package, Part};
 use render::DocumentWriter;
 use store::Store;
 
-const MAX_INPUT_BYTES: u64 = 4 << 30;
+/// The size in bytes of the largest package that the plugin reads.
+pub const MAX_INPUT_BYTES: u64 = 4 << 30;
 const MAX_ENTRIES: usize = 4_096;
 const MAX_DIRECTORY_BYTES: u64 = 2 << 20;
 const MAX_ENTRY_BYTES: u64 = 8 << 20;

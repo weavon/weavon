@@ -2,7 +2,7 @@
 //! reader refuses the deprecated group wire types 3 and 4.
 //!
 //! A message field can occur more than once. The occurrences merge in
-//! order: a later scalar replaces an earlier one, a repeated field joins its
+//! order. A later scalar replaces an earlier one, a repeated field joins its
 //! values, and a message field merges again.
 
 use std::rc::Rc;
@@ -78,8 +78,6 @@ impl<'a> Value<'a> {
     }
 }
 
-/// The bytes of a message, or the bytes of each occurrence of a message
-/// field, in order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Message<'a> {
     One(&'a [u8]),

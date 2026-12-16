@@ -122,8 +122,6 @@ impl Char {
     }
 }
 
-/// Gives the inlines of `text` to `emit` in runs below `MAX_INLINES`. A run
-/// ends before a word.
 pub(crate) fn inline_runs(
     text: &str,
     mut emit: impl FnMut(Vec<Inline>) -> Result<(), Failure>,
@@ -145,8 +143,6 @@ pub(crate) fn inline_runs(
     if rest.is_empty() { Ok(()) } else { emit(rest) }
 }
 
-/// Returns the inlines of `text`, or [`Failure::Limit`] when they need more
-/// than one run of [`inline_runs`].
 pub(crate) fn inlines(text: &str) -> Result<Vec<Inline>, Failure> {
     let mut inlines = Vec::new();
     inline_runs(text, |run| {

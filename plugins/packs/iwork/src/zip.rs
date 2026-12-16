@@ -1,12 +1,3 @@
-//! A ZIP archive (APPNOTE 6.3.10) that the plugin reads at offsets of the
-//! input. The plugin reads the end records, the central directory, and each
-//! entry that it needs, so its memory does not depend on the size of the
-//! archive.
-//!
-//! The sizes, the CRC-32, and the offset of an entry come from its central
-//! header, or from the ZIP64 extra field (header ID 1) when the central
-//! header holds `0xFFFFFFFF`. The local header gives the start of the data.
-
 use flate2::{Crc, Decompress, FlushDecompress, Status};
 use weavon_plugin_sdk::{Error, Failure, Input, MAX_READ};
 
@@ -27,7 +18,6 @@ const WIDE: u64 = 0xFFFF_FFFF;
 const ENCRYPTED: u16 = 1;
 const STORED: u16 = 0;
 const DEFLATED: u16 = 8;
-/// An entry up to this size has no ratio check.
 const RATIO_MIN_BYTES: u64 = 1 << 20;
 
 fn read_failure(error: Error) -> Failure {
@@ -42,7 +32,6 @@ fn read(input: &Input, offset: u64, len: u64, cap: u64) -> Result<Vec<u8>, Failu
     input.read_slice_at(offset, len, cap).map_err(read_failure)
 }
 
-/// A little-endian cursor over the bytes of one record.
 struct Record<'b> {
     bytes: &'b [u8],
 }
@@ -86,8 +75,7 @@ struct Directory {
     offset: u64,
     size: u64,
     count: u64,
-    /// The offset of the first end record. The directory ends before it.
-    end: u64,
+    end_records: u64,
 }
 
 fn directory(input: &Input) -> Result<Directory, Failure> {
@@ -123,7 +111,7 @@ fn directory(input: &Input) -> Result<Directory, Failure> {
             offset: offset.into(),
             size: size.into(),
             count: count.into(),
-            end: end_offset,
+            end_records: end_offset,
         }
     };
     if directory.count > MAX_ENTRIES as u64 || directory.size > MAX_DIRECTORY_BYTES {
@@ -132,7 +120,7 @@ fn directory(input: &Input) -> Result<Directory, Failure> {
     if directory
         .offset
         .checked_add(directory.size)
-        .is_none_or(|end| end > directory.end)
+        .is_none_or(|end| end > directory.end_records)
     {
         return Err(Failure::Malformed);
     }
@@ -164,7 +152,7 @@ fn zip64_directory(input: &Input, end_offset: u64) -> Result<Directory, Failure>
         offset,
         size,
         count,
-        end: record,
+        end_records: record,
     })
 }
 
@@ -269,14 +257,10 @@ impl<'i> Archive<'i> {
         })
     }
 
-    /// Returns the entries with a UTF-8 name, in the order of the central
-    /// directory.
     pub(crate) fn entries(&self) -> &[Entry] {
         &self.entries
     }
 
-    /// Reads entry `index` when its size after decompression is at most
-    /// `cap`, `MAX_ENTRY_BYTES`, and the rest of `MAX_INFLATED_BYTES`.
     pub(crate) fn read(&mut self, index: usize, cap: u64) -> Result<Vec<u8>, Failure> {
         let entry = self.entries.get(index).ok_or(Failure::Malformed)?;
         let location = entry.location;
@@ -315,7 +299,6 @@ impl<'i> Archive<'i> {
         Ok(data)
     }
 
-    /// Returns the offset of the data of `entry`, after its local header.
     fn data_start(&self, entry: &Entry) -> Result<u64, Failure> {
         let name = entry.name.as_bytes();
         let header_len = LOCAL_LEN + name.len() as u64;
@@ -335,11 +318,8 @@ impl<'i> Archive<'i> {
     }
 }
 
-/// Inflates the raw Deflate stream from `offset` to `end` into `size`
-/// bytes. The output has room for one more byte, so a stream that gives
-/// more than `size` bytes stops without progress.
 fn inflate(input: &Input, mut offset: u64, end: u64, size: u64) -> Result<Vec<u8>, Failure> {
-    let room = usize::try_from(size + 1).map_err(|_| Failure::Limit)?;
+    let room = usize::try_from(size).map_err(|_| Failure::Limit)?;
     let mut out = Vec::with_capacity(room);
     let mut inflater = Decompress::new(false);
     let mut chunk = vec![0; (end - offset).min(MAX_READ as u64) as usize];

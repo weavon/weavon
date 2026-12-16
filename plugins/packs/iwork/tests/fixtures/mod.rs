@@ -675,8 +675,6 @@ pub(crate) fn legacy_pages() -> Vec<u8> {
     legacy_package(LEGACY_PAGES_XML.as_bytes())
 }
 
-/// Returns `text` in UTF-16 with a byte order mark, little-endian or
-/// big-endian.
 pub(crate) fn utf16(text: &str, little_endian: bool) -> Vec<u8> {
     let mut out = if little_endian {
         vec![0xFF, 0xFE]
@@ -693,8 +691,6 @@ pub(crate) fn utf16(text: &str, little_endian: bool) -> Vec<u8> {
     out
 }
 
-/// A Numbers package with one sheet and one table of one row, with the
-/// cells `cells` and the strings `strings`.
 pub(crate) fn numbers_with_row(cells: &[CellValue], strings: &[(u64, &str)]) -> Vec<u8> {
     let row: Vec<Option<CellValue>> = cells.iter().copied().map(Some).collect();
     let document = iwa(&[
@@ -718,9 +714,6 @@ pub(crate) fn numbers_with_row(cells: &[CellValue], strings: &[(u64, &str)]) -> 
     zip(&[("Index/Document.iwa", &document)])
 }
 
-/// A Pages package with one table. The table model has its data store
-/// (field 4) in two parts: the first has one tile, and the second has the
-/// strings and one more tile. Protocol Buffers merges the two parts.
 pub(crate) fn pages_with_split_table() -> Vec<u8> {
     let tiles =
         |tile: u64| Proto::default().message(1, Proto::default().uint(1, 0).reference(2, tile));
@@ -753,8 +746,6 @@ pub(crate) fn pages_with_split_table() -> Vec<u8> {
     pages_with_document(&document)
 }
 
-/// A Keynote package with the slides `slides`, in order. A slide is its
-/// body text, or `None` for a slide with no text.
 pub(crate) fn keynote_with_slides(slides: &[Option<&str>], preview: bool) -> Vec<u8> {
     let mut document = vec![object(1, KN_DOCUMENT, Proto::default(), &[])];
     let mut files = Vec::new();
@@ -783,8 +774,6 @@ pub(crate) fn keynote_with_slides(slides: &[Option<&str>], preview: bool) -> Vec
     zip(&named)
 }
 
-/// A ZIP archive of stored entries. The last entry, `Data/padding.bin`, is
-/// `zeros` zero bytes, which the layout does not keep in memory.
 pub(crate) struct Layout {
     pub(crate) head: Vec<u8>,
     pub(crate) zeros: u64,
@@ -796,7 +785,6 @@ impl Layout {
         self.head.len() as u64 + self.zeros + self.tail.len() as u64
     }
 
-    /// Copies the bytes from `offset` into `buf`, and returns their number.
     pub(crate) fn read_at(&self, offset: u64, buf: &mut [u8]) -> usize {
         let zeros_start = self.head.len() as u64;
         let tail_start = zeros_start + self.zeros;
@@ -843,8 +831,6 @@ fn crc32(data: &[u8]) -> u32 {
     crc.sum()
 }
 
-/// Returns the CRC-32 of `len` zero bytes, from the CRC-32 of each power of
-/// two in `len`.
 fn zeros_crc32(mut len: u64) -> u32 {
     let mut total = flate2::Crc::new();
     let mut block = flate2::Crc::new();
@@ -875,9 +861,7 @@ fn put64(out: &mut Vec<u8>, value: u64) {
 }
 
 /// Writes `files` and `Data/padding.bin` as stored entries (APPNOTE 6.3.10,
-/// sections 4.3.7, 4.3.12, and 4.3.14 to 4.3.16). With `zip64`, each
-/// central header keeps its sizes and its offset in a ZIP64 extra field,
-/// and the archive ends with the ZIP64 end records.
+/// sections 4.3.7, 4.3.12, and 4.3.14 to 4.3.16).
 pub(crate) fn stored_zip(files: &[(&str, &[u8])], zeros: u64, zip64: bool) -> Layout {
     const FLAGS: u16 = 1 << 11;
     const DATE: u16 = (1 << 5) | 1;
@@ -979,8 +963,6 @@ pub(crate) fn stored_zip(files: &[(&str, &[u8])], zeros: u64, zip64: bool) -> La
     Layout { head, zeros, tail }
 }
 
-/// The Pages package of [`pages_files`] as stored entries, with as many
-/// zero bytes of padding as make the archive `len` bytes long.
 pub(crate) fn pages_of_len(len: u64) -> Layout {
     let files = pages_files();
     let named: Vec<(&str, &[u8])> = files

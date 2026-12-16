@@ -88,7 +88,6 @@ fn iwork_09_index_gives_its_paragraphs() {
     assert_eq!(status(&zip(&[("index.xml", deep.as_bytes())])), LIMIT);
 }
 
-/// Returns the words of each paragraph of the output of `input`.
 fn paragraph_words(input: &[u8]) -> Vec<Vec<String>> {
     let run = run_on_bytes(crate::run, input);
     assert_eq!(run.status, 0, "the plugin fails");
@@ -314,7 +313,6 @@ fn le32(bytes: &[u8], at: usize) -> usize {
     u32::from_le_bytes(field) as usize
 }
 
-/// Returns `bytes` with `value` at `at`.
 fn patched(bytes: &[u8], at: usize, value: &[u8]) -> Vec<u8> {
     let mut bytes = bytes.to_vec();
     bytes[at..at + value.len()].copy_from_slice(value);

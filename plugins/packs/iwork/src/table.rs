@@ -255,12 +255,10 @@ fn decimal_text(bytes: &[u8; 16]) -> Option<String> {
     Some(text)
 }
 
-/// Returns the date, and the time when it is not midnight. Up to
-/// `MAX_SECONDS`, an `f64` keeps each whole millisecond, so the time rounds
-/// to the millisecond.
 fn date_text(seconds: f64) -> Option<String> {
     const MAX_SECONDS: f64 = 1e12;
     const MILLIS_PER_DAY: i64 = 86_400_000;
+    const _: () = assert!(MAX_SECONDS * 1000.0 < (1u64 << f64::MANTISSA_DIGITS) as f64);
     if !seconds.is_finite() || seconds.abs() > MAX_SECONDS {
         return None;
     }

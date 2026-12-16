@@ -24,13 +24,12 @@ use weavon_core::{CancelToken, Context, PureHost};
 use weavon_wasm_filter::{PluginError, PluginLimits, run_plugin_to_writer_with_context};
 
 use fixtures::*;
+use iwork::MAX_INPUT_BYTES;
 
 const TARGET: &str = "wasm32-unknown-unknown";
 const UNKNOWN: i32 = 1;
 const MALFORMED: i32 = 2;
 const LIMIT: i32 = 3;
-/// The cap on the size of a package, `MAX_INPUT_BYTES` of `src/lib.rs`.
-const MAX_INPUT_BYTES: u64 = 4 << 30;
 
 struct Module {
     file_name: String,
@@ -103,7 +102,6 @@ fn context() -> Context {
     Context::new(Box::new(PureHost::sandboxed()))
 }
 
-/// A package that keeps its padding as a count of zero bytes, not in memory.
 struct Sparse(Layout);
 
 impl ByteSource for Sparse {

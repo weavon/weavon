@@ -53,8 +53,6 @@ impl<'a> DocumentWriter<'a> {
         Ok(())
     }
 
-    /// Returns `true` when the writer has written no block. A placeholder
-    /// that waits does not count.
     pub(crate) fn is_empty(&self) -> bool {
         self.unwritten_meta.is_some()
     }
@@ -73,9 +71,6 @@ impl<'a> DocumentWriter<'a> {
         self.write(value_to_json(block).as_bytes())
     }
 
-    /// Writes `block`, a block with text that the plugin makes, such as the
-    /// heading `Slide 2`. Until the first other block, the block waits, and
-    /// the preview notice drops it.
     pub(crate) fn placeholder(&mut self, block: Block) -> Result<(), Failure> {
         if self.is_empty() {
             self.placeholders.push(block);

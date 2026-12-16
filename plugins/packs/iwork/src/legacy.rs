@@ -35,8 +35,6 @@ fn is(element: &XmlElement, ns: &str, local: &str) -> bool {
     element.name.ns.as_deref() == Some(ns) && element.name.local == local
 }
 
-/// Returns the text of an index in UTF-8, or in UTF-16 with a byte order
-/// mark.
 fn decode(bytes: &[u8]) -> Result<Cow<'_, str>, Failure> {
     let unit: fn([u8; 2]) -> u16 = match bytes {
         [0xFF, 0xFE, ..] => u16::from_le_bytes,
