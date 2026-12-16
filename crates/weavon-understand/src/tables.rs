@@ -39,6 +39,24 @@ pub(crate) enum Piece<'p> {
     Strips(Vec<Strip<'p>>),
 }
 
+pub(crate) struct CellBudget(usize);
+
+impl CellBudget {
+    pub(crate) fn new(cells: usize) -> Self {
+        Self(cells)
+    }
+
+    fn take(&mut self, rows: usize, columns: usize) -> bool {
+        match rows.checked_mul(columns) {
+            Some(cells) if cells <= self.0 => {
+                self.0 -= cells;
+                true
+            }
+            _ => false,
+        }
+    }
+}
+
 impl TableModel<'_> {
     pub(crate) fn into_block(self, lexicon: &Lexicon) -> Block {
         let header = header_rows(&self.rows);
@@ -224,17 +242,13 @@ impl Grid {
 pub(crate) fn ruled<'p>(
     page: &Page,
     runs: Vec<TextRun<'p>>,
-    max_cells: usize,
+    budget: &mut CellBudget,
 ) -> Result<(Vec<TableModel<'p>>, Vec<TextRun<'p>>)> {
     let grids: Vec<(Grid, Rect)> = grids(page)
         .into_iter()
-        .filter(|grid| (grid.ys.len() - 1).saturating_mul(grid.xs.len() - 1) <= max_cells)
         .filter_map(|grid| grid.bbox().map(|bbox| (grid, bbox)))
         .collect();
-    let mut buckets: Vec<Vec<Vec<Vec<TextRun<'p>>>>> = grids
-        .iter()
-        .map(|(grid, _)| vec![vec![Vec::new(); grid.xs.len() - 1]; grid.ys.len() - 1])
-        .collect();
+    let mut placed: Vec<Vec<Placed<'p>>> = grids.iter().map(|_| Vec::new()).collect();
     let mut rest = Vec::new();
     for run in runs {
         let center = run.bbox.center();
@@ -245,30 +259,39 @@ pub(crate) fn ruled<'p>(
                 .map(|cell| (index, cell))
         });
         match slot {
-            Some((index, (row, column))) => buckets[index][row][column].push(run),
+            Some((index, (row, column))) => placed[index].push(Placed { row, column, run }),
             None => rest.push(run),
         }
     }
-    let tables = grids
-        .into_iter()
-        .zip(buckets)
-        .filter(|(_, cells)| cells.iter().flatten().any(|runs| !runs.is_empty()))
-        .map(|((grid, bbox), cells)| grid_table(&grid, bbox, cells))
-        .collect::<Result<_>>()?;
+    let mut tables = Vec::new();
+    for ((grid, bbox), runs) in grids.into_iter().zip(placed) {
+        if runs.is_empty() {
+            continue;
+        }
+        if budget.take(grid.ys.len() - 1, grid.xs.len() - 1) {
+            tables.push(grid_table(&grid, bbox, runs)?);
+        } else {
+            rest.extend(runs.into_iter().map(|placed| placed.run));
+        }
+    }
     Ok((tables, rest))
 }
 
-fn grid_table<'p>(
-    grid: &Grid,
-    bbox: Rect,
-    cells: Vec<Vec<Vec<TextRun<'p>>>>,
-) -> Result<TableModel<'p>> {
-    let bbox = cells
+struct Placed<'p> {
+    row: usize,
+    column: usize,
+    run: TextRun<'p>,
+}
+
+fn grid_table<'p>(grid: &Grid, bbox: Rect, runs: Vec<Placed<'p>>) -> Result<TableModel<'p>> {
+    let bbox = runs
         .iter()
-        .flatten()
-        .flatten()
-        .try_fold(bbox, |bbox, run| union(bbox, run.bbox))?;
+        .try_fold(bbox, |bbox, placed| union(bbox, placed.run.bbox))?;
     let columns = grid.xs.len() - 1;
+    let mut cells = vec![vec![Vec::new(); columns]; grid.ys.len() - 1];
+    for Placed { row, column, run } in runs {
+        cells[row][column].push(run);
+    }
     let rows = cells
         .into_iter()
         .enumerate()
@@ -492,7 +515,11 @@ fn merge_collinear(mut rules: Vec<Rule>) -> Vec<Rule> {
     merged
 }
 
-pub(crate) fn split_borderless<'p>(strips: Vec<Strip<'p>>, em: f32) -> Result<Vec<Piece<'p>>> {
+pub(crate) fn split_borderless<'p>(
+    strips: Vec<Strip<'p>>,
+    em: f32,
+    budget: &mut CellBudget,
+) -> Result<Vec<Piece<'p>>> {
     let mut pieces = Vec::new();
     let mut pending: Vec<Strip<'p>> = Vec::new();
     let mut candidate: Vec<Strip<'p>> = Vec::new();
@@ -509,7 +536,7 @@ pub(crate) fn split_borderless<'p>(strips: Vec<Strip<'p>>, em: f32) -> Result<Ve
                 continue;
             }
         }
-        finish(&mut candidate, &bands, &mut pending, &mut pieces)?;
+        finish(&mut candidate, &bands, budget, &mut pending, &mut pieces)?;
         match row {
             Some(spans) => {
                 bands = spans;
@@ -518,7 +545,7 @@ pub(crate) fn split_borderless<'p>(strips: Vec<Strip<'p>>, em: f32) -> Result<Ve
             None => pending.push(strip),
         }
     }
-    finish(&mut candidate, &bands, &mut pending, &mut pieces)?;
+    finish(&mut candidate, &bands, budget, &mut pending, &mut pieces)?;
     if !pending.is_empty() {
         pieces.push(Piece::Strips(pending));
     }
@@ -575,6 +602,7 @@ fn fit(bands: &[Gap], cells: &[Gap]) -> Option<Vec<Gap>> {
 fn finish<'p>(
     candidate: &mut Vec<Strip<'p>>,
     bands: &[Gap],
+    budget: &mut CellBudget,
     pending: &mut Vec<Strip<'p>>,
     pieces: &mut Vec<Piece<'p>>,
 ) -> Result<()> {
@@ -584,7 +612,7 @@ fn finish<'p>(
         pending.extend(rows);
         return Ok(());
     };
-    if marker_column(&rows, bands) {
+    if marker_column(&rows, bands) || !budget.take(rows.len(), bands.len()) {
         pending.extend(rows);
         return Ok(());
     }

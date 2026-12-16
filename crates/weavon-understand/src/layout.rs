@@ -3,7 +3,7 @@ use weavon_pages::{PageImage, Rect};
 
 use crate::runs::union;
 use crate::segments::TextLine;
-use crate::tables::{self, Piece, TableModel};
+use crate::tables::{self, CellBudget, Piece, TableModel};
 
 const MAX_CUT_DEPTH: usize = 32;
 const GUTTER_EM: f32 = 1.0;
@@ -43,9 +43,10 @@ pub(crate) fn reading_order<'p>(
     elements: Vec<Element<'p>>,
     em: f32,
     context: &Context,
+    budget: &mut CellBudget,
 ) -> Result<Vec<Vec<Element<'p>>>> {
     let mut flows = Vec::new();
-    cut(elements, 0, em, context, &mut flows)?;
+    cut(elements, 0, em, context, budget, &mut flows)?;
     Ok(flows)
 }
 
@@ -54,10 +55,11 @@ fn cut<'p>(
     depth: usize,
     em: f32,
     context: &Context,
+    budget: &mut CellBudget,
     flows: &mut Vec<Vec<Element<'p>>>,
 ) -> Result<()> {
     context.check_deadline()?;
-    for piece in tables::split_borderless(strips(elements)?, em)? {
+    for piece in tables::split_borderless(strips(elements)?, em, budget)? {
         let strips = match piece {
             Piece::Table(table) => {
                 flows.push(vec![Element::Table(table)]);
@@ -77,7 +79,7 @@ fn cut<'p>(
                 continue;
             }
             for column in columns(section) {
-                cut(column, depth + 1, em, context, flows)?;
+                cut(column, depth + 1, em, context, budget, flows)?;
             }
         }
     }

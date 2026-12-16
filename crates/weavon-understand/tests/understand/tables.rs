@@ -1,9 +1,12 @@
 use weavon_ast::{Alignment, Block, Cell, Table};
+use weavon_core::Context;
 use weavon_pages::{Page, Rect};
-use weavon_understand::BlockKind;
+use weavon_understand::{
+    BlockKind, PageUnderstanding, UnderstandOptions, understand_page, understand_pages,
+};
 
 use crate::common::{
-    SERIF, SERIF_BOLD, block_text, inline_text, lines, page, rule, text, text_box, texts,
+    SERIF, SERIF_BOLD, block_text, context, inline_text, lines, page, rule, text, text_box, texts,
     understand,
 };
 
@@ -183,4 +186,97 @@ fn a_ruled_table_box_holds_cell_text_that_crosses_the_grid_edge() {
     let (table, bbox) = only_table(&understood);
     assert_fruit_table(table);
     assert_eq!(bbox, Rect::new(64.0, 100.0, 400.0, 160.0).unwrap());
+}
+
+fn ruled_fruit_table(page: &mut Page) {
+    for y in [100.0, 120.0, 140.0, 160.0] {
+        rule(page, 72.0, y, 400.0, y);
+    }
+    for x in [72.0, 200.0, 300.0, 400.0] {
+        rule(page, x, 100.0, x, 160.0);
+    }
+    cells(page, 76.0, [296.0, 396.0], 114.0);
+}
+
+fn context_with_cells(max_table_cells: usize) -> Context {
+    let mut context = context();
+    context.limits.max_table_cells = max_table_cells;
+    context
+}
+
+fn table_count(blocks: &[Block]) -> usize {
+    blocks
+        .iter()
+        .filter(|block| matches!(block, Block::Table(_)))
+        .count()
+}
+
+fn page_blocks(understood: &PageUnderstanding) -> Vec<Block> {
+    understood
+        .blocks
+        .iter()
+        .map(|block| block.block.clone())
+        .collect()
+}
+
+fn staggered_rows() -> Page {
+    let mut page = page(1);
+    text(&mut page, SERIF, 10.0, 72.0, 100.0, "Alpha");
+    text(&mut page, SERIF, 10.0, 200.0, 100.0, "Beta");
+    text(&mut page, SERIF, 10.0, 72.0, 114.0, "Gamma");
+    text(&mut page, SERIF, 10.0, 330.0, 114.0, "Delta");
+    page
+}
+
+#[test]
+fn a_borderless_table_over_the_cell_limit_stays_text() {
+    let page = staggered_rows();
+    let options = UnderstandOptions::default();
+
+    let open = understand_page(&page, None, &options, &context()).unwrap();
+    let limited = understand_page(&page, None, &options, &context_with_cells(1)).unwrap();
+
+    assert_eq!(table_count(&page_blocks(&open)), 1);
+    assert_eq!(table_count(&page_blocks(&limited)), 0);
+    assert_eq!(texts(&limited).join(" "), "Alpha Beta Gamma Delta");
+}
+
+#[test]
+fn ruled_and_borderless_tables_of_a_page_share_the_cell_limit() {
+    let mut page = page(1);
+    ruled_fruit_table(&mut page);
+    cells(&mut page, 72.0, [250.0, 350.0], 220.0);
+
+    let open = understand_page(&page, None, &UnderstandOptions::default(), &context()).unwrap();
+    let limited = understand_page(
+        &page,
+        None,
+        &UnderstandOptions::default(),
+        &context_with_cells(12),
+    )
+    .unwrap();
+
+    assert_eq!(table_count(&page_blocks(&open)), 2);
+    assert_eq!(table_count(&page_blocks(&limited)), 1);
+}
+
+#[test]
+fn the_cell_limit_of_understand_pages_counts_the_tables_of_all_pages() {
+    let pages: Vec<Page> = (1..=2)
+        .map(|_| {
+            let mut page = page(1);
+            ruled_fruit_table(&mut page);
+            page
+        })
+        .collect();
+
+    let understood = understand_pages(
+        &pages,
+        None,
+        &UnderstandOptions::default(),
+        &context_with_cells(12),
+    )
+    .unwrap();
+
+    assert_eq!(table_count(&understood.document().blocks), 1);
 }

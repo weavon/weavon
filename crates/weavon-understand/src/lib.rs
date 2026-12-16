@@ -77,6 +77,7 @@ use crate::flow::{Draft, PageFacts};
 use crate::inlines::{Bold, Lexicon, paragraph_inlines};
 use crate::layout::Element;
 use crate::margins::{Band, MarginLine};
+use crate::tables::CellBudget;
 
 const FALLBACK_BODY_SIZE: f32 = 10.0;
 const MAX_LIST_DEPTH: usize = 16;
@@ -234,7 +235,9 @@ impl DocumentUnderstanding {
 /// Finds the blocks of one page.
 ///
 /// The analysis reads only this page and `summary`, and keeps nothing after
-/// it returns.
+/// it returns. The tables of the page together have at most
+/// [`weavon_core::Limits::max_table_cells`] cells. A table that does not fit
+/// in the cells that remain stays text.
 ///
 /// # Errors
 ///
@@ -248,6 +251,17 @@ pub fn understand_page(
     options: &UnderstandOptions,
     context: &Context,
 ) -> Result<PageUnderstanding> {
+    let mut budget = CellBudget::new(context.limits.max_table_cells);
+    analyse_page(page, summary, options, context, &mut budget)
+}
+
+fn analyse_page(
+    page: &Page,
+    summary: Option<&DocumentSummary>,
+    options: &UnderstandOptions,
+    context: &Context,
+    budget: &mut CellBudget,
+) -> Result<PageUnderstanding> {
     context.check_deadline()?;
     let (_, height) = page.boxes.display_size();
     let split = margins::split(runs::text_runs(page), height, summary, options)?;
@@ -257,7 +271,7 @@ pub fn understand_page(
         .or_else(|| runs::modal_size(&body));
     let em = body_font_size.unwrap_or(FALLBACK_BODY_SIZE);
     let lexicon = Lexicon::new(&body);
-    let (grid_tables, free) = tables::ruled(page, body, context.limits.max_table_cells)?;
+    let (grid_tables, free) = tables::ruled(page, body, budget)?;
     context.check_deadline()?;
     let elements = segments::segments(free)?
         .into_iter()
@@ -277,7 +291,7 @@ pub fn understand_page(
             .max(1),
     };
     let mut drafts = Vec::new();
-    for flow in layout::reading_order(elements, em, context)? {
+    for flow in layout::reading_order(elements, em, context, budget)? {
         context.check_deadline()?;
         drafts.extend(flow::blocks(flow, &facts)?);
     }
@@ -334,7 +348,8 @@ fn running_draft(margin: MarginLine<'_>, lexicon: &Lexicon) -> Draft {
 ///
 /// Each page goes through [`understand_page`] with the same summary, one at
 /// a time. The iterator gives the next page only after the analysis of the
-/// page before it.
+/// page before it. The limit [`weavon_core::Limits::max_table_cells`] is for
+/// the tables of all the pages together.
 ///
 /// # Errors
 ///
@@ -348,8 +363,9 @@ pub fn understand_pages<'a>(
 ) -> Result<DocumentUnderstanding> {
     let mut document = Pandoc::default();
     let mut sources = Vec::new();
+    let mut budget = CellBudget::new(context.limits.max_table_cells);
     for page in pages {
-        for positioned in understand_page(page, summary, options, context)?.blocks {
+        for positioned in analyse_page(page, summary, options, context, &mut budget)?.blocks {
             document.blocks.push(positioned.block);
             sources.push(positioned.source);
         }
