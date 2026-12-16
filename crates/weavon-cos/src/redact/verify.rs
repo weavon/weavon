@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 
 use weavon_core::byte_source::ByteSource;
 
-use crate::content;
+use crate::content::{self, Item};
 use crate::cursor::read_range;
 use crate::doc::CosDoc;
 use crate::encoding::BaseEncoding;
@@ -11,8 +11,8 @@ use crate::geometry::Matrix;
 use crate::limits::{CosLimits, Limit};
 use crate::object::{Dict, Indirect, ObjRef, Object, StreamRef};
 use crate::objstm::ObjStm;
-use crate::overlay::Overlay;
-use crate::page_edit::content_refs;
+use crate::overlay::{Overlay, collect_refs};
+use crate::page_edit::{content_refs, join_content};
 use crate::redact::is_image;
 use crate::redact::pattern::{self, Pattern};
 use crate::redact::walk::{Fonts, Glyph, Mark, reading_order, walk};
@@ -23,13 +23,17 @@ use crate::text;
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct RedactionReport {
-    /// `true` when the check found no text of the list and decoded each
-    /// stream that it had to read.
+    /// `true` when the check found no text of the list and read each
+    /// object and stream that it had to read.
     pub clean: bool,
-    /// Each place that holds a text of the list.
+    /// Each place that holds a text of the list. The list keeps the first
+    /// 32 byte offsets of each text.
     pub leaks: Vec<RedactionLeak>,
-    /// The streams that are not image data and that the check cannot
-    /// decode, so a text of the list can hide in them.
+    /// The objects that the check cannot read, so a text of the list can
+    /// hide in them. These are objects that do not parse, streams that are
+    /// not image data and that the check cannot decode, content that does
+    /// not parse, and form XObjects past
+    /// [`CosLimits::max_depth`](crate::CosLimits::max_depth).
     pub unchecked: Vec<ObjRef>,
 }
 
@@ -65,6 +69,9 @@ pub enum LeakPlace {
 
 const CHUNK: usize = 1 << 20;
 
+/// The byte offsets that the report keeps for each text.
+const MAX_OFFSETS: usize = 32;
+
 /// Looks for each text of `patterns` in the file of `source`, in any case.
 ///
 /// The check reads the bytes of the file, the strings of each object of
@@ -77,8 +84,10 @@ const CHUNK: usize = 1 << 20;
 /// # Errors
 ///
 /// [`CosError::Invalid`] for a pattern with no character other than
-/// whitespace, the errors of [`CosDoc::open`], and
-/// [`CosError::Cancelled`] or [`CosError::Timeout`] from the limits.
+/// whitespace, [`CosError::Limit`] when the content streams of a page pass
+/// [`CosLimits::max_decoded_len`] together, the errors of
+/// [`CosDoc::open`], and [`CosError::Cancelled`] or [`CosError::Timeout`]
+/// from the limits.
 pub fn verify_redaction(
     source: &dyn ByteSource,
     patterns: &[&str],
@@ -96,6 +105,8 @@ pub fn verify_redaction(
         patterns: &compiled,
         leaks: BTreeSet::new(),
         unchecked: BTreeSet::new(),
+        fonts: Fonts::default(),
+        page: 0,
     };
     check.bytes(source, &needles, &limits)?;
     let doc = CosDoc::open(source, limits)?;
@@ -107,13 +118,13 @@ pub fn verify_redaction(
         headers.push((r, offset));
         Ok(())
     })?;
-    for (_, offset) in headers {
-        let Some((r, found)) = skip_damage(doc.object_at(offset))? else {
-            continue;
-        };
-        match found {
-            Indirect::Object(object) => check.object(r, &object),
-            Indirect::Stream(stream) => check.stream(&doc, r, &stream)?,
+    for (r, offset) in headers {
+        match skip_damage(doc.object_at(offset))? {
+            Some((r, Indirect::Object(object))) => check.object(r, &object),
+            Some((r, Indirect::Stream(stream))) => check.stream(&doc, r, offset, &stream)?,
+            None => {
+                check.unchecked.insert(r);
+            }
         }
     }
     check.pages(&doc)?;
@@ -154,6 +165,9 @@ struct Check<'p> {
     patterns: &'p [Pattern],
     leaks: BTreeSet<RedactionLeak>,
     unchecked: BTreeSet<ObjRef>,
+    fonts: Fonts,
+    /// The 1-based number of the page that the check reads.
+    page: usize,
 }
 
 impl Check<'_> {
@@ -168,6 +182,7 @@ impl Check<'_> {
         limits: &CosLimits,
     ) -> Result<()> {
         let longest = needles.iter().flatten().map(Vec::len).max().unwrap_or(1);
+        let mut offsets = vec![0; needles.len()];
         let mut at = 0u64;
         let mut window: Vec<u8> = Vec::new();
         let mut base = 0u64;
@@ -182,12 +197,15 @@ impl Check<'_> {
             for (pattern, forms) in needles.iter().enumerate() {
                 for needle in forms {
                     for found in find_all(&window, needle) {
-                        self.leak(
-                            pattern,
-                            LeakPlace::Bytes {
-                                offset: base + found as u64,
-                            },
-                        );
+                        if offsets[pattern] == MAX_OFFSETS {
+                            break;
+                        }
+                        let place = LeakPlace::Bytes {
+                            offset: base + found as u64,
+                        };
+                        if self.leaks.insert(RedactionLeak { pattern, place }) {
+                            offsets[pattern] += 1;
+                        }
                     }
                 }
             }
@@ -206,8 +224,24 @@ impl Check<'_> {
         }
     }
 
-    fn stream(&mut self, doc: &CosDoc<'_>, r: ObjRef, stream: &StreamRef) -> Result<()> {
+    fn stream(
+        &mut self,
+        doc: &CosDoc<'_>,
+        r: ObjRef,
+        offset: u64,
+        stream: &StreamRef,
+    ) -> Result<()> {
         self.object(r, &Object::Dict(stream.dict.clone()));
+        let mut refs = Vec::new();
+        for key in [&b"Filter"[..], b"DecodeParms"] {
+            if let Some(value) = stream.dict.get(key) {
+                collect_refs(value, &mut refs);
+            }
+        }
+        if !refs.is_empty() && !doc.is_current(r, offset) {
+            self.unchecked.insert(r);
+            return Ok(());
+        }
         let data = match doc.decode_stream(stream) {
             Ok(data) => data,
             Err(error @ (CosError::Cancelled | CosError::Timeout | CosError::Io(_))) => {
@@ -233,11 +267,16 @@ impl Check<'_> {
                 doc.limits(),
             ))?
             else {
+                self.unchecked.insert(r);
                 return Ok(());
             };
             for (index, (num, _)) in (0u32..).zip(&objstm.objects) {
-                if let Some(object) = skip_damage(objstm.get(*num, index, doc.limits()))? {
-                    self.object(ObjRef::new(*num, 0), &object);
+                let r = ObjRef::new(*num, 0);
+                match skip_damage(objstm.get(*num, index, doc.limits()))? {
+                    Some(object) => self.object(r, &object),
+                    None => {
+                        self.unchecked.insert(r);
+                    }
                 }
             }
         }
@@ -246,33 +285,32 @@ impl Check<'_> {
 
     fn pages(&mut self, doc: &CosDoc<'_>) -> Result<()> {
         let overlay = Overlay::new(doc);
-        let mut fonts = Fonts::default();
         for (index, page) in doc.pages()?.iter().enumerate() {
+            self.page = index + 1;
             let resources = overlay.dict(page.get(b"Resources"))?.unwrap_or_default();
+            let refs = content_refs(&overlay, page.dict.get(b"Contents"))?;
             let mut data = Vec::new();
-            for r in content_refs(&overlay, page.dict.get(b"Contents"))? {
+            for &r in &refs {
                 let stream = overlay.stream(Some(&Object::Ref(r)))?;
-                match stream
+                let part = stream
                     .map(|(_, stream)| skip_damage(overlay.decode(&stream)))
                     .transpose()?
                     .flatten()
-                {
-                    Some(part) => data.extend(part),
-                    None => {
+                    .unwrap_or_else(|| {
                         self.unchecked.insert(r);
-                    }
-                }
-                data.push(b'\n');
+                        Vec::new()
+                    });
+                join_content(&mut data, &part, doc.limits())?;
             }
             let shown = self.glyphs(
                 &overlay,
                 &data,
+                &refs,
                 &resources,
                 Matrix::IDENTITY,
-                &mut fonts,
                 &mut Vec::new(),
             )?;
-            self.page_text(index + 1, &shown);
+            self.page_text(&shown);
             for annot in overlay.array(page.dict.get(b"Annots"))?.unwrap_or_default() {
                 let dict = overlay.dict(Some(&annot))?.unwrap_or_default();
                 for (_, value) in overlay.dict(dict.get(b"AP"))?.unwrap_or_default().iter() {
@@ -297,12 +335,12 @@ impl Check<'_> {
                         let shown = self.glyphs(
                             &overlay,
                             &data,
+                            &[r],
                             &resources,
                             Matrix::IDENTITY,
-                            &mut fonts,
                             &mut vec![r],
                         )?;
-                        self.page_text(index + 1, &shown);
+                        self.page_text(&shown);
                     }
                 }
             }
@@ -310,7 +348,8 @@ impl Check<'_> {
         Ok(())
     }
 
-    fn page_text(&mut self, page: usize, glyphs: &[Glyph]) {
+    fn page_text(&mut self, glyphs: &[Glyph]) {
+        let page = self.page;
         let order = reading_order(glyphs);
         for (index, pattern) in self.patterns.iter().enumerate() {
             let one = std::slice::from_ref(pattern);
@@ -324,19 +363,23 @@ impl Check<'_> {
         }
     }
 
+    /// Returns the glyphs that the content in `data` shows, with its forms.
+    /// The content comes from the streams in `owners`.
     fn glyphs(
         &mut self,
         overlay: &Overlay<'_, '_>,
         data: &[u8],
+        owners: &[ObjRef],
         resources: &Dict,
         ctm: Matrix,
-        fonts: &mut Fonts,
         stack: &mut Vec<ObjRef>,
     ) -> Result<Vec<Glyph>> {
         let Some(items) = skip_damage(content::parse(data, overlay.limits()))? else {
+            self.unchecked.extend(owners);
             return Ok(Vec::new());
         };
-        let found = walk(overlay, &items, resources, ctm, fonts)?;
+        self.marked_content(&items);
+        let found = walk(overlay, &items, resources, ctm, &mut self.fonts)?;
         let mut out = Vec::with_capacity(found.glyphs.len());
         let mut glyphs = found.glyphs.into_iter().peekable();
         for (&index, mark) in &found.marks {
@@ -346,7 +389,11 @@ impl Check<'_> {
             while glyphs.peek().is_some_and(|glyph| glyph.item < index) {
                 out.extend(glyphs.next());
             }
-            if stack.contains(r) || stack.len() >= overlay.limits().max_depth {
+            if stack.contains(r) {
+                continue;
+            }
+            if stack.len() >= overlay.limits().max_depth {
+                self.unchecked.insert(*r);
                 continue;
             }
             let Some((_, stream)) = overlay.stream(Some(&Object::Ref(*r)))? else {
@@ -360,11 +407,33 @@ impl Check<'_> {
                 .dict(stream.dict.get(b"Resources"))?
                 .unwrap_or_else(|| resources.clone());
             stack.push(*r);
-            out.extend(self.glyphs(overlay, &form, &own, *ctm, fonts, stack)?);
+            out.extend(self.glyphs(overlay, &form, &[*r], &own, *ctm, stack)?);
             stack.pop();
         }
         out.extend(glyphs);
         Ok(out)
+    }
+
+    /// Looks for the texts in the property lists of marked content, such as
+    /// `/ActualText`, `/Alt` and `/E` (ISO 32000-1, 14.9).
+    fn marked_content(&mut self, items: &[Item]) {
+        for item in items {
+            let Item::Op { operator, operands } = item else {
+                continue;
+            };
+            let Some(properties @ Object::Dict(_)) = operands.get(1) else {
+                continue;
+            };
+            if !matches!(operator.as_slice(), b"BDC" | b"DP") {
+                continue;
+            }
+            for (index, pattern) in self.patterns.iter().enumerate() {
+                if holds_string(pattern, properties) {
+                    let page = self.page;
+                    self.leak(index, LeakPlace::PageText { page });
+                }
+            }
+        }
     }
 }
 

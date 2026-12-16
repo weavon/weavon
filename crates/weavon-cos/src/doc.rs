@@ -276,6 +276,17 @@ impl<'s> CosDoc<'s> {
         )
     }
 
+    /// Tells whether the index holds `r` at `offset`. A reference in an
+    /// object of an earlier revision can name an object that a later
+    /// revision replaced.
+    pub(crate) fn is_current(&self, r: ObjRef, offset: u64) -> bool {
+        self.index.get(&r.num)
+            == Some(&XrefEntry::InUse {
+                offset,
+                generation: r.generation,
+            })
+    }
+
     fn load(&self, r: ObjRef, stack: &mut Vec<ObjRef>) -> Result<Indirect> {
         self.limits.check()?;
         if stack.contains(&r) {
@@ -310,6 +321,8 @@ impl<'s> CosDoc<'s> {
         Ok(object)
     }
 
+    /// Reads the object whose `N G obj` header is at `offset`, which can be
+    /// an object of an earlier revision.
     pub(crate) fn object_at(&self, offset: u64) -> Result<(ObjRef, Indirect)> {
         self.limits.check()?;
         self.read_at(offset, &mut Vec::new())
@@ -324,7 +337,9 @@ impl<'s> CosDoc<'s> {
         };
         let declared = match dict.get(b"Length") {
             Some(Object::Int(len)) => Some(*len),
-            Some(Object::Ref(len)) => self.load(*len, stack)?.as_object().and_then(Object::as_int),
+            Some(Object::Ref(len)) if self.is_current(found, offset) => {
+                self.load(*len, stack)?.as_object().and_then(Object::as_int)
+            }
             _ => None,
         };
         let data_len = stream::extent(self.source, data_offset, declared, &self.limits)?;

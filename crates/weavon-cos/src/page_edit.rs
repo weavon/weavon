@@ -1,5 +1,6 @@
 use crate::content::{self, Item};
-use crate::error::{Result, skip_damage};
+use crate::error::{CosError, Result, skip_damage};
+use crate::limits::{CosLimits, Limit};
 use crate::object::{Dict, Name, ObjRef, Object};
 use crate::overlay::{Node, Overlay, Stream};
 use crate::pages::Page;
@@ -111,6 +112,19 @@ impl PageEdit {
 
 fn add_content(overlay: &mut Overlay<'_, '_>, data: Vec<u8>) -> Result<ObjRef> {
     overlay.add(Node::Stream(Stream::owned(Dict::new(), data)))
+}
+
+/// Appends one content stream of a page and a line end to `data`. The
+/// streams of a `/Contents` array split the content at any token boundary,
+/// so a page reads them as one, inside `max_decoded_len` (ISO 32000-1,
+/// 7.8.2).
+pub(crate) fn join_content(data: &mut Vec<u8>, part: &[u8], limits: &CosLimits) -> Result<()> {
+    if data.len() as u64 + part.len() as u64 + 1 > limits.max_decoded_len {
+        return Err(CosError::Limit(Limit::DecodedLen));
+    }
+    data.extend_from_slice(part);
+    data.push(b'\n');
+    Ok(())
 }
 
 /// Returns the content streams of a `/Contents` value, which is a stream

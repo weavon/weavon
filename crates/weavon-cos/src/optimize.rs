@@ -9,11 +9,10 @@ use crate::doc::CosDoc;
 use crate::error::{CosError, Result, skip_damage};
 use crate::filters::flate_encode;
 use crate::forms::{FieldTree, has_signature, strip_signatures};
-use crate::limits::Limit;
 use crate::object::{Dict, Name, ObjRef, Object};
 use crate::output::Layout;
 use crate::overlay::{Data, Node, Overlay, Rewrite, Stream, collect_refs};
-use crate::page_edit::content_refs;
+use crate::page_edit::{content_refs, join_content};
 use crate::serialize::write_object;
 use crate::xref::XrefEntry;
 
@@ -308,9 +307,7 @@ fn shared_by_pages_only(
     Ok(shared)
 }
 
-/// Returns the resource names that the content of a page uses. The streams
-/// of a `/Contents` array split the content at any token boundary, so they
-/// are read as one (ISO 32000-1, 7.8.2).
+/// Returns the resource names that the content of a page uses.
 fn used_names(overlay: &Overlay<'_, '_>, contents: Option<&Object>) -> Result<Used> {
     let mut data = Vec::new();
     for r in content_refs(overlay, contents)? {
@@ -321,12 +318,7 @@ fn used_names(overlay: &Overlay<'_, '_>, contents: Option<&Object>) -> Result<Us
         let Some(part) = skip_damage(overlay.decode(&stream))? else {
             return Ok(Used::All);
         };
-        let len = data.len() as u64 + part.len() as u64 + 1;
-        if len > overlay.limits().max_decoded_len {
-            return Err(CosError::Limit(Limit::DecodedLen));
-        }
-        data.extend_from_slice(&part);
-        data.push(b'\n');
+        join_content(&mut data, &part, overlay.limits())?;
     }
     let Some(items) = skip_damage(content::parse(&data, overlay.limits()))? else {
         return Ok(Used::All);

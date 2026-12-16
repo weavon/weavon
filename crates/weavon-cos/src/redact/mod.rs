@@ -19,7 +19,7 @@ use crate::geometry::{Bounds, Matrix, number};
 use crate::object::{Dict, ObjRef, Object, PdfString};
 use crate::output::Layout;
 use crate::overlay::{Node, Overlay, Rewrite, Stream};
-use crate::page_edit::{PageEdit, content_refs};
+use crate::page_edit::{PageEdit, content_refs, join_content};
 use crate::pages::Page;
 use crate::text::{self, text_string};
 use pattern::Pattern;
@@ -135,8 +135,10 @@ pub(crate) fn is_image(dict: &Dict) -> bool {
 /// a region on a page that the document does not have, and for a page
 /// whose content cannot be decoded, because its text cannot be removed.
 /// [`CosError::Limit`] when a form XObject nests deeper than
-/// [`CosLimits::max_depth`](crate::CosLimits::max_depth), or when the new
-/// file passes a limit, with no output. The errors of a read of an object.
+/// [`CosLimits::max_depth`](crate::CosLimits::max_depth), when the content
+/// streams of a page pass
+/// [`CosLimits::max_decoded_len`](crate::CosLimits::max_decoded_len)
+/// together, or when the new file passes a limit, with no output. The errors of a read of an object.
 pub fn redact_pdf(
     doc: &CosDoc<'_>,
     targets: &[RedactTarget],
@@ -261,8 +263,8 @@ impl Run<'_> {
         let mut data = Vec::new();
         for r in content_refs(overlay, dict.get(b"Contents"))? {
             let (_, stream) = overlay.stream(Some(&Object::Ref(r)))?.ok_or_else(refuse)?;
-            data.extend(skip_damage(overlay.decode(&stream))?.ok_or_else(refuse)?);
-            data.push(b'\n');
+            let part = skip_damage(overlay.decode(&stream))?.ok_or_else(refuse)?;
+            join_content(&mut data, &part, overlay.limits())?;
         }
         let items = skip_damage(content::parse(&data, overlay.limits()))?.ok_or_else(refuse)?;
         let value = dict
@@ -507,7 +509,8 @@ impl Run<'_> {
             if !self.options.metadata {
                 return Ok(None);
             }
-            let Some(clean) = pattern::scrub(self.patterns, &String::from_utf8_lossy(&data)) else {
+            let Some(clean) = pattern::scrub_xml(self.patterns, &String::from_utf8_lossy(&data))
+            else {
                 return Ok(None);
             };
             self.stats.streams += 1;
