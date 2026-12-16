@@ -1231,20 +1231,55 @@ fn dot_plus_joins_only_strings() {
 
 #[test]
 fn a_node_belongs_to_each_naming_group() {
-    let mut graph = graph::Graph::new(graph::Limits::new(10, 10));
-    let node = graph.node("n").unwrap();
-    let outer = graph.group("outer".to_owned(), 0).unwrap();
-    let inner = graph.group("inner".to_owned(), 1).unwrap();
-    graph.place_in_groups(&[outer, inner], node);
-    assert_eq!(graph.groups[outer].members, vec![node]);
-    assert_eq!(graph.groups[inner].members, vec![node]);
-
-    // The nested drawing still lays out.
-    let svg = render(
+    let mermaid = render(
         "mermaid",
-        "flowchart TB\nsubgraph outer\nsubgraph inner\nn\nend\nend\n",
+        "flowchart TB\nsubgraph outer\nn\nsubgraph inner\nn\nend\nend\n",
     );
-    assert_svg(&svg);
+    let dot = render(
+        "dot",
+        "digraph { subgraph cluster_outer { n; subgraph cluster_inner { n } } }",
+    );
+    for svg in [mermaid, dot] {
+        let groups = assert_clean_layout(&svg, 2);
+        assert!(
+            inside(&groups[1], &groups[0]) || inside(&groups[0], &groups[1]),
+            "the inner group is not inside the outer group: {groups:?}\n{svg}"
+        );
+    }
+}
+
+#[test]
+fn a_node_stays_in_the_first_of_two_sibling_groups() {
+    let mermaid = render(
+        "mermaid",
+        "flowchart TB\nsubgraph Backend\nAPI --> DB\nend\nsubgraph Frontend\nUI --> API\nend\n",
+    );
+    let dot = render(
+        "dot",
+        "digraph { subgraph cluster_backend { API -> DB } subgraph cluster_frontend { UI -> API } }",
+    );
+    for svg in [mermaid, dot] {
+        assert_clean_layout(&svg, 2);
+    }
+}
+
+#[test]
+fn sibling_groups_that_name_a_chain_keep_its_width() {
+    let chain: String = (1..=10).map(|i| format!(" --> a{i}")).collect();
+    let alone = format!("flowchart TB\nsubgraph g0\np{chain}\nend\n");
+    let mut named = alone.clone();
+    for i in 1..=10 {
+        named.push_str(&format!("subgraph g{i}\n"));
+        named.extend((1..=i).map(|j| format!("a{j}\n")));
+        named.push_str("end\n");
+    }
+    let width = |source: &str| {
+        let svg = render("mermaid", source);
+        assert_clean_layout(&svg, 1);
+        let (groups, _) = rects(&svg);
+        groups[0].2 - groups[0].0
+    };
+    assert_eq!(width(&named), width(&alone));
 }
 
 #[test]
