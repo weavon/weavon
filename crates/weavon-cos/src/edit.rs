@@ -3,9 +3,10 @@ use std::io::Write;
 use crate::doc::CosDoc;
 use crate::error::{CosError, Result};
 use crate::incremental::IncrementalWriter;
-use crate::object::{Dict, Indirect, Object, PdfString};
+use crate::object::{Dict, Indirect, ObjRef, Object, PdfString};
 use crate::page_range::PageRange;
 use crate::pages::Page;
+use crate::xref::XrefEntry;
 
 /// A clockwise rotation of a page in quarter turns, as the `/Rotate`
 /// entry holds it (ISO 32000-1, 7.7.3.3).
@@ -234,7 +235,8 @@ pub fn crop_pages(
 /// removes it. Text of printable ASCII characters, tabs and line breaks is
 /// written as PDFDocEncoding, and other text as UTF-16BE with a byte order
 /// mark (ISO 32000-1, 7.9.2.2). A file with no information dictionary gets
-/// a new one.
+/// a new one, and so does a file whose `/Info` names a free object or an
+/// old generation of an object number.
 ///
 /// # Errors
 ///
@@ -247,11 +249,10 @@ pub fn set_info(
 ) -> Result<()> {
     let mut writer = IncrementalWriter::new(doc)?;
     let (r, mut dict) = match doc.trailer().get(b"Info") {
-        Some(Object::Ref(r)) => {
-            let found = doc.get_object(*r)?;
-            let dict = found.as_object().and_then(Object::as_dict).cloned();
-            (Some(*r), dict.unwrap_or_default())
-        }
+        Some(Object::Ref(r)) => match live_dict(doc, *r)? {
+            Some(dict) => (Some(*r), dict),
+            None => (None, Dict::new()),
+        },
         Some(Object::Dict(dict)) => (None, dict.clone()),
         _ => (None, Dict::new()),
     };
@@ -269,6 +270,22 @@ pub fn set_info(
         }
     }
     writer.write_to(out)
+}
+
+/// Returns the dictionary of object `r` when the newest revision holds `r`
+/// with its generation. A reference to a free object or to an old
+/// generation is null (ISO 32000-1, 7.3.10), and its number can belong to
+/// another live object.
+fn live_dict(doc: &CosDoc<'_>, r: ObjRef) -> Result<Option<Dict>> {
+    let live = match doc.xref_entry(r.num) {
+        Some(XrefEntry::InUse { generation, .. }) => generation == r.generation,
+        Some(XrefEntry::Compressed { .. }) => r.generation == 0,
+        _ => false,
+    };
+    if !live {
+        return Ok(None);
+    }
+    Ok(doc.get_object(r)?.as_object().and_then(Object::as_dict).cloned())
 }
 
 fn update_pages(
