@@ -32,7 +32,7 @@ pub(crate) use bidi::{
 #[cfg(test)]
 use bidi::{visual_rtl_to_logical_with_actual, visual_rtl_to_logical_with_base};
 use graphics::matrix_of;
-use items::{Geometry, Paint, Painting, Segment};
+use items::{Geometry, Paint, Painting, Place, Segment};
 
 /// The largest depth of the graphics state stack.
 const MAX_STATE_DEPTH: usize = 64;
@@ -619,9 +619,13 @@ impl Interpreter<'_, '_> {
                 Object::Str(bytes) => self.show(bytes)?,
                 other => {
                     if let Some(adjust) = other.as_f64() {
-                        let tx =
-                            -adjust / 1000.0 * self.state.font_size * self.state.horizontal_scale;
-                        self.advance(tx);
+                        let shift = -adjust / 1000.0 * self.state.font_size;
+                        let vertical = self.state.font.as_deref().is_some_and(Font::is_vertical);
+                        self.advance(if vertical {
+                            (0.0, shift)
+                        } else {
+                            (shift * self.state.horizontal_scale, 0.0)
+                        });
                     }
                 }
             }

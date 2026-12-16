@@ -2,7 +2,7 @@ use std::ops::Range;
 
 use weavon_pages::{
     Color, Fill, FillRule, Glyph, GlyphRun, PageImage, PageItem, PathOp, Point, Rect, Stroke,
-    TextRenderMode, Transform2D, VectorPath,
+    TextRenderMode, Transform2D, VectorPath, WritingDirection,
 };
 
 use super::*;
@@ -227,25 +227,43 @@ pub(super) struct ShownGlyphs {
     glyphs: Vec<Glyph>,
 }
 
+/// The place of one glyph in the text space of its string.
+pub(super) struct Place {
+    /// The pen position before the glyph, without the rise.
+    pub(super) pen: (f64, f64),
+    /// The horizontal origin of the glyph. For horizontal text, it is the
+    /// pen position.
+    pub(super) start: (f64, f64),
+    pub(super) width: f64,
+    /// The move of the pen to the next glyph.
+    pub(super) step: (f64, f64),
+}
+
 impl ShownGlyphs {
-    /// Adds the glyph at `x` in text space. Returns `false` when the page
-    /// has no bytes for it.
+    /// Adds a glyph. Returns `false` when the page has no bytes for it.
     pub(super) fn push(
         &mut self,
         geometry: &mut Geometry,
         glyph_id: u32,
         text_range: Range<usize>,
-        (x, width, advance): (f64, f64, f64),
+        Place {
+            pen,
+            start: (x, y),
+            width,
+            step,
+        }: Place,
     ) -> bool {
         let full = &self.full;
         let range = u32::try_from(text_range.start)
             .ok()
             .zip(u32::try_from(text_range.end).ok());
+        // The advance of vertical text is positive down the column.
+        let advance = step.0 * full[0].hypot(full[1]) - step.1 * full[2].hypot(full[3]);
         let (Some((start, end)), Some(origin), Some(bbox), Some(advance)) = (
             range,
-            point(full, x, self.rise),
-            quad_box(full, x, self.bottom, x + width, self.top),
-            narrow(advance * full[0].hypot(full[1])),
+            point(full, pen.0, pen.1 + self.rise),
+            quad_box(full, x, y + self.bottom, x + width, y + self.top),
+            narrow(advance),
         ) else {
             return true;
         };
@@ -756,6 +774,9 @@ impl Interpreter<'_, '_> {
             _ => fill,
         };
         run.render_mode = paint.render_mode;
+        if font.is_vertical() {
+            run.direction = WritingDirection::VerticalRl;
+        }
         run.glyphs = glyphs;
         run.transform = transform;
         run.mcid = mcid_of(self.mcid());

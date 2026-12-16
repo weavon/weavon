@@ -33,11 +33,11 @@ impl Interpreter<'_, '_> {
         self.move_line(0.0, -self.state.leading);
     }
 
-    /// Moves the text position by `tx` in text space.
-    pub(super) fn advance(&mut self, tx: f64) {
+    /// Moves the text position by `(tx, ty)` in text space.
+    pub(super) fn advance(&mut self, (tx, ty): (f64, f64)) {
         let matrix = &mut self.text_matrix;
-        matrix[4] += tx * matrix[0];
-        matrix[5] += tx * matrix[1];
+        matrix[4] += tx * matrix[0] + ty * matrix[2];
+        matrix[5] += tx * matrix[1] + ty * matrix[3];
     }
 
     /// Returns the current baseline point in page space.
@@ -74,7 +74,7 @@ impl Interpreter<'_, '_> {
             self.state.word_spacing,
             self.state.horizontal_scale,
         );
-        let mut advance = 0.0;
+        let mut pen = (0.0, 0.0);
         let mut full_budget = false;
         let mut full_page = false;
         let mut shown = self.start_glyphs(&font);
@@ -95,22 +95,36 @@ impl Interpreter<'_, '_> {
                 }
                 text.push(c);
             }
-            let spacing = if glyph.is_space { word_spacing } else { 0.0 };
-            let step = (glyph.width * size + char_spacing + spacing) * scale;
+            let spacing = char_spacing + if glyph.is_space { word_spacing } else { 0.0 };
+            // Horizontal text moves by tx and vertical text by ty
+            // (ISO 32000-1, 9.4.4).
+            let (start, step) = match glyph.vertical {
+                None => (pen, ((glyph.width * size + spacing) * scale, 0.0)),
+                Some(vertical) => {
+                    let (vx, vy) = vertical.origin;
+                    let start = (pen.0 - vx * size * scale, pen.1 - vy * size);
+                    (start, (0.0, vertical.advance * size + spacing))
+                }
+            };
             if let (Some(shown), Some(geometry)) = (&mut shown, geometry.as_mut()) {
-                let extent = (advance, glyph.width * size * scale, step);
+                let place = Place {
+                    pen,
+                    start,
+                    width: glyph.width * size * scale,
+                    step,
+                };
                 let glyph_id = font.glyph_id(glyph.code);
-                if !shown.push(geometry, glyph_id, from..text.len(), extent) {
+                if !shown.push(geometry, glyph_id, from..text.len(), place) {
                     text.truncate(from);
                     full_page = true;
                     return false;
                 }
             }
-            advance += step;
+            pen = (pen.0 + step.0, pen.1 + step.1);
             true
         });
         stop?;
-        self.advance(advance);
+        self.advance(pen);
         let (end_x, _) = self.point();
         if full_budget {
             // The text budget is for the whole document.

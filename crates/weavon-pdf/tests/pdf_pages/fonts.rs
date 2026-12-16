@@ -118,3 +118,33 @@ fn a_vertical_font_moves_each_glyph_down_its_column() {
     );
     assert_box(glyphs[1].bbox, [97.5, 203.0, 107.5, 213.0], "W2 metrics");
 }
+
+#[test]
+fn an_embedded_cmap_with_writing_mode_1_is_vertical() {
+    let codespace = b"1 begincodespacerange <0000> <FFFF> endcodespacerange";
+    let in_data = [b"/WMode 1 def\n".as_slice(), codespace].concat();
+    let page = cid_page(
+        &[
+            ("5 0 R", "/Subtype /CIDFontType2"),
+            ("6 0 R", "/Subtype /CIDFontType2"),
+            ("7 0 R", "/Subtype /CIDFontType2"),
+        ],
+        &[
+            stream("", &in_data),
+            stream("/WMode 1", codespace),
+            stream("", codespace),
+        ],
+        b"BT /F1 10 Tf 100 600 Td <0001> Tj ET\n\
+          BT /F2 10 Tf 200 600 Td <0001> Tj ET\n\
+          BT /F3 10 Tf 300 600 Td <0001> Tj ET",
+    );
+    let directions: Vec<WritingDirection> = runs(&page).iter().map(|run| run.direction).collect();
+    assert_eq!(
+        directions,
+        [
+            WritingDirection::VerticalRl,
+            WritingDirection::VerticalRl,
+            WritingDirection::HorizontalLtr
+        ]
+    );
+}
