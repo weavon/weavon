@@ -10,6 +10,11 @@ use super::source::strip_comment;
 use super::svg::{Anchor, FONT_SIZE, Svg, text_width};
 use super::theme::Theme;
 
+mod excludes;
+mod ticks;
+pub(crate) use excludes::Excludes;
+use ticks::{TickInterval, parse_tick_interval, tick_days};
+
 const ROW_H: f64 = 28.0;
 const SECTION_H: f64 = 26.0;
 const HEADER_H: f64 = 30.0;
@@ -49,97 +54,14 @@ pub(crate) enum DateOrder {
     Mdy,
 }
 
+#[derive(Debug, Clone, Copy)]
+struct Axis<'a> {
+    format: Option<&'a str>,
+    interval: Option<TickInterval>,
+    week_start: usize,
+}
+
 /// Parses a Mermaid `gantt` chart and renders it to SVG.
-/// The days that a task duration skips.
-#[derive(Debug, Clone, Default)]
-pub(crate) struct Excludes {
-    /// The excluded weekdays, 0 for Sunday.
-    weekdays: [bool; 7],
-    /// The excluded calendar days.
-    days: std::collections::HashSet<i64>,
-}
-
-impl Excludes {
-    /// Reads one `excludes` or `weekend` list: a weekday name, `weekends`,
-    /// `weekdays`, a date, or `DATE to DATE`.
-    pub(crate) fn add(&mut self, text: &str, order: DateOrder) -> crate::StrResult<()> {
-        for item in text.split(',') {
-            let item = item.trim();
-            if item.is_empty() {
-                continue;
-            }
-            if let Some((start, end)) = item.split_once(" to ") {
-                let (Some(start), Some(end)) = (parse_date(start, order)?, parse_date(end, order)?)
-                else {
-                    continue;
-                };
-                for day in start as i64..=end as i64 {
-                    self.days.insert(day);
-                }
-                continue;
-            }
-            match item.to_ascii_lowercase().as_str() {
-                "weekends" => {
-                    self.weekdays[0] = true;
-                    self.weekdays[6] = true;
-                }
-                "weekdays" => {
-                    for day in 1..=5 {
-                        self.weekdays[day] = true;
-                    }
-                }
-                word => {
-                    if let Some(day) = weekday_number(word) {
-                        self.weekdays[day] = true;
-                    } else if let Some(day) = parse_date(item, order)? {
-                        self.days.insert(day as i64);
-                    }
-                }
-            }
-        }
-        Ok(())
-    }
-
-    /// Whether a day is skipped.
-    fn is_excluded(&self, day: i64) -> bool {
-        self.days.contains(&day) || self.weekdays[(day + 4).rem_euclid(7) as usize]
-    }
-
-    /// Returns the day after `duration` working days from `start`.
-    pub(crate) fn advance(&self, start: f64, duration: f64) -> f64 {
-        if self.weekdays.iter().all(|&on| !on) && self.days.is_empty() {
-            return start + duration;
-        }
-        let mut day = start;
-        let mut left = duration;
-        // A calendar with no working day would never end.
-        for _ in 0..100_000 {
-            if left <= 0.0 {
-                break;
-            }
-            day += 1.0;
-            if !self.is_excluded(day as i64) {
-                left -= 1.0;
-            }
-        }
-        day
-    }
-}
-
-/// The number of a weekday name, 0 for Sunday.
-fn weekday_number(name: &str) -> Option<usize> {
-    Some(match name {
-        "sunday" => 0,
-        "monday" => 1,
-        "tuesday" => 2,
-        "wednesday" => 3,
-        "thursday" => 4,
-        "friday" => 5,
-        "saturday" => 6,
-        _ => return None,
-    })
-}
-
 pub(crate) fn render_gantt(
     body: &[(usize, &str)],
     limits: Limits,
@@ -149,6 +71,8 @@ pub(crate) fn render_gantt(
     let mut title: Option<String> = None;
     let mut date_order = DateOrder::Ymd;
     let mut axis_format: Option<String> = None;
+    let mut tick_interval: Option<TickInterval> = None;
+    let mut week_start: usize = 0;
     let mut sections: Vec<String> = Vec::new();
     let mut current_section: Option<usize> = None;
     let mut tasks: Vec<Task> = Vec::new();
@@ -177,11 +101,12 @@ pub(crate) fn render_gantt(
                 continue;
             }
             "dateFormat" => {
-                date_order = parse_date_format(rest);
+                date_order = parse_date_format(rest).map_err(fail)?;
                 continue;
             }
             "axisFormat" => {
                 if !rest.is_empty() {
+                    check_label(rest).map_err(fail)?;
                     axis_format = Some(rest.to_owned());
                 }
                 continue;
@@ -200,13 +125,20 @@ pub(crate) fn render_gantt(
                 current_section = Some(sections.len() - 1);
                 continue;
             }
+            "tickInterval" => {
+                tick_interval = Some(parse_tick_interval(rest).map_err(fail)?);
+                continue;
+            }
+            "weekday" => {
+                week_start = weekday_number(rest)
+                    .ok_or_else(|| fail(format!("unknown weekday '{rest}'").into()))?;
+                continue;
+            }
             "excludes" | "weekend" => {
                 excludes.add(rest, date_order).map_err(fail)?;
                 continue;
             }
-            "todayMarker" | "tickInterval" | "weekday" | "accTitle" | "accDescr" | "click" => {
-                continue;
-            }
+            "todayMarker" | "accTitle" | "accDescr" | "click" => continue,
             _ => {}
         }
 
@@ -261,20 +193,51 @@ pub(crate) fn render_gantt(
         &sections,
         &tasks,
         has_calendar_dates,
-        axis_format.as_deref(),
+        Axis {
+            format: axis_format.as_deref(),
+            interval: tick_interval,
+            week_start,
+        },
         ids,
         theme,
     )
 }
 
-fn parse_date_format(fmt: &str) -> DateOrder {
-    let upper = fmt.trim().to_ascii_uppercase();
-    if upper.starts_with("DD") {
-        DateOrder::Dmy
-    } else if upper.starts_with("MM") {
-        DateOrder::Mdy
-    } else {
-        DateOrder::Ymd
+fn parse_date_format(fmt: &str) -> crate::StrResult<DateOrder> {
+    let unsupported = || {
+        format!(
+            "the dateFormat '{fmt}' is not YYYY, MM and DD in any order with an optional HH:mm or HH:mm:ss"
+        )
+        .into()
+    };
+    let fmt = fmt.trim();
+    let date = match fmt.split_once([' ', 'T']) {
+        Some((date, "HH:mm" | "HH:mm:ss")) => date,
+        Some(_) => return Err(unsupported()),
+        None => fmt,
+    };
+    let sep = date
+        .chars()
+        .find(|c| matches!(c, '-' | '/' | '.'))
+        .ok_or_else(unsupported)?;
+    let mut order = String::with_capacity(3);
+    for field in date.split(sep) {
+        let kind = match field {
+            "YYYY" => 'Y',
+            "MM" | "M" => 'M',
+            "DD" | "D" => 'D',
+            _ => return Err(unsupported()),
+        };
+        if order.contains(kind) {
+            return Err(unsupported());
+        }
+        order.push(kind);
+    }
+    match order.as_str() {
+        "YMD" => Ok(DateOrder::Ymd),
+        "DMY" => Ok(DateOrder::Dmy),
+        "MDY" => Ok(DateOrder::Mdy),
+        _ => Err(unsupported()),
     }
 }
 
@@ -421,9 +384,6 @@ fn parse_duration(tok: &str) -> crate::StrResult<Option<f64>> {
     Ok(Some(days))
 }
 
-/// Parses a date string (`YYYY-MM-DD`, `YYYY/MM/DD`, `DD-MM-YYYY`, `MM-DD-YYYY`,
-/// with optional `HH:mm` suffix) into civil day number (days since 1970-01-01).
-///
 /// An invalid time of day is an error: the oracle rejects it too, and
 /// dropping it would move the task silently.
 fn parse_date(tok: &str, order: DateOrder) -> crate::StrResult<Option<f64>> {
@@ -435,29 +395,32 @@ fn parse_date(tok: &str, order: DateOrder) -> crate::StrResult<Option<f64>> {
         '-'
     } else if date_part.contains('/') {
         '/'
+    } else if date_part.contains('.') {
+        '.'
     } else {
         return Ok(None);
     };
     let mut parts = date_part.split(sep);
-    let (Some(a), Some(b), Some(c)) = (
-        parts.next().and_then(|part| part.parse().ok()),
-        parts.next().and_then(|part| part.parse().ok()),
-        parts.next().and_then(|part| part.parse().ok()),
-    ) else {
+    let (Some(a), Some(b), Some(c), None) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
         return Ok(None);
     };
-    if parts.next().is_some() {
-        return Ok(None);
-    }
     let (year, month, day) = match order {
         DateOrder::Ymd => (a, b, c),
         DateOrder::Dmy => (c, b, a),
         DateOrder::Mdy => (c, a, b),
     };
-    if !(1..=9999).contains(&year) || !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+    if year.len() != 4 || !year.bytes().all(|b| b.is_ascii_digit()) {
         return Ok(None);
     }
-    let mut days = days_from_civil(year, month as u32, day as u32) as f64;
+    let (Ok(year), Ok(month), Ok(day)) = (year.parse(), month.parse(), day.parse()) else {
+        return Ok(None);
+    };
+    if year == 0 || !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+        return Ok(None);
+    }
+    let mut days = days_from_civil(year, month, day) as f64;
     if let Some(t) = time_part {
         let Some((hh, mm)) = t.split_once(':') else {
             return Err(format!("the time '{t}' is not HH:mm").into());
@@ -504,7 +467,61 @@ fn civil_from_days(days: i64) -> (i64, u32, u32) {
     (year, m as u32, d as u32)
 }
 
-const MONTH_ABBR: &str = "JanFebMarAprMayJunJulAugSepOctNovDec";
+const MONTH_NAMES: [&str; 12] = [
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+];
+
+const WEEKDAY_NAMES: [&str; 7] = [
+    "Sunday",
+    "Monday",
+    "Tuesday",
+    "Wednesday",
+    "Thursday",
+    "Friday",
+    "Saturday",
+];
+
+const EPOCH_WEEKDAY: i64 = 4;
+
+fn weekday_number(name: &str) -> Option<usize> {
+    WEEKDAY_NAMES
+        .iter()
+        .position(|day| day.eq_ignore_ascii_case(name))
+}
+
+const MIDNIGHT: &str = "12:00:00 AM";
+
+fn month_name(month: u32) -> &'static str {
+    MONTH_NAMES[(month as usize).clamp(1, 12) - 1]
+}
+
+fn abbreviation(name: &str) -> &str {
+    name.get(..3).unwrap_or(name)
+}
+
+fn midnight_field(specifier: char) -> Option<&'static str> {
+    Some(match specifier {
+        'H' | 'M' | 'S' => "00",
+        'k' => " 0",
+        'I' | 'l' => "12",
+        'L' => "000",
+        'f' => "000000",
+        'p' => "AM",
+        'X' => MIDNIGHT,
+        _ => return None,
+    })
+}
 
 fn format_tick_day(day: f64, is_calendar: bool, axis_format: Option<&str>) -> String {
     let clamped_day = if day.is_finite() {
@@ -516,33 +533,65 @@ fn format_tick_day(day: f64, is_calendar: bool, axis_format: Option<&str>) -> St
     if !is_calendar {
         return format!("Day {clamped_day}");
     }
-    let (year, month, d) = civil_from_days(clamped_day);
-    let m_off = (month.saturating_sub(1) as usize).saturating_mul(3);
-    let mon_name = MONTH_ABBR.get(m_off..m_off + 3).unwrap_or("Jan");
-    if let Some(fmt) = axis_format {
-        return fmt
-            .replace("%Y", &format!("{year:04}"))
-            .replace("%m", &format!("{month:02}"))
-            .replace("%d", &format!("{d:02}"))
-            .replace("%b", mon_name);
-    }
-    format!("{mon_name} {d:02}")
-}
-
-fn pick_tick_step(span: f64) -> f64 {
-    const STEPS: &[f64] = &[
-        1.0, 2.0, 3.0, 5.0, 7.0, 14.0, 30.0, 60.0, 90.0, 180.0, 365.0,
-    ];
-    if !span.is_finite() || span <= 0.0 {
-        return 1.0;
-    }
-    let target = (span / 6.0).max(1.0);
-    for &s in STEPS {
-        if s >= target {
-            return s;
+    match axis_format {
+        Some(format) => format_axis_day(format, clamped_day),
+        None => {
+            let (_, month, d) = civil_from_days(clamped_day);
+            format!("{} {d:02}", abbreviation(month_name(month)))
         }
     }
-    ((target / 365.0).ceil() * 365.0).max(365.0)
+}
+
+pub(crate) fn format_axis_day(format: &str, days: i64) -> String {
+    let (year, month, day) = civil_from_days(days);
+    let weekday = (days + EPOCH_WEEKDAY).rem_euclid(7) as usize;
+    let monday_weekday = (weekday + 6) % 7;
+    let day_of_year = days - days_from_civil(year, 1, 1) + 1;
+    let mut out = String::with_capacity(format.len() + 8);
+    let mut chars = format.chars();
+    while let Some(c) = chars.next() {
+        if c != '%' {
+            out.push(c);
+            continue;
+        }
+        let Some(specifier) = chars.next() else {
+            out.push('%');
+            break;
+        };
+        match specifier {
+            'Y' => out.push_str(&format!("{year:04}")),
+            'y' => out.push_str(&format!("{:02}", year.rem_euclid(100))),
+            'm' => out.push_str(&format!("{month:02}")),
+            'd' => out.push_str(&format!("{day:02}")),
+            'e' => out.push_str(&format!("{day:2}")),
+            'b' => out.push_str(abbreviation(month_name(month))),
+            'B' => out.push_str(month_name(month)),
+            'a' => out.push_str(abbreviation(WEEKDAY_NAMES[weekday])),
+            'A' => out.push_str(WEEKDAY_NAMES[weekday]),
+            'j' => out.push_str(&format!("{day_of_year:03}")),
+            'q' => out.push_str(&format!("{}", (month - 1) / 3 + 1)),
+            'u' => out.push_str(&format!("{}", monday_weekday + 1)),
+            'w' => out.push_str(&format!("{weekday}")),
+            'U' => out.push_str(&format!("{:02}", (day_of_year + 6 - weekday as i64) / 7)),
+            'W' => out.push_str(&format!(
+                "{:02}",
+                (day_of_year + 6 - monday_weekday as i64) / 7
+            )),
+            'x' => out.push_str(&format!("{month}/{day}/{year}")),
+            'c' => out.push_str(&format!("{month}/{day}/{year}, {MIDNIGHT}")),
+            's' => out.push_str(&format!("{}", days * 86_400)),
+            'Q' => out.push_str(&format!("{}", days * 86_400_000)),
+            '%' => out.push('%'),
+            other => match midnight_field(other) {
+                Some(field) => out.push_str(field),
+                None => {
+                    out.push('%');
+                    out.push(other);
+                }
+            },
+        }
+    }
+    out
 }
 
 fn draw_gantt(
@@ -550,7 +599,7 @@ fn draw_gantt(
     sections: &[String],
     tasks: &[Task],
     is_calendar: bool,
-    axis_format: Option<&str>,
+    axis: Axis<'_>,
     ids: &str,
     theme: &Theme,
 ) -> crate::StrResult<String> {
@@ -705,7 +754,7 @@ fn draw_gantt(
         }
     }
 
-    draw_ticks(&mut svg, &timeline, is_calendar, axis_format);
+    draw_ticks(&mut svg, &timeline, is_calendar, axis);
 
     // Left sidebar divider & outer border.
     svg.line_styled(
@@ -754,7 +803,7 @@ impl Timeline {
     }
 }
 
-fn draw_ticks(svg: &mut Svg, timeline: &Timeline, is_calendar: bool, axis_format: Option<&str>) {
+fn draw_ticks(svg: &mut Svg, timeline: &Timeline, is_calendar: bool, axis: Axis<'_>) {
     let theme = svg.theme();
     let &Timeline {
         min_day,
@@ -767,15 +816,13 @@ fn draw_ticks(svg: &mut Svg, timeline: &Timeline, is_calendar: bool, axis_format
         grid_bottom,
         ..
     } = timeline;
-    let step = pick_tick_step(span);
-    let first_tick = (min_day / step).ceil() * step;
-    let mut tick = first_tick;
-    let mut tick_count = 0usize;
     let mut prev_label_right = label_col_w;
-    while tick <= max_day + 1e-6 && tick_count < 32 {
+    let ticks = tick_days(min_day, max_day, span, axis.interval, axis.week_start);
+    for (tick_count, day) in ticks.into_iter().enumerate() {
+        let tick = day as f64;
         let x = timeline.day_to_x(tick);
         svg.line_styled((x, grid_top), (x, grid_bottom), theme.grid, false);
-        let text = format_tick_day(tick, is_calendar, axis_format);
+        let text = format_tick_day(tick, is_calendar, axis.format);
         let label_w = text_width(&text) * (AXIS_FONT / FONT_SIZE);
         let (label_x, anchor, left, right) = if x - label_w / 2.0 < label_col_w + 4.0 {
             let start = label_col_w + 4.0;
@@ -799,8 +846,6 @@ fn draw_ticks(svg: &mut Svg, timeline: &Timeline, is_calendar: bool, axis_format
             );
             prev_label_right = right;
         }
-        tick += step;
-        tick_count += 1;
     }
 }
 

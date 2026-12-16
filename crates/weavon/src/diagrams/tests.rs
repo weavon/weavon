@@ -1,8 +1,10 @@
 use weavon_ast::{Attr, Block, Inline, Pandoc};
 use weavon_core::{Context, PureHost};
 
-use super::svg::LINE_HEIGHT;
+use super::svg::{FONT_SIZE, LINE_HEIGHT, text_width};
 use super::*;
+
+mod gantt_cases;
 
 fn render(kind: &str, source: &str) -> String {
     render_diagram_svg(kind, source, &DiagramOptions::default())
@@ -188,11 +190,15 @@ fn filled_rect(svg: &str, fill: &str) -> (usize, Rect) {
         .unwrap_or_else(|| panic!("no rectangle with{fill}\n{svg}"))
 }
 
-fn text_y(svg: &str, content: &str) -> f64 {
+fn text_number(svg: &str, content: &str, name: &str) -> f64 {
     svg.find(&format!(">{content}</text>"))
         .and_then(|end| svg[..end].rfind("<text").map(|start| &svg[start..end]))
-        .and_then(|tag| number_attr(tag, "y"))
-        .unwrap_or_else(|| panic!("no text {content}\n{svg}"))
+        .and_then(|tag| number_attr(tag, name))
+        .unwrap_or_else(|| panic!("no text {content} with {name}\n{svg}"))
+}
+
+fn text_y(svg: &str, content: &str) -> f64 {
+    text_number(svg, content, "y")
 }
 
 fn overlap(a: &Rect, b: &Rect) -> bool {
@@ -558,6 +564,40 @@ fn d2_container_direction_is_not_a_node() {
 }
 
 #[test]
+fn class_note_is_drawn_next_to_its_class() {
+    let svg = render(
+        "mermaid",
+        "classDiagram\n  class A\n  note for A \"a note\"\n",
+    );
+    assert_svg(&svg);
+    assert!(svg.contains(">a note<"), "{svg}");
+    assert!(svg.contains("#fff5ad"), "{svg}");
+    let early = render(
+        "mermaid",
+        "classDiagram\n  note for B \"early\"\n  class B\n",
+    );
+    assert_svg(&early);
+    assert!(early.contains(">early<"), "{early}");
+    let spaced = render("mermaid", "classDiagram\n  class A\n  note for\tA \"hi\"\n");
+    assert_svg(&spaced);
+    assert!(spaced.contains(">hi<"), "{spaced}");
+    let floating = render(
+        "mermaid",
+        "classDiagram\n  class A\n  note \"General note\"\n",
+    );
+    assert_svg(&floating);
+    assert!(floating.contains(">General note<"), "{floating}");
+    assert!(floating.contains(">A<"), "{floating}");
+    let err = render_diagram_svg(
+        "mermaid",
+        "classDiagram\n  class A\n  note A \"x\"\n",
+        &DiagramOptions::default(),
+    )
+    .unwrap_err();
+    assert!(err.contains("note"), "{err}");
+}
+
+#[test]
 fn titles_are_drawn_in_sequence_state_and_er() {
     for source in [
         "sequenceDiagram\n title My Title\n A->>B: hi\n",
@@ -648,6 +688,11 @@ fn size_limits_stop_large_diagrams() {
     )
     .unwrap_err();
     assert!(error.contains("edge limit"), "{error}");
+    for note in ["note for A \"x\"\n", "note \"x\"\n"] {
+        let source = format!("classDiagram\nclass A\n{}", note.repeat(10_000));
+        let error = render_diagram_svg("mermaid", &source, &DiagramOptions::default()).unwrap_err();
+        assert!(error.contains("node limit"), "{error}");
+    }
 }
 
 #[test]
@@ -901,6 +946,10 @@ fn the_cache_accepts_each_drawing_and_refuses_unsafe_files() {
         (
             "mermaid",
             "sequenceDiagram\nactor A\nA->>B: hi\nB--xA: no\nA-)B: open\nNote over A,B: n\nalt x\nA->>A: self\nelse y\nB->>A: z\nend\nrect rgb(0,0,0)\nA->>B: r\nend",
+        ),
+        (
+            "mermaid",
+            "classDiagram\nA <|-- B\nnote for A \"<b>n</b>\"\nnote \"free\"",
         ),
         (
             "dot",
@@ -1307,6 +1356,62 @@ erDiagram
 }
 
 #[test]
+fn er_attribute_comments_and_class_underline_are_drawn() {
+    let svg = render(
+        "mermaid",
+        "erDiagram\n    CUSTOMER {\n        string name PK \"unique key\"\n    }\n",
+    );
+    assert_svg(&svg);
+    assert!(svg.contains(">unique key<"), "{svg}");
+
+    let plain = render(
+        "mermaid",
+        "classDiagram\n    class A {\n        +x()\n    }\n",
+    );
+    let underlined = render(
+        "mermaid",
+        "classDiagram\n    class A {\n        +x()$\n    }\n",
+    );
+    assert_svg(&underlined);
+    assert!(underlined.contains(">+x()<"), "{underlined}");
+    assert!(
+        underlined.matches("<line ").count() > plain.matches("<line ").count(),
+        "{underlined}"
+    );
+}
+
+#[test]
+fn er_comment_without_a_key_column_stays_inside_the_entity_box() {
+    let svg = render(
+        "mermaid",
+        "erDiagram\n    CUSTOMER {\n        string email \"contact\"\n    }\n",
+    );
+    let (_, entity) = rect_tags(&svg)
+        .next()
+        .unwrap_or_else(|| panic!("no entity box\n{svg}"));
+    let left_padding = text_number(&svg, "string", "x") - entity.0;
+    let scale = text_number(&svg, "contact", "font-size") / FONT_SIZE;
+    let comment_end = text_number(&svg, "contact", "x") + text_width("contact") * scale;
+    let right_padding = entity.2 - comment_end;
+    assert!(
+        right_padding > left_padding - 0.5,
+        "right padding {right_padding}, left padding {left_padding}\n{svg}"
+    );
+}
+
+#[test]
+fn er_attribute_comment_obeys_the_label_limit() {
+    let source = format!(
+        "erDiagram\n    A {{\n        int id \"{}\"\n    }}\n",
+        "\u{200B}".repeat(250 * 1024 / 3)
+    );
+    let error = render_diagram_svg("mermaid", &source, &DiagramOptions::default())
+        .map(|svg| svg.len())
+        .unwrap_err();
+    assert!(error.contains("label limit"), "{error}");
+}
+
+#[test]
 fn class_diagram_draws_compartments_annotations_and_uml_relations() {
     let source = "\
 classDiagram
@@ -1598,124 +1703,6 @@ fn state_choice_on_a_composite_keeps_its_children() {
 }
 
 #[test]
-fn gantt_chart_draws_sections_bars_dependencies_and_milestones() {
-    let source = "\
-gantt
-    title Release Schedule
-    dateFormat YYYY-MM-DD
-    section Design
-    Spec review :done, spec1, 2026-01-01, 5d
-    Architecture :active, arch1, after spec1, 1w
-    section Build
-    Core engine :crit, dev1, after arch1, 10d
-    v0.3.0 Launch :milestone, m1, after dev1, 0d
-";
-    let svg = render("mermaid", source);
-    assert_svg(&svg);
-    let key = cache_key("mermaid", source, &DiagramOptions::default());
-    assert!(
-        is_safe_svg(&svg, &key[..8]),
-        "Gantt SVG must pass cache validator"
-    );
-    for expected in [
-        "Release Schedule",
-        ">Design<",
-        ">Build<",
-        ">Spec review<",
-        ">Architecture<",
-        ">Core engine<",
-        ">v0.3.0 Launch<",
-        "#94a3b8",
-        "#2563eb",
-        "#dc2626",
-        "<polygon ",
-    ] {
-        assert!(svg.contains(expected), "{expected}: {svg}");
-    }
-    // Empty Gantt chart fails cleanly.
-    assert!(
-        render_diagram_svg(
-            "mermaid",
-            "gantt\n  title Empty\n",
-            &DiagramOptions::default()
-        )
-        .is_err()
-    );
-}
-
-#[test]
-fn gantt_excludes_skip_days_in_a_duration() {
-    let mut excludes = gantt::Excludes::default();
-    // 1970-01-01 was a Thursday.
-    excludes.add("weekends", gantt::DateOrder::Ymd).unwrap();
-    // Five working days from Thursday: Friday, then Monday to Thursday.
-    assert_eq!(excludes.advance(0.0, 5.0), 7.0);
-    // One excluded Friday adds one more day.
-    excludes.add("1970-01-02", gantt::DateOrder::Ymd).unwrap();
-    assert_eq!(excludes.advance(0.0, 5.0), 8.0);
-
-    let svg = render(
-        "mermaid",
-        "gantt\n dateFormat YYYY-MM-DD\n excludes weekends\n A : 2024-01-05, 2d\n",
-    );
-    assert_svg(&svg);
-}
-
-#[test]
-fn gantt_unicode_task_ids_and_extreme_durations_are_safe() {
-    // Multibyte UTF-8 task IDs must never panic in duration parsing.
-    let unicode_gantt = "\
-gantt
-    dateFormat YYYY-MM-DD
-    設計 :done, 開発, 2026-01-01, 5d
-    検証 :active, テスト, after 開発, 3d
-    出荷 :milestone, 🚀, after テスト, 0d
-";
-    let svg = render("mermaid", unicode_gantt);
-    assert_svg(&svg);
-    assert!(svg.contains(">設計<") && svg.contains(">検証<"), "{svg}");
-
-    // Extreme durations must be rejected cleanly (no NaN/Inf or i64 overflow panic).
-    for extreme in [
-        "gantt\n  dateFormat YYYY-MM-DD\n  Huge : 2026-01-01, 1e308y\n",
-        "gantt\n  dateFormat YYYY-MM-DD\n  Huge : 2026-01-01, 999999999d\n",
-        "gantt\n  Huge : 1e309d\n",
-    ] {
-        let err = render_diagram_svg("mermaid", extreme, &DiagramOptions::default()).unwrap_err();
-        assert!(
-            err.contains("limit") || err.contains("range"),
-            "{extreme} -> {err}"
-        );
-    }
-}
-
-#[test]
-fn gantt_rejects_metadata_that_the_oracle_rejects() {
-    // A second duration and an invalid time of day are errors in Mermaid
-    // 12.4.1, so Weavon must not drop them silently.
-    for source in [
-        "gantt\n  dateFormat YYYY-MM-DD\n  A : 2024-01-01, 3d, 5d\n",
-        "gantt\n  dateFormat YYYY-MM-DD\n  A : 2024-01-01 25:99, 3d\n",
-        "gantt\n  dateFormat YYYY-MM-DD\n  A : 2024-01-01 10:xx, 3d\n",
-    ] {
-        let err = render_diagram_svg("mermaid", source, &DiagramOptions::default()).unwrap_err();
-        assert!(!err.is_empty(), "{source}");
-    }
-
-    // An end before the start is not clamped to a different timeline.
-    let source = "gantt\n  dateFormat YYYY-MM-DD\n  A : 2024-01-05, 2024-01-01\n";
-    let err = render_diagram_svg("mermaid", source, &DiagramOptions::default()).unwrap_err();
-    assert!(err.contains("ends before it starts"), "{err}");
-
-    // A valid time of day still renders.
-    let svg = render(
-        "mermaid",
-        "gantt\n  dateFormat YYYY-MM-DD\n  A : 2024-01-01 10:30, 3d\n",
-    );
-    assert_svg(&svg);
-}
-
-#[test]
 fn svg_escape_strips_xml_1_0_forbidden_characters() {
     let escaped = svg::escape("ok\u{FFFE}\u{FFFF}\x00\x08\x0B\x0C\x1F\t!");
     assert_eq!(escaped, "ok\t!");
@@ -1781,28 +1768,6 @@ fn single_line_semicolon_flowchart_and_graph_headers_render_nodes() {
     }
     let chained = render("mermaid", "graph TD; A-->B; B-->C");
     assert!(chained.contains(">A<") && chained.contains(">B<") && chained.contains(">C<"));
-}
-
-#[test]
-fn gantt_first_date_label_starts_to_the_right_of_column_border() {
-    let source = "\
-gantt
-    dateFormat YYYY-MM-DD
-    section Release
-    Prep :a1, 2026-12-01, 5d
-    Ship :after a1, 3d
-";
-    let svg = render("mermaid", source);
-    assert_svg(&svg);
-    assert!(svg.contains(">Dec 01<"), "{svg}");
-    let label_tag = svg
-        .split('<')
-        .find(|tag| tag.contains(">Dec 01"))
-        .expect("Dec 01 label element");
-    assert!(
-        label_tag.contains("text-anchor=\"start\""),
-        "first date label should be start-aligned clear of column border: {label_tag}"
-    );
 }
 
 /// The rectangles of an SVG document with the fill color `fill`. With
