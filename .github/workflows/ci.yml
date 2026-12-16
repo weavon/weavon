@@ -130,8 +130,6 @@ jobs:
           PYTHONDONTWRITEBYTECODE: "1"
         run: python -B scripts/gate.py --profile musl --keep-going
 
-  # The root workspace excludes the plugin workspace of plugins/packs, so the
-  # check job does not build it. This job runs next to the check job.
   plugin-packs:
     runs-on: ubuntu-latest
     timeout-minutes: 20

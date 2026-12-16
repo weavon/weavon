@@ -72,13 +72,10 @@ fn relative<'n>(name: &'n str, root: &str) -> Option<&'n str> {
     normal.then_some(rest)
 }
 
-/// The top of the archive, then each folder of `name`.
-fn folders(name: &str) -> impl Iterator<Item = &str> {
+fn folder_prefixes(name: &str) -> impl Iterator<Item = &str> {
     std::iter::once("").chain(name.match_indices('/').map(|(at, _)| &name[..=at]))
 }
 
-/// The outermost folder with a part that `is_part` accepts. Two such
-/// folders, where neither holds the other, are two documents.
 fn document_root<'n>(
     names: &[&'n str],
     is_part: impl Fn(&str) -> bool,
@@ -87,7 +84,7 @@ fn document_root<'n>(
         .iter()
         .copied()
         .filter(|name| relative(name, "").is_some())
-        .flat_map(|name| folders(name).filter(|folder| is_part(&name[folder.len()..])))
+        .flat_map(|name| folder_prefixes(name).filter(|folder| is_part(&name[folder.len()..])))
         .collect();
     roots.sort_unstable();
     roots.dedup();

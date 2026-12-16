@@ -137,7 +137,6 @@ GATE_WORKFLOWS: dict[str, dict[str, bool]] = {
 }
 
 PINNED_TOOLS = {"cargo-deny": "0.22.1", "cargo-audit": "0.23.0", "cargo-semver-checks": "0.52.0"}
-# The plugin workspace. The root Cargo.toml excludes it.
 PLUGIN_PACKS = "plugins/packs/Cargo.toml"
 # The Asciidoctor gem that ci.yml installs for the asciidoc-grid check.
 ASCIIDOCTOR_VERSION = "2.0.26"
@@ -1141,7 +1140,6 @@ def check_wasm(ctx: GateContext) -> Result:
 
 
 def check_plugin_packs(ctx: GateContext) -> Result:
-    """The plugin workspace of plugins/packs. The root workspace excludes it, so no other check builds it."""
     if missing := missing_wasm_target(ctx):
         return missing
     workspace = ["--locked", "--manifest-path", PLUGIN_PACKS, "--workspace"]
@@ -2380,7 +2378,7 @@ CHECKS: list[Check] = [
     Check("trust-second-user", check_trust_second_user, ("ci",), "A second user cannot change a trusted program, in a container with two users", hosts=("linux",)),
     Check("cargo-features", check_cargo_features, ("ci",), "Each Cargo feature set of weavon, and server isolation"),
     Check("wasm-check", check_wasm, ("ci",), "WebAssembly wasm32 build and all-formats tests"),
-    Check("plugin-packs", check_plugin_packs, ("local", "plugin-packs"), "The plugins/packs workspace: fmt, the wasm32 build, clippy, rustdoc, and tests"),
+    Check("plugin-packs", check_plugin_packs, ("local", "plugin-packs"), "Format, wasm32 build, clippy, rustdoc, and tests of the plugins/packs workspace"),
     Check("docs-fmt", check_docs_fmt, ("local", "ci", "release"), "weavon fmt --check and AST round-trip on repo docs"),
     Check("ecosystem-tests", check_ecosystem_tests, ("local", "ci", "release", "publish"), "Installer and ecosystem integration tests"),
     Check("bench-results", check_bench_results, ("local", "ci", "measure"), "Benchmark result files: fields, medians, inputs, and a measured commit in the history"),

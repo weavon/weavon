@@ -792,8 +792,6 @@ fn version_formats_and_options_hints_preserve_compat_parity() {
     );
 }
 
-/// `--from=bogus` exits before it reads standard input. On a loaded machine
-/// the write of `run_stdin` can come after that exit, as it does here.
 #[test]
 fn input_for_a_program_that_exits_first_is_not_an_error() {
     let mut child = Command::new(WEAVON)
