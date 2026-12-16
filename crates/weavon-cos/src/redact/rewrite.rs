@@ -9,7 +9,7 @@ use crate::object::{Dict, Name, ObjRef, Object, PdfString};
 use crate::overlay::{Node, Overlay, Stream};
 use crate::redact::RedactStats;
 use crate::redact::pattern::{self, Pattern};
-use crate::redact::structure::TEXT_KEYS;
+use crate::redact::structure::{Span, TEXT_KEYS};
 use crate::redact::walk::{Fonts, Glyph, Mark, reading_order, walk};
 use crate::text;
 
@@ -18,45 +18,49 @@ pub(crate) struct Outcome {
     pub(crate) resources: Dict,
     pub(crate) changed: bool,
     pub(crate) boxes: Vec<Bounds>,
-    uses: Uses,
+    invoked: Invoked,
 }
 
-/// The XObject and shading names that content invokes from its resources.
 #[derive(Clone)]
-enum Uses {
+enum Invoked {
     Names(BTreeSet<(&'static [u8], Name)>),
-    /// The content can invoke any name, because it draws a form that has no
-    /// resources of its own and that cannot be read.
     Any,
 }
 
-impl Uses {
-    fn none() -> Uses {
-        Uses::Names(BTreeSet::new())
+impl Invoked {
+    fn none() -> Invoked {
+        Invoked::Names(BTreeSet::new())
     }
 
-    fn extend(&mut self, other: &Uses) {
+    fn extend(&mut self, other: &Invoked) {
         match other {
-            Uses::Names(names) => {
-                if let Uses::Names(mine) = self {
+            Invoked::Names(names) => {
+                if let Invoked::Names(mine) = self {
                     mine.extend(names.iter().cloned());
                 }
             }
-            Uses::Any => *self = Uses::Any,
+            Invoked::Any => *self = Invoked::Any,
         }
     }
 }
 
+/// A property list of marked content that lost its text.
+enum Stripped {
+    /// The `BDC` operation with the new property list in the content.
+    Inline(Item),
+    /// The new property list of a name in `/Properties`.
+    Named(Name, Dict),
+}
+
 #[derive(Clone)]
 enum FormResult {
-    /// The form stays. It invokes these names from the resources of the
-    /// content that draws it.
-    Same(Uses),
-    /// A redacted copy replaces the form.
+    Same {
+        inherits: Invoked,
+    },
     Changed {
         copy: ObjRef,
         boxes: Vec<Bounds>,
-        inherits: Uses,
+        inherits: Invoked,
     },
     Cycle,
 }
@@ -68,13 +72,8 @@ pub(crate) struct Redactor<'p> {
     stack: Vec<ObjRef>,
     page: Option<ObjRef>,
     pub(crate) stats: RedactStats,
-    /// The streams that the redaction wrote or redacted as content, which
-    /// the sweep keeps.
-    pub(crate) written: BTreeSet<ObjRef>,
-    /// The marked-content IDs whose span lost glyphs, with the page or the
-    /// stream that holds the span.
-    pub(crate) lost: BTreeSet<(ObjRef, i64)>,
-    /// The redacted copy of each form XObject.
+    pub(crate) redacted: BTreeSet<ObjRef>,
+    pub(crate) lost: BTreeSet<Span>,
     pub(crate) copies: BTreeMap<ObjRef, ObjRef>,
 }
 
@@ -94,7 +93,7 @@ impl<'p> Redactor<'p> {
             stack: Vec::new(),
             page: None,
             stats: RedactStats::default(),
-            written: BTreeSet::new(),
+            redacted: BTreeSet::new(),
             lost: BTreeSet::new(),
             copies: BTreeMap::new(),
         }
@@ -105,9 +104,6 @@ impl<'p> Redactor<'p> {
         self.page = Some(page);
     }
 
-    /// Tells whether `data` holds a text of the targets, such as in a
-    /// comment or in an operator, so that content written from its
-    /// operations must replace it.
     pub(crate) fn holds_pattern(&self, data: &[u8]) -> bool {
         self.patterns
             .iter()
@@ -130,7 +126,8 @@ impl<'p> Redactor<'p> {
         let mut drop = BTreeSet::new();
         let mut replace: HashMap<usize, Vec<Item>> = HashMap::new();
         let mut boxes = Vec::new();
-        let mut uses = Uses::none();
+        let mut invoked = Invoked::none();
+        let mut properties_changed = false;
         for (&index, mark) in &found.marks {
             match mark {
                 Mark::Path {
@@ -150,13 +147,13 @@ impl<'p> Redactor<'p> {
                     self.stats.images += 1;
                     drop.insert(index);
                 }
-                Mark::Shading(bounds) if !regions.is_empty() && in_region(bounds) => {
+                Mark::Shading { clip } if !regions.is_empty() && in_region(clip) => {
                     self.stats.shadings += 1;
                     drop.insert(index);
                 }
                 Mark::Form { name, r, ctm } => {
                     match self.redacted_form(overlay, *r, *ctm, &resources, regions)? {
-                        FormResult::Same(inherits) => uses.extend(&inherits),
+                        FormResult::Same { inherits } => invoked.extend(&inherits),
                         FormResult::Cycle => {
                             drop.insert(index);
                         }
@@ -172,16 +169,25 @@ impl<'p> Redactor<'p> {
                             resources.insert("XObject", Object::Dict(xobjects));
                             replace.insert(index, vec![Item::op(b"Do", vec![Object::Name(fresh)])]);
                             boxes.extend(form_boxes);
-                            uses.extend(&inherits);
+                            invoked.extend(&inherits);
                         }
                     }
                 }
                 Mark::Marked(glyphs) => {
                     let lost = removed[glyphs.clone()].iter().any(|&gone| gone);
-                    if let Some(item) =
-                        self.marked_content(overlay, &items[index], lost, &mut resources)?
-                    {
-                        replace.insert(index, vec![item]);
+                    match self.marked_content(overlay, &items[index], lost, &resources)? {
+                        Some(Stripped::Inline(item)) => {
+                            replace.insert(index, vec![item]);
+                        }
+                        Some(Stripped::Named(name, kept)) => {
+                            let mut named = overlay
+                                .dict(resources.get(b"Properties"))?
+                                .unwrap_or_default();
+                            named.insert(name, Object::Dict(kept));
+                            resources.insert("Properties", Object::Dict(named));
+                            properties_changed = true;
+                        }
+                        None => {}
                     }
                 }
                 _ => {}
@@ -211,7 +217,7 @@ impl<'p> Redactor<'p> {
             }
             start = end;
         }
-        let changed = !drop.is_empty() || !replace.is_empty();
+        let changed = !drop.is_empty() || !replace.is_empty() || properties_changed;
         let mut out = Vec::with_capacity(items.len());
         for (index, item) in items.into_iter().enumerate() {
             if drop.contains(&index) {
@@ -222,7 +228,7 @@ impl<'p> Redactor<'p> {
                 None => out.push(item),
             }
         }
-        if let Uses::Names(names) = &mut uses {
+        if let Invoked::Names(names) = &mut invoked {
             for item in &out {
                 if let Item::Op { operator, operands } = item
                     && let Some(Object::Name(name)) = operands.first()
@@ -235,13 +241,13 @@ impl<'p> Redactor<'p> {
                 }
             }
         }
-        prune(overlay, &mut resources, &uses)?;
+        prune(overlay, &mut resources, &invoked)?;
         Ok(Outcome {
             items: out,
             resources,
             changed,
             boxes,
-            uses,
+            invoked,
         })
     }
 
@@ -273,38 +279,34 @@ impl<'p> Redactor<'p> {
         removed
     }
 
-    /// Removes the replacement text, the alternate description and the
-    /// expansion of a marked-content span when glyphs of the span went, or
-    /// when its text matches a pattern (ISO 32000-1, 14.9.3 to 14.9.5).
-    /// Returns the operation that replaces the `BDC` operation. A property
-    /// list that `resources` names changes there, and its `BDC` operation
-    /// stays as it is.
     fn marked_content(
         &mut self,
         overlay: &Overlay<'_, '_>,
         item: &Item,
         lost: bool,
-        resources: &mut Dict,
-    ) -> Result<Option<Item>> {
+        resources: &Dict,
+    ) -> Result<Option<Stripped>> {
         let Item::Op { operands, operator } = item else {
             return Ok(None);
         };
-        let mut named = overlay
-            .dict(resources.get(b"Properties"))?
-            .unwrap_or_default();
         let properties = match operands.get(1) {
             Some(Object::Dict(properties)) => properties.clone(),
-            Some(Object::Name(name)) => match overlay.dict(named.get(name.as_bytes()))? {
-                Some(properties) => properties,
-                None => return Ok(None),
-            },
+            Some(Object::Name(name)) => {
+                let named = overlay
+                    .dict(resources.get(b"Properties"))?
+                    .unwrap_or_default();
+                match overlay.dict(named.get(name.as_bytes()))? {
+                    Some(properties) => properties,
+                    None => return Ok(None),
+                }
+            }
             _ => return Ok(None),
         };
         if lost
             && let Some(mcid) = properties.get_int(b"MCID")
             && let Some(owner) = self.stack.last().copied().or(self.page)
         {
-            self.lost.insert((owner, mcid));
+            self.lost.insert(Span { owner, mcid });
         }
         let mut kept = properties.clone();
         for key in TEXT_KEYS {
@@ -320,12 +322,11 @@ impl<'p> Redactor<'p> {
             return Ok(None);
         }
         Ok(Some(match &operands[1] {
-            Object::Name(name) => {
-                named.insert(name.clone(), Object::Dict(kept));
-                resources.insert("Properties", Object::Dict(named));
-                item.clone()
-            }
-            _ => Item::op(operator, vec![operands[0].clone(), Object::Dict(kept)]),
+            Object::Name(name) => Stripped::Named(name.clone(), kept),
+            _ => Stripped::Inline(Item::op(
+                operator,
+                vec![operands[0].clone(), Object::Dict(kept)],
+            )),
         }))
     }
 
@@ -348,14 +349,17 @@ impl<'p> Redactor<'p> {
             return Err(CosError::Limit(Limit::Depth));
         }
         let Some((_, stream)) = overlay.stream(Some(&Object::Ref(r)))? else {
-            return Ok(FormResult::Same(Uses::none()));
+            return Ok(FormResult::Same {
+                inherits: Invoked::none(),
+            });
         };
         let own = overlay.dict(stream.dict.get(b"Resources"))?;
         let Some(data) = skip_damage(overlay.decode(&stream))? else {
-            return Ok(FormResult::Same(match own {
-                Some(_) => Uses::none(),
-                None => Uses::Any,
-            }));
+            let inherits = match own {
+                Some(_) => Invoked::none(),
+                None => Invoked::Any,
+            };
+            return Ok(FormResult::Same { inherits });
         };
         let items = content::parse(&data, overlay.limits())?;
         let resources = own.clone().unwrap_or_else(|| parent_resources.clone());
@@ -367,12 +371,12 @@ impl<'p> Redactor<'p> {
             let mut dict = stream.dict.clone();
             let inherits = if own.is_some() || outcome.resources != *parent_resources {
                 dict.insert("Resources", Object::Dict(outcome.resources));
-                Uses::none()
+                Invoked::none()
             } else {
-                outcome.uses
+                outcome.invoked
             };
             let copy = overlay.add(Node::Stream(encoded(dict, &outcome.items)?))?;
-            self.written.insert(copy);
+            self.redacted.insert(copy);
             self.copies.insert(r, copy);
             FormResult::Changed {
                 copy,
@@ -380,10 +384,11 @@ impl<'p> Redactor<'p> {
                 inherits,
             }
         } else {
-            FormResult::Same(match own {
-                Some(_) => Uses::none(),
-                None => outcome.uses,
-            })
+            let inherits = match own {
+                Some(_) => Invoked::none(),
+                None => outcome.invoked,
+            };
+            FormResult::Same { inherits }
         };
         self.forms.insert(key, result.clone());
         Ok(result)
@@ -401,10 +406,8 @@ impl<'p> Redactor<'p> {
     }
 }
 
-/// Removes the XObjects and the shadings that the content does not invoke,
-/// so that a removed image and a form that a copy replaces leave the file.
-fn prune(overlay: &Overlay<'_, '_>, resources: &mut Dict, uses: &Uses) -> Result<()> {
-    let Uses::Names(names) = uses else {
+fn prune(overlay: &Overlay<'_, '_>, resources: &mut Dict, invoked: &Invoked) -> Result<()> {
+    let Invoked::Names(names) = invoked else {
         return Ok(());
     };
     for category in [&b"XObject"[..], b"Shading"] {

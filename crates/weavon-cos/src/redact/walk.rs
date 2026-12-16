@@ -32,10 +32,14 @@ pub(crate) enum Mark {
     /// square on the page.
     Image(Bounds),
     /// A form XObject with the matrix from its space to the page.
-    Form { name: Name, r: ObjRef, ctm: Matrix },
-    /// An `sh` operation, with the box of its clip on the page. A shading
-    /// with no clip paints the whole page, so its box is not finite.
-    Shading(Bounds),
+    Form {
+        name: Name,
+        r: ObjRef,
+        ctm: Matrix,
+    },
+    Shading {
+        clip: Bounds,
+    },
     /// A `BDC` operation and the glyphs before its `EMC`.
     Marked(Range<usize>),
 }
@@ -59,8 +63,14 @@ struct State {
     leading: f64,
     rise: f64,
     line_width: f64,
-    /// The box of the clipping path on the page, or `None` for no clip.
-    clip: Option<Bounds>,
+    clip: Clip,
+}
+
+#[derive(Clone, Copy)]
+enum Clip {
+    Page,
+    Inside(Bounds),
+    Nowhere,
 }
 
 struct Text {
@@ -89,7 +99,7 @@ pub(crate) fn walk(
             leading: 0.0,
             rise: 0.0,
             line_width: 1.0,
-            clip: None,
+            clip: Clip::Page,
         },
         saved: Vec::new(),
         text: Text {
@@ -264,11 +274,13 @@ impl Walker<'_, '_, '_, '_> {
                 }) = self.path.take()
                 {
                     if clip {
-                        let inside = self
-                            .state
-                            .clip
-                            .map_or(bounds, |old| old.intersection(bounds));
-                        self.state.clip = Some(inside);
+                        self.state.clip = match self.state.clip {
+                            Clip::Page => Clip::Inside(bounds),
+                            Clip::Inside(old) => {
+                                old.intersection(bounds).map_or(Clip::Nowhere, Clip::Inside)
+                            }
+                            Clip::Nowhere => Clip::Nowhere,
+                        };
                     }
                     let [a, b, c, d, _, _] = self.state.ctm.0;
                     let half = self.state.line_width / 2.0;
@@ -290,14 +302,19 @@ impl Walker<'_, '_, '_, '_> {
                 }
             }
             b"sh" => {
-                let everywhere = Bounds::new(
-                    f64::NEG_INFINITY,
-                    f64::NEG_INFINITY,
-                    f64::INFINITY,
-                    f64::INFINITY,
-                );
-                let bounds = self.state.clip.unwrap_or(everywhere);
-                self.out.marks.insert(index, Mark::Shading(bounds));
+                let clip = match self.state.clip {
+                    Clip::Page => Some(Bounds::new(
+                        f64::NEG_INFINITY,
+                        f64::NEG_INFINITY,
+                        f64::INFINITY,
+                        f64::INFINITY,
+                    )),
+                    Clip::Inside(clip) => Some(clip),
+                    Clip::Nowhere => None,
+                };
+                if let Some(clip) = clip {
+                    self.out.marks.insert(index, Mark::Shading { clip });
+                }
             }
             b"Do" => {
                 if let Some(Object::Name(name)) = operands.first() {

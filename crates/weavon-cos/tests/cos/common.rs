@@ -343,8 +343,6 @@ impl<S: ByteSource> Counting<S> {
         self.read.load(Ordering::Relaxed)
     }
 
-    /// Returns the largest buffer of one read, which is the most memory
-    /// that one read takes.
     pub(crate) fn widest_read(&self) -> usize {
         self.widest.load(Ordering::Relaxed)
     }

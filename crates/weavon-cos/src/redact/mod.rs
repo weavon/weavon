@@ -228,7 +228,7 @@ pub fn redact_pdf(
     }
     let removed = Removed {
         annotations: &run.removed,
-        spans: &run.redactor.lost,
+        lost_spans: &run.redactor.lost,
         copies: &run.redactor.copies,
     };
     run.stats.strings += redact_structure(&mut overlay, &removed)?;
@@ -296,7 +296,7 @@ impl Run<'_> {
             .redact(overlay, items, resources, Matrix::IDENTITY, regions)?;
         if outcome.changed || stale || !regions.is_empty() {
             let r = overlay.add(Node::Stream(encoded(Dict::new(), &outcome.items)?))?;
-            self.redactor.written.insert(r);
+            self.redactor.redacted.insert(r);
             dict.insert("Contents", Object::Ref(r));
             dict.insert("Resources", Object::Dict(outcome.resources));
         }
@@ -365,7 +365,7 @@ impl Run<'_> {
                 }
             }
             for r in streams {
-                if self.redactor.written.insert(r) {
+                if self.redactor.redacted.insert(r) {
                     self.redactor.appearance(overlay, r)?;
                 }
             }
@@ -454,7 +454,7 @@ impl Run<'_> {
                         stream.dict = clean;
                         changed = true;
                     }
-                    if !self.redactor.written.contains(&r)
+                    if !self.redactor.redacted.contains(&r)
                         && let Some(clean) = self.scrub_stream(overlay, &stream)?
                     {
                         stream = clean;

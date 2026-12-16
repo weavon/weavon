@@ -135,15 +135,13 @@ impl Bounds {
         self.x0 <= other.x1 && other.x0 <= self.x1 && self.y0 <= other.y1 && other.y0 <= self.y1
     }
 
-    /// Returns the part of the plane in both boxes. The result of two boxes
-    /// that do not overlap overlaps no box.
-    pub(crate) fn intersection(self, other: Bounds) -> Bounds {
-        Bounds {
+    pub(crate) fn intersection(self, other: Bounds) -> Option<Bounds> {
+        self.overlaps(other).then(|| Bounds {
             x0: self.x0.max(other.x0),
             y0: self.y0.max(other.y0),
             x1: self.x1.min(other.x1),
             y1: self.y1.min(other.y1),
-        }
+        })
     }
 
     pub(crate) fn union(self, other: Bounds) -> Bounds {

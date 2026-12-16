@@ -5,14 +5,17 @@ use crate::limits::Limit;
 use crate::object::{Dict, ObjRef, Object};
 use crate::overlay::Overlay;
 
-/// What the redaction of the pages took away.
+/// A marked-content sequence: the page or the stream that holds it, and its
+/// marked-content ID (ISO 32000-1, 14.7.4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct Span {
+    pub(crate) owner: ObjRef,
+    pub(crate) mcid: i64,
+}
+
 pub(crate) struct Removed<'r> {
-    /// The annotations that left their pages.
     pub(crate) annotations: &'r BTreeSet<ObjRef>,
-    /// The marked-content IDs whose span lost glyphs, with the page or the
-    /// stream that holds the span.
-    pub(crate) spans: &'r BTreeSet<(ObjRef, i64)>,
-    /// The redacted copy of each form XObject.
+    pub(crate) lost_spans: &'r BTreeSet<Span>,
     pub(crate) copies: &'r BTreeMap<ObjRef, ObjRef>,
 }
 
@@ -20,11 +23,20 @@ pub(crate) struct Removed<'r> {
 /// about its content (ISO 32000-1, 14.9.3 to 14.9.5).
 pub(crate) const TEXT_KEYS: [&[u8]; 3] = [b"ActualText", b"Alt", b"E"];
 
-/// Removes from the structure tree each reference to a removed annotation,
-/// and the replacement text, the alternate description and the expansion
-/// of each element whose content lost glyphs, and of its ancestors (ISO
-/// 32000-1, 14.7). A marked-content reference to a redacted form goes to
-/// its copy. Returns the count of removed texts.
+struct Pruned<T> {
+    kept: Option<T>,
+    lost_glyphs: bool,
+}
+
+impl<T> Pruned<T> {
+    fn same(kept: T) -> Self {
+        Pruned {
+            kept: Some(kept),
+            lost_glyphs: false,
+        }
+    }
+}
+
 pub(crate) fn redact_structure(overlay: &mut Overlay<'_, '_>, removed: &Removed) -> Result<u64> {
     let root = overlay.root()?;
     let catalog = overlay.dict(Some(&Object::Ref(root)))?.unwrap_or_default();
@@ -40,10 +52,10 @@ pub(crate) fn redact_structure(overlay: &mut Overlay<'_, '_>, removed: &Removed)
         texts: 0,
     };
     if let Some(kids) = dict.get(b"K").cloned() {
-        let (changed, _) = pass.kids(overlay, &kids, None, 1)?;
-        if changed.as_ref() != Some(&kids) {
-            match changed {
-                Some(changed) => dict.insert("K", changed),
+        let pruned = pass.kids(overlay, &kids, None, 1)?;
+        if pruned.kept.as_ref() != Some(&kids) {
+            match pruned.kept {
+                Some(kept) => dict.insert("K", kept),
                 None => dict.remove(b"K"),
             };
             overlay.set_object(tree, Object::Dict(dict));
@@ -59,86 +71,93 @@ struct Pass<'p, 'r> {
 }
 
 impl Pass<'_, '_> {
-    /// Returns the `/K` value with its changes, or `None` when no kid
-    /// stays, and tells whether content of a kid lost glyphs.
     fn kids(
         &mut self,
         overlay: &mut Overlay<'_, '_>,
         value: &Object,
         page: Option<ObjRef>,
         depth: usize,
-    ) -> Result<(Option<Object>, bool)> {
+    ) -> Result<Pruned<Object>> {
         if let Object::Ref(r) = value
             && let Some(items) = overlay.array(Some(value))?
         {
             if !self.seen.insert(*r) {
-                return Ok((Some(value.clone()), false));
+                return Ok(Pruned::same(value.clone()));
             }
             let items = Object::Array(items);
-            let (kids, lost) = self.kids(overlay, &items, page, depth + 1)?;
-            return Ok(match kids {
-                Some(kids) => {
-                    if kids != items {
-                        overlay.set_object(*r, kids);
-                    }
-                    (Some(value.clone()), lost)
-                }
-                None => (None, lost),
+            let pruned = self.kids(overlay, &items, page, depth + 1)?;
+            if let Some(kept) = &pruned.kept
+                && *kept != items
+            {
+                overlay.set_object(*r, kept.clone());
+            }
+            return Ok(Pruned {
+                kept: pruned.kept.map(|_| value.clone()),
+                ..pruned
             });
         }
         let Object::Array(items) = value else {
             return self.kid(overlay, value, page, depth);
         };
         let mut kept = Vec::with_capacity(items.len());
-        let mut lost = false;
+        let mut lost_glyphs = false;
         for item in items {
-            let (item, item_lost) = self.kid(overlay, item, page, depth)?;
-            kept.extend(item);
-            lost |= item_lost;
+            let pruned = self.kid(overlay, item, page, depth)?;
+            kept.extend(pruned.kept);
+            lost_glyphs |= pruned.lost_glyphs;
         }
-        Ok(((!kept.is_empty()).then_some(Object::Array(kept)), lost))
+        Ok(Pruned {
+            kept: (!kept.is_empty()).then_some(Object::Array(kept)),
+            lost_glyphs,
+        })
     }
 
-    /// Returns one kid with its changes, or `None` when it goes, and tells
-    /// whether its content lost glyphs.
     fn kid(
         &mut self,
         overlay: &mut Overlay<'_, '_>,
         kid: &Object,
         page: Option<ObjRef>,
         depth: usize,
-    ) -> Result<(Option<Object>, bool)> {
+    ) -> Result<Pruned<Object>> {
         overlay.limits().check()?;
         if depth > overlay.limits().max_depth {
             return Err(CosError::Limit(Limit::Depth));
         }
         match kid {
-            Object::Int(mcid) => {
-                let lost = page.is_some_and(|page| self.removed.spans.contains(&(page, *mcid)));
-                Ok((Some(kid.clone()), lost))
-            }
+            Object::Int(mcid) => Ok(Pruned {
+                kept: Some(kid.clone()),
+                lost_glyphs: page.is_some_and(|owner| {
+                    self.removed
+                        .lost_spans
+                        .contains(&Span { owner, mcid: *mcid })
+                }),
+            }),
             Object::Dict(dict) => {
-                let (dict, lost) = self.dict(overlay, dict.clone(), page, depth)?;
-                Ok((dict.map(Object::Dict), lost))
+                let pruned = self.dict(overlay, dict.clone(), page, depth)?;
+                Ok(Pruned {
+                    kept: pruned.kept.map(Object::Dict),
+                    lost_glyphs: pruned.lost_glyphs,
+                })
             }
             Object::Ref(r) => {
                 if !self.seen.insert(*r) {
-                    return Ok((Some(kid.clone()), false));
+                    return Ok(Pruned::same(kid.clone()));
                 }
                 let Some(dict) = overlay.dict(Some(kid))? else {
-                    return Ok((Some(kid.clone()), false));
+                    return Ok(Pruned::same(kid.clone()));
                 };
-                let (changed, lost) = self.dict(overlay, dict.clone(), page, depth)?;
-                match changed {
-                    Some(changed) if changed != dict => {
-                        overlay.set_object(*r, Object::Dict(changed));
-                    }
-                    Some(_) => {}
-                    None => return Ok((None, lost)),
+                let pruned = self.dict(overlay, dict.clone(), page, depth)?;
+                if let Some(kept) = &pruned.kept
+                    && *kept != dict
+                {
+                    overlay.set_object(*r, Object::Dict(kept.clone()));
                 }
-                Ok((Some(kid.clone()), lost))
+                Ok(Pruned {
+                    kept: pruned.kept.map(|_| kid.clone()),
+                    lost_glyphs: pruned.lost_glyphs,
+                })
             }
-            _ => Ok((Some(kid.clone()), false)),
+            _ => Ok(Pruned::same(kid.clone())),
         }
     }
 
@@ -148,42 +167,53 @@ impl Pass<'_, '_> {
         mut dict: Dict,
         page: Option<ObjRef>,
         depth: usize,
-    ) -> Result<(Option<Dict>, bool)> {
+    ) -> Result<Pruned<Dict>> {
         let element = dict.get(b"S").is_some();
         if !element && dict.get(b"Obj").is_some() {
             let gone = dict
                 .get_ref(b"Obj")
                 .is_some_and(|r| self.removed.annotations.contains(&r));
-            return Ok(((!gone).then_some(dict), gone));
+            return Ok(Pruned {
+                kept: (!gone).then_some(dict),
+                lost_glyphs: gone,
+            });
         }
         if !element && dict.get(b"MCID").is_some() {
             let stream = dict.get_ref(b"Stm");
             let owner = stream.or(dict.get_ref(b"Pg")).or(page);
-            let lost = owner
+            let lost_glyphs = owner
                 .zip(dict.get_int(b"MCID"))
-                .is_some_and(|span| self.removed.spans.contains(&span));
+                .is_some_and(|(owner, mcid)| {
+                    self.removed.lost_spans.contains(&Span { owner, mcid })
+                });
             if let Some(&copy) = stream.and_then(|stream| self.removed.copies.get(&stream)) {
                 dict.insert("Stm", Object::Ref(copy));
             }
-            return Ok((Some(dict), lost));
+            return Ok(Pruned {
+                kept: Some(dict),
+                lost_glyphs,
+            });
         }
         let page = dict.get_ref(b"Pg").or(page);
-        let mut lost = false;
+        let mut lost_glyphs = false;
         if let Some(kids) = dict.get(b"K").cloned() {
-            let (kids, kids_lost) = self.kids(overlay, &kids, page, depth + 1)?;
-            match kids {
-                Some(kids) => dict.insert("K", kids),
+            let pruned = self.kids(overlay, &kids, page, depth + 1)?;
+            match pruned.kept {
+                Some(kept) => dict.insert("K", kept),
                 None => dict.remove(b"K"),
             };
-            lost = kids_lost;
+            lost_glyphs = pruned.lost_glyphs;
         }
-        if lost {
+        if lost_glyphs {
             for key in TEXT_KEYS {
                 if dict.remove(key).is_some() {
                     self.texts += 1;
                 }
             }
         }
-        Ok((Some(dict), lost))
+        Ok(Pruned {
+            kept: Some(dict),
+            lost_glyphs,
+        })
     }
 }

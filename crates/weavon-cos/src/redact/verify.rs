@@ -69,7 +69,6 @@ pub enum LeakPlace {
 
 const CHUNK: usize = 1 << 20;
 
-/// The byte offsets that the report keeps for each text.
 const MAX_OFFSETS: usize = 32;
 
 /// Looks for each text of `patterns` in the file of `source`, in any case.
@@ -84,8 +83,9 @@ const MAX_OFFSETS: usize = 32;
 /// # Errors
 ///
 /// [`CosError::Invalid`] for a pattern with no character other than
-/// whitespace, [`CosError::Limit`] when the content streams of a page pass
-/// [`CosLimits::max_decoded_len`] together, the errors of
+/// whitespace, [`CosError::Limit`] when the file has more object headers
+/// than [`CosLimits::max_objects`] or when the content streams of a page
+/// pass [`CosLimits::max_decoded_len`] together, the errors of
 /// [`CosDoc::open`], and [`CosError::Cancelled`] or [`CosError::Timeout`]
 /// from the limits.
 pub fn verify_redaction(
@@ -166,7 +166,6 @@ struct Check<'p> {
     leaks: BTreeSet<RedactionLeak>,
     unchecked: BTreeSet<ObjRef>,
     fonts: Fonts,
-    /// The 1-based number of the page that the check reads.
     page: usize,
 }
 
@@ -363,8 +362,6 @@ impl Check<'_> {
         }
     }
 
-    /// Returns the glyphs that the content in `data` shows, with its forms.
-    /// The content comes from the streams in `owners`.
     fn glyphs(
         &mut self,
         overlay: &Overlay<'_, '_>,
@@ -414,8 +411,6 @@ impl Check<'_> {
         Ok(out)
     }
 
-    /// Looks for the texts in the property lists of marked content, such as
-    /// `/ActualText`, `/Alt` and `/E` (ISO 32000-1, 14.9).
     fn marked_content(&mut self, items: &[Item]) {
         for item in items {
             let Item::Op { operator, operands } = item else {

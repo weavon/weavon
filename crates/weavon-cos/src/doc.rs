@@ -278,7 +278,7 @@ impl<'s> CosDoc<'s> {
 
     /// Tells whether the index holds `r` at `offset`. A reference in an
     /// object of an earlier revision can name an object that a later
-    /// revision replaced.
+    /// revision replaced (ISO 32000-1, 7.5.6).
     pub(crate) fn is_current(&self, r: ObjRef, offset: u64) -> bool {
         self.index.get(&r.num)
             == Some(&XrefEntry::InUse {
@@ -321,8 +321,6 @@ impl<'s> CosDoc<'s> {
         Ok(object)
     }
 
-    /// Reads the object whose `N G obj` header is at `offset`, which can be
-    /// an object of an earlier revision.
     pub(crate) fn object_at(&self, offset: u64) -> Result<(ObjRef, Indirect)> {
         self.limits.check()?;
         self.read_at(offset, &mut Vec::new())

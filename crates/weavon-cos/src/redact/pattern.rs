@@ -65,8 +65,6 @@ pub(crate) fn contains(pattern: &Pattern, text: &str) -> bool {
         .any(|window| window == pattern.chars.as_slice())
 }
 
-/// Tells whether `data` holds the text of `pattern` as UTF-8, as XML text
-/// with character references, or as UTF-16BE.
 pub(crate) fn in_bytes(pattern: &Pattern, data: &[u8]) -> bool {
     let wide = |data: &[u8]| -> String {
         let units: Vec<u16> = data
@@ -88,7 +86,6 @@ pub(crate) fn in_bytes(pattern: &Pattern, data: &[u8]) -> bool {
         || contains(pattern, &wide(data.get(1..).unwrap_or_default()))
 }
 
-/// Removes each match of `patterns` from `text`.
 pub(crate) fn scrub(patterns: &[Pattern], text: &str) -> Option<String> {
     let mut rest = text;
     scrub_units(
@@ -102,9 +99,6 @@ pub(crate) fn scrub(patterns: &[Pattern], text: &str) -> Option<String> {
     )
 }
 
-/// Removes each match of `patterns` from the XML text `text`. A match sees
-/// the character that a reference such as `&amp;` stands for, and removes
-/// the whole reference.
 pub(crate) fn scrub_xml(patterns: &[Pattern], text: &str) -> Option<String> {
     scrub_units(patterns, xml_units(text))
 }
@@ -148,8 +142,6 @@ fn xml_units(text: &str) -> impl Iterator<Item = (char, &str)> {
     })
 }
 
-/// Returns the character of the reference at the start of `text`, and the
-/// length of the reference.
 fn reference(text: &str) -> Option<(char, usize)> {
     let end = text.bytes().take(12).position(|byte| byte == b';')?;
     let c = match &text[1..end] {

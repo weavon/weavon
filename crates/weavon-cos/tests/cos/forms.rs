@@ -127,9 +127,7 @@ fn form_pdf(changes: &[(&str, &str)]) -> Vec<u8> {
     pdf.bytes
 }
 
-/// Takes the signature out of the signature field, so a flatten does not
-/// refuse the form.
-const UNSIGNED: (&str, &str) = ("/V 50 0 R ", "");
+const REMOVE_SIGNATURE: (&str, &str) = ("/V 50 0 R ", "");
 
 const BOX: &str = "/Type /XObject /Subtype /Form /BBox [0 0 20 20]";
 
@@ -364,7 +362,7 @@ fn a_filled_text_field_gets_a_clipped_appearance_in_the_font_of_its_da() {
 
 #[test]
 fn a_password_field_keeps_its_text_out_of_the_file() {
-    let base = form_pdf(&[("/T (name)", "/T (name) /Ff 8192"), UNSIGNED]);
+    let base = form_pdf(&[("/T (name)", "/T (name) /Ff 8192"), REMOVE_SIGNATURE]);
     let error = fill_error(&base, &[("name", text("s3cr3t"))]);
     assert!(
         matches!(&error, CosError::Field { name, .. } if name == "name"),
@@ -463,7 +461,7 @@ fn poppler_reads_the_filled_values_in_the_appearances() {
 #[test]
 fn a_flatten_draws_each_appearance_on_the_page_and_removes_the_fields() {
     let out = fill(
-        &form_pdf(&[UNSIGNED]),
+        &form_pdf(&[REMOVE_SIGNATURE]),
         &standard_values(),
         &FillOptions::flatten(),
     );
@@ -523,7 +521,7 @@ fn a_flatten_of_signatures_removes_the_form() {
 #[test]
 fn a_flatten_refuses_a_signed_or_certified_form_and_writes_nothing() {
     let certified = form_pdf(&[
-        UNSIGNED,
+        REMOVE_SIGNATURE,
         ("/Type /Catalog", "/Type /Catalog /Perms <</DocMDP 50 0 R>>"),
     ]);
     for base in [form_pdf(&[]), certified] {
@@ -579,7 +577,7 @@ fn a_radio_group_keeps_one_button_on_and_never_turns_on_two() {
 
 #[test]
 fn a_flatten_maps_the_bbox_of_the_appearance_onto_the_widget_rect() {
-    let out = fill(&form_pdf(&[UNSIGNED]), &[], &FillOptions::flatten());
+    let out = fill(&form_pdf(&[REMOVE_SIGNATURE]), &[], &FillOptions::flatten());
     let source = SliceSource(out.as_slice());
     let doc = CosDoc::open(&source, no_repair()).unwrap();
     let page = &doc.pages().unwrap()[0];
@@ -597,7 +595,7 @@ fn a_flatten_regenerates_the_appearances_that_the_form_needs() {
     let base = form_pdf(&[
         ("/SigFlags 3", "/SigFlags 3 /NeedAppearances true"),
         ("/V (old) /Rect", "/V (Grace) /Rect"),
-        UNSIGNED,
+        REMOVE_SIGNATURE,
     ]);
     let out = fill(&base, &[], &FillOptions::flatten());
     let Some(text) = pdftotext(&out) else {

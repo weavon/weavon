@@ -35,9 +35,9 @@ pub struct FillOptions {
     /// then removes the widgets and the fields.
     pub flatten: bool,
     /// Also flattens the signature fields that hold a signature. Without
-    /// this option a flatten refuses a form with a signature and a
-    /// certified document, because the new page content breaks the
-    /// signature.
+    /// this option a flatten refuses a form with a signature, a certified
+    /// document and a document with usage rights, because the new page
+    /// content breaks the signature.
     pub flatten_signatures: bool,
 }
 
@@ -51,7 +51,7 @@ impl FillOptions {
     }
 }
 
-/// Bits of the `/Ff` entry (ISO 32000-1, Table 226 to Table 228 and Table
+/// Bits of the `/Ff` entry (ISO 32000-1, Table 226, Table 228 and Table
 /// 230).
 const MULTILINE: u32 = 13;
 const PASSWORD: u32 = 14;
@@ -81,10 +81,10 @@ const RADIOS_IN_UNISON: u32 = 26;
 /// selection that is not an option, a password with no flatten, `Off` for
 /// a radio group that keeps one button on, or an on state that two radio
 /// buttons share when they do not turn on in unison.
-/// [`CosError::Invalid`] for a flatten of a form with a signature, or of a
-/// certified document, without [`FillOptions::flatten_signatures`]. The
-/// errors of [`list_form_fields`] and of
-/// [`IncrementalWriter::write_to`](crate::IncrementalWriter::write_to).
+/// [`CosError::Invalid`] for a flatten of a form with a signature, of a
+/// certified document or of a document with usage rights, without
+/// [`FillOptions::flatten_signatures`]. The errors of [`list_form_fields`]
+/// and of [`IncrementalWriter::write_to`](crate::IncrementalWriter::write_to).
 ///
 /// [`list_form_fields`]: crate::list_form_fields
 pub fn fill_form(
@@ -96,7 +96,7 @@ pub fn fill_form(
     let mut overlay = Overlay::new(doc);
     let tree = FieldTree::read(&overlay)?;
     let mut named = BTreeSet::new();
-    let mut filled = BTreeSet::new();
+    let mut drawn = BTreeSet::new();
     for (name, value) in values {
         overlay.limits().check()?;
         let refuse = |reason| CosError::Field {
@@ -118,12 +118,12 @@ pub fn fill_form(
                 error => error,
             },
         )?;
-        filled.insert(field.r);
+        drawn.insert(field.r);
     }
     if options.flatten
         && let Some(tree) = FieldTree::read(&overlay)?
     {
-        flatten::flatten(&mut overlay, &tree, options.flatten_signatures, &filled)?;
+        flatten::flatten(&mut overlay, &tree, options.flatten_signatures, &drawn)?;
     }
     overlay.write_update(out)
 }
@@ -353,7 +353,6 @@ pub(crate) fn refresh(
     draw(overlay, tree, field, &texts)
 }
 
-/// Gives each widget of `field` a normal appearance that shows `texts`.
 fn draw(
     overlay: &mut Overlay<'_, '_>,
     tree: &FieldTree,

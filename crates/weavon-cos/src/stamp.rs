@@ -181,10 +181,11 @@ const MARGIN: f64 = 36.0;
 /// color component outside 0 to 1, a size of 0 or less, empty text, a
 /// character that the font cannot show, image data that does not fit its
 /// size, or JPEG data with no frame header, scan or end of image marker.
-/// [`CosError::Page`] for a page with no valid `/MediaBox`, or whose
-/// `/CropBox` does not overlap its `/MediaBox`. [`CosError::Pages`] when
-/// `pages` does not fit the document, and the errors of [`CosDoc::pages`]
-/// and of [`IncrementalWriter::write_to`](crate::IncrementalWriter::write_to).
+/// [`CosError::Page`] for a page with no valid `/MediaBox` and no valid
+/// `/CropBox`, or whose `/CropBox` does not overlap its `/MediaBox`.
+/// [`CosError::Pages`] when `pages` does not fit the document, and the
+/// errors of [`CosDoc::pages`] and of
+/// [`IncrementalWriter::write_to`](crate::IncrementalWriter::write_to).
 pub fn stamp_pages(
     doc: &CosDoc<'_>,
     pages: &PageRange,

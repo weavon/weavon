@@ -150,7 +150,6 @@ impl TerminalField {
         self.flags & (1 << (bit - 1)) != 0
     }
 
-    /// Tells whether the field is a signature field that holds a signature.
     pub(crate) fn signed(&self) -> bool {
         self.kind == FieldKind::Signature
             && matches!(self.inherited.get(b"V"), Some(Object::Dict(_)))
@@ -411,8 +410,6 @@ pub(crate) fn has_signature(overlay: &Overlay<'_, '_>, tree: Option<&FieldTree>)
         .is_some_and(|perms| !perms.is_empty()))
 }
 
-/// Removes each signature, so that no `/ByteRange` claims the bytes of a
-/// file that changed.
 pub(crate) fn strip_signatures(overlay: &mut Overlay<'_, '_>) -> Result<()> {
     if let Some(tree) = FieldTree::read(overlay)? {
         for field in tree.fields.iter().filter(|field| field.signed()) {

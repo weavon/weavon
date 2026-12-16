@@ -74,7 +74,6 @@ const NEVER_MERGED_KEYS: [&[u8]; 4] = [b"Parent", b"Kids", b"P", b"FT"];
 /// 32000-1, 8.6.5.6).
 const DEFAULT_COLOR_SPACES: [&[u8]; 3] = [b"DefaultGray", b"DefaultRGB", b"DefaultCMYK"];
 
-/// The part of a stream that one read takes.
 const CHUNK: usize = 1 << 20;
 
 /// The resource categories that a content stream names (ISO 32000-1,
@@ -307,7 +306,6 @@ fn shared_by_pages_only(
     Ok(shared)
 }
 
-/// Returns the resource names that the content of a page uses.
 fn used_names(overlay: &Overlay<'_, '_>, contents: Option<&Object>) -> Result<Used> {
     let mut data = Vec::new();
     for r in content_refs(overlay, contents)? {

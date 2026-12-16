@@ -265,6 +265,28 @@ fn a_region_removes_a_shading_that_its_clip_puts_in_the_region() {
     assert!(content.contains("/Sh1 sh"), "{content}");
     assert!(!contains(&out, b"0 0 111 0"), "the removed shading stays");
     assert!(contains(&out, b"0 0 222 0"));
+
+    let hidden = page_with(
+        "<</Font <</F1 9 0 R>> /Shading <</Sh1 13 0 R>>>>",
+        b"q 0 0 10 10 re W n 500 500 10 10 re W n /Sh1 sh Q\n\
+          BT /F1 12 Tf 72 700 Td (Kept) Tj ET",
+        &[(
+            13,
+            "<</ShadingType 2 /ColorSpace /DeviceRGB /Coords [0 0 222 0] \
+             /Function <</FunctionType 2 /Domain [0 1] /C0 [0 1 0] /C1 [0 0 1] /N 1>>>>",
+            None,
+        )],
+    );
+    let (out, stats) = redacted(
+        &hidden,
+        &[region(5.0, 5.0, 600.0, 600.0)],
+        &RedactOptions::default(),
+    );
+    assert_eq!(
+        stats.shadings, 0,
+        "an empty clip shows no shading: {stats:?}"
+    );
+    assert!(page_content(&out).contains("/Sh1 sh"));
 }
 
 #[test]

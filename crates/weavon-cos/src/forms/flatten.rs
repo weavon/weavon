@@ -13,13 +13,11 @@ use crate::page_edit::PageEdit;
 const HIDDEN: i64 = 1 << 1;
 const NO_VIEW: i64 = 1 << 5;
 
-/// Draws each widget into its page and removes the fields. The fields in
-/// `filled` keep the appearance that the fill drew.
 pub(crate) fn flatten(
     overlay: &mut Overlay<'_, '_>,
     tree: &FieldTree,
     signatures: bool,
-    filled: &BTreeSet<ObjRef>,
+    drawn: &BTreeSet<ObjRef>,
 ) -> Result<()> {
     if !signatures && has_signature(overlay, Some(tree))? {
         return Err(CosError::Invalid(
@@ -30,7 +28,7 @@ pub(crate) fn flatten(
     for field in &tree.fields {
         overlay.limits().check()?;
         if matches!(field.kind, FieldKind::Text | FieldKind::Choice)
-            && !filled.contains(&field.r)
+            && !drawn.contains(&field.r)
             && (regenerate || !has_appearances(overlay, field)?)
         {
             refresh(overlay, tree, field)?;
