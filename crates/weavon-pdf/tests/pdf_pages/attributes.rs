@@ -1,8 +1,11 @@
 //! The page attributes that change the boxes and the scale of a page.
 
-use weavon_pages::{PageItem, PathOp, Rect};
+use weavon_pages::{PageItem, PathOp, Rect, Rotation};
 
-use super::{PageSource, TOLERANCE, assert_box, assert_point, document, only_page, run};
+use super::{
+    HELLO, INSET, LETTER, PageSource, TOLERANCE, array, assert_box, assert_point, document, font,
+    only_page, pages_of, pdf, run, shown_box, stream,
+};
 
 fn edges(rect: Rect) -> [f32; 4] {
     [rect.x0(), rect.y0(), rect.x1(), rect.y1()]
@@ -42,4 +45,34 @@ fn user_unit_scales_the_page_and_each_item() {
     assert_eq!((stroke.width, stroke.dash.as_slice()), (4.0, &[6.0][..]));
     assert_eq!(stroke.dash_phase, 2.0);
     assert_box(image.bbox, [600.0, 204.0, 840.0, 384.0], "image");
+}
+
+#[test]
+fn a_null_page_attribute_keeps_the_inherited_value() {
+    let objects = [
+        b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+        format!(
+            "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 /MediaBox {} /CropBox {} /Rotate 90 \
+             /Resources << /Font << /F1 5 0 R >> >> >>",
+            array(LETTER),
+            array(INSET)
+        )
+        .into_bytes(),
+        b"<< /Type /Page /Parent 2 0 R /Contents 6 0 R /MediaBox null /CropBox null \
+          /Rotate null /Resources null >>"
+            .to_vec(),
+        b"<< /Type /Page /Parent 2 0 R /Contents 6 0 R /MediaBox 7 0 R /CropBox 7 0 R \
+          /Rotate 7 0 R /Resources 7 0 R >>"
+            .to_vec(),
+        font().into_bytes(),
+        stream("", b"BT /F1 10 Tf 100 600 Td (Hello) Tj ET"),
+        b"null".to_vec(),
+    ];
+    for page in pages_of(&pdf(&objects)) {
+        let case = format!("page {}", page.number.get());
+        assert_eq!(page.boxes.rotation(), Rotation::Deg90, "{case}");
+        assert_eq!(edges(page.boxes.media()), LETTER, "{case}");
+        assert_eq!(edges(page.boxes.crop()), INSET, "{case}");
+        assert_box(run(&page, "Hello").bbox, shown_box(INSET, 90, HELLO), &case);
+    }
 }
