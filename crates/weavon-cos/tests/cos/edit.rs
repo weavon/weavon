@@ -137,6 +137,34 @@ fn a_page_list_that_does_not_fit_writes_no_byte() {
 }
 
 #[test]
+fn an_edit_of_a_page_with_indirect_null_values_starts_from_the_ancestor() {
+    let mut pdf = Pdf::new();
+    pdf.object(1, "<</Type /Catalog /Pages 2 0 R>>")
+        .object(
+            2,
+            "<</Type /Pages /Kids [3 0 R] /Count 1 /Rotate 90 /MediaBox [0 0 50 50]>>",
+        )
+        .object(
+            3,
+            "<</Type /Page /Parent 2 0 R /Rotate 7 0 R /MediaBox 8 0 R>>",
+        )
+        .object(7, "null");
+    pdf.xref_table("/Root 1 0 R");
+    let out = edited(&pdf.bytes, &|doc, out| {
+        rotate_pages(doc, &range("1"), Turn::By(Rotation::Deg90), out)
+    });
+    assert_eq!(rotations(&out), ints(&[180]));
+    let crop = Rect::new(10.0, 10.0, 90.0, 90.0).unwrap();
+    let out = edited(&pdf.bytes, &|doc, out| {
+        crop_pages(doc, &range("1"), crop, out)
+    });
+    assert_eq!(
+        page_values(&out, b"CropBox"),
+        [Some(object("[10 10 50 50]"))]
+    );
+}
+
+#[test]
 fn a_rectangle_has_finite_coordinates_and_an_area() {
     assert_eq!(
         Rect::new(10.0, 20.0, 0.0, 5.0).unwrap().coords(),

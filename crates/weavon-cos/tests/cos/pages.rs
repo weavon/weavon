@@ -150,6 +150,110 @@ fn a_node_with_no_type_and_kids_is_a_node() {
     assert_eq!(pages_of(&bytes, no_repair()).unwrap(), 2);
 }
 
+fn is_malformed(bytes: &[u8]) -> bool {
+    matches!(
+        pages_of(bytes, no_repair()),
+        Err(CosError::Malformed { .. })
+    )
+}
+
+#[test]
+fn a_kid_that_is_not_a_page_or_a_node_is_malformed() {
+    for kid in [
+        "<</Type /Font /Subtype /Type1 /BaseFont /Helvetica>>",
+        "<</Contents 5 0 R>>",
+    ] {
+        let bytes = tree(&[(2, "<</Type /Pages /Kids [3 0 R] /Count 1>>"), (3, kid)]);
+        assert!(is_malformed(&bytes), "{kid}");
+    }
+}
+
+#[test]
+fn a_node_with_no_kids_array_is_malformed() {
+    let bytes = tree(&[(2, "<</Type /Pages /Count 0>>")]);
+    assert!(is_malformed(&bytes));
+}
+
+#[test]
+fn a_count_that_does_not_match_the_pages_of_its_node_is_malformed() {
+    let pages = [
+        (3, "<</Type /Page /Parent 5 0 R>>"),
+        (4, "<</Type /Page /Parent 5 0 R>>"),
+        (6, "2"),
+    ];
+    for (root, node, valid) in [
+        ("/Count 2", "/Count 2", true),
+        ("/Count 6 0 R", "/Count 6 0 R", true),
+        ("/Count 3", "/Count 2", false),
+        ("/Count 2", "/Count 1", false),
+        ("", "/Count 2", false),
+        ("/Count 2", "/Count (2)", false),
+    ] {
+        let mut kids = vec![
+            (2, format!("<</Type /Pages /Kids [5 0 R] {root}>>")),
+            (
+                5,
+                format!("<</Type /Pages /Parent 2 0 R /Kids [3 0 R 4 0 R] {node}>>"),
+            ),
+        ];
+        kids.extend(pages.map(|(num, body)| (num, body.to_string())));
+        let kids: Vec<(u32, &str)> = kids
+            .iter()
+            .map(|(num, body)| (*num, body.as_str()))
+            .collect();
+        let bytes = tree(&kids);
+        if valid {
+            assert_eq!(pages_of(&bytes, no_repair()).unwrap(), 2, "{root} {node}");
+        } else {
+            assert!(is_malformed(&bytes), "{root} {node}");
+        }
+    }
+}
+
+#[test]
+fn an_indirect_null_takes_the_value_of_the_ancestor() {
+    let bytes = tree(&[
+        (
+            2,
+            "<</Type /Pages /Kids [11 0 R] /Count 1 /Rotate 90 /MediaBox [0 0 50 50] \
+             /CropBox [0 0 40 40]>>",
+        ),
+        (
+            11,
+            "<</Type /Pages /Parent 2 0 R /Kids [3 0 R] /Count 1 /CropBox 7 0 R>>",
+        ),
+        (
+            3,
+            "<</Type /Page /Parent 11 0 R /Rotate 7 0 R /MediaBox 8 0 R /Resources 9 0 R>>",
+        ),
+        (7, "null"),
+        (9, "<</ProcSet [/PDF]>>"),
+    ]);
+    let source = SliceSource(bytes.as_slice());
+    let doc = CosDoc::open(&source, no_repair()).unwrap();
+    let page = &doc.pages().unwrap()[0];
+    assert_eq!(page.get(b"Rotate"), Some(&Object::Int(90)));
+    assert_eq!(page.get(b"MediaBox"), Some(&object("[0 0 50 50]")));
+    assert_eq!(page.get(b"CropBox"), Some(&object("[0 0 40 40]")));
+    assert_eq!(page.get(b"Resources"), Some(&object("9 0 R")));
+    let materialized = page.materialized();
+    assert_eq!(materialized.get(b"Rotate"), Some(&Object::Int(90)));
+    assert_eq!(materialized.get(b"MediaBox"), Some(&object("[0 0 50 50]")));
+    assert_eq!(materialized.get(b"CropBox"), Some(&object("[0 0 40 40]")));
+}
+
+#[test]
+fn an_indirect_null_with_no_ancestor_value_is_absent() {
+    let bytes = tree(&[
+        (2, "<</Type /Pages /Kids [3 0 R] /Count 1>>"),
+        (3, "<</Type /Page /Parent 2 0 R /Rotate 7 0 R>>"),
+        (7, "null"),
+    ]);
+    let source = SliceSource(bytes.as_slice());
+    let doc = CosDoc::open(&source, no_repair()).unwrap();
+    assert_eq!(doc.pages().unwrap()[0].get(b"Rotate"), None);
+}
+
 #[test]
 fn a_cancelled_token_stops_the_page_walk() {
     let bytes = three_pages();

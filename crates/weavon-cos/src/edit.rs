@@ -285,7 +285,11 @@ fn live_dict(doc: &CosDoc<'_>, r: ObjRef) -> Result<Option<Dict>> {
     if !live {
         return Ok(None);
     }
-    Ok(doc.get_object(r)?.as_object().and_then(Object::as_dict).cloned())
+    Ok(doc
+        .get_object(r)?
+        .as_object()
+        .and_then(Object::as_dict)
+        .cloned())
 }
 
 fn update_pages(
