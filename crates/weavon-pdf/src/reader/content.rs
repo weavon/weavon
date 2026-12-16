@@ -34,7 +34,7 @@ pub(crate) use bidi::{
 use bidi::{visual_rtl_to_logical_with_actual, visual_rtl_to_logical_with_base};
 use function::{Function, Functions};
 use graphics::matrix_of;
-use items::{Geometry, Paint, Painting, Place, Segment};
+use items::{Geometry, Paint, Painting, Place, Recorder, Segment};
 
 /// The largest depth of the graphics state stack.
 const MAX_STATE_DEPTH: usize = 64;
@@ -601,8 +601,8 @@ impl Interpreter<'_, '_> {
                 if let Some(painting) = Painting::of(operator) {
                     self.end_path(Some(&painting));
                     self.paint_path(painting.close, painting.stroke);
-                } else if self.geometry.is_some() {
-                    self.paint_operator(operator, operands, resources)?;
+                } else if let Some(recorder) = self.recorder() {
+                    (recorder.paint_operator)(self, operator, operands, resources)?;
                 }
             }
         }
@@ -668,6 +668,23 @@ impl Interpreter<'_, '_> {
             }
             _ => (None, None),
         })
+    }
+
+    /// The page item code, or `None` when the interpreter reads only text.
+    fn recorder(&self) -> Option<&'static Recorder> {
+        self.geometry.as_ref().map(|geometry| geometry.recorder)
+    }
+
+    fn record_segment(&mut self, segment: Segment) {
+        if let Some(recorder) = self.recorder() {
+            (recorder.push_segment)(self, segment);
+        }
+    }
+
+    fn end_path(&mut self, painting: Option<&Painting>) {
+        if let Some(recorder) = self.recorder() {
+            (recorder.finish_path)(self, painting);
+        }
     }
 
     fn path_curve(&mut self, operands: &[Object]) {

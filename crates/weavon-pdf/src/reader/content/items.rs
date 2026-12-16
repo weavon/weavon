@@ -14,7 +14,40 @@ const OP_BYTES: usize = size_of::<PathOp>();
 const GLYPH_BYTES: usize = size_of::<Glyph>();
 const DASH_BYTES: usize = size_of::<f32>();
 
+/// A colour, line or clip operator with its operands and resources.
+type PaintOperator = fn(&mut Interpreter<'_, '_>, &[u8], &[Object], &Rc<Dict>) -> Result<()>;
+
+/// The page item code. The interpreter calls it only through the
+/// [`Geometry`] that the page reader makes, so a program that reads only
+/// text does not keep this code.
+pub(super) struct Recorder {
+    pub(super) push_segment: fn(&mut Interpreter<'_, '_>, Segment),
+    pub(super) finish_path: fn(&mut Interpreter<'_, '_>, Option<&Painting>),
+    pub(super) paint_operator: PaintOperator,
+    pub(super) clip_to_form: fn(&mut Interpreter<'_, '_>, [f64; 4]),
+    pub(super) record_image: fn(&mut Interpreter<'_, '_>, &str, (u32, u32)),
+    pub(super) start_glyphs: fn(&Interpreter<'_, '_>, &Font) -> Option<ShownGlyphs>,
+    pub(super) push_glyph: fn(&mut ShownGlyphs, &mut Geometry, u32, Range<usize>, Place) -> bool,
+    pub(super) record_text: fn(&mut Interpreter<'_, '_>, &Font, &str, Option<ShownGlyphs>, bool),
+}
+
+static RECORDER: Recorder = Recorder {
+    push_segment: |interpreter, segment| interpreter.push_segment(segment),
+    finish_path: |interpreter, painting| interpreter.finish_path(painting),
+    paint_operator: |interpreter, operator, operands, resources| {
+        interpreter.paint_operator(operator, operands, resources)
+    },
+    clip_to_form: |interpreter, bbox| interpreter.clip_to_form(bbox),
+    record_image: |interpreter, key, size| interpreter.record_image(key, size),
+    start_glyphs: |interpreter, font| interpreter.start_glyphs(font),
+    push_glyph: ShownGlyphs::push,
+    record_text: |interpreter, font, text, shown, from_actual_text| {
+        interpreter.record_text(font, text, shown, from_actual_text)
+    },
+};
+
 pub(super) struct Geometry {
+    pub(super) recorder: &'static Recorder,
     page_to_display: Matrix,
     bytes_left: usize,
     /// `true` after `W` or `W*`: the end of the path clips.
@@ -26,6 +59,7 @@ impl Geometry {
     /// `max_output` is the output size limit of the context.
     pub(super) fn new(page_to_display: Transform2D, max_output: usize) -> Self {
         Self {
+            recorder: &RECORDER,
             page_to_display: page_to_display.coefficients().map(f64::from),
             bytes_left: MAX_PAGE_ITEM_BYTES.min(max_output),
             clip_pending: false,
@@ -267,7 +301,7 @@ pub(super) struct Place {
 
 impl ShownGlyphs {
     /// Adds a glyph. Returns `false` when the page has no bytes for it.
-    pub(super) fn push(
+    fn push(
         &mut self,
         geometry: &mut Geometry,
         glyph_id: u32,
@@ -502,14 +536,14 @@ impl Interpreter<'_, '_> {
     }
 
     /// Clips to the `/BBox` of a form, in the user space of the form.
-    pub(super) fn clip_to_form(&mut self, [x0, y0, x1, y1]: [f64; 4]) {
+    fn clip_to_form(&mut self, [x0, y0, x1, y1]: [f64; 4]) {
         let region = self
             .to_display(&self.state.ctm)
             .and_then(|full| quad_box(&full, x0, y0, x1, y1));
         self.clip_to(region);
     }
 
-    pub(super) fn paint_operator(
+    fn paint_operator(
         &mut self,
         operator: &[u8],
         operands: &[Object],
@@ -640,7 +674,7 @@ impl Interpreter<'_, '_> {
         Ok(())
     }
 
-    pub(super) fn record_segment(&mut self, segment: Segment) {
+    fn push_segment(&mut self, segment: Segment) {
         let Some(geometry) = &self.geometry else {
             return;
         };
@@ -664,7 +698,7 @@ impl Interpreter<'_, '_> {
     /// Ends the path with a painting operator, or with `n` for `None`. A
     /// path that `W` or `W*` marks clips after the painting (ISO 32000-1,
     /// 8.5.4).
-    pub(super) fn end_path(&mut self, painting: Option<&Painting>) {
+    fn finish_path(&mut self, painting: Option<&Painting>) {
         let Some(geometry) = &mut self.geometry else {
             return;
         };
@@ -772,7 +806,7 @@ impl Interpreter<'_, '_> {
         self.push_item(PageItem::Path(path));
     }
 
-    pub(super) fn record_image(&mut self, key: &str, (width, height): (u32, u32)) {
+    fn record_image(&mut self, key: &str, (width, height): (u32, u32)) {
         let Some(full) = self.to_display(&self.state.ctm) else {
             return;
         };
@@ -793,7 +827,7 @@ impl Interpreter<'_, '_> {
 
     /// Starts the glyphs of a string that starts at the text matrix.
     /// `None` when the interpreter records no items.
-    pub(super) fn start_glyphs(&self, font: &Font) -> Option<ShownGlyphs> {
+    fn start_glyphs(&self, font: &Font) -> Option<ShownGlyphs> {
         let full = self.to_display(&multiply(&self.text_matrix, &self.state.ctm))?;
         let size = self.state.font_size;
         let rise = self.state.rise;
@@ -807,7 +841,7 @@ impl Interpreter<'_, '_> {
         })
     }
 
-    pub(super) fn record_text(
+    fn record_text(
         &mut self,
         font: &Font,
         text: &str,

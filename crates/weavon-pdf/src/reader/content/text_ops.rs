@@ -77,7 +77,8 @@ impl Interpreter<'_, '_> {
         let mut pen = (0.0, 0.0);
         let mut full_budget = false;
         let mut full_page = false;
-        let mut shown = self.start_glyphs(&font);
+        let recorder = self.recorder();
+        let mut shown = recorder.and_then(|recorder| (recorder.start_glyphs)(self, &font));
         let geometry = &mut self.geometry;
         let steps = &mut self.steps;
         let document = &*self.document;
@@ -114,7 +115,8 @@ impl Interpreter<'_, '_> {
                     step,
                 };
                 let glyph_id = font.glyph_id(glyph.code);
-                if !shown.push(geometry, glyph_id, from..text.len(), place) {
+                let push = geometry.recorder.push_glyph;
+                if !push(shown, geometry, glyph_id, from..text.len(), place) {
                     text.truncate(from);
                     full_page = true;
                     return false;
@@ -153,7 +155,9 @@ impl Interpreter<'_, '_> {
         } else {
             false
         };
-        self.record_text(&font, &text, shown, from_actual_text);
+        if let Some(recorder) = recorder {
+            (recorder.record_text)(self, &font, &text, shown, from_actual_text);
+        }
         if text.is_empty() {
             return Ok(());
         }

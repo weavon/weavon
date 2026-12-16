@@ -148,7 +148,9 @@ impl Interpreter<'_, '_> {
     }
 
     pub(super) fn image(&mut self, key: &str, size: (u32, u32)) {
-        self.record_image(key, size);
+        if let Some(recorder) = self.recorder() {
+            (recorder.record_image)(self, key, size);
+        }
         if !self.is_artifact() {
             self.out.image_count += 1;
             let corners = [
@@ -261,11 +263,11 @@ impl Interpreter<'_, '_> {
                 {
                     self.state.ctm = multiply(&matrix, &self.state.ctm);
                 }
-                if self.geometry.is_some()
+                if let Some(recorder) = self.recorder()
                     && let Some(bbox) = stream.dict.get("BBox")
                     && let Some(bbox) = self.document.rectangle(bbox)?
                 {
-                    self.clip_to_form(bbox);
+                    (recorder.clip_to_form)(self, bbox);
                 }
                 if let Some(id) = id {
                     self.forms.push(id);
