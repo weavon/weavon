@@ -63,12 +63,19 @@ pub(crate) fn load_external_source(
         .limit
         .map_or(options.max_rows, |n| n.min(options.max_rows));
     let (headers, rows) = match fmt {
-        ExternalFormat::Csv => {
-            parse_delimited_rows(&bytes, b',', Some(b'"'), spec, max_rows, context)?
-        }
-        ExternalFormat::Tsv => parse_delimited_rows(&bytes, b'\t', None, spec, max_rows, context)?,
         ExternalFormat::Xlsx => parse_xlsx_rows(&bytes, spec, max_rows, context)?,
-        ExternalFormat::Json => parse_json_rows(&bytes, spec, max_rows, options)?,
+        ExternalFormat::Csv => {
+            let text = decode_source(bytes, spec, context)?;
+            parse_delimited_rows(&text, b',', Some(b'"'), spec, max_rows)?
+        }
+        ExternalFormat::Tsv => {
+            let text = decode_source(bytes, spec, context)?;
+            parse_delimited_rows(&text, b'\t', None, spec, max_rows)?
+        }
+        ExternalFormat::Json => {
+            let text = decode_source(bytes, spec, context)?;
+            parse_json_rows(text.as_bytes(), spec, max_rows, options)?
+        }
     };
 
     if rows.is_empty() {
@@ -202,19 +209,29 @@ fn ensure_regular_file(
     }
 }
 
+fn decode_source(
+    bytes: Vec<u8>,
+    spec: &SourceSpec,
+    context: &mut Context,
+) -> crate::StrResult<String> {
+    let decoded = weavon_core::decode_text(bytes)
+        .map_err(|error| format!("cannot read chart data source '{}': {error}", spec.path))?;
+    if let Some(warning) = decoded.warning(&spec.path) {
+        context.emit_diagnostic(warning);
+    }
+    Ok(decoded.text)
+}
+
 fn parse_delimited_rows(
-    bytes: &[u8],
+    text: &str,
     delimiter: u8,
     quote: Option<u8>,
     spec: &SourceSpec,
     max_rows: usize,
-    context: &mut Context,
 ) -> crate::StrResult<(Vec<String>, Vec<Vec<String>>)> {
     #[cfg(feature = "format-office")]
     {
         use std::ops::ControlFlow;
-        let decoded = crate::include::data::decode_delimited_bytes(bytes, &spec.path, context)
-            .map_err(|e| e.to_string())?;
         if max_rows == 0 {
             return Ok((Vec::new(), Vec::new()));
         }
@@ -229,7 +246,7 @@ fn parse_delimited_rows(
             max_rows
         };
         let mut all_rows: Vec<Vec<String>> = Vec::new();
-        weavon_tabular::scan_records(&decoded, csv_opts, 256, |fields| {
+        weavon_tabular::scan_records(text, csv_opts, 256, |fields| {
             all_rows.push(fields.iter().map(|f| f.trim().to_owned()).collect());
             if all_rows.len() >= row_cap {
                 Ok(ControlFlow::Break(()))
@@ -242,7 +259,7 @@ fn parse_delimited_rows(
     }
     #[cfg(not(feature = "format-office"))]
     {
-        let _ = (bytes, delimiter, quote, spec, max_rows, context);
+        let _ = (text, delimiter, quote, spec, max_rows);
         Err("CSV/TSV chart sources require the `format-office` feature".into())
     }
 }
@@ -303,7 +320,6 @@ fn parse_json_rows(
     max_rows: usize,
     options: &ChartOptions,
 ) -> crate::StrResult<(Vec<String>, Vec<Vec<String>>)> {
-    let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
     let tape = JsonTape::parse_with_max_values(bytes, 500_000)
         .map_err(|e| format!("invalid JSON in '{}': {e}", spec.path))?;
     let root = tape.root();

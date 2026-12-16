@@ -315,6 +315,37 @@ fn comments_nest_and_quoted_strings_keep_their_parentheses() {
 }
 
 #[test]
+fn a_token_keeps_each_token_character_and_a_quoted_string_each_tspecial() {
+    const TSPECIALS: &str = "()<>@,;:\\\"/[]?=";
+    let token: String = (0x21u8..0x7f)
+        .map(char::from)
+        .filter(|c| !TSPECIALS.contains(*c))
+        .collect();
+    let quoted = format!("a {TSPECIALS} b");
+    let escaped = quoted.replace('\\', "\\\\").replace('"', "\\\"");
+    for layout in [
+        "x={T};y=\"{Q}\";z={T}",
+        " x = {T} ;\ty = \"{Q}\"\n ; z\t=\t{T} ",
+        "x={T}(c; w=v);y=\"{Q}\" (c) ;z={T}(c)",
+    ] {
+        let params = layout.replace("{T}", &token).replace("{Q}", &escaped);
+        let message = parse(&format!("Content-Type: text/plain;{params}\n\nx"));
+        let expected = [("x", &token), ("y", &quoted), ("z", &token)]
+            .map(|(name, value)| (name.to_owned(), value.clone()));
+        assert_eq!(message.content_type().params, expected, "{params}");
+    }
+}
+
+#[test]
+fn an_unquoted_boundary_with_tspecials_keeps_them_and_splits_the_parts() {
+    let message = parse(
+        "Content-Type: multipart/mixed; boundary=----=_Part_0_1\n\n------=_Part_0_1\n\nA\n------=_Part_0_1\n\nB\n------=_Part_0_1--\n",
+    );
+    let bodies: Vec<_> = message.parts().iter().map(|part| &part.body[..]).collect();
+    assert_eq!(bodies, [&b""[..], b"A", b"B"]);
+}
+
+#[test]
 fn rfc_2231_names_without_a_base_or_with_a_bad_section_number_are_skipped() {
     let message = parse(
         "Content-Type: text/plain; *=a; *0=b; charset=utf-8\nContent-Disposition: attachment; filename=plain.txt; filename*00=x; filename*+1=y; filename**=z\n\nx",

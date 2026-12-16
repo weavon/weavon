@@ -119,8 +119,33 @@ fn deflate_bound(len: u64) -> u64 {
     len + (len >> 12) + (len >> 14) + (len >> 25) + 13
 }
 
-pub(super) fn deflate_into(out: &mut Vec<u8>, bytes: &[u8]) -> io::Result<()> {
-    let mut encoder = DeflateEncoder::new(out, Compression::default());
+/// `Stoppable` checks `stop` on the output because a split of the input
+/// changes the deflated bytes.
+struct Stoppable<'a> {
+    out: &'a mut Vec<u8>,
+    stop: &'a mut dyn FnMut() -> bool,
+}
+
+impl Write for Stoppable<'_> {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        if (self.stop)() {
+            return Err(io::Error::other("the caller stopped the entry"));
+        }
+        self.out.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+pub(super) fn deflate_into(
+    out: &mut Vec<u8>,
+    bytes: &[u8],
+    stop: &mut dyn FnMut() -> bool,
+) -> io::Result<()> {
+    let mut encoder = DeflateEncoder::new(Stoppable { out, stop }, Compression::default());
     encoder.write_all(bytes)?;
     encoder.finish().map(drop)
 }
@@ -177,7 +202,7 @@ impl ArchiveWriter {
         bytes: &[u8],
         unix_seconds: Option<i64>,
     ) -> Result<(), ArchiveError> {
-        self.write_entry(name, bytes, Method::Stored, unix_seconds)
+        self.write_entry(name, bytes, Method::Stored, unix_seconds, &mut || false)
     }
 
     /// Writes a `Deflated` entry with the deterministic default DOS timestamp.
@@ -192,7 +217,29 @@ impl ArchiveWriter {
         bytes: &[u8],
         unix_seconds: Option<i64>,
     ) -> Result<(), ArchiveError> {
-        self.write_entry(name, bytes, Method::Deflated, unix_seconds)
+        self.write_entry(name, bytes, Method::Deflated, unix_seconds, &mut || false)
+    }
+
+    /// Writes a `Deflated` entry like [`ArchiveWriter::write_deflated_with_time`],
+    /// and calls `check` before it adds each part of the deflated data. When
+    /// `check` fails, the writer drops the entry and returns the error of
+    /// `check`. The archive bytes are the same as those of
+    /// [`ArchiveWriter::write_deflated_with_time`].
+    pub fn write_deflated_checked<E>(
+        &mut self,
+        name: &str,
+        bytes: &[u8],
+        unix_seconds: Option<i64>,
+        mut check: impl FnMut() -> Result<(), E>,
+    ) -> Result<Result<(), ArchiveError>, E> {
+        let mut failure = None;
+        let written = self.write_entry(name, bytes, Method::Deflated, unix_seconds, &mut || {
+            if failure.is_none() {
+                failure = check().err();
+            }
+            failure.is_some()
+        });
+        failure.map_or(Ok(written), Err)
     }
 
     /// Writes a deflated entry when compression reduces the size.
@@ -203,7 +250,7 @@ impl ArchiveWriter {
         bytes: &[u8],
         unix_seconds: Option<i64>,
     ) -> Result<(), ArchiveError> {
-        self.write_entry(name, bytes, Method::Smallest, unix_seconds)
+        self.write_entry(name, bytes, Method::Smallest, unix_seconds, &mut || false)
     }
 
     /// Writes `entry` with its exact local header, compressed data, and data
@@ -244,6 +291,7 @@ impl ArchiveWriter {
         bytes: &[u8],
         method: Method,
         unix_seconds: Option<i64>,
+        stop: &mut dyn FnMut() -> bool,
     ) -> Result<(), ArchiveError> {
         let remaining = self.admit(name.as_bytes(), bytes.len() as u64)?;
         let name_len = u16::try_from(name.len())
@@ -270,7 +318,7 @@ impl ArchiveWriter {
             record.zip64_sizes = deflate_bound(uncompressed) >= SENTINEL32;
             record.local_header(name.as_bytes(), name_len, &mut self.out);
             let data_start = self.out.len();
-            if let Err(error) = deflate_into(&mut self.out, bytes) {
+            if let Err(error) = deflate_into(&mut self.out, bytes, stop) {
                 self.out.truncate(start);
                 return Err(write_error(error.to_string()));
             }
@@ -360,3 +408,6 @@ fn unix_seconds_to_dos_datetime(unix_seconds: i64) -> (u16, u16) {
     let date = (((year - 1980) as u16) << 9) | (u16::from(month) << 5) | u16::from(day);
     (time, date)
 }
+
+#[cfg(test)]
+mod tests;

@@ -116,6 +116,9 @@ fn serve(new_job: &mut NewJob<'_>, guard: &dyn Guard) -> io::Result<()> {
 
 const MAX_SETTINGS: u64 = 64 << 20;
 
+#[cfg(all(test, unix))]
+pub(crate) const SECRET_CHILD: &str = "a_child_that_writes_a_secret_to_standard_error";
+
 fn connect() -> io::Result<TcpStream> {
     let value = std::env::var(CHANNEL_VARIABLE).map_err(|_| invalid("no channel variable"))?;
     let (port, key) = value
@@ -750,6 +753,17 @@ mod tests {
                 "the conversion process ended with code 251: a filter ends the program"
             ),
             other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_child_that_writes_a_secret_to_standard_error() {
+        if std::env::args().any(|argument| argument == WORKER_ARGUMENT) {
+            let mut channel = BufReader::new(connect().unwrap());
+            let _settings = read_frame(&mut channel, MAX_SETTINGS);
+            let _job = read_frame(&mut channel, u64::MAX);
+            let _ = io::stderr().write_all(b"/home/secret/.ssh/id TOKEN=hunter2\n");
+            process::exit(3);
         }
     }
 

@@ -5,6 +5,7 @@
 //! looks at the start of the input and at the entry names of a ZIP archive,
 //! within fixed limits.
 
+use crate::encoding::decode_whole_chars;
 use crate::{Error, Text};
 
 /// Returns `true` when raw non-UTF-8 input bytes start with a binary document
@@ -94,11 +95,13 @@ const MAX_ZIP_ENTRIES: usize = 4096;
 ///    `pptx` and `xlsx`.
 /// 2. `%PDF-` at byte 0: `pdf`. Text that only mentions `%PDF-` is not PDF.
 /// 3. `{\rtf`: `rtf`.
-/// 4. Text after a byte order mark and white space: JSON (`json`, `ipynb`,
-///    `csljson`), then markup with `<` (`html`, `docbook`, `jats`, `tei`,
-///    `opml`, `fb2`, `xml`), then line signatures of `latex`, `bibtex`,
-///    `org`, `man`, `typst`, `rst` and `mediawiki`.
+/// 4. Text after white space, in the encoding that [`decode_text`] finds:
+///    JSON (`json`, `ipynb`, `csljson`), then markup with `<` (`html`,
+///    `docbook`, `jats`, `tei`, `opml`, `fb2`, `xml`), then line signatures
+///    of `latex`, `bibtex`, `org`, `man`, `typst`, `rst` and `mediawiki`.
 /// 5. Else `markdown` with [`SniffConfidence::Fallback`].
+///
+/// [`decode_text`]: crate::decode_text
 pub fn sniff_format(bytes: &[u8]) -> SniffedFormat {
     if bytes.starts_with(b"PK\x03\x04") || bytes.starts_with(b"PK\x05\x06") {
         return sniff_zip(bytes);
@@ -106,9 +109,7 @@ pub fn sniff_format(bytes: &[u8]) -> SniffedFormat {
     if bytes.starts_with(b"%PDF-") {
         return SniffedFormat::high("pdf", "starts with %PDF-");
     }
-    let prefix = &bytes[..bytes.len().min(TEXT_PREFIX)];
-    let prefix = prefix.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(prefix);
-    let text = String::from_utf8_lossy(prefix);
+    let text = decode_whole_chars(bytes, TEXT_PREFIX);
     let text = text.trim_start();
     if text.starts_with("{\\rtf") {
         return SniffedFormat::high("rtf", "starts with {\\rtf");
@@ -987,6 +988,68 @@ mod tests {
             "markdown",
             SniffConfidence::Fallback,
         );
+    }
+
+    #[test]
+    fn identifies_text_in_utf16_and_utf32() {
+        let html = "<!DOCTYPE html><p>hi</p>";
+        let json = "{\"pandoc-api-version\":[1,23,1],\"meta\":{},\"blocks\":[]}";
+        let utf16 = |mark: &[u8], text: &str, unit: fn(u16) -> [u8; 2]| {
+            let mut bytes = mark.to_vec();
+            text.encode_utf16()
+                .for_each(|code_unit| bytes.extend_from_slice(&unit(code_unit)));
+            bytes
+        };
+        let utf32 = |mark: &[u8], text: &str, unit: fn(u32) -> [u8; 4]| {
+            let mut bytes = mark.to_vec();
+            text.chars()
+                .for_each(|c| bytes.extend_from_slice(&unit(u32::from(c))));
+            bytes
+        };
+        let mut cut = html.to_owned();
+        cut.extend(std::iter::repeat_n(' ', TEXT_PREFIX / 2 - 2 - html.len()));
+        cut.push('\u{1f600}');
+        for (bytes, format) in [
+            (utf16(b"", html, u16::to_le_bytes), "html"),
+            (utf16(b"\xFE\xFF", html, u16::to_be_bytes), "html"),
+            (utf16(b"\xFF\xFE", &cut, u16::to_le_bytes), "html"),
+            (utf32(b"\x00\x00\xFE\xFF", json, u32::to_be_bytes), "json"),
+            (utf32(b"\xFF\xFE\x00\x00", html, u32::to_le_bytes), "html"),
+        ] {
+            assert_eq!(format_of(&bytes), format, "{:?}", bytes.get(..8));
+        }
+    }
+
+    #[test]
+    fn identifies_long_text_that_the_prefix_cuts_inside_a_character() {
+        let html = "<!DOCTYPE html><p>hi</p>";
+        let json = "{\"pandoc-api-version\":[1,23,1],\"meta\":{},\"blocks\":[]}";
+        let cut = |text: &str, len: usize, last: char| {
+            let mut padded = text.to_owned();
+            padded.extend(std::iter::repeat_n(' ', len - text.len()));
+            padded.push(last);
+            padded
+        };
+        let utf16 = |text: String, unit: fn(u16) -> [u8; 2]| -> Vec<u8> {
+            text.encode_utf16().flat_map(unit).collect()
+        };
+        let units = TEXT_PREFIX / 2 - 1;
+        for (bytes, format) in [
+            (
+                cut(&format!("\u{a0}{html}"), TEXT_PREFIX - 1, '\u{e9}').into_bytes(),
+                "html",
+            ),
+            (
+                utf16(cut(html, units, '\u{1f600}'), u16::to_le_bytes),
+                "html",
+            ),
+            (
+                utf16(cut(json, units, '\u{1f600}'), u16::to_be_bytes),
+                "json",
+            ),
+        ] {
+            assert_eq!(format_of(&bytes), format, "{:?}", bytes.get(..8));
+        }
     }
 
     #[test]

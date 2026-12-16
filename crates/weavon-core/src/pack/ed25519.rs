@@ -1,6 +1,5 @@
 use std::fmt;
 use std::hint::black_box;
-use std::sync::LazyLock;
 
 use super::PackError;
 use super::field::Fe;
@@ -15,26 +14,48 @@ pub const SIGNATURE_LEN: usize = 64;
 const L_LOW: u128 = 27_742_317_777_372_353_535_851_937_790_883_648_493;
 const L: [u64; 4] = [L_LOW as u64, (L_LOW >> 64) as u64, 0, 1 << 60];
 
-/// The constants of the curve, from their definitions in section 5.1.
-struct Curve {
-    d: Fe,
-    d2: Fe,
-    sqrt_minus_one: Fe,
-    base: Point,
-}
+/// d = -121665/121666 of section 5.1.
+const D: Fe = Fe::from_limbs([
+    0x34dca135978a3,
+    0x1a8283b156ebd,
+    0x5e7a26001c029,
+    0x739c663a03cbb,
+    0x52036cee2b6ff,
+]);
 
-static CURVE: LazyLock<Curve> = LazyLock::new(|| {
-    let d = Fe::small(121_665).neg().mul(Fe::small(121_666).invert());
-    let sqrt_minus_one = Fe::sqrt_minus_one();
-    let base_y = Fe::small(4).mul(Fe::small(5).invert());
-    let base = recover(base_y, false, d, sqrt_minus_one).unwrap_or(Point::IDENTITY);
-    Curve {
-        d,
-        d2: d.add(d),
-        sqrt_minus_one,
-        base,
-    }
-});
+const D2: Fe = Fe::from_limbs([
+    0x69b9426b2f159,
+    0x35050762add7a,
+    0x3cf44c0038052,
+    0x6738cc7407977,
+    0x2406d9dc56dff,
+]);
+
+/// The base point B of section 5.1, with y = 4/5 and an even x.
+const BASE: Point = Point {
+    x: Fe::from_limbs([
+        0x62d608f25d51a,
+        0x412a4b4f6592a,
+        0x75b7171a4b31d,
+        0x1ff60527118fe,
+        0x216936d3cd6e5,
+    ]),
+    y: Fe::from_limbs([
+        0x6666666666658,
+        0x4cccccccccccc,
+        0x1999999999999,
+        0x3333333333333,
+        0x6666666666666,
+    ]),
+    z: Fe::ONE,
+    t: Fe::from_limbs([
+        0x68ab3a5b7dda3,
+        0x00eea2a5eadbb,
+        0x2af8df483c27e,
+        0x332b375274732,
+        0x67875f0fd78b7,
+    ]),
+};
 
 /// A point in extended coordinates (X, Y, Z, T), with x = X/Z, y = Y/Z
 /// and x * y = T/Z.
@@ -55,10 +76,11 @@ impl Point {
     };
 
     /// Point addition of section 5.1.4.
+    #[inline(never)]
     fn add(&self, other: &Point) -> Point {
         let a = self.y.sub(self.x).mul(other.y.sub(other.x));
         let b = self.y.add(self.x).mul(other.y.add(other.x));
-        let c = self.t.mul(CURVE.d2).mul(other.t);
+        let c = self.t.mul(D2).mul(other.t);
         let d = self.z.add(self.z).mul(other.z);
         let (e, f, g, h) = (b.sub(a), d.sub(c), d.add(c), b.add(a));
         Point {
@@ -70,6 +92,7 @@ impl Point {
     }
 
     /// Point doubling of section 5.1.4.
+    #[inline(never)]
     fn double(&self) -> Point {
         let a = self.x.square();
         let b = self.y.square();
@@ -98,6 +121,7 @@ impl Point {
     /// Returns `scalar` times the point, for a little-endian scalar. Each bit
     /// costs one doubling and one addition, so the time does not depend on
     /// the bits of a secret scalar.
+    #[inline(never)]
     fn mul(&self, scalar: &[u8; 32]) -> Point {
         let mut result = Point::IDENTITY;
         for byte in scalar.iter().rev() {
@@ -120,6 +144,7 @@ impl Point {
 
     /// Decoding of section 5.1.3. It refuses a y that is not below p, and
     /// a sign bit of 1 for x = 0.
+    #[inline(never)]
     fn decode(bytes: &[u8; 32]) -> Option<Point> {
         let mut y_bytes = *bytes;
         let sign = y_bytes[31] >> 7 == 1;
@@ -128,7 +153,7 @@ impl Point {
         if y.to_bytes() != y_bytes {
             return None;
         }
-        recover(y, sign, CURVE.d, CURVE.sqrt_minus_one)
+        recover(y, sign)
     }
 
     fn has_small_order(&self) -> bool {
@@ -139,16 +164,16 @@ impl Point {
 
 /// Returns the point with the coordinate `y` and the sign `sign` of x, by
 /// steps 2 to 4 of section 5.1.3.
-fn recover(y: Fe, sign: bool, d: Fe, sqrt_minus_one: Fe) -> Option<Point> {
+fn recover(y: Fe, sign: bool) -> Option<Point> {
     let y2 = y.square();
     let u = y2.sub(Fe::ONE);
-    let v = d.mul(y2).add(Fe::ONE);
+    let v = D.mul(y2).add(Fe::ONE);
     let v3 = v.square().mul(v);
     let v7 = v3.square().mul(v);
     let mut x = u.mul(v3).mul(u.mul(v7).pow_p58());
     let vx2 = v.mul(x.square());
     if vx2.equals(u.neg()) {
-        x = x.mul(sqrt_minus_one);
+        x = x.mul(Fe::SQRT_MINUS_ONE);
     } else if !vx2.equals(u) {
         return None;
     }
@@ -275,6 +300,14 @@ fn same_bytes(a: &[u8; 32], b: &[u8; 32]) -> bool {
     a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
+fn hex_digit(digit: u8) -> Option<u8> {
+    match digit {
+        b'0'..=b'9' => Some(digit - b'0'),
+        b'a'..=b'f' => Some(digit - b'a' + 10),
+        _ => None,
+    }
+}
+
 /// An Ed25519 public key, the encoding of a point.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct PublicKey([u8; 32]);
@@ -291,22 +324,21 @@ impl PublicKey {
     /// `index.json`, or `None` for each other text.
     pub fn from_hex(text: &str) -> Option<PublicKey> {
         let digits = text.as_bytes();
-        if digits.len() != 64
-            || !digits
-                .iter()
-                .all(|d| matches!(d, b'0'..=b'9' | b'a'..=b'f'))
-        {
+        if digits.len() != 64 {
             return None;
         }
         let mut bytes = [0u8; 32];
-        for (byte, pair) in bytes.iter_mut().zip(digits.as_chunks::<2>().0) {
-            let pair = std::str::from_utf8(pair).ok()?;
-            *byte = u8::from_str_radix(pair, 16).ok()?;
+        for (byte, &[high, low]) in bytes.iter_mut().zip(digits.as_chunks::<2>().0) {
+            *byte = hex_digit(high)? << 4 | hex_digit(low)?;
         }
         Some(PublicKey(bytes))
     }
 
-    pub(super) fn is_point_of_large_order(&self) -> bool {
+    /// Returns `true` when the key is a point of the curve that is not of
+    /// small order. [`PublicKey::verify`] refuses each signature of a key
+    /// for which this method returns `false`, so check a key from outside
+    /// the binary with this method when it is read.
+    pub fn is_valid(&self) -> bool {
         Point::decode(&self.0).is_some_and(|point| !point.has_small_order())
     }
 
@@ -355,7 +387,7 @@ impl PublicKey {
             return Err(PackError::BadSignature);
         }
         let k = challenge(&r_bytes, &self.0, parts);
-        let left = CURVE.base.mul(&s_bytes).encode();
+        let left = BASE.mul(&s_bytes).encode();
         let right = r.add(&a.mul(&k)).encode();
         if same_bytes(&left, &right) {
             Ok(())
@@ -442,7 +474,7 @@ impl SigningKey {
         scalar[0] &= 248;
         scalar[31] &= 127;
         scalar[31] |= 64;
-        let public = PublicKey(CURVE.base.mul(&scalar).encode());
+        let public = PublicKey(BASE.mul(&scalar).encode());
         SigningKey {
             scalar,
             prefix,
@@ -470,7 +502,7 @@ impl SigningKey {
         nonce.update(&self.prefix);
         let mut r = scalar_of(nonce, parts);
         let mut r_le = scalar_to_le(r);
-        let r_bytes = CURVE.base.mul(&r_le).encode();
+        let r_bytes = BASE.mul(&r_le).encode();
         let k = first_four(scalar_from_le(&challenge(&r_bytes, &self.public.0, parts)));
         let mut a_wide = scalar_from_le(&self.scalar);
         let mut a = first_four(a_wide);
@@ -507,7 +539,7 @@ impl fmt::Debug for SigningKey {
 #[cfg(test)]
 pub(super) mod testing {
     use super::{
-        CURVE, L, Point, Signature, SigningKey, challenge, first_four, mul_add, scalar_from_le,
+        BASE, L, Point, Signature, SigningKey, challenge, first_four, mul_add, scalar_from_le,
         scalar_to_le,
     };
 
@@ -533,7 +565,7 @@ pub(super) mod testing {
             return false;
         };
         let k = challenge(&r_bytes, public, &[message]);
-        CURVE.base.mul(&s_bytes).encode() == r.add(&a.mul(&k)).encode()
+        BASE.mul(&s_bytes).encode() == r.add(&a.mul(&k)).encode()
     }
 
     pub(in crate::pack) fn identity_r_signature(key: &SigningKey, message: &[u8]) -> Signature {
@@ -548,5 +580,31 @@ pub(super) mod testing {
         bytes[..32].copy_from_slice(&r_bytes);
         bytes[32..].copy_from_slice(&scalar_to_le(s));
         Signature::from_bytes(bytes)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{BASE, D, D2, Fe, L, recover, scalar_to_le};
+
+    #[test]
+    fn the_curve_constants_follow_their_definitions_in_section_5_1() {
+        let d = Fe::small(121_665).neg().mul(Fe::small(121_666).invert());
+        assert!(D.equals(d));
+        assert!(D2.equals(d.add(d)));
+        assert!(Fe::SQRT_MINUS_ONE.square().equals(Fe::ONE.neg()));
+
+        let base_y = Fe::small(4).mul(Fe::small(5).invert());
+        let recovered = recover(base_y, false).unwrap();
+        assert!(BASE.y.equals(base_y));
+        assert!(BASE.x.equals(recovered.x));
+        assert!(BASE.z.equals(Fe::ONE));
+        assert!(BASE.t.equals(BASE.x.mul(BASE.y)));
+        let (x2, y2) = (BASE.x.square(), BASE.y.square());
+        assert!(y2.sub(x2).equals(Fe::ONE.add(d.mul(x2).mul(y2))));
+
+        assert!(!BASE.has_small_order());
+        let l_base = BASE.mul(&scalar_to_le(L));
+        assert!(l_base.x.is_zero() && l_base.y.equals(l_base.z));
     }
 }

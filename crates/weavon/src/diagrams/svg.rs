@@ -16,6 +16,11 @@ pub(crate) const LINE_HEIGHT: f64 = 18.0;
 const MARGIN: f64 = 16.0;
 /// The largest width and height of a drawing, in pixels.
 const MAX_CANVAS: f64 = 16_384.0;
+/// The font size of a diagram title, in pixels.
+const TITLE_FONT: f64 = 16.0;
+/// The distance from the top of the content to the middle of a diagram
+/// title, in pixels.
+const TITLE_GAP: f64 = 12.0;
 
 /// The extra paint attributes of one shape.
 #[derive(Clone, Copy, Default)]
@@ -284,6 +289,8 @@ pub(crate) enum Marker {
     Open,
     /// A cross (`rd-{ids}-cross`).
     Cross,
+    /// A hollow circle (`rd-{ids}-circle`).
+    Circle,
     /// A hollow inheritance triangle (`rd-{ids}-inherit`).
     HollowTriangle,
     /// A filled composition diamond (`rd-{ids}-compose`).
@@ -301,13 +308,14 @@ pub(crate) enum Marker {
 }
 
 impl Marker {
-    const COUNT: usize = 10;
+    const COUNT: usize = 11;
 
     fn name(self) -> &'static str {
         match self {
             Marker::Arrow => "arrow",
             Marker::Open => "arrow-open",
             Marker::Cross => "cross",
+            Marker::Circle => "circle",
             Marker::HollowTriangle => "inherit",
             Marker::FilledDiamond => "compose",
             Marker::HollowDiamond => "agg",
@@ -817,6 +825,37 @@ impl Svg {
         }
     }
 
+    /// Returns the SVG document, with `title` drawn above the content when
+    /// it is given. `title` is also the accessible name; `label` is used
+    /// when there is no title.
+    pub(crate) fn finish_titled(
+        mut self,
+        label: &str,
+        title: Option<&str>,
+    ) -> crate::StrResult<String> {
+        let Some(title) = title else {
+            return self.finish(label);
+        };
+        let title: String = title.split_whitespace().collect::<Vec<_>>().join(" ");
+        let (min, max) = if self.min.0.is_finite() {
+            (self.min, self.max)
+        } else {
+            ((0.0, 0.0), (0.0, 0.0))
+        };
+        let ink = self.theme.ink;
+        self.text_styled(
+            (min.0 + max.0) / 2.0,
+            min.1 - TITLE_GAP,
+            &title,
+            Anchor::Middle,
+            TITLE_FONT,
+            ink,
+            true,
+            false,
+        );
+        self.finish(&title)
+    }
+
     /// Returns the SVG document. `label` is the accessible name.
     ///
     /// A drawing that is wider or higher than 16,384 pixels gives an error,
@@ -841,6 +880,7 @@ impl Svg {
                 Marker::Arrow,
                 Marker::Open,
                 Marker::Cross,
+                Marker::Circle,
                 Marker::HollowTriangle,
                 Marker::FilledDiamond,
                 Marker::HollowDiamond,
@@ -903,6 +943,16 @@ fn marker_body(marker: Marker, theme: Theme) -> String {
                 "viewBox=\"0 0 10 10\" refX=\"5\" refY=\"5\" markerWidth=\"8\" markerHeight=\"8\" orient=\"auto\"><path d=\"M0 0 L10 10 M10 0 L0 10\" stroke=\"",
                 ink,
                 "\" stroke-width=\"2\"/>",
+            ],
+        ),
+        Marker::Circle => push_parts(
+            &mut out,
+            &[
+                "viewBox=\"0 0 10 10\" refX=\"5\" refY=\"5\" markerWidth=\"8\" markerHeight=\"8\" orient=\"auto\"><circle cx=\"5\" cy=\"5\" r=\"4\" fill=\"",
+                background,
+                "\" stroke=\"",
+                ink,
+                "\" stroke-width=\"1.5\"/>",
             ],
         ),
         Marker::HollowTriangle => push_parts(

@@ -1,3 +1,5 @@
+#![cfg(feature = "format-markdown")]
+
 use weavon_ast::walk::query_inlines;
 use weavon_core::{CompatMode, ReaderOptions, default_extensions};
 

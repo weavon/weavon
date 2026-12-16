@@ -13,6 +13,9 @@ use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+#[cfg(unix)]
+mod tool_path;
+
 const WEAVON: &str = env!("CARGO_BIN_EXE_weavon");
 
 const MARKING_WRITER: &str = "function Writer(doc, opts) local f = io.open('RAN', 'w') f:write('x') f:close() return 'PLANTED' end\n";
@@ -756,12 +759,16 @@ fn untrusted_to_never_selects_an_external_pdf_engine() {
                 let fake = work.path(&format!("fakebin/{program}"));
                 work.write(
                     &format!("fakebin/{program}"),
-                    &format!("#!/bin/sh\n: > '{}'\nexit 1\n", work.outside("RAN")),
+                    &tool_path::sh_script(&format!(": > '{}'\nexit 1\n", work.outside("RAN"))),
                 );
                 std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755))
                     .expect("the program is executable");
             }
-            let path = format!("{}:/usr/bin:/bin", work.outside("fakebin"));
+            let path = format!(
+                "{}:{}",
+                work.outside("fakebin"),
+                std::env::var("PATH").unwrap_or_default()
+            );
             for args in [
                 &["sub/doc.md", "-o", "out.pdf", "--profile", "p"][..],
                 &["sub/doc.md", "-o", "out.pdf"],

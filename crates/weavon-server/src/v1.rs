@@ -571,23 +571,38 @@ fn convert_pdf(
     .to_string();
     let mut context = context(scope, CompatMode::Native);
     let mut read = read_body(bytes, from, main_content, &mut context, scope)?;
-    let body = (|| {
-        #[cfg(feature = "lua")]
-        if let Some(source) = lua {
-            lua::apply(&mut read.document, source, "pdf", &mut context, scope)?;
-        }
-        #[cfg(not(feature = "lua"))]
-        let _ = lua;
-        clean_or_resolve(&mut read.document, clean, base_url);
-        write_pdf(&read.document, &mut context, scope)
-    })();
+    let body = render_pdf(
+        &mut read.document,
+        lua,
+        clean,
+        base_url,
+        &mut context,
+        scope,
+    );
     weavon_ast::drop_deep(read.document);
-    let body = body?;
-    let mut response = reply(PDF, body, scope)?;
+    let mut response = reply(PDF, body?, scope)?;
     response
         .headers
         .push(("X-Weavon-Detected-Format".into(), detected.into()));
     Ok(response)
+}
+
+fn render_pdf(
+    document: &mut weavon_ast::Pandoc,
+    lua: Option<&str>,
+    clean: bool,
+    base_url: Option<&str>,
+    context: &mut Context,
+    scope: &Scope,
+) -> Result<Vec<u8>, Failure> {
+    #[cfg(feature = "lua")]
+    if let Some(source) = lua {
+        lua::apply(document, source, "pdf", context, scope)?;
+    }
+    #[cfg(not(feature = "lua"))]
+    let _ = lua;
+    clean_or_resolve(document, clean, base_url);
+    write_pdf(document, context, scope)
 }
 
 fn clean_or_resolve(document: &mut weavon_ast::Pandoc, clean: bool, base_url: Option<&str>) {

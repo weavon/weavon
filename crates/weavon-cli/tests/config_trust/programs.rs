@@ -28,18 +28,18 @@ fn script_paths_start_at_the_folder_of_the_project_file() {
     executable(
         &work,
         "p/mark.sh",
-        &format!(
-            "#!/bin/sh\n: > '{}'\ncat\n",
+        &crate::tool_path::sh_script(&format!(
+            ": > '{}'\ncat\n",
             work.path("FILTER-RAN").display()
-        ),
+        )),
     );
     executable(
         &work,
         "p/bin/pdflatex",
-        &format!(
-            "#!/bin/sh\n: > '{}'\nexit 1\n",
+        &crate::tool_path::sh_script(&format!(
+            ": > '{}'\nexit 1\n",
             work.path("ENGINE-RAN").display()
-        ),
+        )),
     );
     work.write("p/sub/doc.md", "word\n");
     let trust = work.run("", &["trust", "p/weavon.yaml"]);
@@ -70,7 +70,7 @@ fn a_named_project_file_records_a_program_next_to_it() {
     executable(
         &work,
         "p/pdflatex",
-        &format!("#!/bin/sh\n: > '{}'\n", work.path("ENGINE-RAN").display()),
+        &crate::tool_path::sh_script(&format!(": > '{}'\n", work.path("ENGINE-RAN").display())),
     );
     let trust = work.run("p", &["trust", "weavon.yaml"]);
     assert_eq!(trust.code, 0, "{}", trust.stderr);
@@ -98,18 +98,22 @@ fn a_program_that_changes_after_the_check_does_not_start() {
     ] {
         work.write(&format!("{folder}/weavon.yaml"), config);
         work.write(&format!("{folder}/doc.md"), "word\n");
-        executable(&work, &format!("{folder}/{program}"), "#!/bin/sh\ncat\n");
+        executable(
+            &work,
+            &format!("{folder}/{program}"),
+            &crate::tool_path::sh_script("cat\n"),
+        );
         work.write(
             &format!("{folder}/changed"),
-            &format!(
-                "#!/bin/sh\n: > '{}'\ncat\n",
+            &crate::tool_path::sh_script(&format!(
+                ": > '{}'\ncat\n",
                 work.path("CHANGED-RAN").display()
-            ),
+            )),
         );
         executable(
             &work,
             &format!("{folder}/first.sh"),
-            &format!("#!/bin/sh\ncat changed > {program}\ncat\n"),
+            &crate::tool_path::sh_script(&format!("cat changed > {program}\ncat\n")),
         );
         let trust = work.run(folder, &["trust"]);
         assert_eq!(trust.code, 0, "{}", trust.stderr);
@@ -143,10 +147,10 @@ fn marking_filter(work: &Work, name: &str, version: &str) {
     executable(
         work,
         name,
-        &format!(
-            "#!/bin/sh\n# {version}\n: > '{}'\ncat\n",
+        &crate::tool_path::sh_script(&format!(
+            "# {version}\n: > '{}'\ncat\n",
             work.path("FILTER-RAN").display()
-        ),
+        )),
     );
 }
 
@@ -186,7 +190,7 @@ fn a_program_that_the_path_finds_in_the_project_needs_its_hash() {
     executable(
         &work,
         "p/bin/pdflatex",
-        &format!("#!/bin/sh\n: > '{}'\n", work.path("ENGINE-RAN").display()),
+        &crate::tool_path::sh_script(&format!(": > '{}'\n", work.path("ENGINE-RAN").display())),
     );
     let path = path_with(&work, "p/bin");
     let trust = work.run_with_path("p", &["trust"], &path);
@@ -257,7 +261,7 @@ fn marking_program(work: &Work, program: &str) {
     executable(
         work,
         &format!("p/bin/{program}"),
-        &format!("#!/bin/sh\n: > '{}'\ncat\n", work.path("RAN").display()),
+        &crate::tool_path::sh_script(&format!(": > '{}'\ncat\n", work.path("RAN").display())),
     );
 }
 
@@ -334,7 +338,7 @@ fn a_trusted_lua_script_starts_no_program_of_the_project_that_trust_did_not_reco
         executable(
             &work,
             tool,
-            &format!("#!/bin/sh\n: > '{}'\n", work.path("RAN").display()),
+            &crate::tool_path::sh_script(&format!(": > '{}'\n", work.path("RAN").display())),
         );
         let run = work.run_with_path("p", &["doc.md"], path);
         assert!(!work.path("RAN").exists(), "{name}: {}", run.stderr);
@@ -360,7 +364,7 @@ fn a_trusted_lua_script_starts_a_program_outside_the_project() {
     executable(
         &work,
         "outside/tool",
-        &format!("#!/bin/sh\n: > '{}'\n", work.path("RAN").display()),
+        &crate::tool_path::sh_script(&format!(": > '{}'\n", work.path("RAN").display())),
     );
     converts(&work.run("p", &["doc.md"]), "word\n");
     assert!(work.path("RAN").exists());
@@ -402,7 +406,10 @@ fn trust_records_a_program_in_the_project_that_the_project_starts() {
         let run = work.run_with_path("p", args, &path);
         assert!(work.path("RAN").exists(), "{name}: {}", run.stderr);
         std::fs::remove_file(work.path("RAN")).expect("the mark is removed");
-        work.write(&format!("p/bin/{program}"), "#!/bin/sh\nexit 0\n");
+        work.write(
+            &format!("p/bin/{program}"),
+            &crate::tool_path::sh_script("exit 0\n"),
+        );
         let changed = work.run_with_path("p", args, &path);
         assert!(
             changed.stderr.contains("changed after 'weavon trust'"),
@@ -475,7 +482,7 @@ fn a_folder_that_each_user_can_write_stops_trust_and_the_start() {
 #[ignore = "needs a second user, which the trust-second-user check of scripts/gate.py makes"]
 fn a_second_user_cannot_change_a_trusted_program() {
     use std::os::unix::fs::PermissionsExt;
-    const GOOD: &str = "#!/bin/sh\ncat\n";
+    let good = crate::tool_path::sh_script("cat\n");
     let folder = std::path::PathBuf::from(
         std::env::var("WEAVON_SWAP_FOLDER").expect("WEAVON_SWAP_FOLDER names the folder"),
     );
@@ -488,7 +495,7 @@ fn a_second_user_cannot_change_a_trusted_program() {
         .status()
         .expect("chgrp runs");
     assert!(chgrp.success());
-    std::fs::write(&program, GOOD).expect("the program is written");
+    std::fs::write(&program, &good).expect("the program is written");
     std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755))
         .expect("the program is executable");
     let work = Work::new("second-user");
@@ -523,7 +530,7 @@ fn a_second_user_cannot_change_a_trusted_program() {
             refused += 1;
         }
         assert!(!evil.exists(), "{}", run.stderr);
-        swapped |= std::fs::read(&program).is_ok_and(|bytes| bytes != GOOD.as_bytes());
+        swapped |= std::fs::read(&program).is_ok_and(|bytes| bytes != good.as_bytes());
     }
     let trust = work.run("p", &["trust"]);
     assert!(trust.stderr.contains(&message), "{}", trust.stderr);

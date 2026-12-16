@@ -199,6 +199,19 @@ fn push_check_str(
 /// Never panics on malformed, truncated, or encrypted input; parse failures
 /// are recorded as failed checks in the returned [`ComplianceReport`].
 pub fn check_pdf_compliance(bytes: &[u8], standard: ComplianceStandard) -> ComplianceReport {
+    run_checks(bytes, standard, &Context::pure())
+}
+
+pub(crate) fn check_pdf_compliance_in(
+    bytes: &[u8],
+    standard: ComplianceStandard,
+    context: &Context,
+) -> Result<ComplianceReport> {
+    let report = run_checks(bytes, standard, context);
+    context.check_deadline().map(|()| report)
+}
+
+fn run_checks(bytes: &[u8], standard: ComplianceStandard, context: &Context) -> ComplianceReport {
     let run_pdfa = matches!(
         standard,
         ComplianceStandard::PdfA2b | ComplianceStandard::PdfA2u | ComplianceStandard::All
@@ -224,8 +237,7 @@ pub fn check_pdf_compliance(bytes: &[u8], standard: ComplianceStandard) -> Compl
         push_check(&mut checks, "pdfa.header", pdfa_label, ok, msg);
     }
 
-    let context = Context::pure();
-    let mut doc = match Document::open_raw(bytes, &context) {
+    let mut doc = match Document::open_raw(bytes, context) {
         Ok(doc) => doc,
         Err(err) => {
             let std_label = if run_pdfa { pdfa_label } else { "pdfua-1" };

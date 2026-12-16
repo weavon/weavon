@@ -13,9 +13,6 @@ pub(super) const MAX_TEXT_CHARS: usize = 32_767;
 /// Excel accepts a formula of at most 8,192 characters.
 const MAX_FORMULA_CHARS: usize = 8_192;
 
-/// The numbers that a cell value writes without an exponent.
-const PLAIN_SIZES: std::ops::Range<f64> = 1e-5..1e16;
-
 /// The attributes of a cell that describe its value: the type, and the
 /// cell and value metadata.
 const VALUE_ATTRS: [&str; 3] = ["t", "cm", "vm"];
@@ -317,13 +314,7 @@ pub(super) fn number_text(number: f64) -> EditResult<String> {
     if !number.is_finite() {
         return Err(invalid_value(format!("The number {number} is not finite")));
     }
-    let number = if number == 0.0 { 0.0 } else { number };
-    let size = number.abs();
-    Ok(if size != 0.0 && !PLAIN_SIZES.contains(&size) {
-        format!("{number:e}")
-    } else {
-        format!("{number}")
-    })
+    Ok(markup::number(number))
 }
 
 pub(super) fn formula_text(formula: &str) -> EditResult<&str> {
