@@ -163,27 +163,44 @@ fn between(bytes: &[u8], start: &str, end: &str) -> String {
 }
 
 /// Returns a one-page file with the encryption of aes-128-bad-padding.pdf,
-/// which has only an owner password. Object 4 is `object`. The encryption
-/// dictionary has no `/Length`, so version 4 gives the key length.
-fn owner_only_aes(page: &str, object: Vec<u8>) -> Vec<u8> {
+/// which has only an owner password. `objects` start at object 4, and the
+/// encryption dictionary follows them. It has no `/Length`, so version 4
+/// gives the key length.
+fn owner_only_aes(page: &str, objects: &[Vec<u8>]) -> Vec<u8> {
     let bytes = fixture("aes-128-bad-padding.pdf");
     let encrypt = between(&bytes, "<< /Filter /Standard", "\nendobj").replace(" /Length 128", "");
     let id = between(&bytes, "/ID [", "] >>");
-    classic_pdf(
-        &[
-            b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
-            b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
-            format!("<< /Type /Page /Parent 2 0 R {page} >>").into_bytes(),
-            object,
-            encrypt.into_bytes(),
-        ],
-        &format!("/Root 1 0 R /Encrypt 5 0 R {id}]"),
-    )
+    let mut all = vec![
+        b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+        format!("<< /Type /Page /Parent 2 0 R {page} >>").into_bytes(),
+    ];
+    all.extend_from_slice(objects);
+    all.push(encrypt.into_bytes());
+    let trailer = format!("/Root 1 0 R /Encrypt {} 0 R {id}]", all.len());
+    classic_pdf(&all, &trailer)
+}
+
+#[test]
+fn pdf_decrypt_keeps_the_contents_of_a_signature_clear() {
+    let objects = [
+        b"<< /Type /Sig /Contents <3082000102> >>".to_vec(),
+        b"<< /ByteRange [0 10 20 30] /Contents <3082000102> >>".to_vec(),
+        b"<< /Type /Annot /Contents <3082000102> >>".to_vec(),
+    ];
+    let page = "/Resources << /A 4 0 R /B 5 0 R /C 6 0 R >>";
+    let copy =
+        copy_pdf_page(&owner_only_aes(page, &objects), 1, &Context::pure()).expect("copy the page");
+    let text = String::from_utf8_lossy(&copy);
+    assert_eq!(text.matches("/Contents <3082000102>").count(), 2, "{text}");
 }
 
 #[test]
 fn pdf_decrypt_refuses_stream_data_over_the_limit_before_it_decrypts_it() {
-    let pdf = owner_only_aes("/Contents 4 0 R", stream("", &vec![0u8; (16 << 20) + 32]));
+    let pdf = owner_only_aes(
+        "/Contents 4 0 R",
+        &[stream("", &vec![0u8; (16 << 20) + 32])],
+    );
     let error = read_error(&pdf);
     assert!(error.contains("decodes to more than"), "{error}");
 }
@@ -198,7 +215,7 @@ fn pdf_decrypt_audit_reports_a_jpeg_that_does_not_decrypt() {
             ),
             &[0u8; 17],
         );
-        let pdf = owner_only_aes("/Resources << /XObject << /Im1 4 0 R >> >>", image);
+        let pdf = owner_only_aes("/Resources << /XObject << /Im1 4 0 R >> >>", &[image]);
         extract_pdf_audit_surface(&pdf).expect("audit the file")
     };
     let clear = audit("/Filter [/Crypt /DCTDecode] /DecodeParms [<< /Name /Identity >> null]");
@@ -276,7 +293,7 @@ fn pdf_decrypt_refuses_an_encryption_dictionary_that_is_not_valid() {
 #[test]
 fn pdf_decrypt_reads_empty_aes_data_and_skips_a_partial_block() {
     for (length, skipped) in [(0, false), (1, true), (15, true), (17, true)] {
-        let pdf = owner_only_aes("/Contents 4 0 R", stream("", &vec![0u8; length]));
+        let pdf = owner_only_aes("/Contents 4 0 R", &[stream("", &vec![0u8; length])]);
         let mut context = Context::pure();
         let doc = read_pdf(&pdf, &ReaderOptions::default(), &mut context)
             .unwrap_or_else(|error| panic!("{length} bytes: {error}"));

@@ -299,13 +299,18 @@ fn decrypt_strings(object: Object, cipher: &Cipher, id: u32, context: &Context) 
     })
 }
 
+/// Decrypts the strings of a dictionary. The `/Contents` of a signature
+/// dictionary is not encrypted (ISO 32000-2, 7.6.2).
 fn dict_strings(dict: &Dict, cipher: &Cipher, id: u32, context: &Context) -> Result<Dict> {
+    let signature = dict.get("ByteRange").is_some()
+        || dict.get("Type").and_then(Object::as_name) == Some("Sig");
     let mut out = Dict::new();
     for (key, value) in dict {
-        out.insert(
-            key.clone(),
-            decrypt_strings(value.clone(), cipher, id, context)?,
-        );
+        let value = match key.as_str() {
+            "Contents" if signature => value.clone(),
+            _ => decrypt_strings(value.clone(), cipher, id, context)?,
+        };
+        out.insert(key.clone(), value);
     }
     Ok(out)
 }
