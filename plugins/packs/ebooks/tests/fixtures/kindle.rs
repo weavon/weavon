@@ -515,18 +515,39 @@ pub(crate) fn mobi_book(packing: Packing) -> Vec<u8> {
 
 pub(crate) fn huffman_book(cdics: &[Vec<u8>]) -> Vec<u8> {
     let html = b"<p>x</p>";
-    let texts = text_records(html, 64, Packing::Huffman);
+    huffman_book_of(cdics, &[Huff::pack(html)], html.len())
+}
+
+pub(crate) fn expanding_huffman_book() -> Vec<u8> {
+    let code = |index: u16| (256 - index) as u8;
+    let total: u16 = 3 + 80;
+    let short = 2 * total;
+    let long = short + 2 + 1;
+    let pair = long + 2 + 0x7FFF;
+    let mut offsets = vec![short, short, long];
+    offsets.resize(total.into(), pair);
+    let data = [
+        Huff::plain_phrase(1),
+        Huff::plain_phrase(0x7FFF),
+        vec![0, 2, code(2), code(2)],
+    ]
+    .concat();
+    let cdic = Huff::cdic(total.into(), 9, &offsets, &data);
+    let texts: Vec<Vec<u8>> = (3..total).map(|index| vec![code(index)]).collect();
+    huffman_book_of(&[cdic], &texts, texts.len() * 2 * 0x7FFF)
+}
+
+fn huffman_book_of(cdics: &[Vec<u8>], texts: &[Vec<u8>], text_length: usize) -> Vec<u8> {
     let mut header = Header::new(6);
     header.compression = Packing::Huffman.code();
-    header.text_length = html.len() as u32;
+    header.text_length = text_length as u32;
     header.record_count = texts.len() as u16;
-    header.extra_flags = EXTRA_FLAGS;
     header.first_non_book = texts.len() as u32 + 1;
     let mut records = vec![Vec::new()];
-    records.extend(texts);
+    records.extend_from_slice(texts);
     header.huff = (records.len() as u32, cdics.len() as u32 + 1);
     records.push(Huff::records(false).swap_remove(0));
-    records.extend(cdics.iter().cloned());
+    records.extend_from_slice(cdics);
     records[0] = header.record();
     palmdb("Hostile", b"BOOKMOBI", &records)
 }

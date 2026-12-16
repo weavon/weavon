@@ -470,6 +470,7 @@ fn large_or_aliased_huffman_dictionaries_are_limits() {
     let pair = [Huff::plain_phrase(0x7FFF), Huff::plain_phrase(0x7FFF)].concat();
     let wide = Huff::cdic(2 * records, 1, &[4, 4 + 2 + 0x7FFF], &pair);
     assert_eq!(status(&huffman_book(&vec![wide; records as usize])), LIMIT);
+    assert_eq!(status(&expanding_huffman_book()), LIMIT);
 }
 
 fn fdx_of(content: &str, title_page: &str) -> String {

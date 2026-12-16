@@ -327,6 +327,7 @@ fn large_or_aliased_huffman_dictionaries_are_limits() {
         returned(&huffman_book(&vec![wide; records as usize])),
         LIMIT
     );
+    assert_eq!(returned(&expanding_huffman_book()), LIMIT);
 }
 
 #[test]
