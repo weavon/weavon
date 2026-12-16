@@ -64,6 +64,171 @@ fn gantt_excludes_skip_days_in_a_duration() {
     assert_svg(&svg);
 }
 
+fn gantt(lines: &str) -> String {
+    render(
+        "mermaid",
+        &format!("gantt\n  dateFormat YYYY-MM-DD\n{lines}"),
+    )
+}
+
+#[track_caller]
+fn assert_same_gantt(lines: &str, expected_lines: &str) {
+    let (actual, expected) = (gantt(lines), gantt(expected_lines));
+    let difference = actual.lines().zip(expected.lines()).find(|(a, e)| a != e);
+    assert!(
+        actual == expected,
+        "{lines:?} differs from {expected_lines:?} at {difference:?}"
+    );
+}
+
+fn gantt_error(lines: &str) -> String {
+    let source = format!("gantt\n  dateFormat YYYY-MM-DD\n{lines}");
+    render_diagram_svg("mermaid", &source, &DiagramOptions::default()).unwrap_err()
+}
+
+#[test]
+fn gantt_excluded_days_move_the_end_of_a_duration() {
+    // 2024-01-05 is a Friday.
+    for (excluded, dated) in [
+        (
+            "  excludes weekends\n  A : 2024-01-05, 1d\n",
+            "  A : 2024-01-05, 2024-01-06\n",
+        ),
+        (
+            "  excludes weekends\n  A : 2024-01-05, 2d\n",
+            "  A : 2024-01-05, 2024-01-09\n",
+        ),
+        (
+            "  excludes weekends\n  A : 2024-01-06, 1d\n",
+            "  A : 2024-01-06, 2024-01-09\n",
+        ),
+        (
+            "  excludes weekends\n  A : 2024-01-05 12:00, 1d\n",
+            "  A : 2024-01-05 12:00, 2024-01-08 12:00\n",
+        ),
+        (
+            "  excludes 2024-01-02, 2024-01-03 to 2024-01-04\n  A : 2024-01-01, 3d\n",
+            "  A : 2024-01-01, 2024-01-07\n",
+        ),
+        (
+            "  excludes 2024-01-01 to 2399-12-31\n  A : 2024-01-01, 1d\n",
+            "  A : 2024-01-01, 2400-01-02\n",
+        ),
+    ] {
+        assert_same_gantt(excluded, dated);
+    }
+}
+
+#[test]
+fn gantt_excludes_keep_a_part_day_duration() {
+    for task in ["  A : 2024-01-05, 6h\n", "  A : 2024-01-03, 6h\n"] {
+        assert_same_gantt(&format!("  excludes weekends\n{task}"), task);
+    }
+}
+
+#[test]
+fn gantt_weekend_friday_moves_the_excluded_weekend() {
+    // 2024-01-04 is a Thursday. With a Friday and Saturday weekend, the
+    // second working day is Sunday.
+    for directives in [
+        "  excludes weekends\n  weekend friday\n",
+        "  weekend friday\n  excludes weekends\n",
+    ] {
+        assert_same_gantt(
+            &format!("{directives}  A : 2024-01-04, 2d\n"),
+            "  A : 2024-01-04, 2024-01-08\n",
+        );
+    }
+    assert_same_gantt(
+        "  excludes weekends\n  weekend saturday\n  A : 2024-01-04, 2d\n",
+        "  excludes weekends\n  A : 2024-01-04, 2d\n",
+    );
+}
+
+#[test]
+fn gantt_weekend_without_excludes_weekends_skips_no_day() {
+    for weekend in ["friday", "saturday"] {
+        assert_same_gantt(
+            &format!("  weekend {weekend}\n  A : 2024-01-04, 2d\n"),
+            "  A : 2024-01-04, 2d\n",
+        );
+    }
+}
+
+#[test]
+fn gantt_rejects_a_weekend_other_than_friday_or_saturday() {
+    for weekend in ["sunday", "monday", "weekends", ""] {
+        let err = gantt_error(&format!("  weekend {weekend}\n  A : 2024-01-04, 2d\n"));
+        assert!(err.contains("weekend"), "{weekend}: {err}");
+    }
+}
+
+#[test]
+fn gantt_excludes_do_not_read_the_word_weekdays() {
+    assert_same_gantt(
+        "  excludes weekdays\n  A : 2024-01-01, 1d\n",
+        "  A : 2024-01-01, 1d\n",
+    );
+}
+
+#[test]
+fn gantt_rejects_an_excluded_range_that_ends_before_it_starts() {
+    let err = gantt_error("  excludes 2024-02-01 to 2024-01-01\n  A : 2024-01-01, 1d\n");
+    assert!(err.contains("ends before it starts"), "{err}");
+}
+
+#[test]
+fn gantt_rejects_more_than_256_separate_excluded_dates() {
+    let dates = |count: i32| -> String {
+        (1000..1000 + count)
+            .map(|year| format!("{year}-01-01"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    assert_svg(&gantt(&format!(
+        "  excludes {}\n  A : 2024-01-01, 1d\n",
+        dates(256)
+    )));
+    let err = gantt_error(&format!(
+        "  excludes {}\n  A : 2024-01-01, 1d\n",
+        dates(257)
+    ));
+    assert!(err.contains("256"), "{err}");
+}
+
+#[test]
+fn gantt_excludes_every_day_of_ten_thousand_years_in_one_range() {
+    let line = "  excludes 0001-01-01 to 9999-12-31\n";
+    assert_svg(&gantt(&format!(
+        "{}  A : 2024-01-01, 1d\n",
+        line.repeat(1_000)
+    )));
+}
+
+#[test]
+fn gantt_without_a_working_day_keeps_each_duration() {
+    let tasks: String = (0..256)
+        .map(|task| format!("  T{task} : 2024-01-01, 10000d\n"))
+        .collect();
+    assert_same_gantt(
+        &format!("  excludes weekends, monday, tuesday, wednesday, thursday, friday\n{tasks}"),
+        &tasks,
+    );
+}
+
+#[test]
+fn gantt_excluded_dates_in_each_of_256_weeks_move_a_long_duration() {
+    let monday_2024_01_01 = 19_723;
+    let day = |offset: i64| gantt::format_axis_day("%Y-%m-%d", monday_2024_01_01 + offset);
+    let wednesdays: Vec<String> = (0..256).map(|week| day(2 + 7 * week)).collect();
+    let excludes = format!("  excludes weekends, {}\n", wednesdays.join(", "));
+    // Four working days in each week: the 1,024th ends on the 256th Friday.
+    assert_same_gantt(
+        &format!("{excludes}  A : 2024-01-01, 1024d\n"),
+        &format!("  A : 2024-01-01, {}\n", day(7 * 255 + 5)),
+    );
+}
+
 #[test]
 fn gantt_unicode_task_ids_and_extreme_durations_are_safe() {
     // Multibyte UTF-8 task IDs must never panic in duration parsing.
