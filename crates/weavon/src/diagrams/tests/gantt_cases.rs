@@ -157,6 +157,27 @@ fn gantt_axis_format_expands_the_date_specifiers() {
     // An inline `%%` is a Mermaid comment to the shared preprocessor, so
     // the percent specifier is tested on the formatter alone.
     assert_eq!(gantt::format_axis_day("%%|%e", 0), "%| 1");
+
+    let source = "gantt\n  dateFormat YYYY-MM-DD\n  axisFormat <%d>&\n  A : 2024-01-01, 1d\n";
+    let svg = render("mermaid", source);
+    let key = cache_key("mermaid", source, &DiagramOptions::default());
+    assert!(is_safe_svg(&svg, &key[..8]), "{svg}");
+    assert!(svg.contains("&lt;01&gt;&amp;"), "{svg}");
+}
+
+#[test]
+fn gantt_rejects_an_axis_format_over_the_label_limit() {
+    for axis_format in ["%c".repeat(300), "\u{200B}".repeat(600)] {
+        let source = format!(
+            "gantt\n  dateFormat YYYY-MM-DD\n  axisFormat {axis_format}\n  A : 2024-01-01, 30d\n"
+        );
+        let err = render_diagram_svg("mermaid", &source, &DiagramOptions::default()).err();
+        assert!(
+            err.as_deref()
+                .is_some_and(|err| err.contains("label limit")),
+            "{err:?}"
+        );
+    }
 }
 
 #[test]
