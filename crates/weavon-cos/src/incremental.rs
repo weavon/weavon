@@ -230,7 +230,7 @@ impl<'d, 's> IncrementalWriter<'d, 's> {
                     XrefEntry::Free { next, generation } => {
                         format!("{next:010} {generation:05} f\r\n")
                     }
-                    XrefEntry::Compressed { .. } => continue,
+                    XrefEntry::Compressed { .. } | XrefEntry::Null => continue,
                 };
                 out.extend_from_slice(line.as_bytes());
             }
@@ -261,6 +261,7 @@ impl<'d, 's> IncrementalWriter<'d, 's> {
                 XrefEntry::Free { next, generation } => [0, u64::from(next), u64::from(generation)],
                 XrefEntry::InUse { offset, generation } => [1, offset, u64::from(generation)],
                 XrefEntry::Compressed { stream, index } => [2, u64::from(stream), u64::from(index)],
+                XrefEntry::Null => [3, 0, 0],
             })
             .collect();
         let width = |column: usize| {

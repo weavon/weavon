@@ -5,7 +5,7 @@ use weavon_cos::{
     XrefKind,
 };
 
-use crate::common::{CATALOG, PAGES, Pdf, no_repair};
+use crate::common::{CATALOG, PAGES, Pdf, no_repair, position, zlib};
 
 fn object(doc: &CosDoc<'_>, num: u32) -> Object {
     match doc.get_object(ObjRef::new(num, 0)).unwrap() {
@@ -269,4 +269,143 @@ fn a_file_with_no_header_is_malformed() {
         CosDoc::open(&source, CosLimits::default()),
         Err(CosError::Malformed { offset: 0, .. })
     ));
+}
+
+#[test]
+fn an_xref_stream_with_more_rows_than_max_objects_stops_before_its_data_is_decoded() {
+    let mut pdf = Pdf::with_catalog();
+    let data = zlib(&vec![0u8; 2 << 20]);
+    pdf.raw_xref_stream(
+        3,
+        "/Size 9000000 /Index [0 9000000] /W [1 4 2] /Root 1 0 R /Filter /FlateDecode",
+        &data,
+    );
+    let source = SliceSource(pdf.bytes);
+    let limits = CosLimits {
+        max_decoded_len: 1 << 20,
+        ..CosLimits::default()
+    };
+    assert!(matches!(
+        CosDoc::open(&source, limits),
+        Err(CosError::Limit(Limit::Objects))
+    ));
+}
+
+#[test]
+fn an_unknown_xref_stream_type_hides_the_object_of_an_older_revision() {
+    let mut pdf = Pdf::with_catalog();
+    pdf.object(3, "(secret)");
+    pdf.xref_table("/Root 1 0 R");
+    pdf.unknown(3, 7);
+    pdf.xref_stream(4, "/Root 1 0 R", false);
+    let source = SliceSource(pdf.bytes);
+    let doc = CosDoc::open(&source, no_repair()).unwrap();
+    assert_eq!(doc.revisions().len(), 2);
+    assert_eq!(doc.xref_entry(3), Some(XrefEntry::Null));
+    assert_eq!(
+        doc.get_object(ObjRef::new(3, 0)).unwrap(),
+        Indirect::Object(Object::Null)
+    );
+}
+
+fn row(kind: u8, second: u32, third: u16) -> Vec<u8> {
+    let mut row = vec![kind];
+    row.extend_from_slice(&second.to_be_bytes());
+    row.extend_from_slice(&third.to_be_bytes());
+    row
+}
+
+fn xref_stream_file(index: &str, rows: &[(u8, u32)]) -> Vec<u8> {
+    let mut pdf = Pdf::with_catalog();
+    let catalog = position(&pdf.bytes, b"1 0 obj") as u32;
+    let data: Vec<u8> = rows
+        .iter()
+        .flat_map(|&(kind, object)| match (kind, object) {
+            (0, _) => row(0, 0, 65535),
+            (_, 1) => row(1, catalog, 0),
+            (kind, second) => row(kind, second, 0),
+        })
+        .collect();
+    pdf.raw_xref_stream(3, &format!("{index} /W [1 4 2] /Root 1 0 R"), &data);
+    pdf.bytes
+}
+
+#[test]
+fn an_xref_stream_index_with_bad_ranges_or_missing_rows_is_malformed() {
+    let good = xref_stream_file("/Size 4 /Index [0 2]", &[(0, 0), (1, 1)]);
+    assert!(CosDoc::open(&SliceSource(good), no_repair()).is_ok());
+    let cases = [
+        ("/Size 4 /Index [0 3]", &[(0, 0), (1, 1)][..]),
+        ("/Size 2 /Index [0 3]", &[(0, 0), (1, 1), (1, 1)]),
+        ("/Size 4 /Index [0 -1 0 2]", &[(0, 0), (1, 1)]),
+        ("/Size 4 /Index [0 2 1 1]", &[(0, 0), (1, 1), (1, 1)]),
+        ("/Size -1 /Index [0 2]", &[(0, 0), (1, 1)]),
+    ];
+    for (index, rows) in cases {
+        let source = SliceSource(xref_stream_file(index, rows));
+        let error = CosDoc::open(&source, no_repair()).unwrap_err();
+        assert!(
+            matches!(error, CosError::Malformed { .. }),
+            "{index} gave {error:?}"
+        );
+    }
+}
+
+#[test]
+fn a_classic_subsection_with_a_bad_range_is_malformed() {
+    let mut pdf = Pdf::with_catalog();
+    pdf.xref_table("/Root 1 0 R");
+    let catalog = position(&pdf.bytes, b"1 0 obj");
+    for subsection in [
+        "5 -1\n".to_string(),
+        "9223372036854775807 1\n".to_string(),
+        format!("1 1\n{catalog:010} 00000 n\r\n"),
+    ] {
+        let mut bytes = pdf.bytes.clone();
+        let at = position(&bytes, b"trailer") as usize;
+        bytes.splice(at..at, subsection.bytes());
+        let source = SliceSource(bytes);
+        let error = CosDoc::open(&source, no_repair()).unwrap_err();
+        assert!(
+            matches!(error, CosError::Malformed { .. }),
+            "{subsection:?} gave {error:?}"
+        );
+    }
+}
+
+#[test]
+fn a_stream_keyword_needs_a_line_feed_after_it() {
+    let mut pdf = Pdf::with_catalog();
+    pdf.object_bytes(3, 0, b"<</Length 4>>stream\r\ndata\nendstream")
+        .object_bytes(4, 0, b"<</Length 4>>stream\rdata\nendstream")
+        .object_bytes(5, 0, b"<</Length 4>>stream data\nendstream");
+    pdf.xref_table("/Root 1 0 R");
+    let source = SliceSource(pdf.bytes);
+    let doc = CosDoc::open(&source, no_repair()).unwrap();
+    let stream = doc.get_object(ObjRef::new(3, 0)).unwrap();
+    assert_eq!(
+        doc.decode_stream(stream.as_stream().unwrap()).unwrap(),
+        b"data"
+    );
+    for num in [4, 5] {
+        let error = doc.get_object(ObjRef::new(num, 0)).unwrap_err();
+        assert!(
+            matches!(error, CosError::Malformed { .. }),
+            "object {num} gave {error:?}"
+        );
+    }
+}
+
+#[test]
+fn a_stream_with_a_wrong_length_ends_at_endstream_before_endobj() {
+    let mut pdf = Pdf::with_catalog();
+    pdf.stream_with_length(3, "", "999999", b"abc\nendstream junk\nrest");
+    pdf.xref_table("/Root 1 0 R");
+    let source = SliceSource(pdf.bytes);
+    let doc = CosDoc::open(&source, no_repair()).unwrap();
+    let stream = doc.get_object(ObjRef::new(3, 0)).unwrap();
+    assert_eq!(
+        doc.decode_stream(stream.as_stream().unwrap()).unwrap(),
+        b"abc\nendstream junk\nrest"
+    );
 }

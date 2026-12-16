@@ -1,7 +1,9 @@
 use weavon_core::byte_source::SliceSource;
-use weavon_cos::{CosDoc, CosError, CosLimits, ObjRef, Object, PdfString, XrefEntry, XrefKind};
+use weavon_cos::{
+    CosDoc, CosError, CosLimits, Limit, ObjRef, Object, PdfString, XrefEntry, XrefKind,
+};
 
-use crate::common::{CATALOG, PAGES, Pdf, no_repair};
+use crate::common::{CATALOG, Counting, PAGES, Pdf, no_repair};
 
 fn literal(text: &str) -> Object {
     Object::String(PdfString::literal(text.as_bytes().to_vec()))
@@ -127,5 +129,73 @@ fn a_scan_with_no_catalog_is_malformed() {
     assert!(matches!(
         CosDoc::open(&source, CosLimits::default()),
         Err(CosError::Malformed { .. })
+    ));
+}
+
+fn damaged(pdf: Pdf) -> Vec<u8> {
+    let mut bytes = pdf.bytes;
+    bytes.extend_from_slice(b"%%EOF\n");
+    bytes
+}
+
+#[test]
+fn a_flood_of_trailer_keywords_reads_a_bounded_part_of_the_file() {
+    let mut pdf = Pdf::with_catalog();
+    pdf.bytes
+        .extend_from_slice("trailer x\n".repeat(50_000).as_bytes());
+    let bytes = damaged(pdf);
+    let source = Counting::new(SliceSource(bytes.as_slice()));
+    let doc = CosDoc::open(&source, CosLimits::default()).unwrap();
+    assert_eq!(doc.root(), Some(ObjRef::new(1, 0)));
+    let len = bytes.len() as u64;
+    assert!(
+        source.bytes_read() < 2 * len,
+        "read {} bytes of {len}",
+        source.bytes_read()
+    );
+}
+
+#[test]
+fn the_repair_stops_at_the_first_object_stream_that_passes_max_objects() {
+    let limits = || CosLimits {
+        max_objects: 10,
+        ..CosLimits::default()
+    };
+    let mut pdf = Pdf::with_catalog();
+    let header = format!("{}4 4 5 8 ", "3 0 ".repeat(8));
+    let packed = format!("{header}(a) (b) (c)");
+    pdf.raw_object_stream(10, 10, header.len(), &packed);
+    let source = SliceSource(damaged(pdf));
+    let doc = CosDoc::open(&source, limits()).unwrap();
+    assert_eq!(value(&doc, 4), literal("b"));
+
+    let mut pdf = Pdf::with_catalog();
+    let header: String = (100..108).map(|num| format!("{num} 0 ")).collect();
+    pdf.raw_object_stream(10, 8, header.len(), &format!("{header}(x)"));
+    let big = format!("200 0 (big){}", " ".repeat(4 << 20));
+    pdf.raw_object_stream(11, 1, 6, &big);
+    let bytes = damaged(pdf);
+    let len = bytes.len() as u64;
+    let source = Counting::new(SliceSource(bytes));
+    assert!(matches!(
+        CosDoc::open(&source, limits()),
+        Err(CosError::Limit(Limit::Objects))
+    ));
+    assert!(
+        source.bytes_read() < len * 3 / 2,
+        "read {} bytes of {len}",
+        source.bytes_read()
+    );
+}
+
+#[test]
+fn a_trailer_candidate_that_passes_a_limit_stops_the_repair() {
+    let mut pdf = Pdf::with_catalog();
+    pdf.bytes.extend_from_slice(b"trailer\n");
+    pdf.bytes.extend_from_slice("[".repeat(300).as_bytes());
+    let source = SliceSource(damaged(pdf));
+    assert!(matches!(
+        CosDoc::open(&source, CosLimits::default()),
+        Err(CosError::Limit(Limit::Depth))
     ));
 }

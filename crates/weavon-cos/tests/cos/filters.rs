@@ -1,7 +1,8 @@
+use flate2::Compression;
 use weavon_core::byte_source::SliceSource;
 use weavon_cos::{CosDoc, CosError, CosLimits, Limit, Name, ObjRef};
 
-use crate::common::{Pdf, no_repair, zlib};
+use crate::common::{Failing, Pdf, no_repair, position, zlib, zlib_at};
 
 fn decode(dict: &str, data: &[u8], limits: CosLimits) -> Result<Vec<u8>, CosError> {
     let mut pdf = Pdf::with_catalog();
@@ -49,6 +50,10 @@ fn each_supported_filter_decodes_its_data() {
     );
     assert_eq!(
         decode("/Filter /ASCII85Decode", b"9jqo^~>", limits()).unwrap(),
+        b"Man "
+    );
+    assert_eq!(
+        decode("/Filter /ASCII85Decode", b"9jqo^~ \n>", limits()).unwrap(),
         b"Man "
     );
     assert_eq!(
@@ -197,6 +202,80 @@ fn flate_data_cut_after_some_output_gives_that_output() {
     assert!(text.starts_with(&half));
 }
 
+fn stored_blocks(len: usize) -> Vec<u8> {
+    let mut data = vec![0x78, 0x01];
+    for block in vec![b'a'; len].chunks(65535) {
+        let size = block.len() as u16;
+        data.push(0);
+        data.extend_from_slice(&size.to_le_bytes());
+        data.extend_from_slice(&(!size).to_le_bytes());
+        data.extend_from_slice(block);
+    }
+    data
+}
+
+#[test]
+fn flate_data_that_is_not_valid_after_some_output_is_malformed() {
+    let mut data = stored_blocks(140_000);
+    data.extend_from_slice(&[0x07, 0, 0, 0, 0]);
+    let error = decode("/Filter /FlateDecode", &data, CosLimits::default()).unwrap_err();
+    assert!(matches!(error, CosError::Malformed { .. }), "{error:?}");
+
+    let full = zlib(b"checked data");
+    let mut wrong_checksum = full.clone();
+    let last = wrong_checksum.len() - 1;
+    wrong_checksum[last] ^= 0xff;
+    let error = decode(
+        "/Filter /FlateDecode",
+        &wrong_checksum,
+        CosLimits::default(),
+    )
+    .unwrap_err();
+    assert!(matches!(error, CosError::Malformed { .. }), "{error:?}");
+}
+
+#[test]
+fn a_source_error_inside_stream_data_stops_each_decode() {
+    let data = zlib_at(&vec![7u8; 400_000], Compression::none());
+    for dict in ["/Filter /FlateDecode", ""] {
+        let mut pdf = Pdf::with_catalog();
+        pdf.stream(3, dict, &data);
+        pdf.xref_table("/Root 1 0 R");
+        let data_offset = position(&pdf.bytes, b"stream\n") + 7;
+        let source = Failing {
+            inner: SliceSource(pdf.bytes),
+            at: data_offset + 200_000,
+        };
+        let doc = CosDoc::open(&source, no_repair()).unwrap();
+        let stream = doc.get_object(ObjRef::new(3, 0)).unwrap();
+        let error = doc.decode_stream(stream.as_stream().unwrap()).unwrap_err();
+        assert!(matches!(error, CosError::Io(_)), "{dict:?} gave {error:?}");
+    }
+}
+
+#[test]
+fn predictor_data_that_ends_inside_a_row_is_malformed() {
+    let png = "/Filter /FlateDecode /DecodeParms <</Predictor 12 /Columns 4>>";
+    assert_eq!(
+        decode(png, &zlib(&[0, 1, 2, 3, 4]), CosLimits::default()).unwrap(),
+        [1, 2, 3, 4]
+    );
+    let tiff = "/Filter /FlateDecode /DecodeParms <</Predictor 2 /Colors 3 /Columns 2>>";
+    let wide = "/Filter /FlateDecode /DecodeParms \
+        <</Predictor 12 /Colors 32 /BitsPerComponent 16 /Columns 1048576>>";
+    for (dict, data) in [
+        (png, &[0u8, 1, 2, 3, 4, 0, 1][..]),
+        (tiff, &[1, 2, 3, 4, 5, 6, 7, 8]),
+        (wide, &[2, 0, 0]),
+    ] {
+        let error = decode(dict, &zlib(data), CosLimits::default()).unwrap_err();
+        assert!(
+            matches!(error, CosError::Malformed { .. }),
+            "{dict} gave {error:?}"
+        );
+    }
+}
+
 #[test]
 fn an_unsupported_filter_is_a_typed_error() {
     let error = decode(
@@ -214,6 +293,10 @@ fn malformed_filter_data_is_a_malformed_error() {
         ("/Filter /AHx", &b"4X>"[..]),
         ("/Filter /A85", b"a~>"),
         ("/Filter /A85", b"uuuuu~>"),
+        ("/Filter /A85", b"9jqo^~"),
+        ("/Filter /A85", b"9jqo^~x>"),
+        ("/Filter /RL", &[2, b'a']),
+        ("/Filter /RL", &[254]),
         ("/Filter /Fl", b"not zlib"),
     ] {
         let error = decode(dict, data, CosLimits::default()).unwrap_err();

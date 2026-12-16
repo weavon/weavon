@@ -56,6 +56,10 @@ pub enum XrefEntry {
         /// The place of the object in the object stream.
         index: u32,
     },
+    /// A row of a cross-reference stream has a type that ISO 32000-1 does
+    /// not define, so the object is null (7.5.8.3). The entry hides the
+    /// entries of older revisions for the same object number.
+    Null,
 }
 
 /// The form and the place of the cross-reference data of a revision.

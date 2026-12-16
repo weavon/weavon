@@ -5,7 +5,7 @@ use weavon_cos::{
     PdfString, XrefEntry, XrefKind,
 };
 
-use crate::common::{CATALOG, PAGES, Pdf, no_repair};
+use crate::common::{CATALOG, PAGES, Pdf, Refusing, Sparse, no_repair};
 
 fn literal(text: &str) -> Object {
     Object::String(PdfString::literal(text.as_bytes().to_vec()))
@@ -208,4 +208,151 @@ fn a_repaired_file_takes_no_update() {
         IncrementalWriter::new(&doc),
         Err(CosError::DamagedXref)
     ));
+}
+
+#[test]
+fn a_file_with_no_complete_footer_takes_no_update() {
+    let (base, _) = table_base();
+    let cut = base.strip_suffix(b"%%EOF\n").unwrap().to_vec();
+    let mut junk = base.clone();
+    junk.extend_from_slice(b"junk\n");
+    for bytes in [cut, junk] {
+        let source = SliceSource(bytes.as_slice());
+        let doc = CosDoc::open(&source, no_repair()).unwrap();
+        assert!(matches!(
+            IncrementalWriter::new(&doc),
+            Err(CosError::DamagedXref)
+        ));
+    }
+    let mut spaced = base;
+    spaced.extend_from_slice(b"\r\n\0 ");
+    let source = SliceSource(spaced.as_slice());
+    let doc = CosDoc::open(&source, no_repair()).unwrap();
+    assert!(IncrementalWriter::new(&doc).is_ok());
+}
+
+fn free_list(doc: &CosDoc<'_>) -> Vec<u32> {
+    let mut list = vec![0];
+    while let Some(XrefEntry::Free { next, .. }) = doc.xref_entry(*list.last().unwrap()) {
+        if next == 0 || list.len() > 16 {
+            break;
+        }
+        list.push(next);
+    }
+    list
+}
+
+#[test]
+fn an_update_keeps_the_free_list_of_the_source() {
+    let mut pdf = Pdf::with_catalog();
+    pdf.object(3, "(three)")
+        .object(5, "(five)")
+        .free_linked(0, 65535, 4)
+        .free_linked(4, 1, 6)
+        .free(6, 1);
+    pdf.xref_table("/Root 1 0 R");
+    let base = pdf.bytes;
+    let source = SliceSource(base.as_slice());
+    assert_eq!(
+        free_list(&CosDoc::open(&source, no_repair()).unwrap()),
+        [0, 4, 6]
+    );
+
+    let freed = update(&base, |writer| writer.free_object(ObjRef::new(5, 0)));
+    let source = SliceSource(freed.as_slice());
+    let doc = CosDoc::open(&source, no_repair()).unwrap();
+    assert_eq!(free_list(&doc), [0, 5, 4, 6]);
+
+    let reused = update(&base, |writer| {
+        writer.set_object(ObjRef::new(6, 1), literal("six"));
+        writer.free_object(ObjRef::new(5, 0));
+    });
+    let source = SliceSource(reused.as_slice());
+    let doc = CosDoc::open(&source, no_repair()).unwrap();
+    assert_eq!(free_list(&doc), [0, 5, 4]);
+    assert_eq!(value(&doc, ObjRef::new(6, 1)), literal("six"));
+}
+
+#[test]
+fn an_object_number_past_the_u32_range_is_refused_before_any_output() {
+    let (base, _) = table_base();
+    let source = SliceSource(base.as_slice());
+    let doc = CosDoc::open(&source, no_repair()).unwrap();
+    let mut writer = IncrementalWriter::new(&doc).unwrap();
+    writer.set_object(ObjRef::new(u32::MAX - 1, 0), Object::Int(1));
+    let mut out = Vec::new();
+    writer.write_to(&mut out).unwrap();
+    let updated = SliceSource(out.as_slice());
+    let updated = CosDoc::open(&updated, no_repair()).unwrap();
+    assert_eq!(updated.size(), u32::MAX);
+    assert_eq!(
+        value(&updated, ObjRef::new(u32::MAX - 1, 0)),
+        Object::Int(1)
+    );
+
+    writer.add_object(Object::Int(2));
+    let mut refusing = Refusing { offered: 0 };
+    assert!(matches!(
+        writer.write_to(&mut refusing),
+        Err(CosError::Overflow(_))
+    ));
+    assert_eq!(refusing.offered, 0);
+
+    let mut pdf = Pdf::new();
+    pdf.object(1, CATALOG).object(2, PAGES);
+    pdf.xref_stream(3, "/Root 1 0 R", false);
+    let source = SliceSource(pdf.bytes.as_slice());
+    let doc = CosDoc::open(&source, no_repair()).unwrap();
+    let mut writer = IncrementalWriter::new(&doc).unwrap();
+    writer.set_object(ObjRef::new(u32::MAX - 1, 0), Object::Int(1));
+    let mut refusing = Refusing { offered: 0 };
+    assert!(matches!(
+        writer.write_to(&mut refusing),
+        Err(CosError::Overflow(_))
+    ));
+    assert_eq!(refusing.offered, 0);
+}
+
+#[test]
+fn an_offset_past_ten_digits_is_refused_for_a_table_before_any_output() {
+    let origin = 10_000_000_000;
+    let mut pdf = Pdf::at(origin);
+    pdf.object(1, CATALOG).object(2, PAGES);
+    pdf.xref_table("/Root 1 0 R");
+    let source = Sparse {
+        head: b"%PDF-1.7\n".to_vec(),
+        len: origin + pdf.bytes.len() as u64,
+        tail: pdf.bytes,
+    };
+    let doc = CosDoc::open(&source, no_repair()).unwrap();
+    let mut writer = IncrementalWriter::new(&doc).unwrap();
+    writer.add_object(Object::Int(1));
+    let mut refusing = Refusing { offered: 0 };
+    assert!(matches!(
+        writer.write_to(&mut refusing),
+        Err(CosError::Overflow(_))
+    ));
+    assert_eq!(refusing.offered, 0);
+}
+
+#[test]
+fn two_updates_that_free_different_objects_get_different_ids() {
+    let (with_id, _) = table_base();
+    let mut pdf = Pdf::with_catalog();
+    pdf.object(3, "(three)").object(4, "(four)");
+    pdf.xref_table("/Root 1 0 R");
+    let without_id = pdf.bytes;
+    for base in [with_id, without_id] {
+        let ids: Vec<(PdfString, PdfString)> = [3, 4]
+            .map(|num| update(&base, |writer| writer.free_object(ObjRef::new(num, 0))))
+            .iter()
+            .map(|out| {
+                let source = SliceSource(out.as_slice());
+                let doc = CosDoc::open(&source, no_repair()).unwrap();
+                let (first, second) = doc.id().unwrap();
+                (first.clone(), second.clone())
+            })
+            .collect();
+        assert_ne!(ids[0].1, ids[1].1);
+    }
 }

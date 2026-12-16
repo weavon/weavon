@@ -32,6 +32,9 @@ pub enum CosError {
     Cancelled,
     /// The deadline of the limits passed.
     Timeout,
+    /// An incremental update has a value that its cross-reference section
+    /// cannot hold, such as an offset of more than 10 digits in a table.
+    Overflow(&'static str),
 }
 
 impl CosError {
@@ -60,6 +63,7 @@ impl fmt::Display for CosError {
             ),
             CosError::Cancelled => f.write_str("the read was cancelled"),
             CosError::Timeout => f.write_str("the read passed its deadline"),
+            CosError::Overflow(reason) => write!(f, "the update cannot be written ({reason})"),
         }
     }
 }
