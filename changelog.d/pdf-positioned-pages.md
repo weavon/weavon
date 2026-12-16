@@ -1,0 +1,3 @@
+### Added
+
+- `weavon-pdf` adds `extract_pdf_pages`. It reads a born-digital PDF file one page at a time and gives each page as a `weavon_pages::Page` in display space, for each `/Rotate` value and crop box. A page holds its glyph runs with font, size, colour and glyph boxes, its stroked and filled paths, and its images, in paint order. The key of an image is the object reference of its data, for example `4 0 R`. A colour in a Lab, Indexed, DeviceN or pattern colour space reads as black. A page takes the `/MediaBox`, `/CropBox` and `/Rotate` of the nearest node of the page tree. The pages stop at a cancel or a deadline, and `PdfPages::finish` gives the `DocumentSummary` of all pages.

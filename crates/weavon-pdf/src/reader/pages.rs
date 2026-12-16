@@ -1,0 +1,201 @@
+use std::iter::FusedIterator;
+
+use weavon_core::{Context, Diagnostic, Result};
+use weavon_pages::{
+    DocumentSummary, DocumentSummaryBuilder, Page, PageBoxes, PageNumber, Rect, Rotation,
+};
+
+use super::budget::Budget;
+use super::content::{self, ResourceCache};
+use super::document::{self, Document};
+use crate::{PdfResult, pdf_err};
+
+/// Opens a PDF file to read its positioned pages, one page at a time.
+///
+/// Each [`Page`] is in display space. Its unit is the point, its origin is
+/// the top left of the visible crop box after the `/Rotate` turn, and y goes
+/// down. The page has its glyph runs, paths and images in paint order. The
+/// reader resolves the `/MediaBox`, `/CropBox` and `/Rotate` that a page
+/// takes from the nodes above it in the page tree.
+///
+/// The reader has the limits of [`crate::read_pdf`]. A page that reaches a
+/// work limit keeps the items before the limit, and [`PdfPages::diagnostics`]
+/// then has a warning [`crate::PAGE_TRUNCATED_DIAGNOSTIC_CODE`].
+///
+/// ```
+/// # fn run(bytes: &[u8]) -> weavon_core::Result<()> {
+/// let context = weavon_core::Context::pure();
+/// let mut pages = weavon_pdf::extract_pdf_pages(bytes, &context)?;
+/// for page in pages.by_ref() {
+///     let page = page?;
+///     println!("page {} has {} items", page.number.get(), page.items.len());
+/// }
+/// let summary = pages.finish()?;
+/// println!("body text is {:?} pt", summary.dominant_body_font_size());
+/// # Ok(())
+/// # }
+/// ```
+///
+/// # Errors
+///
+/// [`weavon_core::Error::Parse`] for input that is not PDF, for an
+/// encrypted file, and for input above the reader limits.
+/// [`weavon_core::Error::Cancelled`] or [`weavon_core::Error::Timeout`] when
+/// the cancel token or the deadline of `context` stops the reader.
+pub fn extract_pdf_pages<'a>(bytes: &'a [u8], context: &'a Context) -> Result<PdfPages<'a>> {
+    let mut document = Document::open(bytes, context)?;
+    let pages = document.pages()?;
+    Ok(PdfPages {
+        document,
+        pages,
+        next: 0,
+        cache: ResourceCache::default(),
+        budget: Budget::new(context),
+        summary: DocumentSummaryBuilder::default(),
+        diagnostics: Vec::new(),
+        done: false,
+    })
+}
+
+/// The pages of a PDF file in order, from [`extract_pdf_pages`].
+///
+/// Each item is one page, or the error that stopped the pages. The pages
+/// stop after an error. Before each page, the iterator checks the cancel
+/// token and the deadline of the [`Context`], so a cancelled conversion
+/// gives [`weavon_core::Error::Cancelled`].
+///
+/// [`PdfPages::summary`] gives the facts of the pages so far.
+/// [`PdfPages::finish`] reads the remaining pages and gives the facts of all
+/// read pages.
+pub struct PdfPages<'a> {
+    document: Document<'a>,
+    pages: Vec<document::Page>,
+    next: usize,
+    cache: ResourceCache,
+    budget: Budget,
+    summary: DocumentSummaryBuilder,
+    diagnostics: Vec<Diagnostic>,
+    done: bool,
+}
+
+impl PdfPages<'_> {
+    /// The number of pages of the file.
+    pub fn page_count(&self) -> usize {
+        self.pages.len()
+    }
+
+    /// The facts of the pages that the iterator gave so far, in
+    /// [`weavon_pages::AnalysisMode::PageLocalStream`].
+    pub fn summary(&self) -> DocumentSummary {
+        self.summary.snapshot()
+    }
+
+    /// The warnings of the pages that the iterator gave so far.
+    pub fn diagnostics(&self) -> &[Diagnostic] {
+        &self.diagnostics
+    }
+
+    /// Reads each page that the iterator did not give, and returns the
+    /// facts of all read pages in
+    /// [`weavon_pages::AnalysisMode::DocumentSummary`]. After the iterator
+    /// gives an error, or a work limit stops the pages, the facts include
+    /// only the pages before the stop.
+    ///
+    /// # Errors
+    ///
+    /// The first error of a page that the iterator did not give.
+    pub fn finish(mut self) -> Result<DocumentSummary> {
+        for page in self.by_ref() {
+            page?;
+        }
+        Ok(self.summary.finish())
+    }
+
+    fn read(&mut self, index: usize, number: PageNumber) -> PdfResult<Page> {
+        self.document.check_deadline()?;
+        let page = &self.pages[index];
+        let boxes = page_boxes(&mut self.document, page)?;
+        let (width, height) = boxes.display_size();
+        let visible = Rect::new(0.0, 0.0, width, height)
+            .ok_or_else(|| pdf_err(format!("page {}: the page has no size", index + 1)))?;
+        let (content, items) = content::interpret_items(
+            &mut self.document,
+            &mut self.cache,
+            &mut self.budget,
+            page,
+            boxes.pdf_to_display_transform(),
+            visible,
+        )?;
+        if content.skipped_streams > 0 {
+            self.diagnostics.push(super::skipped_streams_warning(
+                index,
+                content.skipped_streams,
+            ));
+        }
+        if self.budget.exhausted {
+            let after = self.pages.len() - index - 1;
+            self.diagnostics
+                .push(super::document_truncated_warning(index, after));
+            self.done = true;
+        } else if content.truncated {
+            self.diagnostics.push(super::page_truncated_warning(index));
+        }
+        let mut out = Page::new(number, boxes);
+        out.items = items;
+        Ok(out)
+    }
+}
+
+impl Iterator for PdfPages<'_> {
+    type Item = Result<Page>;
+
+    fn next(&mut self) -> Option<Result<Page>> {
+        let index = self.next;
+        if self.done || index >= self.pages.len() {
+            self.done = true;
+            return None;
+        }
+        let number = u32::try_from(index + 1).ok().and_then(PageNumber::new)?;
+        self.next += 1;
+        let page = self.read(index, number).map_err(Into::into);
+        match &page {
+            Ok(page) => self.summary.observe(page),
+            Err(_) => self.done = true,
+        }
+        Some(page)
+    }
+}
+
+impl FusedIterator for PdfPages<'_> {}
+
+const MAX_COORDINATE: f64 = 1.0e6;
+
+fn rect([x0, y0, x1, y1]: [f64; 4]) -> Option<Rect> {
+    let edge = |value: f64| value.clamp(-MAX_COORDINATE, MAX_COORDINATE) as f32;
+    Rect::new(edge(x0), edge(y0), edge(x1), edge(y1))
+}
+
+fn page_boxes(document: &mut Document<'_>, page: &document::Page) -> PdfResult<PageBoxes> {
+    let media = rect(page.media_box).ok_or_else(|| pdf_err("the media box is not a rectangle"))?;
+    let mut boxes = PageBoxes::new(media);
+    if let Some(crop) = page.crop_box.and_then(rect) {
+        boxes = boxes.with_crop(crop);
+    }
+    let mut rect_of = |key| -> PdfResult<Option<Rect>> {
+        Ok(match page.dict.get(key) {
+            Some(object) => document.rectangle(object)?.and_then(rect),
+            None => None,
+        })
+    };
+    if let Some(bleed) = rect_of("BleedBox")? {
+        boxes = boxes.with_bleed(bleed);
+    }
+    if let Some(trim) = rect_of("TrimBox")? {
+        boxes = boxes.with_trim(trim);
+    }
+    if let Some(art) = rect_of("ArtBox")? {
+        boxes = boxes.with_art(art);
+    }
+    let rotation = Rotation::from_degrees(page.rotate).unwrap_or_default();
+    Ok(boxes.with_rotation(rotation))
+}

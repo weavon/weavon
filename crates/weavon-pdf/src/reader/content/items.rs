@@ -1,0 +1,488 @@
+use std::ops::Range;
+
+use weavon_pages::{
+    Color, Fill, FillRule, Glyph, GlyphRun, PageImage, PageItem, PathOp, Point, Rect, Stroke,
+    TextRenderMode, Transform2D, VectorPath,
+};
+
+use super::*;
+
+const MAX_PAGE_ELEMENTS: usize = 1 << 20;
+
+pub(super) struct Geometry {
+    page_to_display: Matrix,
+    visible: Rect,
+    elements_left: usize,
+    pub(super) items: Vec<PageItem>,
+}
+
+impl Geometry {
+    pub(super) fn new(page_to_display: Transform2D, visible: Rect) -> Self {
+        Self {
+            page_to_display: page_to_display.coefficients().map(f64::from),
+            visible,
+            elements_left: MAX_PAGE_ELEMENTS,
+            items: Vec::new(),
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum ColorSpace {
+    Gray,
+    Rgb,
+    Cmyk,
+    /// A `/Separation` space, where a tint of 1 is full ink.
+    Tint,
+    Other,
+}
+
+impl ColorSpace {
+    fn named(family: &str) -> Self {
+        match family {
+            "DeviceGray" | "CalGray" => Self::Gray,
+            "DeviceRGB" | "CalRGB" => Self::Rgb,
+            "DeviceCMYK" => Self::Cmyk,
+            _ => Self::Other,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Brush {
+    space: ColorSpace,
+    color: Color,
+}
+
+impl Brush {
+    fn new(space: ColorSpace) -> Self {
+        Self {
+            space,
+            color: Color::BLACK,
+        }
+    }
+
+    fn with(mut self, operands: &[Object]) -> Self {
+        let mut values = operands
+            .iter()
+            .map_while(Object::as_f64)
+            .map(|value| (value.clamp(0.0, 1.0) * 255.0).round() as u8);
+        let color = match self.space {
+            ColorSpace::Gray => values.next().map(|level| Color::Gray { level }),
+            ColorSpace::Tint => values.next().map(|tint| Color::Gray { level: 255 - tint }),
+            ColorSpace::Rgb => match (values.next(), values.next(), values.next()) {
+                (Some(r), Some(g), Some(b)) => Some(Color::Rgba { r, g, b, a: 255 }),
+                _ => None,
+            },
+            ColorSpace::Cmyk => {
+                match (values.next(), values.next(), values.next(), values.next()) {
+                    (Some(c), Some(m), Some(y), Some(k)) => Some(Color::Cmyk { c, m, y, k }),
+                    _ => None,
+                }
+            }
+            ColorSpace::Other => None,
+        };
+        self.color = color.unwrap_or(self.color);
+        self
+    }
+}
+
+fn color_space(
+    document: &mut Document<'_>,
+    operands: &[Object],
+    resources: &Rc<Dict>,
+) -> Result<ColorSpace> {
+    let Some(name) = operands.first().and_then(Object::as_name) else {
+        return Ok(ColorSpace::Other);
+    };
+    let direct = ColorSpace::named(name);
+    if !matches!(direct, ColorSpace::Other) {
+        return Ok(direct);
+    }
+    let spaces = document.lookup_dict(resources, "ColorSpace")?;
+    let Some(entry) = spaces.get(name) else {
+        return Ok(ColorSpace::Other);
+    };
+    let entry = document.resolve(entry)?;
+    if let Some(family) = entry.as_name() {
+        return Ok(ColorSpace::named(family));
+    }
+    let Some(array) = entry.as_array() else {
+        return Ok(ColorSpace::Other);
+    };
+    Ok(match array.first().and_then(Object::as_name) {
+        Some("ICCBased") => {
+            let profile = match array.get(1) {
+                Some(profile) => document.resolve(profile)?,
+                None => Object::Null,
+            };
+            let components = match &profile {
+                Object::Stream(profile) => document.lookup(&profile.dict, "N")?.as_i64(),
+                _ => None,
+            };
+            match components {
+                Some(1) => ColorSpace::Gray,
+                Some(3) => ColorSpace::Rgb,
+                Some(4) => ColorSpace::Cmyk,
+                _ => ColorSpace::Other,
+            }
+        }
+        Some("Separation") => ColorSpace::Tint,
+        Some(family) => ColorSpace::named(family),
+        None => ColorSpace::Other,
+    })
+}
+
+#[derive(Clone)]
+pub(super) struct Paint {
+    fill: Brush,
+    stroke: Brush,
+    fill_alpha: f32,
+    stroke_alpha: f32,
+    line_width: f64,
+    dash: Rc<[f64]>,
+    dash_phase: f64,
+    render_mode: TextRenderMode,
+}
+
+impl Default for Paint {
+    fn default() -> Self {
+        Self {
+            fill: Brush::new(ColorSpace::Gray),
+            stroke: Brush::new(ColorSpace::Gray),
+            fill_alpha: 1.0,
+            stroke_alpha: 1.0,
+            line_width: 1.0,
+            dash: Rc::from([]),
+            dash_phase: 0.0,
+            render_mode: TextRenderMode::Fill,
+        }
+    }
+}
+
+pub(super) enum Segment {
+    Move((f64, f64)),
+    Line((f64, f64)),
+    Cubic([(f64, f64); 3]),
+    Close,
+}
+
+pub(super) struct Painting {
+    pub(super) close: bool,
+    pub(super) fill: Option<FillRule>,
+    pub(super) stroke: bool,
+}
+
+impl Painting {
+    pub(super) fn of(operator: &[u8]) -> Option<Self> {
+        let (close, fill, stroke) = match operator {
+            b"S" => (false, None, true),
+            b"s" => (true, None, true),
+            b"f" | b"F" => (false, Some(FillRule::NonZero), false),
+            b"f*" => (false, Some(FillRule::EvenOdd), false),
+            b"B" => (false, Some(FillRule::NonZero), true),
+            b"B*" => (false, Some(FillRule::EvenOdd), true),
+            b"b" => (true, Some(FillRule::NonZero), true),
+            b"b*" => (true, Some(FillRule::EvenOdd), true),
+            _ => return None,
+        };
+        Some(Self {
+            close,
+            fill,
+            stroke,
+        })
+    }
+}
+
+pub(super) struct ShownGlyph {
+    pub(super) code: u32,
+    pub(super) text_range: Range<usize>,
+    pub(super) x: f64,
+    pub(super) width: f64,
+    pub(super) advance: f64,
+}
+
+fn point(m: &Matrix, x: f64, y: f64) -> Option<Point> {
+    let (x, y) = transform(m, x, y);
+    Point::new(x as f32, y as f32)
+}
+
+fn quad_box(m: &Matrix, x0: f64, y0: f64, x1: f64, y1: f64) -> Option<Rect> {
+    let corners = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)].map(|(x, y)| point(m, x, y));
+    let [Some(a), Some(b), Some(c), Some(d)] = corners else {
+        return None;
+    };
+    Rect::from_points(a, c)?.union(Rect::from_points(b, d)?)
+}
+
+fn path_box(ops: &[PathOp]) -> Option<Rect> {
+    let mut points = ops.iter().flat_map(|op| match *op {
+        PathOp::MoveTo { to } | PathOp::LineTo { to } => [Some(to), None, None],
+        PathOp::CubicTo { c1, c2, to } => [Some(c1), Some(c2), Some(to)],
+        _ => [None, None, None],
+    });
+    let first = points.next().flatten()?;
+    points
+        .flatten()
+        .try_fold(Rect::from_points(first, first)?, |bbox, point| {
+            bbox.union(Rect::from_points(point, point)?)
+        })
+}
+
+fn mcid_of(mcid: Option<i64>) -> Option<u32> {
+    mcid.and_then(|mcid| u32::try_from(mcid).ok())
+}
+
+impl Interpreter<'_, '_> {
+    fn take_elements(&mut self, count: usize) -> bool {
+        let Some(geometry) = &mut self.geometry else {
+            return false;
+        };
+        match geometry.elements_left.checked_sub(count) {
+            Some(left) => {
+                geometry.elements_left = left;
+                true
+            }
+            None => {
+                geometry.elements_left = 0;
+                self.stop();
+                false
+            }
+        }
+    }
+
+    fn to_display(&self, matrix: &Matrix) -> Option<Matrix> {
+        let geometry = self.geometry.as_ref()?;
+        Some(multiply(matrix, &geometry.page_to_display))
+    }
+
+    fn push_item(&mut self, item: PageItem) {
+        if let Some(geometry) = &mut self.geometry {
+            geometry.items.push(item);
+        }
+    }
+
+    fn is_visible(&self, bbox: Rect) -> bool {
+        self.geometry
+            .as_ref()
+            .is_some_and(|geometry| geometry.visible.intersect(bbox).is_some())
+    }
+
+    pub(super) fn paint_operator(
+        &mut self,
+        operator: &[u8],
+        operands: &[Object],
+        resources: &Rc<Dict>,
+    ) -> Result<()> {
+        let number = |index: usize| operands.get(index).and_then(Object::as_f64);
+        let paint = &mut self.state.paint;
+        match operator {
+            b"g" => paint.fill = Brush::new(ColorSpace::Gray).with(operands),
+            b"G" => paint.stroke = Brush::new(ColorSpace::Gray).with(operands),
+            b"rg" => paint.fill = Brush::new(ColorSpace::Rgb).with(operands),
+            b"RG" => paint.stroke = Brush::new(ColorSpace::Rgb).with(operands),
+            b"k" => paint.fill = Brush::new(ColorSpace::Cmyk).with(operands),
+            b"K" => paint.stroke = Brush::new(ColorSpace::Cmyk).with(operands),
+            b"cs" => paint.fill = Brush::new(color_space(self.document, operands, resources)?),
+            b"CS" => paint.stroke = Brush::new(color_space(self.document, operands, resources)?),
+            b"sc" | b"scn" => paint.fill = paint.fill.with(operands),
+            b"SC" | b"SCN" => paint.stroke = paint.stroke.with(operands),
+            b"w" => paint.line_width = number(0).unwrap_or(paint.line_width),
+            b"d" => {
+                if let Some(dash) = operands.first().and_then(Object::as_array) {
+                    paint.dash = dash.iter().filter_map(Object::as_f64).collect();
+                    paint.dash_phase = number(1).unwrap_or(0.0);
+                }
+            }
+            b"Tr" => {
+                if let Some(mode) = operands
+                    .first()
+                    .and_then(Object::as_i64)
+                    .and_then(|mode| u8::try_from(mode).ok())
+                    .and_then(TextRenderMode::from_pdf)
+                {
+                    paint.render_mode = mode;
+                }
+            }
+            b"gs" => {
+                if let Some(name) = operands.first().and_then(Object::as_name) {
+                    self.graphics_state(name, resources)?;
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    fn graphics_state(&mut self, name: &str, resources: &Rc<Dict>) -> Result<()> {
+        let states = self.document.lookup_dict(resources, "ExtGState")?;
+        let Some(entry) = states.get(name) else {
+            return Ok(());
+        };
+        let state = self.document.resolve(entry)?;
+        let Some(state) = state.as_dict() else {
+            return Ok(());
+        };
+        let alpha = |key| {
+            state
+                .get(key)
+                .and_then(Object::as_f64)
+                .map(|value| value.clamp(0.0, 1.0) as f32)
+        };
+        let paint = &mut self.state.paint;
+        paint.fill_alpha = alpha("ca").unwrap_or(paint.fill_alpha);
+        paint.stroke_alpha = alpha("CA").unwrap_or(paint.stroke_alpha);
+        paint.line_width = state
+            .get("LW")
+            .and_then(Object::as_f64)
+            .unwrap_or(paint.line_width);
+        Ok(())
+    }
+
+    pub(super) fn record_segment(&mut self, segment: Segment) {
+        let Some(geometry) = &self.geometry else {
+            return;
+        };
+        let display = |(x, y): (f64, f64)| point(&geometry.page_to_display, x, y);
+        let op = match segment {
+            Segment::Move(to) => display(to).map(|to| PathOp::MoveTo { to }),
+            Segment::Line(to) => display(to).map(|to| PathOp::LineTo { to }),
+            Segment::Cubic([c1, c2, to]) => match (display(c1), display(c2), display(to)) {
+                (Some(c1), Some(c2), Some(to)) => Some(PathOp::CubicTo { c1, c2, to }),
+                _ => None,
+            },
+            Segment::Close => Some(PathOp::Close),
+        };
+        if let Some(op) = op
+            && self.take_elements(1)
+        {
+            self.path.ops.push(op);
+        }
+    }
+
+    pub(super) fn record_path(&mut self, painting: &Painting) {
+        if self.geometry.is_none() {
+            return;
+        }
+        let mut ops = std::mem::take(&mut self.path.ops);
+        if painting.close && !matches!(ops.last(), Some(PathOp::Close)) {
+            ops.push(PathOp::Close);
+        }
+        let Some(bbox) = path_box(&ops) else {
+            return;
+        };
+        if !self.is_visible(bbox) || !self.take_elements(1) {
+            return;
+        }
+        let paint = &self.state.paint;
+        let ctm = &self.state.ctm;
+        let scale = (ctm[0] * ctm[3] - ctm[1] * ctm[2]).abs().sqrt();
+        let mut path = VectorPath::new(ops, bbox);
+        path.fill = painting.fill.map(|rule| {
+            let mut fill = Fill::new(paint.fill.color);
+            fill.opacity = paint.fill_alpha;
+            fill.rule = rule;
+            fill
+        });
+        if painting.stroke {
+            let mut stroke = Stroke::new(paint.stroke.color, (paint.line_width * scale) as f32);
+            stroke.opacity = paint.stroke_alpha;
+            stroke.dash = paint
+                .dash
+                .iter()
+                .map(|&dash| (dash * scale) as f32)
+                .collect();
+            stroke.dash_phase = (paint.dash_phase * scale) as f32;
+            path.stroke = Some(stroke);
+        }
+        path.mcid = mcid_of(self.mcid());
+        self.push_item(PageItem::Path(path));
+    }
+
+    pub(super) fn record_image(&mut self, key: &str, (width, height): (u32, u32)) {
+        let Some(full) = self.to_display(&self.state.ctm) else {
+            return;
+        };
+        // An image fills the unit square of user space (ISO 32000-1, 8.9.4).
+        let Some(bbox) = quad_box(&full, 0.0, 0.0, 1.0, 1.0) else {
+            return;
+        };
+        let Some(transform) = Transform2D::new(full.map(|value| value as f32)) else {
+            return;
+        };
+        if !self.is_visible(bbox) || !self.take_elements(1) {
+            return;
+        }
+        let mut image = PageImage::new(key, width, height, bbox, transform);
+        image.mcid = mcid_of(self.mcid());
+        self.push_item(PageItem::Image(image));
+    }
+
+    pub(super) fn record_text(
+        &mut self,
+        start: &Matrix,
+        font: &Font,
+        text: &str,
+        glyphs: Vec<ShownGlyph>,
+        from_actual_text: bool,
+    ) {
+        if glyphs.is_empty() {
+            return;
+        }
+        let Some(full) = self.to_display(&multiply(start, &self.state.ctm)) else {
+            return;
+        };
+        let size = self.state.font_size;
+        let rise = self.state.rise;
+        let (bottom, top) = (rise + font.descent * size, rise + font.ascent * size);
+        let narrow = |range: Range<usize>| -> Option<Range<u32>> {
+            Some(u32::try_from(range.start).ok()?..u32::try_from(range.end).ok()?)
+        };
+        let end = text.len();
+        let mut shown = Vec::with_capacity(glyphs.len());
+        for (index, glyph) in glyphs.into_iter().enumerate() {
+            let range = match (from_actual_text, index) {
+                (false, _) => glyph.text_range,
+                (true, 0) => 0..end,
+                (true, _) => end..end,
+            };
+            let (Some(range), Some(origin), Some(bbox)) = (
+                narrow(range),
+                point(&full, glyph.x, rise),
+                quad_box(&full, glyph.x, bottom, glyph.x + glyph.width, top),
+            ) else {
+                continue;
+            };
+            let advance = (glyph.advance * full[0].hypot(full[1])) as f32;
+            shown.push(Glyph::new(glyph.code, range, origin, advance, bbox));
+        }
+        let mut boxes = shown.iter().map(|glyph| glyph.bbox);
+        let Some(bbox) = boxes
+            .next()
+            .and_then(|first| boxes.try_fold(first, Rect::union))
+        else {
+            return;
+        };
+        let Some(transform) = Transform2D::new(full.map(|value| value as f32)) else {
+            return;
+        };
+        if !self.take_elements(1 + shown.len()) {
+            return;
+        }
+        let paint = &self.state.paint;
+        let font_size = (size * full[2].hypot(full[3])).abs() as f32;
+        let mut run = GlyphRun::new(font.name.as_ref(), font_size, text, bbox);
+        (run.color, run.opacity) = match paint.render_mode {
+            TextRenderMode::Stroke | TextRenderMode::StrokeClip => {
+                (paint.stroke.color, paint.stroke_alpha)
+            }
+            _ => (paint.fill.color, paint.fill_alpha),
+        };
+        run.render_mode = paint.render_mode;
+        run.glyphs = shown;
+        run.transform = transform;
+        run.mcid = mcid_of(self.mcid());
+        run.clipped_out = !self.is_visible(bbox);
+        self.push_item(PageItem::GlyphRun(run));
+    }
+}

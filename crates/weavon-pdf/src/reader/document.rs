@@ -76,6 +76,8 @@ pub(crate) struct Page {
     /// The media box: lower-left x, lower-left y, upper-right x and
     /// upper-right y.
     pub(crate) media_box: [f64; 4],
+    pub(crate) crop_box: Option<[f64; 4]>,
+    pub(crate) rotate: i64,
 }
 
 /// An open PDF file.
@@ -557,6 +559,8 @@ impl<'a> Document<'a> {
         struct Inherited {
             resources: Option<Object>,
             media_box: Option<Object>,
+            crop_box: Option<Object>,
+            rotate: Option<Object>,
         }
         let catalog = self.catalog()?;
         let Some(root) = catalog.get("Pages").cloned() else {
@@ -596,6 +600,12 @@ impl<'a> Document<'a> {
             }
             if let Some(media_box) = dict.get("MediaBox") {
                 Rc::make_mut(&mut inherited).media_box = Some(media_box.clone());
+            }
+            if let Some(crop_box) = dict.get("CropBox") {
+                Rc::make_mut(&mut inherited).crop_box = Some(crop_box.clone());
+            }
+            if let Some(rotate) = dict.get("Rotate") {
+                Rc::make_mut(&mut inherited).rotate = Some(rotate.clone());
             }
             let kind = dict.get("Type").and_then(Object::as_name);
             let kids = dict.get("Kids").cloned();
@@ -654,11 +664,23 @@ impl<'a> Document<'a> {
                 None => None,
             }
             .unwrap_or([0.0, 0.0, 612.0, 792.0]);
+            // `read_pdf` does not use these entries, so a broken one counts
+            // as absent and does not stop the document.
+            let crop_box = match &inherited.crop_box {
+                Some(crop_box) => self.rectangle(crop_box).ok().flatten(),
+                None => None,
+            };
+            let rotate = match &inherited.rotate {
+                Some(rotate) => self.resolve(rotate).ok().and_then(|rotate| rotate.as_i64()),
+                None => None,
+            };
             pages.push(Page {
                 id,
                 dict,
                 resources,
                 media_box,
+                crop_box,
+                rotate: rotate.unwrap_or(0),
             });
         }
         if !saw_valid_root {
@@ -667,7 +689,7 @@ impl<'a> Document<'a> {
         Ok(pages)
     }
 
-    fn rectangle(&mut self, object: &Object) -> Result<Option<[f64; 4]>> {
+    pub(crate) fn rectangle(&mut self, object: &Object) -> Result<Option<[f64; 4]>> {
         let object = self.resolve(object)?;
         let Some(items) = object.as_array() else {
             return Ok(None);

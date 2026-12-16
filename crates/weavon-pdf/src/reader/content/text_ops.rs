@@ -75,7 +75,11 @@ impl Interpreter<'_, '_> {
         );
         let mut advance = 0.0;
         let mut full_budget = false;
+        let start = self.text_matrix;
+        let recording = self.geometry.is_some();
+        let mut shown = Vec::new();
         font.glyphs(bytes, |glyph| {
+            let from = text.len();
             for c in glyph.text.chars().filter(|c| !c.is_control() || *c == '\t') {
                 if text.len() + c.len_utf8() > left {
                     full_budget = true;
@@ -84,7 +88,17 @@ impl Interpreter<'_, '_> {
                 text.push(c);
             }
             let spacing = if glyph.is_space { word_spacing } else { 0.0 };
-            advance += (glyph.width * size + char_spacing + spacing) * scale;
+            let step = (glyph.width * size + char_spacing + spacing) * scale;
+            if recording {
+                shown.push(ShownGlyph {
+                    code: glyph.code,
+                    text_range: from..text.len(),
+                    x: advance,
+                    width: glyph.width * size * scale,
+                    advance: step,
+                });
+            }
+            advance += step;
             true
         });
         self.advance(advance);
@@ -113,6 +127,7 @@ impl Interpreter<'_, '_> {
         } else {
             false
         };
+        self.record_text(&start, &font, &text, shown, from_actual_text);
         if text.is_empty() {
             return;
         }

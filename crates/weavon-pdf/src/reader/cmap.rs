@@ -6,6 +6,8 @@
 //! from the standard font metrics. The base font name and the font flags
 //! give the bold, italic and monospace style.
 
+use std::rc::Rc;
+
 use crate::PdfResult as Result;
 
 use super::budget::Steps;
@@ -151,10 +153,17 @@ pub(crate) struct Font {
     pub(crate) bold: bool,
     pub(crate) italic: bool,
     pub(crate) monospace: bool,
+    pub(crate) name: Rc<str>,
+    pub(crate) ascent: f64,
+    pub(crate) descent: f64,
 }
+
+const EM_ASCENT: f64 = 0.8;
+const EM_DESCENT: f64 = -0.2;
 
 /// One glyph of a string.
 pub(crate) struct Glyph<'f> {
+    pub(crate) code: u32,
     pub(crate) text: &'f str,
     /// The advance width in text space for a font size of 1.
     pub(crate) width: f64,
@@ -177,6 +186,9 @@ impl Font {
             bold: false,
             italic: false,
             monospace: false,
+            name: Rc::from("Helvetica"),
+            ascent: EM_ASCENT,
+            descent: EM_DESCENT,
         }
     }
 
@@ -252,6 +264,14 @@ impl Font {
             bold,
             italic,
             monospace,
+            name: Rc::from(
+                dict.get("BaseFont")
+                    .or_else(|| dict.get("Name"))
+                    .and_then(Object::as_name)
+                    .unwrap_or(""),
+            ),
+            ascent: EM_ASCENT,
+            descent: EM_DESCENT,
         };
         if composite {
             font.codespaces = match document.lookup(dict, "Encoding")? {
@@ -289,6 +309,13 @@ impl Font {
             }
             font.widths = simple_widths(document, dict, &descriptor, &name, bold)?;
         }
+        let metric = |key| descriptor.get(key).and_then(Object::as_f64);
+        if let (Some(ascent), Some(descent)) = (metric("Ascent"), metric("Descent"))
+            && ascent > descent
+        {
+            font.ascent = ascent * font.scale;
+            font.descent = descent * font.scale;
+        }
         Ok(font)
     }
 
@@ -318,6 +345,7 @@ impl Font {
                 None => "\u{FFFD}",
             };
             if !each(Glyph {
+                code,
                 text,
                 width,
                 is_space: len == 1 && code == 32,
