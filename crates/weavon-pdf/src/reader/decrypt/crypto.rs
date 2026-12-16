@@ -29,11 +29,11 @@ pub(super) struct Rc4 {
 }
 
 impl Rc4 {
-    pub(super) fn new(key: &[u8]) -> Self {
+    pub(super) fn new(key: &[u8], round: u8) -> Self {
         let mut state: [u8; 256] = std::array::from_fn(|index| index as u8);
         let mut j = 0u8;
         for (i, &byte) in (0..256).zip(key.iter().cycle()) {
-            j = j.wrapping_add(state[i]).wrapping_add(byte);
+            j = j.wrapping_add(state[i]).wrapping_add(byte ^ round);
             state.swap(i, usize::from(j));
         }
         Self { state, i: 0, j: 0 }
@@ -51,10 +51,22 @@ impl Rc4 {
     }
 }
 
-pub(super) fn rc4(key: &[u8], data: &[u8]) -> Vec<u8> {
-    let mut out = data.to_vec();
-    Rc4::new(key).apply(&mut out);
-    out
+/// A decryption in parts. Each call to `apply` continues where the last
+/// call stopped.
+pub(super) enum Decryption {
+    Rc4(Rc4),
+    /// AES-128 in CBC mode, with the last cipher block. Each part is whole
+    /// blocks.
+    Aes(Aes, [u8; 16]),
+}
+
+impl Decryption {
+    pub(super) fn apply(&mut self, data: &mut [u8]) {
+        match self {
+            Self::Rc4(rc4) => rc4.apply(data),
+            Self::Aes(aes, chain) => aes.cbc_decrypt(chain, data.as_chunks_mut().0),
+        }
+    }
 }
 
 /// Multiplies by x in GF(2^8) (FIPS 197, 4.2.1).
@@ -180,7 +192,13 @@ impl Aes {
 
 #[cfg(test)]
 mod tests {
-    use super::{Aes, Rc4, rc4};
+    use super::{Aes, Rc4};
+
+    fn rc4(key: &[u8], data: &[u8]) -> Vec<u8> {
+        let mut out = data.to_vec();
+        Rc4::new(key, 0).apply(&mut out);
+        out
+    }
 
     fn hex(bytes: &[u8]) -> String {
         bytes.iter().map(|byte| format!("{byte:02x}")).collect()
@@ -205,7 +223,7 @@ mod tests {
             "9ac7cc9a609d1ef7b2932899cde41b97"
         );
         let mut secret = *b"Plaintext";
-        let mut stream = Rc4::new(b"Key");
+        let mut stream = Rc4::new(b"Key", 0);
         let (head, tail) = secret.split_at_mut(4);
         stream.apply(head);
         stream.apply(tail);

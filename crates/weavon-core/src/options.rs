@@ -34,8 +34,7 @@ pub enum IpynbOutput {
     Best,
 }
 
-/// The password of an encrypted input file. `Debug` does not show it, and
-/// the value is set to zero bytes when it is dropped.
+/// The password of an encrypted input file. `Debug` does not show it.
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct Password(Vec<u8>);
 
@@ -54,13 +53,6 @@ impl Password {
 impl fmt::Debug for Password {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("Password([REDACTED])")
-    }
-}
-
-impl Drop for Password {
-    fn drop(&mut self) {
-        self.0.fill(0);
-        std::hint::black_box(&self.0);
     }
 }
 

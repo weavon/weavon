@@ -2,11 +2,12 @@
 //! PDF identifier, and the PDF reader for the keys of the RC4 and AES-128
 //! encryption of ISO 32000-1, 7.6.3.
 
-/// The shift amounts of the 64 steps.
-const SHIFTS: [u32; 64] = [
-    7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 5, 9, 14, 20, 5, 9, 14, 20, 5, 9,
-    14, 20, 5, 9, 14, 20, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 6, 10, 15,
-    21, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21,
+/// The shift amounts of the four steps that repeat in each round.
+const SHIFTS: [[u8; 4]; 4] = [
+    [7, 12, 17, 22],
+    [5, 9, 14, 20],
+    [4, 11, 16, 23],
+    [6, 10, 15, 21],
 ];
 
 /// The constants of the 64 steps: the integer part of `abs(sin(i + 1)) * 2^32`.
@@ -84,97 +85,72 @@ const CONSTANTS: [u32; 64] = [
 /// assert_eq!(md5_parts(&[b"ab", b"c"]), md5_parts(&[b"abc"]));
 /// ```
 pub fn md5_parts(parts: &[&[u8]]) -> [u8; 16] {
-    let mut hasher = Md5Hasher::new();
+    let mut md5 = Md5 {
+        state: [0x6745_2301, 0xefcd_ab89, 0x98ba_dcfe, 0x1032_5476],
+        pending: [0; 64],
+        length: 0,
+    };
     for part in parts {
-        hasher.update(part);
+        md5.update(part);
     }
-    hasher.finish()
+    let bit_length = md5.length.wrapping_mul(8);
+    let mut padding = [0u8; 64];
+    padding[0] = 0x80;
+    md5.update(&padding[..64 - (md5.length.wrapping_add(8) % 64) as usize]);
+    md5.update(&bit_length.to_le_bytes());
+    let mut digest = [0u8; 16];
+    for (bytes, word) in digest.as_chunks_mut::<4>().0.iter_mut().zip(md5.state) {
+        *bytes = word.to_le_bytes();
+    }
+    digest
 }
 
-/// An MD5 digest that takes its input in parts, so that the caller does
-/// not copy the input into one buffer.
-struct Md5Hasher {
+struct Md5 {
     state: [u32; 4],
     /// The bytes after the last full block of 64 bytes.
-    pending: Vec<u8>,
+    pending: [u8; 64],
     length: u64,
 }
 
-impl Md5Hasher {
-    fn new() -> Self {
-        Md5Hasher {
-            state: [0x6745_2301, 0xefcd_ab89, 0x98ba_dcfe, 0x1032_5476],
-            pending: Vec::with_capacity(64),
-            length: 0,
-        }
-    }
-
-    /// Adds bytes to the input.
-    fn update(&mut self, mut data: &[u8]) {
-        self.length = self.length.wrapping_add(data.len() as u64);
-        if !self.pending.is_empty() {
-            let taken = data.len().min(64 - self.pending.len());
-            self.pending.extend_from_slice(&data[..taken]);
-            data = &data[taken..];
-            if self.pending.len() < 64 {
-                return;
+impl Md5 {
+    fn update(&mut self, mut bytes: &[u8]) {
+        while !bytes.is_empty() {
+            let offset = (self.length % 64) as usize;
+            let take = bytes.len().min(64 - offset);
+            self.pending[offset..offset + take].copy_from_slice(&bytes[..take]);
+            self.length = self.length.wrapping_add(take as u64);
+            if offset + take == 64 {
+                compress(&mut self.state, &self.pending);
             }
-            let block = std::mem::take(&mut self.pending);
-            self.compress(&block);
-            self.pending = block;
-            self.pending.clear();
+            bytes = &bytes[take..];
         }
-        let (blocks, rest) = data.as_chunks::<64>();
-        for block in blocks {
-            self.compress(block);
-        }
-        self.pending.extend_from_slice(rest);
     }
+}
 
-    /// Returns the digest.
-    fn finish(mut self) -> [u8; 16] {
-        let bit_length = self.length.wrapping_mul(8);
-        let mut tail = std::mem::take(&mut self.pending);
-        tail.push(0x80);
-        while tail.len() % 64 != 56 {
-            tail.push(0);
-        }
-        tail.extend_from_slice(&bit_length.to_le_bytes());
-        for block in tail.as_chunks::<64>().0 {
-            self.compress(block);
-        }
-        let mut digest = [0u8; 16];
-        for (bytes, word) in digest.as_chunks_mut::<4>().0.iter_mut().zip(self.state) {
-            *bytes = word.to_le_bytes();
-        }
-        digest
+fn compress(state: &mut [u32; 4], block: &[u8; 64]) {
+    let mut words = [0u32; 16];
+    for (word, bytes) in words.iter_mut().zip(block.as_chunks::<4>().0) {
+        *word = u32::from_le_bytes(*bytes);
     }
-
-    fn compress(&mut self, block: &[u8]) {
-        let mut words = [0u32; 16];
-        for (word, bytes) in words.iter_mut().zip(block.as_chunks::<4>().0) {
-            *word = u32::from_le_bytes(*bytes);
-        }
-        let [mut a, mut b, mut c, mut d] = self.state;
-        for step in 0..64 {
-            let (mixed, index) = match step / 16 {
-                0 => ((b & c) | (!b & d), step),
-                1 => ((d & b) | (!d & c), (5 * step + 1) % 16),
-                2 => (b ^ c ^ d, (3 * step + 5) % 16),
-                _ => (c ^ (b | !d), (7 * step) % 16),
-            };
-            let sum = a
-                .wrapping_add(mixed)
-                .wrapping_add(CONSTANTS[step])
-                .wrapping_add(words[index]);
-            a = d;
-            d = c;
-            c = b;
-            b = b.wrapping_add(sum.rotate_left(SHIFTS[step]));
-        }
-        for (value, added) in self.state.iter_mut().zip([a, b, c, d]) {
-            *value = value.wrapping_add(added);
-        }
+    let [mut a, mut b, mut c, mut d] = *state;
+    for step in 0..64 {
+        let (mixed, index) = match step / 16 {
+            0 => ((b & c) | (!b & d), step),
+            1 => ((d & b) | (!d & c), (5 * step + 1) % 16),
+            2 => (b ^ c ^ d, (3 * step + 5) % 16),
+            _ => (c ^ (b | !d), (7 * step) % 16),
+        };
+        let sum = a
+            .wrapping_add(mixed)
+            .wrapping_add(CONSTANTS[step])
+            .wrapping_add(words[index]);
+        a = d;
+        d = c;
+        c = b;
+        b = b.wrapping_add(sum.rotate_left(u32::from(SHIFTS[step / 16][step % 4])));
+    }
+    for (value, added) in state.iter_mut().zip([a, b, c, d]) {
+        *value = value.wrapping_add(added);
     }
 }
 

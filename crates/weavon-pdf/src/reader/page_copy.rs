@@ -97,19 +97,21 @@ pub fn copy_pdf_page(bytes: &[u8], page_number: usize, context: &Context) -> Res
                         _ => file.entry(key, value),
                     }
                 }
-                let count = filters.names.len();
-                if decrypted && count > 0 {
-                    let names = filters.names.into_iter().map(Object::Name).collect();
-                    file.entry("Filter", &Object::Array(names));
-                }
-                if decrypted && filters.parms.iter().any(Option::is_some) {
-                    let parms = (filters.parms.into_iter())
-                        .chain(std::iter::repeat_with(|| None))
-                        .take(count)
-                        .map(|parms| {
-                            parms.map_or(Object::Null, |parms| Object::Dict(parms.into()))
-                        });
-                    file.entry("DecodeParms", &Object::Array(parms.collect()));
+                if decrypted && !filters.names.is_empty() {
+                    file.out.extend_from_slice(b"/Filter[");
+                    for name in &filters.names {
+                        file.name(name);
+                    }
+                    file.out.extend_from_slice(b"]/DecodeParms[");
+                    let mut parms = filters.parms.into_iter();
+                    for _ in &filters.names {
+                        let parms = parms.next().flatten();
+                        file.object(
+                            &parms.map_or(Object::Null, |parms| Object::Dict(parms.into())),
+                        );
+                        file.out.push(b' ');
+                    }
+                    file.out.push(b']');
                 }
                 file.entry("Length", &Object::Int(data.len() as i64));
                 file.out.extend_from_slice(b">>\nstream\n");

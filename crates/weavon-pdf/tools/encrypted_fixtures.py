@@ -178,8 +178,7 @@ def content(lines):
 
 
 def encrypt_dict(handler, version, length, permissions, method=None, encrypt_metadata=True, bits=None):
-    """`bits` is a /Length value that does not set the key length: revision
-    2 always uses 5 bytes, and version 4 always uses 16."""
+    """Override /Length to test the fixed key lengths of revision 2 and version 4."""
     out = b"<< /Filter /Standard /V %d /R %d /P %d" % (version, handler.revision, permissions)
     if version == 2 or version == 4:
         out += b" /Length %d" % (bits or length * 8)
@@ -226,7 +225,7 @@ def one_page(pdf, contents):
 
 
 def text_at(y, line):
-    return b"BT /F1 12 Tf 72 %d Td (%s) Tj ET" % (y, line.encode())
+    return f"BT /F1 12 Tf 72 {y} Td ({line}) Tj ET".encode()
 
 
 CRYPT_FILTERS = b"/CF << /StdCF << /CFM /AESV2 /Length 16 >> /RC4CF << /CFM /V2 /Length 16 >> >>"
