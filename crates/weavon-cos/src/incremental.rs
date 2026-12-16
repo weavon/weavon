@@ -77,6 +77,7 @@ pub struct IncrementalWriter<'d, 's> {
     prev: u64,
     next_num: u64,
     changes: BTreeMap<u32, Change>,
+    info: Option<ObjRef>,
 }
 
 impl<'d, 's> IncrementalWriter<'d, 's> {
@@ -109,6 +110,7 @@ impl<'d, 's> IncrementalWriter<'d, 's> {
             prev,
             next_num: highest.max(u64::from(doc.size())).max(1),
             changes: BTreeMap::new(),
+            info: None,
         })
     }
 
@@ -162,6 +164,12 @@ impl<'d, 's> IncrementalWriter<'d, 's> {
                 generation: r.generation.saturating_add(1),
             },
         );
+    }
+
+    /// Names object `r` as the document information dictionary in the
+    /// trailer of the update.
+    pub fn set_info_ref(&mut self, r: ObjRef) {
+        self.info = Some(r);
     }
 
     fn new_ref(&self) -> ObjRef {
@@ -287,6 +295,9 @@ impl<'d, 's> IncrementalWriter<'d, 's> {
             if let Some(value) = self.doc.trailer().get(key.as_bytes()) {
                 trailer.insert(key, value.clone());
             }
+        }
+        if let Some(info) = self.info {
+            trailer.insert("Info", Object::Ref(info));
         }
         trailer.insert("ID", Object::Array(id.map(Object::String).to_vec()));
         trailer

@@ -47,6 +47,7 @@
 
 mod cursor;
 mod doc;
+mod edit;
 mod error;
 mod filters;
 mod incremental;
@@ -54,6 +55,8 @@ mod lexer;
 mod limits;
 mod object;
 mod objstm;
+mod page_range;
+mod pages;
 mod parser;
 mod repair;
 mod serialize;
@@ -61,10 +64,13 @@ mod stream;
 mod xref;
 
 pub use doc::CosDoc;
+pub use edit::{InfoKey, Rect, Rotation, Turn, crop_pages, rotate_pages, set_info};
 pub use error::CosError;
 pub use incremental::IncrementalWriter;
 pub use limits::{CosLimits, Limit};
 pub use object::{Dict, Indirect, Name, ObjRef, Object, PdfString, StreamRef, StringForm};
+pub use page_range::{PageRange, PageRangeError};
+pub use pages::Page;
 pub use parser::parse_object;
 pub use serialize::write_object;
 pub use xref::{Revision, Version, XrefEntry, XrefKind};
