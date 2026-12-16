@@ -47,13 +47,18 @@
 #![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 mod assemble;
+mod cmap;
+mod content;
 mod cursor;
 mod dests;
 mod doc;
 mod edit;
+mod encoding;
 mod error;
 mod filters;
+mod font;
 mod forms;
+mod geometry;
 mod incremental;
 mod layers;
 mod lexer;
@@ -63,6 +68,7 @@ mod objstm;
 mod outline;
 mod output;
 mod overlay;
+mod page_edit;
 mod page_range;
 mod pages;
 mod parser;
@@ -70,12 +76,17 @@ mod repair;
 mod rewrite;
 mod serialize;
 mod stream;
+mod text;
 mod xref;
 
 pub use assemble::{extract_pages, merge_documents, repair_document};
 pub use doc::CosDoc;
 pub use edit::{InfoKey, Rect, Rotation, Turn, crop_pages, rotate_pages, set_info};
 pub use error::CosError;
+pub use font::StandardFont;
+pub use forms::{
+    FieldKind, FieldValue, FillOptions, FillValue, FormField, Widget, fill_form, list_form_fields,
+};
 pub use incremental::IncrementalWriter;
 pub use limits::{CosLimits, Limit};
 pub use object::{Dict, Indirect, Name, ObjRef, Object, PdfString, StreamRef, StringForm};
