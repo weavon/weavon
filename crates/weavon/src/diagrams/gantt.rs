@@ -91,6 +91,7 @@ pub(crate) fn render_gantt(
             }
             "axisFormat" => {
                 if !rest.is_empty() {
+                    check_label(rest).map_err(fail)?;
                     axis_format = Some(rest.to_owned());
                 }
                 continue;
