@@ -17,13 +17,16 @@ const TITLE_H: f64 = 32.0;
 const BAR_H: f64 = 18.0;
 const BAR_FONT: f64 = 11.5;
 const AXIS_FONT: f64 = 11.0;
+const MAX_TICKS: usize = 32;
 
-/// Maximum supported duration, timeline span, and calendar day offset (~10,000 years).
+/// Maximum supported duration, timeline span, calendar day offset, and tick
+/// interval (~10,000 years).
 const MAX_DURATION_DAYS: f64 = 3_652_425.0;
 const MAX_TIMELINE_DAY: f64 = 3_652_425.0;
 const MAX_TIMELINE_SPAN_DAYS: f64 = 3_652_425.0;
 const MIN_CIVIL_DAYS: i64 = -3_652_425;
 const MAX_CIVIL_DAYS: i64 = 3_652_425;
+const MAX_TICK_MONTHS: u32 = 120_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 struct TaskFlags {
@@ -49,12 +52,13 @@ enum DateOrder {
     Mdy,
 }
 
-/// The step between axis ticks, from `tickInterval`.
+/// The step between axis ticks, from `tickInterval`. Each count is at
+/// least 1 and at most 10,000 years.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum TickInterval {
-    Days(i64),
-    Weeks(i64),
-    Months(i64),
+    Days(u32),
+    Weeks(u32),
+    Months(u32),
 }
 
 /// The axis settings of a Gantt chart.
@@ -242,25 +246,29 @@ fn parse_date_format(fmt: &str) -> crate::StrResult<DateOrder> {
     }
 }
 
-/// Reads a `tickInterval` value: a count and `day`, `week` or `month`.
-/// A sub-day interval is not supported, because a tick has no time of day.
+/// Reads a `tickInterval` value: a count and `day`, `week` or `month`, with
+/// an optional plural `s`. A sub-day interval is not supported, because a
+/// tick has no time of day.
 fn parse_tick_interval(text: &str) -> crate::StrResult<TickInterval> {
     let unsupported = || {
-        format!("the tickInterval '{text}' is not supported: use N day, N week or N month").into()
+        format!("the tickInterval '{text}' is not N day, N week or N month of up to 10,000 years")
+            .into()
     };
     let text = text.trim();
     let split = text
         .find(|c: char| !c.is_ascii_digit())
         .ok_or_else(unsupported)?;
     let (count, unit) = text.split_at(split);
-    let count: i64 = count.parse().map_err(|_| unsupported())?;
-    if count <= 0 {
-        return Err(unsupported());
-    }
-    match unit.trim().to_ascii_lowercase().trim_end_matches('s') {
-        "day" => Ok(TickInterval::Days(count)),
-        "week" => Ok(TickInterval::Weeks(count)),
-        "month" => Ok(TickInterval::Months(count)),
+    let unit = unit.trim().to_ascii_lowercase();
+    let (interval, max): (fn(u32) -> TickInterval, u32) =
+        match unit.strip_suffix('s').unwrap_or(&unit) {
+            "day" => (TickInterval::Days, MAX_CIVIL_DAYS as u32),
+            "week" => (TickInterval::Weeks, MAX_CIVIL_DAYS as u32 / 7),
+            "month" => (TickInterval::Months, MAX_TICK_MONTHS),
+            _ => return Err(unsupported()),
+        };
+    match count.parse() {
+        Ok(count) if (1..=max).contains(&count) => Ok(interval(count)),
         _ => Err(unsupported()),
     }
 }
@@ -895,7 +903,8 @@ fn draw_ticks(svg: &mut Svg, timeline: &Timeline, is_calendar: bool, axis: Axis<
     }
 }
 
-/// The days of the axis ticks, at most 32, from the interval or the span.
+/// The days of the axis ticks, from the interval or the span. An interval
+/// tick is at midnight, on or after the first day of the timeline.
 fn tick_days(
     min_day: f64,
     max_day: f64,
@@ -903,51 +912,46 @@ fn tick_days(
     interval: Option<TickInterval>,
     week_start: usize,
 ) -> Vec<f64> {
-    let mut ticks = Vec::new();
+    let Some(interval) = interval else {
+        let step = pick_tick_step(span);
+        let mut ticks = Vec::new();
+        let mut tick = (min_day / step).ceil() * step;
+        while tick <= max_day + 1e-6 && ticks.len() < MAX_TICKS {
+            ticks.push(tick);
+            tick += step;
+        }
+        return ticks;
+    };
+    let first = min_day.ceil() as i64;
+    let last = (max_day + 1e-6).floor() as i64;
+    let days = |start: i64, step: u32| -> Vec<f64> {
+        (start..=last)
+            .step_by(step as usize)
+            .take(MAX_TICKS)
+            .map(|day| day as f64)
+            .collect()
+    };
     match interval {
-        None => {
-            let step = pick_tick_step(span);
-            let mut tick = (min_day / step).ceil() * step;
-            while tick <= max_day + 1e-6 && ticks.len() < 32 {
-                ticks.push(tick);
-                tick += step;
-            }
+        TickInterval::Days(count) => days(first, count),
+        TickInterval::Weeks(count) => {
+            let offset = (week_start as i64 - (first + EPOCH_WEEKDAY).rem_euclid(7)).rem_euclid(7);
+            days(first + offset, 7 * count)
         }
-        Some(TickInterval::Days(count)) => {
-            let step = count as f64;
-            let mut tick = min_day;
-            while tick <= max_day + 1e-6 && ticks.len() < 32 {
-                ticks.push(tick);
-                tick += step;
-            }
-        }
-        Some(TickInterval::Weeks(count)) => {
-            let step = 7.0 * count as f64;
-            let first = min_day.floor() as i64;
-            // 1970-01-01 was a Thursday, 4 in a week that starts on Sunday.
-            let offset = (week_start as i64 - (first + 4).rem_euclid(7)).rem_euclid(7);
-            let mut tick = (first + offset) as f64;
-            while tick <= max_day + 1e-6 && ticks.len() < 32 {
-                ticks.push(tick);
-                tick += step;
-            }
-        }
-        Some(TickInterval::Months(count)) => {
-            let (year, month, day) = civil_from_days(min_day.floor() as i64);
-            let mut index = year * 12 + i64::from(month) - 1 + i64::from(day > 1);
-            loop {
-                let tick =
+        TickInterval::Months(count) => {
+            let (year, month, day) = civil_from_days(first);
+            let (last_year, last_month, _) = civil_from_days(last);
+            let months = year * 12 + i64::from(month) - 1 + i64::from(day > 1)
+                ..=last_year * 12 + i64::from(last_month) - 1;
+            months
+                .step_by(count as usize)
+                .take(MAX_TICKS)
+                .map(|index| {
                     days_from_civil(index.div_euclid(12), (index.rem_euclid(12) + 1) as u32, 1)
-                        as f64;
-                if tick > max_day + 1e-6 || ticks.len() >= 32 {
-                    break;
-                }
-                ticks.push(tick);
-                index += count;
-            }
+                        as f64
+                })
+                .collect()
         }
     }
-    ticks
 }
 
 fn draw_rows(svg: &mut Svg, rows: &[Row<'_>], timeline: &Timeline) {
