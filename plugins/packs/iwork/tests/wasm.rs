@@ -9,12 +9,13 @@
 
 mod fixtures;
 
+use std::io;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
 
 use weavon_ast::json::parse_value;
-use weavon_core::byte_source::SliceSource;
+use weavon_core::byte_source::{ByteSource, SliceSource};
 use weavon_core::pack::{
     PackBuilder, PackIndex, PackKind, PackLimits, PackName, PluginDescriptor, RootKeyRing,
     SigningKey, verify_pack,
@@ -28,6 +29,8 @@ const TARGET: &str = "wasm32-unknown-unknown";
 const UNKNOWN: i32 = 1;
 const MALFORMED: i32 = 2;
 const LIMIT: i32 = 3;
+/// The cap on the size of a package, `MAX_INPUT_BYTES` of `src/lib.rs`.
+const MAX_INPUT_BYTES: u64 = 4 << 30;
 
 struct Module {
     file_name: String,
@@ -100,30 +103,55 @@ fn context() -> Context {
     Context::new(Box::new(PureHost::sandboxed()))
 }
 
-fn run(input: &[u8], context: &Context) -> (Result<u64, PluginError>, Vec<u8>) {
+/// A package that keeps its padding as a count of zero bytes, not in memory.
+struct Sparse(Layout);
+
+impl ByteSource for Sparse {
+    fn len(&self) -> u64 {
+        self.0.len()
+    }
+
+    fn read_at(&self, offset: u64, buf: &mut [u8]) -> io::Result<usize> {
+        Ok(self.0.read_at(offset, buf))
+    }
+}
+
+fn run_source(
+    source: &dyn ByteSource,
+    limits: &PluginLimits,
+    context: &Context,
+) -> (Result<u64, PluginError>, Vec<u8>) {
     let mut output = Vec::new();
-    let result = run_plugin_to_writer_with_context(
-        &module().bytes,
-        &SliceSource(input),
-        &mut output,
-        &PluginLimits::restricted(),
-        context,
-    );
+    let result =
+        run_plugin_to_writer_with_context(&module().bytes, source, &mut output, limits, context);
     (result.map(|stats| stats.fuel_used), output)
 }
 
-fn convert(input: &[u8]) -> String {
-    let (result, output) = run(input, &context());
+fn run(input: &[u8], context: &Context) -> (Result<u64, PluginError>, Vec<u8>) {
+    run_source(&SliceSource(input), &PluginLimits::restricted(), context)
+}
+
+fn convert_source(source: &dyn ByteSource) -> String {
+    let limits = PluginLimits::restricted();
+    let (result, output) = run_source(source, &limits, &context());
     let fuel = result.expect("the plugin succeeds");
-    assert!(fuel < PluginLimits::restricted().max_fuel);
+    assert!(fuel < limits.max_fuel);
     canonical_outline(&output)
 }
 
-fn returned(input: &[u8]) -> i32 {
-    match run(input, &context()) {
+fn convert(input: &[u8]) -> String {
+    convert_source(&SliceSource(input))
+}
+
+fn returned_with(source: &dyn ByteSource, limits: &PluginLimits) -> i32 {
+    match run_source(source, limits, &context()) {
         (Err(PluginError::PluginReturned(status)), _) => status,
         (other, _) => panic!("the plugin gives a status, not {other:?}"),
     }
+}
+
+fn returned(input: &[u8]) -> i32 {
+    returned_with(&SliceSource(input), &PluginLimits::restricted())
 }
 
 #[test]
@@ -159,6 +187,47 @@ fn hostile_inputs_end_with_a_status() {
     let bomb = vec![0; 9 << 20];
     assert_eq!(returned(&zip(&[("Index/Document.iwa", &bomb)])), LIMIT);
     assert_eq!(returned(b"not a zip archive"), UNKNOWN);
+}
+
+#[test]
+fn package_size_does_not_change_the_memory_of_the_plugin() {
+    let restricted = PluginLimits::restricted();
+    for len in [restricted.max_memory_bytes as u64, MAX_INPUT_BYTES] {
+        let package = Sparse(pages_of_len(len));
+        assert_eq!(package.len(), len);
+        assert_eq!(convert_source(&package), PAGES_OUTLINE);
+    }
+    let larger = Sparse(pages_of_len(MAX_INPUT_BYTES + 1));
+    assert_eq!(returned_with(&larger, &restricted), LIMIT);
+}
+
+#[test]
+fn oversized_iwork_09_index_is_refused_before_it_is_read() {
+    let xml = vec![b' '; 5 << 20];
+    let package = stored_zip(&[("index.xml", &xml)], 0, false).to_vec();
+    let mut limits = PluginLimits::restricted();
+    limits.max_fuel = 1_000_000;
+    assert_eq!(returned_with(&SliceSource(&package), &limits), LIMIT);
+}
+
+#[test]
+fn table_model_in_two_parts_merges_the_parts() {
+    assert_eq!(
+        convert(&pages_with_split_table()),
+        "row: Merged\nrow: Cells"
+    );
+}
+
+#[test]
+fn iwork_09_index_in_utf16_gives_its_paragraphs() {
+    let declared =
+        LEGACY_PAGES_XML.replace(r#"version="1.0""#, r#"version="1.0" encoding="UTF-16""#);
+    for little_endian in [true, false] {
+        assert_eq!(
+            convert(&legacy_package(&utf16(&declared, little_endian))),
+            LEGACY_PAGES_OUTLINE
+        );
+    }
 }
 
 #[test]

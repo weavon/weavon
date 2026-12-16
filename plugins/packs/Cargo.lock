@@ -379,6 +379,7 @@ version = "0.3.1"
 name = "weavon-plugin-iwork"
 version = "0.1.0"
 dependencies = [
+ "flate2",
  "weavon-archive",
  "weavon-ast",
  "weavon-core",

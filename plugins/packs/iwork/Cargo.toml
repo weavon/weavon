@@ -20,6 +20,7 @@ weavon-archive = { workspace = true }
 weavon-ast = { workspace = true }
 
 [dev-dependencies]
+flate2 = { workspace = true }
 weavon-core = { workspace = true }
 weavon-wasm-filter = { workspace = true }
 

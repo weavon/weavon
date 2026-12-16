@@ -479,4 +479,16 @@ mod tests {
         assert_eq!(date_text(-86_400.0).as_deref(), Some("2000-12-31"));
         assert_eq!(date_text(f64::NAN), None);
     }
+
+    #[test]
+    fn date_cells_keep_fractions_of_a_second() {
+        assert_eq!(date_text(0.5).as_deref(), Some("2001-01-01T00:00:00.5"));
+        assert_eq!(date_text(-0.5).as_deref(), Some("2000-12-31T23:59:59.5"));
+        assert_eq!(
+            date_text(731_255_400.125).as_deref(),
+            Some("2024-03-04T14:30:00.125")
+        );
+        assert_eq!(date_text(59.9996).as_deref(), Some("2001-01-01T00:01:00"));
+        assert_eq!(date_text(-0.0004).as_deref(), Some("2001-01-01"));
+    }
 }

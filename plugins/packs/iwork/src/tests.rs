@@ -77,10 +77,7 @@ fn package_with_no_text_gives_the_preview_notice() {
 
 #[test]
 fn iwork_09_index_gives_its_paragraphs() {
-    assert_eq!(
-        convert(&legacy_pages()),
-        "para: Minutes of the meeting\npara: Next steps"
-    );
+    assert_eq!(convert(&legacy_pages()), LEGACY_PAGES_OUTLINE);
     let other_root = zip(&[("index.xml", b"<html><p>x</p></html>")]);
     assert_eq!(status(&other_root), UNKNOWN);
     let deep = format!(
@@ -91,25 +88,157 @@ fn iwork_09_index_gives_its_paragraphs() {
     assert_eq!(status(&zip(&[("index.xml", deep.as_bytes())])), LIMIT);
 }
 
-#[test]
-fn long_paragraph_continues_in_a_new_paragraph_at_the_inline_cap() {
-    let words = vec!["word"; 5_000].join(" ");
-    let document = iwa(&[text_storage(10, &words)]);
-    let run = run_on_bytes(crate::run, &pages_with_document(&document));
-    assert_eq!(run.status, 0);
+/// Returns the words of each paragraph of the output of `input`.
+fn paragraph_words(input: &[u8]) -> Vec<Vec<String>> {
+    let run = run_on_bytes(crate::run, input);
+    assert_eq!(run.status, 0, "the plugin fails");
     let doc = from_json(std::str::from_utf8(&run.output).unwrap_or_default());
     let blocks = doc.map(|doc| doc.blocks).unwrap_or_default();
-    let words: Vec<usize> = blocks
+    blocks
         .iter()
         .map(|block| match block {
             Block::Para(inlines) => inlines
                 .iter()
-                .filter(|inline| matches!(inline, Inline::Str(_)))
-                .count(),
-            _ => 0,
+                .filter_map(|inline| match inline {
+                    Inline::Str(word) => Some(word.to_string()),
+                    _ => None,
+                })
+                .collect(),
+            _ => Vec::new(),
         })
+        .collect()
+}
+
+#[test]
+fn long_paragraph_continues_in_a_new_paragraph_at_the_inline_cap() {
+    let words = vec!["word"; 5_000].join(" ");
+    let document = iwa(&[text_storage(10, &words)]);
+    let counts: Vec<usize> = paragraph_words(&pages_with_document(&document))
+        .iter()
+        .map(Vec::len)
         .collect();
-    assert_eq!(words, [4_096, 904]);
+    assert_eq!(counts, [4_096, 904]);
+}
+
+#[test]
+fn long_text_in_an_iwork_09_paragraph_or_a_table_cell_is_never_cut() {
+    let long = format!("{}END", "a ".repeat(4_096));
+    let xml = format!(
+        r#"<sl:document xmlns:sl="http://developer.apple.com/namespaces/sl" xmlns:sf="http://developer.apple.com/namespaces/sf"><sf:p>{long}</sf:p></sl:document>"#
+    );
+    let paragraphs = paragraph_words(&legacy_package(xml.as_bytes()));
+    let counts: Vec<usize> = paragraphs.iter().map(Vec::len).collect();
+    assert_eq!(counts, [4_096, 1]);
+    assert_eq!(
+        paragraphs.last().map(Vec::as_slice),
+        Some(&["END".to_owned()][..])
+    );
+
+    let cell = numbers_with_row(&[CellValue::Text(1)], &[(1, long.as_str())]);
+    assert_eq!(status(&cell), LIMIT);
+    let short = numbers_with_row(&[CellValue::Text(1)], &[(1, "a b END")]);
+    assert_eq!(convert(&short), "h1: Sheet\ncaption: Table\nrow: a b END");
+}
+
+#[test]
+fn table_model_in_two_parts_merges_the_parts() {
+    assert_eq!(
+        convert(&pages_with_split_table()),
+        "row: Merged\nrow: Cells"
+    );
+}
+
+#[test]
+fn bundle_folder_next_to_other_files_gives_the_document() {
+    let bundle = |folder: &str, others: &[(&str, &[u8])]| {
+        let mut files: Vec<(String, Vec<u8>)> = pages_files()
+            .into_iter()
+            .map(|(name, data)| (format!("{folder}{name}"), data))
+            .collect();
+        files.extend(
+            others
+                .iter()
+                .map(|(name, data)| ((*name).to_owned(), data.to_vec())),
+        );
+        let named: Vec<(&str, &[u8])> = files
+            .iter()
+            .map(|(name, data)| (name.as_str(), data.as_slice()))
+            .collect();
+        zip(&named)
+    };
+    let readme: (&str, &[u8]) = ("README.txt", b"Read me");
+    let metadata: (&str, &[u8]) = ("__MACOSX/Report.pages/._preview.jpg", &[0; 4]);
+    assert_eq!(
+        convert(&bundle("Report.pages/", &[readme, metadata])),
+        PAGES_OUTLINE
+    );
+    assert_eq!(
+        convert(&bundle("Archive/Report.pages/", &[readme])),
+        PAGES_OUTLINE
+    );
+    assert_eq!(
+        convert(&bundle("", &[("Data/index.xml", b"<x/>")])),
+        PAGES_OUTLINE
+    );
+    let index: &[u8] = &iwa(&[text_storage(10, "Other")]);
+    assert_eq!(
+        status(&bundle(
+            "A.pages/",
+            &[("B.pages/Index/Document.iwa", index)]
+        )),
+        MALFORMED
+    );
+}
+
+#[test]
+fn iwork_09_index_in_utf16_or_with_a_byte_order_mark_gives_its_paragraphs() {
+    let declared =
+        LEGACY_PAGES_XML.replace(r#"version="1.0""#, r#"version="1.0" encoding="UTF-16""#);
+    for little_endian in [true, false] {
+        assert_eq!(
+            convert(&legacy_package(&utf16(&declared, little_endian))),
+            LEGACY_PAGES_OUTLINE
+        );
+    }
+    let mut marked = b"\xEF\xBB\xBF".to_vec();
+    marked.extend_from_slice(LEGACY_PAGES_XML.as_bytes());
+    assert_eq!(convert(&legacy_package(&marked)), LEGACY_PAGES_OUTLINE);
+
+    let mut odd = utf16(LEGACY_PAGES_XML, true);
+    odd.push(b'>');
+    assert_eq!(status(&legacy_package(&odd)), MALFORMED);
+    let mut lone = vec![0xFF, 0xFE, 0x00, 0xD8];
+    lone.extend_from_slice(&utf16(LEGACY_PAGES_XML, true)[2..]);
+    assert_eq!(status(&legacy_package(&lone)), MALFORMED);
+}
+
+#[test]
+fn keynote_with_no_text_gives_the_preview_notice() {
+    assert_eq!(
+        convert(&keynote_with_slides(&[None], true)),
+        preview_outline("preview.jpg")
+    );
+    assert_eq!(
+        convert(&keynote_with_slides(&[None, None], false)),
+        "h1#slide-1: Slide 1\nh1#slide-2: Slide 2"
+    );
+    assert_eq!(
+        convert(&keynote_with_slides(&[Some("Agenda"), None], true)),
+        "h1#slide-1: Slide 1\npara: Agenda\nh1#slide-2: Slide 2"
+    );
+}
+
+#[test]
+fn stored_and_zip64_packages_give_the_same_document() {
+    let files = pages_files();
+    let named: Vec<(&str, &[u8])> = files
+        .iter()
+        .map(|(name, data)| (*name, data.as_slice()))
+        .collect();
+    for zip64 in [false, true] {
+        let layout = stored_zip(&named, 1_000, zip64);
+        assert_eq!(convert(&layout.to_vec()), PAGES_OUTLINE);
+    }
 }
 
 #[test]
