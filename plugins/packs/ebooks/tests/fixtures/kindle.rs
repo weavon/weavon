@@ -265,8 +265,6 @@ impl Huff {
         bits.bytes
     }
 
-    /// A CDIC record of `total` phrases in all, with an entry of each offset
-    /// in `offsets` and then the phrase bytes `data`.
     pub(crate) fn cdic(total: u32, bits: u32, offsets: &[u16], data: &[u8]) -> Vec<u8> {
         let mut record = b"CDIC\0\0\0\x10".to_vec();
         record.extend_from_slice(&total.to_be_bytes());
@@ -278,7 +276,6 @@ impl Huff {
         record
     }
 
-    /// A plain phrase of `len` bytes, with its header.
     pub(crate) fn plain_phrase(len: u16) -> Vec<u8> {
         let mut phrase = (len | 0x8000).to_be_bytes().to_vec();
         phrase.resize(2 + usize::from(len), b'x');
@@ -516,7 +513,6 @@ pub(crate) fn mobi_book(packing: Packing) -> Vec<u8> {
     mobi_book_with(mobi_html().as_bytes(), packing, |_| {})
 }
 
-/// A MOBI book with HUFF compression whose CDIC records are `cdics`.
 pub(crate) fn huffman_book(cdics: &[Vec<u8>]) -> Vec<u8> {
     let html = b"<p>x</p>";
     let texts = text_records(html, 64, Packing::Huffman);

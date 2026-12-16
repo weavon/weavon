@@ -208,9 +208,9 @@ impl Entry {
     }
 }
 
-/// Decodes the name of an entry: the UTF-8 name of an Info-ZIP Unicode
-/// Path field whose CRC-32 is that of `raw`, then UTF-8 when the flags mark
-/// the name as UTF-8 (APPNOTE appendix D), and code page 437 otherwise.
+/// Decodes the name of an entry. An Info-ZIP Unicode Path field counts only
+/// when its CRC-32 is that of `raw` (APPNOTE 4.6.9). Without one, bit 11 of
+/// the flags selects UTF-8 or code page 437 (APPNOTE appendix D).
 fn entry_name(raw: &[u8], flags: u16, extra: &[u8]) -> String {
     if let Some(name) = unicode_path(raw, extra) {
         name
@@ -379,7 +379,7 @@ fn inflate(input: &Input, mut offset: u64, end: u64, size: u64) -> Result<Vec<u8
     let compressed = end - offset;
     let mut out = Vec::with_capacity(room);
     let mut inflater = Decompress::new(false);
-    let mut chunk = vec![0; (end - offset).min(MAX_READ as u64) as usize];
+    let mut chunk = vec![0; compressed.min(MAX_READ as u64) as usize];
     let (mut start, mut filled) = (0, 0);
     loop {
         if start == filled && offset < end {

@@ -36,11 +36,9 @@ const STYLES: [(&str, Wrap); 6] = [
     ("Subscript", Inline::Subscript),
 ];
 
-/// The styles of a text run. Each bit of `wraps` is a row of [`STYLES`], so
-/// a style that repeats a name wraps the text once.
 #[derive(Debug, Clone, Copy, Default)]
 struct Style {
-    wraps: u8,
+    wraps: [bool; STYLES.len()],
     all_caps: bool,
 }
 
@@ -50,8 +48,8 @@ impl Style {
         for part in text.split('+').map(str::trim) {
             if part == "AllCaps" {
                 style.all_caps = true;
-            } else if let Some(bit) = STYLES.iter().position(|(name, _)| *name == part) {
-                style.wraps |= 1 << bit;
+            } else if let Some(index) = STYLES.iter().position(|(name, _)| *name == part) {
+                style.wraps[index] = true;
             }
         }
         style
@@ -60,9 +58,9 @@ impl Style {
     fn apply(self, inlines: Vec<Inline>) -> Vec<Inline> {
         STYLES
             .iter()
-            .enumerate()
-            .filter(|(bit, _)| self.wraps & (1 << bit) != 0)
-            .fold(inlines, |inner, (_, (_, wrap))| vec![wrap(inner)])
+            .zip(self.wraps)
+            .filter(|(_, wraps)| *wraps)
+            .fold(inlines, |inner, ((_, wrap), _)| vec![wrap(inner)])
     }
 }
 

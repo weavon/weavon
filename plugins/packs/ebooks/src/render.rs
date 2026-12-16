@@ -4,17 +4,12 @@ use weavon_ast::json::ToJson;
 use weavon_ast::{API_VERSION, Block, Inline, Meta, MetaValue};
 use weavon_plugin_sdk::Failure;
 
-/// Writes the JSON document one block at a time. `json` keeps its capacity
-/// from one block to the next.
 pub(crate) struct DocumentWriter<'a> {
     out: &'a mut dyn Write,
     json: Vec<u8>,
     needs_comma: bool,
 }
 
-/// Appends the JSON of `value` to `json`. `weavon_ast` exports `ToJson`
-/// but not its supertrait, and only a generic bound makes the `encode`
-/// method of that supertrait available.
 fn encode<T: ToJson + ?Sized>(value: &T, json: &mut Vec<u8>) {
     value.encode(json);
 }

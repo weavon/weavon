@@ -268,8 +268,6 @@ fn relationships(items: &[(&str, &str)]) -> Vec<u8> {
     xml.into_bytes()
 }
 
-/// A package with one two-column page. With `structure`, the page has
-/// story fragments that give the reading order column by column.
 pub(crate) fn xps_story_files(open: bool, structure: bool) -> Vec<(String, Vec<u8>)> {
     let (base, structure_namespace) = if open {
         (

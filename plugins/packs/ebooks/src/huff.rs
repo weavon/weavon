@@ -76,7 +76,6 @@ impl Huffman {
         })
     }
 
-    /// Counts `bytes` of the dictionary, before the dictionary keeps them.
     fn charge(&mut self, bytes: usize) -> Result<(), Failure> {
         self.dictionary_bytes = self
             .dictionary_bytes
@@ -183,12 +182,10 @@ impl Huffman {
             Phrase::Packed(packed) => {
                 let mut bytes = Vec::new();
                 self.unpack_into(&packed, cap, depth + 1, &mut bytes)?;
+                self.charge(bytes.len())?;
                 bytes
             }
         };
-        if depth > 0 {
-            self.charge(plain.len())?;
-        }
         out.extend_from_slice(&plain);
         if let Some(slot) = self.phrases.get_mut(index) {
             *slot = Phrase::Plain(plain);

@@ -44,7 +44,7 @@ const PARAGRAPH_GAP_EMS: f64 = 1.5;
 const FONT_SIZE_CHANGE: f64 = 1.2;
 
 /// Tells whether the package relationships of `archive` name a fixed
-/// document sequence (ECMA-388 9.2), whatever the names of its parts.
+/// document sequence. Part names are only recommendations (ECMA-388 9.2).
 pub(crate) fn is_package(archive: &mut Archive<'_>) -> Result<bool, Failure> {
     Ok(!relationships(archive, "", &FIXED_REPRESENTATION)?.is_empty())
 }
@@ -95,8 +95,8 @@ fn percent_decode(text: &str) -> String {
     String::from_utf8(out).unwrap_or_else(|_| text.to_owned())
 }
 
-/// Reads the part `name`, from one entry or from its interleaved pieces
-/// (ECMA-388), or gives `None` when the package has no such part.
+/// Reads the part `name` from one entry or from its interleaved pieces
+/// (ECMA-388 17.1.3).
 fn read_optional_part(archive: &mut Archive<'_>, name: &str) -> Result<Option<Vec<u8>>, Failure> {
     if let Some(index) = archive.find(name) {
         return archive.read(index, MAX_XML_BYTES).map(Some);
@@ -378,8 +378,6 @@ struct Line {
     runs: Vec<Run>,
 }
 
-/// Puts each run on the line of the run before it when their baselines are
-/// within half an em, and else on a new line.
 fn line_groups(runs: Vec<Run>) -> Vec<Line> {
     let mut lines: Vec<Line> = Vec::new();
     for run in runs {
@@ -467,9 +465,6 @@ fn push_paragraphs(
     Ok(())
 }
 
-/// Gives a paragraph for each list of names in `story`, with the glyph runs
-/// of those names in that order. The other runs follow, in the order of
-/// their positions on the page.
 fn page_blocks(page: &XmlElement, story: &[Vec<String>]) -> Result<Vec<Block>, Failure> {
     let mut runs = Vec::new();
     collect_runs(&page.children, Matrix::IDENTITY, &mut runs)?;
@@ -493,9 +488,6 @@ fn page_blocks(page: &XmlElement, story: &[Vec<String>]) -> Result<Vec<Block>, F
     Ok(blocks)
 }
 
-/// Adds the `NameReference` of each `NamedElement` under `element` to
-/// `paragraphs`: one list for each `Paragraph`, and one list for each named
-/// element outside a paragraph.
 fn story_paragraphs(element: &XmlElement, in_paragraph: bool, paragraphs: &mut Vec<Vec<String>>) {
     for child in element.elements() {
         match child.name.local.as_str() {
@@ -517,8 +509,8 @@ fn story_paragraphs(element: &XmlElement, in_paragraph: bool, paragraphs: &mut V
     }
 }
 
-/// Reads the reading order of `page` from its story fragments parts
-/// (ECMA-388 9.1.11).
+/// Reads the reading order of `page` from its StoryFragments parts
+/// (ECMA-388 9.1.12).
 fn story(archive: &mut Archive<'_>, page: &str) -> Result<Vec<Vec<String>>, Failure> {
     let mut paragraphs = Vec::new();
     for part in relationships(archive, page, &STORY_FRAGMENTS)? {

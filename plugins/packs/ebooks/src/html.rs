@@ -18,9 +18,6 @@ pub(crate) enum Token<'a> {
 const RAW_TEXT: [&[u8]; 2] = [b"script", b"style"];
 const MAX_ENTITY_LEN: usize = 32;
 
-/// Returns the position of the first `needle` in `haystack`. The search
-/// tests eight bytes with each step, because the plugin host charges fuel
-/// for each WebAssembly instruction.
 pub(crate) fn find_byte(haystack: &[u8], needle: u8) -> Option<usize> {
     const ONES: u64 = u64::from_le_bytes([0x01; 8]);
     const HIGHS: u64 = u64::from_le_bytes([0x80; 8]);

@@ -265,7 +265,6 @@ impl Inlines {
             inlines.append(&mut inner);
             wrap_into(&mut inner, &frame.wrap, inlines);
         }
-        // `root` keeps its capacity, so the next paragraph does not grow it again.
         let mut inlines = Vec::with_capacity(self.root.len() + inner.len());
         inlines.append(&mut self.root);
         inlines.append(&mut inner);
