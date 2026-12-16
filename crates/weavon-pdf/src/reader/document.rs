@@ -595,17 +595,24 @@ impl<'a> Document<'a> {
                 continue;
             };
             let mut inherited = inherited;
-            if let Some(resources) = dict.get("Resources") {
-                Rc::make_mut(&mut inherited).resources = Some(resources.clone());
+            // A null value is the same as no entry, so the node keeps the
+            // value of its parent (ISO 32000-1, 7.3.9).
+            let mut own = |key| {
+                let value = dict.get(key)?;
+                let null = self.resolve(value).is_ok_and(|value| value.is_null());
+                (!null).then(|| value.clone())
+            };
+            if let Some(resources) = own("Resources") {
+                Rc::make_mut(&mut inherited).resources = Some(resources);
             }
-            if let Some(media_box) = dict.get("MediaBox") {
-                Rc::make_mut(&mut inherited).media_box = Some(media_box.clone());
+            if let Some(media_box) = own("MediaBox") {
+                Rc::make_mut(&mut inherited).media_box = Some(media_box);
             }
-            if let Some(crop_box) = dict.get("CropBox") {
-                Rc::make_mut(&mut inherited).crop_box = Some(crop_box.clone());
+            if let Some(crop_box) = own("CropBox") {
+                Rc::make_mut(&mut inherited).crop_box = Some(crop_box);
             }
-            if let Some(rotate) = dict.get("Rotate") {
-                Rc::make_mut(&mut inherited).rotate = Some(rotate.clone());
+            if let Some(rotate) = own("Rotate") {
+                Rc::make_mut(&mut inherited).rotate = Some(rotate);
             }
             let kind = dict.get("Type").and_then(Object::as_name);
             let kids = dict.get("Kids").cloned();
