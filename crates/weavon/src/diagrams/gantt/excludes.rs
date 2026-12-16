@@ -1,77 +1,133 @@
-use super::{DateOrder, parse_date, weekday_number};
+use super::{DateOrder, parse_date, weekday_number, weekday_of};
+
+const MAX_RANGES: usize = 256;
+
+/// Each stretch of days between two ranges takes at most 15 steps: 6
+/// excluded weekdays, 1 working day that jumps whole weeks, 7 more days and
+/// the jump over the next range.
+const MAX_STEPS: usize = 15 * (MAX_RANGES + 1);
+
+#[derive(Debug, Clone, Copy, Default)]
+enum Weekend {
+    Friday,
+    #[default]
+    Saturday,
+}
+
+impl Weekend {
+    fn days(self) -> [usize; 2] {
+        match self {
+            Weekend::Friday => [5, 6],
+            Weekend::Saturday => [6, 0],
+        }
+    }
+}
 
 /// The days that a task duration skips.
 #[derive(Debug, Clone, Default)]
-pub(crate) struct Excludes {
-    /// The excluded weekdays, 0 for Sunday.
+pub(super) struct Excludes {
     weekdays: [bool; 7],
-    /// The excluded calendar days.
-    days: std::collections::HashSet<i64>,
+    weekends: bool,
+    weekend: Weekend,
+    /// Sorted day ranges, both ends included, with a day or more between
+    /// two ranges.
+    ranges: Vec<(i64, i64)>,
 }
 
 impl Excludes {
-    /// Reads one `excludes` or `weekend` list: a weekday name, `weekends`,
-    /// `weekdays`, a date, or `DATE to DATE`.
-    pub(crate) fn add(&mut self, text: &str, order: DateOrder) -> crate::StrResult<()> {
-        for item in text.split(',') {
-            let item = item.trim();
-            if item.is_empty() {
-                continue;
-            }
-            if let Some((start, end)) = item.split_once(" to ") {
-                let (Some(start), Some(end)) = (parse_date(start, order)?, parse_date(end, order)?)
-                else {
-                    continue;
-                };
-                for day in start as i64..=end as i64 {
-                    self.days.insert(day);
-                }
-                continue;
-            }
-            match item.to_ascii_lowercase().as_str() {
-                "weekends" => {
-                    self.weekdays[0] = true;
-                    self.weekdays[6] = true;
-                }
-                "weekdays" => {
-                    for day in 1..=5 {
-                        self.weekdays[day] = true;
+    /// Reads one `excludes` list: weekday names, `weekends`, dates, and
+    /// `DATE to DATE` ranges.
+    pub(super) fn add(&mut self, text: &str, order: DateOrder) -> crate::StrResult<()> {
+        for item in text.split(',').map(str::trim) {
+            if item.eq_ignore_ascii_case("weekends") {
+                self.weekends = true;
+            } else if let Some(weekday) = weekday_number(item) {
+                self.weekdays[weekday] = true;
+            } else if let Some((first, last)) = item.split_once(" to ") {
+                if let (Some(first), Some(last)) =
+                    (parse_date(first, order)?, parse_date(last, order)?)
+                {
+                    if last < first {
+                        return Err(
+                            format!("the excluded range '{item}' ends before it starts").into()
+                        );
                     }
+                    self.exclude(first, last)?;
                 }
-                word => {
-                    if let Some(day) = weekday_number(word) {
-                        self.weekdays[day] = true;
-                    } else if let Some(day) = parse_date(item, order)? {
-                        self.days.insert(day as i64);
-                    }
-                }
+            } else if let Some(day) = parse_date(item, order)? {
+                self.exclude(day, day)?;
             }
         }
         Ok(())
     }
 
-    /// Whether a day is skipped.
-    fn is_excluded(&self, day: i64) -> bool {
-        self.days.contains(&day) || self.weekdays[(day + 4).rem_euclid(7) as usize]
+    pub(super) fn set_weekend(&mut self, text: &str) -> crate::StrResult<()> {
+        self.weekend = if text.eq_ignore_ascii_case("friday") {
+            Weekend::Friday
+        } else if text.eq_ignore_ascii_case("saturday") {
+            Weekend::Saturday
+        } else {
+            return Err(format!("the weekend '{text}' is not friday or saturday").into());
+        };
+        Ok(())
     }
 
-    /// Returns the day after `duration` working days from `start`.
-    pub(crate) fn advance(&self, start: f64, duration: f64) -> f64 {
-        if self.weekdays.iter().all(|&on| !on) && self.days.is_empty() {
+    fn exclude(&mut self, first: f64, last: f64) -> crate::StrResult<()> {
+        let (first, last) = (first.floor() as i64, last.floor() as i64);
+        let start = self.ranges.partition_point(|&(_, end)| end + 1 < first);
+        let touching = self.ranges[start..].partition_point(|&(begin, _)| begin <= last + 1);
+        if touching == 0 && self.ranges.len() >= MAX_RANGES {
+            return Err(format!(
+                "the Gantt chart excludes more than {MAX_RANGES} separate dates and date ranges"
+            )
+            .into());
+        }
+        let merged = self
+            .ranges
+            .drain(start..start + touching)
+            .fold((first, last), |(first, last), (begin, end)| {
+                (first.min(begin), last.max(end))
+            });
+        self.ranges.insert(start, merged);
+        Ok(())
+    }
+
+    fn skips_weekday(&self, weekday: usize) -> bool {
+        self.weekdays[weekday] || (self.weekends && self.weekend.days().contains(&weekday))
+    }
+
+    /// Returns the end of a task that starts at `start` and works for
+    /// `duration` days. Each skipped day moves the end one day later.
+    pub(super) fn advance(&self, start: f64, duration: f64) -> f64 {
+        let working_days = (0..7).filter(|&day| !self.skips_weekday(day)).count();
+        if working_days == 0 || (working_days == 7 && self.ranges.is_empty()) {
             return start + duration;
         }
-        let mut day = start;
-        let mut left = duration;
-        // A calendar with no working day would never end.
-        for _ in 0..100_000 {
-            if left <= 0.0 {
-                break;
-            }
-            day += 1.0;
-            if !self.is_excluded(day as i64) {
-                left -= 1.0;
+        let week = working_days as f64;
+        let (mut time, mut left) = (start, duration);
+        for _ in 0..MAX_STEPS {
+            let day = time.floor() as i64;
+            let next = self
+                .ranges
+                .get(self.ranges.partition_point(|&(_, end)| end < day))
+                .copied();
+            let rest_of_day = (day + 1) as f64 - time;
+            if let Some((first, last)) = next
+                && first <= day
+            {
+                time = (last + 1) as f64;
+            } else if self.skips_weekday(weekday_of(day)) {
+                time = (day + 1) as f64;
+            } else if left <= rest_of_day {
+                return time + left;
+            } else {
+                left -= rest_of_day;
+                let free_weeks = next.map_or(i64::MAX, |(first, _)| (first - day - 1) / 7);
+                let weeks = free_weeks.min((left / week).ceil() as i64 - 1);
+                time = (day + 1 + 7 * weeks) as f64;
+                left -= week * weeks as f64;
             }
         }
-        day
+        time + left
     }
 }

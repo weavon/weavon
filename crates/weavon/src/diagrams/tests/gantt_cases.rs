@@ -46,24 +46,6 @@ gantt
     );
 }
 
-#[test]
-fn gantt_excludes_skip_days_in_a_duration() {
-    let mut excludes = gantt::Excludes::default();
-    // 1970-01-01 was a Thursday.
-    excludes.add("weekends", gantt::DateOrder::Ymd).unwrap();
-    // Five working days from Thursday: Friday, then Monday to Thursday.
-    assert_eq!(excludes.advance(0.0, 5.0), 7.0);
-    // One excluded Friday adds one more day.
-    excludes.add("1970-01-02", gantt::DateOrder::Ymd).unwrap();
-    assert_eq!(excludes.advance(0.0, 5.0), 8.0);
-
-    let svg = render(
-        "mermaid",
-        "gantt\n dateFormat YYYY-MM-DD\n excludes weekends\n A : 2024-01-05, 2d\n",
-    );
-    assert_svg(&svg);
-}
-
 fn gantt(lines: &str) -> String {
     render(
         "mermaid",
@@ -88,8 +70,16 @@ fn gantt_error(lines: &str) -> String {
 
 #[test]
 fn gantt_excluded_days_move_the_end_of_a_duration() {
-    // 2024-01-05 is a Friday.
+    // 1970-01-01 is a Thursday and 2024-01-05 is a Friday.
     for (excluded, dated) in [
+        (
+            "  excludes weekends\n  A : 1970-01-01, 5d\n",
+            "  A : 1970-01-01, 1970-01-08\n",
+        ),
+        (
+            "  excludes weekends, 1970-01-02\n  A : 1970-01-01, 5d\n",
+            "  A : 1970-01-01, 1970-01-09\n",
+        ),
         (
             "  excludes weekends\n  A : 2024-01-05, 1d\n",
             "  A : 2024-01-05, 2024-01-06\n",

@@ -12,7 +12,7 @@ use super::theme::Theme;
 
 mod excludes;
 mod ticks;
-pub(crate) use excludes::Excludes;
+use excludes::Excludes;
 use ticks::{TickInterval, parse_tick_interval, tick_days};
 
 const ROW_H: f64 = 28.0;
@@ -48,7 +48,7 @@ struct Task {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum DateOrder {
+enum DateOrder {
     Ymd,
     Dmy,
     Mdy,
@@ -134,8 +134,12 @@ pub(crate) fn render_gantt(
                     .ok_or_else(|| fail(format!("unknown weekday '{rest}'").into()))?;
                 continue;
             }
-            "excludes" | "weekend" => {
+            "excludes" => {
                 excludes.add(rest, date_order).map_err(fail)?;
+                continue;
+            }
+            "weekend" => {
+                excludes.set_weekend(rest).map_err(fail)?;
                 continue;
             }
             "todayMarker" | "accTitle" | "accDescr" | "click" => continue,
@@ -500,6 +504,10 @@ fn weekday_number(name: &str) -> Option<usize> {
         .position(|day| day.eq_ignore_ascii_case(name))
 }
 
+fn weekday_of(days: i64) -> usize {
+    ((days.rem_euclid(7) + EPOCH_WEEKDAY) % 7) as usize
+}
+
 const MIDNIGHT: &str = "12:00:00 AM";
 
 fn month_name(month: u32) -> &'static str {
@@ -544,7 +552,7 @@ fn format_tick_day(day: f64, is_calendar: bool, axis_format: Option<&str>) -> St
 
 pub(crate) fn format_axis_day(format: &str, days: i64) -> String {
     let (year, month, day) = civil_from_days(days);
-    let weekday = (days + EPOCH_WEEKDAY).rem_euclid(7) as usize;
+    let weekday = weekday_of(days);
     let monday_weekday = (weekday + 6) % 7;
     let day_of_year = days - days_from_civil(year, 1, 1) + 1;
     let mut out = String::with_capacity(format.len() + 8);
