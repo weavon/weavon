@@ -3,7 +3,7 @@
 
 const CODEPAGE_UTF8: u32 = 65_001;
 
-/// The characters of Windows-1252 at 0x80 to 0x9F. The five bytes that
+/// The characters of Windows-1252 at 0x80 to 0x9F. The bytes that
 /// Windows-1252 leaves undefined keep their Latin-1 control character.
 const CP1252_HIGH: [char; 32] = [
     '\u{20AC}', '\u{81}', '\u{201A}', '\u{192}', '\u{201E}', '\u{2026}', '\u{2020}', '\u{2021}',

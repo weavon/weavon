@@ -11,6 +11,7 @@
 use std::collections::BTreeMap;
 
 use weavon_archive::cfb::{CfbArchive, CfbEntry, CfbEntryKind, CfbError, CfbLimits};
+use weavon_core::Limits;
 use weavon_core::byte_source::ByteSource;
 
 use crate::mapi::{self, Properties, id, kind};
@@ -23,8 +24,8 @@ const PROPERTIES: &str = "__properties_version1.0";
 const VALUE_PREFIX: &str = "__substg1.0_";
 const RECIPIENT_PREFIX: &str = "__recip_version1.0_#";
 const ATTACHMENT_PREFIX: &str = "__attach_version1.0_#";
-/// The header of the property stream is 32 bytes for the message, and 8
-/// bytes for a recipient or an attachment (MS-OXMSG section 2.4.1).
+/// The header sizes of the property stream, for the message and for a
+/// recipient or an attachment (MS-OXMSG section 2.4.1).
 const MESSAGE_HEADER: usize = 32;
 const CHILD_HEADER: usize = 8;
 const PROPERTY_ENTRY: usize = 16;
@@ -34,15 +35,14 @@ const MAX_ENTRIES: usize = 1_024;
 
 fn limits() -> CfbLimits {
     CfbLimits {
-        max_input_bytes: MAX_MSG_BYTES,
         max_entries: MAX_ENTRIES,
         max_depth: 8,
         max_stream_bytes: MAX_VALUE_BYTES,
         max_total_bytes: MAX_MSG_BYTES,
-        // A FAT sector of 512 bytes maps 64 KiB, and a mini FAT sector of
-        // 512 bytes maps 8 KiB.
-        max_fat_sectors: (MAX_MSG_BYTES >> 16) as usize + 1,
-        max_mini_fat_sectors: (MAX_MSG_BYTES >> 13) as usize + 1,
+        ..CfbLimits::from_limits(&Limits {
+            max_input_size: MAX_MSG_BYTES,
+            ..Limits::default()
+        })
     }
 }
 

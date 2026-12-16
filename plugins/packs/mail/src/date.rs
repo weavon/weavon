@@ -1,4 +1,4 @@
-//! Dates of the three message formats as ISO 8601 text.
+//! Dates of the message formats as ISO 8601 text.
 //!
 //! - A Windows FILETIME (`.msg`, TNEF properties) is UTC, as in `2024-03-05T14:30:00Z`.
 //! - A TNEF date record has no time zone, as in `2024-03-05T14:30:00`.

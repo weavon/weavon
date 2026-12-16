@@ -53,23 +53,25 @@ The descriptor does not claim the extension `dat`, because many other files use 
 
 ### Caps
 
-| Cap | Value |
+An input that passes a cap ends with the failure `Limit`. The constants are in `mail/src/lib.rs` unless the table names a different file.
+
+| Cap | Constant |
 | --- | --- |
-| `.msg` file | 64 MiB, 1,024 directory entries |
-| One `.msg` stream or TNEF value | 4 MiB |
-| One RFC 5322 message | 8 MiB |
-| Messages in an mbox file or a tar archive | 10,000 |
-| Attachments of one message | 1,024 |
-| Recipients of one message | 2,048 |
-| TNEF attribute records | 65,536 |
+| Size of a `.msg` file | `MAX_MSG_BYTES` |
+| Directory entries of a `.msg` file | `MAX_ENTRIES` in `mail/src/msg.rs` |
+| One `.msg` stream or TNEF value | `MAX_VALUE_BYTES` |
+| One RFC 5322 message | `MAX_MESSAGE_BYTES` |
+| Messages in an mbox file or a tar archive | `MAX_MESSAGES` |
+| Attachments of one message | `MAX_ATTACHMENTS` |
+| Recipients of one message | `MAX_RECIPIENTS` |
+| TNEF attribute records | `MAX_RECORDS` in `mail/src/tnef.rs` |
 
 ### Fuel
 
-The host gives a plugin 50,000,000 fuel units by default and 25,000,000 in a sandboxed run. These numbers are from the release module.
+The host gives each run a fuel budget. `PluginLimits::restricted()` gives a smaller budget than the default. A run that uses all of its fuel ends with `PluginError::OutOfFuel`.
 
-- A `.msg` file uses fuel that grows with the square of its attachments. `CfbArchive::read_stream` finds each stream with a search from the start of the directory. A `.msg` file with 10 attachments uses about 10.8 million units, and a file with 20 attachments uses about 34.2 million.
-- A plain text body uses about 280 units for each byte. Most of this fuel writes the Pandoc JSON, which is about 7 bytes for each byte of text.
-- A base64 attachment uses about 118 units for each byte, because `weavon_archive::message` decodes each part.
+- A `.msg` file uses fuel that grows with the square of its attachment count. `CfbArchive::read_stream` finds each stream with a search from the start of the directory.
+- The other formats use fuel in proportion to the input size. For a text body, most of the fuel writes the Pandoc JSON. For a base64 attachment, most of the fuel decodes the part in `weavon_archive::message`.
 
 ### Not read
 

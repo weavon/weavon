@@ -249,9 +249,9 @@ impl Input {
     }
 }
 
-/// The output of the plugin. It keeps up to 32 KiB and gives them to the
-/// host in one `write` call. The entry wrapper sends the rest when the
-/// entry succeeds, and drops it when the entry fails.
+/// The output of the plugin. It keeps up to `OUTPUT_BUFFER` bytes and gives
+/// them to the host in one `write` call. The entry wrapper sends the rest
+/// when the entry succeeds, and drops it when the entry fails.
 #[derive(Debug, Default)]
 pub struct Output {
     buffer: Vec<u8>,
