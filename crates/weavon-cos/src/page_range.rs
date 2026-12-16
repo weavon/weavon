@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::fmt;
 use std::num::NonZeroUsize;
 use std::str::FromStr;
@@ -151,7 +152,7 @@ impl PageRange {
         if count == 0 {
             return Err(PageRangeError::Empty);
         }
-        let mut seen = vec![false; count];
+        let mut seen = BTreeSet::new();
         let mut indexes = Vec::new();
         for span in &self.0 {
             let last = span.last.map_or(count, NonZeroUsize::get);
@@ -161,9 +162,8 @@ impl PageRange {
             }
             for page in span.first.get()..=last {
                 let index = page - 1;
-                match seen.get_mut(index) {
-                    Some(slot) if !*slot => *slot = true,
-                    _ => return Err(PageRangeError::Duplicate(page)),
+                if !seen.insert(index) {
+                    return Err(PageRangeError::Duplicate(page));
                 }
                 indexes.push(index);
             }
