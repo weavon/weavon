@@ -50,6 +50,9 @@ weavon-office = { workspace = true, optional = true }
 weavon-yaml = { workspace = true, optional = true }
 weavon-pdf = { workspace = true, optional = true }
 
+[build-dependencies]
+weavon-buildutil.workspace = true
+
 [dev-dependencies]
 serde_json = { workspace = true }
 

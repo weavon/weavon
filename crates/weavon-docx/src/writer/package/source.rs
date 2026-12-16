@@ -859,9 +859,8 @@ fn write_package(
                 "DOCX archive entry limit exceeded.",
             ));
         }
-        context.check_deadline()?;
         writer
-            .write_deflated_with_time(name, bytes, Some(stamp))
+            .write_deflated_checked(name, bytes, Some(stamp), || context.check_deadline())?
             .map_err(zip_error)?;
     }
     let bytes = writer.finish().map_err(zip_error)?;

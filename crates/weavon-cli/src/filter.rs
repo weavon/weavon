@@ -221,6 +221,10 @@ fn on_path(name: &str, context: &mut Context) -> bool {
 const NOT_EXECUTABLE_FORMAT: i32 = 8;
 
 /// Runs the JSON filter `path` on the document with the given arguments.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a filter gets the document, its options, the API version, the dependency record and the context"
+)]
 pub(crate) fn run(
     path: &str,
     doc: &Pandoc,
@@ -228,6 +232,7 @@ pub(crate) fn run(
     data_dir: &str,
     reader_options: &ReaderOptions,
     filter_api: FilterApiVersion,
+    depfile: Option<&crate::convert::Depfile>,
     context: &mut Context,
 ) -> Result<Pandoc> {
     let Some(found) = find(path, data_dir, context) else {
@@ -318,6 +323,9 @@ pub(crate) fn run(
         context,
         LogMessage::FilterCompleted(label.into(), milliseconds),
     );
+    if let Some(depfile) = depfile {
+        depfile.record(&found.file);
+    }
     Ok(doc)
 }
 

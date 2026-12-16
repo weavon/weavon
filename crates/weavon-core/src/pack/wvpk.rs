@@ -1,4 +1,4 @@
-use std::io::{self, Write};
+use std::io::Write;
 
 use super::ed25519::{SIGNATURE_LEN, Signature, SigningKey};
 use super::fields;
@@ -154,7 +154,7 @@ pub fn verify_pack(
     )?;
 
     let mut buffer = vec![0u8; READ_CHUNK];
-    let pack_sha256 = hash_and_copy_range(source, 0, pack_size, &mut buffer, &mut io::sink())?;
+    let pack_sha256 = hash_range(source, 0, pack_size, &mut buffer, None)?;
     index.check_pack_revocation(&pack_sha256)?;
     if let Some(entry) = expected {
         if entry.size != pack_size {
@@ -202,9 +202,7 @@ pub fn verify_pack(
     manifest.check_files_cover_payload_once(payload_start, pack_size)?;
 
     for file in &manifest.files {
-        if hash_and_copy_range(source, file.offset, file.size, &mut buffer, &mut io::sink())?
-            != file.sha256
-        {
+        if hash_range(source, file.offset, file.size, &mut buffer, None)? != file.sha256 {
             return Err(PackError::FileHashMismatch(file.path.clone()));
         }
     }
@@ -264,12 +262,12 @@ fn check_totals(manifest: &PackManifest, limits: &PackLimits) -> Result<(), Pack
     Ok(())
 }
 
-fn hash_and_copy_range(
+fn hash_range(
     source: &dyn ByteSource,
     start: u64,
     len: u64,
     buffer: &mut [u8],
-    out: &mut dyn Write,
+    mut copy_to: Option<&mut dyn Write>,
 ) -> Result<Sha256Digest, PackError> {
     let mut hasher = Sha256Hasher::new();
     let mut offset = start;
@@ -279,7 +277,9 @@ fn hash_and_copy_range(
         let piece = &mut buffer[..take];
         source.read_exact_at(offset, piece)?;
         hasher.update(piece);
-        out.write_all(piece)?;
+        if let Some(out) = copy_to.as_deref_mut() {
+            out.write_all(piece)?;
+        }
         offset += take as u64;
         left -= take as u64;
     }
@@ -389,8 +389,7 @@ impl<'a> PackBuilder<'a> {
         let mut buffer = vec![0u8; READ_CHUNK];
         for (entry, file) in manifest.files.iter_mut().zip(&self.files) {
             entry.size = file.source.len();
-            entry.sha256 =
-                hash_and_copy_range(file.source, 0, entry.size, &mut buffer, &mut io::sink())?;
+            entry.sha256 = hash_range(file.source, 0, entry.size, &mut buffer, None)?;
         }
         let (json, payload_start) = place_files(&mut manifest)?;
         let pack_size = manifest
@@ -407,7 +406,8 @@ impl<'a> PackBuilder<'a> {
         out.write_all(json.as_bytes())?;
         out.write_all(&signature.to_bytes())?;
         for (entry, file) in manifest.files.iter().zip(&self.files) {
-            if hash_and_copy_range(file.source, 0, entry.size, &mut buffer, out)? != entry.sha256 {
+            if hash_range(file.source, 0, entry.size, &mut buffer, Some(&mut *out))? != entry.sha256
+            {
                 return Err(PackError::FileHashMismatch(entry.path.clone()));
             }
         }

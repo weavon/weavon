@@ -33,7 +33,14 @@ enum Event {
         text: String,
         stroke: Stroke,
         head: Option<Marker>,
+        /// `Some(true)` starts an activation at the target, `Some(false)`
+        /// ends the innermost one.
+        activation: Option<bool>,
     },
+    /// Starts an activation bar at the participant.
+    Activate(usize),
+    /// Ends the innermost activation bar of the participant.
+    Deactivate(usize),
     Note {
         side: NoteSide,
         first: usize,
@@ -48,6 +55,16 @@ enum Event {
         text: String,
     },
     FrameEnd,
+    BoxStart {
+        title: String,
+        color: Option<String>,
+    },
+    BoxEnd,
+}
+
+struct Numbering {
+    next: usize,
+    step: usize,
 }
 
 /// The arrows, the longest first: text bytes, len, stroke and head.
@@ -65,6 +82,7 @@ const ARROWS: &[([u8; 4], u8, Stroke, Option<Marker>)] = &[
 const FRAMES: &str = "alt opt loop par critical break rect";
 
 struct Diagram {
+    title: Option<String>,
     participants: Vec<Participant>,
     ids: HashMap<String, usize>,
     events: Vec<Event>,
@@ -110,13 +128,14 @@ pub(crate) fn render_sequence(
 ) -> crate::StrResult<String> {
     let max_edges = limits.max_edges;
     let mut diagram = Diagram {
+        title: None,
         participants: Vec::new(),
         ids: HashMap::new(),
         events: Vec::new(),
         max_nodes: limits.max_nodes,
     };
-    let mut autonumber = false;
-    let mut number = 0usize;
+    let mut autonumber: Option<Numbering> = None;
+    let mut paused: Option<Numbering> = None;
     let mut frames = 0usize;
     // `true` for a frame, `false` for a `box` that `end` also closes.
     let mut open: Vec<bool> = Vec::new();
@@ -128,9 +147,45 @@ pub(crate) fn render_sequence(
             None => (line, ""),
         };
         match first {
-            "" | "title" | "activate" | "deactivate" | "accTitle" | "accDescr" | "links"
-            | "link" | "create" | "destroy" => {}
-            "autonumber" => autonumber = true,
+            "" | "accTitle" | "accDescr" | "links" | "link" | "create" | "destroy" => {}
+            "title" => {
+                if !rest.is_empty() {
+                    check_label(rest).map_err(fail)?;
+                    diagram.title = Some(rest.to_owned());
+                }
+            }
+            "activate" | "deactivate" => {
+                let index = diagram.participant(rest).map_err(fail)?;
+                diagram.events.push(if first == "activate" {
+                    Event::Activate(index)
+                } else {
+                    Event::Deactivate(index)
+                });
+            }
+            "autonumber" => {
+                let mut words = rest.split_whitespace();
+                match words.next() {
+                    Some("off" | "stop") => {
+                        if let Some(state) = autonumber.take() {
+                            paused = Some(state);
+                        }
+                    }
+                    Some("resume") => {
+                        if autonumber.is_none() {
+                            autonumber = paused.take();
+                        }
+                    }
+                    Some(first) => {
+                        autonumber = Some(Numbering {
+                            next: first.parse().unwrap_or(1),
+                            step: words.next().and_then(|w| w.parse().ok()).unwrap_or(1),
+                        });
+                    }
+                    None => {
+                        autonumber.get_or_insert(Numbering { next: 1, step: 1 });
+                    }
+                }
+            }
             "participant" | "actor" => {
                 let (id, label) = match rest.split_once(" as ") {
                     Some((id, label)) => (id.trim(), Some(label.trim())),
@@ -151,10 +206,15 @@ pub(crate) fn render_sequence(
                     ).into()));
                 }
                 open.push(false);
+                let (color, title) = split_box_header(rest);
+                diagram.events.push(Event::BoxStart {
+                    title: title.to_owned(),
+                    color,
+                });
             }
             "end" => match open.pop() {
                 Some(true) => diagram.events.push(Event::FrameEnd),
-                Some(false) => {}
+                Some(false) => diagram.events.push(Event::BoxEnd),
                 None => return Err(fail("'end' without a frame".into())),
             },
             "else" | "and" => {
@@ -179,10 +239,9 @@ pub(crate) fn render_sequence(
                     ).into()));
                 }
                 open.push(true);
-                let text = if word == "rect" { "" } else { rest };
                 diagram.events.push(Event::FrameStart {
                     kind: word.to_owned(),
-                    text: text.to_owned(),
+                    text: rest.to_owned(),
                 });
             }
             word if word.eq_ignore_ascii_case("note") => {
@@ -191,9 +250,11 @@ pub(crate) fn render_sequence(
             }
             _ => {
                 let mut event = parse_message(&mut diagram, line).map_err(fail)?;
-                if autonumber && let Event::Message { text, .. } = &mut event {
-                    number += 1;
-                    *text = format!("{number}. {text}");
+                if let Some(Numbering { next, step }) = autonumber.as_mut()
+                    && let Event::Message { text, .. } = &mut event
+                {
+                    *text = format!("{next}. {text}");
+                    *next = next.saturating_add(*step);
                 }
                 diagram.events.push(event);
             }
@@ -219,7 +280,8 @@ pub(crate) fn render_sequence(
             | Event::Note { text, .. }
             | Event::FrameStart { text, .. }
             | Event::FrameElse { text } => check_label(text)?,
-            Event::FrameEnd => {}
+            Event::BoxStart { title, .. } => check_label(title)?,
+            Event::Activate(_) | Event::Deactivate(_) | Event::BoxEnd | Event::FrameEnd => {}
         }
     }
     layout(&diagram, ids, theme)
@@ -264,25 +326,33 @@ fn parse_message(diagram: &mut Diagram, line: &str) -> crate::StrResult<Event> {
         if c != '-' || index == 0 {
             return None;
         }
-        ARROWS
-            .iter()
-            .find(|(arrow, len, _, _)| {
-                head.get(index..)
-                    .is_some_and(|s| s.as_bytes().starts_with(&arrow[..usize::from(*len)]))
-            })
-            .map(|&(_, len, stroke, marker)| (index, (usize::from(len), stroke, marker)))
+        let rest = head.get(index..)?;
+        ARROWS.iter().find_map(|&(arrow, len, stroke, marker)| {
+            let arrow = std::str::from_utf8(&arrow[..usize::from(len)]).ok()?;
+            if rest.starts_with(arrow) {
+                Some((index, (usize::from(len), stroke, marker)))
+            } else {
+                // An activation sign takes the place of the trailing space:
+                // `A->>+B` and `A-->>-B`.
+                let trimmed = arrow.trim_end();
+                (rest.starts_with(trimmed)
+                    && matches!(rest.as_bytes().get(trimmed.len()), Some(b'+' | b'-')))
+                .then_some((index, (trimmed.len(), stroke, marker)))
+            }
+        })
     });
     let Some((index, (arrow_len, stroke, marker))) = found else {
         let shown: String = line.chars().take(24).collect();
         return Err(format!("cannot read the statement '{shown}'").into());
     };
     let from = diagram.participant(head.get(..index).unwrap_or(""))?;
-    let target = head
-        .get(index + arrow_len..)
-        .unwrap_or("")
-        .trim()
-        .trim_start_matches(['+', '-'])
-        .trim();
+    let raw_target = head.get(index + arrow_len..).unwrap_or("").trim();
+    let activation = match raw_target.as_bytes().first() {
+        Some(b'+') => Some(true),
+        Some(b'-') => Some(false),
+        _ => None,
+    };
+    let target = raw_target.trim_start_matches(['+', '-']).trim();
     let to = diagram.participant(target)?;
     Ok(Event::Message {
         from,
@@ -290,6 +360,7 @@ fn parse_message(diagram: &mut Diagram, line: &str) -> crate::StrResult<Event> {
         text: text.to_owned(),
         stroke,
         head: marker,
+        activation,
     })
 }
 
@@ -305,6 +376,14 @@ struct Frame {
     depth: usize,
 }
 
+struct Band {
+    start: f64,
+    end: f64,
+    depth: usize,
+    title: String,
+    color: Option<String>,
+}
+
 const BOX_HEIGHT: f64 = 40.0;
 const ACTOR_HEIGHT: f64 = 52.0;
 const TOP: f64 = 0.0;
@@ -318,12 +397,46 @@ fn layout(diagram: &Diagram, ids: &str, theme: &Theme) -> crate::StrResult<Strin
         later,
         frames,
         bottom,
+        boxes,
+        activations,
     } = place_events(diagram, &xs, ids, theme);
     // Frames go first, behind the lines.
     let (left_edge, right_edge) = (
         xs.first().copied().unwrap_or(0.0) - widths.first().copied().unwrap_or(80.0) / 2.0,
         xs.last().copied().unwrap_or(0.0) + widths.last().copied().unwrap_or(80.0) / 2.0,
     );
+    for Band {
+        start,
+        end,
+        depth,
+        title,
+        color,
+    } in boxes
+    {
+        let inset = 8.0 * depth as f64;
+        let x0 = left_edge - 8.0 + inset;
+        let x1 = (right_edge + 8.0 - inset).max(x0 + 24.0);
+        let fill = color.as_deref().unwrap_or(theme.group_fill);
+        svg.rect_styled(
+            x0,
+            start,
+            x1 - x0,
+            end - start,
+            0.0,
+            fill,
+            theme.group_stroke,
+            false,
+        );
+        if !title.is_empty() {
+            svg.text(
+                x0 + 8.0,
+                start + LINE_HEIGHT / 2.0 + 2.0,
+                &[title],
+                Anchor::Start,
+                true,
+            );
+        }
+    }
     draw_frames(&mut svg, frames, left_edge, right_edge);
     // Lifelines. An actor has its name under the figure.
     for (participant, &x) in diagram.participants.iter().zip(&xs) {
@@ -334,6 +447,20 @@ fn layout(diagram: &Diagram, ids: &str, theme: &Theme) -> crate::StrResult<Strin
         };
         svg.line((x, start), (x, bottom), true);
     }
+    // Activation bars, over the lifelines and under the messages.
+    for &(participant, depth, top, end) in &activations {
+        let x = xs.get(participant).copied().unwrap_or(0.0);
+        let left = x - 4.0 + depth as f64 * 4.0;
+        svg.rect(
+            left,
+            top,
+            8.0,
+            (end - top).max(0.0),
+            0.0,
+            theme.node_fill,
+            false,
+        );
+    }
     // Participant boxes at the top and the bottom.
     for ((participant, &x), &w) in diagram.participants.iter().zip(&xs).zip(&widths) {
         for top in [TOP, bottom] {
@@ -341,7 +468,7 @@ fn layout(diagram: &Diagram, ids: &str, theme: &Theme) -> crate::StrResult<Strin
         }
     }
     svg.append(later);
-    svg.finish("Sequence diagram")
+    svg.finish_titled("Sequence diagram", diagram.title.as_deref())
 }
 
 struct Columns {
@@ -397,6 +524,9 @@ struct PlacedEvents {
     later: Svg,
     frames: Vec<Frame>,
     bottom: f64,
+    boxes: Vec<Band>,
+    /// The activation bars: participant, nesting depth, top and bottom.
+    activations: Vec<(usize, usize, f64, f64)>,
 }
 
 fn place_events(diagram: &Diagram, xs: &[f64], ids: &str, theme: &Theme) -> PlacedEvents {
@@ -404,6 +534,10 @@ fn place_events(diagram: &Diagram, xs: &[f64], ids: &str, theme: &Theme) -> Plac
     let mut frames: Vec<Frame> = Vec::new();
     let mut drawn_frames: Vec<Frame> = Vec::new();
     let mut later = Svg::new(ids, *theme);
+    let mut boxes: Vec<Band> = Vec::new();
+    let mut open_boxes: Vec<usize> = Vec::new();
+    let mut active: Vec<Vec<(f64, usize)>> = vec![Vec::new(); diagram.participants.len()];
+    let mut activations: Vec<(usize, usize, f64, f64)> = Vec::new();
     for event in &diagram.events {
         match event {
             Event::Message {
@@ -412,12 +546,20 @@ fn place_events(diagram: &Diagram, xs: &[f64], ids: &str, theme: &Theme) -> Plac
                 text,
                 stroke,
                 head,
+                activation,
             } => {
                 let lines = label_lines(text);
                 let (_, height) = label_size(&lines);
                 let text_present = !text.is_empty();
                 let label_room = if text_present { height + 4.0 } else { 4.0 };
                 y += label_room;
+                if let Some(activate) = activation {
+                    if *activate {
+                        start_activation(&mut active, *to, y);
+                    } else {
+                        end_activation(&mut active, &mut activations, *from, y);
+                    }
+                }
                 let x0 = xs.get(*from).copied().unwrap_or(0.0);
                 let x1 = xs.get(*to).copied().unwrap_or(0.0);
                 if from == to {
@@ -499,6 +641,28 @@ fn place_events(diagram: &Diagram, xs: &[f64], ids: &str, theme: &Theme) -> Plac
                 );
                 y += height + 14.0;
             }
+            Event::BoxStart { title, color } => {
+                boxes.push(Band {
+                    start: y,
+                    end: y,
+                    depth: open_boxes.len(),
+                    title: title.clone(),
+                    color: color.clone(),
+                });
+                open_boxes.push(boxes.len() - 1);
+                if !title.is_empty() {
+                    y += LINE_HEIGHT + 4.0;
+                }
+            }
+            Event::BoxEnd => {
+                if let Some(band) = open_boxes.pop().and_then(|index| boxes.get_mut(index)) {
+                    band.end = y;
+                }
+            }
+            Event::Activate(participant) => start_activation(&mut active, *participant, y),
+            Event::Deactivate(participant) => {
+                end_activation(&mut active, &mut activations, *participant, y);
+            }
             Event::FrameStart { kind, text } => {
                 frames.push(Frame {
                     kind: kind.clone(),
@@ -525,10 +689,39 @@ fn place_events(diagram: &Diagram, xs: &[f64], ids: &str, theme: &Theme) -> Plac
             }
         }
     }
+    for (participant, stack) in active.iter_mut().enumerate() {
+        while let Some((start, depth)) = stack.pop() {
+            activations.push((participant, depth, start, y));
+        }
+    }
     PlacedEvents {
         later,
         frames: drawn_frames,
         bottom: y + 8.0,
+        boxes,
+        activations,
+    }
+}
+
+/// Starts an activation bar for a participant.
+fn start_activation(active: &mut [Vec<(f64, usize)>], participant: usize, y: f64) {
+    if let Some(stack) = active.get_mut(participant) {
+        let depth = stack.len();
+        stack.push((y, depth));
+    }
+}
+
+/// Ends the innermost activation bar of a participant.
+fn end_activation(
+    active: &mut [Vec<(f64, usize)>],
+    bars: &mut Vec<(usize, usize, f64, f64)>,
+    participant: usize,
+    y: f64,
+) {
+    if let Some(stack) = active.get_mut(participant)
+        && let Some((start, depth)) = stack.pop()
+    {
+        bars.push((participant, depth, start, y));
     }
 }
 
@@ -549,15 +742,8 @@ fn draw_frames(svg: &mut Svg, mut frames: Vec<Frame>, left_edge: f64, right_edge
         // A deep frame in a narrow diagram keeps a positive width.
         let x1 = (right_edge + 12.0 - inset).max(x0 + 24.0);
         if kind == "rect" {
-            svg.rect(
-                x0,
-                *start,
-                x1 - x0,
-                end - start,
-                0.0,
-                theme.group_fill,
-                false,
-            );
+            let fill = parse_color(text).unwrap_or_else(|| theme.group_fill.to_owned());
+            svg.rect(x0, *start, x1 - x0, end - start, 0.0, &fill, false);
             continue;
         }
         svg.rect(x0, *start, x1 - x0, end - start, 0.0, "none", false);
@@ -601,6 +787,43 @@ fn draw_frames(svg: &mut Svg, mut frames: Vec<Frame>, left_edge: f64, right_edge
             }
         }
     }
+}
+
+fn split_box_header(rest: &str) -> (Option<String>, &str) {
+    let rest = rest.trim();
+    if rest.starts_with("rgb(")
+        && let Some(close) = rest.find(')')
+    {
+        let (color, title) = rest.split_at(close + 1);
+        if let Some(color) = parse_color(color) {
+            return (Some(color), title.trim());
+        }
+    }
+    let (first, title) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
+    match parse_color(first) {
+        Some(color) => (Some(color), title.trim()),
+        None => (None, rest),
+    }
+}
+
+fn parse_color(text: &str) -> Option<String> {
+    let text = text.trim();
+    if let Some(inner) = text
+        .strip_prefix("rgb(")
+        .and_then(|rest| rest.strip_suffix(')'))
+    {
+        let mut parts = inner.split(',');
+        let r: u8 = parts.next()?.trim().parse().ok()?;
+        let g: u8 = parts.next()?.trim().parse().ok()?;
+        let b: u8 = parts.next()?.trim().parse().ok()?;
+        if parts.next().is_some() {
+            return None;
+        }
+        return Some(format!("#{r:02x}{g:02x}{b:02x}"));
+    }
+    let hex = text.strip_prefix('#')?;
+    (matches!(hex.len(), 3 | 6) && hex.chars().all(|c| c.is_ascii_hexdigit()))
+        .then(|| text.to_owned())
 }
 
 fn draw_participant(svg: &mut Svg, participant: &Participant, x: f64, top: f64, width: f64) {

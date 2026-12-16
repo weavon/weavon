@@ -17,6 +17,12 @@ use worksheet::{
 
 pub(crate) struct XlsxReader;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Tables {
+    Dense,
+    Skip,
+}
+
 /// A typed cell value extracted from an `.xlsx` worksheet.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SheetValue {
@@ -97,11 +103,17 @@ impl BinaryReader for XlsxReader {
         _options: &ReaderOptions,
         context: &mut Context,
     ) -> weavon_core::Result<Pandoc> {
-        read_xlsx_inner(bytes, context).map_err(Into::into)
+        read_xlsx_inner(bytes, context, Tables::Dense).map_err(Into::into)
     }
 }
 
-fn read_xlsx_inner(bytes: &[u8], context: &mut Context) -> Result<Pandoc> {
+pub(crate) fn read_without_tables(bytes: &[u8], context: &mut Context) -> weavon_core::Result<()> {
+    read_xlsx_inner(bytes, context, Tables::Skip)
+        .map(drop)
+        .map_err(Into::into)
+}
+
+fn read_xlsx_inner(bytes: &[u8], context: &mut Context, tables: Tables) -> Result<Pandoc> {
     let mut package = Package::open(bytes, context, "XLSX")?;
     let root = package.relationships("")?;
     let workbook = match root.iter().find(|rel| rel_kind(rel, "officeDocument")) {
@@ -161,7 +173,8 @@ fn read_xlsx_inner(bytes: &[u8], context: &mut Context) -> Result<Pandoc> {
             ),
             text_inlines(sheet.attr_unqualified("name").unwrap_or_default()),
         ));
-        if let Some(data) = xml.root.child(ns, "sheetData")
+        if tables == Tables::Dense
+            && let Some(data) = xml.root.child(ns, "sheetData")
             && let Some(table) = sheet_table(
                 &package,
                 &xml.root,

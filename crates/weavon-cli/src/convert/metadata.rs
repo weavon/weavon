@@ -486,6 +486,7 @@ pub(super) fn run_citeproc(
         &settings.resource_path,
         &options,
         settings.sandbox,
+        settings.native.depfile.as_ref(),
         abbrev_name.as_deref(),
         context,
         |context, hooks| {
@@ -612,6 +613,35 @@ fn report_citeproc_style(doc: &Pandoc, settings: &Settings, context: &mut Contex
     }
 }
 
+#[cold]
+#[inline(never)]
+pub(crate) fn citation_keys(
+    meta: Meta,
+    base_dir: &str,
+    context: &mut Context,
+) -> Result<std::collections::BTreeSet<String>> {
+    let doc = Pandoc {
+        meta,
+        blocks: Vec::new(),
+    };
+    let options = metadata_options(&ReaderOptions::default(), "");
+    let resource_path = VecDeque::from([base_dir.to_owned()]);
+    let references = with_citation_hooks(
+        &resource_path,
+        &options,
+        false,
+        None,
+        None,
+        context,
+        |context, mut hooks| weavon_citeproc::filter::collect_references(context, &doc, &mut hooks),
+    )?;
+    let mut keys = std::collections::BTreeSet::new();
+    for reference in references {
+        keys.insert(reference.id);
+    }
+    Ok(keys)
+}
+
 #[cfg(feature = "lua")]
 pub(crate) fn run_lua_citeproc(
     context: &mut Context,
@@ -630,6 +660,7 @@ pub(crate) fn run_lua_citeproc(
         &resource_path,
         &options,
         bypass_sandbox,
+        None,
         abbrev_name.as_deref(),
         context,
         |context, hooks| {
@@ -651,7 +682,15 @@ pub(crate) fn with_lua_citation_hooks<T>(
         .map(ToString::to_string)
         .collect();
     let bypass_sandbox = environment.sandbox && environment.mode == weavon_lua::Mode::Full;
-    with_citation_hooks(&resource_path, &options, bypass_sandbox, None, context, run)
+    with_citation_hooks(
+        &resource_path,
+        &options,
+        bypass_sandbox,
+        None,
+        None,
+        context,
+        run,
+    )
 }
 
 #[inline(never)]
@@ -688,6 +727,7 @@ fn with_citation_hooks<T>(
     resource_path: &VecDeque<String>,
     options: &ReaderOptions,
     sandbox: bool,
+    depfile: Option<&super::Depfile>,
     abbrev_name: Option<&str>,
     context: &mut Context,
     run: impl FnOnce(&mut Context, weavon_citeproc::filter::Hooks<'_>) -> Result<T>,
@@ -700,14 +740,18 @@ fn with_citation_hooks<T>(
     };
     let saved = sandbox.then(|| context.replace_host(Box::new(weavon::NativeHost)));
     let guard = RestoreHost { context, saved };
-    run(
-        &mut *guard.context,
-        weavon_citeproc::filter::Hooks {
-            find_resource: &mut find,
-            yaml_references: &mut yaml,
-            bib_references: Some(&mut weavon_bibtex::references),
-        },
-    )
+    let mut bib = weavon_bibtex::references;
+    let hooks = weavon_citeproc::filter::Hooks {
+        find_resource: &mut find,
+        yaml_references: &mut yaml,
+        bib_references: Some(&mut bib),
+    };
+    match depfile.filter(|_| guard.saved.is_some()) {
+        Some(depfile) => guard
+            .context
+            .with_host_layer(|lent| depfile.layer(lent), |context| run(context, hooks)),
+        None => run(&mut *guard.context, hooks),
+    }
 }
 
 /// Puts the saved host back into the context when it drops, also when the
@@ -764,9 +808,15 @@ mod tests {
         let mut context = Context::new(Box::new(super::super::resources::SandboxHost::default()));
         let options = ReaderOptions::default();
         let path = VecDeque::new();
-        let seen = with_citation_hooks(&path, &options, true, None, &mut context, |context, _| {
-            Ok(context.host().is_sandboxed())
-        });
+        let seen = with_citation_hooks(
+            &path,
+            &options,
+            true,
+            None,
+            None,
+            &mut context,
+            |context, _| Ok(context.host().is_sandboxed()),
+        );
         assert!(!seen.unwrap());
         assert!(context.host().is_sandboxed());
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -774,6 +824,7 @@ mod tests {
                 &path,
                 &options,
                 true,
+                None,
                 None,
                 &mut context,
                 |_, _| -> Result<()> { panic!("citation run") },

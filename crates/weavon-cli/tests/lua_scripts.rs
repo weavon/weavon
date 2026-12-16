@@ -12,6 +12,9 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+#[cfg(unix)]
+mod tool_path;
+
 const READ_WRITE_FILTER: &str = r"function Pandoc(doc)
   local read = pandoc.read('*a* `b`', 'markdown')
   return pandoc.Pandoc{
@@ -707,13 +710,17 @@ fn latex_writer_accepts_the_lhs_alias() {
 #[test]
 fn lua_runs_a_json_filter_and_collects_bibliography_references() {
     let folder = Folder::new("filter-and-references");
-    let script = r#"function Pandoc(doc)
+    let script = format!(
+        "local sh = '{}'\n{}",
+        tool_path::sh().display(),
+        r#"function Pandoc(doc)
   local args = {'-c', 'test "$1" = marker && cat', 'filter', 'marker'}
-  doc = pandoc.utils.run_json_filter(doc, '/bin/sh', args)
+  doc = pandoc.utils.run_json_filter(doc, sh, args)
   local refs = pandoc.utils.references(doc)
   doc.blocks:insert(pandoc.Para{pandoc.Str(refs[1].id .. ': ' .. pandoc.utils.stringify(refs[1].title))})
   return doc
-end"#;
+end"#
+    );
     std::fs::write(folder.0.join("hooks.lua"), script).expect("the filter is written");
     std::fs::write(
         folder.0.join("refs.json"),
@@ -1090,8 +1097,14 @@ fn a_parallel_worker_keeps_its_working_directory_and_environment_to_itself() {
         ("a.md", "a\n"),
         ("b.md", "b\n"),
         ("f.lua", DIRECTORY_FILTER),
-        ("tag.sh", "#!/bin/sh\nprintf root${TAG_ENV}\n"),
-        ("sub/tag.sh", "#!/bin/sh\nprintf sub${TAG_ENV}\n"),
+        (
+            "tag.sh",
+            tool_path::sh_script("printf root${TAG_ENV}\n").as_str(),
+        ),
+        (
+            "sub/tag.sh",
+            tool_path::sh_script("printf sub${TAG_ENV}\n").as_str(),
+        ),
         ("sub/data.txt", "inner\n"),
     ] {
         let path = folder.0.join(file);

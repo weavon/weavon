@@ -95,6 +95,7 @@ impl StateScope {
 }
 
 struct StateDiagram {
+    title: Option<String>,
     scopes: Vec<StateScope>,
     total_nodes: usize,
     total_edges: usize,
@@ -104,6 +105,7 @@ struct StateDiagram {
 impl StateDiagram {
     fn new(limits: Limits) -> Self {
         Self {
+            title: None,
             scopes: vec![StateScope::new(Direction::TopBottom)],
             total_nodes: 0,
             total_edges: 0,
@@ -378,7 +380,7 @@ pub(crate) fn render_state(
     for ((x, y), label) in place_edge_labels(edge_labels, &node_boxes) {
         draw_edge_label(&mut svg, x, y, &label);
     }
-    svg.finish("State diagram")
+    svg.finish_titled("State diagram", diagram.title.as_deref())
 }
 
 fn parse_state_body(body: &[(usize, &str)], limits: Limits) -> crate::StrResult<StateDiagram> {
@@ -440,7 +442,15 @@ fn parse_state_body(body: &[(usize, &str)], limits: Limits) -> crate::StrResult<
                 }
                 continue;
             }
-            "title" | "accTitle" | "accDescr" | "classDef" | "class" | "style" => continue,
+            "title" => {
+                let title = line.strip_prefix("title").unwrap_or("").trim();
+                if !title.is_empty() {
+                    check_label(title).map_err(fail)?;
+                    diagram.title = Some(title.to_owned());
+                }
+                continue;
+            }
+            "accTitle" | "accDescr" | "classDef" | "class" | "style" => continue,
             word if word.eq_ignore_ascii_case("note") => {
                 let rest = line.get(word.len()..).unwrap_or("").trim();
                 let (place, text) = match rest.split_once(':') {

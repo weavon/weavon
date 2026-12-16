@@ -79,6 +79,7 @@ impl Renderer<'_> {
         let body_xml = body.into_string()?;
         fields.insert("body", Val::text(body_xml.clone()));
         fields.insert("sectpr", Val::text(section));
+        self.context.check_deadline()?;
         let mut rendered = self.render_template(&fields)?;
         if self.native && bidi {
             let abstract_title = match fields.get("abstract-title") {

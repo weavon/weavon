@@ -1,3 +1,5 @@
+#![cfg(feature = "format-markdown")]
+
 use weavon_ast::{Attr, Format, Inline, MetaValue, Row, Table};
 use weavon_core::{CompatMode, ReaderOptions, default_extensions};
 

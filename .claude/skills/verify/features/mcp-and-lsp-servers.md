@@ -4,7 +4,7 @@ Weavon exposes document tools over the Model Context Protocol (`weavon mcp`, pro
 
 ## Sub-features
 
-- `mcp-stdio` completes JSON-RPC `initialize`, lists all 8 tools (`convert`, `extract`, `chunk`, `diff`, `lint`, `inspect`, `fmt`, `resolve_citations`), and executes `convert` and `lint` inside `--sandbox`.
+- `mcp-stdio` completes JSON-RPC `initialize`, lists the 6 tools (`find`, `inspect`, `read`, `edit`, `check`, `convert`), and executes `convert` and the unlisted `lint` inside `--sandbox`.
 - `mcp-http-auth` rejects unauthenticated requests to `/mcp` with HTTP 401 when `--token` is configured.
 - `mcp-http-session` initializes a Streamable HTTP session with `Authorization: Bearer <token>`, returns `Mcp-Session-Id`, and executes `tools/call` within that session.
 - `lsp-initialize` advertises `documentSymbolProvider`, `documentFormattingProvider`, `hoverProvider`, and other capabilities over `Content-Length` framed JSON-RPC.
