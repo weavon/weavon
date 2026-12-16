@@ -54,15 +54,14 @@ pub fn extract_pages(doc: &CosDoc<'_>, pages: &PageRange, out: &mut dyn Write) -
 /// same object numbers. The top-level outline items of the sources follow
 /// one another in the outline of the new file, and so do the form fields
 /// in its `/AcroForm` and the layers in its `/OCProperties`. The document
-/// information dictionary is that of the first source. `limits` applies to the new
-/// file and to the sum of the work for all sources, and the limits of each
-/// source apply to its reads.
+/// information dictionary is that of the first source. `limits` applies to
+/// the new file and to the sum of the work for all sources, and the limits
+/// of each source apply to its reads.
 ///
 /// # Errors
 ///
-/// [`CosError::Pages`] when the sources have no page,
-/// [`CosError::Cycle`] when an outline item occurs two times in the outline
-/// of its file, and
+/// [`CosError::Pages`] when the sources have no page, [`CosError::Cycle`]
+/// when an outline item occurs two times in the outline of its file, and
 /// the errors of [`extract_pages`].
 pub fn merge_documents(
     docs: &[&CosDoc<'_>],
