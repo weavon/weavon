@@ -4,9 +4,12 @@ use std::io::Write;
 use weavon_core::shared::Sha256Hasher;
 
 use crate::content::{self, Item};
+use crate::cursor::read_range;
 use crate::doc::CosDoc;
-use crate::error::{Result, skip_damage};
+use crate::error::{CosError, Result, skip_damage};
 use crate::filters::flate_encode;
+use crate::forms::{FieldTree, has_signature, strip_signatures};
+use crate::limits::Limit;
 use crate::object::{Dict, Name, ObjRef, Object};
 use crate::output::Layout;
 use crate::overlay::{Data, Node, Overlay, Rewrite, Stream, collect_refs};
@@ -25,6 +28,10 @@ pub struct OptimizeOptions {
     pub strip_metadata: bool,
     /// Removes the resources that no content stream of a page names.
     pub remove_unused_resources: bool,
+    /// Removes each signature and the `/Perms` of the catalog. A new file
+    /// breaks each signature of the source, so without this option an
+    /// optimize refuses a signed or certified document.
+    pub strip_signatures: bool,
 }
 
 /// The counts of one [`optimize_pdf`] run.
@@ -64,6 +71,13 @@ const NEVER_MERGED_TYPES: [&[u8]; 13] = [
 
 const NEVER_MERGED_KEYS: [&[u8]; 4] = [b"Parent", b"Kids", b"P", b"FT"];
 
+/// The color spaces that a page uses with no name in its content (ISO
+/// 32000-1, 8.6.5.6).
+const DEFAULT_COLOR_SPACES: [&[u8]; 3] = [b"DefaultGray", b"DefaultRGB", b"DefaultCMYK"];
+
+/// The part of a stream that one read takes.
+const CHUNK: usize = 1 << 20;
+
 /// The resource categories that a content stream names (ISO 32000-1,
 /// Table 33).
 const CATEGORIES: [&[u8]; 7] = [
@@ -89,16 +103,28 @@ const CATEGORIES: [&[u8]; 7] = [
 ///
 /// # Errors
 ///
-/// [`CosError::Limit`](crate::CosError::Limit) when the new file passes
+/// [`CosError::Invalid`] for a signed or certified document without
+/// [`OptimizeOptions::strip_signatures`], with no output.
+/// [`CosError::Limit`] when the new file passes
 /// [`CosLimits::max_objects`](crate::CosLimits::max_objects) or
-/// [`CosLimits::max_output_len`](crate::CosLimits::max_output_len), with
-/// no output. The errors of a read of an object that the catalog reaches.
+/// [`CosLimits::max_output_len`](crate::CosLimits::max_output_len), or when
+/// the content streams of a page pass
+/// [`CosLimits::max_decoded_len`](crate::CosLimits::max_decoded_len)
+/// together, with no output. The errors of a read of an object that the
+/// catalog reaches.
 pub fn optimize_pdf(
     doc: &CosDoc<'_>,
     options: &OptimizeOptions,
     out: &mut dyn Write,
 ) -> Result<OptimizeStats> {
     let mut overlay = Overlay::new(doc);
+    if options.strip_signatures {
+        strip_signatures(&mut overlay)?;
+    } else if has_signature(&overlay, FieldTree::read(&overlay)?.as_ref())? {
+        return Err(CosError::Invalid(
+            "an optimize breaks the signature of the document",
+        ));
+    }
     if options.strip_metadata {
         strip_metadata(&mut overlay)?;
     }
@@ -216,7 +242,9 @@ fn remove_unused_resources(overlay: &mut Overlay<'_, '_>) -> Result<()> {
             };
             let mut kept = Dict::new();
             for (name, value) in named.iter() {
-                if used.contains(&(category.to_vec(), name.as_bytes().to_vec())) {
+                let implicit =
+                    category == b"ColorSpace" && DEFAULT_COLOR_SPACES.contains(&name.as_bytes());
+                if implicit || used.contains(&(category.to_vec(), name.as_bytes().to_vec())) {
                     kept.insert(name.clone(), value.clone());
                 }
             }
@@ -280,39 +308,49 @@ fn shared_by_pages_only(
     Ok(shared)
 }
 
+/// Returns the resource names that the content of a page uses. The streams
+/// of a `/Contents` array split the content at any token boundary, so they
+/// are read as one (ISO 32000-1, 7.8.2).
 fn used_names(overlay: &Overlay<'_, '_>, contents: Option<&Object>) -> Result<Used> {
-    let mut used = BTreeSet::new();
+    let mut data = Vec::new();
     for r in content_refs(overlay, contents)? {
         overlay.limits().check()?;
         let Some((_, stream)) = overlay.stream(Some(&Object::Ref(r)))? else {
             return Ok(Used::All);
         };
-        let Some(data) = skip_damage(overlay.decode(&stream))? else {
+        let Some(part) = skip_damage(overlay.decode(&stream))? else {
             return Ok(Used::All);
         };
-        let Some(items) = skip_damage(content::parse(&data, overlay.limits()))? else {
-            return Ok(Used::All);
+        let len = data.len() as u64 + part.len() as u64 + 1;
+        if len > overlay.limits().max_decoded_len {
+            return Err(CosError::Limit(Limit::DecodedLen));
+        }
+        data.extend_from_slice(&part);
+        data.push(b'\n');
+    }
+    let Some(items) = skip_damage(content::parse(&data, overlay.limits()))? else {
+        return Ok(Used::All);
+    };
+    let mut used = BTreeSet::new();
+    for item in &items {
+        let (category, name): (&[u8], Option<&Object>) = match item {
+            Item::Op { operands, operator } => match operator.as_slice() {
+                b"Tf" => (b"Font", operands.first()),
+                b"Do" => (b"XObject", operands.first()),
+                b"gs" => (b"ExtGState", operands.first()),
+                b"cs" | b"CS" => (b"ColorSpace", operands.first()),
+                b"scn" | b"SCN" => (b"Pattern", operands.last()),
+                b"sh" => (b"Shading", operands.first()),
+                b"BDC" | b"DP" => (b"Properties", operands.get(1)),
+                _ => continue,
+            },
+            Item::Image { dict, .. } => (
+                b"ColorSpace",
+                dict.get(b"CS").or_else(|| dict.get(b"ColorSpace")),
+            ),
         };
-        for item in &items {
-            let (category, name): (&[u8], Option<&Object>) = match item {
-                Item::Op { operands, operator } => match operator.as_slice() {
-                    b"Tf" => (b"Font", operands.first()),
-                    b"Do" => (b"XObject", operands.first()),
-                    b"gs" => (b"ExtGState", operands.first()),
-                    b"cs" | b"CS" => (b"ColorSpace", operands.first()),
-                    b"scn" | b"SCN" => (b"Pattern", operands.last()),
-                    b"sh" => (b"Shading", operands.first()),
-                    b"BDC" | b"DP" => (b"Properties", operands.get(1)),
-                    _ => continue,
-                },
-                Item::Image { dict, .. } => (
-                    b"ColorSpace",
-                    dict.get(b"CS").or_else(|| dict.get(b"ColorSpace")),
-                ),
-            };
-            if let Some(Object::Name(name)) = name {
-                used.insert((category.to_vec(), name.as_bytes().to_vec()));
-            }
+        if let Some(Object::Name(name)) = name {
+            used.insert((category.to_vec(), name.as_bytes().to_vec()));
         }
     }
     Ok(Used::Names(used))
@@ -427,7 +465,18 @@ fn masked_digest(
             write_object(&marked(&Object::Dict(dict), children), &mut bytes);
             hasher.update(&bytes);
             hasher.update(b" data ");
-            hasher.update(&overlay.raw(stream)?);
+            match &stream.data {
+                Data::Source { offset, len } => {
+                    let mut at = 0;
+                    while at < *len {
+                        overlay.limits().check()?;
+                        let part = (*len - at).min(CHUNK as u64) as usize;
+                        hasher.update(&read_range(overlay.doc().source(), offset + at, part)?);
+                        at += part as u64;
+                    }
+                }
+                Data::Owned(data) => hasher.update(data),
+            }
         }
     }
     Ok(hasher.finish())

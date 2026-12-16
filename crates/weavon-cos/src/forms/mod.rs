@@ -410,3 +410,27 @@ pub(crate) fn has_signature(overlay: &Overlay<'_, '_>, tree: Option<&FieldTree>)
         .dict(catalog.get(b"Perms"))?
         .is_some_and(|perms| !perms.is_empty()))
 }
+
+/// Removes each signature, so that no `/ByteRange` claims the bytes of a
+/// file that changed.
+pub(crate) fn strip_signatures(overlay: &mut Overlay<'_, '_>) -> Result<()> {
+    if let Some(tree) = FieldTree::read(overlay)? {
+        for field in tree.fields.iter().filter(|field| field.signed()) {
+            let mut node = Some(field.r);
+            while let Some(r) = node {
+                overlay.limits().check()?;
+                let dict = overlay.dict(Some(&Object::Ref(r)))?.unwrap_or_default();
+                if matches!(overlay.object(dict.get(b"V"))?, Some(Object::Dict(_))) {
+                    fill::update(overlay, r, |dict| {
+                        dict.remove(b"V");
+                    })?;
+                }
+                node = tree.parents.get(&r).copied().flatten();
+            }
+        }
+    }
+    let root = overlay.root()?;
+    fill::update(overlay, root, |dict| {
+        dict.remove(b"Perms");
+    })
+}

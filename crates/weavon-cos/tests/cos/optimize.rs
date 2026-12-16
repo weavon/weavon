@@ -2,7 +2,7 @@ use weavon_core::CancelToken;
 use weavon_core::byte_source::SliceSource;
 use weavon_cos::{
     CosDoc, CosError, CosLimits, Dict, IncrementalWriter, Indirect, Limit, ObjRef, Object,
-    OptimizeOptions, OptimizeStats, PdfString, XrefKind, optimize_pdf,
+    OptimizeOptions, OptimizeStats, PdfString, XrefKind, list_form_fields, optimize_pdf,
 };
 
 use crate::common::{Counting, Pdf, contains, no_repair};
@@ -433,4 +433,19 @@ fn an_optimize_refuses_a_signed_file() {
     let error = optimize_pdf(&doc, &OptimizeOptions::default(), &mut out).unwrap_err();
     assert!(matches!(error, CosError::Invalid(_)), "{error:?}");
     assert!(out.is_empty());
+}
+
+#[test]
+fn an_optimize_that_strips_the_signatures_keeps_no_stale_signature() {
+    let mut options = OptimizeOptions::default();
+    options.strip_signatures = true;
+    let (out, _) = optimized(&signed_pdf(), &options);
+    assert!(!contains(&out, b"/ByteRange"));
+    assert!(!contains(&out, b"/Perms"));
+    let source = SliceSource(out.as_slice());
+    let doc = CosDoc::open(&source, no_repair()).unwrap();
+    let fields = list_form_fields(&doc).unwrap();
+    assert_eq!(fields.len(), 1);
+    assert_eq!(fields[0].name, "sig");
+    assert_eq!(fields[0].value, None);
 }
