@@ -2,10 +2,10 @@
 //!
 //! Supports class blocks with field and method compartments, visibility symbols
 //! (`+`, `-`, `#`, `~`), annotations (`<<interface>>`, `<<abstract>>`, etc.),
-//! generic names (`List~T~`), `namespace` groupings, `note for CLASS "text"`
-//! notes, and UML relationships: inheritance (`<|--`), realization (`<|..`),
-//! composition (`*--`), aggregation (`o--`), association (`-->`),
-//! dependency (`..>`), and labels.
+//! generic names (`List~T~`), `namespace` groupings, `note "text"` and
+//! `note for CLASS "text"` notes, and UML relationships: inheritance (`<|--`),
+//! realization (`<|..`), composition (`*--`), aggregation (`o--`),
+//! association (`-->`), dependency (`..>`), and labels.
 
 use std::collections::HashMap;
 
@@ -38,12 +38,12 @@ struct ClassBox {
     methods: Vec<String>,
 }
 
-/// A `note for CLASS "text"` box.
+/// A `note "text"` or `note for CLASS "text"` box.
 #[derive(Debug, Clone)]
 struct ClassNote {
     text: String,
-    /// The class index that the note belongs to.
-    class: usize,
+    /// The class index that the note belongs to, or `None` for a free note.
+    class: Option<usize>,
 }
 
 #[derive(Debug, Clone)]
@@ -95,13 +95,7 @@ impl ClassDiagram {
             }
             return Ok(idx);
         }
-        if self.classes.len() + self.notes.len() >= self.limits.max_nodes {
-            return Err(format!(
-                "the diagram has more than {} classes and notes (the node limit)",
-                self.limits.max_nodes
-            )
-            .into());
-        }
+        self.check_node_limit()?;
         let label = display
             .map(unquote)
             .filter(|s| !s.is_empty())
@@ -155,19 +149,30 @@ impl ClassDiagram {
         }
     }
 
-    /// Adds a note from a `note for CLASS "text"` line.
+    /// Adds a note from a `note "text"` or `note for CLASS "text"` line.
     fn add_note(&mut self, line: &str) -> crate::StrResult<()> {
-        let rest = line.strip_prefix("note").unwrap_or("").trim();
-        let rest = rest
-            .strip_prefix("for ")
-            .ok_or_else(|| "a note needs 'note for CLASS \"text\"'".to_owned())?;
-        let (name, text) = rest
-            .split_once('"')
-            .ok_or_else(|| "a note has no quoted text".to_owned())?;
-        let text = text
-            .strip_suffix('"')
-            .ok_or_else(|| "a note has no closing '\"'".to_owned())?;
-        let class = self.class_idx(name.trim(), None)?;
+        let rest = line.strip_prefix("note").unwrap_or("");
+        let (target, text) = rest.split_once('"').ok_or("a note has no quoted text")?;
+        let text = text.strip_suffix('"').ok_or("a note has no closing '\"'")?;
+        let target = target.trim();
+        let class = if target.is_empty() {
+            None
+        } else {
+            let name = target
+                .strip_prefix("for")
+                .filter(|name| name.starts_with(char::is_whitespace))
+                .ok_or("a note needs 'note \"text\"' or 'note for CLASS \"text\"'")?;
+            Some(self.class_idx(name.trim(), None)?)
+        };
+        self.check_node_limit()?;
+        self.notes.push(ClassNote {
+            text: text.to_owned(),
+            class,
+        });
+        Ok(())
+    }
+
+    fn check_node_limit(&self) -> crate::StrResult<()> {
         if self.classes.len() + self.notes.len() >= self.limits.max_nodes {
             return Err(format!(
                 "the diagram has more than {} classes and notes (the node limit)",
@@ -175,10 +180,6 @@ impl ClassDiagram {
             )
             .into());
         }
-        self.notes.push(ClassNote {
-            text: text.to_owned(),
-            class,
-        });
         Ok(())
     }
 }
@@ -708,8 +709,10 @@ fn layout_and_draw(diagram: &ClassDiagram, ids: &str, theme: &Theme) -> crate::S
     let mut edge_pairs: Vec<(usize, usize)> =
         diagram.edges.iter().map(|e| (e.from, e.to)).collect();
     for (index, note) in diagram.notes.iter().enumerate() {
-        // A note takes a place next to its class, without a drawn line.
-        edge_pairs.push((class_count + index, note.class));
+        if let Some(class) = note.class {
+            // A note takes a place next to its class, without a drawn line.
+            edge_pairs.push((class_count + index, class));
+        }
     }
     let has_labels = diagram.edges.iter().any(|e| e.label.is_some());
 
@@ -791,12 +794,11 @@ fn layout_and_draw(diagram: &ClassDiagram, ids: &str, theme: &Theme) -> crate::S
         theme,
     );
 
-    // Notes, next to their classes.
     draw_notes(
         &mut svg,
         &diagram.notes,
         &note_metrics,
-        &layout.node_center[class_count..],
+        layout.node_center.get(class_count..).unwrap_or_default(),
         theme,
     );
 
@@ -909,7 +911,7 @@ fn draw_classes(
     }
 }
 
-/// Draws each note at its place, next to its class.
+/// Draws each note box with its text.
 fn draw_notes(
     svg: &mut Svg,
     notes: &[ClassNote],
