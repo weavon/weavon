@@ -760,7 +760,7 @@ fn cjk(rng: &mut SplitMix64, number: usize, words: &[&str], stop: &str) -> Strin
     for _ in 0..2 + rng.below(4) {
         for _ in 0..3 + rng.below(5) {
             for _ in 0..4 + rng.below(8) {
-                text.push_str(rng.pick(words));
+                text.push_str(rng.pick::<&str>(words));
             }
             text.push_str(stop);
         }
