@@ -54,6 +54,7 @@ mod error;
 mod filters;
 mod form;
 mod incremental;
+mod layers;
 mod lexer;
 mod limits;
 mod object;

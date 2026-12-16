@@ -4,6 +4,7 @@ use std::io::Write;
 use crate::doc::{CosDoc, resolved};
 use crate::error::{CosError, Result};
 use crate::form::acro_form;
+use crate::layers::optional_content;
 use crate::limits::CosLimits;
 use crate::object::{Dict, Indirect, Name, ObjRef, Object};
 use crate::page_range::{PageRange, PageRangeError};
@@ -25,8 +26,11 @@ use crate::xref::Version;
 /// the page or the destination is not valid (ISO 32000-1, 12.3.2). An
 /// annotation that only pages outside the list have is left out, also from
 /// the `/Kids` of its form field. The `/AcroForm` of the new file lists the
-/// top-level fields that the selected pages reach. Each stream keeps its
-/// bytes, and its `/Length` is their count.
+/// top-level fields that the selected pages reach, and its `/OCProperties`
+/// lists the layers that they reach. Each layer keeps the state that the
+/// default configuration of the source gives it, so a layer that is off by
+/// default stays off. Each stream keeps its bytes, and its `/Length` is
+/// their count.
 ///
 /// # Errors
 ///
@@ -48,7 +52,8 @@ pub fn extract_pages(doc: &CosDoc<'_>, pages: &PageRange, out: &mut dyn Write) -
 /// The objects of each source get new numbers, so two sources can use the
 /// same object numbers. The top-level outline items of the sources follow
 /// one another in the outline of the new file, and so do the form fields
-/// in its `/AcroForm`. The document information
+/// in its `/AcroForm` and the layers in its `/OCProperties`. The document
+/// information
 /// dictionary is that of the first source. `limits` applies to the new
 /// file and to the sum of the work for all sources, and the limits of each
 /// source apply to its reads.
@@ -184,6 +189,7 @@ fn assemble(
     copier.drain()?;
     let form = acro_form(&mut copier, &sources)?;
     copier.drain()?;
+    let layers = optional_content(&copier, &sources, limits)?;
     let mut catalog_dict = Dict::new();
     catalog_dict.insert("Type", Object::Name(Name::from("Catalog")));
     catalog_dict.insert("Pages", Object::Ref(pages_root));
@@ -192,6 +198,9 @@ fn assemble(
     }
     if let Some(form) = form {
         catalog_dict.insert("AcroForm", form);
+    }
+    if let Some(layers) = layers {
+        catalog_dict.insert("OCProperties", layers);
     }
     copier.put(catalog, &Object::Dict(catalog_dict))?;
     let mut version = Version { major: 1, minor: 0 };
