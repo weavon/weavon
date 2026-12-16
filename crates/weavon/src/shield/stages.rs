@@ -127,7 +127,7 @@ impl ScanStages {
         self
     }
 
-    /// Adds Markdown, reStructuredText, AsciiDoc, Org and plain text.
+    /// Adds Markdown, reStructuredText, AsciiDoc and Org.
     #[must_use]
     pub const fn with_markup_basic(mut self) -> Self {
         self.markup_basic = Some(markup::basic);
