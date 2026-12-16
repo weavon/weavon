@@ -111,7 +111,7 @@ pub(crate) fn for_each_message(
 fn message_files(source: &dyn ByteSource) -> Result<Vec<MessageFile>, MailError> {
     let mut cursor = Cursor::new(source, 0, source.len());
     let mut files = Vec::new();
-    let mut extended = Extended::default();
+    let mut overrides = Overrides::default();
     for _ in 0..MAX_HEADERS {
         if cursor.remaining() < BLOCK {
             return Ok(files);
@@ -128,16 +128,16 @@ fn message_files(source: &dyn ByteSource) -> Result<Vec<MessageFile>, MailError>
         let meta = || read_vec(source, offset, header_size, MAX_META_BYTES);
         let size = match header[156] {
             b'L' => {
-                extended.path = Some(field_text(&meta()?));
+                overrides.path = Some(field_text(&meta()?));
                 header_size
             }
             b'x' => {
-                extended.read_pax(&meta()?)?;
+                overrides.read_pax(&meta()?)?;
                 header_size
             }
             b'g' | b'K' => header_size,
             typeflag => {
-                let Extended { path, size } = std::mem::take(&mut extended);
+                let Overrides { path, size } = std::mem::take(&mut overrides);
                 let size = size.unwrap_or(header_size);
                 if matches!(typeflag, b'0' | 0) {
                     let path = path.unwrap_or_else(|| header_path(&header));
@@ -174,16 +174,13 @@ fn header_path(header: &[u8; 512]) -> String {
     }
 }
 
-/// The fields of the next file header that a GNU long name header or a
-/// pax extended header replaces. A global pax header and a GNU long link
-/// name header do not use them.
 #[derive(Default)]
-struct Extended {
+struct Overrides {
     path: Option<String>,
     size: Option<u64>,
 }
 
-impl Extended {
+impl Overrides {
     /// Each pax record is `LENGTH KEY=VALUE` and a newline, and `LENGTH`
     /// counts the whole record.
     fn read_pax(&mut self, data: &[u8]) -> Result<(), MailError> {
@@ -246,11 +243,11 @@ mod tests {
 
     #[test]
     fn pax_records_give_the_path_and_the_size() {
-        let mut extended = Extended::default();
+        let mut overrides = Overrides::default();
         let data = b"20 mtime=1700000000\n22 path=Maildir/cur/1\n12 size=345\n";
-        assert_eq!(extended.read_pax(data), Ok(()));
-        assert_eq!(extended.path.as_deref(), Some("Maildir/cur/1"));
-        assert_eq!(extended.size, Some(345));
+        assert_eq!(overrides.read_pax(data), Ok(()));
+        assert_eq!(overrides.path.as_deref(), Some("Maildir/cur/1"));
+        assert_eq!(overrides.size, Some(345));
     }
 
     #[test]
@@ -264,7 +261,7 @@ mod tests {
             b"8 size=\n",
             b"29 size=99999999999999999999\n",
         ] {
-            let result = Extended::default().read_pax(data);
+            let result = Overrides::default().read_pax(data);
             assert_eq!(result, Err(MailError::Malformed), "{data:?}");
         }
     }

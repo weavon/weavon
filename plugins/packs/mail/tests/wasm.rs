@@ -75,8 +75,6 @@ fn module() -> &'static Module {
     })
 }
 
-/// Returns the `.wasm` file of the `compiler-artifact` messages that Cargo
-/// prints with `--message-format=json`.
 fn wasm_artifact(messages: &[u8]) -> PathBuf {
     let messages = std::str::from_utf8(messages).expect("Cargo prints UTF-8");
     let mut modules = messages
@@ -237,8 +235,7 @@ fn descriptor_names_each_format() {
     }
 }
 
-/// Signs an index whose one signing key is `signer`.
-fn index(key_id: &str, signer: &SigningKey) -> PackIndex {
+fn index_trusting(key_id: &str, signer: &SigningKey) -> PackIndex {
     let root = SigningKey::from_seed([1; 32]);
     let index = format!(
         r#"{{"sequence":1,"keys":[{{"key_id":"{key_id}","public_key":"{}","valid_from":"2026-12-01"}}],"revoked_keys":[],"revoked_packs":[],"packs":[]}}"#,
@@ -277,7 +274,7 @@ fn descriptor_names_the_module_file_that_cargo_builds() {
     let source = SliceSource(pack.as_slice());
     let verified = verify_pack(
         &source,
-        &index(KEY_ID, &signer),
+        &index_trusting(KEY_ID, &signer),
         None,
         &PackLimits::default(),
     )

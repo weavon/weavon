@@ -127,10 +127,8 @@ impl<'a> Tag<'a> {
     }
 }
 
-/// Finds the `>` that ends a tag. A quote after `=` starts an attribute
-/// value that ends at the same quote, and a `>` in the value does not end
-/// the tag. A value with no closing quote runs to the end of the text, as
-/// in the HTML tokenizer, so the tag has no end.
+/// A quoted attribute value with no closing quote runs to the end of the
+/// text, as in the HTML tokenizer, so the tag has no end.
 fn tag_end(tag: &str) -> Option<usize> {
     let bytes = tag.as_bytes();
     let mut at = 0;

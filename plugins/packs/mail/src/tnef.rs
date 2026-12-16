@@ -8,10 +8,6 @@
 //! malformed. The attributes `attMsgProps`, `attRecipTable` and
 //! `attAttachment` hold MAPI properties, and those properties replace the
 //! fields of the plain attributes.
-//!
-//! The reader checks the checksum of each value. It reads a value that it
-//! does not use, such as the attachment data, in pieces of `PIECE` bytes,
-//! and keeps no copy of it.
 
 use std::collections::BTreeMap;
 
@@ -92,16 +88,23 @@ pub(crate) fn read(source: &dyn ByteSource) -> Result<Mail, MailError> {
         }
         let (sum, value) = if ATTRIBUTES_READ.contains(&attribute) {
             let value = cursor.bytes(len, MAX_VALUE_BYTES)?;
-            (checksum(0, &value), value)
+            (checksum(0, &value), Some(value))
         } else {
-            (skipped_checksum(&mut cursor, len)?, Vec::new())
+            (checksum_in_pieces(&mut cursor, len)?, None)
         };
         if sum != cursor.u16()? {
             return Err(MailError::Malformed);
         }
-        match level {
-            Level::Message => tnef.message_attribute(attribute, &value)?,
-            Level::Attachment => tnef.attachment_attribute(attribute, &value, len)?,
+        match (level, value) {
+            (Level::Message, Some(value)) => tnef.message_attribute(attribute, &value)?,
+            (Level::Message, None) => {}
+            (Level::Attachment, Some(value)) => tnef.attachment_attribute(attribute, &value)?,
+            (Level::Attachment, None) => {
+                let attachment = tnef.attachment()?;
+                if attribute == att::ATTACH_DATA {
+                    attachment.size = Some(len);
+                }
+            }
         }
     }
     tnef.finish()
@@ -113,7 +116,7 @@ fn checksum(sum: u16, bytes: &[u8]) -> u16 {
         .fold(sum, |sum, &byte| sum.wrapping_add(u16::from(byte)))
 }
 
-fn skipped_checksum(cursor: &mut Cursor<'_>, len: u64) -> Result<u16, MailError> {
+fn checksum_in_pieces(cursor: &mut Cursor<'_>, len: u64) -> Result<u16, MailError> {
     let mut piece = [0; PIECE];
     let mut sum = 0;
     let mut left = len;
@@ -167,29 +170,25 @@ impl Tnef {
         Ok(())
     }
 
-    /// `len` is the length of the value, which is empty when the reader
-    /// skips it.
-    fn attachment_attribute(
-        &mut self,
-        attribute: u32,
-        value: &[u8],
-        len: u64,
-    ) -> Result<(), MailError> {
+    fn attachment_attribute(&mut self, attribute: u32, value: &[u8]) -> Result<(), MailError> {
         if attribute == att::ATTACH_REND_DATA {
             self.finish_attachment()?;
             self.current = Some(PendingAttachment::default());
             return Ok(());
         }
         let codepage = self.codepage;
-        let attachment = self.current.as_mut().ok_or(MailError::Malformed)?;
+        let attachment = self.attachment()?;
         match attribute {
             att::ATTACH_TITLE => attachment.title = text(value, codepage),
             att::ATTACH_TRANSPORT_FILENAME => attachment.transport_name = text(value, codepage),
             att::ATTACHMENT => attachment.properties = PropertyMap::read(value, codepage)?,
-            att::ATTACH_DATA => attachment.size = Some(len),
             _ => {}
         }
         Ok(())
+    }
+
+    fn attachment(&mut self) -> Result<&mut PendingAttachment, MailError> {
+        self.current.as_mut().ok_or(MailError::Malformed)
     }
 
     fn finish_attachment(&mut self) -> Result<(), MailError> {
