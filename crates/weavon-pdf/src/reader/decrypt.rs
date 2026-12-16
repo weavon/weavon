@@ -7,10 +7,10 @@ mod crypto;
 use std::fmt;
 use std::rc::Rc;
 
-use weavon_core::Password;
 use weavon_core::shared::md5_parts;
+use weavon_core::{Context, Password};
 
-use self::crypto::{Aes, rc4};
+use self::crypto::{Aes, Rc4, rc4};
 use super::parser::{Dict, Object, Stream, parse_error};
 use crate::{BoxError, PdfResult as Result};
 
@@ -35,28 +35,44 @@ pub(crate) struct Cipher {
     key: Vec<u8>,
 }
 
+/// The bytes that a cipher decrypts between two checks of the deadline.
+const CHUNK: usize = 1 << 16;
+
 impl Cipher {
     /// Returns `None` for AES data with a length or a padding that is not
     /// valid.
-    pub(crate) fn decrypt(&self, data: &[u8]) -> Option<Vec<u8>> {
+    pub(crate) fn decrypt(&self, data: &[u8], context: &Context) -> Result<Option<Vec<u8>>> {
         if !self.aes {
-            return Some(rc4(&self.key, data));
+            let mut plain = data.to_vec();
+            let mut rc4 = Rc4::new(&self.key);
+            for chunk in plain.chunks_mut(CHUNK) {
+                context.check_deadline()?;
+                rc4.apply(chunk);
+            }
+            return Ok(Some(plain));
         }
-        if data.is_empty() {
-            return Some(Vec::new());
-        }
-        let (iv, body) = data.split_first_chunk::<16>()?;
-        let (blocks, []) = body.as_chunks::<16>() else {
-            return None;
+        let (Some((iv, body)), Ok(key)) =
+            (data.split_first_chunk(), self.key.as_slice().try_into())
+        else {
+            return Ok(data.is_empty().then(Vec::new));
         };
-        let mut plain = Aes::new(self.key.as_slice().try_into().ok()?).cbc_decrypt(*iv, blocks);
-        let pad = *plain.last()?;
-        let kept = plain.len().checked_sub(usize::from(pad))?;
+        let mut plain = body.to_vec();
+        let (blocks, []) = plain.as_chunks_mut() else {
+            return Ok(None);
+        };
+        let aes = Aes::new(key);
+        let mut chain = *iv;
+        for chunk in blocks.chunks_mut(CHUNK / 16) {
+            context.check_deadline()?;
+            aes.cbc_decrypt(&mut chain, chunk);
+        }
+        let pad = plain.last().copied().unwrap_or(0);
+        let kept = plain.len().saturating_sub(usize::from(pad));
         if !(1..=16).contains(&pad) || plain[kept..].iter().any(|&byte| byte != pad) {
-            return None;
+            return Ok(None);
         }
         plain.truncate(kept);
-        Some(plain)
+        Ok(Some(plain))
     }
 }
 
@@ -203,9 +219,17 @@ impl Decryptor {
 
     /// Decrypts the strings of indirect object `id`. The encryption
     /// dictionary stays as it is.
-    pub(crate) fn object(&self, object: Object, id: u32, generation: u16) -> Result<Object> {
+    pub(crate) fn object(
+        &self,
+        object: Object,
+        id: u32,
+        generation: u16,
+        context: &Context,
+    ) -> Result<Object> {
         match self.cipher(self.strings, id, generation) {
-            Some(cipher) if Some(id) != self.encrypt_object => decrypt_strings(object, &cipher, id),
+            Some(cipher) if Some(id) != self.encrypt_object => {
+                decrypt_strings(object, &cipher, id, context)
+            }
             _ => Ok(object),
         }
     }
@@ -246,23 +270,23 @@ impl Decryptor {
     }
 }
 
-fn decrypt_strings(object: Object, cipher: &Cipher, id: u32) -> Result<Object> {
+fn decrypt_strings(object: Object, cipher: &Cipher, id: u32, context: &Context) -> Result<Object> {
     Ok(match object {
         Object::Str(bytes) => Object::Str(
             cipher
-                .decrypt(&bytes)
+                .decrypt(&bytes, context)?
                 .ok_or_else(|| object_error(id, "an encrypted string that is not valid"))?
                 .into(),
         ),
         Object::Array(items) => Object::Array(
             items
                 .iter()
-                .map(|item| decrypt_strings(item.clone(), cipher, id))
+                .map(|item| decrypt_strings(item.clone(), cipher, id, context))
                 .collect::<Result<_>>()?,
         ),
-        Object::Dict(dict) => Object::Dict(Rc::new(dict_strings(&dict, cipher, id)?)),
+        Object::Dict(dict) => Object::Dict(Rc::new(dict_strings(&dict, cipher, id, context)?)),
         Object::Stream(stream) => Object::Stream(Rc::new(Stream {
-            dict: Rc::new(dict_strings(&stream.dict, cipher, id)?),
+            dict: Rc::new(dict_strings(&stream.dict, cipher, id, context)?),
             data: stream.data.clone(),
             crypt: stream.crypt,
         })),
@@ -270,10 +294,13 @@ fn decrypt_strings(object: Object, cipher: &Cipher, id: u32) -> Result<Object> {
     })
 }
 
-fn dict_strings(dict: &Dict, cipher: &Cipher, id: u32) -> Result<Dict> {
+fn dict_strings(dict: &Dict, cipher: &Cipher, id: u32, context: &Context) -> Result<Dict> {
     let mut out = Dict::new();
     for (key, value) in dict {
-        out.insert(key.clone(), decrypt_strings(value.clone(), cipher, id)?);
+        out.insert(
+            key.clone(),
+            decrypt_strings(value.clone(), cipher, id, context)?,
+        );
     }
     Ok(out)
 }
@@ -377,10 +404,47 @@ fn latin1_password(given: &[u8]) -> Option<Password> {
 
 #[cfg(test)]
 mod tests {
-    use weavon_core::{Context, Password};
+    use weavon_core::{CancelToken, Context, Error, Password};
 
     use crate::reader::document::Document;
     use crate::reader::parser::Object;
+
+    #[test]
+    fn a_cancelled_context_stops_the_decryption_of_a_stream() {
+        let files: [(&[u8], &str); 2] = [
+            (
+                include_bytes!("../../tests/fixtures/encrypted/rc4-128.pdf"),
+                "user128",
+            ),
+            (
+                include_bytes!("../../tests/fixtures/encrypted/aes-128.pdf"),
+                "aes128",
+            ),
+        ];
+        for (bytes, password) in files {
+            let token = CancelToken::new();
+            let mut context = Context::pure();
+            context.set_cancel_token(Some(token.clone()));
+            let mut document =
+                Document::open(bytes, &context, &Password::new(password)).expect("open");
+            let pages = document.pages().expect("pages");
+            let stream = match document.lookup(&pages[0].dict, "Contents") {
+                Ok(Object::Stream(stream)) => stream,
+                Ok(Object::Array(items)) => match document.resolve(&items[0]) {
+                    Ok(Object::Stream(stream)) => stream,
+                    other => panic!("{password}: the first content is {other:?}"),
+                },
+                other => panic!("{password}: the contents are {other:?}"),
+            };
+            token.cancel();
+            let read = document.encoded_stream_bytes(&stream);
+            let cancelled = matches!(read.map_err(|error| *error.0), Err(Error::Cancelled));
+            assert!(
+                cancelled,
+                "{password}: the stream decrypted after the cancel"
+            );
+        }
+    }
 
     #[test]
     fn metadata_stays_clear_when_encrypt_metadata_is_false() {

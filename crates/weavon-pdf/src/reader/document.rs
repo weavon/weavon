@@ -15,7 +15,7 @@ use weavon_ast::SortCold as _;
 
 use weavon_core::{Context, Password};
 
-use crate::PdfResult as Result;
+use crate::{BoxError, PdfResult as Result};
 
 use super::budget::{MAX_CMAP_TEXT, MAX_FONT_WORK, Steps};
 use super::decrypt::Decryptor;
@@ -80,6 +80,14 @@ pub(crate) struct Page {
     pub(crate) media_box: [f64; 4],
     pub(crate) crop_box: Option<[f64; 4]>,
     pub(crate) rotate: i64,
+}
+
+#[cold]
+#[inline(never)]
+fn limit_error() -> BoxError {
+    parse_error(format!(
+        "a stream decodes to more than {MAX_STREAM} bytes, or all streams to more than {MAX_DECODED} bytes"
+    ))
 }
 
 /// The filters of a stream and their parameters. `crypt` is the `/Name` of
@@ -224,7 +232,8 @@ impl<'a> Document<'a> {
     }
 
     /// Returns the data of a stream after its `/Crypt` filter `crypt`, or
-    /// `None` when the data of an encrypted stream does not decrypt.
+    /// `None` when the data of an encrypted stream does not decrypt. Data
+    /// over the stream limit is an error before the decryption.
     fn decrypted(&mut self, stream: &Stream, crypt: Option<&str>) -> Result<Option<Cow<'a, [u8]>>> {
         let raw = self.bytes.get(stream.data.clone()).unwrap_or_default();
         let Some((id, generation)) = stream.crypt else {
@@ -235,10 +244,11 @@ impl<'a> Document<'a> {
             Some(decryptor) => decryptor.stream_cipher(kind.as_name(), crypt, id, generation)?,
             None => None,
         };
-        Ok(match cipher {
-            Some(cipher) => cipher.decrypt(raw).map(Cow::Owned),
-            None => Some(Cow::Borrowed(raw)),
-        })
+        match cipher {
+            Some(_) if raw.len() > MAX_STREAM => Err(limit_error()),
+            Some(cipher) => Ok(cipher.decrypt(raw, self.context)?.map(Cow::Owned)),
+            None => Ok(Some(Cow::Borrowed(raw))),
+        }
     }
 
     pub(crate) fn max_depth(&self) -> usize {
@@ -364,7 +374,7 @@ impl<'a> Document<'a> {
     fn parse_indirect_at(&mut self, offset: usize, expect: Option<u32>) -> Result<Object> {
         let (object, generation) = self.parse_plain_at(offset, expect)?;
         match (&self.crypt, expect) {
-            (Some(crypt), Some(id)) => crypt.object(object, id, generation),
+            (Some(crypt), Some(id)) => crypt.object(object, id, generation, self.context),
             _ => Ok(object),
         }
     }
@@ -562,10 +572,7 @@ impl<'a> Document<'a> {
         };
         match filters::decode(&raw, &filters, &parms, MAX_STREAM, &mut self.decode_budget) {
             Ok(data) => Ok(Ok(data)),
-            Err(FilterError::Limit) => Err(parse_error(format!(
-                "a stream decodes to more than {} bytes, or all streams to more than {} bytes",
-                MAX_STREAM, MAX_DECODED
-            ))),
+            Err(FilterError::Limit) => Err(limit_error()),
             Err(FilterError::Other(message)) => Ok(Err(message)),
         }
     }

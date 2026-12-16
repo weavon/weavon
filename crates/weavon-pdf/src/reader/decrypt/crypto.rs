@@ -21,22 +21,40 @@ const SBOX: [u8; 256] = [
     0x8c, 0xa1, 0x89, 0x0d, 0xbf, 0xe6, 0x42, 0x68, 0x41, 0x99, 0x2d, 0x0f, 0xb0, 0x54, 0xbb, 0x16,
 ];
 
-pub(super) fn rc4(key: &[u8], data: &[u8]) -> Vec<u8> {
-    let mut state: [u8; 256] = std::array::from_fn(|index| index as u8);
-    let mut j = 0u8;
-    for (i, &byte) in (0..256).zip(key.iter().cycle()) {
-        j = j.wrapping_add(state[i]).wrapping_add(byte);
-        state.swap(i, usize::from(j));
+/// An RC4 key stream. `apply` continues the stream where it stopped.
+pub(super) struct Rc4 {
+    state: [u8; 256],
+    i: u8,
+    j: u8,
+}
+
+impl Rc4 {
+    pub(super) fn new(key: &[u8]) -> Self {
+        let mut state: [u8; 256] = std::array::from_fn(|index| index as u8);
+        let mut j = 0u8;
+        for (i, &byte) in (0..256).zip(key.iter().cycle()) {
+            j = j.wrapping_add(state[i]).wrapping_add(byte);
+            state.swap(i, usize::from(j));
+        }
+        Self { state, i: 0, j: 0 }
     }
-    let (mut i, mut j) = (0u8, 0u8);
-    data.iter()
-        .map(|&byte| {
-            i = i.wrapping_add(1);
-            j = j.wrapping_add(state[usize::from(i)]);
-            state.swap(usize::from(i), usize::from(j));
-            byte ^ state[usize::from(state[usize::from(i)].wrapping_add(state[usize::from(j)]))]
-        })
-        .collect()
+
+    pub(super) fn apply(&mut self, data: &mut [u8]) {
+        let Self { state, i, j } = self;
+        for byte in data {
+            *i = i.wrapping_add(1);
+            *j = j.wrapping_add(state[usize::from(*i)]);
+            state.swap(usize::from(*i), usize::from(*j));
+            *byte ^=
+                state[usize::from(state[usize::from(*i)].wrapping_add(state[usize::from(*j)]))];
+        }
+    }
+}
+
+pub(super) fn rc4(key: &[u8], data: &[u8]) -> Vec<u8> {
+    let mut out = data.to_vec();
+    Rc4::new(key).apply(&mut out);
+    out
 }
 
 /// Multiplies by x in GF(2^8) (FIPS 197, 4.2.1).
@@ -145,25 +163,24 @@ impl Aes {
         }
     }
 
-    pub(super) fn cbc_decrypt(&self, iv: [u8; 16], blocks: &[[u8; 16]]) -> Vec<u8> {
-        let mut previous = iv;
-        let mut out = Vec::with_capacity(16 * blocks.len());
+    /// Decrypts `blocks` in CBC mode in place. `chain` is the initialization
+    /// vector, and then the last cipher block, so that the next call
+    /// continues the chain.
+    pub(super) fn cbc_decrypt(&self, chain: &mut [u8; 16], blocks: &mut [[u8; 16]]) {
         for block in blocks {
-            let mut plain = *block;
-            self.decrypt(&mut plain);
-            for (byte, chain) in plain.iter_mut().zip(previous) {
+            let cipher = *block;
+            self.decrypt(block);
+            for (byte, chain) in block.iter_mut().zip(*chain) {
                 *byte ^= chain;
             }
-            out.extend_from_slice(&plain);
-            previous = *block;
+            *chain = cipher;
         }
-        out
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Aes, rc4};
+    use super::{Aes, Rc4, rc4};
 
     fn hex(bytes: &[u8]) -> String {
         bytes.iter().map(|byte| format!("{byte:02x}")).collect()
@@ -187,7 +204,11 @@ mod tests {
             )),
             "9ac7cc9a609d1ef7b2932899cde41b97"
         );
-        let secret = rc4(b"Key", b"Plaintext");
+        let mut secret = *b"Plaintext";
+        let mut stream = Rc4::new(b"Key");
+        let (head, tail) = secret.split_at_mut(4);
+        stream.apply(head);
+        stream.apply(tail);
         assert_eq!(hex(&secret), "bbf316e8d940af0ad3");
         assert_eq!(rc4(b"Key", &secret), b"Plaintext");
     }
@@ -219,10 +240,11 @@ mod tests {
             "7649abac8119b246cee98e9b12e9197d5086cb9b507219ee95db113a917678b2\
              73bed6b8e3c1743b7116e69e222295163ff1caa1681fac09120eca307586e1a7",
         );
-        let plain = aes.cbc_decrypt(
-            unhex("000102030405060708090a0b0c0d0e0f"),
-            cipher.as_chunks().0,
-        );
+        let mut plain = cipher;
+        let (first, second) = plain.as_chunks_mut().0.split_at_mut(1);
+        let mut chain = unhex("000102030405060708090a0b0c0d0e0f");
+        aes.cbc_decrypt(&mut chain, first);
+        aes.cbc_decrypt(&mut chain, second);
         assert_eq!(
             hex(&plain),
             "6bc1bee22e409f96e93d7e117393172aae2d8a571e03ac9c9eb76fac45af8e51\

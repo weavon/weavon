@@ -131,6 +131,33 @@ fn pdf_decrypt_skips_a_stream_with_aes_data_that_is_not_valid() {
     assert_eq!(doc.meta.0.get("title"), None);
 }
 
+/// Returns the text of `bytes` from `start` to the next `end`.
+fn between(bytes: &[u8], start: &str, end: &str) -> String {
+    let text = String::from_utf8_lossy(bytes);
+    let from = text.find(start).expect("the start text");
+    let to = from + text[from..].find(end).expect("the end text");
+    text[from..to].to_owned()
+}
+
+#[test]
+fn pdf_decrypt_refuses_stream_data_over_the_limit_before_it_decrypts_it() {
+    let bytes = fixture("aes-128-bad-padding.pdf");
+    let encrypt = between(&bytes, "<< /Filter /Standard", "\nendobj");
+    let id = between(&bytes, "/ID [", "] >>");
+    let pdf = classic_pdf(
+        &[
+            b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+            b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+            b"<< /Type /Page /Parent 2 0 R /Contents 4 0 R >>".to_vec(),
+            stream("", &vec![0u8; (16 << 20) + 32]),
+            encrypt.into_bytes(),
+        ],
+        &format!("/Root 1 0 R /Encrypt 5 0 R {id}]"),
+    );
+    let error = read_error(&pdf);
+    assert!(error.contains("decodes to more than"), "{error}");
+}
+
 #[test]
 fn pdf_decrypt_copies_a_page_without_the_encryption() {
     let bytes = fixture("owner-only-rc4-128.pdf");
