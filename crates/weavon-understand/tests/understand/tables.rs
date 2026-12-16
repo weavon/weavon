@@ -171,6 +171,42 @@ fn two_columns_of_prose_are_columns_and_not_a_table() {
 }
 
 #[test]
+fn two_columns_of_prose_in_short_lines_are_columns_and_not_a_table() {
+    let left = ["Cold rain fell", "over the town."];
+    let right = ["Dark clouds hung", "over the hills."];
+    let mut page = page(1);
+    lines(&mut page, 54.0, 100.0, &left);
+    lines(&mut page, 318.0, 100.0, &right);
+
+    let understood = understand(&page, None);
+
+    assert_eq!(table_count(&page_blocks(&understood)), 0);
+    assert_eq!(texts(&understood), [left.join(" "), right.join(" ")]);
+}
+
+#[test]
+fn two_columns_of_short_cells_are_a_table() {
+    let tables = [
+        [["colour", "red"], ["size", "large"]],
+        [["Apples", "3"], ["Pears", "12"]],
+        [["Red wine", "a dark drink"], ["White wine", "a pale drink"]],
+        [
+            ["The job runs.", "It ends at noon."],
+            ["The team owns it.", "It has no owner."],
+        ],
+    ];
+    for rows in tables {
+        let mut page = page(1);
+        lines(&mut page, 54.0, 100.0, &rows.map(|[key, _]| key));
+        lines(&mut page, 318.0, 100.0, &rows.map(|[_, value]| value));
+
+        let understood = understand(&page, None);
+
+        assert_eq!(table_count(&page_blocks(&understood)), 1, "{rows:?}");
+    }
+}
+
+#[test]
 fn a_ruled_table_box_holds_cell_text_that_crosses_the_grid_edge() {
     let mut page = page(1);
     for y in [100.0, 120.0, 140.0, 160.0] {

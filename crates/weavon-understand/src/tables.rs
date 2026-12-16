@@ -647,6 +647,7 @@ fn finish<'p>(
         rows.len() >= 2
             && bands.len() >= 2
             && !marker_column(&rows, bands)
+            && !two_columns_of_prose(&rows, bands)
             && budget.take(rows.len(), bands.len())
     });
     let (Some(bbox), Some(bands)) = (bbox, accepted) else {
@@ -674,6 +675,41 @@ fn marker_column(rows: &[Strip<'_>], bands: &[Gap]) -> bool {
             _ => true,
         })
     })
+}
+
+/// Tells if the two columns of a candidate read as running text. Each cell
+/// holds two words or more and is not a number. In each column, the cell
+/// below a cell without end punctuation starts with a lowercase letter,
+/// and at least one cell has no end punctuation and a cell below it.
+fn two_columns_of_prose(rows: &[Strip<'_>], bands: &[Gap]) -> bool {
+    bands.len() == 2
+        && (0..bands.len()).all(|band| {
+            let mut cells = Vec::with_capacity(rows.len());
+            for row in rows {
+                let Some(line) = row.elements.iter().find_map(|element| match element {
+                    Element::Text(line) if band_of(bands, line) == band => Some(line),
+                    _ => None,
+                }) else {
+                    return false;
+                };
+                let text = line.text();
+                if line.words() < 2 || is_numeric(&text) {
+                    return false;
+                }
+                cells.push(text);
+            }
+            let mut goes_on = false;
+            for pair in cells.windows(2) {
+                if pair[0].trim_end().ends_with(['.', '!', '?', ':', ';']) {
+                    continue;
+                }
+                if !pair[1].trim_start().starts_with(char::is_lowercase) {
+                    return false;
+                }
+                goes_on = true;
+            }
+            goes_on
+        })
 }
 
 fn borderless_table<'p>(rows: Vec<Strip<'p>>, bands: &[Gap], bbox: Rect) -> TableModel<'p> {
