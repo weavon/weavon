@@ -224,3 +224,12 @@ fn a_page_list_that_does_not_fit_the_document_is_refused() {
     }
     assert_eq!(parse("1").unwrap().resolve(0), Err(PageRangeError::Empty));
 }
+
+#[test]
+fn a_page_list_resolves_against_the_largest_page_count() {
+    assert_eq!(parse("1").unwrap().resolve(usize::MAX), Ok(vec![0]));
+    assert_eq!(
+        parse("3,1,3").unwrap().resolve(usize::MAX),
+        Err(PageRangeError::Duplicate(3))
+    );
+}
