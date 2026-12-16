@@ -18,6 +18,7 @@ use crate::redact::pattern::{self, Pattern};
 use crate::redact::walk::{Fonts, Glyph, Mark, reading_order, walk};
 use crate::repair;
 use crate::text;
+use crate::xref::XrefEntry;
 
 /// The result of [`verify_redaction`].
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -34,7 +35,11 @@ pub struct RedactionReport {
     /// hide in them. These are objects that do not parse, streams that are
     /// not image data and that the check cannot decode, content that does
     /// not parse, and form XObjects past
-    /// [`CosLimits::max_depth`](crate::CosLimits::max_depth).
+    /// [`CosLimits::max_depth`](crate::CosLimits::max_depth). A stream with
+    /// a reference in its `/Filter` or `/DecodeParms` is also here when it
+    /// is of an earlier revision. A stream with such a reference, or with a
+    /// reference as its `/Length`, is also here when the newest trailer does
+    /// not reach it.
     pub unchecked: Vec<ObjRef>,
 }
 
@@ -106,6 +111,7 @@ pub fn verify_redaction(
         patterns: &compiled,
         leaks: BTreeSet::new(),
         unchecked: BTreeSet::new(),
+        reachable: None,
         fonts: Fonts::default(),
         page: 0,
     };
@@ -166,6 +172,7 @@ struct Check<'p> {
     patterns: &'p [Pattern],
     leaks: BTreeSet<RedactionLeak>,
     unchecked: BTreeSet<ObjRef>,
+    reachable: Option<BTreeSet<ObjRef>>,
     fonts: Fonts,
     page: usize,
 }
@@ -238,7 +245,9 @@ impl Check<'_> {
                 collect_refs(value, &mut refs);
             }
         }
-        if !refs.is_empty() && !doc.is_current(r, offset) {
+        let current = doc.is_current(r, offset);
+        let length = current && matches!(stream.dict.get(b"Length"), Some(Object::Ref(_)));
+        if (!refs.is_empty() || length) && !(current && self.reachable(doc)?.contains(&r)) {
             self.unchecked.insert(r);
             return Ok(());
         }
@@ -281,6 +290,22 @@ impl Check<'_> {
             }
         }
         Ok(())
+    }
+
+    fn reachable(&mut self, doc: &CosDoc<'_>) -> Result<&BTreeSet<ObjRef>> {
+        if self.reachable.is_none() {
+            let mut found = skip_damage(Overlay::new(doc).reachable())?.unwrap_or_default();
+            let holders: Vec<ObjRef> = found
+                .iter()
+                .filter_map(|r| match doc.xref_entry(r.num) {
+                    Some(XrefEntry::Compressed { stream, .. }) => Some(ObjRef::new(stream, 0)),
+                    _ => None,
+                })
+                .collect();
+            found.extend(holders);
+            self.reachable = Some(found);
+        }
+        Ok(self.reachable.get_or_insert_default())
     }
 
     fn pages(&mut self, doc: &CosDoc<'_>) -> Result<()> {

@@ -206,6 +206,60 @@ fn a_later_revision_that_reuses_the_length_or_the_filter_object_of_an_old_stream
 }
 
 #[test]
+fn an_orphan_stream_whose_filter_object_a_later_revision_replaces_is_unchecked() {
+    let secret = zlib(b"Notes on John Smith");
+    let mut pdf = Pdf::new();
+    pdf.object(
+        1,
+        "<</Type /Catalog /Pages 2 0 R /PieceInfo <</A <</Private 4 0 R>>>>>>",
+    )
+    .object(2, "<</Type /Pages /Kids [] /Count 0>>")
+    .stream(4, "/Filter 6 0 R", &secret)
+    .object(6, "/FlateDecode");
+    pdf.xref_table("/Root 1 0 R");
+    let found = report(&pdf.bytes, &[SECRET]);
+    assert!(
+        places(&found).contains(&LeakPlace::Stream(ObjRef::new(4, 0))),
+        "{found:?}"
+    );
+    assert!(found.unchecked.is_empty(), "{found:?}");
+    pdf.object(1, "<</Type /Catalog /Pages 2 0 R>>")
+        .object(6, "null");
+    pdf.xref_table("/Root 1 0 R");
+    let found = report(&pdf.bytes, &[SECRET]);
+    assert!(!found.clean, "{found:?}");
+    assert_eq!(found.unchecked, [ObjRef::new(4, 0)], "{found:?}");
+
+    let mut pdf = Pdf::new();
+    pdf.object(
+        1,
+        "<</Type /Catalog /Pages 2 0 R /PieceInfo <</A <</Private 4 0 R>>>>>>",
+    )
+    .object(2, "<</Type /Pages /Kids [] /Count 0>>")
+    .stream_with_length(4, "/Filter 6 0 R", "5 0 R", &zlib(b"Notes on Jane Roe"))
+    .object(5, &zlib(b"Notes on Jane Roe").len().to_string())
+    .object(6, "/FlateDecode");
+    pdf.xref_table("/Root 1 0 R");
+    let found = report(&pdf.bytes, &[SECRET]);
+    assert!(found.clean, "{found:?}");
+
+    let objects = zlib(b"2 0 <</Type /Pages /Kids [] /Count 0>>");
+    let mut pdf = Pdf::new();
+    pdf.object(1, "<</Type /Catalog /Pages 2 0 R>>")
+        .compressed(2, 5, 0)
+        .stream_with_length(
+            5,
+            "/Type /ObjStm /N 1 /First 4 /Filter /FlateDecode",
+            "6 0 R",
+            &objects,
+        )
+        .object(6, &objects.len().to_string());
+    pdf.xref_stream(7, "/Root 1 0 R", false);
+    let found = report(&pdf.bytes, &[SECRET]);
+    assert!(found.clean, "{found:?}");
+}
+
+#[test]
 fn the_check_keeps_a_bounded_list_of_byte_offsets() {
     let mut pdf = Pdf::new();
     pdf.object(
