@@ -155,26 +155,39 @@ fn paragraphs(count: usize) -> String {
     text
 }
 
-fn markdown_5mb() -> &'static [u8] {
-    static INPUT: OnceLock<Vec<u8>> = OnceLock::new();
-    INPUT.get_or_init(|| {
-        let mut text = String::with_capacity(MARKDOWN_BYTES + 2_000);
-        let mut index = 0;
-        while text.len() < MARKDOWN_BYTES {
-            writeln!(text, "# Section {index}\n").unwrap();
-            push_paragraph(&mut text, index);
+fn markdown_sections(tables: bool) -> Vec<u8> {
+    let mut text = String::with_capacity(MARKDOWN_BYTES + 2_000);
+    let mut index = 0;
+    while text.len() < MARKDOWN_BYTES {
+        writeln!(text, "# Section {index}\n").unwrap();
+        push_paragraph(&mut text, index);
+        write!(
+            text,
+            "- item with *emphasis*\n- item with `code`\n  - nested item {index}\n\n\
+             1. first\n2. second\n\n> A quote with **strong** text in section {index}.\n\n\
+             ```rust\nfn section_{index}() -> usize {{\n    {index}\n}}\n```\n\n"
+        )
+        .unwrap();
+        if tables {
             writeln!(
                 text,
-                "- item with *emphasis*\n- item with `code`\n  - nested item {index}\n\n\
-                 1. first\n2. second\n\n> A quote with **strong** text in section {index}.\n\n\
-                 ```rust\nfn section_{index}() -> usize {{\n    {index}\n}}\n```\n\n\
-                 | Name | Value | Note |\n|------|------:|------|\n| a | {index} | *x* |\n| b | 2 | `y` |\n"
+                "| Name | Value | Note |\n|------|------:|------|\n| a | {index} | *x* |\n| b | 2 | `y` |\n"
             )
             .unwrap();
-            index += 1;
         }
-        text.into_bytes()
-    })
+        index += 1;
+    }
+    text.into_bytes()
+}
+
+fn markdown_5mb() -> &'static [u8] {
+    static INPUT: OnceLock<Vec<u8>> = OnceLock::new();
+    INPUT.get_or_init(|| markdown_sections(true))
+}
+
+fn markdown_5mb_under_the_cell_limit() -> &'static [u8] {
+    static INPUT: OnceLock<Vec<u8>> = OnceLock::new();
+    INPUT.get_or_init(|| markdown_sections(false))
 }
 
 fn pdf_source() -> &'static [u8] {
@@ -206,6 +219,11 @@ fn markdown_5mb_to_html_stops_on_cancel() {
 #[test]
 fn markdown_5mb_to_markdown_stops_on_cancel() {
     assert_cancel_stops(markdown_5mb(), "markdown", "markdown");
+}
+
+#[test]
+fn markdown_5mb_to_docx_stops_on_cancel() {
+    assert_cancel_stops(markdown_5mb_under_the_cell_limit(), "markdown", "docx");
 }
 
 #[test]

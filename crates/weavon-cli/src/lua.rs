@@ -97,6 +97,7 @@ fn environment(
             &data_dir,
             &environment.reader_options,
             crate::filter::current_lua_api_version(),
+            crate::convert::active_depfile().as_ref(),
             context,
         );
         if let Some(host) = saved {
@@ -363,7 +364,7 @@ pub(crate) fn run(
     let started = std::time::Instant::now();
     let mut environment = environment(format, settings, data_dir, options, context);
     environment.loader_guard = trusted.as_ref().map(|(_, guard)| guard.clone());
-    environment.init = read_init(&environment, data_dir, context).map_err(|failure| {
+    environment.init = read_init(&environment, settings, data_dir, context).map_err(|failure| {
         let message = match failure {
             InitFailure::Read(path, error) => format!(
                 "PandocIOError {} {}",
@@ -389,6 +390,7 @@ pub(crate) fn run(
         }
         None => weavon_lua::apply_filter_files(doc, &[label.as_str()], &environment, context),
     })?;
+    settings.native.record_read(&label);
     let milliseconds = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     crate::filter::report_progress(
         context,
@@ -437,6 +439,7 @@ enum InitFailure {
 #[cfg(feature = "lua")]
 fn read_init(
     environment: &weavon_lua::FilterEnvironment,
+    settings: &Settings,
     data_dir: &str,
     context: &Context,
 ) -> std::result::Result<Option<std::sync::Arc<[u8]>>, InitFailure> {
@@ -456,16 +459,19 @@ fn read_init(
         .map_or(weavon_lua::LoadDecision::Outside, |guard| {
             guard.lua_file(&path)
         });
-    match decision {
+    let bytes = match decision {
         weavon_lua::LoadDecision::Outside => NativeHost
             .read_regular_file(&path, Some(max_script_bytes(context)))
-            .map(|bytes| Some(bytes.into()))
-            .map_err(|error| InitFailure::Read(path, error)),
-        weavon_lua::LoadDecision::Load(bytes) => Ok(Some(bytes.into())),
-        weavon_lua::LoadDecision::Refuse(message) => Err(InitFailure::Refused(format!(
-            "Couldn't load 'init.lua':\n{message}"
-        ))),
-    }
+            .map_err(|error| InitFailure::Read(path.clone(), error))?,
+        weavon_lua::LoadDecision::Load(bytes) => bytes,
+        weavon_lua::LoadDecision::Refuse(message) => {
+            return Err(InitFailure::Refused(format!(
+                "Couldn't load 'init.lua':\n{message}"
+            )));
+        }
+    };
+    settings.native.record_read(&path);
+    Ok(Some(bytes.into()))
 }
 
 /// The largest script file that the program reads: the input limit of the
@@ -520,7 +526,7 @@ pub(crate) fn load_custom(
     let mut environment = environment("", settings, data_dir, options, context);
     environment.loader_guard = trusted.map(|(_, guard)| guard);
     environment.init =
-        read_init(&environment, data_dir, context).map_err(|failure| match failure {
+        read_init(&environment, settings, data_dir, context).map_err(|failure| match failure {
             InitFailure::Read(path, error) => {
                 weavon::error::io_error(&path, "withBinaryFile", &error)
             }
@@ -530,12 +536,13 @@ pub(crate) fn load_custom(
     let guarded = settings.native.guards(path);
     let filter_api = settings.native.effective_filter_api();
     let _api = crate::filter::scope_lua_api_version(filter_api);
-    crate::native::run_step(guarded, context, |context| {
+    let script = crate::native::run_step(guarded, context, |context| {
         with_sandbox_deadline(sandboxed, context, |context| {
             weavon_lua::CustomScript::load(&script, environment, context)
         })
-    })
-    .map(|script| CustomScript {
+    })?;
+    settings.native.record_read(&file);
+    Ok(CustomScript {
         script: Box::new(script),
         filter_api,
         sandboxed,

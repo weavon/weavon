@@ -536,12 +536,19 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn the_env_program_is_executable() {
-        let env = env_program();
-        assert!(env == "/usr/bin/env" || is_executable(std::path::Path::new(&env)));
+        use std::os::unix::fs::PermissionsExt;
+        assert!(is_executable(std::path::Path::new(&env_program())));
         // A regular file without an execute bit, and a folder, are no
         // programs.
-        assert!(!is_executable(std::path::Path::new("/etc/hosts")));
-        assert!(!is_executable(std::path::Path::new("/bin")));
-        assert!(is_executable(std::path::Path::new("/bin/sh")));
+        let dir = std::env::temp_dir().join(format!("weavon-lua-os-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let [program, plain] = ["program", "plain"].map(|name| dir.join(name));
+        for (path, mode) in [(&program, 0o755), (&plain, 0o644)] {
+            std::fs::write(path, "").unwrap();
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+        }
+        let found = [&program, &plain, &dir].map(|path| is_executable(path));
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(found, [true, false, false]);
     }
 }

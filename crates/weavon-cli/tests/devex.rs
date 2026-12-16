@@ -9,6 +9,9 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+#[cfg(unix)]
+mod tool_path;
+
 const WEAVON: &str = env!("CARGO_BIN_EXE_weavon");
 
 /// A private work folder. `Drop` removes it.
@@ -294,7 +297,8 @@ fn doctor_reports_the_pandoc_on_the_path() {
         let other = work.path("other");
         std::fs::create_dir_all(&other).expect("the folder is made");
         let fake = other.join("pandoc");
-        std::fs::write(&fake, "#!/bin/sh\necho pandoc 3.13\n").expect("the file is written");
+        std::fs::write(&fake, tool_path::sh_script("echo pandoc 3.13\n"))
+            .expect("the file is written");
         std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755))
             .expect("the mode is set");
         let report = doctor_json(&work, &other);
@@ -634,8 +638,8 @@ fn setup_pandoc_saves_another_pandoc_and_undo_restores_its_bytes() {
     std::os::unix::fs::symlink(WEAVON, bin.join("weavon")).expect("the link is made");
     let pandoc = bin.join("pandoc");
     let saved = bin.join("pandoc.weavon-saved");
-    let upstream = b"#!/bin/sh\necho pandoc 3.14 from the fixture\n";
-    std::fs::write(&pandoc, upstream).expect("the file is written");
+    let upstream = tool_path::sh_script("echo pandoc 3.14 from the fixture\n").into_bytes();
+    std::fs::write(&pandoc, &upstream).expect("the file is written");
     std::fs::set_permissions(&pandoc, std::fs::Permissions::from_mode(0o755))
         .expect("the mode is set");
     let on_path = |command: &mut Command| {
@@ -799,8 +803,8 @@ fn setup_as_pandoc_keeps_its_old_folder_and_leaves_another_pandoc_alone() {
     std::fs::create_dir_all(&tools).expect("the folder is made");
     std::os::unix::fs::symlink(WEAVON, tools.join("weavon")).expect("the link is made");
     let other = first.join("pandoc");
-    let script = b"#!/bin/sh\necho pandoc 3.13\n";
-    std::fs::write(&other, script).expect("the file is written");
+    let script = tool_path::sh_script("echo pandoc 3.13\n").into_bytes();
+    std::fs::write(&other, &script).expect("the file is written");
     std::fs::set_permissions(&other, std::fs::Permissions::from_mode(0o755))
         .expect("the mode is set");
     let path = std::env::join_paths([&first, &tools]).expect("a PATH");
@@ -925,8 +929,8 @@ fn setup_pandoc_trusts_no_relative_path_entry_and_no_copy_of_weavon() {
     }
     std::os::unix::fs::symlink(WEAVON, tools.join("weavon")).expect("the link is made");
     let other = untrusted.join("pandoc");
-    let script = b"#!/bin/sh\necho pandoc 3.13\n";
-    std::fs::write(&other, script).expect("the file is written");
+    let script = tool_path::sh_script("echo pandoc 3.13\n").into_bytes();
+    std::fs::write(&other, &script).expect("the file is written");
     std::fs::set_permissions(&other, std::fs::Permissions::from_mode(0o755))
         .expect("the mode is set");
 

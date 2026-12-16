@@ -72,6 +72,14 @@ def serve(conn):
     conn.close()
 
 
+def stop(_signum, _frame):
+    # Vim stops a job with SIGTERM to its process group and then to the process.
+    # A second run of this handler inside the first would wait for LOCK forever.
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    log("stopped")
+    os._exit(0)
+
+
 def keep_streams_open(listener):
     listener.close()
     for conn in STREAMS:
@@ -97,7 +105,7 @@ def main():
         return 4
     listener.listen()
     listener.settimeout(0.05)
-    signal.signal(signal.SIGTERM, lambda *_: (log("stopped"), os._exit(0)))
+    signal.signal(signal.SIGTERM, stop)
     sys.stderr.write(f"weavon preview: {args[1]} at http://127.0.0.1:{listener.getsockname()[1]}/\n")
     sys.stderr.flush()
     while not os.path.exists(LOG + ".exit"):
