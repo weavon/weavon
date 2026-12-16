@@ -17,7 +17,7 @@ cargo build --manifest-path plugins/packs/Cargo.toml --target wasm32-unknown-unk
 cargo test --manifest-path plugins/packs/Cargo.toml
 ```
 
-The module is `target/wasm32-unknown-unknown/release/weavon_plugin_mail.wasm`. The tests in `mail/tests/wasm.rs` build the release module and run it in `weavon_wasm_filter` with `PluginLimits::restricted()`. The other tests run the plugin on the host through `weavon_plugin_sdk::run_on_bytes`.
+The module is `target/wasm32-unknown-unknown/release/mail.wasm`, the file that `plugin.json` names. The tests in `mail/tests/wasm.rs` build the release module and run it in `weavon_wasm_filter` with `PluginLimits::restricted()`. The other tests run the plugin on the host through `weavon_plugin_sdk::run_on_bytes`.
 
 ## Write a plugin
 

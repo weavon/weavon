@@ -11,6 +11,7 @@ authors.workspace = true
 publish.workspace = true
 
 [lib]
+name = "mail"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
