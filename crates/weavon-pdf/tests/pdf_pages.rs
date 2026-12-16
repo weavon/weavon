@@ -456,7 +456,13 @@ fn colour_operators_read_the_colour_space_of_the_resources() {
         a: 255,
     };
     assert_eq!(run(&page, "Profile").color, red);
-    assert_eq!(run(&page, "Spot").color, Color::Gray { level: 191 });
+    let black_ink = |k| Color::Cmyk {
+        c: 0,
+        m: 0,
+        y: 0,
+        k,
+    };
+    assert_eq!(run(&page, "Spot").color, black_ink(64));
     assert_eq!(run(&page, "Lab").color, Color::BLACK);
     let yellow = Color::Cmyk {
         c: 0,
@@ -470,7 +476,7 @@ fn colour_operators_read_the_colour_space_of_the_resources() {
         PageItem::Path(path) => path.stroke.as_ref(),
         _ => None,
     });
-    assert_eq!(stroke.map(|stroke| stroke.color), Some(Color::BLACK));
+    assert_eq!(stroke.map(|stroke| stroke.color), Some(black_ink(255)));
 }
 
 fn sized_lines(large_lines: usize, body_lines: usize) -> String {
