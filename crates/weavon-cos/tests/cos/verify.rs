@@ -66,6 +66,37 @@ fn an_xml_entity_in_the_xmp_hides_no_text_from_the_check_or_the_redaction() {
 }
 
 #[test]
+fn a_character_reference_with_leading_zeros_hides_no_text_from_the_check_or_the_redaction() {
+    let pattern = "Research & Development";
+    for reference in ["&#000000000038;", "&#x000000000026;"] {
+        let mut pdf = Pdf::new();
+        pdf.object(1, "<</Type /Catalog /Pages 2 0 R /Metadata 40 0 R>>")
+            .object(2, "<</Type /Pages /Kids [] /Count 0>>")
+            .stream(
+                40,
+                "/Type /Metadata /Subtype /XML",
+                format!(
+                    "<x:xmpmeta xmlns:x='adobe:ns:meta/'>\
+                     <dc:title>Research {reference} Development</dc:title></x:xmpmeta>"
+                )
+                .as_bytes(),
+            );
+        pdf.xref_table("/Root 1 0 R");
+        let found = report(&pdf.bytes, &[pattern]);
+        assert!(
+            places(&found).contains(&LeakPlace::Stream(ObjRef::new(40, 0))),
+            "{reference}: {found:?}"
+        );
+        let (out, stats) = redacted(&pdf.bytes, &[text(pattern)], &RedactOptions::default());
+        assert_eq!(stats.streams, 1, "{reference}: {stats:?}");
+        let after = report(&out, &[pattern]);
+        assert!(after.clean, "{reference}: {after:?}");
+        assert_eq!(lowercase_count(&out, "research"), 0);
+        assert_eq!(lowercase_count(&out, "<dc:title></dc:title>"), 1);
+    }
+}
+
+#[test]
 fn replacement_text_in_a_compressed_content_stream_fails_the_check() {
     let base = flate_page(
         b"/Span <</ActualText <FEFF004A006F0068006E00200053006D006900740068>>> BDC\n\

@@ -143,23 +143,40 @@ fn xml_units(text: &str) -> impl Iterator<Item = (char, &str)> {
 }
 
 fn reference(text: &str) -> Option<(char, usize)> {
-    let end = text.bytes().take(12).position(|byte| byte == b';')?;
-    let c = match &text[1..end] {
-        "amp" => '&',
-        "lt" => '<',
-        "gt" => '>',
-        "quot" => '"',
-        "apos" => '\'',
-        name => {
-            let number = name.strip_prefix('#')?;
-            let value = match number.strip_prefix('x') {
-                Some(hex) => u32::from_str_radix(hex, 16).ok()?,
-                None => number.parse().ok()?,
-            };
-            char::from_u32(value)?
-        }
+    let Some(number) = text.strip_prefix("&#") else {
+        let end = text.bytes().take(6).position(|byte| byte == b';')?;
+        let c = match &text[1..end] {
+            "amp" => '&',
+            "lt" => '<',
+            "gt" => '>',
+            "quot" => '"',
+            "apos" => '\'',
+            _ => return None,
+        };
+        return Some((c, end + 1));
     };
-    Some((c, end + 1))
+    let (radix, digits) = match number.strip_prefix('x') {
+        Some(hex) => (16, hex),
+        None => (10, number),
+    };
+    let zeros = digits.bytes().take_while(|&byte| byte == b'0').count();
+    let significant = &digits[zeros..];
+    let len = significant
+        .bytes()
+        .take(8)
+        .take_while(|&byte| char::from(byte).is_digit(radix))
+        .count();
+    if zeros + len == 0 || significant.as_bytes().get(len) != Some(&b';') {
+        return None;
+    }
+    let value = match len {
+        0 => 0,
+        _ => u32::from_str_radix(&significant[..len], radix).ok()?,
+    };
+    Some((
+        char::from_u32(value)?,
+        text.len() - significant.len() + len + 1,
+    ))
 }
 
 #[cfg(test)]
