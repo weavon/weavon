@@ -9,6 +9,8 @@
     reason = "a failed step stops the test with a panic"
 )]
 
+mod child_stdin;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -67,7 +69,7 @@ impl Work {
         edit(&mut cmd);
         let mut child = cmd.spawn().expect("spawn weavon");
         if let Some(input) = stdin {
-            write_stdin(child.stdin.take().unwrap(), input.as_bytes());
+            child_stdin::write(child.stdin.take().unwrap(), input.as_bytes());
         }
         let output = child.wait_with_output().expect("wait for weavon");
         Run {
@@ -76,11 +78,6 @@ impl Work {
             stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
         }
     }
-}
-
-fn write_stdin(mut stdin: std::process::ChildStdin, input: &[u8]) {
-    use std::io::Write as _;
-    stdin.write_all(input).expect("write stdin");
 }
 
 impl Drop for Work {
@@ -809,7 +806,7 @@ fn input_for_a_program_that_exits_first_is_not_an_error() {
         .expect("spawn weavon");
     let stdin = child.stdin.take().expect("stdin is piped");
     assert_eq!(child.wait().expect("wait for weavon").code(), Some(21));
-    write_stdin(stdin, b"# hi\n");
+    child_stdin::write(stdin, b"# hi\n".as_slice());
 }
 
 #[test]
