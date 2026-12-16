@@ -4,7 +4,8 @@
 //! records. Each record has a level (1 for the message, 2 for an
 //! attachment), a 32-bit attribute ID, a 32-bit length, the value, and a
 //! 16-bit checksum of the value. Each attachment starts with the attribute
-//! `attAttachRendData`. The attributes `attMsgProps`, `attRecipTable` and
+//! `attAttachRendData` at level 2, so an attachment record before it is
+//! malformed. The attributes `attMsgProps`, `attRecipTable` and
 //! `attAttachment` hold MAPI properties, and those properties replace the
 //! fields of the plain attributes.
 //!
@@ -26,8 +27,21 @@ pub(crate) const SIGNATURE: [u8; 4] = 0x223E_9F78_u32.to_le_bytes();
 const MAX_RECORDS: usize = 1 << 16;
 const MAX_PROPERTIES: u32 = 1 << 16;
 
-const LEVEL_MESSAGE: u8 = 1;
-const LEVEL_ATTACHMENT: u8 = 2;
+#[derive(Debug, Clone, Copy)]
+enum Level {
+    Message,
+    Attachment,
+}
+
+impl Level {
+    fn parse(byte: u8) -> Option<Level> {
+        match byte {
+            1 => Some(Level::Message),
+            2 => Some(Level::Attachment),
+            _ => None,
+        }
+    }
+}
 
 /// The attribute IDs of MS-OXTNEF section 2.1.3.2 that the reader uses.
 mod att {
@@ -69,23 +83,25 @@ pub(crate) fn read(source: &dyn ByteSource) -> Result<Mail, MailError> {
         if records > MAX_RECORDS {
             return Err(MailError::Limit);
         }
-        let level = cursor.u8()?;
+        let level = Level::parse(cursor.u8()?).ok_or(MailError::Malformed)?;
         let attribute = cursor.u32()?;
         let len = u64::from(cursor.u32()?);
-        if !matches!(level, LEVEL_MESSAGE | LEVEL_ATTACHMENT) || len + 2 > cursor.remaining() {
+        if len + 2 > cursor.remaining() {
             return Err(MailError::Malformed);
         }
-        if ATTRIBUTES_READ.contains(&attribute) {
+        let value = if ATTRIBUTES_READ.contains(&attribute) {
             let value = cursor.bytes(len, MAX_VALUE_BYTES)?;
             if checksum(&value) != cursor.u16()? {
                 return Err(MailError::Malformed);
             }
-            tnef.attribute(attribute, &value)?;
+            value
         } else {
             cursor.skip(len + 2)?;
-            if attribute == att::ATTACH_DATA {
-                tnef.attachment().size = Some(len);
-            }
+            Vec::new()
+        };
+        match level {
+            Level::Message => tnef.message_attribute(attribute, &value)?,
+            Level::Attachment => tnef.attachment_attribute(attribute, &value, len)?,
         }
     }
     tnef.finish()
@@ -119,42 +135,47 @@ struct PendingAttachment {
 }
 
 impl Tnef {
-    fn attribute(&mut self, attribute: u32, value: &[u8]) -> Result<(), MailError> {
+    fn message_attribute(&mut self, attribute: u32, value: &[u8]) -> Result<(), MailError> {
         match attribute {
             att::OEM_CODEPAGE => {
                 self.codepage = value.first_chunk().map(|&code| u32::from_le_bytes(code));
             }
             att::FROM => self.from = trp_mailbox(value, self.codepage),
-            att::SUBJECT => self.subject = self.text(value),
-            att::BODY => self.body = self.text(value),
+            att::SUBJECT => self.subject = text(value, self.codepage),
+            att::BODY => self.body = text(value, self.codepage),
             att::DATE_SENT => self.date = date_record(value),
             att::MSG_PROPS => {
                 self.properties = PropertyMap::read(value, self.codepage)?;
             }
             att::RECIP_TABLE => self.recipient_table(value)?,
-            att::ATTACH_REND_DATA => {
-                self.finish_attachment()?;
-                self.current = Some(PendingAttachment::default());
-            }
-            att::ATTACH_TITLE => self.attachment().title = self.text(value),
-            att::ATTACH_TRANSPORT_FILENAME => {
-                self.attachment().transport_name = self.text(value);
-            }
-            att::ATTACHMENT => {
-                let properties = PropertyMap::read(value, self.codepage)?;
-                self.attachment().properties = properties;
-            }
             _ => {}
         }
         Ok(())
     }
 
-    fn text(&self, value: &[u8]) -> Option<String> {
-        clean(strings::ansi(value, self.codepage))
-    }
-
-    fn attachment(&mut self) -> &mut PendingAttachment {
-        self.current.get_or_insert_default()
+    /// `len` is the length of the value, which is empty when the reader
+    /// skips it.
+    fn attachment_attribute(
+        &mut self,
+        attribute: u32,
+        value: &[u8],
+        len: u64,
+    ) -> Result<(), MailError> {
+        if attribute == att::ATTACH_REND_DATA {
+            self.finish_attachment()?;
+            self.current = Some(PendingAttachment::default());
+            return Ok(());
+        }
+        let codepage = self.codepage;
+        let attachment = self.current.as_mut().ok_or(MailError::Malformed)?;
+        match attribute {
+            att::ATTACH_TITLE => attachment.title = text(value, codepage),
+            att::ATTACH_TRANSPORT_FILENAME => attachment.transport_name = text(value, codepage),
+            att::ATTACHMENT => attachment.properties = PropertyMap::read(value, codepage)?,
+            att::ATTACH_DATA => attachment.size = Some(len),
+            _ => {}
+        }
+        Ok(())
     }
 
     fn finish_attachment(&mut self) -> Result<(), MailError> {
@@ -211,6 +232,10 @@ impl Tnef {
             ..mail
         })
     }
+}
+
+fn text(value: &[u8], codepage: Option<u32>) -> Option<String> {
+    clean(strings::ansi(value, codepage))
 }
 
 /// `attFrom` holds a TRP structure (MS-OXTNEF section 2.1.3.3.3). It starts
