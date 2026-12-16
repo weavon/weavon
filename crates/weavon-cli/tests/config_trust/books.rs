@@ -71,7 +71,7 @@ fn json_filters_of_weavon_yaml_run_before_the_filters_of_the_command_line() {
     super::programs::executable(
         &work,
         "p/tag.sh",
-        "#!/bin/sh\nsed \"s/\\\"word\\\"/\\\"word-json-$1\\\"/g\"\n",
+        &crate::tool_path::sh_script("sed \"s/\\\"word\\\"/\\\"word-json-$1\\\"/g\"\n"),
     );
     let run = work.run("p", &["build", "--config", "weavon.yaml", "-L", "bang.lua"]);
     built(&run, 2);
@@ -286,7 +286,8 @@ fn zip_texts(path: &std::path::Path) -> String {
 fn the_sandbox_starts_no_interpreter_and_no_wasm_runtime_for_a_book_filter() {
     let work = book("book-sandbox-programs", "chapters: [ch1.md]\n");
     let started = work.path("started");
-    let program = format!("#!/bin/sh\necho \"$0\" >> '{}'\ncat\n", started.display());
+    let program =
+        crate::tool_path::sh_script(&format!("echo \"$0\" >> '{}'\ncat\n", started.display()));
     super::programs::executable(&work, "bin/python", &program);
     super::programs::executable(&work, "bin/wasmtime", &program);
     work.write("p/filt.py", "print('filter')\n");
@@ -344,7 +345,9 @@ fn each_parallel_target_gives_its_json_filter_the_filter_variables() {
     super::programs::executable(
         &work,
         "p/mark.sh",
-        "#!/bin/sh\nsed \"s/\\\"word\\\"/\\\"word-$1-${PANDOC_VERSION:+version}-${PANDOC_API_VERSION:+api}-${PANDOC_READER_OPTIONS:+options}\\\"/g\"\n",
+        &crate::tool_path::sh_script(
+            "sed \"s/\\\"word\\\"/\\\"word-$1-${PANDOC_VERSION:+version}-${PANDOC_API_VERSION:+api}-${PANDOC_READER_OPTIONS:+options}\\\"/g\"\n",
+        ),
     );
     let mut args = vec!["build", "--no-config", "-j", "4", "ch1.md"];
     for format in ["html", "epub", "docx", "odt"] {

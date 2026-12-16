@@ -14,6 +14,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+#[cfg(unix)]
+mod tool_path;
+
 const WEAVON: &str = env!("CARGO_BIN_EXE_weavon");
 static COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -275,8 +278,8 @@ fn readme_pandoc_setup_saves_an_old_pandoc_and_undo_puts_it_back() {
     let bin = work.0.join("bin");
     fs::create_dir_all(&bin).unwrap();
     std::os::unix::fs::symlink(WEAVON, bin.join("weavon")).unwrap();
-    let old = b"#!/bin/sh\necho old pandoc\n";
-    fs::write(bin.join("pandoc"), old).unwrap();
+    let old = tool_path::sh_script("echo old pandoc\n").into_bytes();
+    fs::write(bin.join("pandoc"), &old).unwrap();
     fs::set_permissions(bin.join("pandoc"), fs::Permissions::from_mode(0o755)).unwrap();
     let run = |program: &str, args: &[&str]| {
         let output = Command::new(bin.join(program))

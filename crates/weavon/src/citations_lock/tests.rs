@@ -218,6 +218,7 @@ fn off_mode_does_no_file_or_network_access() {
     assert_eq!((state.reads, state.writes, state.fetched.len()), (0, 0, 0));
 }
 
+#[cfg(feature = "citeproc")]
 #[test]
 fn lockfile_mode_adds_references_that_citeproc_formats() {
     let (mut context, state) = mock(false);

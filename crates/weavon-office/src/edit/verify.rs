@@ -1,6 +1,6 @@
 use weavon_archive::xml::{XmlBudget, XmlLimits};
 use weavon_archive::zip::{Archive, ArchiveLimits, OverlayOutput, RawEntry};
-use weavon_core::{BinaryReader, Context, Limits, ReaderOptions};
+use weavon_core::{Context, Limits};
 
 use super::types::{EditResult, verify_failed};
 use crate::package::PartXml;
@@ -19,6 +19,8 @@ const COMMENT_LEN_AT: usize = 32;
 const LOCAL_HEADER_OFFSET_AT: usize = 42;
 const ZIP64_VERSION: u16 = 45;
 
+pub(super) type ReadDocument = fn(&[u8], &mut Context) -> weavon_core::Result<()>;
+
 pub(super) fn output_limits(limits: &Limits) -> Limits {
     Limits {
         max_input_size: limits.max_input_size.max(limits.max_output_size),
@@ -30,7 +32,7 @@ pub(super) fn package(
     input: &[u8],
     written: &OverlayOutput,
     limits: &Limits,
-    reader: &dyn BinaryReader,
+    read: ReadDocument,
 ) -> EditResult<usize> {
     let output_limits = output_limits(limits);
     let failed = |what: &str, detail: &dyn std::fmt::Display| {
@@ -95,8 +97,8 @@ pub(super) fn package(
         PartXml::from_bytes(&bytes, &budget)
             .map_err(|error| failed(&format!("part {name} is not valid XML"), &error))?;
     }
-    if let Err(error) = read_with(reader, &written.bytes, &output_limits)
-        && read_with(reader, input, limits).is_ok()
+    if let Err(error) = read_with(read, &written.bytes, &output_limits)
+        && read_with(read, input, limits).is_ok()
     {
         return Err(failed("does not read", &error));
     }
@@ -190,10 +192,8 @@ fn raw_entries<'a>(archive: &Archive<'a>) -> EditResult<Vec<RawEntry<'a>>> {
         })
 }
 
-fn read_with(reader: &dyn BinaryReader, bytes: &[u8], limits: &Limits) -> weavon_core::Result<()> {
+fn read_with(read: ReadDocument, bytes: &[u8], limits: &Limits) -> weavon_core::Result<()> {
     let mut context = Context::pure();
     context.limits = *limits;
-    reader
-        .read(bytes, &ReaderOptions::default(), &mut context)
-        .map(drop)
+    read(bytes, &mut context)
 }

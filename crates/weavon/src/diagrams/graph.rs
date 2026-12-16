@@ -64,6 +64,14 @@ pub(crate) enum Shape {
     Circle,
     Ellipse,
     Database,
+    /// A hexagon.
+    Hexagon,
+    /// A parallelogram.
+    Parallelogram,
+    /// A box with two inner vertical lines.
+    Subroutine,
+    /// A flag with a point on its leading side.
+    Asymmetric,
     /// Text with no outline.
     Plain,
 }
@@ -72,6 +80,10 @@ pub(crate) enum Shape {
 pub(crate) struct Node {
     pub(crate) label: String,
     pub(crate) shape: Shape,
+    /// The size along x in pixels, when the source sets it.
+    pub(crate) width: Option<f64>,
+    /// The size along y in pixels, when the source sets it.
+    pub(crate) height: Option<f64>,
 }
 
 #[derive(Debug, Clone)]
@@ -80,10 +92,10 @@ pub(crate) struct Edge {
     pub(crate) to: usize,
     pub(crate) label: Option<String>,
     pub(crate) stroke: Stroke,
-    /// An arrowhead at the target.
-    pub(crate) head: bool,
-    /// An arrowhead at the source.
-    pub(crate) tail: bool,
+    /// A marker at the target.
+    pub(crate) head: Option<Marker>,
+    /// A marker at the source.
+    pub(crate) tail: Option<Marker>,
 }
 
 #[derive(Debug, Clone)]
@@ -192,6 +204,8 @@ impl Graph {
         self.nodes.push(Node {
             label: id.to_owned(),
             shape: self.default_shape,
+            width: None,
+            height: None,
         });
         self.ids.insert(id.to_owned(), index);
         Ok(index)
@@ -364,8 +378,8 @@ pub(crate) fn render(
             points
         };
         points.dedup_by(|a, b| (a.0 - b.0).abs() < 0.05 && (a.1 - b.1).abs() < 0.05);
-        let head = edge.head.then_some(Marker::Arrow);
-        let tail = edge.tail.then_some(Marker::Arrow);
+        let head = edge.head;
+        let tail = edge.tail;
         svg.polyline(&points, edge.stroke, tail, head);
         if let Some(label) = &edge.label {
             labels.push((points, label.clone()));
@@ -656,6 +670,54 @@ fn draw_node(svg: &mut Svg, node: &Node, x: f64, y: f64, width: f64, height: f64
             fill,
         ),
         Shape::Circle | Shape::Ellipse => svg.ellipse(x, y, width / 2.0, height / 2.0, fill),
+        Shape::Hexagon => {
+            let slant = 12.0;
+            svg.polygon(
+                &[
+                    (left + slant, top),
+                    (left + width - slant, top),
+                    (left + width, y),
+                    (left + width - slant, top + height),
+                    (left + slant, top + height),
+                    (left, y),
+                ],
+                fill,
+            );
+        }
+        Shape::Parallelogram => {
+            let slant = 12.0;
+            svg.polygon(
+                &[
+                    (left + slant, top),
+                    (left + width, top),
+                    (left + width - slant, top + height),
+                    (left, top + height),
+                ],
+                fill,
+            );
+        }
+        Shape::Subroutine => {
+            svg.rect(left, top, width, height, 0.0, fill, false);
+            svg.line((left + 6.0, top), (left + 6.0, top + height), false);
+            svg.line(
+                (left + width - 6.0, top),
+                (left + width - 6.0, top + height),
+                false,
+            );
+        }
+        Shape::Asymmetric => {
+            let notch = 10.0;
+            svg.polygon(
+                &[
+                    (left + notch, top),
+                    (left + width, top),
+                    (left + width, top + height),
+                    (left + notch, top + height),
+                    (left, y),
+                ],
+                fill,
+            );
+        }
         Shape::Database => {
             let ry = 6.0;
             let right = left + width;

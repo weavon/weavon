@@ -78,7 +78,9 @@ pub(super) fn load(
 ) -> Result<Loaded> {
     let bytes = read_bytes(path, context)?;
     let name = path.filter(|_| !is_stdin(path)).unwrap_or_default();
-    load_bytes(&bytes, name, options, context)
+    let loaded = load_bytes(&bytes, name, options, context)?;
+    note_diagnostics(context);
+    Ok(loaded)
 }
 
 /// Reads a document from bytes. `name` is the file name, or empty for

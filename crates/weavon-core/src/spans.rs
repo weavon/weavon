@@ -102,8 +102,7 @@ struct ConcatSegment {
 
 /// The files of a conversion, with a line index for each file.
 ///
-/// Line and column lookups take `O(log lines)` time to find the line, then
-/// count the characters of that line.
+/// Line and column lookups take the time of a [`LineIndex`] lookup.
 #[derive(Clone, Default)]
 pub struct SourceMap {
     files: Vec<SourceFile>,

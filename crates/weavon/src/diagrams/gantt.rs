@@ -230,7 +230,7 @@ fn parse_task(
             if let Some(val) = max_end {
                 start = Some(val);
             }
-        } else if let Some(day) = parse_date(tok, date_order) {
+        } else if let Some(day) = parse_date(tok, date_order)? {
             *has_calendar_dates = true;
             if start.is_none() {
                 start = Some(day);
@@ -238,8 +238,8 @@ fn parse_task(
                 end = Some(day);
             }
         } else if let Some(dur) = parse_duration(tok)? {
-            if duration.is_none() {
-                duration = Some(dur);
+            if duration.replace(dur).is_some() {
+                return Err("a Gantt task has more than one duration".into());
             }
         } else if id.is_none() {
             id = Some(tok.to_owned());
@@ -250,6 +250,9 @@ fn parse_task(
     let end_day = if flags.milestone {
         start_day
     } else if let Some(e) = end {
+        if e < start_day {
+            return Err(format!("the Gantt task '{label}' ends before it starts").into());
+        }
         e.max(start_day + 0.5)
     } else if let Some(d) = duration {
         start_day + d.max(0.25)
@@ -322,7 +325,10 @@ fn parse_duration(tok: &str) -> crate::StrResult<Option<f64>> {
 
 /// Parses a date string (`YYYY-MM-DD`, `YYYY/MM/DD`, `DD-MM-YYYY`, `MM-DD-YYYY`,
 /// with optional `HH:mm` suffix) into civil day number (days since 1970-01-01).
-fn parse_date(tok: &str, order: DateOrder) -> Option<f64> {
+///
+/// An invalid time of day is an error: the oracle rejects it too, and
+/// dropping it would move the task silently.
+fn parse_date(tok: &str, order: DateOrder) -> crate::StrResult<Option<f64>> {
     let trimmed = tok.trim();
     let (date_part, time_part) = trimmed
         .split_once([' ', 'T'])
@@ -332,14 +338,18 @@ fn parse_date(tok: &str, order: DateOrder) -> Option<f64> {
     } else if date_part.contains('/') {
         '/'
     } else {
-        return None;
+        return Ok(None);
     };
     let mut parts = date_part.split(sep);
-    let a: i64 = parts.next()?.parse().ok()?;
-    let b: i64 = parts.next()?.parse().ok()?;
-    let c: i64 = parts.next()?.parse().ok()?;
+    let (Some(a), Some(b), Some(c)) = (
+        parts.next().and_then(|part| part.parse().ok()),
+        parts.next().and_then(|part| part.parse().ok()),
+        parts.next().and_then(|part| part.parse().ok()),
+    ) else {
+        return Ok(None);
+    };
     if parts.next().is_some() {
-        return None;
+        return Ok(None);
     }
     let (year, month, day) = match order {
         DateOrder::Ymd => (a, b, c),
@@ -347,21 +357,25 @@ fn parse_date(tok: &str, order: DateOrder) -> Option<f64> {
         DateOrder::Mdy => (c, a, b),
     };
     if !(1..=9999).contains(&year) || !(1..=12).contains(&month) || !(1..=31).contains(&day) {
-        return None;
+        return Ok(None);
     }
     let mut days = days_from_civil(year, month as u32, day as u32) as f64;
-    if let Some(t) = time_part
-        && let Some((hh, mm)) = t.split_once(':')
-        && let (Ok(h), Ok(m)) = (
+    if let Some(t) = time_part {
+        let Some((hh, mm)) = t.split_once(':') else {
+            return Err(format!("the time '{t}' is not HH:mm").into());
+        };
+        let (Ok(h), Ok(m)) = (
             hh.parse::<f64>(),
             mm.split(':').next().unwrap_or("0").parse::<f64>(),
-        )
-        && (0.0..=24.0).contains(&h)
-        && (0.0..=59.0).contains(&m)
-    {
+        ) else {
+            return Err(format!("the time '{t}' is not a number").into());
+        };
+        if !(0.0..=24.0).contains(&h) || !(0.0..=59.0).contains(&m) {
+            return Err(format!("the time '{t}' is not a valid time").into());
+        }
         days += (h + m / 60.0) / 24.0;
     }
-    Some(days)
+    Ok(Some(days))
 }
 
 /// Howard Hinnant's Gregorian calendar algorithm: days since 1970-01-01.

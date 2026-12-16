@@ -302,10 +302,36 @@ pub(super) fn write_entries(
     let mut archive = ArchiveWriter::with_input_limit(output_limit(context));
     let error = |error| crate::app_err_fmt(format_args!("Could not write PPTX: {error}"));
     for &(name, bytes) in entries {
-        context.check_deadline()?;
         archive
-            .write_deflated_with_time(name, bytes, Some(stamp))
+            .write_deflated_checked(name, bytes, Some(stamp), || context.check_deadline())?
             .map_err(error)?;
     }
     (archive.finish().map_err(error)).map_err(Into::into)
+}
+
+#[cfg(test)]
+mod tests {
+    use weavon_core::{CancelToken, Error};
+
+    use super::*;
+
+    #[test]
+    fn a_cancel_stops_the_archive_in_the_zip_writer() {
+        let slide: Vec<u8> = (0u32..)
+            .flat_map(|n| format!("<a:t>{n}</a:t>").into_bytes())
+            .take(5 << 19)
+            .collect();
+        let entries = [("ppt/slides/slide1.xml", slide.as_slice())];
+        let mut expected = ArchiveWriter::new();
+        expected
+            .write_deflated_with_time(entries[0].0, &slide, Some(0))
+            .unwrap();
+        let mut context = Context::pure();
+        let token = CancelToken::new();
+        context.set_cancel_token(Some(token.clone()));
+        let write = |context: &Context| write_entries(&entries, 0, context).map_err(Error::from);
+        assert!(write(&context).unwrap() == expected.finish().unwrap());
+        token.cancel();
+        assert_eq!(write(&context).err(), Some(Error::Cancelled));
+    }
 }

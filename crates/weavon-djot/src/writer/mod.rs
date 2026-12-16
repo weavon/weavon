@@ -76,8 +76,8 @@ fn write_doc(doc: &Pandoc, options: &WriterOptions, context: &mut Context) -> Re
             fields.insert("body", Val::Simple(layout::literal(text)));
         }
         let budget = render.budget;
-        return template
-            .render_limited(&fields, budget, budget)
+        return context
+            .render_template_limited(template, &fields, None, budget, budget)?
             .ok_or_else(size_error);
     }
     let mut text = text;
