@@ -175,12 +175,12 @@ fn hostile_inputs_end_with_a_status() {
 
 #[test]
 fn html_body_with_unclosed_tags_stays_inside_the_fuel() {
-    let message = format!(
-        "Subject: Tags\nContent-Type: text/html\n\n{}",
-        "<a".repeat(20_000)
-    );
-    let (result, _) = run(message.as_bytes(), &context());
-    assert!(result.is_ok(), "{result:?}");
+    let tags = "<a".repeat(20_000);
+    for body in [tags.clone(), format!("{tags} title=\">")] {
+        let message = format!("Subject: Tags\nContent-Type: text/html\n\n{body}");
+        let (result, _) = run(message.as_bytes(), &context());
+        assert!(result.is_ok(), "{result:?}");
+    }
 }
 
 #[test]

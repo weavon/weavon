@@ -91,13 +91,13 @@ impl<'a> Tag<'a> {
         if !(first.is_ascii_alphabetic() || matches!(first, '!' | '?')) {
             return None;
         }
-        let end = inner.find('>')?;
         let name_len = inner
             .find(|c: char| !c.is_ascii_alphanumeric())
             .unwrap_or(inner.len());
         let name = inner.get(..name_len).unwrap_or_default();
         let tag = Tag { name, closing };
-        Some((tag, inner.get(end + 1..).unwrap_or_default()))
+        let after = tag_end(inner).map_or("", |end| inner.get(end + 1..).unwrap_or_default());
+        Some((tag, after))
     }
 
     fn comment() -> Tag<'a> {
@@ -125,6 +125,31 @@ impl<'a> Tag<'a> {
         }
         after
     }
+}
+
+/// Finds the `>` that ends a tag. A quote after `=` starts an attribute
+/// value that ends at the same quote, and a `>` in the value does not end
+/// the tag. A value with no closing quote runs to the end of the text, as
+/// in the HTML tokenizer, so the tag has no end.
+fn tag_end(tag: &str) -> Option<usize> {
+    let bytes = tag.as_bytes();
+    let mut at = 0;
+    while let Some(&byte) = bytes.get(at) {
+        match byte {
+            b'>' => return Some(at),
+            b'=' => {
+                let rest = bytes.get(at + 1..).unwrap_or_default();
+                let value = at + 1 + rest.iter().take_while(|b| b.is_ascii_whitespace()).count();
+                if let Some(&quote @ (b'"' | b'\'')) = bytes.get(value) {
+                    let rest = bytes.get(value + 1..).unwrap_or_default();
+                    at = value + 1 + rest.iter().position(|&byte| byte == quote)?;
+                }
+            }
+            _ => {}
+        }
+        at += 1;
+    }
+    None
 }
 
 fn skip_element<'t>(text: &'t str, name: &str) -> &'t str {
