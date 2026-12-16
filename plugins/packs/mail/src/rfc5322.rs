@@ -26,8 +26,8 @@ fn message_error(error: MessageError) -> MailError {
     }
 }
 
-/// Returns `true` when `head` starts with a header field name and a colon:
-/// printable ASCII other than the colon, as RFC 5322 section 2.2 defines.
+/// A header field name is printable ASCII other than the colon, as RFC 5322
+/// section 2.2 defines.
 pub(crate) fn starts_with_header_field(head: &[u8]) -> bool {
     let name_len = head
         .iter()
@@ -36,7 +36,6 @@ pub(crate) fn starts_with_header_field(head: &[u8]) -> bool {
     name_len > 0 && head.get(name_len) == Some(&b':')
 }
 
-/// Reads the whole input as one message.
 pub(crate) fn read(source: &dyn ByteSource) -> Result<Mail, MailError> {
     if source.len() > MAX_MESSAGE_BYTES as u64 {
         return Err(MailError::Limit);
@@ -45,7 +44,6 @@ pub(crate) fn read(source: &dyn ByteSource) -> Result<Mail, MailError> {
     mail(&message)
 }
 
-/// Reads one message of an archive.
 pub(crate) fn parse(bytes: &[u8]) -> Result<Mail, MailError> {
     let message = Message::parse(bytes, limits()).map_err(message_error)?;
     mail(&message)

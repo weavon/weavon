@@ -42,18 +42,11 @@ use weavon_plugin_sdk::{Failure, Input, Output};
 use render::DocumentWriter;
 use source::PluginSource;
 
-/// The largest `.msg` file.
 const MAX_MSG_BYTES: u64 = 64 << 20;
-/// The largest stream of a `.msg` file and the largest TNEF value that the
-/// plugin reads into memory.
 const MAX_VALUE_BYTES: u64 = 4 << 20;
-/// The largest RFC 5322 message, alone or in an mbox file or a tar archive.
 const MAX_MESSAGE_BYTES: usize = 8 << 20;
-/// The largest number of messages in an mbox file or a tar archive.
 const MAX_MESSAGES: usize = 10_000;
-/// The largest number of attachments of one message.
 const MAX_ATTACHMENTS: usize = 1_024;
-/// The largest number of recipients of one message.
 const MAX_RECIPIENTS: usize = 2_048;
 
 weavon_plugin_sdk::export_plugin!(run);
@@ -71,7 +64,6 @@ pub fn run(input: &Input, output: &mut Output) -> Result<(), Failure> {
     convert(&PluginSource(input), output).map_err(MailError::failure)
 }
 
-/// The reason that a reader stops.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum MailError {
     Unknown,
@@ -93,7 +85,6 @@ impl MailError {
     }
 }
 
-/// The container formats of the plugin.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Container {
     Msg,

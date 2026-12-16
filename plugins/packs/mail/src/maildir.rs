@@ -14,13 +14,9 @@ use crate::{MAX_MESSAGE_BYTES, MAX_MESSAGES, MailError, rfc5322};
 
 const BLOCK: u64 = 512;
 const MAGIC: std::ops::Range<usize> = 257..262;
-/// The largest number of tar headers.
 const MAX_HEADERS: usize = 1 << 16;
-/// The largest GNU long name or pax header.
 const MAX_META_BYTES: u64 = 64 << 10;
 
-/// Returns `true` when `head` starts with a ustar header with a valid
-/// checksum.
 pub(crate) fn is_tar(head: &[u8]) -> bool {
     head.get(MAGIC) == Some(b"ustar".as_slice())
         && head
@@ -41,12 +37,12 @@ fn checksum_matches(header: &[u8; 512]) -> bool {
             }
         })
         .sum();
-    octal(&header[148..156]) == Some(sum)
+    tar_number(&header[148..156]) == Some(sum)
 }
 
 /// Reads an octal number field, or a base-256 number when the high bit of
 /// the first byte is set, as GNU tar writes large sizes.
-fn octal(field: &[u8]) -> Option<u64> {
+fn tar_number(field: &[u8]) -> Option<u64> {
     if let Some((&first, rest)) = field.split_first()
         && first & 0x80 != 0
     {
@@ -72,7 +68,6 @@ fn octal(field: &[u8]) -> Option<u64> {
     any.then_some(value)
 }
 
-/// Returns the text of a NUL-terminated field.
 fn field_text(field: &[u8]) -> String {
     let end = field
         .iter()
@@ -81,7 +76,6 @@ fn field_text(field: &[u8]) -> String {
     String::from_utf8_lossy(&field[..end]).into_owned()
 }
 
-/// One message file of the archive.
 struct MessageFile {
     path: String,
     offset: u64,
@@ -94,7 +88,6 @@ impl MessageFile {
     }
 }
 
-/// Returns `true` when `path` names a message file of a Maildir folder.
 fn is_message_path(path: &str) -> bool {
     let mut names = path.rsplit('/').filter(|name| !name.is_empty());
     let file = names.next().unwrap_or_default();
@@ -102,8 +95,6 @@ fn is_message_path(path: &str) -> bool {
     !file.starts_with('.') && matches!(folder, "cur" | "new")
 }
 
-/// Calls `emit` with each message of the Maildir folders in the tar archive
-/// in `source`.
 pub(crate) fn for_each_message(
     source: &dyn ByteSource,
     emit: &mut dyn FnMut(Mail) -> Result<(), MailError>,
@@ -117,7 +108,6 @@ pub(crate) fn for_each_message(
     Ok(())
 }
 
-/// Lists the message files of the archive.
 fn message_files(source: &dyn ByteSource) -> Result<Vec<MessageFile>, MailError> {
     let mut cursor = Cursor::new(source, 0, source.len());
     let mut files = Vec::new();
@@ -133,7 +123,7 @@ fn message_files(source: &dyn ByteSource) -> Result<Vec<MessageFile>, MailError>
         if !checksum_matches(&header) {
             return Err(MailError::Malformed);
         }
-        let size = octal(&header[124..136]).ok_or(MailError::Malformed)?;
+        let size = tar_number(&header[124..136]).ok_or(MailError::Malformed)?;
         let offset = cursor.position();
         let padded = size
             .checked_next_multiple_of(BLOCK)
@@ -157,7 +147,6 @@ fn message_files(source: &dyn ByteSource) -> Result<Vec<MessageFile>, MailError>
     Err(MailError::Limit)
 }
 
-/// Returns the path of a ustar header: the prefix, a slash and the name.
 /// GNU headers have no prefix field.
 fn header_path(header: &[u8; 512]) -> String {
     let name = field_text(&header[..100]);
@@ -173,8 +162,8 @@ fn header_path(header: &[u8; 512]) -> String {
     }
 }
 
-/// Returns the `path` record of a pax header. Each record is
-/// `LENGTH KEY=VALUE` and a newline, and `LENGTH` counts the whole record.
+/// Each pax record is `LENGTH KEY=VALUE` and a newline, and `LENGTH` counts
+/// the whole record.
 fn pax_path(data: &[u8]) -> Option<String> {
     let mut rest = data;
     let mut path = None;
@@ -195,15 +184,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn octal_reads_both_size_forms() {
-        assert_eq!(octal(b"00000001750\0"), Some(1000));
-        assert_eq!(octal(b"   17 \0"), Some(15));
+    fn tar_numbers_are_octal_or_base_256() {
+        assert_eq!(tar_number(b"00000001750\0"), Some(1000));
+        assert_eq!(tar_number(b"   17 \0"), Some(15));
         assert_eq!(
-            octal(&[0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x03, 0xE8]),
+            tar_number(&[0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x03, 0xE8]),
             Some(1000)
         );
-        assert_eq!(octal(b"0009\0"), None);
-        assert_eq!(octal(b"\0\0\0"), None);
+        assert_eq!(tar_number(b"0009\0"), None);
+        assert_eq!(tar_number(b"\0\0\0"), None);
     }
 
     #[test]

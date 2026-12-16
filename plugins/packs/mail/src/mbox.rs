@@ -1,10 +1,10 @@
-//! mbox files (RFC 4155): messages after `From ` separator lines.
+//! mbox files (RFC 4155), with messages after `From ` separator lines.
 //!
 //! A separator is a line that starts with `From ` at the start of the file
 //! or after an empty line. The reader scans the input in windows, so it
-//! reads each byte once and holds one message at a time. In each message,
-//! a line that starts with `>From `, `>>From ` and so on loses one `>`, the
-//! quoting of the mboxrd form.
+//! holds one message at a time. In each message, a line that starts with
+//! `>From `, `>>From ` and so on loses one `>`, the quoting of the mboxrd
+//! form.
 
 use weavon_core::byte_source::ByteSource;
 
@@ -12,17 +12,12 @@ use crate::model::Mail;
 use crate::source::{read_exact, read_vec};
 use crate::{MAX_MESSAGE_BYTES, MAX_MESSAGES, MailError, rfc5322};
 
-/// The start of the first line of an mbox file.
 pub(crate) const SEPARATOR: &[u8] = b"From ";
 
 const WINDOW: usize = 64 << 10;
-/// The bytes of the window before a match that the next window keeps:
-/// `\r\n\nFrom` before the space.
-const CARRY: usize = 8;
-/// The longest separator line.
+const CARRY: usize = b"\n\r\n".len() + SEPARATOR.len();
 const MAX_SEPARATOR_LINE: u64 = 4 << 10;
 
-/// Calls `emit` with each message of the mbox file in `source`.
 pub(crate) fn for_each_message(
     source: &dyn ByteSource,
     emit: &mut dyn FnMut(Mail) -> Result<(), MailError>,
@@ -54,9 +49,6 @@ pub(crate) fn for_each_message(
     messages.end(len)
 }
 
-/// Returns the offset of each `From ` that starts a line after an empty
-/// line in `window`, and ends after `carried`, the bytes of the window that
-/// the scan of the previous window saw.
 fn separators(window: &[u8], carried: usize) -> impl Iterator<Item = usize> + '_ {
     window
         .iter()
@@ -75,14 +67,11 @@ fn separators(window: &[u8], carried: usize) -> impl Iterator<Item = usize> + '_
 struct Messages<'a> {
     source: &'a dyn ByteSource,
     emit: &'a mut dyn FnMut(Mail) -> Result<(), MailError>,
-    /// The offset of the first byte of the current message.
     start: Option<u64>,
     count: usize,
 }
 
 impl Messages<'_> {
-    /// Ends the current message at the separator line at `at`, and starts
-    /// the next message after that line.
     fn separator(&mut self, at: u64) -> Result<(), MailError> {
         self.end(at)?;
         let mut line = [0; 1 << 8];
@@ -119,8 +108,6 @@ impl Messages<'_> {
     }
 }
 
-/// Removes one `>` from each line that starts with one or more `>` and
-/// then `From `.
 fn unquote(bytes: Vec<u8>) -> Vec<u8> {
     let quoted = |line: &[u8]| {
         let marks = line.iter().take_while(|&&byte| byte == b'>').count();

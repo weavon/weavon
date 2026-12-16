@@ -8,7 +8,6 @@
 use weavon_ast::json::{from_json, write_json};
 use weavon_ast::{Block, Inline, MetaValue};
 
-/// The subject, the people, the body and the attachment of the fixtures.
 pub(crate) const SUBJECT: &str = "Quarterly report – Q3";
 pub(crate) const SENDER_NAME: &str = "Alice Example";
 pub(crate) const SENDER: &str = "alice@example.com";
@@ -18,7 +17,6 @@ pub(crate) const BODY: &str = "Hello Bob,\r\n\r\nThe report is attached.\r\n";
 pub(crate) const ATTACHMENT_NAME: &str = "report.csv";
 pub(crate) const ATTACHMENT: &[u8] = b"quarter,total\nQ3,1200\n";
 
-/// The outline of the output for [`msg`].
 pub(crate) const MSG_OUTLINE: &str = "\
 meta author: Alice Example <alice@example.com>
 meta date: 2024-03-05T14:30:00Z
@@ -32,8 +30,6 @@ h1: Attachments
 row: Name | Type | Size (bytes)
 row: report.csv | text/csv | 22";
 
-/// The outline of the output for [`tnef`]. A TNEF date has no time zone,
-/// and `attAttachTitle` has no media type.
 pub(crate) const TNEF_OUTLINE: &str = "\
 meta author: Alice Example <alice@example.com>
 meta date: 2024-03-05T14:30:00
@@ -47,7 +43,6 @@ h1: Attachments
 row: Name | Type | Size (bytes)
 row: report.csv |  | 22";
 
-/// The outline of the output for [`eml`].
 pub(crate) const EML_OUTLINE: &str = "\
 meta author: Alice Example <alice@example.com>
 meta date: 2024-03-05T14:30:00+00:00
@@ -62,10 +57,6 @@ h1: Attachments
 row: Name | Type | Size (bytes)
 row: report.csv | text/csv | 22";
 
-// ---------------------------------------------------------------------------
-// Compound files (MS-CFB version 3)
-
-/// One entry of a compound file.
 pub(crate) enum Node {
     Stream(String, Vec<u8>),
     Storage(String, Vec<Node>),
@@ -96,7 +87,6 @@ struct DirEntry {
     size: u64,
 }
 
-/// Where the bytes of one stream go.
 enum Place {
     None,
     Mini(usize),
@@ -112,8 +102,8 @@ struct Layout {
     regular: Vec<Vec<u8>>,
 }
 
-/// Compares sibling names as MS-CFB orders them: the length first, then
-/// the uppercase names.
+/// Compares sibling names as MS-CFB section 2.6.4 orders them, by the length
+/// first and then by the uppercase names.
 fn cfb_order(a: &str, b: &str) -> std::cmp::Ordering {
     a.encode_utf16()
         .count()
@@ -122,8 +112,6 @@ fn cfb_order(a: &str, b: &str) -> std::cmp::Ordering {
 }
 
 impl Layout {
-    /// Adds the children of a storage and returns the ID of the root of
-    /// their tree.
     fn add(&mut self, children: &[Node]) -> u32 {
         let mut sorted: Vec<&Node> = children.iter().collect();
         sorted.sort_by(|a, b| cfb_order(node_name(a), node_name(b)));
@@ -209,8 +197,6 @@ fn words(values: &[u32], sectors: usize) -> Vec<u8> {
     bytes
 }
 
-/// Writes a compound file of version 3 with the entries `children` in the
-/// root storage. Streams under 4096 bytes go to the mini stream.
 pub(crate) fn cfb(children: Vec<Node>) -> Vec<u8> {
     let mut layout = Layout::default();
     layout.entries.push(dir_entry("Root Entry", 5, 0));
@@ -340,20 +326,14 @@ fn entry_bytes(entry: &DirEntry) -> [u8; 128] {
     bytes
 }
 
-// ---------------------------------------------------------------------------
-// Outlook .msg files (MS-OXMSG)
-
 pub(crate) fn utf16(text: &str) -> Vec<u8> {
     text.encode_utf16().flat_map(u16::to_le_bytes).collect()
 }
 
-/// The stream of a `PtypString` property.
 pub(crate) fn unicode(id: u16, text: &str) -> Node {
     stream(format!("__substg1.0_{id:04X}001F"), utf16(text))
 }
 
-/// A property stream: a header of `header` zero bytes and one 16-byte entry
-/// for each tag and value.
 pub(crate) fn properties(header: usize, fixed: &[(u32, u64)]) -> Node {
     let mut bytes = vec![0; header];
     for &(tag, value) in fixed {
@@ -364,7 +344,6 @@ pub(crate) fn properties(header: usize, fixed: &[(u32, u64)]) -> Node {
     stream("__properties_version1.0", bytes)
 }
 
-/// 2024-03-05T14:30:00Z as a FILETIME.
 pub(crate) const SENT_FILETIME: u64 = 133_541_226_000_000_000;
 
 pub(crate) fn attachment_storage(index: u32, name: &str, data: &[u8]) -> Node {
@@ -379,8 +358,6 @@ pub(crate) fn attachment_storage(index: u32, name: &str, data: &[u8]) -> Node {
     )
 }
 
-/// The `.msg` file of the fixture message, with `attachments` copies of the
-/// attachment.
 pub(crate) fn msg_with(attachments: u32) -> Vec<u8> {
     let mut root = vec![
         properties(32, &[(0x0039_0040, SENT_FILETIME), (0x3FDE_0003, 65_001)]),
@@ -412,10 +389,6 @@ pub(crate) fn msg() -> Vec<u8> {
     msg_with(1)
 }
 
-// ---------------------------------------------------------------------------
-// TNEF files (MS-OXTNEF)
-
-/// One TNEF attribute record with its checksum.
 pub(crate) fn tnef_record(level: u8, id: u32, data: &[u8]) -> Vec<u8> {
     let checksum = data
         .iter()
@@ -434,7 +407,6 @@ fn nul(text: &str) -> Vec<u8> {
     bytes
 }
 
-/// The TRP structure of `attFrom`.
 fn trp(name: &str, address: &str) -> Vec<u8> {
     let name = nul(name);
     let address = nul(&format!("SMTP:{address}"));
@@ -453,7 +425,6 @@ fn trp(name: &str, address: &str) -> Vec<u8> {
     bytes
 }
 
-/// A property list with `PtypString` and `PtypInteger32` properties.
 fn tnef_properties(strings: &[(u16, &str)], longs: &[(u16, u32)]) -> Vec<u8> {
     let mut bytes = ((strings.len() + longs.len()) as u32)
         .to_le_bytes()
@@ -476,8 +447,6 @@ fn tnef_properties(strings: &[(u16, &str)], longs: &[(u16, u32)]) -> Vec<u8> {
     bytes
 }
 
-/// The `winmail.dat` file of the fixture message. The 8-bit attributes are
-/// in Windows-1252, so the subject is ASCII here.
 pub(crate) fn tnef() -> Vec<u8> {
     let mut file = vec![0x78, 0x9F, 0x3E, 0x22, 0x01, 0x00];
     let mut dtr = Vec::new();
@@ -510,11 +479,6 @@ pub(crate) fn tnef() -> Vec<u8> {
     file
 }
 
-// ---------------------------------------------------------------------------
-// RFC 5322 messages, mbox files and tar archives
-
-/// A multipart message with a quoted-printable body and a base64
-/// attachment.
 pub(crate) fn eml() -> Vec<u8> {
     format!(
         "From: {SENDER_NAME} <{SENDER}>\r\n\
@@ -543,12 +507,10 @@ pub(crate) fn eml() -> Vec<u8> {
     .into_bytes()
 }
 
-/// A short message with the subject and the body.
 pub(crate) fn short_message(subject: &str, body: &str) -> String {
     format!("From: {SENDER}\nSubject: {subject}\n\n{body}\n")
 }
 
-/// An mbox file of the messages, in the mboxrd form.
 pub(crate) fn mbox(messages: &[String]) -> Vec<u8> {
     let mut file = String::new();
     for message in messages {
@@ -566,7 +528,6 @@ pub(crate) fn mbox(messages: &[String]) -> Vec<u8> {
     file.into_bytes()
 }
 
-/// A ustar archive with the files.
 pub(crate) fn tar(files: &[(&str, &[u8])]) -> Vec<u8> {
     let mut archive = Vec::new();
     for &(path, data) in files {
@@ -590,9 +551,6 @@ pub(crate) fn tar(files: &[(&str, &[u8])]) -> Vec<u8> {
     archive.resize(archive.len() + 1024, 0);
     archive
 }
-
-// ---------------------------------------------------------------------------
-// The outline of an output
 
 fn inline_text(inlines: &[Inline]) -> String {
     inlines
@@ -649,10 +607,7 @@ fn block_lines(blocks: &[Block], prefix: &str, lines: &mut Vec<String>) {
     }
 }
 
-/// Returns one line for each metadata field and each block of the Pandoc
-/// JSON `output`. It also checks that the output is the canonical JSON of
-/// its document, byte for byte.
-pub(crate) fn outline(output: &[u8]) -> String {
+pub(crate) fn canonical_outline(output: &[u8]) -> String {
     let text = std::str::from_utf8(output).expect("the output is UTF-8");
     let doc = from_json(text).expect("the output is Pandoc JSON");
     let mut canonical = Vec::new();

@@ -21,13 +21,9 @@ use crate::model::{Attachment, Body, Mail, Recipients, clean, mailbox};
 use crate::source::Cursor;
 use crate::{MAX_ATTACHMENTS, MAX_VALUE_BYTES, MailError, date, strings};
 
-/// The first bytes of a TNEF file: the signature `0x223E9F78`, little
-/// endian.
-pub(crate) const SIGNATURE: [u8; 4] = [0x78, 0x9F, 0x3E, 0x22];
+pub(crate) const SIGNATURE: [u8; 4] = 0x223E_9F78_u32.to_le_bytes();
 
-/// The largest number of attribute records.
 const MAX_RECORDS: usize = 1 << 16;
-/// The largest number of properties in one property list.
 const MAX_PROPERTIES: u32 = 1 << 16;
 
 const LEVEL_MESSAGE: u8 = 1;
@@ -49,8 +45,7 @@ mod att {
     pub(super) const ATTACHMENT: u32 = 0x0006_9005;
 }
 
-/// The attributes whose values the reader reads.
-const READ: [u32; 11] = [
+const ATTRIBUTES_READ: [u32; 11] = [
     att::FROM,
     att::SUBJECT,
     att::DATE_SENT,
@@ -64,7 +59,6 @@ const READ: [u32; 11] = [
     att::ATTACHMENT,
 ];
 
-/// Reads the TNEF file in `source`.
 pub(crate) fn read(source: &dyn ByteSource) -> Result<Mail, MailError> {
     let mut cursor = Cursor::new(source, 0, source.len());
     cursor.skip(SIGNATURE.len() as u64 + 2)?;
@@ -81,7 +75,7 @@ pub(crate) fn read(source: &dyn ByteSource) -> Result<Mail, MailError> {
         if !matches!(level, LEVEL_MESSAGE | LEVEL_ATTACHMENT) || len + 2 > cursor.remaining() {
             return Err(MailError::Malformed);
         }
-        if READ.contains(&attribute) {
+        if ATTRIBUTES_READ.contains(&attribute) {
             let value = cursor.bytes(len, MAX_VALUE_BYTES)?;
             if checksum(&value) != cursor.u16()? {
                 return Err(MailError::Malformed);
@@ -97,17 +91,14 @@ pub(crate) fn read(source: &dyn ByteSource) -> Result<Mail, MailError> {
     tnef.finish()
 }
 
-/// The checksum of a value: the sum of its bytes, modulo 65536.
 fn checksum(value: &[u8]) -> u16 {
     value
         .iter()
         .fold(0u16, |sum, &byte| sum.wrapping_add(u16::from(byte)))
 }
 
-/// The state of the reader between records.
 #[derive(Default)]
 struct Tnef {
-    /// The OEM code page of the 8-bit text of the attributes.
     codepage: Option<u32>,
     subject: Option<String>,
     from: Option<String>,
@@ -119,7 +110,6 @@ struct Tnef {
     current: Option<PendingAttachment>,
 }
 
-/// The fields of the attachment that the last `attAttachRendData` started.
 #[derive(Default)]
 struct PendingAttachment {
     title: Option<String>,
@@ -163,8 +153,6 @@ impl Tnef {
         clean(strings::ansi(value, self.codepage))
     }
 
-    /// Returns the current attachment. An attachment attribute before the
-    /// first `attAttachRendData` starts an attachment.
     fn attachment(&mut self) -> &mut PendingAttachment {
         self.current.get_or_insert_default()
     }
@@ -192,8 +180,6 @@ impl Tnef {
         Ok(())
     }
 
-    /// Reads `attRecipTable`: a row count, then one property list for each
-    /// row.
     fn recipient_table(&mut self, value: &[u8]) -> Result<(), MailError> {
         let source = SliceSource(value);
         let mut cursor = Cursor::new(&source, 0, value.len() as u64);
@@ -210,8 +196,6 @@ impl Tnef {
         Ok(())
     }
 
-    /// Makes the message. Each field of the MAPI properties replaces the
-    /// field of the plain attribute.
     fn finish(mut self) -> Result<Mail, MailError> {
         self.finish_attachment()?;
         let mail = mapi::message(&self.properties, &self.recipients)?;
@@ -229,10 +213,11 @@ impl Tnef {
     }
 }
 
-/// Returns the mailbox of `attFrom`, a TRP structure: the ID `0x0004`, the
-/// length of the structure, the length of the name, and the length of the
-/// address, as 16-bit values, then the name and the address with NUL
-/// terminators. The address has a type prefix such as `SMTP:`.
+/// `attFrom` holds a TRP structure (MS-OXTNEF section 2.1.3.3.3). It starts
+/// with the ID `0x0004`, the length of the structure, the length of the
+/// name, and the length of the address, as 16-bit values. The name and the
+/// address follow with NUL terminators. The address has a type prefix such
+/// as `SMTP:`.
 fn trp_mailbox(value: &[u8], codepage: Option<u32>) -> Option<String> {
     let field = |at: usize| {
         let bytes = value.get(at..)?.first_chunk()?;
@@ -249,8 +234,8 @@ fn trp_mailbox(value: &[u8], codepage: Option<u32>) -> Option<String> {
     mailbox(clean(strings::ansi(name, codepage)), clean(address))
 }
 
-/// Returns the date of a DTR structure: year, month, day, hour, minute,
-/// second and day of the week, as 16-bit values.
+/// A DTR structure (MS-OXTNEF section 2.1.3.3.4) holds the year, month,
+/// day, hour, minute, second and day of the week as 16-bit values.
 fn date_record(value: &[u8]) -> Option<String> {
     let mut fields = [0u16; 6];
     for (field, &bytes) in fields.iter_mut().zip(value.get(..12)?.as_chunks().0) {
@@ -259,7 +244,6 @@ fn date_record(value: &[u8]) -> Option<String> {
     date::from_record(fields)
 }
 
-/// One property value of a TNEF property list.
 #[derive(Debug)]
 enum Value {
     Long(u32),
@@ -268,8 +252,6 @@ enum Value {
     Binary(Vec<u8>),
 }
 
-/// The single-valued properties of one property list, by property ID.
-/// Multi-valued and named properties are skipped.
 #[derive(Debug, Default)]
 struct PropertyMap(BTreeMap<u16, Value>);
 
@@ -302,8 +284,8 @@ impl PropertyMap {
     }
 }
 
-/// Skips the name of a named property: a GUID, a kind, and a 32-bit ID or a
-/// UTF-16 name with its length.
+/// The name of a named property is a GUID, a kind, and a 32-bit ID or a
+/// UTF-16 name with its length (MS-OXTNEF section 2.1.3.4).
 fn skip_name(cursor: &mut Cursor<'_>) -> Result<(), MailError> {
     cursor.skip(16)?;
     match cursor.u32()? {
@@ -317,20 +299,16 @@ fn skip_name(cursor: &mut Cursor<'_>) -> Result<(), MailError> {
     }
 }
 
-/// The size of each value of a fixed-size property type, before the
-/// padding to 4 bytes.
 fn fixed_size(property_kind: u16) -> Option<u64> {
     match property_kind {
         kind::INT16 | kind::BOOLEAN => Some(2),
-        kind::LONG | 0x0004 | 0x000A => Some(4),
-        0x0005 | 0x0006 | 0x0007 | 0x0014 | kind::SYSTIME => Some(8),
-        0x0048 => Some(16),
+        kind::LONG | kind::FLOAT | kind::ERROR => Some(4),
+        kind::DOUBLE | kind::CURRENCY | kind::APP_TIME | kind::INT64 | kind::SYSTIME => Some(8),
+        kind::GUID => Some(16),
         _ => None,
     }
 }
 
-/// Reads one property value. Returns `None` for a value that the reader
-/// skips.
 fn read_value(
     cursor: &mut Cursor<'_>,
     property_kind: u16,

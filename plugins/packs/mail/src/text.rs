@@ -9,19 +9,14 @@ use weavon_ast::{Block, Inline};
 use crate::MailError;
 use crate::render::DocumentWriter;
 
-/// The deepest block quote. A deeper `>` stays in the text.
 const MAX_QUOTE_DEPTH: usize = 16;
-/// The largest paragraph, in inlines. A longer paragraph continues in a new
-/// one, so a body with no blank line never sits in memory as a whole.
-const MAX_PARAGRAPH_INLINES: usize = 8_192;
+const MAX_BUFFERED_INLINES: usize = 8_192;
 
 fn words(text: &str) -> impl Iterator<Item = &str> {
     text.split(|c: char| c.is_ascii_whitespace())
         .filter(|word| !word.is_empty())
 }
 
-/// Returns the words of `text` as `Str` inlines with a `Space` between
-/// each two.
 pub(crate) fn inlines(text: &str) -> Vec<Inline> {
     let mut out = Vec::new();
     push_words(&mut out, text);
@@ -37,7 +32,6 @@ fn push_words(out: &mut Vec<Inline>, text: &str) {
     }
 }
 
-/// Returns the quote depth of `line` and the text after the quote marks.
 fn quote(line: &str) -> (usize, &str) {
     let mut depth = 0;
     let mut rest = line;
@@ -93,14 +87,13 @@ impl TextWriter<'_, '_> {
             self.paragraph.push(Inline::SoftBreak);
         }
         push_words(&mut self.paragraph, text);
-        if self.paragraph.len() >= MAX_PARAGRAPH_INLINES {
+        if self.paragraph.len() >= MAX_BUFFERED_INLINES {
             self.end_paragraph()?;
         }
         Ok(())
     }
 }
 
-/// Writes `text` as paragraphs and block quotes.
 pub(crate) fn write_text(doc: &mut DocumentWriter<'_>, text: &str) -> Result<(), MailError> {
     let mut writer = TextWriter {
         doc,

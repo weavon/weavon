@@ -1,5 +1,5 @@
-//! Reads of the input: the [`ByteSource`] of the plugin input, bounded
-//! reads, and a little-endian cursor over one range of the input.
+//! Reads of the input through the [`ByteSource`] of the plugin input,
+//! bounded reads, and a little-endian cursor over one range of the input.
 
 use std::io;
 
@@ -8,8 +8,6 @@ use weavon_plugin_sdk::Input;
 
 use crate::MailError;
 
-/// The plugin input as a [`ByteSource`], for the readers of
-/// `weavon-archive`.
 pub(crate) struct PluginSource<'a>(pub(crate) &'a Input);
 
 impl ByteSource for PluginSource<'_> {
@@ -22,9 +20,6 @@ impl ByteSource for PluginSource<'_> {
     }
 }
 
-/// Returns the `len` bytes at `offset`. A `len` above `cap` is
-/// [`MailError::Limit`], and a range past the end of the input is
-/// [`MailError::Malformed`]. Both checks come before the allocation.
 pub(crate) fn read_vec(
     source: &dyn ByteSource,
     offset: u64,
@@ -42,8 +37,6 @@ pub(crate) fn read_vec(
     Ok(bytes)
 }
 
-/// Fills `buf` from `offset`. An input that ends first is
-/// [`MailError::Malformed`].
 pub(crate) fn read_exact(
     source: &dyn ByteSource,
     offset: u64,
@@ -58,8 +51,6 @@ pub(crate) fn read_exact(
     })
 }
 
-/// Little-endian reads inside `pos..end` of a source. A read past `end` is
-/// [`MailError::Malformed`].
 pub(crate) struct Cursor<'a> {
     source: &'a dyn ByteSource,
     pos: u64,
@@ -92,9 +83,8 @@ impl<'a> Cursor<'a> {
         self.take(len).map(drop)
     }
 
-    /// Skips the bytes that pad `len` to a multiple of 4.
     pub(crate) fn skip_padding(&mut self, len: u64) -> Result<(), MailError> {
-        self.skip(len.wrapping_neg() % 4)
+        self.skip((4 - len % 4) % 4)
     }
 
     pub(crate) fn array<const N: usize>(&mut self) -> Result<[u8; N], MailError> {
@@ -120,7 +110,6 @@ impl<'a> Cursor<'a> {
         self.array().map(u64::from_le_bytes)
     }
 
-    /// Returns the next `len` bytes, with the cap of [`read_vec`].
     pub(crate) fn bytes(&mut self, len: u64, cap: u64) -> Result<Vec<u8>, MailError> {
         if len > cap {
             return Err(MailError::Limit);

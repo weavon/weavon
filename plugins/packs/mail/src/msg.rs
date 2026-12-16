@@ -1,5 +1,5 @@
-//! Outlook `.msg` files (MS-OXMSG): MAPI properties in a compound file
-//! (MS-CFB), through `weavon_archive::cfb`.
+//! Outlook `.msg` files (MS-OXMSG), which hold MAPI properties in a
+//! compound file (MS-CFB), through `weavon_archive::cfb`.
 //!
 //! The root storage holds the properties of the message. A string or a
 //! binary property is the stream `__substg1.0_TTTTYYYY`, with the property
@@ -17,23 +17,19 @@ use crate::mapi::{self, Properties, id, kind};
 use crate::model::{Attachment, Mail, Recipients, clean};
 use crate::{MAX_MSG_BYTES, MAX_VALUE_BYTES, MailError, strings};
 
-/// The first bytes of a compound file.
 pub(crate) const SIGNATURE: [u8; 8] = [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
 
 const PROPERTIES: &str = "__properties_version1.0";
 const VALUE_PREFIX: &str = "__substg1.0_";
 const RECIPIENT_PREFIX: &str = "__recip_version1.0_#";
 const ATTACHMENT_PREFIX: &str = "__attach_version1.0_#";
-/// The header of the property stream before its entries: 32 bytes for the
-/// message, and 8 bytes for a recipient or an attachment.
+/// The header of the property stream is 32 bytes for the message, and 8
+/// bytes for a recipient or an attachment (MS-OXMSG section 2.4.1).
 const MESSAGE_HEADER: usize = 32;
 const CHILD_HEADER: usize = 8;
 const PROPERTY_ENTRY: usize = 16;
-/// The largest number of directory entries. Each recipient and each
-/// attachment is at least one entry, so this cap also bounds them. The
-/// directory walk of `weavon_archive::cfb` costs about 22,000 fuel units for
-/// each entry, so the cap keeps a hostile directory inside the fuel of a
-/// sandboxed run.
+/// The directory walk of `weavon_archive::cfb` costs fuel for each entry,
+/// so this cap ends a hostile directory inside the fuel of a sandboxed run.
 const MAX_ENTRIES: usize = 1_024;
 
 fn limits() -> CfbLimits {
@@ -74,12 +70,9 @@ fn strip_prefix<'n>(name: &'n str, prefix: &str) -> Option<&'n str> {
         .flatten()
 }
 
-/// The streams of one MAPI object: the message, a recipient or an
-/// attachment.
 #[derive(Debug, Default)]
 struct Object<'e> {
     streams: Vec<&'e CfbEntry>,
-    /// The object holds an embedded message.
     embedded: bool,
 }
 
@@ -92,20 +85,14 @@ impl<'e> Object<'e> {
     }
 }
 
-/// The objects of a `.msg` file. The keys hold the 8 hexadecimal digits of
-/// each storage name in uppercase, so the maps keep the order of the
-/// numbers.
 #[derive(Debug, Default)]
 struct Objects<'e> {
     message: Object<'e>,
-    recipients: BTreeMap<String, Object<'e>>,
-    attachments: BTreeMap<String, Object<'e>>,
+    recipients: BTreeMap<u32, Object<'e>>,
+    attachments: BTreeMap<u32, Object<'e>>,
 }
 
 impl<'e> Objects<'e> {
-    /// Sorts each entry under its object. The entries of an embedded
-    /// message, of the named property map and of unknown storages are
-    /// skipped.
     fn new(entries: &'e [CfbEntry]) -> Self {
         let mut objects = Objects::default();
         for entry in entries {
@@ -129,7 +116,10 @@ impl<'e> Objects<'e> {
         } else {
             return;
         };
-        let object = map.entry(number.to_ascii_uppercase()).or_default();
+        let Ok(number) = u32::from_str_radix(number, 16) else {
+            return;
+        };
+        let object = map.entry(number).or_default();
         match (child, entry.kind) {
             (Some(_), CfbEntryKind::Stream) => object.streams.push(entry),
             (Some(name), CfbEntryKind::Storage) => {
@@ -141,13 +131,10 @@ impl<'e> Objects<'e> {
     }
 }
 
-/// The properties of one object, read from its streams.
 struct View<'v> {
     archive: &'v CfbArchive<'v>,
     object: &'v Object<'v>,
-    /// The fixed-size properties: each tag and its 8-byte value.
     fixed: Vec<(u32, [u8; 8])>,
-    /// The code page of the 8-bit strings.
     codepage: Option<u32>,
 }
 
@@ -161,8 +148,6 @@ impl<'v> View<'v> {
         }
     }
 
-    /// Reads the fixed-size properties from the property stream, after its
-    /// header of `header` bytes.
     fn with_fixed(mut self, header: usize) -> Result<Self, MailError> {
         if let Some(entry) = self.object.stream(PROPERTIES) {
             let bytes = self.read(entry)?;
@@ -223,8 +208,6 @@ impl Properties for View<'_> {
     }
 }
 
-/// Reads the `.msg` file in `source`. A compound file with no message
-/// properties, such as a Word document, is [`MailError::Unknown`].
 pub(crate) fn read(source: &dyn ByteSource) -> Result<Mail, MailError> {
     let archive = CfbArchive::open(source, limits()).map_err(cfb_error)?;
     let objects = Objects::new(archive.entries());

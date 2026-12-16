@@ -9,11 +9,18 @@ use crate::{MailError, date, strings};
 pub(crate) mod kind {
     pub(crate) const INT16: u16 = 0x0002;
     pub(crate) const LONG: u16 = 0x0003;
+    pub(crate) const FLOAT: u16 = 0x0004;
+    pub(crate) const DOUBLE: u16 = 0x0005;
+    pub(crate) const CURRENCY: u16 = 0x0006;
+    pub(crate) const APP_TIME: u16 = 0x0007;
+    pub(crate) const ERROR: u16 = 0x000A;
     pub(crate) const BOOLEAN: u16 = 0x000B;
     pub(crate) const OBJECT: u16 = 0x000D;
+    pub(crate) const INT64: u16 = 0x0014;
     pub(crate) const STRING8: u16 = 0x001E;
     pub(crate) const UNICODE: u16 = 0x001F;
     pub(crate) const SYSTIME: u16 = 0x0040;
+    pub(crate) const GUID: u16 = 0x0048;
     pub(crate) const BINARY: u16 = 0x0102;
 }
 
@@ -45,20 +52,13 @@ pub(crate) mod id {
     pub(crate) const SENT_REPRESENTING_SMTP: u16 = 0x5D02;
 }
 
-/// The properties of one MAPI object: a message, a recipient or an
-/// attachment.
 pub(crate) trait Properties {
-    /// Returns the trimmed text of the string property `id`, or `None` when
-    /// it is missing or empty.
     fn string(&self, id: u16) -> Result<Option<String>, MailError>;
-    /// Returns the bytes of the binary property `id`.
     fn binary(&self, id: u16) -> Result<Option<Vec<u8>>, MailError>;
-    /// Returns the 32-bit integer property `id`.
     fn long(&self, id: u16) -> Option<u32>;
     /// Returns the time property `id`, in 100-nanosecond ticks since 1601.
     fn time(&self, id: u16) -> Option<u64>;
 
-    /// Returns the first of the string properties `ids` that has text.
     fn first_string(&self, ids: &[u16]) -> Result<Option<String>, MailError> {
         for &id in ids {
             if let Some(text) = self.string(id)? {
@@ -69,16 +69,12 @@ pub(crate) trait Properties {
     }
 }
 
-/// Returns the code page of the 8-bit strings of a message.
 pub(crate) fn codepage(message: &dyn Properties) -> Option<u32> {
     message
         .long(id::INTERNET_CODEPAGE)
         .or_else(|| message.long(id::MESSAGE_CODEPAGE))
 }
 
-/// Returns the fields of a message from its properties. The recipient
-/// table gives `to` and `cc`, and the display lists of the message come
-/// second. The attachments stay empty.
 pub(crate) fn message(
     message: &dyn Properties,
     recipients: &Recipients,
@@ -113,8 +109,7 @@ pub(crate) fn message(
     })
 }
 
-/// Returns the plain text body, or else the HTML body. The HTML body is
-/// binary in the code page of the message, or a string.
+/// The HTML body is binary in the code page of the message, or a string.
 fn body(message: &dyn Properties) -> Result<Body, MailError> {
     if let Some(text) = message.string(id::BODY)? {
         return Ok(Body::Text(text));
@@ -126,9 +121,6 @@ fn body(message: &dyn Properties) -> Result<Body, MailError> {
     Ok(html.map_or(Body::Empty, Body::Html))
 }
 
-/// Returns the kind and the mailbox of a recipient. A recipient with no
-/// type is a `To` recipient, and a recipient with an unknown type or no
-/// name and no address gives `None`.
 pub(crate) fn recipient(
     recipient: &dyn Properties,
 ) -> Result<Option<(RecipientKind, String)>, MailError> {
@@ -140,8 +132,6 @@ pub(crate) fn recipient(
     Ok(kind.zip(mailbox(name, address)))
 }
 
-/// Returns the file name of an attachment: its long file name, its 8.3
-/// file name, or its display name.
 pub(crate) fn attachment_name(attachment: &dyn Properties) -> Result<Option<String>, MailError> {
     attachment.first_string(&[
         id::ATTACH_LONG_FILENAME,

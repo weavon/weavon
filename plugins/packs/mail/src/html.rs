@@ -2,13 +2,12 @@
 //!
 //! The conversion keeps the words and the paragraph breaks. A block
 //! element starts a new paragraph, `<br>` starts a new line, and the
-//! content of `head`, `script`, `style`, `title` and `template` is dropped.
+//! content of `head`, `script`, `style`, `title`, `template` and `noscript`
+//! is dropped.
 //! Character references are decoded.
 
-/// Elements whose content is not text of the message.
 const HIDDEN: [&str; 6] = ["head", "script", "style", "title", "template", "noscript"];
 
-/// Elements that start and end a paragraph.
 const BLOCKS: [&str; 26] = [
     "address",
     "article",
@@ -38,7 +37,6 @@ const BLOCKS: [&str; 26] = [
     "body",
 ];
 
-/// Named character references that mail bodies use most.
 const ENTITIES: [(&str, char); 12] = [
     ("amp", '&'),
     ("lt", '<'),
@@ -54,10 +52,7 @@ const ENTITIES: [(&str, char); 12] = [
     ("euro", '\u{20AC}'),
 ];
 
-/// Returns the text of `html`, with a blank line between paragraphs.
 pub(crate) fn html_to_text(html: &str) -> String {
-    // Each `<` before the last `>` has a `>` after it, so each search for
-    // the end of a tag stops there and the work stays linear.
     let (mut rest, tail) = html.split_at(html.rfind('>').map_or(0, |end| end + 1));
     let mut out = Text::default();
     while let Some(start) = rest.find('<') {
@@ -82,14 +77,11 @@ struct Tag<'a> {
 }
 
 impl<'a> Tag<'a> {
-    /// Parses the tag at the start of `text`, which starts with `<`, and
-    /// returns it with the text after it. A comment or a declaration is a
-    /// tag with an empty name.
     fn parse(text: &'a str) -> Option<(Tag<'a>, &'a str)> {
         let inner = text.get(1..)?;
         if let Some(comment) = inner.strip_prefix("!--") {
             let end = comment.find("-->").map_or(comment.len(), |end| end + 3);
-            return Some((Tag::empty(), comment.get(end..).unwrap_or_default()));
+            return Some((Tag::comment(), comment.get(end..).unwrap_or_default()));
         }
         let (closing, inner) = match inner.strip_prefix('/') {
             Some(after) => (true, after),
@@ -108,7 +100,7 @@ impl<'a> Tag<'a> {
         Some((tag, inner.get(end + 1..).unwrap_or_default()))
     }
 
-    fn empty() -> Tag<'a> {
+    fn comment() -> Tag<'a> {
         Tag {
             name: "",
             closing: false,
@@ -121,8 +113,6 @@ impl<'a> Tag<'a> {
             .any(|name| self.name.eq_ignore_ascii_case(name))
     }
 
-    /// Changes `out` for the tag, and returns the text after the tag and
-    /// after the content of a hidden element.
     fn apply<'t>(&self, out: &mut Text, after: &'t str) -> &'t str {
         if self.is(&["br"]) {
             out.line_break();
@@ -137,8 +127,6 @@ impl<'a> Tag<'a> {
     }
 }
 
-/// Returns the text after the end tag of `name`, or the empty string when
-/// the end tag is missing.
 fn skip_element<'t>(text: &'t str, name: &str) -> &'t str {
     let mut rest = text;
     while let Some(start) = rest.find("</") {
@@ -155,8 +143,6 @@ fn skip_element<'t>(text: &'t str, name: &str) -> &'t str {
     ""
 }
 
-/// The text so far. Runs of HTML white space become one space, and
-/// breaks never repeat.
 #[derive(Default)]
 struct Text {
     out: String,
@@ -218,9 +204,6 @@ impl Text {
     }
 }
 
-/// Decodes the character reference at the start of `text`, which starts
-/// with `&`. Returns the character, or `None` for text that is not a
-/// known reference, and the text after the part that it read.
 fn decode_reference(text: &str) -> (Option<char>, &str) {
     let after_amp = text.get(1..).unwrap_or_default();
     let Some(end) = after_amp.bytes().take(33).position(|byte| byte == b';') else {

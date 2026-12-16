@@ -1,6 +1,3 @@
-# The WebAssembly plugin packs of ADR 0013. This workspace is outside the
-# workspace of the `weavon` program (the root `Cargo.toml` excludes it), so the
-# plugins and their lock file never change the program build.
 [workspace]
 resolver = "3"
 members = ["weavon-plugin-sdk", "mail"]

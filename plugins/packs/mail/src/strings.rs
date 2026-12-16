@@ -1,8 +1,7 @@
-//! The two string encodings of MAPI properties: UTF-16LE for
+//! The two string encodings of MAPI properties, UTF-16LE for
 //! `PtypString` and a code page for `PtypString8`.
 
-/// The code page of UTF-8.
-const UTF8: u32 = 65_001;
+const CODEPAGE_UTF8: u32 = 65_001;
 
 /// The characters of Windows-1252 at 0x80 to 0x9F. The five bytes that
 /// Windows-1252 leaves undefined keep their Latin-1 control character.
@@ -13,8 +12,6 @@ const CP1252_HIGH: [char; 32] = [
     '\u{2DC}', '\u{2122}', '\u{161}', '\u{203A}', '\u{153}', '\u{9D}', '\u{17E}', '\u{178}',
 ];
 
-/// Decodes UTF-16LE up to the first NUL. An unpaired surrogate becomes
-/// U+FFFD, and an odd last byte is dropped.
 pub(crate) fn utf16(bytes: &[u8]) -> String {
     let units = bytes
         .as_chunks()
@@ -27,12 +24,9 @@ pub(crate) fn utf16(bytes: &[u8]) -> String {
         .collect()
 }
 
-/// Decodes 8-bit text up to the first NUL. The code page 65001 is UTF-8,
-/// and each other code page is read as Windows-1252, the code page of most
-/// Western messages.
 pub(crate) fn ansi(bytes: &[u8], codepage: Option<u32>) -> String {
     let bytes = bytes.split(|&byte| byte == 0).next().unwrap_or_default();
-    if codepage == Some(UTF8) {
+    if codepage == Some(CODEPAGE_UTF8) {
         return String::from_utf8_lossy(bytes).into_owned();
     }
     bytes
@@ -57,6 +51,6 @@ mod tests {
     #[test]
     fn ansi_reads_windows_1252_or_utf8() {
         assert_eq!(ansi(b"caf\xE9 \x80\x93\x96\0rest", Some(1252)), "café €“–");
-        assert_eq!(ansi("café".as_bytes(), Some(UTF8)), "café");
+        assert_eq!(ansi("café".as_bytes(), Some(CODEPAGE_UTF8)), "café");
     }
 }

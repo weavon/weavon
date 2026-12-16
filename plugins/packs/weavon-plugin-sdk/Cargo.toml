@@ -10,11 +10,6 @@ homepage.workspace = true
 authors.workspace = true
 publish.workspace = true
 
-# The same lints as the workspace, but `unsafe_code` is `deny` in place of
-# `forbid`: the imports of the module `weavon` read and write raw pointers into
-# linear memory, and `export_plugin!` exports an unmangled symbol. Only
-# `src/abi.rs` and the macro have exceptions, and each one has a `SAFETY`
-# comment.
 [lints.rust]
 unsafe_code = "deny"
 missing_docs = "warn"

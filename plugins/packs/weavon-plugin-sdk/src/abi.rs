@@ -21,8 +21,6 @@ pub(crate) fn input_size() -> i64 {
     unsafe { weavon_input_size() }
 }
 
-/// Copies up to `MAX_READ` input bytes from `offset` into `buf`, and gives
-/// the byte count or a negative code.
 #[allow(unsafe_code, reason = "calls an import of the module weavon")]
 pub(crate) fn read_at(offset: i64, buf: &mut [u8]) -> i32 {
     let len = buf.len().min(MAX_READ);
@@ -32,13 +30,12 @@ pub(crate) fn read_at(offset: i64, buf: &mut [u8]) -> i32 {
     unsafe { weavon_read_at(offset, buf.as_mut_ptr(), len as i32) }
 }
 
-/// Adds `chunk` to the output, and gives 0 or a negative code. `chunk` has
-/// at most `i32::MAX` bytes.
 #[allow(unsafe_code, reason = "calls an import of the module weavon")]
 pub(crate) fn write(chunk: &[u8]) -> i32 {
-    let len = chunk.len().min(i32::MAX as usize);
-    // SAFETY: `chunk` is valid for reads of `len` bytes, because `len` is at
-    // most `chunk.len()`, and the host reads at most `len` bytes at the
-    // pointer.
-    unsafe { weavon_write(chunk.as_ptr(), len as i32) }
+    let Ok(len) = i32::try_from(chunk.len()) else {
+        return -1;
+    };
+    // SAFETY: `chunk` is valid for reads of `len` bytes, because `len` is
+    // `chunk.len()`, and the host reads at most `len` bytes at the pointer.
+    unsafe { weavon_write(chunk.as_ptr(), len) }
 }

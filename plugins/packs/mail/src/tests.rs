@@ -1,4 +1,4 @@
-//! Tests of the whole plugin on the host: each test gives the plugin an
+//! Tests of the whole plugin on the host. Each test gives the plugin an
 //! input and reads the outline of its Pandoc JSON output.
 
 #[path = "../tests/fixtures/mod.rs"]
@@ -16,7 +16,7 @@ fn convert(input: &[u8]) -> String {
         "the plugin fails on {:?}",
         String::from_utf8_lossy(&input[..input.len().min(64)])
     );
-    outline(&run.output)
+    canonical_outline(&run.output)
 }
 
 fn status(input: &[u8]) -> i32 {
@@ -176,7 +176,7 @@ fn each_prefix_of_each_fixture_ends_without_a_panic() {
         for len in (0..input.len()).step_by(7) {
             let run = run_on_bytes(crate::run, &input[..len]);
             if run.status == 0 {
-                outline(&run.output);
+                canonical_outline(&run.output);
             }
         }
     }

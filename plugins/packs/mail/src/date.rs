@@ -1,18 +1,18 @@
 //! Dates of the three message formats as ISO 8601 text.
 //!
-//! - A Windows FILETIME (`.msg`, TNEF properties) is UTC: `2024-03-05T14:30:00Z`.
-//! - A TNEF date record has no time zone: `2024-03-05T14:30:00`.
-//! - An RFC 5322 `Date` keeps its offset: `2024-03-05T14:30:00+01:00`. The
+//! - A Windows FILETIME (`.msg`, TNEF properties) is UTC, as in `2024-03-05T14:30:00Z`.
+//! - A TNEF date record has no time zone, as in `2024-03-05T14:30:00`.
+//! - An RFC 5322 `Date` keeps its offset, as in `2024-03-05T14:30:00+01:00`. The
 //!   offset `-0000` stays `-00:00`, which RFC 3339 also reads as UTC with
 //!   an unknown local offset.
 
-/// The seconds from 1601-01-01 to 1970-01-01.
 const FILETIME_UNIX_OFFSET: i64 = 11_644_473_600;
+const DAYS_PER_400_YEARS: i64 = 146_097;
+const DAYS_FROM_0000_03_01_TO_1970: i64 = 719_468;
 const MONTHS: [&str; 12] = [
     "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec",
 ];
 
-/// A date and a time of day, checked for range.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct DateTime {
     year: i64,
@@ -67,15 +67,13 @@ fn days_in_month(year: i64, month: u32) -> u32 {
     }
 }
 
-/// Returns the civil date of the day `days` after 1970-01-01, in the
-/// proleptic Gregorian calendar. The count goes by eras of 400 years, the
-/// period after which the calendar repeats.
 fn civil_from_days(days: i64) -> (i64, u32, u32) {
-    let shifted = days + 719_468;
-    let era = shifted.div_euclid(146_097);
-    let day_of_era = shifted.rem_euclid(146_097);
-    let year_of_era =
-        (day_of_era - day_of_era / 1_460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let shifted = days + DAYS_FROM_0000_03_01_TO_1970;
+    let era = shifted.div_euclid(DAYS_PER_400_YEARS);
+    let day_of_era = shifted.rem_euclid(DAYS_PER_400_YEARS);
+    let year_of_era = (day_of_era - day_of_era / (4 * 365) + day_of_era / (100 * 365 + 24)
+        - day_of_era / (DAYS_PER_400_YEARS - 1))
+        / 365;
     let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
     let month_from_march = (5 * day_of_year + 2) / 153;
     let day = (day_of_year - (153 * month_from_march + 2) / 5 + 1) as u32;
@@ -89,7 +87,7 @@ fn civil_from_days(days: i64) -> (i64, u32, u32) {
 }
 
 /// Returns a Windows FILETIME, a count of 100 ns from 1601-01-01 UTC, as
-/// ISO 8601 text. The value 0 means no date.
+/// ISO 8601 text.
 pub(crate) fn from_filetime(ticks: u64) -> Option<String> {
     if ticks == 0 {
         return None;
@@ -101,15 +99,13 @@ pub(crate) fn from_filetime(ticks: u64) -> Option<String> {
         .map(|date| date.format("Z"))
 }
 
-/// Returns a TNEF date record (`wYear`, `wMonth`, `wDay`, `wHour`,
-/// `wMinute`, `wSecond`) as ISO 8601 text with no time zone.
 pub(crate) fn from_record(fields: [u16; 6]) -> Option<String> {
     let [year, month, day, hour, minute, second] = fields.map(u32::from);
     DateTime::new(i64::from(year), month, day, hour, minute, second).map(|date| date.format(""))
 }
 
 /// Returns an RFC 5322 date, with the obsolete forms of section 4.3, as
-/// ISO 8601 text. Text that does not parse gives `None`.
+/// ISO 8601 text.
 pub(crate) fn from_rfc5322(text: &str) -> Option<String> {
     let text = text.split('(').next().unwrap_or_default();
     let mut tokens = text
@@ -151,7 +147,6 @@ fn number(token: &str, min_len: usize, max_len: usize) -> Option<u32> {
     valid.then(|| token.parse().ok()).flatten()
 }
 
-/// Returns the zone of RFC 5322 as `+HH:MM` or `-HH:MM`.
 fn zone(token: &str) -> Option<String> {
     let named = match token.to_ascii_uppercase().as_str() {
         "UT" | "GMT" | "Z" => Some("+0000"),

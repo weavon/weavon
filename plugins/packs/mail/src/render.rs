@@ -1,7 +1,7 @@
 //! Writes messages as Pandoc JSON, one block at a time.
 //!
-//! The document has the bytes of `pandoc -t json`: the API version, the
-//! metadata, then the blocks. [`DocumentWriter`] writes each block when it
+//! The document has the bytes of `pandoc -t json`, with the API version, the
+//! metadata, and then the blocks. [`DocumentWriter`] writes each block when it
 //! is complete, and writes a block quote as its start, its blocks and its
 //! end, so no part of the output is in memory as a whole.
 
@@ -18,21 +18,17 @@ use crate::html::html_to_text;
 use crate::model::{Body, Mail};
 use crate::text;
 
-/// A Pandoc JSON document that is open for blocks.
 pub(crate) struct DocumentWriter<'a> {
     out: &'a mut dyn Write,
-    /// One entry for the block list of the document and one for each open
-    /// block quote: `true` until the list has a block.
-    empty: Vec<bool>,
+    has_block: Vec<bool>,
 }
 
 impl<'a> DocumentWriter<'a> {
-    /// Writes the start of a document with `meta`.
     pub(crate) fn new(out: &'a mut dyn Write, meta: &Meta) -> Result<Self, MailError> {
         let [major, minor, patch, build] = API_VERSION;
         let mut doc = DocumentWriter {
             out,
-            empty: vec![true],
+            has_block: vec![false],
         };
         let start = format!(
             "{{\"pandoc-api-version\":[{major},{minor},{patch},{build}],\"meta\":{},\"blocks\":[",
@@ -42,8 +38,6 @@ impl<'a> DocumentWriter<'a> {
         Ok(doc)
     }
 
-    /// Writes the start of a document with no metadata, for the messages of
-    /// an archive.
     pub(crate) fn archive(out: &'a mut dyn Write) -> Result<Self, MailError> {
         DocumentWriter::new(out, &Meta::default())
     }
@@ -53,9 +47,9 @@ impl<'a> DocumentWriter<'a> {
     }
 
     fn separate(&mut self) -> Result<(), MailError> {
-        match self.empty.last_mut() {
-            Some(empty) if *empty => {
-                *empty = false;
+        match self.has_block.last_mut() {
+            Some(has_block) if !*has_block => {
+                *has_block = true;
                 Ok(())
             }
             _ => self.write(b","),
@@ -70,29 +64,26 @@ impl<'a> DocumentWriter<'a> {
     pub(crate) fn open_quote(&mut self) -> Result<(), MailError> {
         self.separate()?;
         self.write(br#"{"t":"BlockQuote","c":["#)?;
-        self.empty.push(true);
+        self.has_block.push(false);
         Ok(())
     }
 
     pub(crate) fn close_quote(&mut self) -> Result<(), MailError> {
-        if self.empty.len() > 1 {
-            self.empty.pop();
+        if self.has_block.len() > 1 {
+            self.has_block.pop();
             self.write(b"]}")?;
         }
         Ok(())
     }
 
-    /// Closes each open block quote and the document.
     pub(crate) fn finish(mut self) -> Result<(), MailError> {
-        while self.empty.len() > 1 {
+        while self.has_block.len() > 1 {
             self.close_quote()?;
         }
         self.write(b"]}")
     }
 }
 
-/// Writes the document of one message: its metadata, its header fields,
-/// its body and its attachment table.
 pub(crate) fn single(out: &mut dyn Write, mail: &Mail) -> Result<(), MailError> {
     let mut meta = Meta::default();
     let fields = [
@@ -111,7 +102,6 @@ pub(crate) fn single(out: &mut dyn Write, mail: &Mail) -> Result<(), MailError> 
     doc.finish()
 }
 
-/// Writes one message of an archive under a level 1 heading.
 pub(crate) fn archive_entry(doc: &mut DocumentWriter<'_>, mail: &Mail) -> Result<(), MailError> {
     let subject = mail.subject.as_deref().unwrap_or("(no subject)");
     doc.block(&Block::header(1, Attr::default(), text::inlines(subject)))?;

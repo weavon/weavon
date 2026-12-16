@@ -25,7 +25,6 @@ use fixtures::*;
 
 const TARGET: &str = "wasm32-unknown-unknown";
 
-/// Builds the release module once and returns its bytes.
 fn module() -> &'static [u8] {
     static MODULE: OnceLock<Vec<u8>> = OnceLock::new();
     MODULE.get_or_init(|| {
@@ -80,7 +79,7 @@ fn convert(input: &[u8]) -> String {
     let (result, output) = run(input, &context());
     let fuel = result.expect("the plugin succeeds");
     assert!(fuel < PluginLimits::restricted().max_fuel);
-    outline(&output)
+    canonical_outline(&output)
 }
 
 fn returned(input: &[u8]) -> i32 {
@@ -133,6 +132,16 @@ fn hostile_inputs_end_with_a_status() {
     assert_eq!(returned(&many), LIMIT);
 
     assert_eq!(returned(&msg_with(1_025)), LIMIT);
+}
+
+#[test]
+fn html_body_with_unclosed_tags_stays_inside_the_fuel() {
+    let message = format!(
+        "Subject: Tags\nContent-Type: text/html\n\n{}",
+        "<a".repeat(20_000)
+    );
+    let (result, _) = run(message.as_bytes(), &context());
+    assert!(result.is_ok(), "{result:?}");
 }
 
 #[test]
