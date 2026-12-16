@@ -38,7 +38,7 @@ fn the_pages_come_in_order_with_their_inherited_attributes() {
         pages[0].get(b"Resources"),
         Some(&Object::Ref(ObjRef::new(9, 0)))
     );
-    assert_eq!(pages[2].inherited.get(b"Resources"), None);
+    assert_eq!(pages[2].inherited(b"Resources"), None);
 }
 
 #[test]
@@ -55,7 +55,7 @@ fn an_explicit_null_takes_the_value_of_the_ancestor() {
             .map(|(_, value)| value),
         Some(&Object::Null)
     );
-    assert_eq!(page.inherited.get(b"Rotate"), Some(&Object::Int(180)));
+    assert_eq!(page.inherited(b"Rotate"), Some(&Object::Int(180)));
     let materialized = page.materialized();
     assert_eq!(materialized.get(b"Rotate"), Some(&Object::Int(180)));
     assert_eq!(
@@ -143,8 +143,8 @@ fn a_deep_page_tree_stops_at_the_depth_limit() {
 #[test]
 fn a_node_with_no_type_and_kids_is_a_node() {
     let bytes = tree(&[
-        (2, "<</Kids [3 0 R 4 0 R]>>"),
-        (3, "<</Contents 5 0 R>>"),
+        (2, "<</Kids [3 0 R 4 0 R] /Count 2>>"),
+        (3, "<</Type /Page /Contents 5 0 R>>"),
         (4, "<</Type /Page>>"),
     ]);
     assert_eq!(pages_of(&bytes, no_repair()).unwrap(), 2);

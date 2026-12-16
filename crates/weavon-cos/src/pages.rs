@@ -1,7 +1,8 @@
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use crate::doc::CosDoc;
-use crate::error::{CosError, Result};
+use crate::error::{CosError, Result, skip_damage};
 use crate::limits::{CosLimits, Limit};
 use crate::object::{Dict, Indirect, ObjRef, Object};
 
@@ -10,33 +11,74 @@ use crate::object::{Dict, Indirect, ObjRef, Object};
 const INHERITABLE: [&str; 4] = ["Resources", "MediaBox", "CropBox", "Rotate"];
 
 /// A page of the page tree.
+///
+/// The pages of one tree share the inheritable values of their ancestors,
+/// so a large value on a node takes memory once and not once for each
+/// page.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Page {
     /// The reference of the page object.
     pub r: ObjRef,
     /// The dictionary of the page object, as the file stores it.
     pub dict: Dict,
-    /// The values of `/Resources`, `/MediaBox`, `/CropBox` and `/Rotate`
-    /// that the page takes from its nearest ancestor that sets them,
-    /// because [`Page::dict`] does not set them. A `null` value counts as
-    /// absent (ISO 32000-1, 7.3.9), so a page with `/Rotate null` takes the
-    /// `/Rotate` of its ancestor.
-    pub inherited: Dict,
+    sets: [bool; INHERITABLE.len()],
+    parent: usize,
+    nodes: Arc<[Node]>,
+}
+
+#[derive(Debug, PartialEq)]
+pub(crate) struct Node {
+    pub(crate) r: ObjRef,
+    parent: Option<usize>,
+    inheritable: Dict,
+}
+
+fn slot(key: &[u8]) -> Option<usize> {
+    INHERITABLE.iter().position(|name| name.as_bytes() == key)
 }
 
 impl Page {
-    /// Returns the value of `key` on the page or, for an inheritable key,
-    /// on its nearest ancestor that sets it.
+    /// Returns the value of `key` on the page or, for an inheritable key
+    /// that the page does not set, on its nearest ancestor that sets it.
     pub fn get(&self, key: &[u8]) -> Option<&Object> {
-        self.dict.get(key).or_else(|| self.inherited.get(key))
+        match slot(key) {
+            Some(at) if !self.sets[at] => self.inherited_at(at),
+            _ => self.dict.get(key),
+        }
+    }
+
+    /// Returns the value of `/Resources`, `/MediaBox`, `/CropBox` or
+    /// `/Rotate` that the page takes from its nearest ancestor that sets
+    /// it, because the page does not set it. A `null` value, or a reference
+    /// to a `null` object, counts as absent (ISO 32000-1, 7.3.9 and
+    /// 7.3.10), so a page with `/Rotate null` takes the `/Rotate` of its
+    /// ancestor.
+    pub fn inherited(&self, key: &[u8]) -> Option<&Object> {
+        slot(key)
+            .filter(|&at| !self.sets[at])
+            .and_then(|at| self.inherited_at(at))
+    }
+
+    fn inherited_at(&self, at: usize) -> Option<&Object> {
+        let key = INHERITABLE[at].as_bytes();
+        let mut next = Some(self.parent);
+        while let Some(node) = next.and_then(|index| self.nodes.get(index)) {
+            if let Some(value) = node.inheritable.get(key) {
+                return Some(value);
+            }
+            next = node.parent;
+        }
+        None
     }
 
     /// Returns the page dictionary with the inherited values in it, so the
     /// page keeps its attributes under another parent.
     pub fn materialized(&self) -> Dict {
         let mut dict = self.dict.clone();
-        for (key, value) in self.inherited.iter() {
-            dict.insert(key.clone(), value.clone());
+        for key in INHERITABLE {
+            if let Some(value) = self.inherited(key.as_bytes()) {
+                dict.insert(key, value.clone());
+            }
         }
         dict
     }
@@ -44,7 +86,7 @@ impl Page {
 
 pub(crate) struct PageTree {
     pub(crate) pages: Vec<Page>,
-    pub(crate) nodes: Vec<ObjRef>,
+    pub(crate) nodes: Arc<[Node]>,
 }
 
 impl CosDoc<'_> {
@@ -55,9 +97,11 @@ impl CosDoc<'_> {
     /// [`CosError::Cycle`] when a node of the page tree is its own
     /// ancestor, [`CosError::Limit`] when the tree has more than
     /// [`CosLimits::max_depth`](crate::CosLimits::max_depth) levels, and
-    /// [`CosError::Malformed`] when the catalog has no `/Pages`, a `/Kids`
-    /// value is not an array of references to dictionaries, or a node occurs
-    /// two times.
+    /// [`CosError::Malformed`] when the catalog has no `/Pages` node, a
+    /// node has no `/Kids` array of references, a `/Kids` item is not a
+    /// `/Page` or a `/Pages` dictionary, a node occurs two times, or the
+    /// `/Count` of a node is not the number of pages under it (ISO
+    /// 32000-1, 7.7.3.2).
     pub fn pages(&self) -> Result<Vec<Page>> {
         Ok(self.page_tree(self.limits())?.pages)
     }
@@ -72,15 +116,32 @@ impl CosDoc<'_> {
             walk_limits,
             path: Vec::new(),
             seen: BTreeSet::new(),
-            tree: PageTree {
-                pages: Vec::new(),
-                nodes: Vec::new(),
-            },
+            nodes: Vec::new(),
+            leaves: Vec::new(),
         };
-        walk.node(root, &Dict::new())?;
+        walk.kid(root, None)?;
         walk_limits.check()?;
-        Ok(walk.tree)
+        let nodes: Arc<[Node]> = walk.nodes.into();
+        let pages = walk
+            .leaves
+            .into_iter()
+            .map(|leaf| Page {
+                r: leaf.r,
+                dict: leaf.dict,
+                sets: leaf.sets,
+                parent: leaf.parent,
+                nodes: Arc::clone(&nodes),
+            })
+            .collect();
+        Ok(PageTree { pages, nodes })
     }
+}
+
+struct Leaf {
+    r: ObjRef,
+    dict: Dict,
+    sets: [bool; INHERITABLE.len()],
+    parent: usize,
 }
 
 struct Walk<'d, 's> {
@@ -88,11 +149,13 @@ struct Walk<'d, 's> {
     walk_limits: &'d CosLimits,
     path: Vec<ObjRef>,
     seen: BTreeSet<ObjRef>,
-    tree: PageTree,
+    nodes: Vec<Node>,
+    leaves: Vec<Leaf>,
 }
 
 impl Walk<'_, '_> {
-    fn node(&mut self, r: ObjRef, inherited: &Dict) -> Result<()> {
+    /// Walks the page or the node `r`, and returns its number of pages.
+    fn kid(&mut self, r: ObjRef, parent: Option<usize>) -> Result<usize> {
         self.walk_limits.check()?;
         if self.path.contains(&r) {
             return Err(CosError::Cycle(r));
@@ -103,7 +166,7 @@ impl Walk<'_, '_> {
         if !self.seen.insert(r) {
             return Err(CosError::malformed(0, "a page tree node occurs two times"));
         }
-        let Indirect::Object(Object::Dict(dict)) = self.doc.get_object(r)? else {
+        let Indirect::Object(Object::Dict(mut dict)) = self.doc.get_object(r)? else {
             return Err(CosError::malformed(
                 0,
                 "a /Kids item is not a reference to a dictionary",
@@ -114,18 +177,36 @@ impl Walk<'_, '_> {
             None => dict.get(b"Kids").is_some(),
         };
         if !is_node {
-            let inherited = INHERITABLE
-                .iter()
-                .filter(|key| dict.get(key.as_bytes()).is_none())
-                .filter_map(|key| Some(((*key).into(), inherited.get(key.as_bytes())?.clone())))
-                .collect();
-            self.tree.pages.push(Page { r, dict, inherited });
-            return Ok(());
+            if !dict.has_name(b"Type", b"Page") {
+                return Err(CosError::malformed(
+                    0,
+                    "a /Kids item is not a /Page or a /Pages dictionary",
+                ));
+            }
+            let Some(parent) = parent else {
+                return Err(CosError::malformed(
+                    0,
+                    "the /Pages entry of the catalog is a page and not a page tree node",
+                ));
+            };
+            let mut sets = [false; INHERITABLE.len()];
+            for (at, key) in INHERITABLE.into_iter().enumerate() {
+                sets[at] = self.is_set(dict.get(key.as_bytes()))?;
+            }
+            self.leaves.push(Leaf {
+                r,
+                dict,
+                sets,
+                parent,
+            });
+            return Ok(1);
         }
-        let mut passed = inherited.clone();
+        let mut inheritable = Dict::new();
         for key in INHERITABLE {
-            if let Some(value) = dict.get(key.as_bytes()) {
-                passed.insert(key, value.clone());
+            if let Some(value) = dict.remove(key.as_bytes())
+                && self.is_set(Some(&value))?
+            {
+                inheritable.insert(key, value);
             }
         }
         let kids = match dict
@@ -134,11 +215,21 @@ impl Walk<'_, '_> {
             .transpose()?
         {
             Some(Indirect::Object(Object::Array(kids))) => kids,
-            None => Vec::new(),
-            Some(_) => return Err(CosError::malformed(0, "a /Kids value is not an array")),
+            _ => {
+                return Err(CosError::malformed(
+                    0,
+                    "a page tree node has no /Kids array",
+                ));
+            }
         };
-        self.tree.nodes.push(r);
+        let index = self.nodes.len();
+        self.nodes.push(Node {
+            r,
+            parent,
+            inheritable,
+        });
         self.path.push(r);
+        let mut count = 0usize;
         for kid in kids {
             let Object::Ref(kid) = kid else {
                 return Err(CosError::malformed(
@@ -146,9 +237,33 @@ impl Walk<'_, '_> {
                     "a /Kids item is not a reference to a dictionary",
                 ));
             };
-            self.node(kid, &passed)?;
+            count = count.saturating_add(self.kid(kid, Some(index))?);
         }
         self.path.pop();
-        Ok(())
+        let declared = match dict.get(b"Count").map(|count| self.doc.resolve(count)) {
+            Some(Ok(Indirect::Object(Object::Int(declared)))) => usize::try_from(declared).ok(),
+            Some(Err(error)) => return Err(error),
+            _ => None,
+        };
+        if declared != Some(count) {
+            return Err(CosError::malformed(
+                0,
+                "the /Count of a page tree node is not the number of pages under it",
+            ));
+        }
+        Ok(count)
+    }
+
+    /// Returns `false` for an absent value and for a reference to a `null`
+    /// object, which counts as absent (ISO 32000-1, 7.3.10).
+    fn is_set(&self, value: Option<&Object>) -> Result<bool> {
+        Ok(match value {
+            None | Some(Object::Null) => false,
+            Some(value @ Object::Ref(_)) => !matches!(
+                skip_damage(self.doc.resolve(value))?,
+                Some(Indirect::Object(Object::Null))
+            ),
+            Some(_) => true,
+        })
     }
 }

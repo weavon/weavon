@@ -168,7 +168,7 @@ fn a_split_keeps_one_page_and_only_the_objects_that_it_reaches() {
     let doc = CosDoc::open(&source, no_repair()).unwrap();
     let pages = doc.pages().unwrap();
     let dict = &pages[0].dict;
-    assert!(pages[0].inherited.is_empty());
+    assert_eq!(pages[0].materialized(), *dict);
     assert_eq!(dict.get(b"Rotate"), Some(&Object::Int(180)));
     assert_eq!(dict.get(b"MediaBox"), Some(&object("[0 0 612 792]")));
     let resources = doc.resolve(dict.get(b"Resources").unwrap()).unwrap();

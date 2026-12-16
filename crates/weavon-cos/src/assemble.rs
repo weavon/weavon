@@ -131,9 +131,10 @@ fn assemble(
         for r in tree
             .nodes
             .iter()
-            .chain(tree.pages.iter().map(|page| &page.r))
+            .map(|node| node.r)
+            .chain(tree.pages.iter().map(|page| page.r))
         {
-            copier.redirect(source, *r, Object::Null);
+            copier.redirect(source, r, Object::Null);
         }
         for page in part.picked.iter().filter_map(|&at| tree.pages.get(at)) {
             let to = copier.reserve()?;
