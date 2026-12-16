@@ -152,9 +152,10 @@ impl<'v> View<'v> {
         if let Some(entry) = self.object.stream(PROPERTIES) {
             let bytes = self.read(entry)?;
             let entries = bytes.get(header..).ok_or(MailError::Malformed)?;
+            let (entries, []) = entries.as_chunks::<PROPERTY_ENTRY>() else {
+                return Err(MailError::Malformed);
+            };
             self.fixed = entries
-                .as_chunks::<PROPERTY_ENTRY>()
-                .0
                 .iter()
                 .map(|&[a, b, c, d, _, _, _, _, value @ ..]| {
                     (u32::from_le_bytes([a, b, c, d]), value)
