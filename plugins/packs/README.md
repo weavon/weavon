@@ -123,7 +123,7 @@ A paragraph with more than `MAX_INLINES` words and spaces does not end with `Lim
 
 ### Fuel
 
-The fuel of a run grows in proportion to the object count of the package and the word count of the document. The `.iwa` files keep each style, text, shape, and table as an object. With `PluginLimits::restricted()`, approximately 9,000 objects or 15,000 words use all of the fuel. The default limits permit approximately two times those counts.
+The fuel of a run grows in proportion to the object count of the package and the word count of the document. The `.iwa` files keep each style, text, shape, and table as an object. With `PluginLimits::restricted()`, approximately 8,000 objects or 15,000 words use all of the fuel. The default limits permit approximately two times those counts.
 
 ### Not read
 
