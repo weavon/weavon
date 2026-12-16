@@ -119,7 +119,7 @@ fn pdf_decrypt_refuses_a_wrong_password_and_does_not_show_it() {
         assert!(!message.contains(secret), "{}: {message}", file.name);
     }
     let options = format!("{:?}", with_password(Some(secret)));
-    assert!(options.contains("Password(..)"), "{options}");
+    assert!(options.contains("Password([REDACTED])"), "{options}");
     assert!(!options.contains(secret), "{options}");
 }
 

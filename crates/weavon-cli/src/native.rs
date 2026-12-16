@@ -14,7 +14,7 @@ pub mod trust;
 use weavon::citations_lock::ResolveCitationsMode;
 use weavon::{CompatMode, DiagnosticFormat, Result};
 
-use crate::opts::{NativeAction, NativeDef};
+use crate::opts::{NativeAction, NativeDef, SECRET};
 
 /// The environment variable that selects the mode when the command line
 /// has no `--compat`.
@@ -306,6 +306,11 @@ pub fn resolve_mode_with_origin(
             rest.extend(iter.by_ref().cloned());
             break;
         }
+        if arg.strip_prefix("--") == Some(SECRET) {
+            rest.push(arg.clone());
+            rest.extend(iter.next().cloned());
+            continue;
+        }
         let value = if let Some(value) = arg.strip_prefix("--compat=") {
             value.to_owned()
         } else if arg == "--compat" {
@@ -360,6 +365,10 @@ pub fn machine_diagnostics(args: &[String]) -> Option<DiagnosticFormat> {
     let mut format = None;
     let mut args = args.iter().take_while(|arg| *arg != "--");
     while let Some(arg) = args.next() {
+        if arg.strip_prefix("--") == Some(SECRET) {
+            args.next();
+            continue;
+        }
         let value = match arg.strip_prefix("--diagnostics") {
             Some("") => args.next().map(String::as_str),
             Some(value) => value.strip_prefix('='),
@@ -1004,6 +1013,33 @@ mod tests {
             missing.to_string().contains("WEAVON_TEST_UNSET_PASSWORD"),
             "{missing}"
         );
+    }
+
+    #[test]
+    fn no_scan_and_no_debug_output_shows_the_password() {
+        let secret = "my-secret-pw";
+        let list = args(&["--password", "--compat=my-secret-pw", "--diagnostics=json"]);
+        let (mode, rest, explicit) = resolve_mode_with_origin(&list, None, "weavon").unwrap();
+        assert_eq!(
+            (mode, rest, explicit),
+            (CompatMode::Native, list.clone(), false)
+        );
+        assert_eq!(
+            machine_diagnostics(&args(&["--password", "--diagnostics=json"])),
+            None
+        );
+        let parsed =
+            crate::opts::parse_with_native(&args(&["--password", secret]), native_options());
+        let mut native = NativeSettings::default();
+        for action in &parsed.native {
+            apply(&mut native, action).unwrap();
+        }
+        let compat = crate::opts::parse(&args(&["--password", "--my-secret-pw"]));
+        assert_eq!(compat.unknown, ["--password"]);
+        for shown in [format!("{parsed:?}"), format!("{native:?}")] {
+            assert!(shown.contains("[REDACTED]"), "{shown}");
+            assert!(!shown.contains(secret), "{shown}");
+        }
     }
 
     #[test]

@@ -137,3 +137,43 @@ fn compat_mode_refuses_the_password_options_as_pandoc_does() {
         );
     }
 }
+
+#[test]
+fn an_option_error_never_shows_the_password() {
+    let compat_error = "Unknown option --password.\nTry pandoc --help for more information.\n";
+    for (args, stderr) in [
+        (
+            &["--compat=pandoc", "--password", "--my-secret-pw"][..],
+            compat_error,
+        ),
+        (
+            &["--compat=pandoc", "--password", "-my-secret-pw"],
+            compat_error,
+        ),
+        (
+            &["--compat=pandoc", "--password", "--compat=my-secret-pw"],
+            compat_error,
+        ),
+        (
+            &["--compat=pandoc", "--password=my-secret-pw"],
+            compat_error,
+        ),
+    ] {
+        let run = weavon(&[args, &["rc4-128.pdf"]].concat(), &[]);
+        assert_eq!(run.code, 6, "{args:?}");
+        assert_eq!(run.stderr, stderr, "{args:?}");
+    }
+    for args in [
+        &["--password", "--compat=my-secret-pw"][..],
+        &["--nosuch", "--password", "--my-secret-pw"],
+        &["--nosuch", "--password=--my-secret-pw"],
+    ] {
+        let run = weavon(&[args, &["rc4-128.pdf"]].concat(), &[]);
+        assert_ne!(run.code, 0, "{args:?}");
+        assert!(
+            !run.stderr.contains("my-secret-pw"),
+            "{args:?}: {}",
+            run.stderr
+        );
+    }
+}
