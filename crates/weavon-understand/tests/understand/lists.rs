@@ -179,3 +179,32 @@ fn hyphen_and_star_bullets_after_a_paragraph_start_a_list() {
         ]
     );
 }
+
+#[test]
+fn an_item_number_out_of_sequence_starts_a_new_list() {
+    let mut page = page(1);
+    lines_of(
+        &mut page,
+        100.0,
+        &[("1.", "First"), ("3.", "Third"), ("4.", "Fourth")],
+    );
+
+    let understood = understand(&page, None);
+
+    let decimal = |start| ListAttributes {
+        start,
+        style: ListNumberStyle::Decimal,
+        delim: ListNumberDelim::Period,
+    };
+    let blocks: Vec<&Block> = understood.blocks.iter().map(|block| &block.block).collect();
+    assert_eq!(
+        blocks,
+        [
+            &Block::ordered_list(decimal(1), vec![vec![plain("First")]]),
+            &Block::ordered_list(
+                decimal(3),
+                vec![vec![plain("Third")], vec![plain("Fourth")]]
+            ),
+        ]
+    );
+}

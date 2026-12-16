@@ -237,7 +237,11 @@ impl OpenList {
         match (self.kind, marker.kind) {
             (ListKind::Bullet, MarkerKind::Bullet) => true,
             (ListKind::Ordered(attributes), MarkerKind::Ordered { delim, numbering }) => {
-                attributes.delim == delim && numbering.value_in(attributes.style).is_some()
+                let next = i64::try_from(self.items.len())
+                    .ok()
+                    .and_then(|count| attributes.start.checked_add(count));
+                attributes.delim == delim
+                    && next.is_some_and(|next| numbering.value_in(attributes.style) == Some(next))
             }
             _ => false,
         }
