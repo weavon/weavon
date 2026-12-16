@@ -353,7 +353,8 @@ fn parse_duration(tok: &str) -> crate::StrResult<Option<f64>> {
 
 /// Parses a date string (`YYYY-MM-DD`, `YYYY/MM/DD`, `DD-MM-YYYY`, `MM-DD-YYYY`,
 /// `DD.MM.YYYY`, with optional `HH:mm` suffix) into civil day number (days
-/// since 1970-01-01).
+/// since 1970-01-01). The year has four digits, so a task ID such as
+/// `1.2.3` is not a date.
 ///
 /// An invalid time of day is an error: the oracle rejects it too, and
 /// dropping it would move the task silently.
@@ -372,25 +373,26 @@ fn parse_date(tok: &str, order: DateOrder) -> crate::StrResult<Option<f64>> {
         return Ok(None);
     };
     let mut parts = date_part.split(sep);
-    let (Some(a), Some(b), Some(c)) = (
-        parts.next().and_then(|part| part.parse().ok()),
-        parts.next().and_then(|part| part.parse().ok()),
-        parts.next().and_then(|part| part.parse().ok()),
-    ) else {
+    let (Some(a), Some(b), Some(c), None) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
         return Ok(None);
     };
-    if parts.next().is_some() {
-        return Ok(None);
-    }
     let (year, month, day) = match order {
         DateOrder::Ymd => (a, b, c),
         DateOrder::Dmy => (c, b, a),
         DateOrder::Mdy => (c, a, b),
     };
-    if !(1..=9999).contains(&year) || !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+    if year.len() != 4 || !year.bytes().all(|b| b.is_ascii_digit()) {
         return Ok(None);
     }
-    let mut days = days_from_civil(year, month as u32, day as u32) as f64;
+    let (Ok(year), Ok(month), Ok(day)) = (year.parse(), month.parse(), day.parse()) else {
+        return Ok(None);
+    };
+    if year == 0 || !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+        return Ok(None);
+    }
+    let mut days = days_from_civil(year, month, day) as f64;
     if let Some(t) = time_part {
         let Some((hh, mm)) = t.split_once(':') else {
             return Err(format!("the time '{t}' is not HH:mm").into());
