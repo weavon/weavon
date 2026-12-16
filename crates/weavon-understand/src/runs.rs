@@ -59,12 +59,17 @@ pub(crate) struct TextRun<'p> {
     pub(crate) size: f32,
     pub(crate) baseline: f32,
     pub(crate) style: FontStyle,
+    pub(crate) direction: WritingDirection,
     pub(crate) upright: bool,
 }
 
 impl TextRun<'_> {
     pub(crate) fn chars(&self) -> usize {
         self.text.chars().filter(|c| !c.is_whitespace()).count()
+    }
+
+    pub(crate) fn is_rtl(&self) -> bool {
+        self.direction == WritingDirection::HorizontalRtl
     }
 }
 
@@ -98,6 +103,7 @@ fn text_run(run: &GlyphRun) -> Option<TextRun<'_>> {
         size,
         baseline,
         style: FontStyle::of_font(&run.font),
+        direction: run.direction,
         upright: horizontal && b.abs() <= a * MAX_UPRIGHT_SLOPE,
     })
 }

@@ -18,7 +18,7 @@ pub(crate) struct TextLine<'p> {
 
 impl<'p> TextLine<'p> {
     pub(crate) fn new(mut runs: Vec<TextRun<'p>>) -> Result<Option<Self>> {
-        runs.sort_by(|a, b| a.bbox.x0().total_cmp(&b.bbox.x0()));
+        reading_order(&mut runs);
         let Some(bbox) = union_all(runs.iter().map(|run| run.bbox))? else {
             return Ok(None);
         };
@@ -93,8 +93,27 @@ impl<'p> TextLine<'p> {
     }
 }
 
+fn reading_order(runs: &mut [TextRun<'_>]) {
+    runs.sort_by(|a, b| a.bbox.x0().total_cmp(&b.bbox.x0()));
+    let weight = |rtl: bool| -> usize {
+        runs.iter()
+            .filter(|run| run.is_rtl() == rtl)
+            .map(TextRun::chars)
+            .sum()
+    };
+    let rtl_base = weight(true) > weight(false);
+    if rtl_base {
+        runs.reverse();
+    }
+    for embedded in runs.chunk_by_mut(|a, b| a.is_rtl() == b.is_rtl()) {
+        if embedded.first().is_some_and(|run| run.is_rtl() != rtl_base) {
+            embedded.reverse();
+        }
+    }
+}
+
 pub(crate) fn needs_space(left: &TextRun<'_>, right: &TextRun<'_>) -> bool {
-    let gap = right.bbox.x0() - left.bbox.x1();
+    let gap = (right.bbox.x0() - left.bbox.x1()).max(left.bbox.x0() - right.bbox.x1());
     gap > WORD_GAP_EM * left.size.min(right.size)
         && !left.text.ends_with(char::is_whitespace)
         && !right.text.starts_with(char::is_whitespace)

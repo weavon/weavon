@@ -14,3 +14,4 @@ mod headings;
 mod lists;
 mod streaming;
 mod tables;
+mod writing;
