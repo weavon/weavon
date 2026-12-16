@@ -100,15 +100,42 @@ impl Analyzer {
             return;
         }
         let base = range.start;
+        let max = self.max_token_bytes;
         self.segmenter.segment(&folded[range], mode, &mut |part| {
             let span = base + part.start..base + part.end;
-            if let Some(text) = folded.get(span.clone())
-                && !text.is_empty()
-                && text.len() <= self.max_token_bytes
-            {
-                token(text, span);
+            match folded.get(span.clone()) {
+                Some(text) if !text.is_empty() && text.len() <= max => token(text, span),
+                Some(_) if mode == SegmentMode::Query => short_parts(folded, span, max, token),
+                _ => {}
             }
         });
+    }
+}
+
+/// Splits a query token longer than `max` bytes into its pairs of characters,
+/// or into its characters when a pair is also longer. A document gives each
+/// character and each pair, so these parts still find it.
+fn short_parts(
+    folded: &str,
+    span: Range<usize>,
+    max: usize,
+    token: &mut dyn FnMut(&str, Range<usize>),
+) {
+    let bounds: Vec<usize> = folded[span.clone()]
+        .char_indices()
+        .map(|(offset, _)| span.start + offset)
+        .chain([span.end])
+        .collect();
+    let width = if bounds.windows(3).all(|pair| pair[2] - pair[0] <= max) {
+        2
+    } else {
+        1
+    };
+    for part in bounds.windows(width + 1) {
+        let part = part[0]..part[width];
+        if part.len() <= max {
+            token(&folded[part.clone()], part);
+        }
     }
 }
 

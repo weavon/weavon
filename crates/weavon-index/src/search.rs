@@ -18,7 +18,9 @@ const SNIPPET_CHARS: usize = 200;
 /// The weighted count of a term in a document is the sum of its count in
 /// each field times the weight of the field. The weighted count goes into
 /// BM25 with `k1` and `b`, and the length of a document is its number of
-/// tokens.
+/// tokens. Each parameter is a finite number of 0 or more, and `b` is 1 or
+/// less. A search with another value returns
+/// [`IndexError::InvalidParameter`].
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Bm25Params {
     /// The term count saturation. The default is 1.2.
@@ -50,6 +52,24 @@ impl Default for Bm25Params {
 }
 
 impl Bm25Params {
+    fn check(&self) -> Result<(), IndexError> {
+        let ranges = [
+            ("k1", self.k1, f32::MAX),
+            ("b", self.b, 1.0),
+            ("title_weight", self.title_weight, f32::MAX),
+            ("heading_weight", self.heading_weight, f32::MAX),
+            ("body_weight", self.body_weight, f32::MAX),
+            ("phrase_boost", self.phrase_boost, f32::MAX),
+        ];
+        match ranges
+            .into_iter()
+            .find(|&(_, value, max)| !(0.0..=max).contains(&value))
+        {
+            Some((name, value, _)) => Err(IndexError::InvalidParameter { name, value }),
+            None => Ok(()),
+        }
+    }
+
     fn weight(&self, kind: BlockKind) -> f32 {
         match kind {
             BlockKind::Title => self.title_weight,
@@ -172,6 +192,7 @@ pub(crate) fn search<'a>(
     query: &Query<'_>,
     interrupt: &Interrupt,
 ) -> Result<Vec<SearchHit<'a>>, IndexError> {
+    query.params.check()?;
     let folded = fold(query.text);
     let mut spans = Vec::new();
     index
@@ -212,11 +233,7 @@ pub(crate) fn search<'a>(
     let all_terms = rows.len() as u32;
     let phrase = (spans.len() >= 2 && rows.iter().all(Option::is_some)).then(|| canonical(&folded));
     let boost = 1.0 + query.params.phrase_boost;
-    let bound = if phrase.is_some() {
-        boost.max(1.0)
-    } else {
-        1.0
-    };
+    let bound = if phrase.is_some() { boost } else { 1.0 };
     let mut top: BinaryHeap<Reverse<Hit>> = BinaryHeap::with_capacity(limit + 1);
     while let Some(next) = pending.pop() {
         let best_case = Ranked {
@@ -261,24 +278,27 @@ fn bm25f(
     interrupt: &Interrupt,
 ) -> Result<(Vec<f32>, Vec<u32>), IndexError> {
     let docs = &index.tables.docs;
-    let count = docs.len() as f32;
-    let average = (index.tables.total_tokens as f32 / count).max(1.0);
+    let count = docs.len() as f64;
+    let average = (index.tables.total_tokens as f64 / count).max(1.0);
+    let (k1, b) = (f64::from(params.k1), f64::from(params.b));
     let mut scores = vec![0f32; docs.len()];
     let mut matched = vec![0u32; docs.len()];
     for row in rows.iter().flatten() {
         interrupt.check()?;
-        let df = row.df as f32;
+        let df = f64::from(row.df);
         let idf = (1.0 + (count - df + 0.5) / (df + 0.5)).ln();
         for (doc, tf) in index.postings(row) {
             let doc = doc as usize;
-            let weighted: f32 = tf
+            matched[doc] += 1;
+            let weighted: f64 = tf
                 .fields()
                 .iter()
-                .map(|&(kind, tf)| tf as f32 * params.weight(kind))
+                .map(|&(kind, tf)| f64::from(tf) * f64::from(params.weight(kind)))
                 .sum();
-            let norm = params.k1 * (1.0 - params.b + params.b * docs[doc].tokens as f32 / average);
-            scores[doc] += idf * weighted * (params.k1 + 1.0) / (weighted + norm);
-            matched[doc] += 1;
+            if weighted > 0.0 {
+                let norm = k1 * (1.0 - b + b * f64::from(docs[doc].tokens) / average);
+                scores[doc] += (idf * weighted * (k1 + 1.0) / (weighted + norm)) as f32;
+            }
         }
     }
     Ok((scores, matched))
@@ -357,11 +377,20 @@ fn contains_phrase(text: &str, phrase: &str) -> bool {
         }
         _ => false,
     };
-    text.match_indices(phrase).any(|(at, _)| {
+    let (Some(first), Some(last)) = (phrase.chars().next(), phrase.chars().next_back()) else {
+        return false;
+    };
+    let mut from = 0;
+    while let Some(found) = text[from..].find(phrase) {
+        let at = from + found;
         let before = text[..at].chars().next_back();
         let after = text[at + phrase.len()..].chars().next();
-        !joins(before, phrase.chars().next()) && !joins(after, phrase.chars().next_back())
-    })
+        if !joins(before, Some(first)) && !joins(after, Some(last)) {
+            return true;
+        }
+        from = at + first.len_utf8();
+    }
+    false
 }
 
 fn make_hit<'a>(

@@ -2,8 +2,8 @@ use std::ops::Range;
 
 use weavon_core::shared::parse_roman_numeral;
 
-use super::{EntityKind, Scan, digits_end, spaces_end};
-use crate::entity::Entity;
+use super::{EntityKind, Found, Scan, digits_end, spaces_end};
+use crate::error::IndexError;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum IdForm {
@@ -16,6 +16,7 @@ struct RefWord {
     singular: &'static str,
     plural: &'static str,
     form: IdForm,
+    verb: bool,
 }
 
 const WORDS: [RefWord; 7] = [
@@ -23,74 +24,103 @@ const WORDS: [RefWord; 7] = [
         singular: "section",
         plural: "sections",
         form: IdForm::Number,
+        verb: false,
     },
     RefWord {
         singular: "clause",
         plural: "clauses",
         form: IdForm::Number,
+        verb: false,
     },
     RefWord {
         singular: "article",
         plural: "articles",
         form: IdForm::Roman,
+        verb: false,
     },
     RefWord {
         singular: "exhibit",
         plural: "exhibits",
         form: IdForm::Letter,
+        verb: true,
     },
     RefWord {
         singular: "schedule",
         plural: "schedules",
         form: IdForm::Letter,
+        verb: true,
     },
     RefWord {
         singular: "appendix",
         plural: "appendices",
         form: IdForm::Letter,
+        verb: false,
     },
     RefWord {
         singular: "annex",
         plural: "annexes",
         form: IdForm::Letter,
+        verb: true,
     },
 ];
 const LIST_JOINS: [&str; 5] = [", and ", ", or ", ", ", " and ", " or "];
+const SECTION_SIGN: &str = "\u{A7}";
+const SECTION_SIGNS: &str = "\u{A7}\u{A7}";
 
-pub(super) fn cross_references(scan: &Scan<'_>, out: &mut Vec<Entity>) {
+pub(super) fn cross_references(scan: &Scan<'_>, found: &mut Found<'_>) -> Result<(), IndexError> {
     for entry in &WORDS {
         for (word, list) in [(entry.singular, false), (entry.plural, true)] {
             for start in scan.words(word) {
+                let capital = scan.text[start..].starts_with(char::is_uppercase);
                 let at = spaces_end(scan.text, start + word.len());
-                if at == start + word.len() {
-                    continue;
-                }
-                let Some((key, mut end)) = identifier(scan, at, entry.form) else {
-                    continue;
-                };
-                out.push(scan.entity(
-                    EntityKind::CrossReference,
-                    format!("{} {key}", entry.singular),
-                    start..end,
-                ));
-                while list
-                    && let Some(next) = LIST_JOINS.iter().find_map(|join| {
-                        scan.lower[end..]
-                            .starts_with(join)
-                            .then(|| end + join.len())
-                    })
-                    && let Some((key, next_end)) = identifier(scan, next, entry.form)
-                {
-                    out.push(scan.entity(
-                        EntityKind::CrossReference,
-                        format!("{} {key}", entry.singular),
-                        next..next_end,
-                    ));
-                    end = next_end;
+                if at > start + word.len() && (capital || !entry.verb) {
+                    references(scan, entry, start..at, list, found)?;
                 }
             }
         }
     }
+    for (start, _) in scan.text.match_indices(SECTION_SIGN) {
+        if !scan.text[..start].ends_with(SECTION_SIGN) {
+            let list = scan.text[start..].starts_with(SECTION_SIGNS);
+            let label = if list { SECTION_SIGNS } else { SECTION_SIGN };
+            let at = spaces_end(scan.text, start + label.len());
+            references(scan, &WORDS[0], start..at, list, found)?;
+        }
+    }
+    Ok(())
+}
+
+fn references(
+    scan: &Scan<'_>,
+    entry: &RefWord,
+    label: Range<usize>,
+    list: bool,
+    found: &mut Found<'_>,
+) -> Result<(), IndexError> {
+    let Some((key, mut end)) = identifier(scan, label.end, entry.form) else {
+        return Ok(());
+    };
+    found.push(scan.entity(
+        EntityKind::CrossReference,
+        format!("{} {key}", entry.singular),
+        label.start..end,
+    ))?;
+    while list
+        && let Some(next) = LIST_JOINS.iter().find_map(|join| {
+            scan.lower[end..]
+                .starts_with(join)
+                .then(|| end + join.len())
+        })
+        && let Some((key, next_end)) = identifier(scan, next, entry.form)
+    {
+        found.push(scan.entity(
+            EntityKind::CrossReference,
+            format!("{} {key}", entry.singular),
+            next..next_end,
+        ))?;
+        end = next_end;
+    }
+    Ok(())
 }
 
 fn identifier(scan: &Scan<'_>, at: usize, form: IdForm) -> Option<(String, usize)> {

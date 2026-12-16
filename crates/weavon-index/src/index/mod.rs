@@ -136,21 +136,16 @@ impl CorpusIndex {
     /// [`IndexError::NotAnIndex`], [`IndexError::UnsupportedVersion`],
     /// [`IndexError::UnsupportedFlags`], [`IndexError::ChecksumMismatch`],
     /// [`IndexError::Corrupt`] or [`IndexError::LimitExceeded`] for a file
-    /// that is not valid, [`IndexError::SegmenterMismatch`] when the file was
-    /// made with a different segmenter, or the interrupt.
+    /// that is not valid, [`IndexError::SegmenterMismatch`] or
+    /// [`IndexError::TokenLimitMismatch`] when the file was made with a
+    /// different segmenter or token limit, or the interrupt. It checks the
+    /// segmenter and the token limit before it reads the tables.
     pub fn open(
         bytes: &[u8],
         config: &IndexConfig,
         interrupt: &Interrupt,
     ) -> Result<Self, IndexError> {
-        let tables = decode::decode(bytes, &config.limits, interrupt)?;
-        let given = config.segmenter.id();
-        if tables.segmenter != given {
-            return Err(IndexError::SegmenterMismatch {
-                index: tables.segmenter.label().to_owned(),
-                given: given.label().to_owned(),
-            });
-        }
+        let tables = decode::decode(bytes, config, interrupt)?;
         Ok(CorpusIndex {
             analyzer: Analyzer::new(config),
             config: config.clone(),
@@ -203,7 +198,8 @@ impl CorpusIndex {
     ///
     /// # Errors
     ///
-    /// [`IndexError::LimitExceeded`] for a query with more distinct terms
+    /// [`IndexError::InvalidParameter`] for a ranking parameter out of
+    /// range, [`IndexError::LimitExceeded`] for a query with more distinct terms
     /// than [`IndexLimits::max_query_terms`](crate::IndexLimits::max_query_terms),
     /// or the interrupt.
     pub fn search(

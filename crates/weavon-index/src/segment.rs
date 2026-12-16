@@ -12,7 +12,10 @@ const MAX_WORD_CHARS: usize = 32;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SegmentMode {
     /// The text of a document. The tokens must hold each token that
-    /// [`SegmentMode::Query`] can give for a part of the text.
+    /// [`SegmentMode::Query`] can give for a part of the text, and each
+    /// character and each pair of adjacent characters. A query token longer
+    /// than [`IndexLimits::max_token_bytes`](crate::IndexLimits::max_token_bytes)
+    /// becomes its pairs or its characters.
     Index,
     /// The text of a query. Fewer and longer tokens give fewer false hits.
     Query,

@@ -18,6 +18,7 @@ pub(super) fn encode(
     limits: &IndexLimits,
     interrupt: &Interrupt,
 ) -> Result<Vec<u8>, IndexError> {
+    interrupt.check()?;
     check_limit(
         "max_documents",
         docs.len() as u64,
@@ -124,6 +125,7 @@ pub(super) fn encode(
     let mut meta = ByteWriter::default();
     meta.str(segmenter.label());
     meta.raw(segmenter.fingerprint());
+    meta.u32(limits.max_token_bytes);
     meta.u64(total_tokens);
     meta.u64(posting_count);
     frame(

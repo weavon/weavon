@@ -4,7 +4,7 @@ use crate::codec::{Section, unframe};
 use crate::document::{BlockKind, DocPath, FileStamp, is_locator};
 use crate::entity::EntityKind;
 use crate::error::IndexError;
-use crate::limits::{IndexLimits, Interrupt, check_limit};
+use crate::limits::{IndexConfig, IndexLimits, Interrupt, check_limit};
 use crate::segment::SegmenterId;
 
 const TERMS_PER_CHECK: usize = 4096;
@@ -15,20 +15,36 @@ const MIN_ENTITY: usize = 1 + 2 + 2 + 4;
 
 pub(super) fn decode(
     file: &[u8],
-    limits: &IndexLimits,
+    config: &IndexConfig,
     interrupt: &Interrupt,
 ) -> Result<Tables, IndexError> {
     interrupt.check()?;
+    let limits = &config.limits;
     let parts = unframe(file, limits)?;
     let reader = |section: Section| ByteReader::new(parts[section as usize], section.name());
     let mut meta = reader(Section::Meta);
-    let label = meta.str()?.to_owned();
-    let fingerprint = meta.array::<32>()?;
+    let label = meta.str()?;
+    let segmenter = SegmenterId::new(label, meta.array::<32>()?);
+    let max_token_bytes = meta.u32()?;
     let total_tokens = meta.u64()?;
     let posting_count = meta.u64()?;
     meta.finish()?;
+    let given = config.segmenter.id();
+    if segmenter != given {
+        return Err(IndexError::SegmenterMismatch {
+            index: segmenter.label().to_owned(),
+            given: given.label().to_owned(),
+        });
+    }
+    if max_token_bytes != limits.max_token_bytes {
+        return Err(IndexError::TokenLimitMismatch {
+            index: max_token_bytes,
+            given: limits.max_token_bytes,
+        });
+    }
+    check_limit("max_postings", posting_count, limits.max_postings)?;
     let mut tables = Tables {
-        segmenter: SegmenterId::new(label, fingerprint),
+        segmenter,
         docs: Vec::new(),
         blocks: Vec::new(),
         strings: String::new(),
@@ -44,6 +60,7 @@ pub(super) fn decode(
         &mut tables,
         reader(Section::Blocks),
         parts[Section::Text as usize],
+        limits,
     )?;
     decode_terms(&mut tables, reader(Section::Terms), limits, interrupt)?;
     check_postings(&tables, posting_count, interrupt)?;
@@ -92,6 +109,7 @@ fn decode_docs(
         if stamp.mtime_nanos >= 1_000_000_000 {
             return Err(docs.corrupt("a time is out of range"));
         }
+        check_limit("max_text_bytes", title.len() as u64, limits.max_text_bytes)?;
         check_limit(
             "max_blocks",
             u64::from(block_count),
@@ -123,58 +141,63 @@ fn decode_blocks(
     tables: &mut Tables,
     mut blocks: ByteReader<'_>,
     text: &[u8],
+    limits: &IndexLimits,
 ) -> Result<(), IndexError> {
     let count = blocks.count(MIN_BLOCK)?;
     let expected = tables.docs.last().map_or(0, |doc| doc.blocks.end);
     if count as u64 != u64::from(expected) {
         return Err(blocks.corrupt("the block count does not match the documents"));
     }
-    tables.text = String::from_utf8(text.to_vec()).map_err(|_| IndexError::Corrupt {
+    let text = std::str::from_utf8(text).map_err(|_| IndexError::Corrupt {
         section: Section::Text.name(),
         reason: "the text is not UTF-8",
     })?;
     tables.blocks.reserve_exact(count);
     let mut offset = 0usize;
-    for _ in 0..count {
-        let kind = BlockKind::from_code(blocks.u8()?)
-            .ok_or_else(|| blocks.corrupt("a block kind is unknown"))?;
-        let locator = blocks.str()?;
-        if !is_locator(locator) {
-            return Err(blocks.corrupt("a locator is not valid"));
-        }
-        let source_span = match blocks.u8()? {
-            0 => None,
-            1 => {
-                let (start, end) = (blocks.u64()?, blocks.u64()?);
-                if start > end {
-                    return Err(blocks.corrupt("a source span ends before it starts"));
-                }
-                Some(start..end)
+    for doc in &tables.docs {
+        let mut text_bytes = u64::from(doc.title.len);
+        for _ in doc.blocks.clone() {
+            let kind = BlockKind::from_code(blocks.u8()?)
+                .ok_or_else(|| blocks.corrupt("a block kind is unknown"))?;
+            let locator = blocks.str()?;
+            if !is_locator(locator) {
+                return Err(blocks.corrupt("a locator is not valid"));
             }
-            _ => return Err(blocks.corrupt("a source span flag is not 0 or 1")),
-        };
-        let len = usize::try_from(blocks.varint()?).unwrap_or(usize::MAX);
-        let end = offset
-            .checked_add(len)
-            .filter(|&end| end <= tables.text.len());
-        let Some(end) = end.filter(|&end| tables.text.is_char_boundary(end)) else {
-            return Err(blocks.corrupt("a block text is out of range"));
-        };
-        tables.blocks.push(BlockRow {
-            kind,
-            locator: push_str(&mut tables.strings, locator),
-            text: Str {
-                start: offset as u32,
-                len: len as u32,
-            },
-            source_span,
-        });
-        offset = end;
+            let source_span = match blocks.u8()? {
+                0 => None,
+                1 => {
+                    let (start, end) = (blocks.u64()?, blocks.u64()?);
+                    if start > end {
+                        return Err(blocks.corrupt("a source span ends before it starts"));
+                    }
+                    Some(start..end)
+                }
+                _ => return Err(blocks.corrupt("a source span flag is not 0 or 1")),
+            };
+            let len = usize::try_from(blocks.varint()?).unwrap_or(usize::MAX);
+            let end = offset.checked_add(len).filter(|&end| end <= text.len());
+            let Some(end) = end.filter(|&end| text.is_char_boundary(end)) else {
+                return Err(blocks.corrupt("a block text is out of range"));
+            };
+            text_bytes += len as u64;
+            check_limit("max_text_bytes", text_bytes, limits.max_text_bytes)?;
+            tables.blocks.push(BlockRow {
+                kind,
+                locator: push_str(&mut tables.strings, locator),
+                text: Str {
+                    start: offset as u32,
+                    len: len as u32,
+                },
+                source_span,
+            });
+            offset = end;
+        }
     }
     blocks.finish()?;
-    if offset != tables.text.len() {
+    if offset != text.len() {
         return Err(blocks.corrupt("the text section has bytes that no block uses"));
     }
+    tables.text = text.to_owned();
     Ok(())
 }
 
@@ -190,6 +213,7 @@ fn decode_terms(
     let doc_count = tables.docs.len() as u64;
     let mut previous: Option<&str> = None;
     let mut offset = 0usize;
+    let mut postings = 0u64;
     for index in 0..count {
         if index % TERMS_PER_CHECK == 0 {
             interrupt.check()?;
@@ -207,6 +231,8 @@ fn decode_terms(
         let Some(end) = end.filter(|_| df >= 1 && df <= doc_count) else {
             return Err(terms.corrupt("a document count or a postings length is out of range"));
         };
+        postings += df;
+        check_limit("max_postings", postings, limits.max_postings)?;
         tables.terms.push(TermRow {
             text: push_str(&mut tables.term_text, term),
             df: df as u32,

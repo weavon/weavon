@@ -1,5 +1,5 @@
-use super::{EntityKind, Scan, digits_end, spaces_end};
-use crate::entity::Entity;
+use super::{EntityKind, Found, Scan, digits_end, is_space, spaces_end};
+use crate::error::IndexError;
 
 const MONTHS: [(&str, u32); 24] = [
     ("january", 1),
@@ -28,8 +28,8 @@ const MONTHS: [(&str, u32); 24] = [
     ("dec", 12),
 ];
 
-pub(super) fn dates(scan: &Scan<'_>, out: &mut Vec<Entity>) {
-    iso_dates(scan, out);
+pub(super) fn dates(scan: &Scan<'_>, found: &mut Found<'_>) -> Result<(), IndexError> {
+    iso_dates(scan, found)?;
     for (name, month) in MONTHS {
         for start in scan.words(name) {
             if scan.text[start..]
@@ -37,13 +37,14 @@ pub(super) fn dates(scan: &Scan<'_>, out: &mut Vec<Entity>) {
                 .next()
                 .is_some_and(char::is_uppercase)
             {
-                written_date(scan, start, start + name.len(), month, out);
+                written_date(scan, start, start + name.len(), month, found)?;
             }
         }
     }
+    Ok(())
 }
 
-fn iso_dates(scan: &Scan<'_>, out: &mut Vec<Entity>) {
+fn iso_dates(scan: &Scan<'_>, found: &mut Found<'_>) -> Result<(), IndexError> {
     let bytes = scan.text.as_bytes();
     for (dash, _) in scan.text.match_indices('-') {
         let Some(start) = dash.checked_sub(4) else {
@@ -69,12 +70,19 @@ fn iso_dates(scan: &Scan<'_>, out: &mut Vec<Entity>) {
             number(start + 8..end),
         ) && let Some(key) = date_key(year, month, day)
         {
-            out.push(scan.entity(EntityKind::Date, key, start..end));
+            found.push(scan.entity(EntityKind::Date, key, start..end))?;
         }
     }
+    Ok(())
 }
 
-fn written_date(scan: &Scan<'_>, start: usize, end: usize, month: u32, out: &mut Vec<Entity>) {
+fn written_date(
+    scan: &Scan<'_>,
+    start: usize,
+    end: usize,
+    month: u32,
+    found: &mut Found<'_>,
+) -> Result<(), IndexError> {
     let text = scan.text;
     let end = if text[end..].starts_with('.') {
         end + 1
@@ -87,15 +95,15 @@ fn written_date(scan: &Scan<'_>, start: usize, end: usize, month: u32, out: &mut
         && let Some((year, year_end)) = year_after(scan, day_end)
         && let Some(key) = date_key(year, month, day)
     {
-        out.push(scan.entity(EntityKind::Date, key, start..year_end));
-        return;
+        return found.push(scan.entity(EntityKind::Date, key, start..year_end));
     }
     if let Some((day, day_start)) = day_before(scan, start)
         && let Some((year, year_end)) = year_after(scan, end)
         && let Some(key) = date_key(year, month, day)
     {
-        out.push(scan.entity(EntityKind::Date, key, day_start..year_end));
+        found.push(scan.entity(EntityKind::Date, key, day_start..year_end))?;
     }
+    Ok(())
 }
 
 fn day_number(scan: &Scan<'_>, at: usize) -> Option<(u32, usize)> {
@@ -112,12 +120,12 @@ fn day_number(scan: &Scan<'_>, at: usize) -> Option<(u32, usize)> {
 }
 
 fn day_before(scan: &Scan<'_>, month_start: usize) -> Option<(u32, usize)> {
-    let head = scan.lower[..month_start].trim_end_matches([' ', '\t']);
+    let head = scan.lower[..month_start].trim_end_matches(is_space);
     if head.len() == month_start {
         return None;
     }
     let head = match head.strip_suffix("day of") {
-        Some(rest) if rest.ends_with([' ', '\t']) => rest.trim_end_matches([' ', '\t']),
+        Some(rest) if rest.ends_with(is_space) => rest.trim_end_matches(is_space),
         _ => head,
     };
     let start = head.trim_end_matches(char::is_alphabetic);

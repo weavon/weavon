@@ -5,7 +5,13 @@ mod xref;
 
 use std::ops::Range;
 
+use weavon_core::shared::FastHashSet;
+
+use crate::error::IndexError;
 use crate::fold::fold;
+use crate::limits::{Interrupt, check_limit};
+
+const ENTITIES_PER_CHECK: usize = 1024;
 
 /// The kind of a contract entity.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -26,10 +32,12 @@ pub enum EntityKind {
     /// `usd 4500000`.
     Amount,
     /// A mention of a section, clause, article, exhibit, schedule, appendix
-    /// or annex. It is a reference such as `under Section 4.2`, or a heading
-    /// such as `Article III`. The key is the lowercase singular word, a space,
-    /// and the lowercase identifier, with Roman article numbers as Arabic
-    /// numbers, as in `article 3` or `section 4.2(a)`.
+    /// or annex. It is a reference such as `under Section 4.2` or `§ 4.2`,
+    /// or a heading such as `Article III`. The words exhibit, schedule and
+    /// annex count only with a capital letter, because they are also verbs.
+    /// The key is the lowercase singular word, a space, and the lowercase
+    /// identifier, with Roman article numbers as Arabic numbers, as in
+    /// `article 3` or `section 4.2(a)`.
     CrossReference,
 }
 
@@ -94,15 +102,64 @@ pub struct Entity {
 /// );
 /// ```
 pub fn extract_entities(text: &str) -> Vec<Entity> {
+    extract(text, 0, u64::MAX, &Interrupt::none()).unwrap_or_default()
+}
+
+/// Extracts the entities of `text` while `used` entities and the new ones
+/// stay within `max`, and stops at the interrupt.
+pub(crate) fn extract(
+    text: &str,
+    used: u64,
+    max: u64,
+    interrupt: &Interrupt,
+) -> Result<Vec<Entity>, IndexError> {
+    type Pass = fn(&Scan<'_>, &mut Found<'_>) -> Result<(), IndexError>;
     let scan = Scan::new(text);
-    let mut found = Vec::new();
-    terms::defined_terms_and_parties(&scan, &mut found);
-    date::dates(&scan, &mut found);
-    amount::amounts(&scan, &mut found);
-    xref::cross_references(&scan, &mut found);
-    found.sort_by_key(|entity| (entity.span.start, entity.kind, entity.span.end));
-    found.dedup_by(|a, b| a.kind == b.kind && a.span == b.span);
-    found
+    let mut found = Found {
+        entities: Vec::new(),
+        seen: FastHashSet::default(),
+        used,
+        max,
+        interrupt,
+    };
+    for pass in [
+        terms::defined_terms_and_parties as Pass,
+        date::dates,
+        amount::amounts,
+        xref::cross_references,
+    ] {
+        interrupt.check()?;
+        pass(&scan, &mut found)?;
+    }
+    let mut entities = found.entities;
+    entities.sort_by_key(|entity| (entity.span.start, entity.kind, entity.span.end));
+    Ok(entities)
+}
+
+pub(super) struct Found<'a> {
+    entities: Vec<Entity>,
+    seen: FastHashSet<(EntityKind, usize, usize)>,
+    used: u64,
+    max: u64,
+    interrupt: &'a Interrupt,
+}
+
+impl Found<'_> {
+    fn push(&mut self, entity: Entity) -> Result<(), IndexError> {
+        if !self
+            .seen
+            .insert((entity.kind, entity.span.start, entity.span.end))
+        {
+            return Ok(());
+        }
+        let count = self.used + self.entities.len() as u64 + 1;
+        check_limit("max_entities", count, self.max)?;
+        if self.entities.len().is_multiple_of(ENTITIES_PER_CHECK) {
+            self.interrupt.check()?;
+        }
+        self.entities.push(entity);
+        Ok(())
+    }
 }
 
 pub(crate) fn key_text(raw: &str) -> String {
@@ -162,7 +219,27 @@ fn digits_end(text: &str, at: usize) -> usize {
 fn spaces_end(text: &str, at: usize) -> usize {
     at + text[at..]
         .chars()
-        .take_while(|&c| matches!(c, ' ' | '\t' | '\u{A0}'))
+        .take_while(|&c| is_space(c))
         .map(char::len_utf8)
         .sum::<usize>()
+}
+
+fn is_space(c: char) -> bool {
+    c == '\t' || (c.is_whitespace() && !c.is_control() && !matches!(c, '\u{2028}' | '\u{2029}'))
+}
+
+fn floor_boundary(text: &str, at: usize) -> usize {
+    let mut at = at.min(text.len());
+    while !text.is_char_boundary(at) {
+        at -= 1;
+    }
+    at
+}
+
+fn ceil_boundary(text: &str, at: usize) -> usize {
+    let mut at = at.min(text.len());
+    while !text.is_char_boundary(at) {
+        at += 1;
+    }
+    at
 }

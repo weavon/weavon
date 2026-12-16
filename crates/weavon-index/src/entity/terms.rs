@@ -1,7 +1,7 @@
 use std::ops::Range;
 
-use super::{EntityKind, Scan, key_text};
-use crate::entity::Entity;
+use super::{EntityKind, Found, Scan, ceil_boundary, floor_boundary, key_text};
+use crate::error::IndexError;
 
 const MAX_TERM_CHARS: usize = 100;
 const MAX_PARENTHETICAL_BYTES: usize = 240;
@@ -57,7 +57,10 @@ struct Parenthetical {
     terms: Vec<Range<usize>>,
 }
 
-pub(super) fn defined_terms_and_parties(scan: &Scan<'_>, out: &mut Vec<Entity>) {
+pub(super) fn defined_terms_and_parties(
+    scan: &Scan<'_>,
+    found: &mut Found<'_>,
+) -> Result<(), IndexError> {
     let text = scan.text;
     let quoted = quoted_texts(text);
     let parentheticals = parentheticals(text, &quoted);
@@ -71,13 +74,14 @@ pub(super) fn defined_terms_and_parties(scan: &Scan<'_>, out: &mut Vec<Entity>) 
         }
     }
     for span in defined {
-        out.push(scan.entity(EntityKind::DefinedTerm, key_text(&text[span.clone()]), span));
+        found.push(scan.entity(EntityKind::DefinedTerm, key_text(&text[span.clone()]), span))?;
     }
     for trigger in ["between", "among", "amongst"] {
         for start in scan.words(trigger) {
-            parties(scan, start + trigger.len(), &parentheticals, out);
+            parties(scan, start + trigger.len(), &parentheticals, found)?;
         }
     }
+    Ok(())
 }
 
 fn quoted_texts(text: &str) -> Vec<Quoted> {
@@ -88,15 +92,22 @@ fn quoted_texts(text: &str) -> Vec<Quoted> {
         let curly = text[open..].starts_with('\u{201C}');
         let start = open + if curly { '\u{201C}'.len_utf8() } else { 1 };
         at = start;
-        let closes: &[char] = if curly { &['\u{201D}', '"'] } else { &['"'] };
-        let Some(close) = text[start..].find(closes).map(|offset| start + offset) else {
-            continue;
+        let Some(close) = text[start..]
+            .find(['"', '\u{201C}', '\u{201D}', '\n'])
+            .map(|offset| start + offset)
+        else {
+            break;
+        };
+        let closes = if curly {
+            text[close..].starts_with(['\u{201D}', '"'])
+        } else {
+            text[close..].starts_with('"')
         };
         let content = trim_term(text, start..close);
         let inner = &text[content.clone()];
-        let valid = !inner.is_empty()
+        let valid = closes
+            && !inner.is_empty()
             && inner.chars().count() <= MAX_TERM_CHARS
-            && !inner.contains(['\n', '"', '\u{201C}', '\u{201D}'])
             && inner.chars().next().is_some_and(char::is_alphanumeric)
             && inner == inner.trim();
         if valid {
@@ -117,7 +128,7 @@ fn trim_term(text: &str, span: Range<usize>) -> Range<usize> {
 fn parentheticals(text: &str, quoted: &[Quoted]) -> Vec<Parenthetical> {
     let mut found = Vec::new();
     for (open, _) in text.match_indices('(') {
-        let window = &text[open + 1..text.len().min(open + 1 + MAX_PARENTHETICAL_BYTES)];
+        let window = &text[open + 1..floor_boundary(text, open + 1 + MAX_PARENTHETICAL_BYTES)];
         let Some(close) = window
             .find([')', '('])
             .filter(|&at| window[at..].starts_with(')'))
@@ -125,29 +136,27 @@ fn parentheticals(text: &str, quoted: &[Quoted]) -> Vec<Parenthetical> {
             continue;
         };
         let close = open + 1 + close;
-        let inside: Vec<&Quoted> = quoted
+        let first = quoted.partition_point(|q| q.open <= open);
+        let inside: Vec<&Quoted> = quoted[first..]
             .iter()
-            .filter(|q| q.open > open && q.end <= close)
+            .take_while(|q| q.open < close)
             .collect();
-        if inside.is_empty()
-            || quoted
-                .iter()
-                .any(|q| q.open > open && q.open < close && q.end > close)
-        {
+        if inside.is_empty() || inside.iter().any(|q| q.end > close) {
             continue;
         }
         let mut cursor = open + 1;
         let mut only_filler = true;
-        for quote in inside.iter().map(|q| q.open).chain([close]) {
-            let between = &text[cursor..quote];
+        for (gap_end, next) in inside
+            .iter()
+            .map(|q| (q.open, q.end))
+            .chain([(close, close)])
+        {
+            let between = &text[cursor..gap_end];
             only_filler &= between
                 .split(|c: char| c.is_whitespace() || c == ',' || c == ';')
                 .filter(|word| !word.is_empty())
                 .all(|word| FILLER.contains(&word.to_ascii_lowercase().as_str()));
-            cursor = inside
-                .iter()
-                .find(|q| q.open == quote)
-                .map_or(quote, |q| q.end);
+            cursor = next;
         }
         if only_filler {
             found.push(Parenthetical {
@@ -173,7 +182,7 @@ fn means_follows(scan: &Scan<'_>, end: usize) -> bool {
 }
 
 fn hereinafter_before(scan: &Scan<'_>, open: usize) -> bool {
-    let before = &scan.lower[open.saturating_sub(60)..open];
+    let before = &scan.lower[ceil_boundary(&scan.lower, open.saturating_sub(60))..open];
     let Some(at) = before.rfind("hereinafter") else {
         return false;
     };
@@ -183,22 +192,30 @@ fn hereinafter_before(scan: &Scan<'_>, open: usize) -> bool {
         .all(|word| FILLER.contains(&word))
 }
 
-fn parties(scan: &Scan<'_>, after: usize, parentheticals: &[Parenthetical], out: &mut Vec<Entity>) {
+fn parties(
+    scan: &Scan<'_>,
+    after: usize,
+    parentheticals: &[Parenthetical],
+    found: &mut Found<'_>,
+) -> Result<(), IndexError> {
+    let first = parentheticals.partition_point(|paren| paren.open < after);
     let mut cursor = after;
-    for paren in parentheticals
-        .iter()
-        .filter(|paren| paren.open >= after && paren.terms.len() == 1)
-        .take(MAX_PARTIES)
-    {
-        if paren.open - cursor > MAX_PARTY_SEGMENT_BYTES {
-            return;
+    let mut count = 0;
+    for paren in &parentheticals[first..] {
+        if count == MAX_PARTIES || paren.open - cursor > MAX_PARTY_SEGMENT_BYTES {
+            break;
+        }
+        if paren.terms.len() != 1 {
+            continue;
         }
         let Some(name) = party_name(scan.text, cursor..paren.open) else {
-            return;
+            break;
         };
-        out.push(scan.entity(EntityKind::Party, key_text(&scan.text[name.clone()]), name));
+        found.push(scan.entity(EntityKind::Party, key_text(&scan.text[name.clone()]), name))?;
         cursor = paren.end;
+        count += 1;
     }
+    Ok(())
 }
 
 fn party_name(text: &str, segment: Range<usize>) -> Option<Range<usize>> {
@@ -208,8 +225,12 @@ fn party_name(text: &str, segment: Range<usize>) -> Option<Range<usize>> {
         let trimmed =
             rest.trim_start_matches(|c: char| c.is_whitespace() || matches!(c, ',' | ';' | ':'));
         start += rest.len() - trimmed.len();
-        let lower = trimmed.to_ascii_lowercase();
-        match ["and ", "or "].iter().find(|word| lower.starts_with(*word)) {
+        let joined = ["and ", "or "].into_iter().find(|word| {
+            trimmed
+                .get(..word.len())
+                .is_some_and(|head| head.eq_ignore_ascii_case(word))
+        });
+        match joined {
             Some(word) => start += word.len(),
             None => break,
         }

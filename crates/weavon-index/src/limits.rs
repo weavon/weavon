@@ -20,7 +20,9 @@ pub struct IndexLimits {
     pub max_text_bytes: u64,
     /// The most blocks in one document.
     pub max_blocks: u32,
-    /// The most bytes in one token. A longer token is not indexed.
+    /// The most bytes in one token. A longer token is not indexed, and a
+    /// longer CJK query token becomes its pairs or its characters. The index
+    /// records this limit and opens only with the same limit.
     pub max_token_bytes: u32,
     /// The most distinct terms in one index.
     pub max_terms: u32,

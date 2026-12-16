@@ -1,7 +1,8 @@
+use std::collections::BTreeMap;
 use std::ops::Range;
 
-use super::{EntityKind, Scan, digits_end, spaces_end};
-use crate::entity::Entity;
+use super::{EntityKind, Found, Scan, digits_end, is_space, spaces_end};
+use crate::error::IndexError;
 
 const SIGNS: [(&str, &str); 10] = [
     ("US$", "usd"),
@@ -27,28 +28,29 @@ const SCALES: [(&str, usize); 4] = [
 ];
 
 struct Number {
+    negative: bool,
     whole: String,
     fraction: String,
     span: Range<usize>,
 }
 
-pub(super) fn amounts(scan: &Scan<'_>, out: &mut Vec<Entity>) {
-    let mut taken: Vec<Range<usize>> = Vec::new();
-    let mut push =
-        |span: Range<usize>, code: &str, number: &Number, scale: usize, out: &mut Vec<Entity>| {
-            if taken
-                .iter()
-                .any(|other| other.start < span.end && span.start < other.end)
-            {
-                return;
-            }
-            taken.push(span.clone());
-            out.push(scan.entity(
-                EntityKind::Amount,
-                format!("{code} {}", value(number, scale)),
-                span,
-            ));
-        };
+pub(super) fn amounts(scan: &Scan<'_>, found: &mut Found<'_>) -> Result<(), IndexError> {
+    let mut taken: BTreeMap<usize, usize> = BTreeMap::new();
+    let mut push = |span: Range<usize>, code: &str, number: &Number, scale: usize| {
+        if taken
+            .range(..span.end)
+            .next_back()
+            .is_some_and(|(_, &end)| end > span.start)
+        {
+            return Ok(());
+        }
+        taken.insert(span.start, span.end);
+        found.push(scan.entity(
+            EntityKind::Amount,
+            format!("{code} {}", value(number, scale)),
+            span,
+        ))
+    };
     for (sign, code) in SIGNS {
         for (start, _) in scan.text.match_indices(sign) {
             if !scan.boundary_before(start) {
@@ -60,10 +62,19 @@ pub(super) fn amounts(scan: &Scan<'_>, out: &mut Vec<Entity>) {
             } else {
                 at
             };
-            if let Some(number) = number_at(scan, at) {
-                let (scale, end) = scale_after(scan, number.span.end);
-                push(start..end, code, &number, scale, out);
-            }
+            let Some(mut number) = number_at(scan, at) else {
+                continue;
+            };
+            let start = match minus_before(scan, start) {
+                Some(_) if number.negative => continue,
+                Some(minus) => {
+                    number.negative = true;
+                    minus
+                }
+                None => start,
+            };
+            let (scale, end) = scale_after(scan, number.span.end);
+            push(start..end, code, &number, scale)?;
         }
     }
     for code in CODES {
@@ -77,29 +88,33 @@ pub(super) fn amounts(scan: &Scan<'_>, out: &mut Vec<Entity>) {
                 && let Some(number) = number_at(scan, at)
             {
                 let (scale, end) = scale_after(scan, number.span.end);
-                push(start..end, &lower, &number, scale, out);
+                push(start..end, &lower, &number, scale)?;
             } else if let Some((number, scale)) = number_before(scan, start) {
                 push(
                     number.span.start..start + code.len(),
                     &lower,
                     &number,
                     scale,
-                    out,
-                );
+                )?;
             }
         }
     }
+    Ok(())
+}
+
+fn minus_before(scan: &Scan<'_>, at: usize) -> Option<usize> {
+    let minus = at.checked_sub(1)?;
+    (scan.text[..at].ends_with('-') && scan.boundary_before(minus)).then_some(minus)
 }
 
 fn number_at(scan: &Scan<'_>, at: usize) -> Option<Number> {
     let text = scan.text;
-    let first = digits_end(text, at);
-    if first == at {
-        return None;
-    }
-    let mut whole = text[at..first].to_owned();
+    let negative = text[at..].starts_with('-');
+    let digits = at + usize::from(negative);
+    let first = digits_end(text, digits);
+    let mut whole = text[digits..first].to_owned();
     let mut end = first;
-    while text[end..].starts_with(',') && first - at <= 3 {
+    while first > digits && text[end..].starts_with(',') && first - digits <= 3 {
         let group = digits_end(text, end + 1);
         if group - end - 1 != 3 {
             break;
@@ -115,11 +130,15 @@ fn number_at(scan: &Scan<'_>, at: usize) -> Option<Number> {
             end = fraction_end;
         }
     }
+    if end == digits {
+        return None;
+    }
     let more_groups = text[end..].starts_with(',') && digits_end(text, end + 1) > end + 1;
     if more_groups || !scan.boundary_after(end) {
         return None;
     }
     Some(Number {
+        negative,
         whole,
         fraction,
         span: at..end,
@@ -140,7 +159,7 @@ fn scale_after(scan: &Scan<'_>, end: usize) -> (usize, usize) {
 }
 
 fn number_before(scan: &Scan<'_>, code: usize) -> Option<(Number, usize)> {
-    let head = scan.text[..code].trim_end_matches([' ', '\t', '\u{A0}']);
+    let head = scan.text[..code].trim_end_matches(is_space);
     if head.len() == code {
         return None;
     }
@@ -151,17 +170,21 @@ fn number_before(scan: &Scan<'_>, code: usize) -> Option<(Number, usize)> {
             (rest.len() < head.len() && rest.ends_with(' ')).then(|| (rest.trim_end(), power))
         })
         .unwrap_or((head, 0));
-    let start = head.len()
+    let numeric = head.len()
         - head
             .bytes()
             .rev()
             .take_while(|b| b.is_ascii_digit() || matches!(b, b',' | b'.'))
             .count();
-    let start = start
-        + scan.text[start..]
+    let mut start = numeric
+        + head[numeric..]
             .bytes()
             .take_while(|b| !b.is_ascii_digit())
             .count();
+    if head[numeric..start].ends_with('.') {
+        start -= 1;
+    }
+    let start = minus_before(scan, start).unwrap_or(start);
     if !scan.boundary_before(start) {
         return None;
     }
@@ -179,9 +202,14 @@ fn value(number: &Number, scale: usize) -> String {
     let whole = whole.trim_start_matches('0');
     let fraction = fraction.trim_end_matches('0');
     let whole = if whole.is_empty() { "0" } else { whole };
-    if fraction.is_empty() {
-        whole.to_owned()
+    let sign = if number.negative && (whole != "0" || !fraction.is_empty()) {
+        "-"
     } else {
-        format!("{whole}.{fraction}")
+        ""
+    };
+    if fraction.is_empty() {
+        format!("{sign}{whole}")
+    } else {
+        format!("{sign}{whole}.{fraction}")
     }
 }
