@@ -622,7 +622,6 @@ fn measure_class(cls: &ClassBox) -> ClassMetrics {
     }
 }
 
-/// Draws the underline of a member whose source ends with `$`.
 fn draw_underline(svg: &mut Svg, x: f64, y: f64, text: &str) {
     let scale = MEMBER_FONT / FONT_SIZE;
     let width = text_width(text) * scale;

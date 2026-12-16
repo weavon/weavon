@@ -300,7 +300,6 @@ fn push_attribute(entity: &mut Entity, line: &str) -> crate::StrResult<()> {
         )
         .into());
     }
-    // A trailing quoted comment is drawn in its own column.
     let (line, comment) = match line.split_once('"') {
         Some((before, rest)) => (
             before,
