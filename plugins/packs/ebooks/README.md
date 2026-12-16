@@ -23,9 +23,9 @@ The interface gives no format name to the module, so the module finds the format
 | `azw3`, `kf8` | `azw3`, `kf8` | `BOOKMOBI` at offset 60 |
 | `cbz` | `cbz` | a ZIP archive that is not an XPS package |
 | `xps`, `oxps` | `xps`, `oxps` | a ZIP archive with a `fixedrepresentation` relationship in `_rels/.rels`, whatever the names of its parts |
-| `fdx` | `fdx` | the start tag `<FinalDraft` in the first 64 KiB (`SNIFF_BYTES` of `src/xml.rs`) |
+| `fdx` | `fdx` | the start tag `<FinalDraft` in the first `SNIFF_BYTES` of the input (`src/xml.rs`) |
 
-With the format name `fdx`, the start tag can come after the first 64 KiB.
+With the format name `fdx`, the start tag can come after the first `SNIFF_BYTES`.
 
 ## Kindle books
 
@@ -133,7 +133,7 @@ An input that passes a cap ends with the failure `Limit`. The constants are in `
 
 ## Fuel
 
-The fuel of a Kindle book grows in proportion to its word count. For a MOBI book with PalmDOC compression and simple paragraphs, such as `novel` in `tests/fixtures/kindle.rs`, the fuel of each word is approximately 1,400. With `PluginLimits::restricted()` (25 million units), approximately 18,000 words use all of the fuel. The default limits (50 million units) permit approximately 36,000 words. A longer book ends with `PluginError::OutOfFuel` from the host. The JSON encoder of `weavon_ast` uses approximately one quarter of the fuel.
+The fuel of a Kindle book grows in proportion to its word count. For a MOBI book with PalmDOC compression and simple paragraphs, such as `novel` in `tests/fixtures/kindle.rs`, the fuel of each word is approximately 1,400. The fuel limit of `PluginLimits::restricted()` is 25 million, and approximately 18,000 words use all of it. The default fuel limit of 50 million permits approximately 36,000 words. A longer book ends with `PluginError::OutOfFuel` from the host. The JSON encoder of `weavon_ast` uses approximately one quarter of the fuel.
 
 The plugin decodes the HTML 4 character references from its own table. The first other named reference, such as `&NewLine;`, loads the full table of `weavon_core`. The fuel of that load is approximately 16 million.
 
