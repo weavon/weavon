@@ -277,10 +277,19 @@ pub(super) fn audit_resources_recursive(
                             }
                             _ => false,
                         };
-                        if is_dct && let Ok(Some(data)) = doc.encoded_stream_bytes(&stream) {
-                            surface
-                                .embedded_jpegs
-                                .push((format!("{loc_prefix}:image-{name}"), data.into_owned()));
+                        if is_dct {
+                            match doc.encoded_stream_bytes(&stream) {
+                                Ok(Some(data)) => surface.embedded_jpegs.push((
+                                    format!("{loc_prefix}:image-{name}"),
+                                    data.into_owned(),
+                                )),
+                                Ok(None) => surface.incomplete_reasons.push(format!(
+                                    "{xobj_loc}: the encrypted JPEG data is not valid"
+                                )),
+                                Err(err) => surface
+                                    .incomplete_reasons
+                                    .push(format!("{xobj_loc}: JPEG stream read error: {err}")),
+                            }
                         }
                         extract_stream_xmp(doc, &stream.dict, &format!("{xobj_loc}:xmp"), surface);
                     }

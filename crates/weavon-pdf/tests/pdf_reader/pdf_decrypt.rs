@@ -1,6 +1,8 @@
 use super::*;
 use weavon_core::{Error, Password};
-use weavon_pdf::{STREAM_SKIPPED_DIAGNOSTIC_CODE, copy_pdf_page, extract_pdf_pages};
+use weavon_pdf::{
+    STREAM_SKIPPED_DIAGNOSTIC_CODE, copy_pdf_page, extract_pdf_audit_surface, extract_pdf_pages,
+};
 
 struct Locked {
     name: &'static str,
@@ -139,23 +141,52 @@ fn between(bytes: &[u8], start: &str, end: &str) -> String {
     text[from..to].to_owned()
 }
 
-#[test]
-fn pdf_decrypt_refuses_stream_data_over_the_limit_before_it_decrypts_it() {
+/// Returns a one-page file with the encryption of aes-128-bad-padding.pdf,
+/// which has only an owner password. Object 4 is `object`.
+fn owner_only_aes(page: &str, object: Vec<u8>) -> Vec<u8> {
     let bytes = fixture("aes-128-bad-padding.pdf");
     let encrypt = between(&bytes, "<< /Filter /Standard", "\nendobj");
     let id = between(&bytes, "/ID [", "] >>");
-    let pdf = classic_pdf(
+    classic_pdf(
         &[
             b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
             b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
-            b"<< /Type /Page /Parent 2 0 R /Contents 4 0 R >>".to_vec(),
-            stream("", &vec![0u8; (16 << 20) + 32]),
+            format!("<< /Type /Page /Parent 2 0 R {page} >>").into_bytes(),
+            object,
             encrypt.into_bytes(),
         ],
         &format!("/Root 1 0 R /Encrypt 5 0 R {id}]"),
-    );
+    )
+}
+
+#[test]
+fn pdf_decrypt_refuses_stream_data_over_the_limit_before_it_decrypts_it() {
+    let pdf = owner_only_aes("/Contents 4 0 R", stream("", &vec![0u8; (16 << 20) + 32]));
     let error = read_error(&pdf);
     assert!(error.contains("decodes to more than"), "{error}");
+}
+
+#[test]
+fn pdf_decrypt_audit_reports_a_jpeg_that_does_not_decrypt() {
+    let audit = |filter: &str| {
+        let image = stream(
+            &format!(
+                "/Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /DeviceGray \
+                 /BitsPerComponent 8 {filter}"
+            ),
+            &[0u8; 17],
+        );
+        let pdf = owner_only_aes("/Resources << /XObject << /Im1 4 0 R >> >>", image);
+        extract_pdf_audit_surface(&pdf).expect("audit the file")
+    };
+    let clear = audit("/Filter [/Crypt /DCTDecode] /DecodeParms [<< /Name /Identity >> null]");
+    assert_eq!(clear.embedded_jpegs.len(), 1);
+    assert_eq!(clear.embedded_jpegs[0].1, [0u8; 17]);
+    assert_eq!(clear.incomplete_reasons, Vec::<String>::new());
+    let bad = audit("/Filter /DCTDecode");
+    assert!(bad.embedded_jpegs.is_empty());
+    let reasons = bad.incomplete_reasons.join("\n");
+    assert!(reasons.contains("Im1"), "{reasons}");
 }
 
 #[test]
