@@ -901,3 +901,194 @@ fn the_merge_limits_stop_the_page_walk_of_each_file() {
         CosError::Limit(Limit::Depth)
     ));
 }
+
+/// Three layers. "Hidden" is off by default, and the alternate
+/// configuration turns each layer off but "Third".
+fn layered_pages() -> Vec<u8> {
+    let mut pdf = Pdf::new();
+    pdf.object(
+        1,
+        "<</Type /Catalog /Pages 2 0 R /OCProperties <</OCGs [10 0 R 11 0 R 12 0 R] \
+         /D <</OFF [11 0 R] /Order [10 0 R [(Group) 11 0 R 12 0 R]] \
+         /RBGroups [[10 0 R 11 0 R]] /Locked [12 0 R]>> /Configs [13 0 R]>>>>",
+    )
+    .object(2, "<</Type /Pages /Kids [3 0 R 4 0 R] /Count 2>>")
+    .object(
+        3,
+        "<</Type /Page /Parent 2 0 R /Contents 5 0 R \
+         /Resources <</Properties <</oc1 10 0 R /oc2 11 0 R>>>>>>",
+    )
+    .object(
+        4,
+        "<</Type /Page /Parent 2 0 R /Contents 6 0 R \
+         /Resources <</Properties <</oc3 12 0 R>>>>>>",
+    )
+    .stream(
+        5,
+        "",
+        b"/OC /oc1 BDC (shown) Tj EMC /OC /oc2 BDC (hidden) Tj EMC",
+    )
+    .stream(6, "", b"/OC /oc3 BDC (third) Tj EMC")
+    .object(10, "<</Type /OCG /Name (Shown)>>")
+    .object(11, "<</Type /OCG /Name (Hidden)>>")
+    .object(12, "<</Type /OCG /Name (Third)>>")
+    .object(13, "<</Name (Third only) /BaseState /OFF /ON [12 0 R]>>");
+    pdf.xref_table("/Root 1 0 R");
+    pdf.bytes
+}
+
+/// Two layers of a file whose default configuration turns each layer off
+/// but "B on".
+fn other_layered_page() -> Vec<u8> {
+    let mut pdf = Pdf::new();
+    pdf.object(
+        1,
+        "<</Type /Catalog /Pages 2 0 R /OCProperties <</OCGs [10 0 R 11 0 R] \
+         /D <</BaseState /OFF /ON [10 0 R]>>>>>>",
+    )
+    .object(2, "<</Type /Pages /Kids [3 0 R] /Count 1>>")
+    .object(
+        3,
+        "<</Type /Page /Parent 2 0 R /Resources <</Properties <</a 10 0 R /b 11 0 R>>>>>>",
+    )
+    .object(10, "<</Type /OCG /Name (B on)>>")
+    .object(11, "<</Type /OCG /Name (B off)>>");
+    pdf.xref_table("/Root 1 0 R");
+    pdf.bytes
+}
+
+fn optional_content(doc: &CosDoc<'_>) -> Dict {
+    let catalog = doc.get_object(doc.root().unwrap()).unwrap();
+    resolved_dict(doc, catalog.dict().unwrap().get(b"OCProperties").unwrap())
+}
+
+fn layer_name(doc: &CosDoc<'_>, layer: &Object) -> Vec<u8> {
+    let layer = resolved_dict(doc, layer);
+    layer
+        .get(b"Name")
+        .unwrap()
+        .as_string()
+        .unwrap()
+        .bytes
+        .clone()
+}
+
+/// Returns the name of each layer of `/OCGs` and its state after the
+/// configuration `config`: on, off, or `None` when the configuration
+/// does not change it (ISO 32000-1, Table 101).
+fn layer_states(doc: &CosDoc<'_>, config: &Dict) -> Vec<(Vec<u8>, Option<bool>)> {
+    let list = |key: &[u8]| match config.get(key) {
+        Some(list) => doc
+            .resolve(list)
+            .unwrap()
+            .as_object()
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .to_vec(),
+        None => Vec::new(),
+    };
+    let base = match config.get_name(b"BaseState").map(|name| name.as_bytes()) {
+        Some(b"OFF") => Some(false),
+        Some(b"Unchanged") => None,
+        _ => Some(true),
+    };
+    let (on, off) = (list(b"ON"), list(b"OFF"));
+    let properties = optional_content(doc);
+    let layers = properties.get(b"OCGs").unwrap().as_array().unwrap();
+    layers
+        .iter()
+        .map(|layer| {
+            let state = if off.contains(layer) {
+                Some(false)
+            } else if on.contains(layer) {
+                Some(true)
+            } else {
+                base
+            };
+            (layer_name(doc, layer), state)
+        })
+        .collect()
+}
+
+fn default_states(bytes: &[u8]) -> Vec<(Vec<u8>, Option<bool>)> {
+    let source = SliceSource(bytes);
+    let doc = CosDoc::open(&source, no_repair()).unwrap();
+    let config = resolved_dict(&doc, optional_content(&doc).get(b"D").unwrap());
+    layer_states(&doc, &config)
+}
+
+fn states(expected: &[(&str, Option<bool>)]) -> Vec<(Vec<u8>, Option<bool>)> {
+    expected
+        .iter()
+        .map(|(name, state)| (name.as_bytes().to_vec(), *state))
+        .collect()
+}
+
+#[test]
+fn an_extract_keeps_a_layer_that_is_off_by_default_off() {
+    let base = layered_pages();
+    let out = extracted(&base, "1");
+    assert_eq!(
+        default_states(&out),
+        states(&[("Shown", Some(true)), ("Hidden", Some(false))])
+    );
+
+    let out = extracted(&base, "1-");
+    let source = SliceSource(out.as_slice());
+    let doc = CosDoc::open(&source, no_repair()).unwrap();
+    let properties = optional_content(&doc);
+    let config = resolved_dict(&doc, properties.get(b"D").unwrap());
+    assert_eq!(
+        layer_states(&doc, &config),
+        states(&[
+            ("Shown", Some(true)),
+            ("Hidden", Some(false)),
+            ("Third", Some(true))
+        ])
+    );
+    let names = |key: &[u8]| -> Vec<Vec<u8>> {
+        let items = config.get(key).unwrap().as_array().unwrap();
+        items.iter().map(|item| layer_name(&doc, item)).collect()
+    };
+    assert_eq!(names(b"Locked"), [b"Third".to_vec()]);
+    let order = config.get(b"Order").unwrap().as_array().unwrap();
+    assert_eq!(layer_name(&doc, &order[0]), b"Shown");
+    let group = order[1].as_array().unwrap();
+    assert_eq!(group[0], text("Group"));
+    assert_eq!(layer_name(&doc, &group[2]), b"Third");
+    let radio = config.get(b"RBGroups").unwrap().as_array().unwrap();
+    let radio: Vec<Vec<u8>> = radio[0]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| layer_name(&doc, item))
+        .collect();
+    assert_eq!(radio, [b"Shown".to_vec(), b"Hidden".to_vec()]);
+    let configs = properties.get(b"Configs").unwrap().as_array().unwrap();
+    let alternate = resolved_dict(&doc, &configs[0]);
+    assert_eq!(alternate.get(b"Name"), Some(&text("Third only")));
+    assert_eq!(
+        layer_states(&doc, &alternate),
+        states(&[
+            ("Shown", Some(false)),
+            ("Hidden", Some(false)),
+            ("Third", Some(true))
+        ])
+    );
+}
+
+#[test]
+fn a_merge_keeps_each_layer_that_is_off_by_default_off() {
+    let out = merged(&[&layered_pages(), &three_pages(), &other_layered_page()]);
+    assert_eq!(
+        default_states(&out),
+        states(&[
+            ("Shown", Some(true)),
+            ("Hidden", Some(false)),
+            ("Third", Some(true)),
+            ("B on", Some(true)),
+            ("B off", Some(false)),
+        ])
+    );
+}
