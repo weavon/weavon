@@ -503,7 +503,35 @@ mod tests {
             date_text(731_255_400.125).as_deref(),
             Some("2024-03-04T14:30:00.125")
         );
-        assert_eq!(date_text(59.9996).as_deref(), Some("2001-01-01T00:01:00"));
-        assert_eq!(date_text(-0.0004).as_deref(), Some("2001-01-01"));
+    }
+
+    #[test]
+    fn date_cells_keep_fractions_below_a_millisecond() {
+        assert_eq!(
+            date_text(0.0004).as_deref(),
+            Some("2001-01-01T00:00:00.0004")
+        );
+        assert_eq!(
+            date_text(-0.0004).as_deref(),
+            Some("2000-12-31T23:59:59.9996")
+        );
+        assert_eq!(
+            date_text(59.9996).as_deref(),
+            Some("2001-01-01T00:00:59.9996")
+        );
+        assert_eq!(
+            date_text(731_255_400.000_001).as_deref(),
+            Some("2024-03-04T14:30:00.000001")
+        );
+        assert_eq!(
+            date_text(0.000_000_001).as_deref(),
+            Some("2001-01-01T00:00:00.000000001")
+        );
+        assert_eq!(date_text(0.000_000_000_4).as_deref(), Some("2001-01-01"));
+        assert_eq!(date_text(-0.0).as_deref(), Some("2001-01-01"));
+        assert_eq!(
+            date_text(59.999_999_999_9).as_deref(),
+            Some("2001-01-01T00:01:00")
+        );
     }
 }
