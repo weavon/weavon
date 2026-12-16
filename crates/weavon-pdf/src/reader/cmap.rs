@@ -332,7 +332,7 @@ impl Font {
                         Err(_) => (Vec::new(), mode),
                     }
                 }
-                Object::Name(name) => (Vec::new(), name.ends_with("-V")),
+                Object::Name(name) => (Vec::new(), &*name == "V" || name.ends_with("-V")),
                 _ => (Vec::new(), false),
             };
             font.codespaces = codespaces;
