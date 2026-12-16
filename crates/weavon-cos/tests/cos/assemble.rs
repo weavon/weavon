@@ -713,52 +713,150 @@ fn a_repair_of_a_file_with_no_xref_and_no_trailer_finds_its_catalog() {
     assert_eq!(raw_contents(&out, 1), raw_contents(&three_pages(), 1));
 }
 
-#[test]
-fn a_form_widget_of_a_page_that_is_not_selected_becomes_null() {
+/// A form with a text field of two widgets, one on each page, and a check
+/// box whose field is its widget on page 2. No widget has a `/P` entry.
+fn form_pages(font: &str, base_font: &str) -> Vec<u8> {
     let mut pdf = Pdf::new();
     pdf.object(
         1,
-        "<</Type /Catalog /Pages 2 0 R /AcroForm <</Fields [10 0 R]>>>>",
+        &format!(
+            "<</Type /Catalog /Pages 2 0 R /AcroForm <</Fields [10 0 R 15 0 R] \
+             /DR <</Font <</{font} 16 0 R>>>> /DA (/{font} 0 Tf 0 g) /Q 1 \
+             /NeedAppearances true /SigFlags 1>>>>"
+        ),
     )
     .object(
         2,
         "<</Type /Pages /Kids [3 0 R 4 0 R] /Count 2 /MediaBox [0 0 100 100]>>",
     )
     .object(3, "<</Type /Page /Parent 2 0 R /Annots [11 0 R]>>")
-    .object(4, "<</Type /Page /Parent 2 0 R /Annots [12 0 R]>>")
+    .object(4, "<</Type /Page /Parent 2 0 R /Annots [12 0 R 15 0 R]>>")
     .object(10, "<</FT /Tx /T (name) /Kids [11 0 R 12 0 R]>>")
     .object(
         11,
-        "<</Subtype /Widget /Rect [0 0 10 10] /P 3 0 R /Parent 10 0 R /AP <</N 13 0 R>>>>",
+        "<</Subtype /Widget /Rect [0 0 10 10] /Parent 10 0 R /AP <</N 13 0 R>>>>",
     )
     .object(
         12,
-        "<</Subtype /Widget /Rect [0 0 10 10] /P 4 0 R /Parent 10 0 R /AP <</N 14 0 R>>>>",
+        "<</Subtype /Widget /Rect [0 0 10 10] /Parent 10 0 R /AP <</N 14 0 R>>>>",
     )
     .stream(13, "/Subtype /Form /BBox [0 0 10 10]", b"(widget one) Tj")
-    .stream(14, "/Subtype /Form /BBox [0 0 10 10]", b"(widget two) Tj");
+    .stream(14, "/Subtype /Form /BBox [0 0 10 10]", b"(widget two) Tj")
+    .object(
+        15,
+        "<</FT /Btn /T (box) /Subtype /Widget /Rect [0 0 5 5] /AP <</N 17 0 R>>>>",
+    )
+    .object(
+        16,
+        &format!("<</Type /Font /Subtype /Type1 /BaseFont /{base_font}>>"),
+    )
+    .stream(17, "/Subtype /Form /BBox [0 0 5 5]", b"(box) Tj");
     pdf.xref_table("/Root 1 0 R");
-    let out = extracted(&pdf.bytes, "1");
+    pdf.bytes
+}
+
+fn resolved_dict(doc: &CosDoc<'_>, value: &Object) -> Dict {
+    doc.resolve(value).unwrap().dict().unwrap().clone()
+}
+
+fn acro_form(doc: &CosDoc<'_>) -> Dict {
+    let catalog = doc.get_object(doc.root().unwrap()).unwrap();
+    resolved_dict(doc, catalog.dict().unwrap().get(b"AcroForm").unwrap())
+}
+
+fn text(value: &str) -> Object {
+    Object::String(PdfString::literal(value.as_bytes().to_vec()))
+}
+
+fn field_titles(doc: &CosDoc<'_>, form: &Dict) -> Vec<Vec<u8>> {
+    let fields = form.get(b"Fields").unwrap().as_array().unwrap();
+    fields
+        .iter()
+        .map(|field| title(&resolved_dict(doc, field)).to_vec())
+        .collect()
+}
+
+#[test]
+fn a_widget_of_a_page_that_is_not_selected_leaves_its_field() {
+    let out = extracted(&form_pages("Helv", "Helvetica"), "1");
     assert!(contains(&out, b"widget one"));
     assert!(!contains(&out, b"widget two"));
+    assert!(!contains(&out, b"(box) Tj"));
 
     let source = SliceSource(out.as_slice());
     let doc = CosDoc::open(&source, no_repair()).unwrap();
     let page = &doc.pages().unwrap()[0];
     let widget = page.dict.get(b"Annots").unwrap().as_array().unwrap()[0].clone();
-    let widget = doc.resolve(&widget).unwrap().dict().unwrap().clone();
-    let field = doc.get_object(widget.get_ref(b"Parent").unwrap()).unwrap();
-    let kids = field
-        .dict()
-        .unwrap()
-        .get(b"Kids")
-        .unwrap()
-        .as_array()
-        .unwrap()
-        .to_vec();
-    let kids: Vec<Indirect> = kids.iter().map(|kid| doc.resolve(kid).unwrap()).collect();
-    assert_eq!(kids[0].dict(), Some(&widget));
-    assert_eq!(kids[1], Indirect::Object(Object::Null));
+    let field = doc.get_object(resolved_dict(&doc, &widget).get_ref(b"Parent").unwrap());
+    let kids = field.unwrap().dict().unwrap().get(b"Kids").cloned();
+    assert_eq!(kids, Some(Object::Array(vec![widget])));
+}
+
+#[test]
+fn an_extract_keeps_the_form_of_the_fields_that_it_keeps() {
+    let base = form_pages("Helv", "Helvetica");
+    let out = extracted(&base, "1");
+    let source = SliceSource(out.as_slice());
+    let doc = CosDoc::open(&source, no_repair()).unwrap();
+    let form = acro_form(&doc);
+    assert_eq!(field_titles(&doc, &form), [b"name".to_vec()]);
+    assert_eq!(form.get(b"DA"), Some(&text("/Helv 0 Tf 0 g")));
+    assert_eq!(form.get(b"Q"), Some(&Object::Int(1)));
+    assert_eq!(form.get(b"NeedAppearances"), Some(&Object::Bool(true)));
+    assert_eq!(form.get(b"SigFlags"), Some(&Object::Int(1)));
+    let fonts = resolved_dict(&doc, form.get(b"DR").unwrap());
+    let fonts = resolved_dict(&doc, fonts.get(b"Font").unwrap());
+    let font = resolved_dict(&doc, fonts.get(b"Helv").unwrap());
+    assert!(font.has_name(b"BaseFont", b"Helvetica"));
+
+    let out = extracted(&base, "2");
+    let source = SliceSource(out.as_slice());
+    let doc = CosDoc::open(&source, no_repair()).unwrap();
+    let form = acro_form(&doc);
+    assert_eq!(
+        field_titles(&doc, &form),
+        [b"name".to_vec(), b"box".to_vec()]
+    );
+}
+
+#[test]
+fn a_merge_keeps_the_form_fields_of_each_file() {
+    let a = form_pages("Helv", "Helvetica");
+    let b = form_pages("Cour", "Courier");
+    let out = merged(&[&a, &three_pages(), &b]);
+    let source = SliceSource(out.as_slice());
+    let doc = CosDoc::open(&source, no_repair()).unwrap();
+    let form = acro_form(&doc);
+    assert_eq!(
+        field_titles(&doc, &form),
+        [
+            b"name".to_vec(),
+            b"box".to_vec(),
+            b"name".to_vec(),
+            b"box".to_vec()
+        ]
+    );
+    assert_eq!(form.get(b"DA"), Some(&text("/Helv 0 Tf 0 g")));
+    let fields = form.get(b"Fields").unwrap().as_array().unwrap();
+    let appearances: Vec<Option<Object>> = fields
+        .iter()
+        .map(|field| resolved_dict(&doc, field).get(b"DA").cloned())
+        .collect();
+    assert_eq!(
+        appearances,
+        [
+            None,
+            None,
+            Some(text("/Cour 0 Tf 0 g")),
+            Some(text("/Cour 0 Tf 0 g"))
+        ]
+    );
+    let fonts = resolved_dict(&doc, form.get(b"DR").unwrap());
+    let fonts = resolved_dict(&doc, fonts.get(b"Font").unwrap());
+    for (name, base_font) in [(&b"Helv"[..], &b"Helvetica"[..]), (b"Cour", b"Courier")] {
+        let font = resolved_dict(&doc, fonts.get(name).unwrap());
+        assert!(font.has_name(b"BaseFont", base_font));
+    }
 }
 
 #[test]
