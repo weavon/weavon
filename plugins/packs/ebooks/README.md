@@ -21,9 +21,11 @@ The interface gives no format name to the module, so the module finds the format
 | --- | --- | --- |
 | `mobi` | `mobi`, `prc`, `azw` | `BOOKMOBI` or `TEXtREAd` at offset 60 |
 | `azw3`, `kf8` | `azw3`, `kf8` | `BOOKMOBI` at offset 60 |
-| `cbz` | `cbz` | a ZIP archive without `.fpage` parts |
-| `xps`, `oxps` | `xps`, `oxps` | a ZIP archive with `.fpage` parts |
-| `fdx` | `fdx` | the start tag `<FinalDraft` in the first bytes, up to `SNIFF_BYTES` of `src/xml.rs` |
+| `cbz` | `cbz` | a ZIP archive that is not an XPS package |
+| `xps`, `oxps` | `xps`, `oxps` | a ZIP archive with a `fixedrepresentation` relationship in `_rels/.rels`, whatever the names of its parts |
+| `fdx` | `fdx` | the start tag `<FinalDraft` in the first 64 KiB (`SNIFF_BYTES` of `src/xml.rs`) |
+
+With the format name `fdx`, the start tag can come after the first 64 KiB.
 
 ## Kindle books
 
@@ -60,6 +62,8 @@ The text of `head`, `script`, and `style` is not read. The plugin decodes the na
 
 A comic book archive is a ZIP archive of page images: `jpg`, `jpeg`, `png`, `webp`, `gif`, and `avif`. The pages are the images in the natural order of their paths, so `page2.jpg` comes before `page10.jpg`. The plugin ignores the files and folders whose names start with a dot, such as the `._` files in the `__MACOSX/` folder. Each page is a figure with the identifier `page-N`, the caption `Page N`, and the image. The plugin reads only the names of the images.
 
+The name of an archive entry is UTF-8 when bit 11 of its flags is set, and code page 437 when it is not. An Info-ZIP Unicode Path field (`0x7075`) replaces the name when its CRC-32 is that of the name.
+
 `ComicInfo.xml` gives the metadata. The plugin finds it, in any case, at the top of the archive or in the one folder that holds it. The file can be UTF-8 or UTF-16 with a byte order mark.
 
 | `ComicInfo.xml` | Metadata |
@@ -76,7 +80,7 @@ A comic book archive is a ZIP archive of page images: `jpg`, `jpeg`, `png`, `web
 
 An XPS document (XPS 1.0) or an OpenXPS document (ECMA-388) is an OPC package. The plugin follows the relationship `fixedrepresentation` from `_rels/.rels` to the fixed document sequence, then to each fixed document and to each fixed page. It reads interleaved parts (`[N].piece`) and parts in UTF-8 or UTF-16.
 
-The text of a page is the `UnicodeString` of each `Glyphs` element, at its origin after each `RenderTransform`. A string that starts with `{}` loses the `{}`. The plugin sorts the glyph runs by baseline, and then from left to right. One line holds the runs within half an em of its baseline. A gap of more than one and a half lines, or a change of the font size, starts a new paragraph. Each page is a division with the class `page` and the identifier `page-N`. The attribute `FixedPage.NavigateUri` of a `Glyphs` element gives a link.
+The text of a page is the `UnicodeString` of each `Glyphs` element, at its origin after each `RenderTransform`. A string that starts with `{}` loses the `{}`. When a fixed document has a `DocumentStructure` relationship, the `StoryFragments` part of each page gives the reading order (ECMA-388 9.1.11). Each `Paragraph` of the story gives a paragraph with the glyph runs that its `NamedElement` references name. The plugin sorts the other glyph runs by baseline, and then from left to right. One line holds the runs within half an em of its baseline. A gap of more than one and a half lines, or a change of the font size, starts a new paragraph. Each page is a division with the class `page` and the identifier `page-N`. The attribute `FixedPage.NavigateUri` of a `Glyphs` element gives a link.
 
 The core properties (`docProps/core.xml`) give `title`, `subject`, `description`, `lang`, `date`, and `author` (the `creator`, split at each semicolon).
 
@@ -89,7 +93,7 @@ The core properties (`docProps/core.xml`) give `title`, `subject`, `description`
 | `Character` with its `Parenthetical`, `Dialogue`, and `Lyrics` | a `dialogue` division with a `character` division, `parenthetical` divisions, dialogue paragraphs, and `lyrics` divisions |
 | each other type, such as `Transition` or `Shot` | a division with the type as its class, such as `transition` |
 
-A `DualDialogue` element gives a `dual-dialogue` division. The `Style` of a text run gives strong, emphasized, underlined, or struck-out text, and `AllCaps` gives capital letters. The title page gives a `title-page` division. Its first line is the metadata `title`, and the line after a line that ends with `by` is the metadata `author`.
+A `DualDialogue` element gives a `dual-dialogue` division. The `Style` of a text run gives strong, emphasized, underlined, struck-out, superscript, or subscript text, and `AllCaps` gives capital letters. A style that a `Style` value names more than one time applies one time. A line feed (`&#10;`) in the text of a `Text` element gives a line break. The title page gives a `title-page` division. Its first line is the metadata `title`, and the line after a line that ends with `by` is the metadata `author`.
 
 ## Statuses
 
@@ -114,6 +118,7 @@ An input that passes a cap ends with the failure `Limit`. The constants are in `
 | One PalmDB record | `MAX_RECORD_BYTES` |
 | The text of a book after decompression | `MAX_TEXT_BYTES` |
 | HUFF and CDIC records, and INDX records of one index | `MAX_TABLE_RECORDS` |
+| The phrases of a HUFF/CDIC dictionary, and the phrases that the plugin unpacks | `MAX_DICTIONARY_BYTES` |
 | Entries of the KF8 skeleton index and of the fragment index | `MAX_INDEX_ENTRIES` |
 | Nesting of HTML containers and inline elements, of XML elements, and of HUFF phrases | `MAX_DEPTH` |
 | Inlines of one block | `MAX_INLINES` |
