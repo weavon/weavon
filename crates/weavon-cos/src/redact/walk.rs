@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, HashMap};
+use std::f64::consts::SQRT_2;
 use std::ops::Range;
 use std::rc::Rc;
 
@@ -63,7 +64,29 @@ struct State {
     leading: f64,
     rise: f64,
     line_width: f64,
+    stroke: Stroke,
     clip: Clip,
+}
+
+#[derive(Clone, Copy)]
+struct Stroke {
+    cap: i64,
+    join: i64,
+    miter_limit: f64,
+}
+
+impl Stroke {
+    /// The farthest point of the outline of a stroke from its path, in
+    /// half line widths (ISO 32000-1, 8.4.3.3 to 8.4.3.5).
+    fn reach(self, joins: bool) -> f64 {
+        let cap = if self.cap == 2 { SQRT_2 } else { 1.0 };
+        let join = if joins && self.join == 0 {
+            self.miter_limit.max(1.0)
+        } else {
+            1.0
+        };
+        cap.max(join)
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -99,6 +122,11 @@ pub(crate) fn walk(
             leading: 0.0,
             rise: 0.0,
             line_width: 1.0,
+            stroke: Stroke {
+                cap: 0,
+                join: 0,
+                miter_limit: 10.0,
+            },
             clip: Clip::Page,
         },
         saved: Vec::new(),
@@ -145,6 +173,8 @@ struct OpenPath {
     first: usize,
     bounds: Bounds,
     clip: bool,
+    drawn: bool,
+    joins: bool,
 }
 
 struct OpenMarked {
@@ -179,6 +209,11 @@ impl Walker<'_, '_, '_, '_> {
                 }
             }
             b"w" => state.line_width = numbers::<1>(operands).map_or(1.0, |[width]| width.abs()),
+            b"J" => state.stroke.cap = numbers::<1>(operands).map_or(0, |[cap]| cap as i64),
+            b"j" => state.stroke.join = numbers::<1>(operands).map_or(0, |[join]| join as i64),
+            b"M" => {
+                state.stroke.miter_limit = numbers::<1>(operands).map_or(10.0, |[limit]| limit);
+            }
             b"BT" => {
                 self.text.matrix = Matrix::IDENTITY;
                 self.text.line = Matrix::IDENTITY;
@@ -244,9 +279,10 @@ impl Walker<'_, '_, '_, '_> {
                     }
                 }
             }
-            b"m" | b"l" => self.extend_path(index, operands, 2),
-            b"c" => self.extend_path(index, operands, 6),
-            b"v" | b"y" => self.extend_path(index, operands, 4),
+            b"m" => self.extend_path(index, operands, 2, false),
+            b"l" => self.extend_path(index, operands, 2, true),
+            b"c" => self.extend_path(index, operands, 6, true),
+            b"v" | b"y" => self.extend_path(index, operands, 4, true),
             b"re" => {
                 if let Some([x, y, width, height]) = numbers::<4>(operands) {
                     let corners = [
@@ -258,19 +294,25 @@ impl Walker<'_, '_, '_, '_> {
                     for (x, y) in corners {
                         self.add_point(index, x, y);
                     }
+                    self.close_subpath(true);
                 }
             }
-            b"h" => {}
+            b"h" => self.close_subpath(false),
             b"W" | b"W*" => {
                 if let Some(path) = &mut self.path {
                     path.clip = true;
                 }
             }
             b"S" | b"s" | b"f" | b"F" | b"f*" | b"B" | b"B*" | b"b" | b"b*" | b"n" => {
+                if matches!(operator, b"s" | b"b" | b"b*") {
+                    self.close_subpath(false);
+                }
                 if let Some(OpenPath {
                     first,
                     bounds,
                     clip,
+                    joins,
+                    ..
                 }) = self.path.take()
                 {
                     if clip {
@@ -283,7 +325,10 @@ impl Walker<'_, '_, '_, '_> {
                         };
                     }
                     let [a, b, c, d, _, _] = self.state.ctm.0;
-                    let half = self.state.line_width / 2.0;
+                    let mut half = self.state.line_width / 2.0;
+                    if matches!(operator, b"S" | b"s" | b"B" | b"B*" | b"b" | b"b*") {
+                        half *= self.state.stroke.reach(joins);
+                    }
                     let (pad_x, pad_y) = (half * a.hypot(c), half * b.hypot(d));
                     let bounds = Bounds::new(
                         bounds.x0 - pad_x,
@@ -342,7 +387,7 @@ impl Walker<'_, '_, '_, '_> {
         self.text.matrix = self.text.line;
     }
 
-    fn extend_path(&mut self, index: usize, operands: &[Object], count: usize) {
+    fn extend_path(&mut self, index: usize, operands: &[Object], count: usize, segment: bool) {
         let values: Vec<f64> = operands
             .iter()
             .rev()
@@ -352,6 +397,17 @@ impl Walker<'_, '_, '_, '_> {
             .collect();
         for &[x, y] in values.as_chunks::<2>().0 {
             self.add_point(index, x, y);
+        }
+        if let Some(path) = &mut self.path {
+            path.joins |= segment && path.drawn;
+            path.drawn = segment;
+        }
+    }
+
+    fn close_subpath(&mut self, joins: bool) {
+        if let Some(path) = &mut self.path {
+            path.joins |= joins || path.drawn;
+            path.drawn = false;
         }
     }
 
@@ -367,6 +423,8 @@ impl Walker<'_, '_, '_, '_> {
                 first: index,
                 bounds: point,
                 clip: false,
+                drawn: false,
+                joins: false,
             },
         });
     }

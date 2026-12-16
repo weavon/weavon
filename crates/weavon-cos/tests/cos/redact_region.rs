@@ -233,6 +233,45 @@ fn a_region_removes_a_stroke_that_a_non_uniform_scale_widens() {
 }
 
 #[test]
+fn a_region_removes_the_square_cap_or_the_miter_join_of_a_stroke_that_it_overlaps() {
+    let cases: [(&[u8], [f64; 4], bool); 4] = [
+        (
+            b"1 0 0 4 0 0 cm 10 w 2 J 10 10 m 20 20 l S",
+            [19.0, 104.0, 21.0, 105.0],
+            true,
+        ),
+        (
+            b"1 0 0 4 0 0 cm 10 w 1 J 10 10 m 20 20 l S",
+            [19.0, 104.0, 21.0, 105.0],
+            false,
+        ),
+        (
+            b"10 w 100 100 m 112 200 l 124 100 l S",
+            [111.0, 230.0, 113.0, 235.0],
+            true,
+        ),
+        (
+            b"10 w 1 j 100 100 m 112 200 l 124 100 l S",
+            [111.0, 230.0, 113.0, 235.0],
+            false,
+        ),
+    ];
+    for (stroke, [x0, y0, x1, y1], removed) in cases {
+        let mut content = b"q ".to_vec();
+        content.extend_from_slice(stroke);
+        content.extend_from_slice(b" Q\nBT /F1 12 Tf 72 700 Td (Kept) Tj ET");
+        let base = page_with("<</Font <</F1 9 0 R>>>>", &content, &[]);
+        let (out, stats) = redacted(&base, &[region(x0, y0, x1, y1)], &RedactOptions::default());
+        let content = page_content(&out);
+        let stroke = String::from_utf8_lossy(stroke);
+        assert_eq!(stats.paths, u64::from(removed), "{stroke}: {stats:?}");
+        let drawn = content.split_whitespace().any(|token| token == "l");
+        assert_eq!(drawn, !removed, "{stroke}: {content}");
+        assert!(content.contains("(Kept) Tj"), "{content}");
+    }
+}
+
+#[test]
 fn a_region_removes_a_shading_that_its_clip_puts_in_the_region() {
     let base = page_with(
         "<</Font <</F1 9 0 R>> /Shading <</Sh0 12 0 R /Sh1 13 0 R>>>>",
