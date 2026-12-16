@@ -672,10 +672,6 @@ fn marker_column(rows: &[Strip<'_>], bands: &[Gap]) -> bool {
     })
 }
 
-/// Tells if the two columns of a candidate read as running text. Each cell
-/// holds two words or more and is not a number. In each column, the cell
-/// below a cell without end punctuation starts with a lowercase letter,
-/// and at least one cell has no end punctuation and a cell below it.
 fn two_columns_of_prose(rows: &[Strip<'_>], bands: &[Gap]) -> bool {
     bands.len() == 2
         && (0..bands.len()).all(|band| {
@@ -693,7 +689,7 @@ fn two_columns_of_prose(rows: &[Strip<'_>], bands: &[Gap]) -> bool {
                 }
                 cells.push(text);
             }
-            let mut goes_on = false;
+            let mut some_cell_runs_on = false;
             for pair in cells.windows(2) {
                 if pair[0].trim_end().ends_with(['.', '!', '?', ':', ';']) {
                     continue;
@@ -701,9 +697,9 @@ fn two_columns_of_prose(rows: &[Strip<'_>], bands: &[Gap]) -> bool {
                 if !pair[1].trim_start().starts_with(char::is_lowercase) {
                     return false;
                 }
-                goes_on = true;
+                some_cell_runs_on = true;
             }
-            goes_on
+            some_cell_runs_on
         })
 }
 

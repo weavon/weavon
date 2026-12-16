@@ -175,6 +175,12 @@ fn close(upper: &Strip<'_>, lower: &Strip<'_>, em: f32) -> bool {
     lower.bbox.y0() - upper.bbox.y1() <= CLOSE_STRIP_EM * em
 }
 
+fn continues_column(upper: &Strip<'_>, lower: &Strip<'_>, em: f32) -> bool {
+    close(upper, lower, em)
+        && upper.bbox.x0() < lower.bbox.x1()
+        && lower.bbox.x0() < upper.bbox.x1()
+}
+
 struct Span {
     start: usize,
     end: usize,
@@ -231,11 +237,6 @@ fn sections(strips: Vec<Strip<'_>>, em: f32) -> Vec<Section<'_>> {
     sections
 }
 
-/// Starts a span at a strip with a gutter between wide blocks. Two close
-/// strips with such a gutter between their blocks also start a span when
-/// no close strip above or below continues the column of either strip.
-/// So lines of two columns at alternate heights start a span, but a term
-/// above a deeply indented block of lines stays in one column.
 fn seed(
     strips: &[Strip<'_>],
     gaps: &[StripGaps],
@@ -254,16 +255,11 @@ fn seed(
     let lower = strips
         .get(index + 1)
         .filter(|lower| close(upper, lower, em))?;
-    let continued = |upper: &Strip<'_>, lower: &Strip<'_>| {
-        close(upper, lower, em)
-            && upper.bbox.x0() < lower.bbox.x1()
-            && lower.bbox.x0() < upper.bbox.x1()
-    };
     let above = index.checked_sub(1).map(|above| &strips[above]);
-    if above.is_some_and(|above| continued(above, upper))
+    if above.is_some_and(|above| continues_column(above, upper, em))
         || strips
             .get(index + 2)
-            .is_some_and(|below| continued(lower, below))
+            .is_some_and(|below| continues_column(lower, below, em))
     {
         return None;
     }
