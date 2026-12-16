@@ -246,6 +246,7 @@ pub(crate) fn render_er(
             check_label(&attr.ty)?;
             check_label(&attr.name)?;
             check_label(&attr.keys)?;
+            check_label(&attr.comment)?;
         }
     }
     for rel in &diagram.relations {
@@ -561,7 +562,11 @@ fn layout_and_draw(diagram: &ErDiagram, ids: &str, theme: &Theme) -> crate::StrR
             left + PAD_X
         };
         let key_x = name_x + m.name_w + COL_GAP;
-        let comment_x = key_x + m.key_w + COL_GAP;
+        let comment_x = if m.key_w > 0.0 {
+            key_x + m.key_w + COL_GAP
+        } else {
+            key_x
+        };
 
         for (row_idx, attr) in entity.attrs.iter().enumerate() {
             let row_top = top + HEADER_H + row_idx as f64 * ROW_H;
