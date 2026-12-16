@@ -1,12 +1,13 @@
 //! Runs the lint rules over one document.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use weavon_core::{ByteSpan, Context, Diagnostic, FileId, PathKind};
 
 use crate::util::{crossref_target, has_scheme, join_path, percent_decode};
 
-use super::{Facts, LintOptions};
+use super::markup::{Markup, front_matter_end};
+use super::{Facts, LintOptions, crossref_key};
 
 pub(super) struct Linter<'a> {
     options: &'a LintOptions,
@@ -345,14 +346,25 @@ impl Linter<'_> {
         }
         let mut ids: HashSet<&str> = facts.ids.iter().map(|(id, _, _)| id.as_str()).collect();
         ids.extend(self.options.known_targets.iter().map(String::as_str));
+        let located = self.locate_crossrefs(&facts.literals);
         let mut reported = HashSet::new();
-        for (id, exact) in &facts.citations {
+        let cites = facts
+            .citations
+            .iter()
+            .map(|(id, exact)| (id, *exact, false));
+        let prose = facts.prose_refs.iter().map(|id| (id, None, true));
+        for (id, exact, in_prose) in cites.chain(prose) {
             let Some((_, target)) = crossref_target(id) else {
                 continue;
             };
             if ids.contains(target.as_str()) || !reported.insert(target.clone()) {
                 continue;
             }
+            let span = match located.get(&target) {
+                Some(&start) => self.span(start, start + 1 + target.len()),
+                None if in_prose && self.source.is_some() => continue,
+                None => None,
+            };
             let diagnostic =
                 Diagnostic::warning("W008", format!("the cross-reference @{} has no target", id))
                     .with_help(crate::util::cat3(
@@ -360,9 +372,44 @@ impl Linter<'_> {
                         &target,
                         "} to the element",
                     ));
-            let span = exact.or_else(|| self.find(&format!("@{}", id)));
-            self.emit(diagnostic, span);
+            self.emit(diagnostic, exact.or(span));
         }
+    }
+
+    fn locate_crossrefs(&self, literals: &[ByteSpan]) -> HashMap<String, usize> {
+        let mut located = HashMap::new();
+        let Some(source) = self.source else {
+            return located;
+        };
+        let mut skip: Vec<_> = literals
+            .iter()
+            .filter(|span| Some(span.file) == self.file)
+            .map(|span| (span.start as usize, span.end as usize))
+            .collect();
+        skip.sort_unstable();
+        let mut skip = skip.iter();
+        let mut markup = Markup::new(source);
+        let bytes = source.as_bytes();
+        let mut at = front_matter_end(source);
+        while at < bytes.len() {
+            if let Some(&(_, end)) = skip.as_slice().first().filter(|(start, _)| *start <= at) {
+                skip.next();
+                at = at.max(end);
+            } else if let Some(end) = markup.end(at) {
+                at = end;
+            } else {
+                if bytes[at] == b'@'
+                    && !is_escaped(source, at)
+                    && let Some(key) = crossref_key(source, at)
+                    && let Some((_, target)) = crossref_target(key)
+                {
+                    located.entry(target).or_insert(at);
+                    at += key.len();
+                }
+                at += 1;
+            }
+        }
+        located
     }
 
     pub(super) fn citations(&mut self, facts: &Facts) {
@@ -505,4 +552,8 @@ fn is_float_hazard(value: &str) -> bool {
 /// gives `2`.
 fn trim_float(value: &str) -> &str {
     value.trim_end_matches('0').trim_end_matches('.')
+}
+
+fn is_escaped(source: &str, at: usize) -> bool {
+    !(at - source[..at].trim_end_matches('\\').len()).is_multiple_of(2)
 }

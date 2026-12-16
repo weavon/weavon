@@ -3,6 +3,7 @@
 use weavon_core::{Error, did_you_mean};
 use weavon_yaml::{Kind, Node, Value};
 
+use crate::lint::RuleLevel;
 use crate::{BoxError, WeavonResult as Result};
 
 use super::trust::PdfFallback;
@@ -279,6 +280,7 @@ pub(super) fn apply(
         "pdf-standard" => config.pdf_standard = Some(texts(path, key, node)?.join(",")),
         "pdf-fallback" => config.pdf_fallback = Some(pdf_fallback(path, key, node)?),
         "docx-live-fields" => config.docx_live_fields = Some(flag(path, key, node)?),
+        "lint" => config.lint_rules = lint_rules(path, key, node)?,
         _ => return apply_base(&mut config.base, key, node, origin, path),
     }
     config.base.origins.insert(key.to_owned(), origin.clone());
@@ -436,6 +438,49 @@ fn apply_base(
     };
     config.origins.insert(name.to_owned(), origin.clone());
     Ok(())
+}
+
+fn lint_rules(path: &str, key: &str, node: &Node) -> Result<Vec<(String, RuleLevel)>> {
+    let Kind::Mapping(entries) = &node.kind else {
+        return Err(type_error(path, key, node, "a mapping"));
+    };
+    let mut levels = Vec::new();
+    for (name, value) in entries {
+        if name.scalar_text() != Some("rules") {
+            return Err(type_error(
+                path,
+                key,
+                name,
+                "a mapping with the key `rules`",
+            ));
+        }
+        let Kind::Mapping(rules) = &value.kind else {
+            return Err(type_error(path, "lint.rules", value, "a mapping"));
+        };
+        for (rule, level) in rules {
+            let code = rule.scalar_text().unwrap_or_default().to_ascii_uppercase();
+            let rule_key = format!("lint.rules.{code}");
+            if !crate::lint::is_known_rule(&code) {
+                return Err(type_error(
+                    path,
+                    &rule_key,
+                    rule,
+                    "a rule from W001 to W010",
+                ));
+            }
+            let level = match level.scalar_text() {
+                Some("off") => RuleLevel::Off,
+                Some("warning") => RuleLevel::Warning,
+                Some("error") => RuleLevel::Error,
+                _ => return Err(type_error(path, &rule_key, level, "off, warning or error")),
+            };
+            match levels.iter_mut().find(|(known, _)| *known == code) {
+                Some(entry) => entry.1 = level,
+                None => levels.push((code, level)),
+            }
+        }
+    }
+    Ok(levels)
 }
 
 fn pdf_fallback(path: &str, key: &str, node: &Node) -> Result<PdfFallback> {

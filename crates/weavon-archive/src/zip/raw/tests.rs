@@ -47,7 +47,7 @@ fn build(prefix: &[u8], entries: &[Spec<'_>]) -> Vec<u8> {
     for entry in entries {
         let mut data = Vec::new();
         if entry.deflate {
-            deflate_into(&mut data, entry.payload).unwrap();
+            deflate_into(&mut data, entry.payload, &mut || false).unwrap();
         } else {
             data.extend_from_slice(entry.payload);
         }
@@ -463,8 +463,15 @@ fn raw_entries_with_a_bad_record_or_layout_are_corrupt() {
     corrupt_entry(&shared_local_header, 0);
     corrupt_entry(&shared_local_header, 1);
 
+    let readable = build(
+        b"",
+        &[descriptor, spec("b.txt", b"two")].map(|entry| Spec {
+            central_version_needed: 20,
+            ..entry
+        }),
+    );
     let compat =
-        Archive::open_in_mode(&bytes, ArchiveLimits::default(), CompatMode::Pandoc3_14).unwrap();
+        Archive::open_in_mode(&readable, ArchiveLimits::default(), CompatMode::Pandoc3_14).unwrap();
     assert!(matches!(
         compat.raw_entry(0),
         Err(ArchiveError::Corrupt { .. })

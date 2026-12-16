@@ -145,8 +145,6 @@ fn a_baseline_that_is_missing_or_not_valid_is_an_error() {
 }
 
 /// A temporary repository root with case files, an inventory and programs.
-/// A program is a `#!/bin/sh` script on Unix and a `.cmd` batch file on Windows,
-/// so a body is written in the language of the platform.
 struct Fixture {
     root: PathBuf,
 }
@@ -187,7 +185,10 @@ impl Fixture {
     #[cfg(unix)]
     fn program(&self, name: &str, body: &str) -> PathBuf {
         let path = self.root.join(name);
-        super::exec::stage_file(&path, format!("#!/bin/sh\n{body}\n").as_bytes()).unwrap();
+        let sh =
+            super::exec::find_tool(&std::env::var_os("PATH").unwrap_or_default(), "sh").unwrap();
+        let script = format!("#!{}\n{body}\n", sh.display());
+        super::exec::stage_file(&path, script.as_bytes()).unwrap();
         path
     }
 
@@ -699,7 +700,6 @@ fn the_matrix_needs_the_baseline_check() {
 }
 
 /// `conversion` is the shell code of a converter that gives no result. Its `--version` works.
-/// Unix-only because it spawns `#!/bin/sh` fixtures that deliver POSIX signals (`kill -9`/`-STOP`).
 #[cfg(unix)]
 fn assert_no_result_is_never_recorded_and_never_passes(
     name: &str,
@@ -736,7 +736,6 @@ fn assert_no_result_is_never_recorded_and_never_passes(
     assert_eq!(fixture.report_statuses()["s/f/a#read"], "no_result");
 }
 
-// Unix-only because the fixture script simulates a killed worker with `#!/bin/sh` and `kill -KILL $$`.
 #[cfg(unix)]
 #[test]
 fn a_unit_with_no_result_can_pass_on_the_retry() {

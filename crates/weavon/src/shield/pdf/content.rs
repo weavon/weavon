@@ -188,13 +188,13 @@ pub(super) fn page(document: &Document<'_>, sink: &mut Sink<'_>, page: &Page, si
     let text = interpreter.text;
     sink.unicode(site, &text.visible);
     visible_paragraphs(sink, site, &text.visible);
-    check(sink, &rules::PDF_INVISIBLE, site, &text.invisible);
-    check(sink, &rules::PDF_OFFPAGE, site, &text.outside);
+    check(sink, rules::PDF_INVISIBLE, site, &text.invisible);
+    check(sink, rules::PDF_OFFPAGE, site, &text.outside);
     for replacement in &text.replacement {
-        check(sink, &rules::PDF_ATTR, site, replacement);
+        check(sink, rules::PDF_ATTR, site, replacement);
     }
     for comment in &text.comments {
-        check(sink, &rules::PDF_COMMENT, site, comment);
+        check(sink, rules::PDF_COMMENT, site, comment);
     }
 }
 

@@ -240,7 +240,13 @@ pub fn convert_bytes(input: &[u8], from: &str, to: &str) -> Result<Vec<u8>> {
 #[doc = include_str!("../README.md")]
 mod readme_doctest {}
 
-#[cfg(test)]
+#[cfg(all(
+    test,
+    any(
+        feature = "format-html",
+        all(feature = "format-markdown", feature = "format-office")
+    )
+))]
 mod convert_tests {
     use super::*;
 

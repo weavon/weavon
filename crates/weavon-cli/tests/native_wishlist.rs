@@ -9,6 +9,9 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+#[cfg(unix)]
+mod tool_path;
+
 const WEAVON: &str = env!("CARGO_BIN_EXE_weavon");
 
 /// A private work folder with a `.git` folder, so that the search for
@@ -168,7 +171,7 @@ const PANDOC_PDF_INPUT: &str =
 #[cfg(unix)]
 fn write_marking_filter(work: &Work, name: &str) {
     use std::os::unix::fs::PermissionsExt;
-    work.write(name, "#!/bin/sh\ntouch PWNED\ncat\n");
+    work.write(name, &tool_path::sh_script("touch PWNED\ncat\n"));
     std::fs::set_permissions(work.path(name), std::fs::Permissions::from_mode(0o755))
         .expect("the filter is executable");
 }

@@ -446,8 +446,8 @@ impl Walker<'_, '_, '_> {
         match token {
             Token::Comment { start, end, body } => {
                 let rule = match self.mode {
-                    Mode::Html => &rules::HTML_COMMENT,
-                    Mode::Markdown => &rules::MD_HIDDEN,
+                    Mode::Html => rules::HTML_COMMENT,
+                    Mode::Markdown => rules::MD_HIDDEN,
                 };
                 self.check_hidden(rule, start, end, body);
             }
@@ -457,7 +457,7 @@ impl Walker<'_, '_, '_> {
         }
     }
 
-    fn check_hidden(&mut self, rule: &'static Rule, start: usize, end: usize, raw: &str) {
+    fn check_hidden(&mut self, rule: Rule, start: usize, end: usize, raw: &str) {
         let site = self.base.sub(start, end);
         let decoded = decode_entities(raw);
         if decoded != raw {
@@ -473,15 +473,15 @@ impl Walker<'_, '_, '_> {
                 if self.script && !raw.trim().is_empty() {
                     self.active_script(start, start + raw.len(), raw);
                 }
-                self.check_hidden(&rules::HTML_HIDDEN, start, start + raw.len(), raw);
+                self.check_hidden(rules::HTML_HIDDEN, start, start + raw.len(), raw);
                 return;
             }
             Some("style" | "xmp") => {
-                self.check_hidden(&rules::HTML_HIDDEN, start, start + raw.len(), raw);
+                self.check_hidden(rules::HTML_HIDDEN, start, start + raw.len(), raw);
                 return;
             }
             Some("title") => {
-                self.check_hidden(&rules::HTML_META, start, start + raw.len(), raw);
+                self.check_hidden(rules::HTML_META, start, start + raw.len(), raw);
                 return;
             }
             _ => {}
@@ -513,7 +513,7 @@ impl Walker<'_, '_, '_> {
 
     fn active_script(&mut self, start: usize, end: usize, snippet: &str) {
         self.sink.push(
-            &rules::HTML_ACTIVE,
+            rules::HTML_ACTIVE,
             ShieldSeverity::Medium,
             &self.base.sub(start, end),
             snippet,
@@ -542,7 +542,7 @@ impl Walker<'_, '_, '_> {
     fn close_hidden(&mut self) {
         if let Some(hidden) = self.hidden.take() {
             self.sink.hidden_text(
-                &rules::HTML_HIDDEN,
+                rules::HTML_HIDDEN,
                 &self.base.sub(hidden.start, hidden.end),
                 &hidden.text,
             );
@@ -718,7 +718,7 @@ impl Walker<'_, '_, '_> {
                 .sub(attribute.start, attribute.start + attribute.value.len());
             if name.len() > 2 && name.starts_with("on") && !attribute.value.trim().is_empty() {
                 self.sink.push(
-                    &rules::HTML_ACTIVE,
+                    rules::HTML_ACTIVE,
                     ShieldSeverity::Medium,
                     &site,
                     attribute.value,
@@ -729,12 +729,12 @@ impl Walker<'_, '_, '_> {
                 );
             }
             let rule = if tag.name == "meta" && name == "content" {
-                Some(&rules::HTML_META)
+                Some(rules::HTML_META)
             } else if TEXT_ATTRIBUTES.contains(&name)
                 || name.starts_with("data-")
                 || (hidden_input && name == "value")
             {
-                Some(&rules::HTML_ATTR)
+                Some(rules::HTML_ATTR)
             } else {
                 None
             };

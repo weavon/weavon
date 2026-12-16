@@ -4,8 +4,6 @@ mod json;
 pub(crate) use json::format_json_cell;
 pub(super) use json::parse_json;
 
-use std::borrow::Cow;
-
 use weavon_ast::{
     Attr, Block, Caption, Cell, ColSpec, Inline, Row, Table, TableBody, TableFoot, TableHead,
 };
@@ -88,130 +86,21 @@ pub(super) enum JsonOutcome {
     PandocAst,
 }
 
-/// Decodes raw bytes of a CSV/TSV file, handling UTF-8 (with or without BOM),
-/// UTF-16LE/BE (with BOM or NUL-interleaved ASCII without BOM), and rejecting
-/// UTF-32 or invalid NUL-containing binary data cleanly.
-pub(crate) fn decode_delimited_bytes<'a>(
-    bytes: &'a [u8],
-    path: &str,
-    context: &mut Context,
-) -> Result<Cow<'a, str>> {
-    if let Some(rest) = bytes.strip_prefix(b"\xEF\xBB\xBF") {
-        if rest.contains(&0) {
-            return Err(fail(
-                context,
-                "E_INCLUDE_DIRECTIVE",
-                format!("{path}: CSV/TSV file contains NUL bytes after UTF-8 BOM"),
-                "save the file as valid UTF-8 or UTF-16 text",
-            ));
-        }
-        return Ok(match std::str::from_utf8(rest) {
-            Ok(text) => Cow::Borrowed(text),
-            Err(_) => Cow::Owned(String::from_utf8_lossy(rest).into_owned()),
-        });
-    }
-    if bytes.starts_with(&[0xFF, 0xFE, 0x00, 0x00]) || bytes.starts_with(&[0x00, 0x00, 0xFE, 0xFF])
-    {
-        return Err(fail(
-            context,
-            "E_INCLUDE_DIRECTIVE",
-            format!("{path}: unsupported UTF-32 encoding in CSV/TSV include"),
-            "convert the file to UTF-8 or UTF-16",
-        ));
-    }
-    if let Some(rest) = bytes.strip_prefix(&[0xFF, 0xFE]) {
-        return decode_utf16(rest, false, path, context).map(Cow::Owned);
-    }
-    if let Some(rest) = bytes.strip_prefix(&[0xFE, 0xFF]) {
-        return decode_utf16(rest, true, path, context).map(Cow::Owned);
-    }
-    if bytes.contains(&0) {
-        if let Some(big_endian) = detect_bomless_utf16(bytes) {
-            return decode_utf16(bytes, big_endian, path, context).map(Cow::Owned);
-        }
-        return Err(fail(
-            context,
-            "E_INCLUDE_DIRECTIVE",
-            format!("{path}: CSV/TSV file contains NUL bytes and is not valid UTF-16"),
-            "save the file as UTF-8 or UTF-16 (with BOM)",
-        ));
-    }
-    Ok(match std::str::from_utf8(bytes) {
-        Ok(text) => Cow::Borrowed(text),
-        Err(_) => Cow::Owned(String::from_utf8_lossy(bytes).into_owned()),
-    })
-}
-
-fn detect_bomless_utf16(bytes: &[u8]) -> Option<bool> {
-    if bytes.len() < 4 || !bytes.len().is_multiple_of(2) {
-        return None;
-    }
-    let sample_len = bytes.len().min(256) & !1;
-    let pairs = sample_len / 2;
-    let mut even_nuls = 0usize;
-    let mut odd_nuls = 0usize;
-    let (pairs_slice, _) = bytes[..sample_len].as_chunks::<2>();
-    for &[a, b] in pairs_slice {
-        if a == 0 && b != 0 {
-            even_nuls += 1;
-        } else if b == 0 && a != 0 {
-            odd_nuls += 1;
-        }
-    }
-    if odd_nuls >= pairs / 2 && even_nuls == 0 {
-        Some(false)
-    } else if even_nuls >= pairs / 2 && odd_nuls == 0 {
-        Some(true)
-    } else {
-        None
-    }
-}
-
-fn decode_utf16(
-    bytes: &[u8],
-    big_endian: bool,
+pub(super) fn decode_delimited(
+    bytes: Vec<u8>,
     path: &str,
     context: &mut Context,
 ) -> Result<String> {
-    if !bytes.len().is_multiple_of(2) {
+    let text = super::decode_file(bytes, path, context)?;
+    if text.contains('\0') {
         return Err(fail(
             context,
             "E_INCLUDE_DIRECTIVE",
-            format!("{path}: truncated UTF-16 byte stream (odd byte length)"),
-            "re-save the file as valid UTF-16 or UTF-8",
+            format!("{path}: the CSV/TSV text contains a NUL character"),
+            "save the file as UTF-8 text",
         ));
     }
-    let (chunks, _) = bytes.as_chunks::<2>();
-    let units = chunks.iter().map(|&pair| {
-        if big_endian {
-            u16::from_be_bytes(pair)
-        } else {
-            u16::from_le_bytes(pair)
-        }
-    });
-    let mut out = String::with_capacity(bytes.len() / 2);
-    for ch in char::decode_utf16(units) {
-        match ch {
-            Ok('\0') => {
-                return Err(fail(
-                    context,
-                    "E_INCLUDE_DIRECTIVE",
-                    format!("{path}: UTF-16 CSV/TSV file contains embedded NUL character"),
-                    "remove NUL characters or save as clean UTF-8/UTF-16",
-                ));
-            }
-            Ok(c) => out.push(c),
-            Err(_) => {
-                return Err(fail(
-                    context,
-                    "E_INCLUDE_DIRECTIVE",
-                    format!("{path}: invalid UTF-16 surrogate sequence"),
-                    "re-save the file as valid UTF-16 or UTF-8",
-                ));
-            }
-        }
-    }
-    Ok(out)
+    Ok(text)
 }
 
 /// Streams CSV or TSV text into a bounded Pandoc `Block::Table`.

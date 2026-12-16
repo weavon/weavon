@@ -245,7 +245,7 @@ pub(super) fn scan(sink: &mut Sink<'_>, package: &mut Package<'_>, main: &str, r
     {
         leaves(
             sink,
-            &rules::OFFICE_META,
+            rules::OFFICE_META,
             &Site::part(name.as_str()),
             variables,
         );
@@ -361,7 +361,7 @@ impl Walker<'_, '_> {
             "docPr" | "cNvPr" => {
                 for name in ["descr", "title"] {
                     if let Some(text) = element.attr_local(name) {
-                        self.sink.hidden(&rules::OFFICE_ATTR, &self.site, text);
+                        self.sink.hidden(rules::OFFICE_ATTR, &self.site, text);
                     }
                 }
             }
@@ -374,7 +374,7 @@ impl Walker<'_, '_> {
             paragraph.field.push_str(text);
             paragraph.field.push(' ');
         } else {
-            self.sink.hidden(&rules::OFFICE_ATTR, &self.site, text);
+            self.sink.hidden(rules::OFFICE_ATTR, &self.site, text);
         }
     }
 
@@ -450,16 +450,16 @@ impl Walker<'_, '_> {
     }
 
     fn flush(&mut self, paragraph: Paragraph) {
-        let visible_rule: Option<&'static Rule> = match self.mode {
+        let visible_rule: Option<Rule> = match self.mode {
             Mode::Body => None,
-            Mode::Comments => Some(&rules::OFFICE_COMMENT),
-            Mode::Hidden => Some(&rules::OFFICE_HIDDEN),
+            Mode::Comments => Some(rules::OFFICE_COMMENT),
+            Mode::Hidden => Some(rules::OFFICE_HIDDEN),
         };
-        let channels: [(Option<&'static Rule>, &str); 4] = [
+        let channels: [(Option<Rule>, &str); 4] = [
             (visible_rule, &paragraph.visible),
-            (Some(&rules::OFFICE_HIDDEN), &paragraph.hidden),
-            (Some(&rules::OFFICE_COMMENT), &paragraph.deleted),
-            (Some(&rules::OFFICE_ATTR), &paragraph.field),
+            (Some(rules::OFFICE_HIDDEN), &paragraph.hidden),
+            (Some(rules::OFFICE_COMMENT), &paragraph.deleted),
+            (Some(rules::OFFICE_ATTR), &paragraph.field),
         ];
         for (rule, text) in channels {
             if !text.chars().any(char::is_alphanumeric) {

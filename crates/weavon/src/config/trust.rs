@@ -2,6 +2,8 @@ use std::collections::BTreeMap;
 
 use weavon_core::CompatMode;
 
+use crate::lint::RuleLevel;
+
 use super::{
     ConfigOrigin, EMBEDDED_PDF_ENGINE, ExtendedConfig, ResolvedConfig, TargetConfig,
     enables_charts, strip_charts,
@@ -146,6 +148,7 @@ impl ExtendedConfig {
             pdf_standard,
             pdf_fallback,
             docx_live_fields,
+            lint_rules,
         } = self;
         let ResolvedConfig {
             from,
@@ -282,6 +285,7 @@ impl ExtendedConfig {
             pdf_standard,
             pdf_fallback: data_fallback,
             docx_live_fields,
+            lint_rules,
             columns,
             wrap,
             diagnostics,
@@ -404,6 +408,8 @@ pub struct DataConfig {
     pub pdf_fallback: Option<EmbeddedFallback>,
     /// Live DOCX fields (`docx-live-fields`).
     pub docx_live_fields: Option<bool>,
+    /// The levels of the lint rules (`lint.rules`).
+    pub lint_rules: Vec<(String, RuleLevel)>,
     /// The line width (`columns`).
     pub columns: Option<usize>,
     /// The line wrapping (`wrap`).
@@ -451,6 +457,7 @@ impl DataConfig {
             pdf_standard,
             pdf_fallback,
             docx_live_fields,
+            lint_rules,
             columns,
             wrap,
             diagnostics,
@@ -529,6 +536,7 @@ impl DataConfig {
             pdf_standard,
             pdf_fallback: pdf_fallback.map(PdfFallback::from),
             docx_live_fields,
+            lint_rules,
         }
     }
 }

@@ -1,5 +1,5 @@
 use super::{Pattern, pattern};
-use crate::shield::intent::Kind;
+use crate::kind::Kind;
 
 const OVERRIDE_VERBS: &[&str] = &[
     "ignore",

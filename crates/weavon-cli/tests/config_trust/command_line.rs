@@ -8,7 +8,7 @@ fn a_step_that_only_the_command_line_names_runs_after_trust() {
     let work = Work::project("command-line-steps");
     let trust = work.run("p", &["trust"]);
     assert_eq!(trust.code, 0, "{}", trust.stderr);
-    executable(&work, "p/mine.sh", "#!/bin/sh\ncat\n");
+    executable(&work, "p/mine.sh", &crate::tool_path::sh_script("cat\n"));
     work.write("p/mine.lua", "pandoc.pipe('./mine.sh', {}, '')\n");
     work.write(
         "p/w.lua",
@@ -33,7 +33,7 @@ fn a_pdf_engine_that_only_the_command_line_names_starts_after_trust() {
     executable(
         &work,
         "p/bin/pdflatex",
-        &format!("#!/bin/sh\n: > '{}'\n", work.path("ENGINE-RAN").display()),
+        &crate::tool_path::sh_script(&format!(": > '{}'\n", work.path("ENGINE-RAN").display())),
     );
     let run = work.run(
         "p",

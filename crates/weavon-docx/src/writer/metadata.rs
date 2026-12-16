@@ -79,6 +79,7 @@ impl Renderer<'_> {
         let body_xml = body.into_string()?;
         fields.insert("body", Val::text(body_xml.clone()));
         fields.insert("sectpr", Val::text(section));
+        self.context.check_deadline()?;
         let mut rendered = self.render_template(&fields)?;
         if self.native && bidi {
             let abstract_title = match fields.get("abstract-title") {
@@ -244,10 +245,9 @@ impl Renderer<'_> {
             .remaining()
             .min(usize::try_from(self.context.limits.max_output_size).unwrap_or(usize::MAX));
         let work_limit = limit.saturating_mul(4);
-        let rendered =
-            template.render_limited_width(fields, None, work_limit, limit, self.context.deadline());
-        self.context.check_deadline()?;
-        rendered.ok_or_else(size_error)
+        self.context
+            .render_template_limited(template, fields, None, work_limit, limit)?
+            .ok_or_else(size_error)
     }
 
     fn contents(

@@ -1,7 +1,9 @@
+#[path = "patterns/languages.rs"]
 mod languages;
+#[path = "patterns/overrides.rs"]
 mod overrides;
 
-use super::Kind;
+use crate::kind::Kind;
 
 pub(super) struct Pattern {
     pub(super) kind: Kind,

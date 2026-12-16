@@ -94,6 +94,9 @@ pub struct NativeSettings {
     /// `--loss-report-file=PATH`: the file of the loss report. `None`
     /// writes the report to standard error.
     pub loss_report_file: Option<String>,
+    /// The dependency file of `--depfile=FILE` and the files that the run
+    /// read.
+    pub depfile: Option<crate::convert::Depfile>,
     /// Each `-o` of a command line with more than one, in order.
     pub outputs: Vec<String>,
     /// `--clean`.
@@ -102,6 +105,9 @@ pub struct NativeSettings {
     pub main_content: bool,
     /// `--base-url=URL`.
     pub base_url: Option<String>,
+    /// `--envelope` puts the text output between the boundary lines of an
+    /// untrusted document.
+    pub envelope: bool,
     /// `--profile=NAME`.
     pub profile: Option<String>,
     /// `--print-config`.
@@ -188,6 +194,12 @@ impl NativeSettings {
             self.filter_api.unwrap_or_default()
         } else {
             FilterApiVersion::V1_23
+        }
+    }
+
+    pub(crate) fn record_read(&self, path: &str) {
+        if let Some(depfile) = &self.depfile {
+            depfile.record(path);
         }
     }
 
@@ -388,9 +400,22 @@ pub fn apply(native: &mut NativeSettings, action: &NativeAction) -> Result<()> {
             native.loss_report.get_or_insert(format);
             native.loss_report_file = Some(value);
         }
+        "depfile" => {
+            if value.is_empty()
+                || value == "-"
+                || value.ends_with(std::path::is_separator)
+                || std::path::Path::new(&value).is_dir()
+            {
+                return Err(crate::opt_err(
+                    "--depfile needs a file name, not a folder or standard output.",
+                ));
+            }
+            native.depfile = Some(crate::convert::Depfile::new(value));
+        }
         "clean" | "clean-markup" => native.clean = true,
         "main-content" => native.main_content = true,
         "base-url" => native.base_url = Some(value),
+        "envelope" => native.envelope = true,
         "profile" => native.profile = Some(value),
         "print-config" => native.print_config = true,
         "no-config" => native.no_config = true,
@@ -962,6 +987,7 @@ mod tests {
             "--pdf-fallback=fragment",
             "--loss-report=json",
             "--loss-report-file=x.json",
+            "--depfile=out.d",
             "--pdf-prepend=cover.pdf",
             "--pdf-append=exhibit.pdf",
             "--pdf-watermark=DRAFT",
@@ -982,6 +1008,7 @@ mod tests {
                 "--pdf-fallback",
                 "--loss-report",
                 "--loss-report-file",
+                "--depfile",
                 "--pdf-prepend",
                 "--pdf-append",
                 "--pdf-watermark",
@@ -990,6 +1017,30 @@ mod tests {
             ]
         );
         assert!(parsed.native.is_empty());
+    }
+
+    #[test]
+    fn depfile_takes_a_file_name_and_not_standard_output() {
+        let apply_all = |list: &[&str]| {
+            let mut native = NativeSettings::default();
+            let parsed = crate::opts::parse_with_native(&args(list), native_options());
+            parsed
+                .native
+                .iter()
+                .try_for_each(|action| apply(&mut native, action))
+                .map(|()| native.depfile.map(|depfile| depfile.path))
+        };
+        for list in [&["--depfile=out.d"][..], &["--depfile", "out.d"]] {
+            assert_eq!(apply_all(list).unwrap().as_deref(), Some("out.d"));
+        }
+        for list in [
+            &["--depfile="][..],
+            &["--depfile", ""],
+            &["--depfile=-"],
+            &["--depfile", "-"],
+        ] {
+            assert_eq!(apply_all(list).unwrap_err().exit_code(), 6, "{list:?}");
+        }
     }
 
     #[test]

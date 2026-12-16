@@ -2,161 +2,161 @@
   "entries": [
     {
       "file": "flowchart-basic.mmd",
-      "ids": "7a9cb17a",
+      "ids": "6c7b9e24",
       "persistent": [
-        "ff6eeef903f5679e5f8d4aa61162e83ed1c6770abe985536f67f07858377186e",
-        "71bcb1b735561044e724003b1a53c8ae807461f9e9a5d197bd4256651ef1c714",
-        "e549f74b2fc95e9a8d2f7792b03a7b9497a874d6d16df7180f2450edc1c22a89"
+        "18c2ef7d844fde05530a1967909cd765632cf6080bb89206c84b22273d501119",
+        "7a5ad384b5e16444decb4692394c131739318ff0fccf5805bff40eb093a46bc4",
+        "20f510c398031268f7fb1957b41dc06472be42d2e4fd7b33c14abcd972f116cd"
       ],
       "result": "ok"
     },
     {
       "file": "flowchart-cycle.mmd",
-      "ids": "6e2ed2ab",
+      "ids": "9a4b6212",
       "persistent": [
-        "a7fc2415b814d42d8b10e0710ce6dff5bfc4097734764079257dbee05e4885a1",
-        "60af7ba4378e458d39cd0678e51593a9a638d2d08e6fc74a9bf8a5a88e28a5e1",
-        "7292d6693c8bce623ca6bdfd3e17537aeced5a7cb8bc9d2ffe78ef9b231bbafb"
+        "b2c5f612f0f94c752c869a6b2ba9dcc8f29f237ca4a7c482dd8404a678402b71",
+        "e04db863d556bd5a5d9a92b045ef0c2f5f38ff531cefe84ed0c60ec2921fec5a",
+        "c59b59c9509bc753fc4337b34418aa55a4e5cbcd51c2e74dba4f2941d8842ebd"
       ],
       "result": "ok"
     },
     {
       "file": "flowchart-unicode.mmd",
-      "ids": "c4b380d0",
+      "ids": "9c36a5db",
       "persistent": [
-        "e6edbdc7f0039c4c432e842b812aacfe5606239e02df9bb67470d8e45d0a0833",
-        "aaed69e7fc29ce7fe76d540c27a875b36c7c5cf2986a053799bc5d60e7791d0f",
-        "c7297f5e6019857bbdcd06a06c19e1e5eda0e5b4dd30ad3dd89f67a9c6ba0b2a"
+        "59ea434383a9debd919220cff4168df0f8cbf3994b05891ebe373c6702090491",
+        "22c9a3e1ef6c9f9c474f05edbd52ded355f27358af23840601e88ba4b0f58d29",
+        "4b2e479edab1c95775c4c7daa7c9101ede9d941fe2c3930dd79ba5be56466757"
       ],
       "result": "ok"
     },
     {
       "file": "flowchart-long-edge.mmd",
-      "ids": "bc5c0036",
+      "ids": "13b109af",
       "persistent": [
-        "5cb3c09ff5327e87c75ea425d02ecedc57662bcf945f7485afef74be3d1d06e4",
-        "aedce9d64fc5a8c89471d780bd66ba7366fbdb3074881010dcc2738c1738b8a4",
-        "80c06952a9d4d3d98b4cc57aeffb9d0edf0006a229c35b07178dd3a5e870aadb"
+        "c43e1e071a0fa5a08ecfc08f8c8725562603a9210f8f329f52223507c02bd82b",
+        "66540e24a021581d2e9754126bdd84817cc2a930351e842f0535d937a38e63d4",
+        "33963b9a7818b2776f89b8286cacf365bbfbed734de38a8072bd22aaab714cae"
       ],
       "result": "ok"
     },
     {
       "file": "sequence-basic.mmd",
-      "ids": "16ee2f35",
+      "ids": "c61f80c7",
       "persistent": [
-        "4ac439900ccce62ad3090704603536b402ddf1cac9c00e0965a6b08bc7df18ca",
-        "d84805be6b7e9e7664ea075cae11fdf0f7b20cc2b0661a5d8e51ee0ec368665b",
-        "7b6e7fe86f3e2ef8e709d9d6889844906bfee628533d2f9d4744e07754d4d2a5"
+        "1c37206a6e6bc8ce07177f5adca85018a45896daf2cbd0b928b7d0a284b75505",
+        "de4c81bbc36045eff21c4c7aac2e6f017a6da5c110d0396ef962eef4124fc356",
+        "d93417f82cf45266fa2363a654739d703c96449bfcb4ad39e9c65c0cb12b1c07"
       ],
       "result": "ok"
     },
     {
       "file": "er-basic.mmd",
-      "ids": "98091e08",
+      "ids": "21d8b7f6",
       "persistent": [
-        "f3c3ab38709087d4e361f63e23f528d8e4b22e035339f89204851a98bc905716",
-        "861cd75e329ed285d20aba67caf5dd3d82fb0eafa2fc70707f949d3b949c59bf",
-        "90fec9a5f620abf13df1def5bdcac9954225eca83f7c3bef244b3e71c282a030"
+        "2aef1204ac51bac455634697c99eaa25549813fe0ca1988baf52c61888b27772",
+        "70e42d675d63f59853e79b82178356fbb4bef7b99f1a08f416e4c61b4bc7fa26",
+        "0f982b5917aede49bc60d4d9b0c000a20462c05f8f5e14b621b813b4cda2f0ef"
       ],
       "result": "ok"
     },
     {
       "file": "class-basic.mmd",
-      "ids": "5d06cfb8",
+      "ids": "52277ab1",
       "persistent": [
-        "f7ccb5a83c89d2584396fb436d496581aa9ac144883b2cb1dd62dc5e4032023d",
-        "f413574d512ebd62b07646b666ee44177d1732d8979afc7bca115fe11de48ca4",
-        "3d358aeeebab9baf285477afb199465e6e9ae8a0debc7659dd5ad501cee28dae"
+        "2d878fa87d67b10bfc06c543e7b29904e98a40288ffa350b13429afc134af904",
+        "8c2b6a42f9913b3189a65cf7daf7d39f9010d5b5a0e8c478bd14d1cfaa1e9a36",
+        "7a152e4e294bb91add5548947da93650e93d1bd5aee0473a09c2d8ee70ad2de5"
       ],
       "result": "ok"
     },
     {
       "file": "state-basic.mmd",
-      "ids": "ccd2c232",
+      "ids": "7430388a",
       "persistent": [
-        "245372af833a7b06aacd16de991d0e8cbf6b854237cd6bef6c4ac2f1706f7ad2",
-        "387231df42d34ac6a4e22ecd35282b69e41219160de3a76465051bb749f84310",
-        "6a9014e6973a1ce9cc31a04fece43dc10a207053b96bc87b7cb978d8eb9643b1"
+        "649cfc055cb19bf452f08abc440967fc4f535d7e46879b122827b0635f0192db",
+        "ef36a76cd7e3a4f0d5d562899157500d5ed4033cb963301e0c8ebe8d70610834",
+        "bc6fbc90048f4cda7950c15f461f7375e65c5547032fe11ef50becc8c6cbc87a"
       ],
       "result": "ok"
     },
     {
       "file": "gantt-basic.mmd",
-      "ids": "e5711f41",
+      "ids": "0312d8b1",
       "persistent": [
-        "96d5c7c65115af4175915501a890445d8020aef9068fa284f2b8c67f23a2061b",
-        "63394954c7a36311dc326b72b2d8dcf2dcc212c420eb6b1cd75c0c4a871a3d8f",
-        "77299b2dd65fe931828e25ff230e5231dba370321cb76277a01e26697f9b67b8"
+        "853bf35f96f62ee05c79ddcee751a632eb1dfc96f87ac1464710f166aaefff57",
+        "f0bf972e953669fa74f4e280ffa1854aff4fbcfb34d332249b23739e6ec5abf5",
+        "13b90f6f38a784cc78faf51d61fb172ef0a46f548e632bf9908033088aa7b1a5"
       ],
       "result": "ok"
     },
     {
       "file": "flowchart-tighten.mmd",
-      "ids": "9bba436c",
+      "ids": "08f73c2f",
       "persistent": [
-        "537c6f4356bd421dae0e42498c50e09f1c58544db54c85b65be456746521fa73",
-        "e6eca26cd7d6fa699f499575bf473233b7c646b35336b32684a6af9ebfa3e59a",
-        "de090221351eab5a02f21dfcb6820898c96ace8ef314bdec618c089a778be19f"
+        "a836a26ca5bc78f02cce0d7a208e1114710d9e966d856ad776d92ad66e20b041",
+        "b6455d8606aefa861a2d60fbcd8ee457fcb40d964c30fe595eec35301032bc5c",
+        "1325c3a59eff1e56af62f598b47660df60040c535717610f786ab68b63447a92"
       ],
       "result": "ok"
     },
     {
       "file": "flowchart-invalid.mmd",
-      "ids": "a4c785e6",
+      "ids": "5427d3f1",
       "persistent": [
-        "b8461b9d0718f8702b333aebe211d25c596c468bb3b16811d1f4225f56ae6a1c",
-        "5c8b3e441734255bcc299c12d6b7c1a302b5bbbb5c3668172cd2efd7398e29ba",
-        "f6025652cc16d9605c4f33970f86cb2ec8a98bdfff4dee88717de30f6b7590eb"
+        "58648383b70b51982de19b769814f06727a872ed4437ebda857efa12832f5425",
+        "0e1944e6e087b3034888873ec1b3ced91aaeb87bfbcbc81c3d306e03e39a7ab2",
+        "65c797acf21f9ddbbd3a960a9598c5c950f41255c41a3d3f41d3ab4ef1b6f947"
       ],
       "result": "line 2: a node label has no closing ']'"
     },
     {
       "file": "empty.mmd",
-      "ids": "68d38149",
+      "ids": "2c93560e",
       "persistent": [
-        "ac24072bf221015e7f534d3c5aeef4e32078f27a8552c3cba39e1dd783726e3d",
-        "e5f5782a26a441cb7a57aebf77da069431ce1a6b868a57a7be793194c709e973",
-        "a2f6bfecb3da87ef599e606cc6f1b5434cfff210f8759dc67b851bd7c047a155"
+        "76af59652572e8dc5de05f304b22fba2c167cda53a6f65ae26d7cf8a01270eb8",
+        "b202255fe0a6694b74afd039b27f89311b7e475d7148b9ab05032f35e82d0bfa",
+        "71c42bca7da49df95db80dec632ffcdda7657aa1560b002bccd90c413f0b85c3"
       ],
       "result": "the Mermaid diagram is empty"
     },
     {
       "file": "unsupported-type.mmd",
-      "ids": "6ea09c2c",
+      "ids": "33488102",
       "persistent": [
-        "679ad80be6bf3ee4608d4ffd230f554a9fc880195ceb42239527894f350305de",
-        "dd60588a67a0f92385032e590f0d482463663bb19f7a6231cb84e65870aeb759",
-        "51357535bbdd280497e8c353baf94b6613f314ba532c5fd79399c74b82704909"
+        "c2f4b419966278c56f9b4dd07676de95c185874e7780e416dda9c135b30aee7c",
+        "3d4d77a717a4f8a4506ea377286048acd26d207422be5d0e0e423785644d21db",
+        "9b37aedc94da751fa35e01f6752c688f33b0639cc89776465efa0039cd86ca43"
       ],
       "result": "the Mermaid diagram type 'mindmap' is not supported"
     },
     {
       "file": "flowchart-crossing.mmd",
-      "ids": "effa3298",
+      "ids": "5dedeb83",
       "persistent": [
-        "c33bb83a5e5a74836b9cae6b645643fde03fc804f48288a91232b7e61e82f0a0",
-        "649550221f38c09d5b3d31926f4d086ff765177c5b67efce1b1d544fff7851a1",
-        "fa4a8f8ba6597e5b4added08a44052e589d3982d20a419b68f5711eba4bd06f6"
+        "2652343d162227b5855e217e33903a30f7e9eee4a97da90311e802d6a01ad41f",
+        "def661218c8e81ebaf03e9b48d497d43239731303146b35cde4ee77db30d335f",
+        "a816082ca087209d311e101c8904a53d5f24b93a45ee035c4c6df57269bb9936"
       ],
       "result": "ok"
     },
     {
       "file": "flowchart-multi-cycle.mmd",
-      "ids": "198d7611",
+      "ids": "9d7b422b",
       "persistent": [
-        "c0f37b6c8bfd7dec3a23f0e487c09aa384cf238bde7b920382550e0d00f24631",
-        "56c572c807b7ce914ef66985e925a0de7e022e02b802d8c0886f7d85cf21c157",
-        "464b519026d06d7edf74d17148491f89985971122c3fd913644be77675944bae"
+        "91f48a08d83eba17c7710b349846c58a0a30968cf5035201d42219fb7ff2ba11",
+        "90a5d7d1bb65b8c8b04d7d312c7f6fcaf192af701ea2a07bbff8d12caaae5fcc",
+        "2fe338deb190327b356efd20214f8beb06981cb373475cffbe3df46400ad2b4f"
       ],
       "result": "ok"
     },
     {
       "file": "flowchart-fanout.mmd",
-      "ids": "d24a509d",
+      "ids": "87b2ee78",
       "persistent": [
-        "79850088ac960e2019ac721646eb27f14b963789598dd7e6a29192431b83f350",
-        "e23e927c8f2e84787dd6970db6adc4e2c575098eea56d7bcaf11f11b2c6901df",
-        "f024ff176ac3df9e098b2866995d44232392411d2234189d2918becd098b7735"
+        "bbaa9cef7862220199ec4b1aed9a69bb34b451c51afbd792608d6ef5d1e57348",
+        "fb2589bcb746b821fdfdb857b9a8c7fd7a69e444ba847a9d752d9490eed2efb2",
+        "d76ee04079da0a7254d93ef4f74b3bb7ba1a34a6d732ae164e0f01626ffee484"
       ],
       "result": "ok"
     }

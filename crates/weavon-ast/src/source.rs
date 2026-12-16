@@ -175,14 +175,58 @@ pub enum ColumnUnit {
 ///
 /// A line ends after `\n`. A `\r` before the `\n` stays in the line, and
 /// [`LineIndex::line_range`] does not include it. A lookup finds the line
-/// with a binary search in `O(log lines)` time, then counts the characters
-/// of that line.
+/// with a binary search in `O(log lines)` time, then counts fewer than 1,024
+/// bytes of that line.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LineIndex {
     /// The byte offset of the start of each line. The first entry is 0.
     starts: Vec<u32>,
+    marks: Vec<ColumnMark>,
     /// The length of the text in bytes.
     len: u32,
+}
+
+const MARK_BYTES: usize = 1 << 10;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ColumnMark {
+    offset: u32,
+    chars: u32,
+    utf16: u32,
+}
+
+/// Each byte that is not a UTF-8 continuation byte starts a character.
+fn chars_in(bytes: &[u8]) -> usize {
+    bytes.iter().filter(|&&byte| byte & 0xC0 != 0x80).count()
+}
+
+/// A UTF-8 lead byte of 0xF0 or more starts a character above U+FFFF, which
+/// UTF-16 encodes as a surrogate pair.
+fn utf16_in(bytes: &[u8]) -> usize {
+    chars_in(bytes) + bytes.iter().filter(|&&byte| byte >= 0xF0).count()
+}
+
+fn marks(bytes: &[u8], starts: &[u32]) -> Vec<ColumnMark> {
+    let ends = starts.iter().skip(1).map(|&next| next as usize);
+    let mut marks = Vec::new();
+    for (start, end) in starts
+        .iter()
+        .map(|&start| start as usize)
+        .zip(ends.chain([bytes.len()]))
+    {
+        let (mut chars, mut utf16) = (0, 0);
+        let line = bytes.get(start..end).unwrap_or_default();
+        for (index, part) in line.as_chunks::<MARK_BYTES>().0.iter().enumerate() {
+            chars += chars_in(part);
+            utf16 += utf16_in(part);
+            marks.push(ColumnMark {
+                offset: (start + (index + 1) * MARK_BYTES) as u32,
+                chars: chars as u32,
+                utf16: utf16 as u32,
+            });
+        }
+    }
+    marks
 }
 
 impl Default for LineIndex {
@@ -273,7 +317,8 @@ impl LineIndex {
             }
             i += 1;
         }
-        LineIndex { starts, len }
+        let marks = marks(bytes, &starts);
+        LineIndex { starts, marks, len }
     }
 
     /// Returns the number of lines. An empty text has one line.
@@ -308,6 +353,20 @@ impl LineIndex {
         (start <= end && end <= text.len()).then_some(start..end)
     }
 
+    fn column_base(&self, start: usize, end: usize) -> ColumnMark {
+        let after = self
+            .marks
+            .partition_point(|mark| mark.offset as usize <= end);
+        match after.checked_sub(1).and_then(|index| self.marks.get(index)) {
+            Some(&mark) if mark.offset as usize > start => mark,
+            _ => ColumnMark {
+                offset: start as u32,
+                chars: 0,
+                utf16: 0,
+            },
+        }
+    }
+
     /// Returns the start offset of the character at or before `offset`.
     fn floor(text: &str, offset: usize) -> usize {
         let mut offset = offset.min(text.len());
@@ -328,7 +387,8 @@ impl LineIndex {
         let line = self.line_of(offset);
         let start = *self.starts.get(line)? as usize;
         let end = Self::floor(text, offset as usize).max(start);
-        let chars = text.get(start..end)?.chars().count();
+        let mark = self.column_base(start, end);
+        let chars = mark.chars as usize + chars_in(text.as_bytes().get(mark.offset as usize..end)?);
         Some(LineCol {
             line: u32::try_from(line + 1).ok()?,
             col: u32::try_from(chars + 1).ok()?,
@@ -340,11 +400,18 @@ impl LineIndex {
     pub fn lsp_position(&self, text: &str, offset: usize, unit: ColumnUnit) -> LspPosition {
         let offset = Self::floor(text, offset);
         let line = self.line_of(u32::try_from(offset).unwrap_or(u32::MAX));
-        let start = self.starts.get(line).map_or(0, |start| *start as usize);
-        let prefix = text.get(start.min(offset)..offset).unwrap_or("");
+        let start = self
+            .starts
+            .get(line)
+            .map_or(0, |start| *start as usize)
+            .min(offset);
         let character = match unit {
-            ColumnUnit::Utf8 => prefix.len(),
-            ColumnUnit::Utf16 => prefix.encode_utf16().count(),
+            ColumnUnit::Utf8 => offset - start,
+            ColumnUnit::Utf16 => {
+                let mark = self.column_base(start, offset);
+                let rest = text.as_bytes().get(mark.offset as usize..offset);
+                mark.utf16 as usize + utf16_in(rest.unwrap_or_default())
+            }
         };
         LspPosition {
             line: u32::try_from(line).unwrap_or(u32::MAX),

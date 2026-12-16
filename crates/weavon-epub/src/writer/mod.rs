@@ -136,7 +136,7 @@ fn write(
         }
         fields.insert("cover-image-width", Val::text(width.to_string()));
         fields.insert("cover-image-height", Val::text(height.to_string()));
-        Some(pages.render(&fields)?)
+        Some(pages.render(&fields, context)?)
     } else {
         None
     };
@@ -147,7 +147,7 @@ fn write(
         let mut fields = pages.context(&metadata.title, Some("frontmatter"), "../");
         fields.insert("titlepage", Val::Bool(true));
         fields.0.extend(title_content.0);
-        Some((pages.render(&fields)?, has_title))
+        Some((pages.render(&fields, context)?, has_title))
     } else {
         None
     };
@@ -233,7 +233,7 @@ fn render_chapters(
                 .0
                 .insert("highlighting-css".into(), Val::text(css.as_str()))
         });
-        let output = pages.render(&chapter_fields)?;
+        let output = pages.render(&chapter_fields, context)?;
         if let Some(saved_css) = saved_css {
             if let Some(css) = saved_css {
                 chapter_fields.insert("highlighting-css", css);
@@ -280,7 +280,7 @@ fn nav_page(
         nav_fields.insert("title", metadata_value(value, options, context, version)?);
     }
     nav_fields.insert("body", Val::text(nav_body));
-    pages.render(&nav_fields)
+    pages.render(&nav_fields, context)
 }
 
 /// Returns the name of the source file without its folder and its extension,
@@ -472,10 +472,10 @@ impl Pages<'_> {
         fields
     }
 
-    fn render(&self, fields: &TemplateContext) -> Result<String> {
-        (self
-            .template
-            .render_limited(fields, self.page_limit, self.page_limit)
+    fn render(&self, fields: &TemplateContext, context: &Context) -> Result<String> {
+        let limit = self.page_limit;
+        let page = context.render_template_limited(&self.template, fields, None, limit, limit)?;
+        (page
             .map(|mut page| {
                 weavon_archive::xml::strip_illegal_xml_1_0_chars(&mut page);
                 if !self.custom_template && !page.ends_with('\n') {
@@ -572,14 +572,15 @@ fn properties(html: &EpubChapter, has_svg: bool, scripted: bool) -> String {
     .join(" ")
 }
 
-struct PackageZip {
+struct PackageZip<'a> {
     archive: ArchiveWriter,
+    context: &'a Context,
     timestamp: Option<i64>,
     remaining: usize,
 }
 
-impl PackageZip {
-    fn new(context: &Context, timestamp: i64) -> Result<Self> {
+impl<'a> PackageZip<'a> {
+    fn new(context: &'a Context, timestamp: i64) -> Result<Self> {
         let remaining = context
             .limits
             .max_archive_entries
@@ -592,6 +593,7 @@ impl PackageZip {
             .map_err(|error| Error::App(weavon_core::shared::text_owned(error.to_string())))?;
         Ok(Self {
             archive,
+            context,
             timestamp,
             remaining,
         })
@@ -604,7 +606,9 @@ impl PackageZip {
             .ok_or_else(|| crate::app_err("The EPUB exceeds the archive entry limit."))?;
         (self
             .archive
-            .write_deflated_with_time(name, bytes, self.timestamp)
+            .write_deflated_checked(name, bytes, self.timestamp, || {
+                self.context.check_deadline()
+            })?
             .map_err(|error| Error::App(weavon_core::shared::text_owned(error.to_string()))))
         .map_err(Into::into)
     }
@@ -760,5 +764,30 @@ mod tests {
             weavon_archive::xml::XmlOptions::default(),
         )
         .expect("EPUB chapter XHTML must be valid XML 1.0");
+    }
+
+    #[test]
+    fn a_cancel_stops_the_package_in_the_zip_writer() {
+        let page: Vec<u8> = (0u32..)
+            .flat_map(|n| format!("<p>{n}</p>").into_bytes())
+            .take(5 << 19)
+            .collect();
+        let mut expected = ArchiveWriter::new();
+        expected
+            .write_stored_with_time("mimetype", b"application/epub+zip", Some(0))
+            .unwrap();
+        expected
+            .write_deflated_with_time("EPUB/text/ch001.xhtml", &page, Some(0))
+            .unwrap();
+        let mut context = Context::pure();
+        let token = weavon_core::CancelToken::new();
+        context.set_cancel_token(Some(token.clone()));
+        let mut zip = PackageZip::new(&context, 0).unwrap();
+        zip.add("EPUB/text/ch001.xhtml", &page).unwrap();
+        assert!(zip.archive.finish().unwrap() == expected.finish().unwrap());
+        token.cancel();
+        let mut zip = PackageZip::new(&context, 0).unwrap();
+        let error = zip.add("EPUB/text/ch001.xhtml", &page).unwrap_err();
+        assert_eq!(Error::from(error), Error::Cancelled);
     }
 }

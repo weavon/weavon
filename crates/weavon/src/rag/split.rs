@@ -19,7 +19,7 @@ pub(super) fn overlap_limit(options: &ChunkOptions, max_tokens: usize) -> usize 
 /// `max_tokens` each, for a word, spaceless script run, or code line larger
 /// than `max_tokens`. Complete inline Markdown links/images that fit within
 /// `max_tokens` are kept intact rather than sliced mid-link.
-#[cfg(test)]
+#[cfg(all(test, feature = "format-markdown"))]
 pub(super) fn split_chars(text: &str, max_tokens: usize) -> Vec<String> {
     split_chars_with_atomic(text, max_tokens, max_tokens)
 }
@@ -239,7 +239,7 @@ pub(super) fn split_table(
     Ok(parts)
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "format-markdown"))]
 pub(super) fn is_pipe_separator_line(line: &str) -> bool {
     let trimmed = line.trim();
     trimmed.starts_with('|')

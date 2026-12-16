@@ -30,7 +30,7 @@ use weavon_archive::xml::{self, XmlElement, XmlLimits, XmlNode, XmlOptions};
 use weavon_archive::zip::{Archive, ArchiveLimits, ArchiveWriter};
 
 use super::args::{Arg, Args};
-use super::document::{LoadOptions, load_bytes, note, read_bytes, write_output};
+use super::document::{LoadOptions, load_bytes, note, note_diagnostics, read_bytes, write_output};
 pub use docx::deep_scrub_docx;
 use docx::{
     CP_NS, DC_NS, EP_NS, EP_STRICT_NS, WML_FORBIDDEN_COMMENTS, WML_FORBIDDEN_REVISIONS,
@@ -132,6 +132,11 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         (Vec::new(), Vec::new())
     };
     let mut doc = load_bytes(&input_bytes, input_name, &read, &mut context)?.doc;
+    let json_on_stderr =
+        report_format == Some(true) && !dry_run && output.as_deref().is_none_or(|path| path == "-");
+    if !json_on_stderr {
+        note_diagnostics(&context);
+    }
     load_images(&mut doc, &input, &mut context);
     let mut outcome = redact_document_with_tokens(&mut doc, &mut context.media, &rule)?;
     outcome.redacted_tokens.extend(extra_tokens);

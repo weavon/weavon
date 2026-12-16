@@ -1,6 +1,7 @@
 use weavon_ast::{Attr, Block, Inline, Pandoc};
 use weavon_core::{Context, PureHost};
 
+use super::svg::LINE_HEIGHT;
 use super::*;
 
 fn render(kind: &str, source: &str) -> String {
@@ -78,6 +79,15 @@ fn flowchart_top_down_draws_each_shape_and_edge_label() {
 }
 
 #[test]
+fn flowchart_cross_and_circle_arrowheads_use_their_marker() {
+    let svg = render("mermaid", "flowchart LR\n A --x B\n B --o C\n");
+    assert_svg(&svg);
+    assert!(svg.contains("-cross\""), "{svg}");
+    assert!(svg.contains("-circle\""), "{svg}");
+    assert!(svg.contains("marker-end=\"url(#rd-"), "{svg}");
+}
+
+#[test]
 fn flowchart_directions_change_the_axis() {
     let down = render("mermaid", "graph TD\nA --> B");
     let right = render("mermaid", "graph LR\nA --> B");
@@ -141,32 +151,48 @@ fn flowchart_chains_lists_and_subgraphs() {
 
 type Rect = (f64, f64, f64, f64);
 
+fn number_attr(tag: &str, name: &str) -> Option<f64> {
+    let start = tag.find(&format!(" {name}=\""))? + name.len() + 3;
+    let rest = &tag[start..];
+    rest[..rest.find('"')?].parse().ok()
+}
+
+fn rect_tags(svg: &str) -> impl Iterator<Item = (&str, Rect)> {
+    svg.split("<rect").skip(1).filter_map(|part| {
+        let tag = &part[..part.find("/>")?];
+        let (x, y) = (number_attr(tag, "x")?, number_attr(tag, "y")?);
+        let (width, height) = (number_attr(tag, "width")?, number_attr(tag, "height")?);
+        Some((tag, (x, y, x + width, y + height)))
+    })
+}
+
 /// The rectangles of an SVG document as `(x0, y0, x1, y1)`: the dashed group
 /// boxes, and the other rectangles, which are the box nodes.
 fn rects(svg: &str) -> (Vec<Rect>, Vec<Rect>) {
     let (mut groups, mut nodes) = (Vec::new(), Vec::new());
-    for part in svg.split("<rect").skip(1) {
-        let Some(end) = part.find("/>") else {
-            continue;
-        };
-        let tag = &part[..end];
-        let attr = |name: &str| -> Option<f64> {
-            let start = tag.find(&format!(" {name}=\""))? + name.len() + 3;
-            let rest = &tag[start..];
-            rest[..rest.find('"')?].parse().ok()
-        };
-        if let (Some(x), Some(y), Some(width), Some(height)) =
-            (attr("x"), attr("y"), attr("width"), attr("height"))
-        {
-            let rect = (x, y, x + width, y + height);
-            if tag.contains("stroke-dasharray=\"4 3\"") {
-                groups.push(rect);
-            } else {
-                nodes.push(rect);
-            }
+    for (tag, rect) in rect_tags(svg) {
+        if tag.contains("stroke-dasharray=\"4 3\"") {
+            groups.push(rect);
+        } else {
+            nodes.push(rect);
         }
     }
     (groups, nodes)
+}
+
+fn filled_rect(svg: &str, fill: &str) -> (usize, Rect) {
+    let fill = format!(" fill=\"{fill}\"");
+    rect_tags(svg)
+        .enumerate()
+        .find_map(|(index, (tag, rect))| tag.contains(&fill).then_some((index, rect)))
+        .unwrap_or_else(|| panic!("no rectangle with{fill}\n{svg}"))
+}
+
+fn text_y(svg: &str, content: &str) -> f64 {
+    svg.find(&format!(">{content}</text>"))
+        .and_then(|end| svg[..end].rfind("<text").map(|start| &svg[start..end]))
+        .and_then(|tag| number_attr(tag, "y"))
+        .unwrap_or_else(|| panic!("no text {content}\n{svg}"))
 }
 
 fn overlap(a: &Rect, b: &Rect) -> bool {
@@ -271,6 +297,115 @@ fn cyclic_graphs_end_and_draw_each_edge() {
     assert_eq!(svg.matches("marker-end=").count(), 5);
     let svg = render("dot", "digraph { a -> b -> c -> a; b -> b }");
     assert_svg(&svg);
+}
+
+#[test]
+fn sequence_autonumber_reads_its_arguments() {
+    let svg = render(
+        "mermaid",
+        "sequenceDiagram\n A->>B: one\n autonumber 10 5\n A->>B: two\n A->>B: three\n autonumber off\n A->>B: four\n",
+    );
+    assert!(svg.contains(">10. two<"), "{svg}");
+    assert!(svg.contains(">15. three<"), "{svg}");
+    assert!(svg.contains(">four<"), "{svg}");
+    assert!(!svg.contains("16. four"), "{svg}");
+}
+
+#[test]
+fn sequence_rect_reads_its_color() {
+    let svg = render(
+        "mermaid",
+        "sequenceDiagram\n rect rgb(191, 223, 255)\n A->>B: hi\n end\n",
+    );
+    assert!(svg.contains("#bfdfff"), "{svg}");
+}
+
+#[test]
+fn sequence_box_draws_its_title_and_color() {
+    let svg = render(
+        "mermaid",
+        "sequenceDiagram\n box rgb(255, 0, 0) Group\n A->>B: hi\n end\n",
+    );
+    assert!(svg.contains(">Group<"), "{svg}");
+    assert!(svg.contains("#ff0000"), "{svg}");
+}
+
+#[test]
+fn sequence_autonumber_stops_at_the_largest_number() {
+    let max = usize::MAX;
+    let svg = render(
+        "mermaid",
+        &format!("sequenceDiagram\n autonumber {max} 1\n A->>B: hi\n A->>B: again\n"),
+    );
+    assert!(svg.contains(&format!(">{max}. hi<")), "{svg}");
+    assert!(svg.contains(&format!(">{max}. again<")), "{svg}");
+}
+
+#[test]
+fn sequence_autonumber_resumes_after_a_repeated_off() {
+    let svg = render(
+        "mermaid",
+        "sequenceDiagram\n autonumber 10 5\n A->>B: a\n autonumber off\n autonumber off\n autonumber resume\n A->>B: b\n",
+    );
+    assert!(svg.contains(">10. a<"), "{svg}");
+    assert!(svg.contains(">15. b<"), "{svg}");
+}
+
+#[test]
+fn sequence_box_reads_one_word_as_a_title_or_a_color() {
+    let svg = render(
+        "mermaid",
+        "sequenceDiagram\n box Frontend\n A->>B: hi\n end\n",
+    );
+    assert!(svg.contains(">Frontend<"), "{svg}");
+
+    let svg = render(
+        "mermaid",
+        "sequenceDiagram\n box #abcdef\n A->>B: hi\n end\n",
+    );
+    filled_rect(&svg, "#abcdef");
+    assert!(!svg.contains(">#abcdef<"), "{svg}");
+}
+
+#[test]
+fn sequence_nested_boxes_draw_each_band_inside_the_last() {
+    let svg = render(
+        "mermaid",
+        "sequenceDiagram\n box #ff0000 Outer\n box #00ff00 Inner\n A->>B: hi\n end\n A->>B: after\n end\n",
+    );
+    assert_svg(&svg);
+    let (outer_index, outer) = filled_rect(&svg, "#ff0000");
+    let (inner_index, inner) = filled_rect(&svg, "#00ff00");
+    assert!(outer_index < inner_index, "{svg}");
+    assert!(
+        inner.0 > outer.0 && inner.2 < outer.2 && inner.1 > outer.1,
+        "{outer:?} {inner:?}\n{svg}"
+    );
+    let after = text_y(&svg, "after");
+    assert!(inner.3 < after && after < outer.3, "{svg}");
+    let (outer_title, inner_title) = (text_y(&svg, "Outer"), text_y(&svg, "Inner"));
+    assert!(inner_title - outer_title >= LINE_HEIGHT, "{svg}");
+    assert!(text_y(&svg, "hi") - inner_title >= LINE_HEIGHT, "{svg}");
+}
+
+#[test]
+fn sequence_end_in_a_box_closes_the_inner_frame() {
+    let svg = render(
+        "mermaid",
+        "sequenceDiagram\n box #ff0000 Group\n alt x\n A->>B: in\n end\n A->>B: after\n end\n",
+    );
+    let (_, band) = filled_rect(&svg, "#ff0000");
+    assert!(band.3 > text_y(&svg, "after"), "{svg}");
+}
+
+#[test]
+fn sequence_end_in_a_frame_closes_the_inner_box() {
+    let svg = render(
+        "mermaid",
+        "sequenceDiagram\n alt x\n box #ff0000 Group\n A->>B: in\n end\n A->>B: after\n end\n",
+    );
+    let (_, band) = filled_rect(&svg, "#ff0000");
+    assert!(band.3 < text_y(&svg, "after"), "{svg}");
 }
 
 #[test]
@@ -423,6 +558,49 @@ fn d2_container_direction_is_not_a_node() {
 }
 
 #[test]
+fn titles_are_drawn_in_sequence_state_and_er() {
+    for source in [
+        "sequenceDiagram\n title My Title\n A->>B: hi\n",
+        "stateDiagram-v2\n title My Title\n A --> B\n",
+        "erDiagram\n title My Title\n A ||--o{ B : has\n",
+    ] {
+        let svg = render("mermaid", source);
+        assert_svg(&svg);
+        assert!(svg.contains(">My Title<"), "{source}: {svg}");
+        assert!(svg.contains("aria-label=\"My Title\""), "{source}: {svg}");
+    }
+    // Mermaid 12.4.1 does not draw the title of a class diagram.
+    let svg = render("mermaid", "classDiagram\n title My Title\n class A\n");
+    assert_svg(&svg);
+    assert!(!svg.contains("My Title"), "{svg}");
+}
+
+#[test]
+fn d2_reads_node_width_and_height() {
+    for source in [
+        "a\na.width: 120\na.height: 60\n",
+        "a: {\n  width: 120\n  height: 60\n}\n",
+        "a -> b\na.width: 120\na.height: 60\n",
+    ] {
+        let svg = render("d2", source);
+        assert_svg(&svg);
+        assert!(
+            svg.contains("width=\"120\" height=\"60\""),
+            "{source}: {svg}"
+        );
+    }
+
+    // A percentage and a non-positive size are not usable sizes.
+    let plain = render("d2", "a\n");
+    for source in [
+        "a\na.width: 50%\na.height: 0\n",
+        "a.width: 50%\na.height: 0\na\n",
+    ] {
+        assert_eq!(render("d2", source), plain, "{source}");
+    }
+}
+
+#[test]
 fn labels_are_escaped_for_xml() {
     let svg = render(
         "mermaid",
@@ -463,6 +641,13 @@ fn size_limits_stop_large_diagrams() {
     assert!(error.contains("edge limit"), "{error}");
     let error = render_diagram_svg("d2", "a -> b\nc -> d", &options).unwrap_err();
     assert!(error.contains("node limit"), "{error}");
+    let error = render_diagram_svg(
+        "mermaid",
+        "stateDiagram-v2\nA\nnote right of A : 1\nnote left of A\n2\nend note\nnote right of A : 3",
+        &options,
+    )
+    .unwrap_err();
+    assert!(error.contains("edge limit"), "{error}");
 }
 
 #[test]
@@ -886,6 +1071,11 @@ fn diagram_limits_stop_hostile_sources() {
         "Note over A: n\n".repeat(5_000)
     );
     fails("mermaid", &notes, "edge limit");
+    let notes = format!(
+        "stateDiagram-v2\nA\n{}",
+        "note right of A : x\n".repeat(10_000)
+    );
+    fails("mermaid", &notes, "edge limit");
     // Deeply nested and many frames.
     let nested = format!(
         "sequenceDiagram\nA->>B: x\n{}{}",
@@ -988,6 +1178,22 @@ fn dot_plus_joins_only_strings() {
         assert!(svg.contains(text), "{text}: {svg}");
     }
     assert!(!svg.contains(">bc<"), "{svg}");
+}
+
+#[test]
+fn flowchart_shapes_have_their_own_outline() {
+    let svg = render(
+        "mermaid",
+        "flowchart LR\n A{{hex}} --> B[[sub]]\n B --> C[/para/]\n",
+    );
+    assert_svg(&svg);
+    for label in [">hex<", ">sub<", ">para<"] {
+        assert!(svg.contains(label), "{label}: {svg}");
+    }
+    // The hexagon and the parallelogram are polygons, and the
+    // subroutine has two inner lines.
+    assert!(svg.matches("<polygon ").count() >= 2, "{svg}");
+    assert!(svg.matches("<line ").count() >= 2, "{svg}");
 }
 
 #[test]
@@ -1199,6 +1405,196 @@ stateDiagram-v2
     )
     .unwrap_err();
     assert!(err.contains("closing '}'"), "{err}");
+}
+
+#[test]
+fn state_diagram_draws_choice_fork_and_composite_descriptions() {
+    let svg = render(
+        "mermaid",
+        "stateDiagram-v2\n\
+         [*] --> Check\n\
+         state Check <<choice>>\n\
+         Check --> Split\n\
+         state Split <<fork>>\n\
+         Split --> Left\n\
+         Split --> Right\n\
+         state Diff {\n\
+           A --> B\n\
+         }\n\
+         Diff : compared versions\n",
+    );
+    assert_svg(&svg);
+    assert!(svg.contains("<polygon "), "{svg}");
+    assert!(svg.contains("Diff: compared versions"), "{svg}");
+}
+
+#[test]
+fn state_notes_and_concurrent_regions_are_drawn() {
+    let svg = render(
+        "mermaid",
+        "stateDiagram-v2\n\
+         [*] --> A\n\
+         note right of A : inline note\n\
+         note left of A\n\
+           block note\n\
+         end note\n\
+         state Work {\n\
+           X --> Y\n\
+           --\n\
+           P --> Q\n\
+         }\n",
+    );
+    assert_svg(&svg);
+    assert!(svg.contains(">inline note<"), "{svg}");
+    assert!(svg.contains(">block note<"), "{svg}");
+    assert!(svg.contains("stroke-dasharray=\"4 4\""), "{svg}");
+}
+
+type Segment = ((f64, f64), (f64, f64));
+
+fn dividers(svg: &str) -> Vec<Segment> {
+    svg.split("<line")
+        .skip(1)
+        .filter_map(|part| {
+            let tag = &part[..part.find("/>")?];
+            if !tag.contains("stroke-dasharray=\"4 4\"") {
+                return None;
+            }
+            Some((
+                (number_attr(tag, "x1")?, number_attr(tag, "y1")?),
+                (number_attr(tag, "x2")?, number_attr(tag, "y2")?),
+            ))
+        })
+        .collect()
+}
+
+fn arrow_segments(svg: &str) -> Vec<Segment> {
+    let body = svg.split_once("</defs>").map_or(svg, |(_, body)| body);
+    let mut segments = Vec::new();
+    for part in body.split("<path d=\"").skip(1) {
+        let numbers: Vec<f64> = part[..part.find('"').unwrap_or(0)]
+            .split(['M', 'L', ' '])
+            .filter(|token| !token.is_empty())
+            .map(|token| token.parse().unwrap())
+            .collect();
+        let points: Vec<(f64, f64)> = numbers.chunks(2).map(|p| (p[0], p[1])).collect();
+        segments.extend(points.windows(2).map(|pair| (pair[0], pair[1])));
+    }
+    segments
+}
+
+fn text_point(svg: &str, content: &str) -> (f64, f64) {
+    let end = svg
+        .find(&format!(">{content}</text>"))
+        .unwrap_or_else(|| panic!("no text {content}\n{svg}"));
+    let start = svg[..end].rfind("<text").unwrap();
+    let tag = &svg[start..end];
+    (
+        number_attr(tag, "x").unwrap(),
+        number_attr(tag, "y").unwrap(),
+    )
+}
+
+fn side(segment: Segment, point: (f64, f64)) -> f64 {
+    let ((x1, y1), (x2, y2)) = segment;
+    ((x2 - x1) * (point.1 - y1) - (y2 - y1) * (point.0 - x1)).signum()
+}
+
+fn crosses(a: Segment, b: Segment) -> bool {
+    side(a, b.0) * side(a, b.1) <= 0.0 && side(b, a.0) * side(b, a.1) <= 0.0
+}
+
+#[test]
+fn state_concurrent_regions_are_apart_and_the_divider_crosses_no_arrow() {
+    for direction in ["TB", "BT", "LR", "RL"] {
+        let svg = render(
+            "mermaid",
+            &format!(
+                "stateDiagram-v2\n\
+                 direction {direction}\n\
+                 [*] --> Work\n\
+                 state Work {{\n\
+                   [*] --> X\n\
+                   X --> Y : go\n\
+                   Y --> [*]\n\
+                   --\n\
+                   [*] --> P\n\
+                   P --> Q : go\n\
+                   Q --> [*]\n\
+                 }}\n\
+                 Work --> [*]\n"
+            ),
+        );
+        assert_svg(&svg);
+        let [divider] = dividers(&svg)[..] else {
+            panic!("{direction}: one divider\n{svg}");
+        };
+        let first = side(divider, text_point(&svg, "X"));
+        let second = side(divider, text_point(&svg, "P"));
+        assert!(first != 0.0 && first == -second, "{direction}\n{svg}");
+        assert_eq!(side(divider, text_point(&svg, "Y")), first, "{direction}");
+        assert_eq!(side(divider, text_point(&svg, "Q")), second, "{direction}");
+        for arrow in arrow_segments(&svg) {
+            assert!(
+                !crosses(divider, arrow),
+                "{direction}: {arrow:?} crosses {divider:?}\n{svg}"
+            );
+        }
+        // The diagram and each region have their own start state (one
+        // circle) and end state (two circles).
+        assert_eq!(svg.matches("<circle ").count(), 3 * 3, "{direction}");
+    }
+}
+
+#[test]
+fn state_repeated_dividers_draw_one_line_and_many_regions_stop() {
+    let svg = render(
+        "mermaid",
+        &format!(
+            "stateDiagram-v2\nstate W {{\n--\nA\n{}B\n--\n}}\n",
+            "--\n".repeat(50_000)
+        ),
+    );
+    assert_svg(&svg);
+    assert_eq!(dividers(&svg).len(), 1, "{svg}");
+
+    let regions: Vec<String> = (0..=graph::MAX_GROUPS + 1)
+        .map(|i| format!("S{i}"))
+        .collect();
+    let error = render_diagram_svg(
+        "mermaid",
+        &format!(
+            "stateDiagram-v2\nstate W {{\n{}\n}}\n",
+            regions.join("\n--\n")
+        ),
+        &DiagramOptions::default(),
+    )
+    .unwrap_err();
+    assert!(error.contains("group limit"), "{error}");
+}
+
+#[test]
+fn state_note_over_skips_its_block() {
+    let svg = render(
+        "mermaid",
+        "stateDiagram-v2\n A\n note over A\n body\n end note\n",
+    );
+    assert_svg(&svg);
+    assert!(svg.contains(">A<"), "{svg}");
+    assert!(!svg.contains("body"), "{svg}");
+}
+
+#[test]
+fn state_choice_on_a_composite_keeps_its_children() {
+    let svg = render(
+        "mermaid",
+        "stateDiagram-v2\n state S {\n A --> B\n }\n state S <<choice>>\n",
+    );
+    assert_svg(&svg);
+    for expected in [">S<", ">A<", ">B<"] {
+        assert!(svg.contains(expected), "{expected}: {svg}");
+    }
+    assert!(!svg.contains("<polygon "), "{svg}");
 }
 
 #[test]
