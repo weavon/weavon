@@ -252,26 +252,3 @@ fn fold(tokens: Vec<Token>) -> Vec<Inline> {
     out.extend(chunk.map(Chunk::wrap).unwrap_or_default());
     out
 }
-
-pub(crate) fn strip_marker(inlines: &mut Vec<Inline>, marker: &str) {
-    let Some(first) = inlines.first_mut() else {
-        return;
-    };
-    match first {
-        Inline::Str(text) => {
-            let Some(rest) = text.strip_prefix(marker) else {
-                return;
-            };
-            if rest.is_empty() {
-                inlines.remove(0);
-                if matches!(inlines.first(), Some(Inline::Space)) {
-                    inlines.remove(0);
-                }
-            } else {
-                *text = rest.into();
-            }
-        }
-        Inline::Strong(children) | Inline::Emph(children) => strip_marker(children, marker),
-        _ => {}
-    }
-}

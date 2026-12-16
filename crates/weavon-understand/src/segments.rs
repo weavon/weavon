@@ -42,8 +42,8 @@ impl<'p> TextLine<'p> {
 
     pub(crate) fn text(&self) -> String {
         let mut text = String::new();
-        for (index, run) in self.runs.iter().enumerate() {
-            if index > 0 && needs_space(&self.runs[index - 1], run) {
+        for (start, run) in self.spans() {
+            if text.len() < start {
                 text.push(' ');
             }
             text.push_str(run.text);
@@ -51,14 +51,18 @@ impl<'p> TextLine<'p> {
         text
     }
 
+    fn spans(&self) -> impl Iterator<Item = (usize, &TextRun<'p>)> {
+        let mut end = 0;
+        self.runs.iter().enumerate().map(move |(index, run)| {
+            let start = end + usize::from(index > 0 && needs_space(&self.runs[index - 1], run));
+            end = start + run.text.len();
+            (start, run)
+        })
+    }
+
     pub(crate) fn x_at(&self, offset: usize) -> f32 {
-        let mut start = 0;
-        for (index, run) in self.runs.iter().enumerate() {
-            if index > 0 && needs_space(&self.runs[index - 1], run) {
-                start += 1;
-            }
-            let end = start + run.text.len();
-            if offset < end {
+        for (start, run) in self.spans() {
+            if offset < start + run.text.len() {
                 let before = run
                     .text
                     .get(..offset.saturating_sub(start))
@@ -66,9 +70,28 @@ impl<'p> TextLine<'p> {
                 let total = run.text.chars().count().max(1);
                 return run.bbox.x0() + run.bbox.width() * before as f32 / total as f32;
             }
-            start = end;
         }
         self.bbox.x1()
+    }
+
+    pub(crate) fn after(&self, offset: usize) -> Self {
+        let runs = self
+            .spans()
+            .filter(|(start, run)| offset < start + run.text.len())
+            .map(|(start, run)| TextRun {
+                text: run
+                    .text
+                    .get(offset.saturating_sub(start)..)
+                    .unwrap_or(run.text),
+                ..*run
+            })
+            .collect();
+        Self {
+            runs,
+            bbox: self.bbox,
+            size: self.size,
+            style: self.style,
+        }
     }
 
     pub(crate) fn words(&self) -> usize {

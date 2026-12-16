@@ -2,7 +2,7 @@ use weavon_ast::{Block, ListAttributes, ListNumberDelim, ListNumberStyle};
 use weavon_pages::Rect;
 use weavon_understand::BlockKind;
 
-use crate::common::{SERIF, page, para, plain, text, understand};
+use crate::common::{SERIF, SERIF_BOLD, page, para, plain, text, understand};
 
 fn item(page: &mut weavon_pages::Page, x: f32, baseline: f32, marker: &str, body: &str) -> Rect {
     let marker = text(page, SERIF, 10.0, x, baseline, marker);
@@ -206,5 +206,31 @@ fn an_item_number_out_of_sequence_starts_a_new_list() {
                 vec![vec![plain("Third")], vec![plain("Fourth")]]
             ),
         ]
+    );
+}
+
+#[test]
+fn a_marker_in_runs_of_other_styles_leaves_no_trace_in_the_item() {
+    let mut page = page(1);
+    text(&mut page, SERIF, 10.0, 72.0, 100.0, "1");
+    text(&mut page, "Times-Italic", 10.0, 77.0, 100.0, ".");
+    text(&mut page, SERIF, 10.0, 82.0, 100.0, " First");
+    text(&mut page, SERIF_BOLD, 10.0, 72.0, 114.0, "2.");
+    text(&mut page, SERIF, 10.0, 82.0, 114.0, " Second");
+
+    let understood = understand(&page, None);
+
+    let decimal = ListAttributes {
+        start: 1,
+        style: ListNumberStyle::Decimal,
+        delim: ListNumberDelim::Period,
+    };
+    let blocks: Vec<&Block> = understood.blocks.iter().map(|block| &block.block).collect();
+    assert_eq!(
+        blocks,
+        [&Block::ordered_list(
+            decimal,
+            vec![vec![plain("First")], vec![plain("Second")]]
+        )]
     );
 }

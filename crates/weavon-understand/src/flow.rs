@@ -4,7 +4,7 @@ use weavon_pages::{DocumentSummary, Rect};
 
 use crate::BlockKind;
 use crate::figures::{CaptionKind, caption_kind, figure_block};
-use crate::inlines::{Bold, Lexicon, paragraph_inlines, strip_marker};
+use crate::inlines::{Bold, Lexicon, paragraph_inlines};
 use crate::layout::Element;
 use crate::lists::{self, ItemDraft, Marker, MarkerKind, parse_marker};
 use crate::runs::union_all;
@@ -382,22 +382,15 @@ fn emit(groups: Vec<Group<'_>>, facts: &PageFacts<'_>) -> Result<Vec<Draft>> {
         let Some(bbox) = bbox_of(group.paragraphs.iter().flatten())? else {
             continue;
         };
-        let marker_text = group
-            .paragraphs
-            .first()
-            .and_then(|lines| lines.first())
-            .map(|line| line.text()[..marker.content_start].trim().to_owned())
-            .unwrap_or_default();
-        let single = group.paragraphs.len() == 1;
-        let blocks = group
-            .paragraphs
+        let mut paragraphs = group.paragraphs;
+        if let Some(first) = paragraphs.first_mut().and_then(|lines| lines.first_mut()) {
+            *first = first.after(marker.content_start);
+        }
+        let single = paragraphs.len() == 1;
+        let blocks = paragraphs
             .iter()
-            .enumerate()
-            .map(|(position, lines)| {
-                let mut inlines = paragraph_inlines(lines, facts.lexicon, Bold::Keep);
-                if position == 0 {
-                    strip_marker(&mut inlines, &marker_text);
-                }
+            .map(|lines| {
+                let inlines = paragraph_inlines(lines, facts.lexicon, Bold::Keep);
                 if single {
                     Block::Plain(inlines)
                 } else {
