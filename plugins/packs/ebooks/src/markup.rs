@@ -683,6 +683,20 @@ mod tests {
     }
 
     #[test]
+    fn raw_text_ends_only_at_its_own_end_tag() {
+        let visible = json("<p>Visible</p>");
+        assert_eq!(
+            json("<script>var label = \"</script-name>\";</script><p>Visible</p>"),
+            visible
+        );
+        assert_eq!(
+            json("<style>p::after { content: \"</style-x>\" }</style ><p>Visible</p>"),
+            visible
+        );
+        assert_eq!(json("<script>x</script/><p>Visible</p>"), visible);
+    }
+
+    #[test]
     fn deep_nesting_is_a_limit() {
         let quotes = "<blockquote>".repeat(MAX_DEPTH + 1);
         assert_eq!(convert(&quotes).map(|_| ()), Err(Failure::Limit));

@@ -36,6 +36,7 @@ const MAX_RECORD_BYTES: u64 = 256 << 10;
 const MAX_TEXT_BYTES: u64 = 8 << 20;
 const MAX_TABLE_RECORDS: u32 = 1_024;
 const MAX_INDEX_ENTRIES: usize = 1 << 16;
+const MAX_DICTIONARY_BYTES: usize = 4 << 20;
 const MAX_DEPTH: usize = 128;
 const MAX_INLINES: usize = 1 << 16;
 const MAX_ENTRIES: usize = 16_384;

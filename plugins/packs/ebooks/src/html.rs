@@ -50,6 +50,29 @@ impl<'a> Tokens<'a> {
             .map_or(self.html.len(), |at| at + needle.len());
     }
 
+    /// Finds the end tag of the raw text element `name`: `</`, the name,
+    /// and then white space, `/`, or `>`, as in the script data end tag
+    /// name state of the WHATWG HTML tokenizer.
+    fn raw_text_end(&self, from: usize, name: &[u8]) -> usize {
+        let mut at = from;
+        while let Some(found) = self.search(at, b"</") {
+            let after = found + 2 + name.len();
+            let named = self
+                .html
+                .get(found + 2..after)
+                .is_some_and(|found| found.eq_ignore_ascii_case(name));
+            let ends = self
+                .html
+                .get(after)
+                .is_some_and(|byte| byte.is_ascii_whitespace() || matches!(byte, b'/' | b'>'));
+            if named && ends {
+                return found;
+            }
+            at = found + 2;
+        }
+        self.html.len()
+    }
+
     fn name_end(&self, from: usize) -> usize {
         let is_name = |byte: &u8| byte.is_ascii_alphanumeric() || b":_-.".contains(byte);
         self.html
@@ -113,8 +136,7 @@ impl<'a> Iterator for Tokens<'a> {
                 return None;
             }
             if let Some(raw) = self.raw_end.take() {
-                let close = [b"</", raw].concat();
-                self.pos = self.search(start, &close).unwrap_or(html.len());
+                self.pos = self.raw_text_end(start, raw);
                 continue;
             }
             let rest = html.get(start..).unwrap_or_default();

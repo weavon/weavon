@@ -2,6 +2,7 @@ use weavon_ast::{Block, Meta, MetaValue};
 use weavon_plugin_sdk::{Failure, Input, Output};
 
 use crate::charset::{Encoding, cp1252};
+use crate::html::attr;
 use crate::huff::Huffman;
 use crate::markup::{self, Anchors, Emit};
 use crate::palm::{Kind, PalmDb, be_u16, be_u32};
@@ -260,11 +261,11 @@ fn huffman(db: &PalmDb<'_>, part: &Part, first: u32, count: u32) -> Result<Huffm
         return Err(Failure::Malformed);
     }
     let first = record_at(part, first)?;
-    let huff = db.record(first)?;
-    let cdics = (first + 1..first + count as usize)
-        .map(|index| db.record(index))
-        .collect::<Result<Vec<_>, _>>()?;
-    Huffman::load(&huff, &cdics)
+    let mut huffman = Huffman::new(&db.record(first)?)?;
+    for index in first + 1..first + count as usize {
+        huffman.read_cdic(&db.record(index)?)?;
+    }
+    Ok(huffman)
 }
 
 fn text(db: &PalmDb<'_>, part: &Part) -> Result<Vec<u8>, Failure> {
@@ -317,25 +318,22 @@ fn filepos_targets(html: &[u8]) -> Vec<u32> {
     const KEY: &[u8] = b"filepos";
     let mut targets = Vec::new();
     for (at, _) in html.iter().enumerate().filter(|(_, byte)| **byte == b'=') {
-        let is_key = at
-            .checked_sub(KEY.len())
-            .and_then(|start| html.get(start..at))
-            .is_some_and(|name| name.eq_ignore_ascii_case(KEY));
-        if !is_key {
+        let name_end = html[..at].trim_ascii_end().len();
+        let Some(start) = name_end.checked_sub(KEY.len()) else {
+            continue;
+        };
+        if !html[start..name_end].eq_ignore_ascii_case(KEY) {
             continue;
         }
-        let rest = &html[at + 1..];
-        let rest = rest
-            .strip_prefix(b"\"")
-            .or(rest.strip_prefix(b"'"))
-            .unwrap_or(rest);
-        let digits = rest.iter().take_while(|byte| byte.is_ascii_digit()).count();
-        if let Some(offset) = std::str::from_utf8(&rest[..digits])
+        let value = attr(&html[start..], "filepos").unwrap_or_default();
+        let digits = value
+            .iter()
+            .take_while(|byte| byte.is_ascii_digit())
+            .count();
+        let offset = std::str::from_utf8(&value[..digits])
             .ok()
-            .and_then(|digits| digits.parse::<u32>().ok())
-        {
-            targets.push(offset);
-        }
+            .and_then(|digits| digits.parse::<u32>().ok());
+        targets.extend(offset);
     }
     targets
 }

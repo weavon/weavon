@@ -455,3 +455,42 @@ fn hostile_xml_ends_with_a_limit() {
     );
     assert_eq!(status(large.as_bytes()), LIMIT);
 }
+
+#[test]
+fn large_or_aliased_huffman_dictionaries_are_limits() {
+    let phrases: u16 = 4096;
+    let aliased = Huff::cdic(
+        phrases.into(),
+        12,
+        &vec![2 * phrases; phrases.into()],
+        &Huff::plain_phrase(0x7FFF),
+    );
+    assert_eq!(status(&huffman_book(&[aliased])), LIMIT);
+    let records = 100;
+    let pair = [Huff::plain_phrase(0x7FFF), Huff::plain_phrase(0x7FFF)].concat();
+    let wide = Huff::cdic(2 * records, 1, &[4, 4 + 2 + 0x7FFF], &pair);
+    assert_eq!(status(&huffman_book(&vec![wide; records as usize])), LIMIT);
+}
+
+#[test]
+fn index_numbers_past_32_bits_are_malformed() {
+    let position = kf8_book_with(|skeletons, _| skeletons[0].numbers[1] |= 1 << 32);
+    assert_eq!(status(&position), MALFORMED);
+    let length = kf8_book_with(|_, fragments| fragments[0].numbers[4] |= 1 << 32);
+    assert_eq!(status(&length), MALFORMED);
+}
+
+#[test]
+fn filepos_with_spaces_around_the_equals_sign_has_its_anchor() {
+    let original = MOBI_HTML
+        .find("<h2>")
+        .expect("the book has a second chapter");
+    let spaced = MOBI_HTML.replace("filepos=0000000000", "filepos = \"0000000000\"");
+    let target = spaced.find("<h2>").expect("the book has a second chapter");
+    let html = spaced.replace("0000000000", &format!("{target:010}"));
+    let book = mobi_book_with(html.as_bytes(), Packing::None, |_| {});
+    assert_eq!(
+        convert(&book),
+        mobi_outline().replace(&format!("filepos{original}"), &format!("filepos{target}"))
+    );
+}

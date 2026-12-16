@@ -1,12 +1,13 @@
 use weavon_plugin_sdk::Failure;
 
 use crate::palm::{be_u16, be_u32};
-use crate::{MAX_DEPTH, MAX_TEXT_BYTES};
+use crate::{MAX_DEPTH, MAX_DICTIONARY_BYTES};
 
 const HUFF: &[u8; 8] = b"HUFF\0\0\0\x18";
 const CDIC: &[u8; 8] = b"CDIC\0\0\0\x10";
 const CDIC_HEADER: usize = 16;
 const MAX_PHRASE_BITS: u32 = 16;
+const PHRASE_ENTRY_BYTES: usize = 16;
 
 #[derive(Debug, Clone, Copy, Default)]
 struct Lookup {
@@ -27,7 +28,7 @@ pub(crate) struct Huffman {
     min_code: [u64; 33],
     max_code: [u64; 33],
     phrases: Vec<Phrase>,
-    unpacked: u64,
+    dictionary_bytes: usize,
 }
 
 fn shifted(value: u32, length: u32) -> u64 {
@@ -35,7 +36,7 @@ fn shifted(value: u32, length: u32) -> u64 {
 }
 
 impl Huffman {
-    pub(crate) fn load(huff: &[u8], cdics: &[Vec<u8>]) -> Result<Self, Failure> {
+    pub(crate) fn new(huff: &[u8]) -> Result<Self, Failure> {
         if !huff.starts_with(HUFF) {
             return Err(Failure::Malformed);
         }
@@ -66,17 +67,49 @@ impl Huffman {
             min_code[length as usize] = shifted(low, length);
             max_code[length as usize] = shifted(high, length) + (1 << (32 - length)) - 1;
         }
-        let mut phrases = Vec::new();
-        for cdic in cdics {
-            read_cdic(cdic, &mut phrases)?;
-        }
         Ok(Huffman {
             lookup,
             min_code,
             max_code,
-            phrases,
-            unpacked: 0,
+            phrases: Vec::new(),
+            dictionary_bytes: 0,
         })
+    }
+
+    /// Counts `bytes` of the dictionary, before the dictionary keeps them.
+    fn charge(&mut self, bytes: usize) -> Result<(), Failure> {
+        self.dictionary_bytes = self
+            .dictionary_bytes
+            .checked_add(bytes)
+            .filter(|total| *total <= MAX_DICTIONARY_BYTES)
+            .ok_or(Failure::Limit)?;
+        Ok(())
+    }
+
+    pub(crate) fn read_cdic(&mut self, cdic: &[u8]) -> Result<(), Failure> {
+        if !cdic.starts_with(CDIC) {
+            return Err(Failure::Malformed);
+        }
+        let total = be_u32(cdic, 8).ok_or(Failure::Malformed)? as usize;
+        let bits = be_u32(cdic, 12).ok_or(Failure::Malformed)?;
+        if bits > MAX_PHRASE_BITS {
+            return Err(Failure::Malformed);
+        }
+        let count = (1usize << bits).min(total.saturating_sub(self.phrases.len()));
+        for number in 0..count {
+            let offset = be_u16(cdic, CDIC_HEADER + 2 * number).ok_or(Failure::Malformed)?;
+            let at = CDIC_HEADER + usize::from(offset);
+            let header = be_u16(cdic, at).ok_or(Failure::Malformed)?;
+            let len = usize::from(header & 0x7FFF);
+            let bytes = cdic.get(at + 2..at + 2 + len).ok_or(Failure::Malformed)?;
+            self.charge(PHRASE_ENTRY_BYTES + len)?;
+            self.phrases.push(if header & 0x8000 != 0 {
+                Phrase::Plain(bytes.to_vec())
+            } else {
+                Phrase::Packed(bytes.to_vec())
+            });
+        }
+        Ok(())
     }
 
     pub(crate) fn unpack(&mut self, data: &[u8], cap: usize) -> Result<Vec<u8>, Failure> {
@@ -131,7 +164,8 @@ impl Huffman {
                 return Ok(());
             }
             let index = max_code.checked_sub(code).ok_or(Failure::Malformed)? >> (32 - length);
-            self.phrase(index as usize, cap, depth, out)?;
+            let index = usize::try_from(index).map_err(|_| Failure::Malformed)?;
+            self.phrase(index, cap, depth, out)?;
         }
     }
 
@@ -149,13 +183,12 @@ impl Huffman {
             Phrase::Packed(packed) => {
                 let mut bytes = Vec::new();
                 self.unpack_into(&packed, cap, depth + 1, &mut bytes)?;
-                self.unpacked += bytes.len() as u64;
-                if self.unpacked > MAX_TEXT_BYTES {
-                    return Err(Failure::Limit);
-                }
                 bytes
             }
         };
+        if depth > 0 {
+            self.charge(plain.len())?;
+        }
         out.extend_from_slice(&plain);
         if let Some(slot) = self.phrases.get_mut(index) {
             *slot = Phrase::Plain(plain);
@@ -165,32 +198,4 @@ impl Huffman {
         }
         Ok(())
     }
-}
-
-fn read_cdic(cdic: &[u8], phrases: &mut Vec<Phrase>) -> Result<(), Failure> {
-    if !cdic.starts_with(CDIC) {
-        return Err(Failure::Malformed);
-    }
-    let total = be_u32(cdic, 8).ok_or(Failure::Malformed)? as usize;
-    let bits = be_u32(cdic, 12).ok_or(Failure::Malformed)?;
-    if bits > MAX_PHRASE_BITS {
-        return Err(Failure::Malformed);
-    }
-    let count = (1usize << bits).min(total.saturating_sub(phrases.len()));
-    for number in 0..count {
-        let offset = be_u16(cdic, CDIC_HEADER + 2 * number).ok_or(Failure::Malformed)?;
-        let at = CDIC_HEADER + usize::from(offset);
-        let header = be_u16(cdic, at).ok_or(Failure::Malformed)?;
-        let len = usize::from(header & 0x7FFF);
-        let bytes = cdic
-            .get(at + 2..at + 2 + len)
-            .ok_or(Failure::Malformed)?
-            .to_vec();
-        phrases.push(if header & 0x8000 != 0 {
-            Phrase::Plain(bytes)
-        } else {
-            Phrase::Packed(bytes)
-        });
-    }
-    Ok(())
 }

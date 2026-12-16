@@ -56,6 +56,10 @@ fn number(bytes: &[u8], at: &mut usize) -> Result<u64, Failure> {
     Err(Failure::Malformed)
 }
 
+fn size(value: u64) -> Result<usize, Failure> {
+    usize::try_from(value).map_err(|_| Failure::Malformed)
+}
+
 fn tag_table(header: &[u8]) -> Result<(usize, Vec<TagSpec>), Failure> {
     let start = be_u32(header, 4).ok_or(Failure::Malformed)? as usize;
     let tagx = header.get(start..).ok_or(Failure::Malformed)?;
@@ -116,7 +120,7 @@ fn entry(bytes: &[u8], control: usize, specs: &[TagSpec]) -> Result<Entry, Failu
                 }
             }
             Count::Bytes(len) => {
-                let end = at.checked_add(len as usize).ok_or(Failure::Malformed)?;
+                let end = at.checked_add(size(len)?).ok_or(Failure::Malformed)?;
                 while at < end {
                     values.push(number(bytes, &mut at)?);
                 }
@@ -176,7 +180,7 @@ pub(crate) fn read_index(db: &PalmDb<'_>, first: usize) -> Result<Vec<Entry>, Fa
 
 fn position_and_length(entry: &Entry) -> Result<(usize, usize), Failure> {
     match entry.values(POSITION_AND_LENGTH) {
-        Some([position, len, ..]) => Ok((*position as usize, *len as usize)),
+        Some([position, len, ..]) => Ok((size(*position)?, size(*len)?)),
         _ => Err(Failure::Malformed),
     }
 }

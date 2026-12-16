@@ -265,6 +265,26 @@ impl Huff {
         bits.bytes
     }
 
+    /// A CDIC record of `total` phrases in all, with an entry of each offset
+    /// in `offsets` and then the phrase bytes `data`.
+    pub(crate) fn cdic(total: u32, bits: u32, offsets: &[u16], data: &[u8]) -> Vec<u8> {
+        let mut record = b"CDIC\0\0\0\x10".to_vec();
+        record.extend_from_slice(&total.to_be_bytes());
+        record.extend_from_slice(&bits.to_be_bytes());
+        for offset in offsets {
+            record.extend_from_slice(&offset.to_be_bytes());
+        }
+        record.extend_from_slice(data);
+        record
+    }
+
+    /// A plain phrase of `len` bytes, with its header.
+    pub(crate) fn plain_phrase(len: u16) -> Vec<u8> {
+        let mut phrase = (len | 0x8000).to_be_bytes().to_vec();
+        phrase.resize(2 + usize::from(len), b'x');
+        phrase
+    }
+
     pub(crate) fn pack(text: &[u8]) -> Vec<u8> {
         let mut bits = Bits {
             bytes: Vec::new(),
@@ -496,6 +516,25 @@ pub(crate) fn mobi_book(packing: Packing) -> Vec<u8> {
     mobi_book_with(mobi_html().as_bytes(), packing, |_| {})
 }
 
+/// A MOBI book with HUFF compression whose CDIC records are `cdics`.
+pub(crate) fn huffman_book(cdics: &[Vec<u8>]) -> Vec<u8> {
+    let html = b"<p>x</p>";
+    let texts = text_records(html, 64, Packing::Huffman);
+    let mut header = Header::new(6);
+    header.compression = Packing::Huffman.code();
+    header.text_length = html.len() as u32;
+    header.record_count = texts.len() as u16;
+    header.extra_flags = EXTRA_FLAGS;
+    header.first_non_book = texts.len() as u32 + 1;
+    let mut records = vec![Vec::new()];
+    records.extend(texts);
+    header.huff = (records.len() as u32, cdics.len() as u32 + 1);
+    records.push(Huff::records(false).swap_remove(0));
+    records.extend(cdics.iter().cloned());
+    records[0] = header.record();
+    palmdb("Hostile", b"BOOKMOBI", &records)
+}
+
 pub(crate) fn mobi_of_record(packing: Packing, record: &[u8], text_length: u32) -> Vec<u8> {
     let mut header = Header::new(6);
     header.compression = packing.code();
@@ -553,6 +592,13 @@ fn one_group_of_each(tags: &[(u8, u8, u8)]) -> u8 {
 }
 
 pub(crate) fn kf8_records(packing: Packing) -> Vec<Vec<u8>> {
+    kf8_records_with(packing, |_, _| {})
+}
+
+pub(crate) fn kf8_records_with(
+    packing: Packing,
+    change: impl FnOnce(&mut [IndexEntry], &mut [IndexEntry]),
+) -> Vec<Vec<u8>> {
     let mut text = Vec::new();
     let mut skeletons = Vec::new();
     let mut fragments = Vec::new();
@@ -588,6 +634,7 @@ pub(crate) fn kf8_records(packing: Packing) -> Vec<Vec<u8>> {
             text.extend_from_slice(piece.as_bytes());
         }
     }
+    change(&mut skeletons, &mut fragments);
     let flow = text.len();
     text.extend_from_slice(KF8_STYLE.as_bytes());
     let texts = text_records(&text, 64, packing);
@@ -617,6 +664,14 @@ pub(crate) fn kf8_records(packing: Packing) -> Vec<Vec<u8>> {
 
 pub(crate) fn kf8_book(packing: Packing) -> Vec<u8> {
     palmdb("Long_Night", b"BOOKMOBI", &kf8_records(packing))
+}
+
+pub(crate) fn kf8_book_with(change: impl FnOnce(&mut [IndexEntry], &mut [IndexEntry])) -> Vec<u8> {
+    palmdb(
+        "Long_Night",
+        b"BOOKMOBI",
+        &kf8_records_with(Packing::None, change),
+    )
 }
 
 pub(crate) fn combined_book() -> Vec<u8> {

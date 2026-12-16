@@ -309,3 +309,30 @@ fn book_of_ten_thousand_words_fits_the_restricted_fuel() {
     );
     assert!(fuel < PluginLimits::restricted().max_fuel, "{fuel}");
 }
+
+#[test]
+fn large_or_aliased_huffman_dictionaries_are_limits() {
+    let phrases: u16 = 4096;
+    let aliased = Huff::cdic(
+        phrases.into(),
+        12,
+        &vec![2 * phrases; phrases.into()],
+        &Huff::plain_phrase(0x7FFF),
+    );
+    assert_eq!(returned(&huffman_book(&[aliased])), LIMIT);
+    let records = 100;
+    let pair = [Huff::plain_phrase(0x7FFF), Huff::plain_phrase(0x7FFF)].concat();
+    let wide = Huff::cdic(2 * records, 1, &[4, 4 + 2 + 0x7FFF], &pair);
+    assert_eq!(
+        returned(&huffman_book(&vec![wide; records as usize])),
+        LIMIT
+    );
+}
+
+#[test]
+fn index_numbers_past_32_bits_are_malformed() {
+    let position = kf8_book_with(|skeletons, _| skeletons[0].numbers[1] |= 1 << 32);
+    assert_eq!(returned(&position), MALFORMED);
+    let length = kf8_book_with(|_, fragments| fragments[0].numbers[4] |= 1 << 32);
+    assert_eq!(returned(&length), MALFORMED);
+}
