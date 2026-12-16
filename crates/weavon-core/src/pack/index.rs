@@ -171,30 +171,35 @@ impl PackIndex {
     fn parse(bytes: &[u8]) -> Result<PackIndex, String> {
         let tape = fields::parse(bytes, bytes.len().max(1))?;
         let object = Object::new(tape.root(), "The index")?;
-        let keys = object
-            .array("keys")?
-            .map(parse_key)
-            .collect::<Result<Vec<_>, _>>()?;
+        let mut keys = Vec::new();
+        for item in object.array("keys")? {
+            keys.push(parse_key(item)?);
+        }
         if let Some(key_id) = first_repeat(keys.iter().map(|key| key.key_id.as_str()).collect()) {
             return Err(format!("The key_id {key_id:?} occurs two times."));
         }
-        let packs = object
-            .array("packs")?
-            .map(parse_pack)
-            .collect::<Result<Vec<_>, _>>()?;
+        let mut packs = Vec::new();
+        for item in object.array("packs")? {
+            packs.push(parse_pack(item)?);
+        }
         if let Some(name) = first_repeat(packs.iter().map(|pack| pack.name.as_str()).collect()) {
             return Err(format!("The pack name {name:?} occurs two times."));
         }
-        let revoked_keys = object
-            .array("revoked_keys")?
-            .map(|item| item.as_str().map(str::to_owned))
-            .collect::<Option<_>>()
-            .ok_or("Each item of revoked_keys must be a string.")?;
-        let revoked_packs = object
-            .array("revoked_packs")?
-            .map(|item| item.as_str().and_then(|text| text.parse().ok()))
-            .collect::<Option<_>>()
-            .ok_or("Each item of revoked_packs must be 64 lowercase hexadecimal digits.")?;
+        let mut revoked_keys = Vec::new();
+        for item in object.array("revoked_keys")? {
+            let key_id = item
+                .as_str()
+                .ok_or("Each item of revoked_keys must be a string.")?;
+            revoked_keys.push(key_id.to_owned());
+        }
+        let mut revoked_packs = Vec::new();
+        for item in object.array("revoked_packs")? {
+            let digest = item
+                .as_str()
+                .and_then(|text| text.parse().ok())
+                .ok_or("Each item of revoked_packs must be 64 lowercase hexadecimal digits.")?;
+            revoked_packs.push(digest);
+        }
         Ok(PackIndex {
             sequence: object.u64("sequence")?,
             keys,
