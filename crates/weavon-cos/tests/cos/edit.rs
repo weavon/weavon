@@ -271,6 +271,30 @@ fn a_file_with_no_info_gets_a_new_info_dictionary() {
 }
 
 #[test]
+fn an_info_reference_to_an_old_generation_gets_a_new_object() {
+    let mut pdf = Pdf::new();
+    pdf.object(1, "<</Type /Catalog /Pages 2 0 R>>")
+        .object(2, "<</Type /Pages /Kids [3 1 R] /Count 1>>")
+        .object_bytes(3, 1, b"<</Type /Page /Parent 2 0 R /Contents 4 0 R>>")
+        .stream(4, "", b"(live page) Tj");
+    pdf.xref_table("/Root 1 0 R /Info 3 0 R");
+    let out = edited(&pdf.bytes, &|doc, out| {
+        set_info(doc, &[(InfoKey::Title, Some("new"))], out)
+    });
+    let source = SliceSource(out.as_slice());
+    let doc = CosDoc::open(&source, no_repair()).unwrap();
+    assert_eq!(all_contents(&doc), [b"(live page) Tj"]);
+    assert_ne!(doc.info().unwrap().num, 3);
+    assert_eq!(
+        info(&out),
+        [(
+            b"Title".to_vec(),
+            Object::String(PdfString::literal(b"new".to_vec()))
+        )]
+    );
+}
+
+#[test]
 fn a_cancelled_token_stops_each_page_edit_before_any_output() {
     let bytes = three_pages();
     let source = SliceSource(bytes.as_slice());
