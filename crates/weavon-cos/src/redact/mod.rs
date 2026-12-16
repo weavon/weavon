@@ -1,5 +1,6 @@
 mod pattern;
 mod rewrite;
+mod structure;
 mod verify;
 mod walk;
 
@@ -24,6 +25,7 @@ use crate::pages::Page;
 use crate::text::{self, text_string};
 use pattern::Pattern;
 use rewrite::{Redactor, encoded};
+use structure::{Removed, redact_structure};
 
 /// What [`redact_pdf`] removes.
 #[derive(Debug, Clone, PartialEq)]
@@ -82,6 +84,8 @@ pub struct RedactStats {
     pub images: u64,
     /// The paths that left a content stream, or became a clip only.
     pub paths: u64,
+    /// The shadings that left a content stream.
+    pub shadings: u64,
     /// The annotations that left a page.
     pub annotations: u64,
     /// The strings that lost text.
@@ -118,14 +122,23 @@ pub(crate) fn is_image(dict: &Dict) -> bool {
 ///
 /// A text target removes the glyphs of each match from the content of
 /// each page, of each form XObject and of each annotation appearance. The
-/// next glyphs keep their places. It also removes the text from each
-/// string, such as the document information, an outline title or an
-/// annotation `/Contents`, from the XMP metadata, and it empties each other
-/// stream that holds the text. A region target removes each glyph, path,
-/// image and annotation that the rectangle overlaps. A page with a removed
-/// area gets a box of [`RedactOptions::fill`], and the page thumbnail
-/// goes. A stream that the redaction cannot decode stays, and
-/// [`RedactStats::unchecked`] counts it.
+/// next glyphs keep their places. Content that holds the text in other
+/// bytes, such as in a comment, gets new bytes from its operations. A text
+/// target also removes the text from each string, such as the document
+/// information, an outline title or an annotation `/Contents`, from the
+/// XMP metadata, and it empties each other stream that holds the text. A
+/// region target removes each glyph, path, image, shading and annotation
+/// that the rectangle overlaps. A page with a removed area gets a box of
+/// [`RedactOptions::fill`], and the page thumbnail goes.
+///
+/// The resources of a changed page or form keep only the XObjects and the
+/// shadings that its content draws, so a removed image and the form that a
+/// redacted copy replaces leave the file. The replacement text, the
+/// alternate description and the expansion of marked content that lost
+/// glyphs go, in the content, in its property list and in the structure
+/// tree, with the structure elements above it. The structure tree loses
+/// each reference to a removed annotation. A stream that the redaction
+/// cannot decode stays, and [`RedactStats::unchecked`] counts it.
 ///
 /// # Errors
 ///
@@ -134,11 +147,12 @@ pub(crate) fn is_image(dict: &Dict) -> bool {
 /// character that Helvetica cannot show. [`CosError::Page`] for
 /// a region on a page that the document does not have, and for a page
 /// whose content cannot be decoded, because its text cannot be removed.
-/// [`CosError::Limit`] when a form XObject nests deeper than
-/// [`CosLimits::max_depth`](crate::CosLimits::max_depth), when the content
-/// streams of a page pass
+/// [`CosError::Limit`] when a form XObject or the structure tree nests
+/// deeper than [`CosLimits::max_depth`](crate::CosLimits::max_depth), when
+/// the content streams of a page pass
 /// [`CosLimits::max_decoded_len`](crate::CosLimits::max_decoded_len)
-/// together, or when the new file passes a limit, with no output. The errors of a read of an object.
+/// together, or when the new file passes a limit, with no output. The
+/// errors of a read of an object.
 pub fn redact_pdf(
     doc: &CosDoc<'_>,
     targets: &[RedactTarget],
@@ -193,7 +207,6 @@ pub fn redact_pdf(
         patterns: &patterns,
         options,
         label,
-        written: BTreeSet::new(),
         removed: BTreeSet::new(),
         stats: RedactStats::default(),
     };
@@ -213,6 +226,12 @@ pub fn redact_pdf(
             prune_field_tree(&mut overlay, tree, &widgets)?;
         }
     }
+    let removed = Removed {
+        annotations: &run.removed,
+        spans: &run.redactor.lost,
+        copies: &run.redactor.copies,
+    };
+    run.stats.strings += redact_structure(&mut overlay, &removed)?;
     if !patterns.is_empty() {
         run.sweep(&mut overlay)?;
     }
@@ -227,6 +246,7 @@ pub fn redact_pdf(
         glyphs: found.glyphs,
         images: found.images,
         paths: found.paths,
+        shadings: found.shadings,
         strings: found.strings + run.stats.strings,
         ..run.stats
     })
@@ -237,7 +257,6 @@ struct Run<'r> {
     patterns: &'r [Pattern],
     options: &'r RedactOptions,
     label: Option<Vec<u8>>,
-    written: BTreeSet<ObjRef>,
     removed: BTreeSet<ObjRef>,
     stats: RedactStats,
 }
@@ -251,7 +270,7 @@ impl Run<'_> {
         regions: &[Bounds],
     ) -> Result<()> {
         overlay.limits().check()?;
-        self.redactor.next_page();
+        self.redactor.next_page(page.r);
         let mut dict = match overlay.changed(page.r) {
             Some(Node::Object(Object::Dict(dict))) => dict.clone(),
             _ => page.dict.clone(),
@@ -267,6 +286,7 @@ impl Run<'_> {
             join_content(&mut data, &part, overlay.limits())?;
         }
         let items = skip_damage(content::parse(&data, overlay.limits()))?.ok_or_else(refuse)?;
+        let stale = self.redactor.holds_pattern(&data);
         let value = dict
             .get(b"Resources")
             .or_else(|| page.inherited(b"Resources"));
@@ -274,9 +294,9 @@ impl Run<'_> {
         let outcome = self
             .redactor
             .redact(overlay, items, resources, Matrix::IDENTITY, regions)?;
-        if outcome.changed || !regions.is_empty() {
+        if outcome.changed || stale || !regions.is_empty() {
             let r = overlay.add(Node::Stream(encoded(Dict::new(), &outcome.items)?))?;
-            self.written.insert(r);
+            self.redactor.written.insert(r);
             dict.insert("Contents", Object::Ref(r));
             dict.insert("Resources", Object::Dict(outcome.resources));
         }
@@ -345,7 +365,7 @@ impl Run<'_> {
                 }
             }
             for r in streams {
-                if self.written.insert(r) {
+                if self.redactor.written.insert(r) {
                     self.redactor.appearance(overlay, r)?;
                 }
             }
@@ -434,7 +454,7 @@ impl Run<'_> {
                         stream.dict = clean;
                         changed = true;
                     }
-                    if !self.written.contains(&r)
+                    if !self.redactor.written.contains(&r)
                         && let Some(clean) = self.scrub_stream(overlay, &stream)?
                     {
                         stream = clean;

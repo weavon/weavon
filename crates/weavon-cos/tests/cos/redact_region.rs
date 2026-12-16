@@ -254,11 +254,12 @@ fn a_region_removes_a_shading_that_its_clip_puts_in_the_region() {
             ),
         ],
     );
-    let (out, _) = redacted(
+    let (out, stats) = redacted(
         &base,
         &[region(290.0, 290.0, 420.0, 420.0)],
         &RedactOptions::default(),
     );
+    assert_eq!(stats.shadings, 1, "{stats:?}");
     let content = page_content(&out);
     assert!(!content.contains("/Sh0 sh"), "{content}");
     assert!(content.contains("/Sh1 sh"), "{content}");

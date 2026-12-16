@@ -33,6 +33,9 @@ pub(crate) enum Mark {
     Image(Bounds),
     /// A form XObject with the matrix from its space to the page.
     Form { name: Name, r: ObjRef, ctm: Matrix },
+    /// An `sh` operation, with the box of its clip on the page. A shading
+    /// with no clip paints the whole page, so its box is not finite.
+    Shading(Bounds),
     /// A `BDC` operation and the glyphs before its `EMC`.
     Marked(Range<usize>),
 }
@@ -56,6 +59,8 @@ struct State {
     leading: f64,
     rise: f64,
     line_width: f64,
+    /// The box of the clipping path on the page, or `None` for no clip.
+    clip: Option<Bounds>,
 }
 
 struct Text {
@@ -84,6 +89,7 @@ pub(crate) fn walk(
             leading: 0.0,
             rise: 0.0,
             line_width: 1.0,
+            clip: None,
         },
         saved: Vec::new(),
         text: Text {
@@ -257,14 +263,21 @@ impl Walker<'_, '_, '_, '_> {
                     clip,
                 }) = self.path.take()
                 {
-                    let ctm = self.state.ctm.0;
-                    let scale = (ctm[0] * ctm[3] - ctm[1] * ctm[2]).abs().sqrt();
-                    let pad = self.state.line_width * scale / 2.0;
+                    if clip {
+                        let inside = self
+                            .state
+                            .clip
+                            .map_or(bounds, |old| old.intersection(bounds));
+                        self.state.clip = Some(inside);
+                    }
+                    let [a, b, c, d, _, _] = self.state.ctm.0;
+                    let half = self.state.line_width / 2.0;
+                    let (pad_x, pad_y) = (half * a.hypot(c), half * b.hypot(d));
                     let bounds = Bounds::new(
-                        bounds.x0 - pad,
-                        bounds.y0 - pad,
-                        bounds.x1 + pad,
-                        bounds.y1 + pad,
+                        bounds.x0 - pad_x,
+                        bounds.y0 - pad_y,
+                        bounds.x1 + pad_x,
+                        bounds.y1 + pad_y,
                     );
                     self.out.marks.insert(
                         index,
@@ -275,6 +288,16 @@ impl Walker<'_, '_, '_, '_> {
                         },
                     );
                 }
+            }
+            b"sh" => {
+                let everywhere = Bounds::new(
+                    f64::NEG_INFINITY,
+                    f64::NEG_INFINITY,
+                    f64::INFINITY,
+                    f64::INFINITY,
+                );
+                let bounds = self.state.clip.unwrap_or(everywhere);
+                self.out.marks.insert(index, Mark::Shading(bounds));
             }
             b"Do" => {
                 if let Some(Object::Name(name)) = operands.first() {
