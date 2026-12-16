@@ -77,10 +77,15 @@ pub(crate) fn write(
     if let Some(template) = &options.template {
         let vars = renderer.variables(doc, &meta, out.trim_end_matches('\n'))?;
         let max = usize::try_from(renderer.ctx.limits.max_input_size).unwrap_or(usize::MAX);
-        (template
-            .render_limited(&vars, max.saturating_mul(4), max)
-            .ok_or_else(|| crate::app_err("The roff template exceeds the output limit.")))
-        .map_err(Into::into)
+        let output = renderer.ctx.render_template_limited(
+            template,
+            &vars,
+            None,
+            max.saturating_mul(4),
+            max,
+        )?;
+        (output.ok_or_else(|| crate::app_err("The roff template exceeds the output limit.")))
+            .map_err(Into::into)
     } else {
         if format == Format::Man {
             out.truncate(out.trim_end_matches('\n').len());

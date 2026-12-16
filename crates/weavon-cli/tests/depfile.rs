@@ -11,6 +11,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+#[cfg(unix)]
+mod tool_path;
+
 const WEAVON: &str = env!("CARGO_BIN_EXE_weavon");
 
 static NEXT_ID: AtomicUsize = AtomicUsize::new(0);
@@ -752,11 +755,11 @@ fn an_external_pdf_engine_run_names_each_file_that_the_run_read() {
     fs::write(work.0.join("pic.png"), PIXEL_PNG).unwrap();
     work.write(
         "bin/weasyprint",
-        "#!/bin/sh\nfor last; do :; done\nprintf '%%PDF-1.4\\n' > \"$last\"\n",
+        &tool_path::sh_script("for last; do :; done\nprintf '%%PDF-1.4\\n' > \"$last\"\n"),
     );
     let engine = work.0.join("bin/weasyprint");
     fs::set_permissions(&engine, fs::Permissions::from_mode(0o755)).unwrap();
-    let path = format!("{}:/usr/bin:/bin", work.0.join("bin").display());
+    let path = tool_path::with_tools(&work.0.join("bin"), &[]);
     let output = work.run_in(
         &work.0,
         &[
@@ -817,7 +820,7 @@ fn a_file_that_a_lua_filter_reads_through_weavon_is_a_prerequisite() {
         "refs.bib",
         "@book{key, title={A}, author={B, C}, year={2000}}\n",
     );
-    work.write("pass.sh", "#!/bin/sh\ncat\n");
+    work.write("pass.sh", &tool_path::sh_script("cat\n"));
     fs::set_permissions(work.0.join("pass.sh"), fs::Permissions::from_mode(0o755)).unwrap();
     work.write(
         "run.lua",
@@ -852,10 +855,10 @@ fn a_filter_found_on_the_path_is_a_prerequisite() {
     use std::os::unix::fs::PermissionsExt as _;
     let work = Work::new("path-filter");
     work.write("doc.md", "# Doc\n");
-    work.write("bin/passthrough", "#!/bin/sh\ncat\n");
+    work.write("bin/passthrough", &tool_path::sh_script("cat\n"));
     let filter = work.0.join("bin/passthrough");
     fs::set_permissions(&filter, fs::Permissions::from_mode(0o755)).unwrap();
-    let path = format!("{}:/usr/bin:/bin", work.0.join("bin").display());
+    let path = tool_path::with_tools(&work.0.join("bin"), &["cat"]);
     let output = work.run_in(
         &work.0,
         &[

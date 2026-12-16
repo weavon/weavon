@@ -37,6 +37,8 @@ mod state;
 pub(crate) mod svg;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_group;
 mod theme;
 
 use std::collections::HashMap;
@@ -48,7 +50,7 @@ use weavon_core::{ByteSpan, Context, Diagnostic, FileId, FormatId, MediaItem, Re
 
 /// The version of the renderers. A change of the output changes this value,
 /// so old cache files do not match.
-pub const RENDERER_VERSION: &str = "weavon-diagrams-17";
+pub const RENDERER_VERSION: &str = "weavon-diagrams-20";
 
 /// The code block classes that name a diagram language.
 const CLASSES: &str = "mermaid dot graphviz d2 pikchr";

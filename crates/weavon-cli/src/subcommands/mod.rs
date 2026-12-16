@@ -73,7 +73,7 @@ pub enum Subcommand {
     Merge,
     /// `weavon audit`: the conversion loss and fidelity report.
     Audit,
-    /// `weavon check`: document font, glyph, and PDF compliance checks.
+    /// `weavon check`: the lint, audit, font, PDF and injection checks.
     Check,
     /// `weavon trust`: the trust record of a `weavon.yaml` file.
     Trust,
@@ -150,6 +150,12 @@ impl Subcommand {
         Self::ALL.into_iter().find(|command| command.name() == name)
     }
 
+    /// Returns the subcommand of a hidden old name (ADR 0001 rule 5) and the
+    /// option that the old name puts before its arguments.
+    pub fn from_alias(name: &str) -> Option<(Self, &'static str)> {
+        (name == "scan").then_some((Subcommand::Check, "--checks=injection"))
+    }
+
     pub(crate) fn usage(self) -> &'static str {
         use crate::cold_text as ct;
         match self {
@@ -172,8 +178,8 @@ impl Subcommand {
             Subcommand::Redact => ct::get(ct::USAGE_REDACT),
             Subcommand::GitSetup => ct::get(ct::USAGE_GIT_SETUP),
             Subcommand::Audit => ct::get(ct::USAGE_AUDIT),
-            Subcommand::Check => check::USAGE,
-            Subcommand::Trust => trust::USAGE,
+            Subcommand::Check => ct::local(ct::LOCAL_USAGE_CHECK),
+            Subcommand::Trust => ct::local(ct::LOCAL_USAGE_TRUST),
         }
     }
 }

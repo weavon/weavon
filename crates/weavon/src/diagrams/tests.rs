@@ -1,16 +1,16 @@
 use weavon_ast::{Attr, Block, Inline, Pandoc};
 use weavon_core::{Context, PureHost};
 
-use super::svg::LINE_HEIGHT;
+use super::svg::{FONT_SIZE, LINE_HEIGHT, text_width};
 use super::*;
 
-fn render(kind: &str, source: &str) -> String {
+pub(super) fn render(kind: &str, source: &str) -> String {
     render_diagram_svg(kind, source, &DiagramOptions::default())
         .unwrap_or_else(|message| panic!("{kind} failed: {message}"))
 }
 
 /// Checks the frame of an SVG document and that the tags are balanced.
-fn assert_svg(svg: &str) {
+pub(super) fn assert_svg(svg: &str) {
     assert!(
         svg.starts_with("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\""),
         "{svg}"
@@ -188,11 +188,15 @@ fn filled_rect(svg: &str, fill: &str) -> (usize, Rect) {
         .unwrap_or_else(|| panic!("no rectangle with{fill}\n{svg}"))
 }
 
-fn text_y(svg: &str, content: &str) -> f64 {
+fn text_number(svg: &str, content: &str, name: &str) -> f64 {
     svg.find(&format!(">{content}</text>"))
         .and_then(|end| svg[..end].rfind("<text").map(|start| &svg[start..end]))
-        .and_then(|tag| number_attr(tag, "y"))
-        .unwrap_or_else(|| panic!("no text {content}\n{svg}"))
+        .and_then(|tag| number_attr(tag, name))
+        .unwrap_or_else(|| panic!("no text {content} with {name}\n{svg}"))
+}
+
+fn text_y(svg: &str, content: &str) -> f64 {
+    text_number(svg, content, "y")
 }
 
 fn overlap(a: &Rect, b: &Rect) -> bool {
@@ -558,6 +562,40 @@ fn d2_container_direction_is_not_a_node() {
 }
 
 #[test]
+fn class_note_is_drawn_next_to_its_class() {
+    let svg = render(
+        "mermaid",
+        "classDiagram\n  class A\n  note for A \"a note\"\n",
+    );
+    assert_svg(&svg);
+    assert!(svg.contains(">a note<"), "{svg}");
+    assert!(svg.contains("#fff5ad"), "{svg}");
+    let early = render(
+        "mermaid",
+        "classDiagram\n  note for B \"early\"\n  class B\n",
+    );
+    assert_svg(&early);
+    assert!(early.contains(">early<"), "{early}");
+    let spaced = render("mermaid", "classDiagram\n  class A\n  note for\tA \"hi\"\n");
+    assert_svg(&spaced);
+    assert!(spaced.contains(">hi<"), "{spaced}");
+    let floating = render(
+        "mermaid",
+        "classDiagram\n  class A\n  note \"General note\"\n",
+    );
+    assert_svg(&floating);
+    assert!(floating.contains(">General note<"), "{floating}");
+    assert!(floating.contains(">A<"), "{floating}");
+    let err = render_diagram_svg(
+        "mermaid",
+        "classDiagram\n  class A\n  note A \"x\"\n",
+        &DiagramOptions::default(),
+    )
+    .unwrap_err();
+    assert!(err.contains("note"), "{err}");
+}
+
+#[test]
 fn titles_are_drawn_in_sequence_state_and_er() {
     for source in [
         "sequenceDiagram\n title My Title\n A->>B: hi\n",
@@ -641,6 +679,18 @@ fn size_limits_stop_large_diagrams() {
     assert!(error.contains("edge limit"), "{error}");
     let error = render_diagram_svg("d2", "a -> b\nc -> d", &options).unwrap_err();
     assert!(error.contains("node limit"), "{error}");
+    let error = render_diagram_svg(
+        "mermaid",
+        "stateDiagram-v2\nA\nnote right of A : 1\nnote left of A\n2\nend note\nnote right of A : 3",
+        &options,
+    )
+    .unwrap_err();
+    assert!(error.contains("edge limit"), "{error}");
+    for note in ["note for A \"x\"\n", "note \"x\"\n"] {
+        let source = format!("classDiagram\nclass A\n{}", note.repeat(10_000));
+        let error = render_diagram_svg("mermaid", &source, &DiagramOptions::default()).unwrap_err();
+        assert!(error.contains("node limit"), "{error}");
+    }
 }
 
 #[test]
@@ -842,53 +892,6 @@ fn a_cancelled_conversion_stops_the_step() {
 }
 
 #[test]
-fn an_edge_to_a_subgraph_links_the_group() {
-    let svg = render(
-        "mermaid",
-        "flowchart TD\n\
-         Hub[Hub]\n\
-         subgraph A [First group]\n\
-           A1 --> A2\n\
-         end\n\
-         subgraph B [Second group]\n\
-           B1\n\
-         end\n\
-         Hub --> A\n\
-         Hub --> B\n\
-         A2 --> Hub\n",
-    );
-    assert_svg(&svg);
-    for title in ["First group", "Second group"] {
-        assert!(svg.contains(title), "{title}: {svg}");
-    }
-    // The subgraph ids make no nodes of their own.
-    assert!(!svg.contains(">A<"), "{svg}");
-    assert!(!svg.contains(">B<"), "{svg}");
-}
-
-#[test]
-fn a_subgraph_id_wins_over_a_node_id() {
-    let svg = render(
-        "mermaid",
-        "flowchart TD\n  X[Before]\n  subgraph X [Named group]\n    A\n  end\n  X --> C\n",
-    );
-    assert_svg(&svg);
-    assert!(svg.contains("Named group"), "{svg}");
-    assert!(!svg.contains("Before"), "{svg}");
-}
-
-#[test]
-fn a_subgraph_is_named_before_it_is_declared() {
-    let svg = render(
-        "mermaid",
-        "flowchart TD\n  A --> Later\n  subgraph Later [Declared after]\n    B\n  end\n",
-    );
-    assert_svg(&svg);
-    assert!(svg.contains("Declared after"), "{svg}");
-    assert!(!svg.contains(">Later<"), "{svg}");
-}
-
-#[test]
 fn groups_take_nodes_that_were_defined_before() {
     let svg = render(
         "mermaid",
@@ -941,6 +944,10 @@ fn the_cache_accepts_each_drawing_and_refuses_unsafe_files() {
         (
             "mermaid",
             "sequenceDiagram\nactor A\nA->>B: hi\nB--xA: no\nA-)B: open\nNote over A,B: n\nalt x\nA->>A: self\nelse y\nB->>A: z\nend\nrect rgb(0,0,0)\nA->>B: r\nend",
+        ),
+        (
+            "mermaid",
+            "classDiagram\nA <|-- B\nnote for A \"<b>n</b>\"\nnote \"free\"",
         ),
         (
             "dot",
@@ -1109,6 +1116,11 @@ fn diagram_limits_stop_hostile_sources() {
     let notes = format!(
         "sequenceDiagram\nparticipant A\n{}",
         "Note over A: n\n".repeat(5_000)
+    );
+    fails("mermaid", &notes, "edge limit");
+    let notes = format!(
+        "stateDiagram-v2\nA\n{}",
+        "note right of A : x\n".repeat(10_000)
     );
     fails("mermaid", &notes, "edge limit");
     // Deeply nested and many frames.
@@ -1342,6 +1354,62 @@ erDiagram
 }
 
 #[test]
+fn er_attribute_comments_and_class_underline_are_drawn() {
+    let svg = render(
+        "mermaid",
+        "erDiagram\n    CUSTOMER {\n        string name PK \"unique key\"\n    }\n",
+    );
+    assert_svg(&svg);
+    assert!(svg.contains(">unique key<"), "{svg}");
+
+    let plain = render(
+        "mermaid",
+        "classDiagram\n    class A {\n        +x()\n    }\n",
+    );
+    let underlined = render(
+        "mermaid",
+        "classDiagram\n    class A {\n        +x()$\n    }\n",
+    );
+    assert_svg(&underlined);
+    assert!(underlined.contains(">+x()<"), "{underlined}");
+    assert!(
+        underlined.matches("<line ").count() > plain.matches("<line ").count(),
+        "{underlined}"
+    );
+}
+
+#[test]
+fn er_comment_without_a_key_column_stays_inside_the_entity_box() {
+    let svg = render(
+        "mermaid",
+        "erDiagram\n    CUSTOMER {\n        string email \"contact\"\n    }\n",
+    );
+    let (_, entity) = rect_tags(&svg)
+        .next()
+        .unwrap_or_else(|| panic!("no entity box\n{svg}"));
+    let left_padding = text_number(&svg, "string", "x") - entity.0;
+    let scale = text_number(&svg, "contact", "font-size") / FONT_SIZE;
+    let comment_end = text_number(&svg, "contact", "x") + text_width("contact") * scale;
+    let right_padding = entity.2 - comment_end;
+    assert!(
+        right_padding > left_padding - 0.5,
+        "right padding {right_padding}, left padding {left_padding}\n{svg}"
+    );
+}
+
+#[test]
+fn er_attribute_comment_obeys_the_label_limit() {
+    let source = format!(
+        "erDiagram\n    A {{\n        int id \"{}\"\n    }}\n",
+        "\u{200B}".repeat(250 * 1024 / 3)
+    );
+    let error = render_diagram_svg("mermaid", &source, &DiagramOptions::default())
+        .map(|svg| svg.len())
+        .unwrap_err();
+    assert!(error.contains("label limit"), "{error}");
+}
+
+#[test]
 fn class_diagram_draws_compartments_annotations_and_uml_relations() {
     let source = "\
 classDiagram
@@ -1440,6 +1508,196 @@ stateDiagram-v2
     )
     .unwrap_err();
     assert!(err.contains("closing '}'"), "{err}");
+}
+
+#[test]
+fn state_diagram_draws_choice_fork_and_composite_descriptions() {
+    let svg = render(
+        "mermaid",
+        "stateDiagram-v2\n\
+         [*] --> Check\n\
+         state Check <<choice>>\n\
+         Check --> Split\n\
+         state Split <<fork>>\n\
+         Split --> Left\n\
+         Split --> Right\n\
+         state Diff {\n\
+           A --> B\n\
+         }\n\
+         Diff : compared versions\n",
+    );
+    assert_svg(&svg);
+    assert!(svg.contains("<polygon "), "{svg}");
+    assert!(svg.contains("Diff: compared versions"), "{svg}");
+}
+
+#[test]
+fn state_notes_and_concurrent_regions_are_drawn() {
+    let svg = render(
+        "mermaid",
+        "stateDiagram-v2\n\
+         [*] --> A\n\
+         note right of A : inline note\n\
+         note left of A\n\
+           block note\n\
+         end note\n\
+         state Work {\n\
+           X --> Y\n\
+           --\n\
+           P --> Q\n\
+         }\n",
+    );
+    assert_svg(&svg);
+    assert!(svg.contains(">inline note<"), "{svg}");
+    assert!(svg.contains(">block note<"), "{svg}");
+    assert!(svg.contains("stroke-dasharray=\"4 4\""), "{svg}");
+}
+
+type Segment = ((f64, f64), (f64, f64));
+
+fn dividers(svg: &str) -> Vec<Segment> {
+    svg.split("<line")
+        .skip(1)
+        .filter_map(|part| {
+            let tag = &part[..part.find("/>")?];
+            if !tag.contains("stroke-dasharray=\"4 4\"") {
+                return None;
+            }
+            Some((
+                (number_attr(tag, "x1")?, number_attr(tag, "y1")?),
+                (number_attr(tag, "x2")?, number_attr(tag, "y2")?),
+            ))
+        })
+        .collect()
+}
+
+fn arrow_segments(svg: &str) -> Vec<Segment> {
+    let body = svg.split_once("</defs>").map_or(svg, |(_, body)| body);
+    let mut segments = Vec::new();
+    for part in body.split("<path d=\"").skip(1) {
+        let numbers: Vec<f64> = part[..part.find('"').unwrap_or(0)]
+            .split(['M', 'L', ' '])
+            .filter(|token| !token.is_empty())
+            .map(|token| token.parse().unwrap())
+            .collect();
+        let points: Vec<(f64, f64)> = numbers.chunks(2).map(|p| (p[0], p[1])).collect();
+        segments.extend(points.windows(2).map(|pair| (pair[0], pair[1])));
+    }
+    segments
+}
+
+fn text_point(svg: &str, content: &str) -> (f64, f64) {
+    let end = svg
+        .find(&format!(">{content}</text>"))
+        .unwrap_or_else(|| panic!("no text {content}\n{svg}"));
+    let start = svg[..end].rfind("<text").unwrap();
+    let tag = &svg[start..end];
+    (
+        number_attr(tag, "x").unwrap(),
+        number_attr(tag, "y").unwrap(),
+    )
+}
+
+fn side(segment: Segment, point: (f64, f64)) -> f64 {
+    let ((x1, y1), (x2, y2)) = segment;
+    ((x2 - x1) * (point.1 - y1) - (y2 - y1) * (point.0 - x1)).signum()
+}
+
+fn crosses(a: Segment, b: Segment) -> bool {
+    side(a, b.0) * side(a, b.1) <= 0.0 && side(b, a.0) * side(b, a.1) <= 0.0
+}
+
+#[test]
+fn state_concurrent_regions_are_apart_and_the_divider_crosses_no_arrow() {
+    for direction in ["TB", "BT", "LR", "RL"] {
+        let svg = render(
+            "mermaid",
+            &format!(
+                "stateDiagram-v2\n\
+                 direction {direction}\n\
+                 [*] --> Work\n\
+                 state Work {{\n\
+                   [*] --> X\n\
+                   X --> Y : go\n\
+                   Y --> [*]\n\
+                   --\n\
+                   [*] --> P\n\
+                   P --> Q : go\n\
+                   Q --> [*]\n\
+                 }}\n\
+                 Work --> [*]\n"
+            ),
+        );
+        assert_svg(&svg);
+        let [divider] = dividers(&svg)[..] else {
+            panic!("{direction}: one divider\n{svg}");
+        };
+        let first = side(divider, text_point(&svg, "X"));
+        let second = side(divider, text_point(&svg, "P"));
+        assert!(first != 0.0 && first == -second, "{direction}\n{svg}");
+        assert_eq!(side(divider, text_point(&svg, "Y")), first, "{direction}");
+        assert_eq!(side(divider, text_point(&svg, "Q")), second, "{direction}");
+        for arrow in arrow_segments(&svg) {
+            assert!(
+                !crosses(divider, arrow),
+                "{direction}: {arrow:?} crosses {divider:?}\n{svg}"
+            );
+        }
+        // The diagram and each region have their own start state (one
+        // circle) and end state (two circles).
+        assert_eq!(svg.matches("<circle ").count(), 3 * 3, "{direction}");
+    }
+}
+
+#[test]
+fn state_repeated_dividers_draw_one_line_and_many_regions_stop() {
+    let svg = render(
+        "mermaid",
+        &format!(
+            "stateDiagram-v2\nstate W {{\n--\nA\n{}B\n--\n}}\n",
+            "--\n".repeat(50_000)
+        ),
+    );
+    assert_svg(&svg);
+    assert_eq!(dividers(&svg).len(), 1, "{svg}");
+
+    let regions: Vec<String> = (0..=graph::MAX_GROUPS + 1)
+        .map(|i| format!("S{i}"))
+        .collect();
+    let error = render_diagram_svg(
+        "mermaid",
+        &format!(
+            "stateDiagram-v2\nstate W {{\n{}\n}}\n",
+            regions.join("\n--\n")
+        ),
+        &DiagramOptions::default(),
+    )
+    .unwrap_err();
+    assert!(error.contains("group limit"), "{error}");
+}
+
+#[test]
+fn state_note_over_skips_its_block() {
+    let svg = render(
+        "mermaid",
+        "stateDiagram-v2\n A\n note over A\n body\n end note\n",
+    );
+    assert_svg(&svg);
+    assert!(svg.contains(">A<"), "{svg}");
+    assert!(!svg.contains("body"), "{svg}");
+}
+
+#[test]
+fn state_choice_on_a_composite_keeps_its_children() {
+    let svg = render(
+        "mermaid",
+        "stateDiagram-v2\n state S {\n A --> B\n }\n state S <<choice>>\n",
+    );
+    assert_svg(&svg);
+    for expected in [">S<", ">A<", ">B<"] {
+        assert!(svg.contains(expected), "{expected}: {svg}");
+    }
+    assert!(!svg.contains("<polygon "), "{svg}");
 }
 
 #[test]

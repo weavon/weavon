@@ -2,10 +2,13 @@ use weavon_archive::media::{base64_decode, base64_encode};
 use weavon_archive::zip::{Archive, ArchiveLimits, ArchiveWriter};
 use weavon_ast::{Attr, Block, Inline, MathType, MetaValue, Pandoc, Target};
 use weavon_core::{
-    Context, Error, LogMessage, MediaItem, PureHost, ReaderOptions, Result, Sources, WriterOptions,
+    CancelToken, Context, Error, LogMessage, MediaItem, PureHost, ReaderOptions, Result, Sources,
+    WriterOptions,
 };
 
-use super::package::{MANIFEST_FILE, MIME, write_fodt, write_odt, zip_error};
+use super::package::{
+    MANIFEST_FILE, MIME, Resources, write_fodt, write_odt, write_package, zip_error,
+};
 use crate::ns::{self, OFFICE, STYLE};
 
 #[test]
@@ -957,5 +960,42 @@ fn empty_span_with_an_id_is_a_point_bookmark() -> Result<()> {
         )
     );
     assert!(!xml.contains(r#"<text:bookmark-start text:name="x" />"#));
+    Ok(())
+}
+
+#[test]
+fn a_cancel_stops_the_package_in_the_zip_writer() -> Result<()> {
+    let picture: Vec<u8> = (0u32..)
+        .flat_map(|n| format!("<p>{n}</p>").into_bytes())
+        .take(5 << 19)
+        .collect();
+    let package = |context: &Context| {
+        let mut resources = Resources::default();
+        resources.add(
+            "Pictures/large.svg".into(),
+            "image/svg+xml",
+            picture.clone(),
+        );
+        write_package(resources, "<manifest/>", 0, context).map_err(Error::from)
+    };
+    let mut expected = ArchiveWriter::new();
+    expected
+        .write_stored_with_time("mimetype", MIME.as_bytes(), Some(0))
+        .map_err(zip_error)?;
+    for (name, bytes) in [
+        ("meta.xml", &b""[..]),
+        (MANIFEST_FILE, b"<manifest/>"),
+        ("Pictures/large.svg", &picture),
+    ] {
+        expected
+            .write_deflated_with_time(name, bytes, Some(0))
+            .map_err(zip_error)?;
+    }
+    let mut context = Context::pure();
+    let token = CancelToken::new();
+    context.set_cancel_token(Some(token.clone()));
+    assert!(package(&context)? == expected.finish().map_err(zip_error)?);
+    token.cancel();
+    assert_eq!(package(&context).err(), Some(Error::Cancelled));
     Ok(())
 }

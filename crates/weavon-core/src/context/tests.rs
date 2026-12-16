@@ -662,7 +662,9 @@ fn restricted_limits_without_an_xml_limit_get_the_restricted_xml_limit() {
         context.conversion_limits().max_xml_memory,
         ConversionLimits::restricted().max_xml_memory
     );
+    assert!(context.limits.is_restricted());
     context.limits.max_input_size = Limits::default().max_input_size;
+    assert!(!context.limits.is_restricted());
     assert_eq!(
         context.conversion_limits().max_xml_memory,
         ConversionLimits::default().max_xml_memory
@@ -1818,6 +1820,66 @@ fn canonical_windows_paths_lose_the_verbatim_prefix_only_when_the_plain_form_is_
     }
     let long = format!(r"\\?\C:\{}", "a".repeat(300));
     assert_eq!(plain(&long), None);
+}
+
+#[test]
+fn a_cancel_token_stops_the_template_renders() {
+    let source = "$for(list)$$it$\n$endfor$$body$";
+    let template =
+        weavon_templates::Template::compile("t", source, 16, &mut |_| Err::<String, ()>(()))
+            .expect("the template compiles");
+    let mut fields = weavon_templates::Context::new();
+    fields.insert(
+        "list",
+        weavon_templates::Val::List(vec!["a".into(), "b".into()]),
+    );
+    let mut whole = fields.clone();
+    whole.insert("body", weavon_layout::literal("c"));
+    let mut context = Context::pure();
+    let token = crate::CancelToken::new();
+    context.set_cancel_token(Some(token.clone()));
+    let render = |context: &Context, output_bytes| {
+        context.render_template_limited(&template, &whole, None, 1 << 20, output_bytes)
+    };
+    assert_eq!(render(&context, 64), Ok(Some("a\nb\nc".to_owned())));
+    assert_eq!(render(&context, 2), Ok(None));
+    assert!(
+        context
+            .template_body(&template, &mut fields, None)
+            .is_some()
+    );
+    token.cancel();
+    assert_eq!(render(&context, 64), Err(Error::Cancelled));
+    assert!(
+        context
+            .template_body(&template, &mut fields, None)
+            .is_none()
+    );
+}
+
+#[test]
+fn the_layout_stop_follows_the_cancel_token() {
+    use weavon_layout::{Parts, literal, space};
+    let mut context = Context::pure();
+    assert!(context.layout_stop().is_none());
+    let token = crate::CancelToken::new();
+    context.set_cancel_token(Some(token.clone()));
+    let stop = || context.layout_stop().expect("a token gives a stop");
+    assert!(!stop().step());
+    let template =
+        weavon_templates::Template::compile("t", "<$body$>", 16, &mut |_| Err::<String, ()>(()))
+            .expect("the template compiles");
+    let mut fields = weavon_templates::Context::new();
+    let mut body = context
+        .template_body(&template, &mut fields, Some(40))
+        .expect("the template has one body");
+    body.push(literal("before"));
+    token.cancel();
+    assert!(stop().step());
+    for i in 0..4_000 {
+        body.push(literal(format!("w{i}")) + space());
+    }
+    assert_eq!(context.finish_template_body(body), Err(Error::Cancelled));
 }
 
 #[test]

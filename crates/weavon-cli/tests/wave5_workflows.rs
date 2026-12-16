@@ -296,8 +296,12 @@ fn git_setup_is_idempotent_and_preserves_existing_hook() {
     assert!(w.git(&["init", "--quiet"]).status.success());
     w.put(".gitattributes", "*.png binary\n*.xlsx diff=weavon\n");
     let hook = ".git/hooks/pre-commit";
-    let original = "#!/bin/sh\nprintf 'Original hook ran\\n'\nexit 0\n";
-    w.put(hook, original);
+    let body = "printf 'Original hook ran\\n'\nexit 0\n";
+    #[cfg(unix)]
+    let original = tool_path::sh_script(body);
+    #[cfg(not(unix))]
+    let original = body.to_owned();
+    w.put(hook, &original);
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
