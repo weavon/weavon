@@ -13,7 +13,10 @@ impl Encoding {
                 Ok(text) => Cow::Borrowed(text),
                 Err(_) => String::from_utf8_lossy(bytes),
             },
-            Encoding::Cp1252 => Cow::Owned(cp1252(bytes)),
+            Encoding::Cp1252 => match std::str::from_utf8(bytes) {
+                Ok(text) if text.is_ascii() => Cow::Borrowed(text),
+                _ => Cow::Owned(cp1252(bytes)),
+            },
         }
     }
 }

@@ -1,43 +1,59 @@
 use std::io::Write;
 
-use weavon_ast::json::value_to_json;
+use weavon_ast::json::ToJson;
 use weavon_ast::{API_VERSION, Block, Inline, Meta, MetaValue};
 use weavon_plugin_sdk::Failure;
 
+/// Writes the JSON document one block at a time. `json` keeps its capacity
+/// from one block to the next.
 pub(crate) struct DocumentWriter<'a> {
     out: &'a mut dyn Write,
+    json: Vec<u8>,
     needs_comma: bool,
+}
+
+/// Appends the JSON of `value` to `json`. `weavon_ast` exports `ToJson`
+/// but not its supertrait, and only a generic bound makes the `encode`
+/// method of that supertrait available.
+fn encode<T: ToJson + ?Sized>(value: &T, json: &mut Vec<u8>) {
+    value.encode(json);
 }
 
 impl<'a> DocumentWriter<'a> {
     pub(crate) fn start(out: &'a mut dyn Write, meta: &Meta) -> Result<Self, Failure> {
         let [major, minor, patch, build] = API_VERSION;
-        let head = format!(
-            "{{\"pandoc-api-version\":[{major},{minor},{patch},{build}],\"meta\":{},\"blocks\":[",
-            value_to_json(meta)
-        );
+        let mut json =
+            format!("{{\"pandoc-api-version\":[{major},{minor},{patch},{build}],\"meta\":")
+                .into_bytes();
+        encode(meta, &mut json);
+        json.extend_from_slice(b",\"blocks\":[");
         let mut doc = DocumentWriter {
             out,
+            json,
             needs_comma: false,
         };
-        doc.write(head.as_bytes())?;
+        doc.write()?;
         Ok(doc)
     }
 
-    fn write(&mut self, bytes: &[u8]) -> Result<(), Failure> {
-        self.out.write_all(bytes).map_err(|_| Failure::Output)
+    fn write(&mut self) -> Result<(), Failure> {
+        let result = self.out.write_all(&self.json);
+        self.json.clear();
+        result.map_err(|_| Failure::Output)
     }
 
     pub(crate) fn block(&mut self, block: &Block) -> Result<(), Failure> {
         if self.needs_comma {
-            self.write(b",")?;
+            self.json.push(b',');
         }
         self.needs_comma = true;
-        self.write(value_to_json(block).as_bytes())
+        encode(block, &mut self.json);
+        self.write()
     }
 
     pub(crate) fn finish(mut self) -> Result<(), Failure> {
-        self.write(b"]}")
+        self.json.extend_from_slice(b"]}");
+        self.write()
     }
 }
 

@@ -2,25 +2,31 @@ use weavon_plugin_sdk::Failure;
 
 pub(crate) fn decompress(record: &[u8], cap: usize) -> Result<Vec<u8>, Failure> {
     let mut out: Vec<u8> = Vec::with_capacity(cap.min(record.len().saturating_mul(4)));
-    let mut bytes = record.iter().copied();
-    while let Some(byte) = bytes.next() {
+    let mut at = 0;
+    while let Some(&byte) = record.get(at) {
+        at += 1;
         match byte {
             0x01..=0x08 => {
-                for _ in 0..byte {
-                    out.push(bytes.next().ok_or(Failure::Malformed)?);
-                }
+                let end = at + usize::from(byte);
+                out.extend_from_slice(record.get(at..end).ok_or(Failure::Malformed)?);
+                at = end;
             }
             0x80..=0xBF => {
-                let low = bytes.next().ok_or(Failure::Malformed)?;
+                let low = *record.get(at).ok_or(Failure::Malformed)?;
+                at += 1;
                 let pair = u16::from_be_bytes([byte, low]) & 0x3FFF;
                 let distance = usize::from(pair >> 3);
                 let length = usize::from(pair & 0x07) + 3;
-                if distance == 0 || distance > out.len() {
-                    return Err(Failure::Malformed);
-                }
-                for _ in 0..length {
-                    let copied = out[out.len() - distance];
-                    out.push(copied);
+                let start = match out.len().checked_sub(distance) {
+                    Some(start) if distance > 0 => start,
+                    _ => return Err(Failure::Malformed),
+                };
+                if distance >= length {
+                    out.extend_from_within(start..start + length);
+                } else {
+                    for index in start..start + length {
+                        out.push(out[index]);
+                    }
                 }
             }
             0xC0..=0xFF => out.extend_from_slice(&[b' ', byte ^ 0x80]),

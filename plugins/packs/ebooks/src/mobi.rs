@@ -2,7 +2,7 @@ use weavon_ast::{Block, Meta, MetaValue};
 use weavon_plugin_sdk::{Failure, Input, Output};
 
 use crate::charset::{Encoding, cp1252};
-use crate::html::attr;
+use crate::html::{attr, find_byte};
 use crate::huff::Huffman;
 use crate::markup::{self, Anchors, Emit};
 use crate::palm::{Kind, PalmDb, be_u16, be_u32};
@@ -317,8 +317,10 @@ fn text(db: &PalmDb<'_>, part: &Part) -> Result<Vec<u8>, Failure> {
 fn filepos_targets(html: &[u8]) -> Vec<u32> {
     const KEY: &[u8] = b"filepos";
     let mut targets = Vec::new();
-    for (at, _) in html.iter().enumerate().filter(|(_, byte)| **byte == b'=') {
-        let name_end = html[..at].trim_ascii_end().len();
+    let mut at = 0;
+    while let Some(found) = html.get(at..).and_then(|rest| find_byte(rest, b'=')) {
+        let name_end = html[..at + found].trim_ascii_end().len();
+        at += found + 1;
         let Some(start) = name_end.checked_sub(KEY.len()) else {
             continue;
         };

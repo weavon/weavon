@@ -3,7 +3,7 @@ use weavon_plugin_sdk::Failure;
 
 use crate::charset::Encoding;
 use crate::html::{Token, Tokens, attr, decode_entities};
-use crate::render::{first_non_space, first_space, is_space, push_words, trim_end, words};
+use crate::render::{is_space, push_words, trim_end, words};
 use crate::{MAX_DEPTH, MAX_INLINES};
 
 pub(crate) type Emit<'e> = dyn FnMut(Block) -> Result<(), Failure> + 'e;
@@ -199,21 +199,26 @@ impl Inlines {
         Ok(())
     }
 
+    fn space(&mut self) -> Result<(), Failure> {
+        if self.last == Last::Content {
+            self.current().push(Inline::Space);
+            self.count()?;
+            self.last = Last::Space;
+        }
+        Ok(())
+    }
+
     fn text(&mut self, text: &str) -> Result<(), Failure> {
-        let mut rest = text;
-        while !rest.is_empty() {
-            let space = first_non_space(rest);
-            if space > 0 && self.last == Last::Content {
-                self.current().push(Inline::Space);
-                self.count()?;
-                self.last = Last::Space;
+        let mut space = text.starts_with(is_space);
+        for word in text.split_ascii_whitespace() {
+            if space {
+                self.space()?;
             }
-            rest = &rest[space..];
-            let word = first_space(rest);
-            if word > 0 {
-                self.content(Inline::Str(rest[..word].into()))?;
-            }
-            rest = &rest[word..];
+            self.content(Inline::Str(word.into()))?;
+            space = true;
+        }
+        if text.ends_with(is_space) {
+            self.space()?;
         }
         Ok(())
     }
@@ -260,7 +265,9 @@ impl Inlines {
             inlines.append(&mut inner);
             wrap_into(&mut inner, &frame.wrap, inlines);
         }
-        let mut inlines = std::mem::take(&mut self.root);
+        // `root` keeps its capacity, so the next paragraph does not grow it again.
+        let mut inlines = Vec::with_capacity(self.root.len() + inner.len());
+        inlines.append(&mut self.root);
         inlines.append(&mut inner);
         trim_end(&mut inlines);
         self.last = Last::Start;

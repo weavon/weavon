@@ -128,13 +128,13 @@ An input that passes a cap ends with the failure `Limit`. The constants are in `
 
 ## Fuel
 
-The fuel of a Kindle book grows in proportion to its word count. For a MOBI book with PalmDOC compression, the fuel of each word is approximately 2,200. With `PluginLimits::restricted()`, approximately 11,000 words use all of the fuel. The default limits permit approximately 22,000 words. A longer book ends with `PluginError::OutOfFuel` from the host.
+The fuel of a Kindle book grows in proportion to its word count. For a MOBI book with PalmDOC compression and simple paragraphs, such as `novel` in `tests/fixtures/kindle.rs`, the fuel of each word is approximately 1,400. With `PluginLimits::restricted()` (25 million units), approximately 18,000 words use all of the fuel. The default limits (50 million units) permit approximately 36,000 words. A longer book ends with `PluginError::OutOfFuel` from the host. The JSON encoder of `weavon_ast` uses approximately one quarter of the fuel.
 
 The plugin decodes the HTML 4 character references from its own table. The first other named reference, such as `&NewLine;`, loads the full table of `weavon_core`. The fuel of that load is approximately 16 million.
 
 The fuel of a comic book archive grows with its entry count and the size of `ComicInfo.xml`, because the plugin does not read the images. The fuel of an XPS document grows with its glyph runs, and the fuel of a screenplay grows with its size.
 
-The release profile builds this module for speed (`opt-level = 3`), and the other modules for size. At `opt-level = "z"`, the module is smaller, but a book uses approximately 1.4 times the fuel.
+The release profile builds this module for speed (`opt-level = 3`), and the other modules for size. At `opt-level = "z"`, the code of the module is smaller, but a book uses approximately 1.4 times the fuel.
 
 ## Not read
 

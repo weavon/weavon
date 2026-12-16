@@ -297,8 +297,8 @@ fn descriptor_names_the_module_file_that_cargo_builds() {
 }
 
 #[test]
-fn book_of_ten_thousand_words_fits_the_restricted_fuel() {
-    let paragraphs = 10_000 / NOVEL_PARAGRAPH_WORDS;
+fn book_of_fifteen_thousand_words_fits_the_restricted_fuel() {
+    let paragraphs = 15_000 / NOVEL_PARAGRAPH_WORDS;
     let (outline, fuel) = convert_source(&SliceSource(&novel(paragraphs)));
     assert_eq!(
         outline

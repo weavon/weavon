@@ -18,6 +18,29 @@ pub(crate) enum Token<'a> {
 const RAW_TEXT: [&[u8]; 2] = [b"script", b"style"];
 const MAX_ENTITY_LEN: usize = 32;
 
+/// Returns the position of the first `needle` in `haystack`. The search
+/// tests eight bytes with each step, because the plugin host charges fuel
+/// for each WebAssembly instruction.
+pub(crate) fn find_byte(haystack: &[u8], needle: u8) -> Option<usize> {
+    const ONES: u64 = u64::from_le_bytes([0x01; 8]);
+    const HIGHS: u64 = u64::from_le_bytes([0x80; 8]);
+    let pattern = ONES * u64::from(needle);
+    let first = |word: &[u8; 8]| {
+        let diff = u64::from_le_bytes(*word) ^ pattern;
+        let zeros = diff.wrapping_sub(ONES) & !diff & HIGHS;
+        (zeros != 0).then_some(zeros.trailing_zeros() as usize / 8)
+    };
+    let (words, tail) = haystack.as_chunks::<8>();
+    for (index, word) in words.iter().enumerate() {
+        if let Some(at) = first(word) {
+            return Some(8 * index + at);
+        }
+    }
+    let mut last = [!needle; 8];
+    last[..tail.len()].copy_from_slice(tail);
+    first(&last).map(|at| 8 * words.len() + at)
+}
+
 pub(crate) struct Tokens<'a> {
     html: &'a [u8],
     pos: usize,
@@ -38,10 +61,15 @@ impl<'a> Tokens<'a> {
     }
 
     fn search(&self, from: usize, needle: &[u8]) -> Option<usize> {
-        let rest = self.html.get(from..)?;
-        rest.windows(needle.len())
-            .position(|window| window.eq_ignore_ascii_case(needle))
-            .map(|at| from + at)
+        let (&first, tail) = needle.split_first()?;
+        let mut at = from;
+        loop {
+            at += find_byte(self.html.get(at..)?, first)?;
+            if self.html[at + 1..].starts_with(tail) {
+                return Some(at);
+            }
+            at += 1;
+        }
     }
 
     fn skip_past(&mut self, from: usize, needle: &[u8]) {
@@ -113,7 +141,7 @@ impl<'a> Tokens<'a> {
         if from >= *missing {
             return None;
         }
-        let found = self.html[from..].iter().position(|&byte| byte == quote);
+        let found = find_byte(&self.html[from..], quote);
         if found.is_none() {
             *missing = from;
         }
@@ -141,17 +169,14 @@ impl<'a> Iterator for Tokens<'a> {
             }
             let rest = html.get(start..).unwrap_or_default();
             if rest.first() != Some(&b'<') {
-                let end = rest
-                    .iter()
-                    .position(|&byte| byte == b'<')
-                    .unwrap_or(rest.len());
+                let end = find_byte(rest, b'<').unwrap_or(rest.len());
                 self.pos = start + end;
                 return Some((start, Token::Text(&rest[..end])));
             }
             let second = rest.get(1).copied().unwrap_or_default();
-            if rest.starts_with(b"<!--") {
+            if second == b'!' && rest.starts_with(b"<!--") {
                 self.skip_past(start + 4, b"-->");
-            } else if rest.starts_with(b"<![CDATA[") {
+            } else if second == b'!' && rest.starts_with(b"<![CDATA[") {
                 let end = self.search(start + 9, b"]]>").unwrap_or(html.len());
                 self.pos = (end + 3).min(html.len());
                 return Some((start, Token::Text(&html[start + 9..end])));
@@ -394,38 +419,39 @@ fn html4_entity(name: &str) -> Option<char> {
 }
 
 pub(crate) fn decode_entities(text: &str) -> Cow<'_, str> {
-    if !text.contains('&') {
+    let Some(mut at) = find_byte(text.as_bytes(), b'&') else {
         return Cow::Borrowed(text);
-    }
+    };
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
-    while let Some(at) = rest.find('&') {
+    loop {
         out.push_str(&rest[..at]);
-        rest = &rest[at..];
-        let body = &rest[1..];
+        let body = &rest[at + 1..];
         let len = body
-            .find(|c: char| !(c.is_ascii_alphanumeric() || c == '#'))
+            .bytes()
+            .position(|byte| !(byte.is_ascii_alphanumeric() || byte == b'#'))
             .unwrap_or(body.len())
             .min(MAX_ENTITY_LEN);
         let name = &body[..len];
         let has_semicolon = body[len..].starts_with(';');
-        let decoded: Option<Cow<'_, str>> = match name.strip_prefix('#') {
+        let mut buffer = [0; 4];
+        let decoded = match name.strip_prefix('#') {
             Some(number) => {
                 let (digits, hex) = match number.strip_prefix(['x', 'X']) {
                     Some(hex) => (hex, true),
                     None => (number, false),
                 };
-                numeric_entity(digits, hex).map(|c| Cow::Owned(c.to_string()))
+                numeric_entity(digits, hex).map(|c| &*c.encode_utf8(&mut buffer))
             }
             None if has_semicolon => match html4_entity(name) {
-                Some(c) => Some(Cow::Owned(c.to_string())),
-                None => named_entity(&body[..=len]).map(Cow::Borrowed),
+                Some(c) => Some(&*c.encode_utf8(&mut buffer)),
+                None => named_entity(&body[..=len]),
             },
-            None => named_entity(name).map(Cow::Borrowed),
+            None => named_entity(name),
         };
         match decoded {
             Some(decoded) if !name.is_empty() => {
-                out.push_str(&decoded);
+                out.push_str(decoded);
                 rest = &body[len + usize::from(has_semicolon)..];
             }
             _ => {
@@ -433,6 +459,10 @@ pub(crate) fn decode_entities(text: &str) -> Cow<'_, str> {
                 rest = body;
             }
         }
+        let Some(next) = find_byte(rest.as_bytes(), b'&') else {
+            break;
+        };
+        at = next;
     }
     out.push_str(rest);
     Cow::Owned(out)
@@ -442,7 +472,7 @@ pub(crate) fn decode_entities(text: &str) -> Cow<'_, str> {
 mod tests {
     use weavon_core::shared::named_entity;
 
-    use super::{HTML4_ENTITIES, Token, Tokens, attr, decode_entities};
+    use super::{HTML4_ENTITIES, Token, Tokens, attr, decode_entities, find_byte};
 
     fn names(html: &str) -> Vec<String> {
         Tokens::new(html.as_bytes())
@@ -460,6 +490,20 @@ mod tests {
                 }
             })
             .collect()
+    }
+
+    #[test]
+    fn find_byte_finds_the_first_match_in_each_position() {
+        for len in 0..20 {
+            for at in 0..len {
+                let mut bytes = vec![b'a'; len];
+                bytes[at] = b'<';
+                bytes[len - 1] = b'<';
+                assert_eq!(find_byte(&bytes, b'<'), Some(at), "{len} {at}");
+            }
+            assert_eq!(find_byte(&vec![0xFF; len], 0x7F), None);
+        }
+        assert_eq!(find_byte("é&".as_bytes(), b'&'), Some(2));
     }
 
     #[test]
