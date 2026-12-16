@@ -87,7 +87,7 @@ pub(crate) struct Object {
 
 impl Object {
     pub(crate) fn payload(&self) -> Message<'_> {
-        Message(&self.payload)
+        Message::One(&self.payload)
     }
 }
 
@@ -103,11 +103,11 @@ fn read_file(
         let len = varint(&data, &mut pos)?;
         let mut id = None;
         let mut first = None;
-        for field in Message(take(&data, &mut pos, len)?).fields() {
+        for field in Message::One(take(&data, &mut pos, len)?).fields() {
             match field? {
                 (1, value) => id = value.uint(),
                 (2, Value::Bytes(info)) => {
-                    let info = MessageInfo::read(Message(info))?;
+                    let info = MessageInfo::read(Message::One(info))?;
                     let payload = take(&data, &mut pos, info.len)?;
                     first.get_or_insert((info, payload));
                 }

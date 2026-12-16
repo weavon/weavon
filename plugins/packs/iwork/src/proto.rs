@@ -1,5 +1,11 @@
 //! A varint of the Protocol Buffers wire format holds at most 64 bits. The
 //! reader refuses the deprecated group wire types 3 and 4.
+//!
+//! A message field can occur more than once. The occurrences merge in
+//! order: a later scalar replaces an earlier one, a repeated field joins its
+//! values, and a message field merges again.
+
+use std::rc::Rc;
 
 use weavon_plugin_sdk::Failure;
 
@@ -72,40 +78,46 @@ impl<'a> Value<'a> {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Message<'a>(pub(crate) &'a [u8]);
+/// The bytes of a message, or the bytes of each occurrence of a message
+/// field, in order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Message<'a> {
+    One(&'a [u8]),
+    Merged(Rc<[&'a [u8]]>),
+}
 
 pub(crate) struct Fields<'a> {
-    bytes: &'a [u8],
+    message: Message<'a>,
+    part: usize,
     pos: usize,
     count: usize,
 }
 
 impl<'a> Fields<'a> {
-    fn field(&mut self) -> Result<(u64, Value<'a>), Failure> {
+    fn field(&mut self, bytes: &'a [u8]) -> Result<(u64, Value<'a>), Failure> {
         self.count += 1;
         if self.count > MAX_FIELDS {
             return Err(Failure::Limit);
         }
-        let key = varint(self.bytes, &mut self.pos)?;
+        let key = varint(bytes, &mut self.pos)?;
         let number = key >> 3;
         if number == 0 {
             return Err(Failure::Malformed);
         }
         let value = match key & 7 {
-            0 => Value::Varint(varint(self.bytes, &mut self.pos)?),
+            0 => Value::Varint(varint(bytes, &mut self.pos)?),
             1 => {
-                let bytes = take(self.bytes, &mut self.pos, 8)?;
+                let bytes = take(bytes, &mut self.pos, 8)?;
                 Value::Fixed64(u64::from_le_bytes(
                     bytes.try_into().map_err(|_| Failure::Malformed)?,
                 ))
             }
             2 => {
-                let len = varint(self.bytes, &mut self.pos)?;
-                Value::Bytes(take(self.bytes, &mut self.pos, len)?)
+                let len = varint(bytes, &mut self.pos)?;
+                Value::Bytes(take(bytes, &mut self.pos, len)?)
             }
             5 => {
-                let bytes = take(self.bytes, &mut self.pos, 4)?;
+                let bytes = take(bytes, &mut self.pos, 4)?;
                 Value::Fixed32(u32::from_le_bytes(
                     bytes.try_into().map_err(|_| Failure::Malformed)?,
                 ))
@@ -120,34 +132,50 @@ impl<'a> Iterator for Fields<'a> {
     type Item = Result<(u64, Value<'a>), Failure>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        if self.pos >= self.bytes.len() {
-            return None;
-        }
-        let field = self.field();
+        let bytes = loop {
+            let bytes = *self.message.parts().get(self.part)?;
+            if self.pos < bytes.len() {
+                break bytes;
+            }
+            self.part += 1;
+            self.pos = 0;
+        };
+        let field = self.field(bytes);
         if field.is_err() {
-            self.pos = self.bytes.len();
+            self.part = usize::MAX;
         }
         Some(field)
     }
 }
 
 impl<'a> Message<'a> {
-    pub(crate) fn fields(self) -> Fields<'a> {
+    fn parts(&self) -> &[&'a [u8]] {
+        match self {
+            Message::One(bytes) => std::slice::from_ref(bytes),
+            Message::Merged(parts) => parts,
+        }
+    }
+
+    pub(crate) fn fields(&self) -> Fields<'a> {
         Fields {
-            bytes: self.0,
+            message: self.clone(),
+            part: 0,
             pos: 0,
             count: 0,
         }
     }
 
-    pub(crate) fn repeated(self, number: u64) -> impl Iterator<Item = Result<Value<'a>, Failure>> {
+    pub(crate) fn repeated(
+        &self,
+        number: u64,
+    ) -> impl Iterator<Item = Result<Value<'a>, Failure>> + use<'a> {
         self.fields().filter_map(move |field| match field {
             Ok((found, value)) => (found == number).then_some(Ok(value)),
             Err(failure) => Some(Err(failure)),
         })
     }
 
-    fn last(self, number: u64) -> Result<Option<Value<'a>>, Failure> {
+    fn last(&self, number: u64) -> Result<Option<Value<'a>>, Failure> {
         let mut last = None;
         for value in self.repeated(number) {
             last = Some(value?);
@@ -155,26 +183,48 @@ impl<'a> Message<'a> {
         Ok(last)
     }
 
-    pub(crate) fn uint(self, number: u64) -> Result<Option<u64>, Failure> {
+    pub(crate) fn uint(&self, number: u64) -> Result<Option<u64>, Failure> {
         Ok(self.last(number)?.and_then(Value::uint))
     }
 
-    pub(crate) fn bytes(self, number: u64) -> Result<Option<&'a [u8]>, Failure> {
+    pub(crate) fn bytes(&self, number: u64) -> Result<Option<&'a [u8]>, Failure> {
         Ok(self.last(number)?.and_then(Value::bytes))
     }
 
-    pub(crate) fn message(self, number: u64) -> Result<Option<Message<'a>>, Failure> {
-        Ok(self.bytes(number)?.map(Message))
+    /// Returns the merge of each occurrence of the message field `number`.
+    /// An occurrence with another wire type is an unknown field.
+    pub(crate) fn message(&self, number: u64) -> Result<Option<Message<'a>>, Failure> {
+        let mut first = None;
+        let mut parts = Vec::new();
+        for value in self.repeated(number) {
+            let Some(bytes) = value?.bytes() else {
+                continue;
+            };
+            match first {
+                None => first = Some(bytes),
+                Some(earlier) => {
+                    if parts.is_empty() {
+                        parts.push(earlier);
+                    }
+                    parts.push(bytes);
+                }
+            }
+        }
+        Ok(if parts.is_empty() {
+            first.map(Message::One)
+        } else {
+            Some(Message::Merged(parts.into()))
+        })
     }
 
-    pub(crate) fn string(self, number: u64) -> Result<Option<&'a str>, Failure> {
+    pub(crate) fn string(&self, number: u64) -> Result<Option<&'a str>, Failure> {
         self.bytes(number)?
             .map(|bytes| std::str::from_utf8(bytes).map_err(|_| Failure::Malformed))
             .transpose()
     }
 
     /// Returns the identifier of the `TSP.Reference` in field `number`.
-    pub(crate) fn reference(self, number: u64) -> Result<Option<ObjectId>, Failure> {
+    pub(crate) fn reference(&self, number: u64) -> Result<Option<ObjectId>, Failure> {
         match self.message(number)? {
             Some(reference) => reference.uint(1),
             None => Ok(None),
@@ -182,11 +232,11 @@ impl<'a> Message<'a> {
     }
 
     pub(crate) fn messages(
-        self,
+        &self,
         number: u64,
-    ) -> impl Iterator<Item = Result<Message<'a>, Failure>> {
+    ) -> impl Iterator<Item = Result<Message<'a>, Failure>> + use<'a> {
         self.repeated(number).map(|value| {
-            value.and_then(|value| value.bytes().map(Message).ok_or(Failure::Malformed))
+            value.and_then(|value| value.bytes().map(Message::One).ok_or(Failure::Malformed))
         })
     }
 }

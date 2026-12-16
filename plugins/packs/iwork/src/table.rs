@@ -134,7 +134,7 @@ struct Lists<'s> {
 }
 
 impl<'s> Lists<'s> {
-    fn read(store: &'s Store, data_store: Message<'s>) -> Result<Self, Failure> {
+    fn read(store: &'s Store, data_store: &Message<'s>) -> Result<Self, Failure> {
         let mut strings = BTreeMap::new();
         for entry in entries(store, data_store.reference(4)?) {
             let entry = entry?;
@@ -393,7 +393,7 @@ pub(crate) fn table(
         model.uint(6)?.unwrap_or(u64::MAX),
         model.uint(7)?.unwrap_or(u64::MAX),
     );
-    let lists = Lists::read(store, data_store)?;
+    let lists = Lists::read(store, &data_store)?;
     let mut grid = Grid::new();
     if let Some(tiles) = data_store.message(3)? {
         for tile in tiles.messages(1) {

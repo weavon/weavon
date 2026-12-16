@@ -76,6 +76,7 @@ impl<'s> Slide<'s> {
         let part = |field: u64| -> Result<Vec<ObjectId>, Failure> {
             Ok(
                 match slide
+                    .as_ref()
                     .map(|slide| slide.reference(field))
                     .transpose()?
                     .flatten()
