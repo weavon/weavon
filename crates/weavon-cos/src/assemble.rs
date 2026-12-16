@@ -6,7 +6,8 @@ use crate::error::{CosError, Result};
 use crate::form::acro_form;
 use crate::layers::optional_content;
 use crate::limits::CosLimits;
-use crate::object::{Dict, Indirect, Name, ObjRef, Object};
+use crate::object::{Dict, Name, ObjRef, Object};
+use crate::outline::Outline;
 use crate::page_range::{PageRange, PageRangeError};
 use crate::pages::{Page, PageTree};
 use crate::rewrite::{Copier, Links, Source, Trailer, Unreadable};
@@ -53,15 +54,15 @@ pub fn extract_pages(doc: &CosDoc<'_>, pages: &PageRange, out: &mut dyn Write) -
 /// same object numbers. The top-level outline items of the sources follow
 /// one another in the outline of the new file, and so do the form fields
 /// in its `/AcroForm` and the layers in its `/OCProperties`. The document
-/// information
-/// dictionary is that of the first source. `limits` applies to the new
+/// information dictionary is that of the first source. `limits` applies to the new
 /// file and to the sum of the work for all sources, and the limits of each
 /// source apply to its reads.
 ///
 /// # Errors
 ///
 /// [`CosError::Pages`] when the sources have no page,
-/// [`CosError::Cycle`] when the top-level outline items form a loop, and
+/// [`CosError::Cycle`] when an outline item occurs two times in the outline
+/// of its file, and
 /// the errors of [`extract_pages`].
 pub fn merge_documents(
     docs: &[&CosDoc<'_>],
@@ -162,7 +163,7 @@ fn assemble(
         return Err(CosError::Pages(PageRangeError::Empty));
     }
     let outline = match outlines {
-        Outlines::Merge => Outline::plan(&mut copier, parts, limits)?,
+        Outlines::Merge => Outline::plan(&mut copier, &sources, limits)?,
         Outlines::Drop => None,
     };
     for &(source, page, to) in &kids {
@@ -246,114 +247,6 @@ fn drop_omitted_annotations<'a, 's>(
         copier.drop_annotation(source, annot);
     }
     Ok(())
-}
-
-struct Outline<'a, 's> {
-    root: ObjRef,
-    items: Vec<Item<'a, 's>>,
-}
-
-struct Item<'a, 's> {
-    source: Source<'a, 's>,
-    dict: Dict,
-    to: ObjRef,
-}
-
-impl<'a, 's> Outline<'a, 's> {
-    fn plan(
-        copier: &mut Copier<'a, 's>,
-        parts: &[Part<'a, 's>],
-        limits: &CosLimits,
-    ) -> Result<Option<Self>> {
-        let mut found = Vec::new();
-        for (index, part) in parts.iter().enumerate() {
-            let source = Source {
-                index,
-                doc: part.doc,
-            };
-            let Some(old_root) = part.doc.catalog()?.get(b"Outlines").cloned() else {
-                continue;
-            };
-            let items = top_level_items(part.doc, &old_root, limits)?;
-            found.push((source, old_root, items));
-        }
-        if found.iter().all(|(_, _, items)| items.is_empty()) {
-            return Ok(None);
-        }
-        let root = copier.reserve()?;
-        let mut items = Vec::new();
-        for (source, old_root, found_items) in found {
-            if let Object::Ref(old_root) = old_root {
-                copier.redirect(source, old_root, Object::Ref(root));
-            }
-            for (from, dict) in found_items {
-                let to = copier.reserve()?;
-                copier.redirect(source, from, Object::Ref(to));
-                items.push(Item { source, dict, to });
-            }
-        }
-        Ok(Some(Outline { root, items }))
-    }
-
-    fn write(self, copier: &mut Copier<'a, 's>) -> Result<ObjRef> {
-        let mut visible: i64 = 0;
-        for (at, item) in self.items.iter().enumerate() {
-            let mut dict = item.dict.clone();
-            for key in ["Parent", "Prev", "Next"] {
-                dict.remove(key.as_bytes());
-            }
-            let open = item.dict.get_int(b"Count").unwrap_or(0).max(0);
-            visible = visible.saturating_add(open).saturating_add(1);
-            let mut dict = copier.remap_dict(item.source, &dict)?;
-            dict.insert("Parent", Object::Ref(self.root));
-            let prev = at.checked_sub(1).and_then(|prev| self.items.get(prev));
-            if let Some(prev) = prev {
-                dict.insert("Prev", Object::Ref(prev.to));
-            }
-            let next = at.checked_add(1).and_then(|next| self.items.get(next));
-            if let Some(next) = next {
-                dict.insert("Next", Object::Ref(next.to));
-            }
-            copier.put(item.to, &Object::Dict(dict))?;
-        }
-        let mut root = Dict::new();
-        root.insert("Type", Object::Name(Name::from("Outlines")));
-        if let (Some(first), Some(last)) = (self.items.first(), self.items.last()) {
-            root.insert("First", Object::Ref(first.to));
-            root.insert("Last", Object::Ref(last.to));
-        }
-        root.insert("Count", Object::Int(visible));
-        copier.put(self.root, &Object::Dict(root))?;
-        Ok(self.root)
-    }
-}
-
-fn top_level_items(
-    doc: &CosDoc<'_>,
-    root: &Object,
-    limits: &CosLimits,
-) -> Result<Vec<(ObjRef, Dict)>> {
-    let Indirect::Object(Object::Dict(root)) = doc.resolve(root)? else {
-        return Ok(Vec::new());
-    };
-    let mut items = Vec::new();
-    let mut seen = BTreeSet::new();
-    let mut next = root.get_ref(b"First");
-    while let Some(r) = next {
-        limits.check()?;
-        if !seen.insert(r) {
-            return Err(CosError::Cycle(r));
-        }
-        let Indirect::Object(Object::Dict(item)) = doc.get_object(r)? else {
-            return Err(CosError::malformed(
-                0,
-                "an outline item is not a dictionary",
-            ));
-        };
-        next = item.get_ref(b"Next");
-        items.push((r, item));
-    }
-    Ok(items)
 }
 
 fn version_of(doc: &CosDoc<'_>) -> Result<Version> {

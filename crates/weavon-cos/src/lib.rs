@@ -59,6 +59,7 @@ mod lexer;
 mod limits;
 mod object;
 mod objstm;
+mod outline;
 mod page_range;
 mod pages;
 mod parser;
