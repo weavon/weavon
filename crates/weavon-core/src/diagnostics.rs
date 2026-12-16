@@ -1008,6 +1008,30 @@ error: m
     }
 
     #[test]
+    fn a_snippet_shows_bidirectional_and_tag_characters_as_code_points() {
+        let mut map = SourceMap::new();
+        let file = map.add_file("doc.md", "a\u{202e}b <x>\n\u{e0061}c\n");
+        let after_override = Diagnostic::warning("c", "m").with_span(ByteSpan::new(file, 6, 9));
+        let on_tag = Diagnostic::warning("c", "m").with_span(ByteSpan::new(file, 10, 14));
+        let expected = r"warning[c]: m
+ --> doc.md:1:5
+  |
+1 | a\u{202E}b <x>
+  |            ^~~
+
+warning[c]: m
+ --> doc.md:2:1
+  |
+2 | \u{E0061}c
+  | ^~~~~~~~~
+";
+        assert_eq!(
+            render_human(&[after_override, on_tag], &map, false),
+            expected
+        );
+    }
+
+    #[test]
     fn human_text_with_color_has_ansi_codes() {
         let (map, diagnostics) = sample();
         let text = render_human(&diagnostics[..1], &map, true);
