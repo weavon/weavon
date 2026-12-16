@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use weavon_archive::xml::{XmlElement, XmlNode};
 use weavon_ast::{Attr, Block, Inline, Meta, MetaValue, Target};
 use weavon_plugin_sdk::{Failure, Output};
@@ -13,6 +15,14 @@ const NAMESPACES: [&str; 2] = [
 const FIXED_REPRESENTATION: [&str; 2] = [
     "http://schemas.microsoft.com/xps/2005/06/fixedrepresentation",
     "http://schemas.openxps.org/oxps/v1.0/fixedrepresentation",
+];
+const DOCUMENT_STRUCTURE: [&str; 2] = [
+    "http://schemas.microsoft.com/xps/2005/06/documentstructure",
+    "http://schemas.openxps.org/oxps/v1.0/documentstructure",
+];
+const STORY_FRAGMENTS: [&str; 2] = [
+    "http://schemas.microsoft.com/xps/2005/06/storyfragments",
+    "http://schemas.openxps.org/oxps/v1.0/storyfragments",
 ];
 const CORE_PROPERTIES: [&str; 2] = [
     "http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties",
@@ -33,11 +43,10 @@ const WORD_GAP_EMS: f64 = 0.25;
 const PARAGRAPH_GAP_EMS: f64 = 1.5;
 const FONT_SIZE_CHANGE: f64 = 1.2;
 
-pub(crate) fn is_package(archive: &Archive<'_>) -> bool {
-    archive.entries().iter().any(|entry| {
-        let name = entry.name.to_ascii_lowercase();
-        name.ends_with(".fpage") || name.contains(".fpage/[")
-    })
+/// Tells whether the package relationships of `archive` name a fixed
+/// document sequence (ECMA-388 9.2), whatever the names of its parts.
+pub(crate) fn is_package(archive: &mut Archive<'_>) -> Result<bool, Failure> {
+    Ok(!relationships(archive, "", &FIXED_REPRESENTATION)?.is_empty())
 }
 
 fn resolve(base: &str, target: &str) -> Option<String> {
@@ -86,22 +95,32 @@ fn percent_decode(text: &str) -> String {
     String::from_utf8(out).unwrap_or_else(|_| text.to_owned())
 }
 
-fn read_part(archive: &mut Archive<'_>, name: &str) -> Result<Vec<u8>, Failure> {
+/// Reads the part `name`, from one entry or from its interleaved pieces
+/// (ECMA-388), or gives `None` when the package has no such part.
+fn read_optional_part(archive: &mut Archive<'_>, name: &str) -> Result<Option<Vec<u8>>, Failure> {
     if let Some(index) = archive.find(name) {
-        return archive.read(index, MAX_XML_BYTES);
+        return archive.read(index, MAX_XML_BYTES).map(Some);
     }
     let mut bytes = Vec::new();
     for number in 0.. {
         let piece = archive.find(&format!("{name}/[{number}].piece"));
         let last = archive.find(&format!("{name}/[{number}].last.piece"));
-        let index = piece.or(last).ok_or(Failure::Malformed)?;
+        let index = match piece.or(last) {
+            Some(index) => index,
+            None if number == 0 => return Ok(None),
+            None => return Err(Failure::Malformed),
+        };
         let left = MAX_XML_BYTES - bytes.len() as u64;
         bytes.extend(archive.read(index, left)?);
         if last.is_some() {
             break;
         }
     }
-    Ok(bytes)
+    Ok(Some(bytes))
+}
+
+fn read_part(archive: &mut Archive<'_>, name: &str) -> Result<Vec<u8>, Failure> {
+    read_optional_part(archive, name)?.ok_or(Failure::Malformed)
 }
 
 fn relationships(
@@ -114,10 +133,10 @@ fn relationships(
         None if part.is_empty() => PACKAGE_RELS.to_owned(),
         None => format!("_rels/{part}.rels"),
     };
-    if archive.find(&rels).is_none() {
+    let Some(bytes) = read_optional_part(archive, &rels)? else {
         return Ok(Vec::new());
-    }
-    let tree = xml::parse(&read_part(archive, &rels)?)?;
+    };
+    let tree = xml::parse(&bytes)?;
     let mut targets = Vec::new();
     for relationship in tree.root.children_local("Relationship") {
         let kind = xml::attr(relationship, "Type").unwrap_or_default();
@@ -275,6 +294,7 @@ struct Run {
     width: f64,
     text: String,
     link: Option<String>,
+    name: Option<String>,
 }
 
 fn advance(indices: &str, chars: usize) -> f64 {
@@ -316,6 +336,7 @@ fn glyph_run(element: &XmlElement, transform: Matrix) -> Result<Option<Run>, Fai
         width: advance * size.abs() * transform.x_scale(),
         text: text.to_owned(),
         link: xml::attr(element, "FixedPage.NavigateUri").map(str::to_owned),
+        name: xml::attr(element, "Name").map(str::to_owned),
     }))
 }
 
@@ -357,8 +378,9 @@ struct Line {
     runs: Vec<Run>,
 }
 
-fn lines(mut runs: Vec<Run>) -> Vec<Line> {
-    runs.sort_by(|a, b| a.y.total_cmp(&b.y).then(a.x.total_cmp(&b.x)));
+/// Puts each run on the line of the run before it when their baselines are
+/// within half an em, and else on a new line.
+fn line_groups(runs: Vec<Run>) -> Vec<Line> {
     let mut lines: Vec<Line> = Vec::new();
     for run in runs {
         match lines.last_mut() {
@@ -373,6 +395,12 @@ fn lines(mut runs: Vec<Run>) -> Vec<Line> {
             }),
         }
     }
+    lines
+}
+
+fn lines(mut runs: Vec<Run>) -> Vec<Line> {
+    runs.sort_by(|a, b| a.y.total_cmp(&b.y).then(a.x.total_cmp(&b.x)));
+    let mut lines = line_groups(runs);
     for line in &mut lines {
         line.runs.sort_by(|a, b| a.x.total_cmp(&b.x));
     }
@@ -409,22 +437,21 @@ fn is_new_paragraph(previous: &Line, line: &Line) -> bool {
     line.y - previous.y > PARAGRAPH_GAP_EMS * em || ratio > FONT_SIZE_CHANGE
 }
 
-fn page_blocks(page: &XmlElement) -> Result<Vec<Block>, Failure> {
-    let mut runs = Vec::new();
-    collect_runs(&page.children, Matrix::IDENTITY, &mut runs)?;
-    let lines = lines(runs);
-    let mut blocks = Vec::new();
+fn push_paragraphs(
+    lines: &[Line],
+    is_new_paragraph: fn(&Line, &Line) -> bool,
+    blocks: &mut Vec<Block>,
+) -> Result<(), Failure> {
     let mut inlines = Vec::new();
     for (index, line) in lines.iter().enumerate() {
         let previous = index
             .checked_sub(1)
             .and_then(|previous| lines.get(previous));
         if let Some(previous) = previous {
+            trim_end(&mut inlines);
             if is_new_paragraph(previous, line) {
-                trim_end(&mut inlines);
                 blocks.push(Block::Para(std::mem::take(&mut inlines)));
             } else {
-                trim_end(&mut inlines);
                 inlines.push(Inline::SoftBreak);
             }
         }
@@ -437,7 +464,71 @@ fn page_blocks(page: &XmlElement) -> Result<Vec<Block>, Failure> {
     if !inlines.is_empty() {
         blocks.push(Block::Para(inlines));
     }
+    Ok(())
+}
+
+/// Gives a paragraph for each list of names in `story`, with the glyph runs
+/// of those names in that order. The other runs follow, in the order of
+/// their positions on the page.
+fn page_blocks(page: &XmlElement, story: &[Vec<String>]) -> Result<Vec<Block>, Failure> {
+    let mut runs = Vec::new();
+    collect_runs(&page.children, Matrix::IDENTITY, &mut runs)?;
+    let mut by_name = BTreeMap::new();
+    for (index, run) in runs.iter_mut().enumerate() {
+        if let Some(name) = run.name.take() {
+            by_name.entry(name).or_insert(index);
+        }
+    }
+    let mut runs: Vec<Option<Run>> = runs.into_iter().map(Some).collect();
+    let mut blocks = Vec::new();
+    for names in story {
+        let ordered: Vec<Run> = names
+            .iter()
+            .filter_map(|name| runs.get_mut(*by_name.get(name)?)?.take())
+            .collect();
+        push_paragraphs(&line_groups(ordered), |_, _| false, &mut blocks)?;
+    }
+    let rest: Vec<Run> = runs.into_iter().flatten().collect();
+    push_paragraphs(&lines(rest), is_new_paragraph, &mut blocks)?;
     Ok(blocks)
+}
+
+/// Adds the `NameReference` of each `NamedElement` under `element` to
+/// `paragraphs`: one list for each `Paragraph`, and one list for each named
+/// element outside a paragraph.
+fn story_paragraphs(element: &XmlElement, in_paragraph: bool, paragraphs: &mut Vec<Vec<String>>) {
+    for child in element.elements() {
+        match child.name.local.as_str() {
+            "NamedElement" => {
+                let Some(name) = xml::attr(child, "NameReference") else {
+                    continue;
+                };
+                match paragraphs.last_mut() {
+                    Some(names) if in_paragraph => names.push(name.to_owned()),
+                    _ => paragraphs.push(vec![name.to_owned()]),
+                }
+            }
+            "Paragraph" if !in_paragraph => {
+                paragraphs.push(Vec::new());
+                story_paragraphs(child, true, paragraphs);
+            }
+            _ => story_paragraphs(child, in_paragraph, paragraphs),
+        }
+    }
+}
+
+/// Reads the reading order of `page` from its story fragments parts
+/// (ECMA-388 9.1.11).
+fn story(archive: &mut Archive<'_>, page: &str) -> Result<Vec<Vec<String>>, Failure> {
+    let mut paragraphs = Vec::new();
+    for part in relationships(archive, page, &STORY_FRAGMENTS)? {
+        let tree = xml::parse(&read_part(archive, &part)?)?;
+        if !xml::is(&tree.root, &DOCUMENT_STRUCTURE, "StoryFragments") {
+            return Err(Failure::Malformed);
+        }
+        story_paragraphs(&tree.root, false, &mut paragraphs);
+    }
+    Ok(paragraphs)
 }
 
 pub(crate) fn write(mut archive: Archive<'_>, output: &mut Output) -> Result<(), Failure> {
@@ -454,14 +545,20 @@ pub(crate) fn write(mut archive: Archive<'_>, output: &mut Output) -> Result<(),
         "FixedDocumentSequence",
         "DocumentReference",
     )? {
+        let structured = !relationships(&mut archive, &document, &DOCUMENT_STRUCTURE)?.is_empty();
         for page in sources(&mut archive, &document, "FixedDocument", "PageContent")? {
             number += 1;
             if number > MAX_PAGES {
                 return Err(Failure::Limit);
             }
             let element = root_element(&mut archive, &page, "FixedPage")?;
+            let story = if structured {
+                story(&mut archive, &page)?
+            } else {
+                Vec::new()
+            };
             let attr = Attr::new(format!("page-{number}"), vec!["page".into()], Vec::new());
-            doc.block(&Block::div(attr, page_blocks(&element)?))?;
+            doc.block(&Block::div(attr, page_blocks(&element, &story)?))?;
         }
     }
     doc.finish()

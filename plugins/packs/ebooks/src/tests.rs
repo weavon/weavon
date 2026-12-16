@@ -480,6 +480,60 @@ fn index_numbers_past_32_bits_are_malformed() {
     assert_eq!(status(&length), MALFORMED);
 }
 
+fn in_pieces(files: &mut Vec<(String, Vec<u8>)>, name: &str) {
+    let at = files
+        .iter()
+        .position(|(other, _)| other == name)
+        .expect("the package has the part");
+    let (_, data) = files.remove(at);
+    let (first, second) = data.split_at(data.len() / 2);
+    files.push((format!("{name}/[0].piece"), first.to_vec()));
+    files.push((format!("{name}/[1].last.piece"), second.to_vec()));
+}
+
+#[test]
+fn xps_relationships_in_pieces_give_the_same_document() {
+    for open in [false, true] {
+        let mut files = xps_files(open);
+        in_pieces(&mut files, "_rels/.rels");
+        assert_eq!(convert(&zip_owned(&files)), XPS_OUTLINE);
+    }
+}
+
+#[test]
+fn xps_story_fragments_give_the_reading_order() {
+    for open in [false, true] {
+        let files = xps_story_files(open, false);
+        assert_eq!(convert(&zip_owned(&files)), XPS_COLUMNS_OUTLINE);
+        let mut files = xps_story_files(open, true);
+        assert_eq!(convert(&zip_owned(&files)), XPS_STORY_OUTLINE);
+        in_pieces(&mut files, "Documents/1/Pages/_rels/1.fpage.rels");
+        assert_eq!(convert(&zip_owned(&files)), XPS_STORY_OUTLINE);
+    }
+}
+
+#[test]
+fn xps_package_with_pages_of_any_name_is_found_from_its_relationships() {
+    let files: Vec<(String, Vec<u8>)> = xps_files(false)
+        .into_iter()
+        .map(|(name, data)| match name.as_str() {
+            "[Content_Types].xml" => (
+                name,
+                br#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/><Override PartName="/Documents/1/Pages/1.xml" ContentType="application/vnd.ms-package.xps-fixedpage+xml"/><Override PartName="/Documents/1/Pages/2.xml" ContentType="application/vnd.ms-package.xps-fixedpage+xml"/><Override PartName="/Documents/1/Pages/3.xml" ContentType="application/vnd.ms-package.xps-fixedpage+xml"/></Types>"#.to_vec(),
+            ),
+            _ => (
+                name.replace(".fpage", ".xml"),
+                String::from_utf8(data)
+                    .expect("the part is UTF-8")
+                    .replace(".fpage", ".xml")
+                    .into_bytes(),
+            ),
+        })
+        .collect();
+    assert!(files.iter().all(|(name, _)| !name.contains(".fpage")));
+    assert_eq!(convert(&zip_owned(&files)), XPS_OUTLINE);
+}
+
 #[test]
 fn filepos_with_spaces_around_the_equals_sign_has_its_anchor() {
     let original = MOBI_HTML

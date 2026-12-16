@@ -189,12 +189,12 @@ pub fn convert(input: &Input, output: &mut Output, format: Option<Format>) -> Re
         Family::Kindle => mobi::write(input, output),
         Family::Screenplay => fdx::write(input, output),
         Family::Zip(package) => {
-            let archive = Archive::open(input)?;
-            let package = package.unwrap_or(if xps::is_package(&archive) {
-                Package::Xps
-            } else {
-                Package::Comic
-            });
+            let mut archive = Archive::open(input)?;
+            let package = match package {
+                Some(package) => package,
+                None if xps::is_package(&mut archive)? => Package::Xps,
+                None => Package::Comic,
+            };
             match package {
                 Package::Xps => xps::write(archive, output),
                 Package::Comic => cbz::write(archive, output),

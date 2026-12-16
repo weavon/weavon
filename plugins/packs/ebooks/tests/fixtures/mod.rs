@@ -233,3 +233,102 @@ pub(crate) fn xps_files(open: bool) -> Vec<(String, Vec<u8>)> {
 pub(crate) fn xps(open: bool) -> Vec<u8> {
     zip_owned(&xps_files(open))
 }
+
+const STORY_PAGE: &str = r#"<FixedPage xmlns="NS" Width="816" Height="1056">
+  <Glyphs Name="L1" OriginX="96" OriginY="100" FontRenderingEmSize="16" UnicodeString="Left one"/>
+  <Glyphs Name="R1" OriginX="500" OriginY="100" FontRenderingEmSize="16" UnicodeString="Right one"/>
+  <Glyphs Name="L2" OriginX="96" OriginY="120" FontRenderingEmSize="16" UnicodeString="Left two"/>
+  <Glyphs Name="R2" OriginX="500" OriginY="120" FontRenderingEmSize="16" UnicodeString="Right two"/>
+  <Glyphs OriginX="400" OriginY="1000" FontRenderingEmSize="10" UnicodeString="Page 1"/>
+</FixedPage>"#;
+
+const STORY_FRAGMENTS: &str = r#"<StoryFragments xmlns="NS"><StoryFragment StoryName="Main" FragmentName="F1" FragmentType="Content"><Section><Paragraph><NamedElement NameReference="L1"/><NamedElement NameReference="L2"/></Paragraph><Paragraph><NamedElement NameReference="R1"/><NamedElement NameReference="R2"/></Paragraph></Section></StoryFragment></StoryFragments>"#;
+
+const DOCUMENT_STRUCTURE: &str = r#"<DocumentStructure xmlns="NS"><Story StoryName="Main"><StoryFragmentReference FragmentName="F1" Page="1"/></Story></DocumentStructure>"#;
+
+pub(crate) const XPS_STORY_OUTLINE: &str = "\
+div.page#page-1> para: Left one\\nLeft two
+div.page#page-1> para: Right one\\nRight two
+div.page#page-1> para: Page 1";
+
+pub(crate) const XPS_COLUMNS_OUTLINE: &str = "\
+div.page#page-1> para: Left one Right one\\nLeft two Right two
+div.page#page-1> para: Page 1";
+
+fn relationships(items: &[(&str, &str)]) -> Vec<u8> {
+    let mut xml = String::from(
+        r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">"#,
+    );
+    for (number, (kind, target)) in items.iter().enumerate() {
+        xml.push_str(&format!(
+            r#"<Relationship Id="R{number}" Type="{kind}" Target="{target}"/>"#
+        ));
+    }
+    xml.push_str("</Relationships>");
+    xml.into_bytes()
+}
+
+/// A package with one two-column page. With `structure`, the page has
+/// story fragments that give the reading order column by column.
+pub(crate) fn xps_story_files(open: bool, structure: bool) -> Vec<(String, Vec<u8>)> {
+    let (base, structure_namespace) = if open {
+        (
+            "http://schemas.openxps.org/oxps/v1.0",
+            "http://schemas.openxps.org/oxps/v1.0/documentstructure",
+        )
+    } else {
+        (
+            "http://schemas.microsoft.com/xps/2005/06",
+            "http://schemas.microsoft.com/xps/2005/06/documentstructure",
+        )
+    };
+    let mut files = vec![
+        (
+            "_rels/.rels".to_owned(),
+            relationships(&[(
+                &format!("{base}/fixedrepresentation"),
+                "/FixedDocumentSequence.fdseq",
+            )]),
+        ),
+        (
+            "FixedDocumentSequence.fdseq".to_owned(),
+            format!(r#"<FixedDocumentSequence xmlns="{base}"><DocumentReference Source="/Documents/1/FixedDocument.fdoc"/></FixedDocumentSequence>"#).into_bytes(),
+        ),
+        (
+            "Documents/1/FixedDocument.fdoc".to_owned(),
+            format!(r#"<FixedDocument xmlns="{base}"><PageContent Source="Pages/1.fpage"/></FixedDocument>"#).into_bytes(),
+        ),
+        (
+            "Documents/1/Pages/1.fpage".to_owned(),
+            STORY_PAGE.replace("NS", base).into_bytes(),
+        ),
+    ];
+    if structure {
+        files.extend([
+            (
+                "Documents/1/_rels/FixedDocument.fdoc.rels".to_owned(),
+                relationships(&[(structure_namespace, "Structure/DocStructure.struct")]),
+            ),
+            (
+                "Documents/1/Structure/DocStructure.struct".to_owned(),
+                DOCUMENT_STRUCTURE
+                    .replace("NS", structure_namespace)
+                    .into_bytes(),
+            ),
+            (
+                "Documents/1/Pages/_rels/1.fpage.rels".to_owned(),
+                relationships(&[(
+                    &format!("{base}/storyfragments"),
+                    "../Structure/Fragments/1.frag",
+                )]),
+            ),
+            (
+                "Documents/1/Structure/Fragments/1.frag".to_owned(),
+                STORY_FRAGMENTS
+                    .replace("NS", structure_namespace)
+                    .into_bytes(),
+            ),
+        ]);
+    }
+    files
+}
