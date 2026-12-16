@@ -10,7 +10,7 @@ use crate::doc::CosDoc;
 use crate::error::{CosError, Result, skip_damage};
 use crate::limits::{CosLimits, Limit};
 use crate::object::{Dict, Indirect, ObjRef, Object, PdfString};
-use crate::serialize::{write_dict, write_object};
+use crate::serialize::{MaxLen, TooLong, write_capped, write_dict, write_dict_capped};
 use crate::xref::Version;
 
 const COPY_CHUNK: usize = 64 * 1024;
@@ -109,7 +109,25 @@ impl<'a, 's> Copier<'a, 's> {
     }
 
     pub(crate) fn put(&mut self, r: ObjRef, object: &Object) -> Result<()> {
-        self.set_body(r.num, Body::Object(object_bytes(r, object)))
+        let bytes = self.object_bytes(r, object)?;
+        self.set_body(r.num, Body::Object(bytes))
+    }
+
+    /// Returns the bytes of object `r`, and stops with
+    /// [`Limit::OutputLen`] as soon as they pass the room that the other
+    /// objects leave, before they take more memory.
+    fn object_bytes(&self, r: ObjRef, object: &Object) -> Result<Vec<u8>> {
+        let mut out = format!("{} 0 obj\n", r.num).into_bytes();
+        write_capped(object, &mut out, &self.room(r.num)).map_err(output_len)?;
+        out.extend_from_slice(b"\nendobj\n");
+        Ok(out)
+    }
+
+    fn room(&self, num: u32) -> MaxLen {
+        let replaced = self.bodies.get(&num).map_or(0, Body::len);
+        let used = self.planned_len.saturating_sub(replaced);
+        let room = self.limits.max_output_len.saturating_sub(used);
+        MaxLen(usize::try_from(room).unwrap_or(usize::MAX))
     }
 
     fn set_body(&mut self, num: u32, body: Body<'s>) -> Result<()> {
@@ -222,17 +240,18 @@ impl<'a, 's> Copier<'a, 's> {
                 Unreadable::Error => Some(source.doc.get_object(from)?),
             };
             let body = match found {
-                None => Body::Object(object_bytes(to, &Object::Null)),
+                None => Body::Object(self.object_bytes(to, &Object::Null)?),
                 Some(Indirect::Object(object))
                     if self.is_annot_of_dropped_page(source, &object) =>
                 {
-                    Body::Object(object_bytes(to, &Object::Null))
+                    Body::Object(self.object_bytes(to, &Object::Null)?)
                 }
                 Some(Indirect::Object(object)) => {
-                    Body::Object(object_bytes(to, &self.remap(source, &object)?))
+                    let object = self.remap(source, &object)?;
+                    Body::Object(self.object_bytes(to, &object)?)
                 }
                 Some(Indirect::Stream(stream)) if is_file_structure(&stream.dict) => {
-                    Body::Object(object_bytes(to, &Object::Null))
+                    Body::Object(self.object_bytes(to, &Object::Null)?)
                 }
                 Some(Indirect::Stream(stream)) => {
                     let len = i64::try_from(stream.data_len)
@@ -241,7 +260,7 @@ impl<'a, 's> Copier<'a, 's> {
                     dict.insert("Length", Object::Int(len));
                     let dict = self.remap_dict(source, &dict)?;
                     let mut head = format!("{} 0 obj\n", to.num).into_bytes();
-                    write_dict(&dict, &mut head);
+                    write_dict_capped(&dict, &mut head, &self.room(to.num)).map_err(output_len)?;
                     head.extend_from_slice(b"\nstream\n");
                     Body::Stream {
                         head,
@@ -384,11 +403,8 @@ fn trailer_bytes(trailer: &Trailer, size: usize, id: &PdfString, xref_offset: u6
     out
 }
 
-fn object_bytes(r: ObjRef, object: &Object) -> Vec<u8> {
-    let mut out = format!("{} 0 obj\n", r.num).into_bytes();
-    write_object(object, &mut out);
-    out.extend_from_slice(b"\nendobj\n");
-    out
+fn output_len(_: TooLong) -> CosError {
+    CosError::Limit(Limit::OutputLen)
 }
 
 fn is_file_structure(dict: &Dict) -> bool {
