@@ -905,7 +905,7 @@ fn layered_pages() -> Vec<u8> {
         1,
         "<</Type /Catalog /Pages 2 0 R /OCProperties <</OCGs [10 0 R 11 0 R 12 0 R] \
          /D <</OFF [11 0 R] /Order [10 0 R [(Group) 11 0 R 12 0 R]] \
-         /RBGroups [[10 0 R 11 0 R]] /Locked [12 0 R]>> /Configs [13 0 R]>>>>",
+         /RBGroups [[10 0 R 11 0 R]] /Locked [12 0 R]>> /Configs [13 0 R 14 0 R]>>>>",
     )
     .object(2, "<</Type /Pages /Kids [3 0 R 4 0 R] /Count 2>>")
     .object(
@@ -927,7 +927,8 @@ fn layered_pages() -> Vec<u8> {
     .object(10, "<</Type /OCG /Name (Shown)>>")
     .object(11, "<</Type /OCG /Name (Hidden)>>")
     .object(12, "<</Type /OCG /Name (Third)>>")
-    .object(13, "<</Name (Third only) /BaseState /OFF /ON [12 0 R]>>");
+    .object(13, "<</Name (Third only) /BaseState /OFF /ON [12 0 R]>>")
+    .object(14, "<</Name (All but hidden) /OFF [11 0 R]>>");
     pdf.xref_table("/Root 1 0 R");
     pdf.bytes
 }
@@ -1062,6 +1063,25 @@ fn an_extract_keeps_a_layer_that_is_off_by_default_off() {
         layer_states(&doc, &alternate),
         states(&[
             ("Shown", Some(false)),
+            ("Hidden", Some(false)),
+            ("Third", Some(true))
+        ])
+    );
+}
+
+#[test]
+fn an_alternate_configuration_with_no_base_state_turns_on_the_layers_that_it_does_not_list() {
+    let out = extracted(&layered_pages(), "1-");
+    let source = SliceSource(out.as_slice());
+    let doc = CosDoc::open(&source, no_repair()).unwrap();
+    let properties = optional_content(&doc);
+    let configs = properties.get(b"Configs").unwrap().as_array().unwrap();
+    let alternate = resolved_dict(&doc, &configs[1]);
+    assert_eq!(alternate.get(b"Name"), Some(&text("All but hidden")));
+    assert_eq!(
+        layer_states(&doc, &alternate),
+        states(&[
+            ("Shown", Some(true)),
             ("Hidden", Some(false)),
             ("Third", Some(true))
         ])
