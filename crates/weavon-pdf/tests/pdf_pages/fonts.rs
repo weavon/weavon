@@ -143,3 +143,27 @@ fn an_embedded_cmap_with_writing_mode_1_is_vertical() {
         ]
     );
 }
+
+#[test]
+fn a_predefined_vertical_cmap_is_vertical() {
+    let page = cid_page(
+        &[
+            ("/V", "/Subtype /CIDFontType0"),
+            ("/UniJIS-UCS2-V", "/Subtype /CIDFontType0"),
+            ("/H", "/Subtype /CIDFontType0"),
+        ],
+        &[],
+        b"BT /F1 10 Tf 100 600 Td <2121> Tj ET\n\
+          BT /F2 10 Tf 200 600 Td <0041> Tj ET\n\
+          BT /F3 10 Tf 300 600 Td <2121> Tj ET",
+    );
+    let directions: Vec<WritingDirection> = runs(&page).iter().map(|run| run.direction).collect();
+    assert_eq!(
+        directions,
+        [
+            WritingDirection::VerticalRl,
+            WritingDirection::VerticalRl,
+            WritingDirection::HorizontalLtr
+        ]
+    );
+}
