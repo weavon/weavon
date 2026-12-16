@@ -212,6 +212,7 @@ impl<'d, 's> IncrementalWriter<'d, 's> {
         let xref_offset = base_len + update.len() as u64;
         let old_id = self.doc.id();
         let source_digest = copy_source(self.doc, out, old_id.is_none())?;
+        self.doc.limits().check()?;
         let rows: Vec<(u32, Row)> = rows.into_iter().collect();
         let id = new_id(old_id, source_digest, &update, &rows);
         match self.style {
