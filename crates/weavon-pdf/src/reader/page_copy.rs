@@ -1,6 +1,6 @@
 use std::io::Write as _;
 
-use weavon_core::{Context, Result};
+use weavon_core::{Context, Password, Result};
 
 use super::document::Document;
 use super::parser::{Dict, Object, find};
@@ -27,13 +27,14 @@ const PAGE: u32 = 3;
 /// # Errors
 ///
 /// [`weavon_core::Error::Parse`] for input that is not PDF, for an
-/// encrypted file, and for input above the reader limits.
+/// encrypted file that the empty password does not open, and for input
+/// above the reader limits.
 /// [`weavon_core::Error::Pdf`] for a page number that the file does not
 /// have, and for a file above the output size limit.
 /// [`weavon_core::Error::Cancelled`] or [`weavon_core::Error::Timeout`] when
 /// the cancel token or the deadline of `context` stops the copy.
 pub fn copy_pdf_page(bytes: &[u8], page_number: usize, context: &Context) -> Result<Vec<u8>> {
-    let mut document = Document::open(bytes, context)?;
+    let mut document = Document::open(bytes, context, &Password::default())?;
     let pages = document.pages()?;
     let Some(page) = page_number
         .checked_sub(1)
@@ -79,14 +80,14 @@ pub fn copy_pdf_page(bytes: &[u8], page_number: usize, context: &Context) -> Res
         file.begin();
         match document.get(id).unwrap_or(Object::Null) {
             Object::Stream(stream) => {
-                let data = document.raw_stream_bytes(&stream);
+                let data = document.encoded_stream_bytes(&stream).unwrap_or_default();
                 file.out.extend_from_slice(b"<<");
                 for (key, value) in stream.dict.iter().filter(|(key, _)| *key != "Length") {
                     file.entry(key, value);
                 }
                 file.entry("Length", &Object::Int(data.len() as i64));
                 file.out.extend_from_slice(b">>\nstream\n");
-                file.out.extend_from_slice(data);
+                file.out.extend_from_slice(&data);
                 file.out.extend_from_slice(b"\nendstream");
             }
             Object::Dict(dict) if is_page_tree_node(&dict) => file.object(&Object::Null),

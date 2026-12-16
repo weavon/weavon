@@ -1,5 +1,6 @@
-//! The MD5 digest of RFC 1321, for the `pdf-trailer-id` template variable.
-//! The digest only gives a reproducible identifier; it has no security use.
+//! The MD5 digest of RFC 1321. The LaTeX writer uses it for a reproducible
+//! PDF identifier, and the PDF reader for the keys of the RC4 and AES-128
+//! encryption of ISO 32000-1, 7.6.3.
 
 /// The shift amounts of the 64 steps.
 const SHIFTS: [u32; 64] = [
@@ -76,18 +77,32 @@ const CONSTANTS: [u32; 64] = [
     0xeb86_d391,
 ];
 
+/// Returns the MD5 digest of the concatenation of `parts`.
+///
+/// ```
+/// use weavon_core::shared::md5_parts;
+/// assert_eq!(md5_parts(&[b"ab", b"c"]), md5_parts(&[b"abc"]));
+/// ```
+pub fn md5_parts(parts: &[&[u8]]) -> [u8; 16] {
+    let mut hasher = Md5Hasher::new();
+    for part in parts {
+        hasher.update(part);
+    }
+    hasher.finish()
+}
+
 /// An MD5 digest that takes its input in parts, so that the caller does
 /// not copy the input into one buffer.
-pub(crate) struct Md5 {
+struct Md5Hasher {
     state: [u32; 4],
     /// The bytes after the last full block of 64 bytes.
     pending: Vec<u8>,
     length: u64,
 }
 
-impl Md5 {
-    pub(crate) fn new() -> Self {
-        Md5 {
+impl Md5Hasher {
+    fn new() -> Self {
+        Md5Hasher {
             state: [0x6745_2301, 0xefcd_ab89, 0x98ba_dcfe, 0x1032_5476],
             pending: Vec::with_capacity(64),
             length: 0,
@@ -95,7 +110,7 @@ impl Md5 {
     }
 
     /// Adds bytes to the input.
-    pub(crate) fn update(&mut self, mut data: &[u8]) {
+    fn update(&mut self, mut data: &[u8]) {
         self.length = self.length.wrapping_add(data.len() as u64);
         if !self.pending.is_empty() {
             let taken = data.len().min(64 - self.pending.len());
@@ -116,8 +131,8 @@ impl Md5 {
         self.pending.extend_from_slice(rest);
     }
 
-    /// Returns the digest as 32 lowercase hexadecimal digits.
-    pub(crate) fn finish(mut self) -> String {
+    /// Returns the digest.
+    fn finish(mut self) -> [u8; 16] {
         let bit_length = self.length.wrapping_mul(8);
         let mut tail = std::mem::take(&mut self.pending);
         tail.push(0x80);
@@ -128,11 +143,11 @@ impl Md5 {
         for block in tail.as_chunks::<64>().0 {
             self.compress(block);
         }
-        self.state
-            .iter()
-            .flat_map(|word| word.to_le_bytes())
-            .map(|byte| format!("{byte:02x}"))
-            .collect()
+        let mut digest = [0u8; 16];
+        for (bytes, word) in digest.as_chunks_mut::<4>().0.iter_mut().zip(self.state) {
+            *bytes = word.to_le_bytes();
+        }
+        digest
     }
 
     fn compress(&mut self, block: &[u8]) {
@@ -165,12 +180,10 @@ impl Md5 {
 
 #[cfg(test)]
 mod tests {
-    use super::Md5;
+    use super::md5_parts;
 
-    fn hex_digest(data: &[u8]) -> String {
-        let mut md5 = Md5::new();
-        md5.update(data);
-        md5.finish()
+    fn hex(digest: [u8; 16]) -> String {
+        digest.iter().map(|byte| format!("{byte:02x}")).collect()
     }
 
     #[test]
@@ -191,14 +204,15 @@ mod tests {
             ("1700000000s", "dcddef5362184a0ec6d955321d3898c4"),
         ];
         for (input, digest) in cases {
-            assert_eq!(hex_digest(input.as_bytes()), digest, "{input:?}");
+            assert_eq!(hex(md5_parts(&[input.as_bytes()])), digest, "{input:?}");
             // The same input in parts of each size gives the same digest.
             for size in [1, 3, 63, 64, 65] {
-                let mut md5 = Md5::new();
-                for part in input.as_bytes().chunks(size) {
-                    md5.update(part);
-                }
-                assert_eq!(md5.finish(), digest, "{input:?} in parts of {size}");
+                let parts: Vec<&[u8]> = input.as_bytes().chunks(size).collect();
+                assert_eq!(
+                    hex(md5_parts(&parts)),
+                    digest,
+                    "{input:?} in parts of {size}"
+                );
             }
         }
     }

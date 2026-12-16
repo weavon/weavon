@@ -8,15 +8,17 @@
 //! also when the caller sets no deadline. The object cache keeps each
 //! object and each failure, so a lookup does each parse one time only.
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use weavon_ast::SortCold as _;
 
-use weavon_core::Context;
+use weavon_core::{Context, Password};
 
 use crate::PdfResult as Result;
 
 use super::budget::{MAX_CMAP_TEXT, MAX_FONT_WORK, Steps};
+use super::decrypt::Decryptor;
 use super::filters::{self, FilterError};
 use super::parser::{Dict, Object, Parser, Stream, Token, find, parse_error, rfind};
 
@@ -88,6 +90,7 @@ pub(crate) struct Document<'a> {
     header_offset: usize,
     entries: crate::U32Map<Entry>,
     pub(crate) trailer: Dict,
+    crypt: Option<Decryptor>,
     /// Each loaded object, or the error of its parse.
     cache: crate::U32Map<Result<Object>>,
     object_streams: crate::U32Map<Rc<ObjectStream>>,
@@ -118,12 +121,38 @@ struct Section {
 }
 
 impl<'a> Document<'a> {
-    /// Opens a file. Returns an error for input that is not PDF, for
-    /// encrypted files and for files above the size limits.
-    pub(crate) fn open(bytes: &'a [u8], context: &'a Context) -> Result<Self> {
-        let document = Self::open_raw(bytes, context)?;
+    /// Opens a file. An encrypted file opens with `password`, as the user
+    /// password or as the owner password.
+    pub(crate) fn open(bytes: &'a [u8], context: &'a Context, password: &Password) -> Result<Self> {
+        let mut document = Self::open_raw(bytes, context)?;
         if document.is_encrypted() {
-            return Err(parse_error("encrypted PDF files are not supported"));
+            let encrypt = document
+                .trailer
+                .get("Encrypt")
+                .cloned()
+                .unwrap_or(Object::Null);
+            let reference = encrypt.ref_id();
+            let mut dict = match document.resolve(&encrypt)? {
+                Object::Dict(dict) => document.resolve_values(&dict)?,
+                _ => Dict::new(),
+            };
+            if let Some(Object::Dict(filters)) = dict.get("CF").cloned() {
+                let filters = document.resolve_values(&filters)?;
+                dict.insert("CF".into(), Object::Dict(Rc::new(filters)));
+            }
+            let ids = document.trailer.get("ID").cloned().unwrap_or(Object::Null);
+            let id = match document
+                .resolve(&ids)?
+                .as_array()
+                .and_then(<[Object]>::first)
+            {
+                Some(first) => document.resolve(first)?,
+                None => Object::Null,
+            };
+            let id = id.as_bytes().unwrap_or_default();
+            document.crypt = Some(Decryptor::new(&dict, id, reference, password, context)?);
+            document.cache.clear();
+            document.object_streams.clear();
         }
         Ok(document)
     }
@@ -148,6 +177,7 @@ impl<'a> Document<'a> {
             header_offset,
             entries: crate::U32Map::new(),
             trailer: Dict::new(),
+            crypt: None,
             cache: crate::U32Map::new(),
             object_streams: crate::U32Map::new(),
             resolving: Vec::new(),
@@ -174,9 +204,14 @@ impl<'a> Document<'a> {
             .is_some_and(|encrypt| !encrypt.is_null())
     }
 
-    /// Returns the raw byte slice of a stream object in the file.
-    pub(crate) fn raw_stream_bytes(&self, stream: &Stream) -> &'a [u8] {
-        self.bytes.get(stream.data.clone()).unwrap_or_default()
+    /// Returns the data of a stream before its filters, or `None` when the
+    /// data of an encrypted stream does not decrypt.
+    pub(crate) fn encoded_stream_bytes(&self, stream: &Stream) -> Option<Cow<'a, [u8]>> {
+        let raw = self.bytes.get(stream.data.clone()).unwrap_or_default();
+        match &stream.crypt {
+            Some(cipher) => cipher.decrypt(raw).map(Cow::Owned),
+            None => Some(Cow::Borrowed(raw)),
+        }
     }
 
     pub(crate) fn max_depth(&self) -> usize {
@@ -300,6 +335,14 @@ impl<'a> Document<'a> {
     }
 
     fn parse_indirect_at(&mut self, offset: usize, expect: Option<u32>) -> Result<Object> {
+        let (object, generation) = self.parse_plain_at(offset, expect)?;
+        match (&self.crypt, expect) {
+            (Some(crypt), Some(id)) => crypt.object(object, id, generation),
+            _ => Ok(object),
+        }
+    }
+
+    fn parse_plain_at(&mut self, offset: usize, expect: Option<u32>) -> Result<(Object, u16)> {
         if offset >= self.bytes.len() {
             return Err(parse_error("an object offset is outside the file"));
         }
@@ -311,24 +354,28 @@ impl<'a> Document<'a> {
             parser.lexer.next(),
             parser.lexer.next(),
         );
-        let object = match header {
+        let (object, generation) = match header {
             (
                 Ok(Some(Token::Int(id))),
-                Ok(Some(Token::Int(_))),
+                Ok(Some(Token::Int(generation))),
                 Ok(Some(Token::Keyword(b"obj"))),
             ) => {
+                let generation = u16::try_from(generation).unwrap_or_default();
                 if expect.is_some_and(|expect| i64::from(expect) != id) {
-                    Err(parse_error("an object number does not match"))
+                    (
+                        Err(parse_error("an object number does not match")),
+                        generation,
+                    )
                 } else {
-                    parser.object()
+                    (parser.object(), generation)
                 }
             }
-            _ => Err(parse_error("an object header is not valid")),
+            _ => (Err(parse_error("an object header is not valid")), 0),
         };
         self.charge_lexed(offset, parser.lexer.pos)?;
         let object = object?;
         let Object::Dict(dict) = object else {
-            return Ok(object);
+            return Ok((object, generation));
         };
         let mut position = parser.lexer.pos;
         while bytes
@@ -341,7 +388,7 @@ impl<'a> Document<'a> {
             .get(position..)
             .is_some_and(|s| s.starts_with(b"stream"))
         {
-            return Ok(Object::Dict(dict));
+            return Ok((Object::Dict(dict), generation));
         }
         position += 6;
         if bytes.get(position) == Some(&b'\r') {
@@ -390,10 +437,12 @@ impl<'a> Document<'a> {
                 end
             }
         };
-        Ok(Object::Stream(Rc::new(Stream {
+        let stream = Stream {
             dict,
             data: start..end,
-        })))
+            crypt: None,
+        };
+        Ok((Object::Stream(Rc::new(stream)), generation))
     }
 
     fn object_stream(&mut self, id: u32) -> Result<Rc<ObjectStream>> {
@@ -474,7 +523,6 @@ impl<'a> Document<'a> {
         stream: &Stream,
     ) -> Result<std::result::Result<Vec<u8>, String>> {
         self.check_deadline()?;
-        let raw = self.bytes.get(stream.data.clone()).unwrap_or_default();
         let mut filters = Vec::new();
         match self.lookup(&stream.dict, "Filter")? {
             Object::Name(name) => filters.push(name),
@@ -504,7 +552,18 @@ impl<'a> Document<'a> {
             }
             _ => {}
         }
-        match filters::decode(raw, &filters, &parms, MAX_STREAM, &mut self.decode_budget) {
+        // The document decrypts the data before the filters, so it leaves out
+        // a `/Crypt` filter, which is first in the list (ISO 32000-2, 7.4.10).
+        if filters.first().is_some_and(|name| &**name == "Crypt") {
+            filters.remove(0);
+            if !parms.is_empty() {
+                parms.remove(0);
+            }
+        }
+        let Some(raw) = self.encoded_stream_bytes(stream) else {
+            return Ok(Err("the encrypted stream data is not valid".into()));
+        };
+        match filters::decode(&raw, &filters, &parms, MAX_STREAM, &mut self.decode_budget) {
             Ok(data) => Ok(Ok(data)),
             Err(FilterError::Limit) => Err(parse_error(format!(
                 "a stream decodes to more than {} bytes, or all streams to more than {} bytes",

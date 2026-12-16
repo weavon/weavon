@@ -1,0 +1,186 @@
+use super::*;
+use weavon_core::{Error, Password};
+use weavon_pdf::{STREAM_SKIPPED_DIAGNOSTIC_CODE, copy_pdf_page, extract_pdf_pages};
+
+struct Locked {
+    name: &'static str,
+    user: &'static str,
+    owner: &'static str,
+    text: &'static str,
+    title: &'static str,
+}
+
+const LOCKED: [Locked; 5] = [
+    Locked {
+        name: "rc4-40.pdf",
+        user: "user40",
+        owner: "owner40",
+        text: "Weavon reads the RC4 40 bit text.\n",
+        title: "RC4 40",
+    },
+    Locked {
+        name: "rc4-128.pdf",
+        user: "user128",
+        owner: "owner128",
+        text: "Weavon reads the RC4 128 bit text.\n",
+        title: "RC4 128",
+    },
+    Locked {
+        name: "aes-128.pdf",
+        user: "aes128",
+        owner: "owner-aes128",
+        text: "Weavon reads the AES-128 text in an object stream.\n\
+               The identity crypt filter keeps this text clear.\n\
+               The named crypt filter runs before Flate.\n",
+        title: "AES 128",
+    },
+    Locked {
+        name: "aes-256-r5.pdf",
+        user: "r5-user",
+        owner: "r5-owner",
+        text: "Weavon reads the AES-256 revision 5 text.\n",
+        title: "AES 256 R5",
+    },
+    Locked {
+        name: "aes-256-r6.pdf",
+        user: "p\u{e4}ssw\u{f6}rd",
+        owner: "owner-r6",
+        text: "Weavon reads the AES-256 revision 6 text.\n",
+        title: "AES 256 R6",
+    },
+];
+
+/// Reads a file that `tools/encrypted_fixtures.py write` writes.
+fn fixture(name: &str) -> Vec<u8> {
+    let path = format!(
+        "{}/tests/fixtures/encrypted/{name}",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    std::fs::read(&path).unwrap_or_else(|error| panic!("{path}: {error}"))
+}
+
+fn with_password(password: Option<&str>) -> ReaderOptions {
+    let mut options = ReaderOptions::default();
+    options.password = password.map(Password::new).unwrap_or_default();
+    options
+}
+
+fn open(name: &str, password: Option<&str>) -> weavon_core::Result<(Pandoc, Context)> {
+    let mut context = Context::pure();
+    let doc = read_pdf(&fixture(name), &with_password(password), &mut context)?;
+    Ok((doc, context))
+}
+
+fn assert_reads(name: &str, password: Option<&str>, text: &str, title: &str) {
+    let (doc, _) = open(name, password).unwrap_or_else(|error| panic!("{name}: {error}"));
+    assert_eq!(block_text(&doc.blocks), text, "{name}");
+    assert_eq!(
+        doc.meta.0.get("title"),
+        Some(&MetaValue::MetaInlines(words(title))),
+        "{name}"
+    );
+}
+
+fn parse_error(name: &str, password: Option<&str>) -> String {
+    match open(name, password) {
+        Err(error @ Error::Parse(_)) => error.to_string(),
+        other => panic!("{name}: expected a parse error, got {other:?}"),
+    }
+}
+
+#[test]
+fn pdf_decrypt_opens_a_file_with_only_an_owner_password() {
+    assert_reads(
+        "owner-only-rc4-128.pdf",
+        None,
+        "Weavon opens the owner only file.\n",
+        "Owner only",
+    );
+}
+
+#[test]
+fn pdf_decrypt_opens_each_file_with_the_user_or_the_owner_password() {
+    for file in LOCKED {
+        assert_reads(file.name, Some(file.user), file.text, file.title);
+        assert_reads(file.name, Some(file.owner), file.text, file.title);
+    }
+}
+
+#[test]
+fn pdf_decrypt_asks_for_a_missing_password() {
+    for file in LOCKED {
+        for password in [None, Some("")] {
+            let message = parse_error(file.name, password);
+            assert!(
+                message.contains("needs a password"),
+                "{}: {message}",
+                file.name
+            );
+        }
+    }
+}
+
+#[test]
+fn pdf_decrypt_refuses_a_wrong_password_and_does_not_show_it() {
+    let secret = "wrong-secret-42";
+    for file in LOCKED {
+        let message = parse_error(file.name, Some(secret));
+        assert!(
+            message.contains("does not open"),
+            "{}: {message}",
+            file.name
+        );
+        assert!(!message.contains(secret), "{}: {message}", file.name);
+    }
+    let options = format!("{:?}", with_password(Some(secret)));
+    assert!(options.contains("Password(..)"), "{options}");
+    assert!(!options.contains(secret), "{options}");
+}
+
+#[test]
+fn pdf_decrypt_prepares_a_unicode_password_of_revision_6() {
+    let file = &LOCKED[4];
+    for password in ["pa\u{308}sswo\u{308}rd", "p\u{e4}ss\u{ad}w\u{f6}rd"] {
+        assert_reads(file.name, Some(password), file.text, file.title);
+    }
+}
+
+#[test]
+fn pdf_decrypt_skips_a_stream_with_aes_data_that_is_not_valid() {
+    let (doc, context) = open("aes-128-bad-padding.pdf", None).expect("open the file");
+    assert_eq!(block_text(&doc.blocks), "The valid stream survives.\n");
+    assert!(has_code(&context, STREAM_SKIPPED_DIAGNOSTIC_CODE));
+    assert_eq!(doc.meta.0.get("title"), None);
+}
+
+#[test]
+fn pdf_decrypt_copies_a_page_without_the_encryption() {
+    let bytes = fixture("owner-only-rc4-128.pdf");
+    let context = Context::pure();
+    let pages = extract_pdf_pages(&bytes, &context).expect("open the file");
+    assert_eq!(pages.page_count(), 1);
+    let copy = copy_pdf_page(&bytes, 1, &context).expect("copy the page");
+    assert!(!copy.windows(8).any(|window| window == b"/Encrypt"));
+    let (doc, _) = read(&copy);
+    assert_eq!(
+        block_text(&doc.blocks),
+        "Weavon opens the owner only file.\n"
+    );
+}
+
+#[test]
+fn pdf_decrypt_refuses_a_security_handler_that_is_not_standard() {
+    let pdf = classic_pdf(
+        &[
+            b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+            b"<< /Type /Pages /Kids [] /Count 0 >>".to_vec(),
+            b"<< /Filter /Adobe.PubSec /V 4 /R 4 >>".to_vec(),
+        ],
+        "/Root 1 0 R /Encrypt 3 0 R",
+    );
+    let message = read_error(&pdf);
+    assert!(
+        message.contains("which the reader does not support"),
+        "{message}"
+    );
+}

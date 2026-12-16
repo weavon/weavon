@@ -103,6 +103,8 @@ pub struct NativeSettings {
     pub clean: bool,
     /// `--main-content`.
     pub main_content: bool,
+    /// `--password=PASS` or `--password-env=VAR`.
+    pub password: Option<PasswordOption>,
     /// `--base-url=URL`.
     pub base_url: Option<String>,
     /// `--envelope` puts the text output between the boundary lines of an
@@ -184,6 +186,15 @@ pub struct NativeSettings {
     pub pdf_check: Option<PdfCheckTarget>,
     /// True when `--pdf-check=<STANDARD>` was passed explicitly (rather than bare `--pdf-check`).
     pub pdf_check_explicit: bool,
+}
+
+/// The password of an encrypted PDF input, with the option that gave it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PasswordOption {
+    /// `password` or `password-env`.
+    pub option: &'static str,
+    /// The password.
+    pub password: weavon::Password,
 }
 
 impl NativeSettings {
@@ -414,6 +425,30 @@ pub fn apply(native: &mut NativeSettings, action: &NativeAction) -> Result<()> {
         }
         "clean" | "clean-markup" => native.clean = true,
         "main-content" => native.main_content = true,
+        "password" | "password-env" => {
+            if native
+                .password
+                .as_ref()
+                .is_some_and(|given| given.option != action.name)
+            {
+                return Err(crate::opt_err(
+                    "Use --password or --password-env, not both.",
+                ));
+            }
+            let password = if action.name == "password" {
+                value
+            } else {
+                std::env::var(&value).map_err(|_| {
+                    crate::opt_err_fmt(format_args!(
+                        "The environment variable '{value}' of --password-env is not set."
+                    ))
+                })?
+            };
+            native.password = Some(PasswordOption {
+                option: action.name,
+                password: weavon::Password::new(password),
+            });
+        }
         "base-url" => native.base_url = Some(value),
         "envelope" => native.envelope = true,
         "profile" => native.profile = Some(value),
@@ -942,6 +977,33 @@ mod tests {
         assert_eq!(parse_pdf_standard("a-2b").unwrap(), "a-2b");
         assert_eq!(parse_pdf_standard("a-2u").unwrap(), "a-2u");
         assert_eq!(parse_pdf_standard("ua-1").unwrap(), "ua-1");
+    }
+
+    #[test]
+    fn password_options_set_the_pdf_password() {
+        let password_after_two_passes = |list: &[&str]| {
+            let parsed = crate::opts::parse_with_native(&args(list), native_options());
+            let mut native = NativeSettings::default();
+            for _ in 0..2 {
+                for action in &parsed.native {
+                    apply(&mut native, action)?;
+                }
+            }
+            Ok::<_, weavon::Error>(native.password.map(|given| given.password))
+        };
+        let given = password_after_two_passes(&["--password=s3cret"]).unwrap();
+        assert_eq!(given, Some(weavon::Password::new("s3cret")));
+        let path = std::env::var("PATH").unwrap();
+        let from_env = password_after_two_passes(&["--password-env", "PATH"]).unwrap();
+        assert_eq!(from_env, Some(weavon::Password::new(path)));
+        let both = password_after_two_passes(&["--password=a", "--password-env=PATH"]).unwrap_err();
+        assert!(both.to_string().contains("not both"), "{both}");
+        let missing =
+            password_after_two_passes(&["--password-env=WEAVON_TEST_UNSET_PASSWORD"]).unwrap_err();
+        assert!(
+            missing.to_string().contains("WEAVON_TEST_UNSET_PASSWORD"),
+            "{missing}"
+        );
     }
 
     #[test]
