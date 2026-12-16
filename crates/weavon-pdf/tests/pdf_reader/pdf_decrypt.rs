@@ -12,7 +12,7 @@ struct Locked {
     title: &'static str,
 }
 
-const LOCKED: [Locked; 3] = [
+const LOCKED: [Locked; 5] = [
     Locked {
         name: "rc4-40.pdf",
         user: "user40",
@@ -26,6 +26,20 @@ const LOCKED: [Locked; 3] = [
         owner: "owner128",
         text: "Weavon reads the RC4 128 bit text.\n",
         title: "RC4 128",
+    },
+    Locked {
+        name: "rc4-r2-length-128.pdf",
+        user: "user-r2",
+        owner: "owner-r2",
+        text: "Revision 2 keeps a 40 bit key.\n",
+        title: "RC4 R2",
+    },
+    Locked {
+        name: "aes-128-length-40.pdf",
+        user: "aes-v4",
+        owner: "owner-v4",
+        text: "Version 4 keeps a 128 bit key.\n",
+        title: "AES V4",
     },
     Locked {
         name: "aes-128.pdf",
@@ -142,10 +156,11 @@ fn between(bytes: &[u8], start: &str, end: &str) -> String {
 }
 
 /// Returns a one-page file with the encryption of aes-128-bad-padding.pdf,
-/// which has only an owner password. Object 4 is `object`.
+/// which has only an owner password. Object 4 is `object`. The encryption
+/// dictionary has no `/Length`, so version 4 gives the key length.
 fn owner_only_aes(page: &str, object: Vec<u8>) -> Vec<u8> {
     let bytes = fixture("aes-128-bad-padding.pdf");
-    let encrypt = between(&bytes, "<< /Filter /Standard", "\nendobj");
+    let encrypt = between(&bytes, "<< /Filter /Standard", "\nendobj").replace(" /Length 128", "");
     let id = between(&bytes, "/ID [", "] >>");
     classic_pdf(
         &[
@@ -219,6 +234,49 @@ fn pdf_decrypt_refuses_a_security_handler_that_is_not_standard() {
         message.contains("which the reader does not support"),
         "{message}"
     );
+}
+
+#[test]
+fn pdf_decrypt_refuses_an_encryption_dictionary_that_is_not_valid() {
+    let o = "00".repeat(32);
+    for entries in [
+        format!("/V 2 /R 4 /O <{o}> /U <{o}>"),
+        format!("/V 4 /R 2 /O <{o}> /U <{o}>"),
+        format!("/V 4 /R 3 /O <{o}> /U <{o}>"),
+        format!("/V 1 /R 3 /O <{}> /U <{o}>", "00".repeat(31)),
+        format!("/V 1 /R 3 /O <{o}> /U <{}>", "00".repeat(31)),
+    ] {
+        let pdf = classic_pdf(
+            &[
+                b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+                b"<< /Type /Pages /Kids [] /Count 0 >>".to_vec(),
+                format!("<< /Filter /Standard /P -4 {entries} >>").into_bytes(),
+            ],
+            "/Root 1 0 R /Encrypt 3 0 R /ID [<00> <00>]",
+        );
+        let mut context = Context::pure();
+        let message = match read_pdf(&pdf, &with_password(Some("any")), &mut context) {
+            Err(error @ Error::Parse(_)) => error.to_string(),
+            other => panic!("{entries}: expected a parse error, got {other:?}"),
+        };
+        assert_eq!(
+            message, "PDF: the encryption dictionary of the file is not valid",
+            "{entries}"
+        );
+    }
+}
+
+#[test]
+fn pdf_decrypt_reads_empty_aes_data_and_skips_a_partial_block() {
+    for (length, skipped) in [(0, false), (1, true), (15, true), (17, true)] {
+        let pdf = owner_only_aes("/Contents 4 0 R", stream("", &vec![0u8; length]));
+        let mut context = Context::pure();
+        let doc = read_pdf(&pdf, &ReaderOptions::default(), &mut context)
+            .unwrap_or_else(|error| panic!("{length} bytes: {error}"));
+        assert!(doc.blocks.is_empty(), "{length} bytes");
+        let warned = has_code(&context, STREAM_SKIPPED_DIAGNOSTIC_CODE);
+        assert_eq!(warned, skipped, "{length} bytes");
+    }
 }
 
 #[test]

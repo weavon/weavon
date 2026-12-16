@@ -153,6 +153,9 @@ impl Decryptor {
             _ => return Err(unsupported("/R ", &revision)),
         }
         let version = int("V").unwrap_or(0);
+        if (version == 4) != (revision == 4) {
+            return Err(not_valid());
+        }
         let encrypt_metadata = !matches!(dict.get("EncryptMetadata"), Some(Object::Bool(false)));
         let crypt_filters = dict
             .get("CF")
@@ -175,11 +178,12 @@ impl Decryptor {
             }
             _ => return Err(unsupported("/V ", &version)),
         };
-        let key_length = match (version, int("Length")) {
-            (1, _) | (2, None) => 5,
-            (4, None) => 16,
-            (_, Some(bits)) if (40..=128).contains(&bits) && bits % 8 == 0 => bits as usize / 8,
-            (_, bits) => return Err(unsupported("the key /Length ", &bits.unwrap_or(0))),
+        // ISO 32000-1, 7.6.3.3, Algorithm 2, step f, and Table 20.
+        let key_length = match (version, revision, int("Length")) {
+            (4, ..) => 16,
+            (1, ..) | (_, 2, _) | (_, _, None) => 5,
+            (.., Some(bits)) if (40..=128).contains(&bits) && bits % 8 == 0 => bits as usize / 8,
+            (.., bits) => return Err(unsupported("the key /Length ", &bits.unwrap_or(0))),
         };
         let (owner, user) = (string("O"), string("U"));
         let (Some(owner), Some(user), Some(permissions)) =

@@ -177,10 +177,12 @@ def content(lines):
     return out + b" ET"
 
 
-def encrypt_dict(handler, version, length, permissions, method=None, encrypt_metadata=True):
+def encrypt_dict(handler, version, length, permissions, method=None, encrypt_metadata=True, bits=None):
+    """`bits` is a /Length value that does not set the key length: revision
+    2 always uses 5 bytes, and version 4 always uses 16."""
     out = b"<< /Filter /Standard /V %d /R %d /P %d" % (version, handler.revision, permissions)
     if version == 2 or version == 4:
-        out += b" /Length %d" % (length * 8)
+        out += b" /Length %d" % (bits or length * 8)
     if method:
         out += b" /CF << /StdCF << /CFM /" + method + b" /AuthEvent /DocOpen /Length 16 >> >>"
         out += b" /StmF /StdCF /StrF /StdCF"
@@ -193,7 +195,7 @@ def encrypt_dict(handler, version, length, permissions, method=None, encrypt_met
 FONT = b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>"
 
 
-def with_xref_table(handler, version, length, permissions, method, title, lines, rng):
+def with_xref_table(handler, version, length, permissions, method, title, lines, rng, bits=None):
     aes = method == b"AESV2"
     pdf = Builder(handler, aes, rng)
     pdf.dict(1, b"<< /Type /Catalog /Pages 2 0 R >>")
@@ -206,7 +208,7 @@ def with_xref_table(handler, version, length, permissions, method, title, lines,
     pdf.dict(4, FONT)
     pdf.stream(5, b"", content(lines))
     pdf.dict(6, b"<< /Title " + pdf.string(6, title.encode()) + b" /Producer " + pdf.string(6, b"Weavon fixture") + b" >>")
-    pdf.dict(7, encrypt_dict(handler, version, length, permissions, method))
+    pdf.dict(7, encrypt_dict(handler, version, length, permissions, method, bits=bits))
     ids = hexstring(FILE_ID) + hexstring(FILE_ID)
     return pdf.write(b"/Root 1 0 R /Info 6 0 R /Encrypt 7 0 R /ID [" + ids + b"]")
 
@@ -393,6 +395,8 @@ FIXTURES = {
     "owner-only-rc4-128.pdf": Fixture("", "owner-secret", ["Weavon opens the owner only file."], "RC4"),
     "rc4-40.pdf": Fixture("user40", "owner40", ["Weavon reads the RC4 40 bit text."], "RC4"),
     "rc4-128.pdf": Fixture("user128", "owner128", ["Weavon reads the RC4 128 bit text."], "RC4"),
+    "rc4-r2-length-128.pdf": Fixture("user-r2", "owner-r2", ["Revision 2 keeps a 40 bit key."], "RC4"),
+    "aes-128-length-40.pdf": Fixture("aes-v4", "owner-v4", ["Version 4 keeps a 128 bit key."], "AES"),
     "aes-128.pdf": Fixture(
         "aes128",
         "owner-aes128",
@@ -432,6 +436,12 @@ def build():
     name = "rc4-128.pdf"
     handler = Legacy(3, 16, b"user128", b"owner128", ALL)
     files[name] = with_xref_table(handler, 2, 16, ALL, None, "RC4 128", lines(name), rng(name))
+    name = "rc4-r2-length-128.pdf"
+    handler = Legacy(2, 5, b"user-r2", b"owner-r2", ALL)
+    files[name] = with_xref_table(handler, 2, 5, ALL, None, "RC4 R2", lines(name), rng(name), bits=128)
+    name = "aes-128-length-40.pdf"
+    handler = Legacy(4, 16, b"aes-v4", b"owner-v4", ALL)
+    files[name] = with_xref_table(handler, 4, 16, ALL, b"AESV2", "AES V4", lines(name), rng(name), bits=40)
     name = "aes-128.pdf"
     handler = Legacy(4, 16, b"aes128", b"owner-aes128", ALL, encrypt_metadata=False)
     files[name] = with_object_stream(handler, ALL, "AES 128", rng(name))
