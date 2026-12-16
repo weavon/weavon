@@ -51,3 +51,20 @@ fn dash_copies_take_from_the_output_limit() {
     );
     assert!(truncated);
 }
+
+#[test]
+fn a_long_string_keeps_the_glyphs_that_fit_the_output_limit() {
+    let text = "x".repeat(20_000);
+    let (page, truncated) = read_limited(&format!("BT /F1 1 Tf 0 400 Td ({text}) Tj ET"));
+    let [PageItem::GlyphRun(run)] = page.items.as_slice() else {
+        panic!("items {:?}", page.items.len());
+    };
+    let glyph_bytes = run.glyphs.len() * size_of::<weavon_pages::Glyph>();
+    assert!(!run.glyphs.is_empty(), "the run keeps no glyph");
+    assert!(
+        glyph_bytes <= OUTPUT_LIMIT,
+        "{glyph_bytes} bytes of glyphs for a limit of {OUTPUT_LIMIT}"
+    );
+    assert_eq!(run.text, "x".repeat(run.glyphs.len()));
+    assert!(truncated);
+}
