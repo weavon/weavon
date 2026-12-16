@@ -2,7 +2,7 @@ use std::io::Write;
 
 use crate::content;
 use crate::doc::CosDoc;
-use crate::edit::{Rotation, rect_of, rotation_of};
+use crate::edit::{Rect, Rotation, rect_of, rotation_of};
 use crate::error::{CosError, Result};
 use crate::filters::flate_encode;
 use crate::font::{Font, StandardFont};
@@ -11,6 +11,7 @@ use crate::object::{Dict, Name, Object, PdfString};
 use crate::overlay::{Node, Overlay, Stream};
 use crate::page_edit::PageEdit;
 use crate::page_range::PageRange;
+use crate::pages::Page;
 
 /// A stamp with its content, its place on the page, its opacity, its
 /// rotation and its layer.
@@ -178,11 +179,12 @@ const MARGIN: f64 = 36.0;
 ///
 /// [`CosError::Invalid`] for a number that is not finite, an opacity or a
 /// color component outside 0 to 1, a size of 0 or less, empty text, a
-/// character that the font cannot show, or image data that does not fit
-/// its size. [`CosError::Page`] for a page
-/// with no valid `/MediaBox`. [`CosError::Pages`] when `pages` does not
-/// fit the document, and the errors of [`CosDoc::pages`] and of
-/// [`IncrementalWriter::write_to`](crate::IncrementalWriter::write_to).
+/// character that the font cannot show, image data that does not fit its
+/// size, or JPEG data with no frame header, scan or end of image marker.
+/// [`CosError::Page`] for a page with no valid `/MediaBox`, or whose
+/// `/CropBox` does not overlap its `/MediaBox`. [`CosError::Pages`] when
+/// `pages` does not fit the document, and the errors of [`CosDoc::pages`]
+/// and of [`IncrementalWriter::write_to`](crate::IncrementalWriter::write_to).
 pub fn stamp_pages(
     doc: &CosDoc<'_>,
     pages: &PageRange,
@@ -194,12 +196,7 @@ pub fn stamp_pages(
     let all = doc.pages()?;
     for (number, page) in pages.select(&all)? {
         overlay.limits().check()?;
-        let refuse = |reason| CosError::Page { number, reason };
-        let page_box = match page.get(b"CropBox").or_else(|| page.get(b"MediaBox")) {
-            Some(value) => rect_of(doc, value)?,
-            None => None,
-        };
-        let page_box = page_box.ok_or_else(|| refuse("the page has no valid /MediaBox"))?;
+        let page_box = visible_box(doc, page, number)?;
         let turn = rotation_of(doc, page)?.unwrap_or(Rotation::Deg0);
         let mut edit = PageEdit::new(&overlay, page)?;
         let bytes = drawing.draw(&overlay, &mut edit, page_box.coords(), turn, stamp)?;
@@ -210,6 +207,21 @@ pub fn stamp_pages(
         edit.finish(&mut overlay)?;
     }
     overlay.write_update(out)
+}
+
+/// Returns the part of the page that a viewer shows, which is the
+/// `/CropBox` clipped to the `/MediaBox` (ISO 32000-1, 14.11.2.1).
+fn visible_box(doc: &CosDoc<'_>, page: &Page, number: usize) -> Result<Rect> {
+    let refuse = |reason| CosError::Page { number, reason };
+    let rect = |key: &[u8]| page.get(key).map_or(Ok(None), |value| rect_of(doc, value));
+    match (rect(b"MediaBox")?, rect(b"CropBox")?) {
+        (Some(media), Some(crop)) => media
+            .intersect(crop)
+            .ok_or_else(|| refuse("the /CropBox does not overlap the /MediaBox")),
+        (media, crop) => media
+            .or(crop)
+            .ok_or_else(|| refuse("the page has no valid /MediaBox")),
+    }
 }
 
 struct Drawing {
@@ -426,8 +438,9 @@ fn image_stream(image: &StampImage) -> Result<Stream> {
             flate_encode(pixels)?
         }
         StampImage::Jpeg(data) => {
-            let frame = jpeg_frame(data)
-                .ok_or(CosError::Invalid("the JPEG data has no 8-bit frame header"))?;
+            let frame = jpeg_frame(data).ok_or(CosError::Invalid(
+                "the JPEG data has no 8-bit frame header, scan and end of image",
+            ))?;
             let space = match frame.components {
                 1 => "DeviceGray",
                 3 => "DeviceRGB",
@@ -456,13 +469,16 @@ struct Frame {
     adobe: bool,
 }
 
-/// Reads the frame header of a JPEG file (ITU-T T.81, B.2.2).
+/// Reads the frame header of a JPEG file, and checks that a scan and an
+/// end of image marker follow it, so the file is not cut after its
+/// headers (ITU-T T.81, B.2.1 to B.2.3).
 fn jpeg_frame(data: &[u8]) -> Option<Frame> {
     if !data.starts_with(&[0xFF, 0xD8]) {
         return None;
     }
     let mut at = 2;
     let mut adobe = false;
+    let mut frame = None;
     loop {
         while *data.get(at)? != 0xFF {
             at += 1;
@@ -483,16 +499,24 @@ fn jpeg_frame(data: &[u8]) -> Option<Frame> {
                 let [precision, h1, h0, w1, w0, components, ..] = *segment else {
                     return None;
                 };
-                let frame = Frame {
+                let found = Frame {
                     width: u16::from_be_bytes([w1, w0]),
                     height: u16::from_be_bytes([h1, h0]),
                     components,
                     adobe,
                 };
-                let valid = precision == 8 && frame.width > 0 && frame.height > 0;
-                return (valid && matches!(components, 1 | 3 | 4)).then_some(frame);
+                let valid = precision == 8 && found.width > 0 && found.height > 0;
+                if !(valid && matches!(components, 1 | 3 | 4)) {
+                    return None;
+                }
+                frame = Some(found);
             }
-            0xD9 | 0xDA => return None,
+            0xDA => {
+                let scan = data.get(at.checked_add(len)?..)?;
+                let ends = scan.windows(2).any(|pair| pair == [0xFF, 0xD9]);
+                return frame.filter(|_| ends).map(|found| Frame { adobe, ..found });
+            }
+            0xD9 => return None,
             _ => {}
         }
         at += len;
