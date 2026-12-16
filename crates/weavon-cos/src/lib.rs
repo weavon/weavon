@@ -75,6 +75,7 @@ mod parser;
 mod repair;
 mod rewrite;
 mod serialize;
+mod stamp;
 mod stream;
 mod text;
 mod xref;
@@ -94,4 +95,7 @@ pub use page_range::{PageRange, PageRangeError};
 pub use pages::Page;
 pub use parser::parse_object;
 pub use serialize::write_object;
+pub use stamp::{
+    ImageStamp, Layer, Placement, Stamp, StampContent, StampImage, TextStamp, stamp_pages,
+};
 pub use xref::{Revision, Version, XrefEntry, XrefKind};

@@ -21,5 +21,6 @@ mod pages;
 mod poppler;
 mod random_access;
 mod repair;
+mod stamp;
 mod syntax;
 mod xref;
