@@ -772,7 +772,10 @@ fn field_titles(doc: &CosDoc<'_>, form: &Dict) -> Vec<Vec<u8>> {
     let fields = form.get(b"Fields").unwrap().as_array().unwrap();
     fields
         .iter()
-        .map(|field| title(&resolved_dict(doc, field)).to_vec())
+        .map(|field| {
+            let field = resolved_dict(doc, field);
+            field.get(b"T").unwrap().as_string().unwrap().bytes.clone()
+        })
         .collect()
 }
 

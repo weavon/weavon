@@ -1,12 +1,12 @@
 use std::collections::btree_map::Entry;
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io::Write;
 
 use weavon_core::byte_source::ByteSource;
 use weavon_core::shared::Sha256Hasher;
 
-use crate::dests::{NamedDests, Target, resolved};
-use crate::doc::CosDoc;
+use crate::dests::{NamedDests, Target};
+use crate::doc::{CosDoc, resolved};
 use crate::error::{CosError, Result, skip_damage};
 use crate::limits::{CosLimits, Limit};
 use crate::object::{Dict, Indirect, ObjRef, Object, PdfString};
@@ -78,6 +78,7 @@ pub(crate) struct Copier<'a, 's> {
     links: Links,
     redirects: BTreeMap<(usize, ObjRef), Object>,
     pages: BTreeMap<(usize, ObjRef), Option<ObjRef>>,
+    dropped: BTreeSet<(usize, ObjRef)>,
     copied: BTreeMap<(usize, ObjRef), ObjRef>,
     queue: VecDeque<(Source<'a, 's>, ObjRef, ObjRef)>,
     bodies: BTreeMap<u32, Body<'s>>,
@@ -93,6 +94,7 @@ impl<'a, 's> Copier<'a, 's> {
             links,
             redirects: BTreeMap::new(),
             pages: BTreeMap::new(),
+            dropped: BTreeSet::new(),
             copied: BTreeMap::new(),
             queue: VecDeque::new(),
             bodies: BTreeMap::new(),
@@ -158,6 +160,19 @@ impl<'a, 's> Copier<'a, 's> {
         self.pages.insert((source.index, from), to);
     }
 
+    /// Leaves out the annotation `from` of `source`, because only pages that
+    /// the new file does not have list it in `/Annots`. A reference to it
+    /// becomes `null`, and a `/Kids` array loses it.
+    pub(crate) fn drop_annotation(&mut self, source: Source<'a, 's>, from: ObjRef) {
+        self.dropped.insert((source.index, from));
+    }
+
+    /// Returns the new reference of the object `from` of `source`, when the
+    /// copy has it.
+    pub(crate) fn copied(&self, source: Source<'a, 's>, from: ObjRef) -> Option<ObjRef> {
+        self.copied.get(&(source.index, from)).copied()
+    }
+
     pub(crate) fn enqueue(&mut self, source: Source<'a, 's>, from: ObjRef) -> Result<ObjRef> {
         if let Some(&to) = self.copied.get(&(source.index, from)) {
             return Ok(to);
@@ -204,6 +219,9 @@ impl<'a, 's> Copier<'a, 's> {
         if let Some(to) = self.redirects.get(&(source.index, r)) {
             return Ok(to.clone());
         }
+        if self.dropped.contains(&(source.index, r)) {
+            return Ok(Object::Null);
+        }
         Ok(Object::Ref(self.enqueue(source, r)?))
     }
 
@@ -216,6 +234,10 @@ impl<'a, 's> Copier<'a, 's> {
                 (Links::Rewrite, b"Dest") => self.destination(source, value)?,
                 (Links::Rewrite, b"D") if go_to => self.destination(source, value)?,
                 (Links::Rewrite, b"A") if self.is_dead_go_to(source, value)? => None,
+                (_, b"Kids") => {
+                    let kids = self.without_dropped(source, value);
+                    Some(self.remap_in(source, &kids, depth + 1)?)
+                }
                 _ => Some(self.remap_in(source, value, depth + 1)?),
             };
             if let Some(value) = value {
@@ -223,6 +245,17 @@ impl<'a, 's> Copier<'a, 's> {
             }
         }
         Ok(copy.into_iter().collect())
+    }
+
+    fn without_dropped(&self, source: Source<'a, 's>, kids: &Object) -> Object {
+        let Object::Array(kids) = kids else {
+            return kids.clone();
+        };
+        let dropped = |kid: &&Object| {
+            kid.as_reference()
+                .is_some_and(|r| self.dropped.contains(&(source.index, r)))
+        };
+        Object::Array(kids.iter().filter(|kid| !dropped(kid)).cloned().collect())
     }
 
     fn check_depth(&self, depth: usize) -> Result<()> {

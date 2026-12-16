@@ -1,8 +1,9 @@
 use std::collections::BTreeSet;
 use std::io::Write;
 
-use crate::doc::CosDoc;
+use crate::doc::{CosDoc, resolved};
 use crate::error::{CosError, Result};
+use crate::form::acro_form;
 use crate::limits::CosLimits;
 use crate::object::{Dict, Indirect, Name, ObjRef, Object};
 use crate::page_range::{PageRange, PageRangeError};
@@ -21,8 +22,11 @@ use crate::xref::Version;
 /// each link, `GoTo` action and outline item becomes an explicit
 /// destination to the new page. A link or an outline item loses its
 /// `/Dest`, or its `GoTo` action in `/A`, when the list does not select
-/// the page or the destination is not valid (ISO 32000-1, 12.3.2). Each
-/// stream keeps its bytes, and its `/Length` is their count.
+/// the page or the destination is not valid (ISO 32000-1, 12.3.2). An
+/// annotation that only pages outside the list have is left out, also from
+/// the `/Kids` of its form field. The `/AcroForm` of the new file lists the
+/// top-level fields that the selected pages reach. Each stream keeps its
+/// bytes, and its `/Length` is their count.
 ///
 /// # Errors
 ///
@@ -43,7 +47,8 @@ pub fn extract_pages(doc: &CosDoc<'_>, pages: &PageRange, out: &mut dyn Write) -
 ///
 /// The objects of each source get new numbers, so two sources can use the
 /// same object numbers. The top-level outline items of the sources follow
-/// one another in the outline of the new file. The document information
+/// one another in the outline of the new file, and so do the form fields
+/// in its `/AcroForm`. The document information
 /// dictionary is that of the first source. `limits` applies to the new
 /// file and to the sum of the work for all sources, and the limits of each
 /// source apply to its reads.
@@ -121,12 +126,16 @@ fn assemble(
     let mut copier = Copier::new(limits, Unreadable::Error, Links::Rewrite);
     let catalog = copier.reserve()?;
     let pages_root = copier.reserve()?;
-    let mut kids: Vec<(Source<'_, '_>, &Page, ObjRef)> = Vec::new();
-    for (index, part) in parts.iter().enumerate() {
-        let source = Source {
+    let sources: Vec<Source<'_, '_>> = parts
+        .iter()
+        .enumerate()
+        .map(|(index, part)| Source {
             index,
             doc: part.doc,
-        };
+        })
+        .collect();
+    let mut kids: Vec<(Source<'_, '_>, &Page, ObjRef)> = Vec::new();
+    for (&source, part) in sources.iter().zip(parts) {
         if let Some(root) = part.doc.root() {
             copier.redirect(source, root, Object::Ref(catalog));
         }
@@ -142,6 +151,7 @@ fn assemble(
             copier.page(source, page.r, Some(to));
             kids.push((source, page, to));
         }
+        drop_omitted_annotations(&mut copier, source, part, limits)?;
     }
     if kids.is_empty() {
         return Err(CosError::Pages(PageRangeError::Empty));
@@ -157,13 +167,9 @@ fn assemble(
         dict.insert("Parent", Object::Ref(pages_root));
         copier.put(to, &Object::Dict(dict))?;
     }
-    let mut catalog_dict = Dict::new();
-    catalog_dict.insert("Type", Object::Name(Name::from("Catalog")));
-    catalog_dict.insert("Pages", Object::Ref(pages_root));
-    if let Some(outline) = outline {
-        catalog_dict.insert("Outlines", Object::Ref(outline.write(&mut copier)?));
-    }
-    copier.put(catalog, &Object::Dict(catalog_dict))?;
+    let outline = outline
+        .map(|outline| outline.write(&mut copier))
+        .transpose()?;
     let count = kids.len() as i64;
     let kids = kids.into_iter().map(|(_, _, to)| Object::Ref(to)).collect();
     let mut pages_dict = Dict::new();
@@ -171,14 +177,23 @@ fn assemble(
     pages_dict.insert("Kids", Object::Array(kids));
     pages_dict.insert("Count", Object::Int(count));
     copier.put(pages_root, &Object::Dict(pages_dict))?;
-    let info = match parts.first() {
-        Some(part) => copier.copy_info(Source {
-            index: 0,
-            doc: part.doc,
-        })?,
+    let info = match sources.first() {
+        Some(&source) => copier.copy_info(source)?,
         None => None,
     };
     copier.drain()?;
+    let form = acro_form(&mut copier, &sources)?;
+    copier.drain()?;
+    let mut catalog_dict = Dict::new();
+    catalog_dict.insert("Type", Object::Name(Name::from("Catalog")));
+    catalog_dict.insert("Pages", Object::Ref(pages_root));
+    if let Some(outline) = outline {
+        catalog_dict.insert("Outlines", Object::Ref(outline));
+    }
+    if let Some(form) = form {
+        catalog_dict.insert("AcroForm", form);
+    }
+    copier.put(catalog, &Object::Dict(catalog_dict))?;
     let mut version = Version { major: 1, minor: 0 };
     for part in parts {
         version = version.max(version_of(part.doc)?);
@@ -189,6 +204,39 @@ fn assemble(
         first_id: None,
     };
     copier.write(version, &trailer, out)
+}
+
+/// Leaves out each annotation that only the pages that `part` does not
+/// pick list in `/Annots`. A widget has no `/P` entry in many files, so the
+/// `/Annots` arrays are the record of the page of each annotation (ISO
+/// 32000-1, Table 30 and Table 164).
+fn drop_omitted_annotations<'a, 's>(
+    copier: &mut Copier<'a, 's>,
+    source: Source<'a, 's>,
+    part: &Part<'a, 's>,
+    limits: &CosLimits,
+) -> Result<()> {
+    if part.picked.len() == part.tree.pages.len() {
+        return Ok(());
+    }
+    let picked: BTreeSet<usize> = part.picked.iter().copied().collect();
+    let mut kept = BTreeSet::new();
+    let mut omitted = BTreeSet::new();
+    for (at, page) in part.tree.pages.iter().enumerate() {
+        limits.check()?;
+        let owners = if picked.contains(&at) {
+            &mut kept
+        } else {
+            &mut omitted
+        };
+        if let Some(Object::Array(annots)) = resolved(part.doc, page.dict.get(b"Annots"))? {
+            owners.extend(annots.iter().filter_map(Object::as_reference));
+        }
+    }
+    for &annot in omitted.difference(&kept) {
+        copier.drop_annotation(source, annot);
+    }
+    Ok(())
 }
 
 struct Outline<'a, 's> {

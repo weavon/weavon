@@ -52,6 +52,7 @@ mod doc;
 mod edit;
 mod error;
 mod filters;
+mod form;
 mod incremental;
 mod lexer;
 mod limits;

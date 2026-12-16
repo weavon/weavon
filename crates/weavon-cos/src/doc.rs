@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use weavon_core::byte_source::ByteSource;
 
 use crate::cursor::Cursor;
-use crate::error::{CosError, Result};
+use crate::error::{CosError, Result, skip_damage};
 use crate::limits::{CosLimits, Limit};
 use crate::object::{Dict, Indirect, ObjRef, Object, PdfString, StreamRef};
 use crate::objstm::{ObjStm, ObjStmCache};
@@ -353,4 +353,16 @@ impl<'s> CosDoc<'s> {
             .put(num, Arc::clone(&objstm));
         Ok(objstm)
     }
+}
+
+/// Returns the direct object that `value` is or refers to. Returns `None`
+/// for no value, for a stream, and for a damaged object.
+pub(crate) fn resolved(doc: &CosDoc<'_>, value: Option<&Object>) -> Result<Option<Object>> {
+    let Some(value) = value else {
+        return Ok(None);
+    };
+    Ok(match skip_damage(doc.resolve(value))? {
+        Some(Indirect::Object(object)) => Some(object),
+        _ => None,
+    })
 }

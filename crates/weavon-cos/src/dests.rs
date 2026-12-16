@@ -1,9 +1,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::doc::CosDoc;
-use crate::error::{Result, skip_damage};
+use crate::doc::{CosDoc, resolved};
+use crate::error::Result;
 use crate::limits::CosLimits;
-use crate::object::{Indirect, ObjRef, Object};
+use crate::object::{ObjRef, Object};
 
 pub(crate) struct NamedDests {
     names: BTreeMap<Vec<u8>, Object>,
@@ -115,14 +115,4 @@ impl Target {
         dest.extend(self.view);
         Object::Array(dest)
     }
-}
-
-pub(crate) fn resolved(doc: &CosDoc<'_>, value: Option<&Object>) -> Result<Option<Object>> {
-    let Some(value) = value else {
-        return Ok(None);
-    };
-    Ok(match skip_damage(doc.resolve(value))? {
-        Some(Indirect::Object(object)) => Some(object),
-        _ => None,
-    })
 }
