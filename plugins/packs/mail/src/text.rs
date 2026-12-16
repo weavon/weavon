@@ -2,7 +2,9 @@
 //!
 //! A blank line ends a paragraph. A line break inside a paragraph is a
 //! `SoftBreak`, so an output format can wrap the text again. Lines that
-//! start with `>` are a block quote, and `>>` is a quote in a quote.
+//! start with `>` are a block quote, and `>>` is a quote in a quote. A
+//! paragraph holds at most `MAX_BUFFERED_INLINES` inlines, and the text
+//! after them starts a new paragraph.
 
 use weavon_ast::{Block, Inline};
 
@@ -19,17 +21,13 @@ fn words(text: &str) -> impl Iterator<Item = &str> {
 
 pub(crate) fn inlines(text: &str) -> Vec<Inline> {
     let mut out = Vec::new();
-    push_words(&mut out, text);
-    out
-}
-
-fn push_words(out: &mut Vec<Inline>, text: &str) {
     for word in words(text) {
-        if !matches!(out.last(), None | Some(Inline::SoftBreak)) {
+        if !out.is_empty() {
             out.push(Inline::Space);
         }
         out.push(Inline::Str(word.into()));
     }
+    out
 }
 
 fn quote(line: &str) -> (usize, &str) {
@@ -80,16 +78,26 @@ impl TextWriter<'_, '_> {
             self.end_paragraph()?;
             self.set_depth(depth)?;
         }
-        if words(text).next().is_none() {
+        let mut words = words(text).peekable();
+        if words.peek().is_none() {
             return self.end_paragraph();
         }
-        if !self.paragraph.is_empty() {
-            self.paragraph.push(Inline::SoftBreak);
+        let mut separator = Inline::SoftBreak;
+        for word in words {
+            self.word(separator, word)?;
+            separator = Inline::Space;
         }
-        push_words(&mut self.paragraph, text);
-        if self.paragraph.len() >= MAX_BUFFERED_INLINES {
+        Ok(())
+    }
+
+    fn word(&mut self, separator: Inline, word: &str) -> Result<(), MailError> {
+        if self.paragraph.len() + 2 > MAX_BUFFERED_INLINES {
             self.end_paragraph()?;
         }
+        if !self.paragraph.is_empty() {
+            self.paragraph.push(separator);
+        }
+        self.paragraph.push(Inline::Str(word.into()));
         Ok(())
     }
 }
