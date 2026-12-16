@@ -385,9 +385,11 @@ impl Font {
                 && let Ok(map) = document.decode_stream(&map)?
             {
                 font.cid_to_gid = Some(
-                    map.chunks_exact(2)
+                    map.as_chunks()
+                        .0
+                        .iter()
                         .take(CIDS)
-                        .map(|pair| pair.try_into().map_or(0, u16::from_be_bytes))
+                        .map(|&pair| u16::from_be_bytes(pair))
                         .collect(),
                 );
             }
@@ -671,7 +673,7 @@ fn cid_metrics<const N: usize>(
             .transpose()?
         {
             Some(Object::Array(values)) => {
-                for (offset, values) in values.chunks_exact(N).enumerate() {
+                for (offset, values) in values.as_chunks::<N>().0.iter().enumerate() {
                     if !steps.step()? {
                         break 'groups;
                     }
