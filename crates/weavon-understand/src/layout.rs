@@ -59,7 +59,7 @@ fn cut<'p>(
     flows: &mut Vec<Vec<Element<'p>>>,
 ) -> Result<()> {
     context.check_deadline()?;
-    for piece in tables::split_borderless(strips(elements)?, em, budget)? {
+    for piece in tables::split_borderless(strips(elements)?, em, budget, context)? {
         let strips = match piece {
             Piece::Table(table) => {
                 flows.push(vec![Element::Table(table)]);

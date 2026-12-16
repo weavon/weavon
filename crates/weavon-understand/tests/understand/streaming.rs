@@ -136,3 +136,23 @@ fn a_one_pass_stream_removes_a_running_title_from_its_third_page_on() {
         assert_eq!(has_title, number < 3, "page {number}");
     }
 }
+
+#[test]
+fn a_cancel_after_the_last_page_gives_no_result() {
+    let pages = [report_page(1)];
+    let token = CancelToken::new();
+    let mut context = context();
+    context.set_cancel_token(Some(token.clone()));
+    let mut remaining = pages.iter();
+    let stream = std::iter::from_fn(|| {
+        let page = remaining.next();
+        if page.is_none() {
+            token.cancel();
+        }
+        page
+    });
+
+    let result = understand_pages(stream, None, &UnderstandOptions::default(), &context);
+
+    assert_eq!(result.err(), Some(Error::Cancelled));
+}

@@ -1,4 +1,4 @@
-use weavon_core::Result;
+use weavon_core::{Context, Result};
 use weavon_pages::DocumentSummary;
 
 use crate::UnderstandOptions;
@@ -26,6 +26,7 @@ pub(crate) fn split<'p>(
     page_height: f32,
     summary: Option<&DocumentSummary>,
     options: &UnderstandOptions,
+    context: &Context,
 ) -> Result<Margins<'p>> {
     let header_end = page_height * band_ratio(options.header_band_ratio);
     let footer_start = page_height * (1.0 - band_ratio(options.footer_band_ratio));
@@ -55,6 +56,7 @@ pub(crate) fn split<'p>(
                 split_at_gaps(line)
             };
             for piece in pieces {
+                context.check_deadline()?;
                 if repeated || (is_page_number(&joined(&piece)) && !beside_body(&piece, &body)) {
                     if let Some(line) = TextLine::new(piece)? {
                         running.push(MarginLine { band, line });

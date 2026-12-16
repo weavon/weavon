@@ -1,7 +1,7 @@
 use weavon_ast::{
     Alignment, Attr, Block, Cell, ColSpec, ColWidth, Row, Table, TableBody, TableHead,
 };
-use weavon_core::Result;
+use weavon_core::{Context, Result};
 use weavon_pages::{Color, Page, PageItem, PathOp, Point, Rect, VectorPath};
 
 use crate::inlines::{Bold, Lexicon, paragraph_inlines};
@@ -46,24 +46,28 @@ impl CellBudget {
         Self(cells)
     }
 
+    fn fits(&self, rows: usize, columns: usize) -> bool {
+        rows.checked_mul(columns)
+            .is_some_and(|cells| cells <= self.0)
+    }
+
     fn take(&mut self, rows: usize, columns: usize) -> bool {
-        match rows.checked_mul(columns) {
-            Some(cells) if cells <= self.0 => {
-                self.0 -= cells;
-                true
-            }
-            _ => false,
+        let fits = self.fits(rows, columns);
+        if fits {
+            self.0 -= rows * columns;
         }
+        fits
     }
 }
 
 impl TableModel<'_> {
     pub(crate) fn into_block(self, lexicon: &Lexicon) -> Block {
-        let header = header_rows(&self.rows);
+        let header = header_rows(&self.rows, self.columns);
         let body_start = if header < self.rows.len() { header } else { 0 };
-        let col_specs = (0..self.columns)
-            .map(|column| ColSpec {
-                align: column_alignment(&self.rows[body_start..], column),
+        let col_specs = column_alignments(&self.rows[body_start..], self.columns)
+            .into_iter()
+            .map(|align| ColSpec {
+                align,
                 width: ColWidth::ColWidthDefault,
             })
             .collect();
@@ -132,7 +136,7 @@ fn is_numeric(text: &str) -> bool {
             .all(|c| c.is_ascii_digit() || ".,%+-\u{2212}()$\u{20ac}\u{a3} ".contains(c))
 }
 
-fn header_rows(rows: &[Vec<TableCell<'_>>]) -> usize {
+fn header_rows(rows: &[Vec<TableCell<'_>>], columns: usize) -> usize {
     let Some((first, body)) = rows.split_first().filter(|(_, body)| !body.is_empty()) else {
         return 0;
     };
@@ -150,36 +154,39 @@ fn header_rows(rows: &[Vec<TableCell<'_>>]) -> usize {
     let first_has_number = first
         .iter()
         .any(|cell| !cell.lines.is_empty() && is_numeric(&cell_text(cell)));
-    let numeric_column = first.iter().any(|head| {
-        let mut cells = body
-            .iter()
-            .flatten()
-            .filter(|cell| cell.column == head.column && !cell.lines.is_empty())
-            .peekable();
-        cells.peek().is_some() && cells.all(|cell| is_numeric(&cell_text(cell)))
-    });
+    let mut numeric: Vec<Option<bool>> = vec![None; columns];
+    for cell in body.iter().flatten().filter(|cell| !cell.lines.is_empty()) {
+        if let Some(state) = numeric.get_mut(cell.column) {
+            *state = Some(state.unwrap_or(true) && is_numeric(&cell_text(cell)));
+        }
+    }
+    let numeric_column = first
+        .iter()
+        .any(|head| numeric.get(head.column) == Some(&Some(true)));
     usize::from(filled(first) && !first_has_number && numeric_column)
 }
 
-fn column_alignment(rows: &[Vec<TableCell<'_>>], column: usize) -> Alignment {
-    let sides: Vec<Gap> = rows
-        .iter()
-        .flatten()
-        .filter(|cell| cell.column == column && cell.span == 1)
-        .filter_map(|cell| {
-            let x0 = cell
-                .lines
-                .iter()
-                .map(|line| line.bbox.x0())
-                .reduce(f32::min)?;
-            let x1 = cell
-                .lines
-                .iter()
-                .map(|line| line.bbox.x1())
-                .reduce(f32::max)?;
-            Some((x0 - cell.frame.0, cell.frame.1 - x1))
-        })
-        .collect();
+fn column_alignments(rows: &[Vec<TableCell<'_>>], columns: usize) -> Vec<Alignment> {
+    let mut sides: Vec<Vec<Gap>> = vec![Vec::new(); columns];
+    for cell in rows.iter().flatten().filter(|cell| cell.span == 1) {
+        let x0 = cell
+            .lines
+            .iter()
+            .map(|line| line.bbox.x0())
+            .reduce(f32::min);
+        let x1 = cell
+            .lines
+            .iter()
+            .map(|line| line.bbox.x1())
+            .reduce(f32::max);
+        if let (Some(x0), Some(x1), Some(column)) = (x0, x1, sides.get_mut(cell.column)) {
+            column.push((x0 - cell.frame.0, cell.frame.1 - x1));
+        }
+    }
+    sides.iter().map(|sides| alignment(sides)).collect()
+}
+
+fn alignment(sides: &[Gap]) -> Alignment {
     if sides.len() < 2 {
         return Alignment::AlignDefault;
     }
@@ -206,7 +213,7 @@ struct Rule {
     to: f32,
 }
 
-struct Grid {
+pub(crate) struct Grid {
     xs: Vec<f32>,
     ys: Vec<f32>,
     verticals: Vec<Rule>,
@@ -243,14 +250,16 @@ pub(crate) fn ruled<'p>(
     page: &Page,
     runs: Vec<TextRun<'p>>,
     budget: &mut CellBudget,
+    context: &Context,
 ) -> Result<(Vec<TableModel<'p>>, Vec<TextRun<'p>>)> {
-    let grids: Vec<(Grid, Rect)> = grids(page)
+    let grids: Vec<(Grid, Rect)> = grids(page, context)?
         .into_iter()
         .filter_map(|grid| grid.bbox().map(|bbox| (grid, bbox)))
         .collect();
     let mut placed: Vec<Vec<Placed<'p>>> = grids.iter().map(|_| Vec::new()).collect();
     let mut rest = Vec::new();
     for run in runs {
+        context.check_deadline()?;
         let center = run.bbox.center();
         let slot = grids.iter().enumerate().find_map(|(index, (grid, bbox))| {
             bbox.contains_point(center)
@@ -269,7 +278,7 @@ pub(crate) fn ruled<'p>(
             continue;
         }
         if budget.take(grid.ys.len() - 1, grid.xs.len() - 1) {
-            tables.push(grid_table(&grid, bbox, runs)?);
+            tables.push(grid_table(&grid, bbox, runs, context)?);
         } else {
             rest.extend(runs.into_iter().map(|placed| placed.run));
         }
@@ -283,7 +292,12 @@ struct Placed<'p> {
     run: TextRun<'p>,
 }
 
-fn grid_table<'p>(grid: &Grid, bbox: Rect, runs: Vec<Placed<'p>>) -> Result<TableModel<'p>> {
+fn grid_table<'p>(
+    grid: &Grid,
+    bbox: Rect,
+    runs: Vec<Placed<'p>>,
+    context: &Context,
+) -> Result<TableModel<'p>> {
     let bbox = runs
         .iter()
         .try_fold(bbox, |bbox, placed| union(bbox, placed.run.bbox))?;
@@ -296,6 +310,7 @@ fn grid_table<'p>(grid: &Grid, bbox: Rect, runs: Vec<Placed<'p>>) -> Result<Tabl
         .into_iter()
         .enumerate()
         .map(|(row, mut runs)| {
+            context.check_deadline()?;
             let mut out = Vec::new();
             let mut column = 0;
             while column < columns {
@@ -328,7 +343,7 @@ fn grid_table<'p>(grid: &Grid, bbox: Rect, runs: Vec<Placed<'p>>) -> Result<Tabl
     })
 }
 
-fn grids(page: &Page) -> Vec<Grid> {
+pub(crate) fn grids(page: &Page, context: &Context) -> Result<Vec<Grid>> {
     let mut horizontal = Vec::new();
     let mut vertical = Vec::new();
     for item in &page.items {
@@ -339,10 +354,11 @@ fn grids(page: &Page) -> Vec<Grid> {
     let horizontal = merge_collinear(horizontal);
     let vertical = merge_collinear(vertical);
     if horizontal.len() > MAX_RULES || vertical.len() > MAX_RULES {
-        return Vec::new();
+        return Ok(Vec::new());
     }
     let mut parent: Vec<usize> = (0..horizontal.len() + vertical.len()).collect();
     for (h, across) in horizontal.iter().enumerate() {
+        context.check_deadline()?;
         for (v, down) in vertical.iter().enumerate() {
             let crosses = across.from - CROSS <= down.at
                 && down.at <= across.to + CROSS
@@ -378,7 +394,7 @@ fn grids(page: &Page) -> Vec<Grid> {
     for (index, rule) in vertical.into_iter().enumerate() {
         components[owners[offset + index]].1.push(rule);
     }
-    components
+    Ok(components
         .into_iter()
         .filter_map(|(across, down)| {
             let xs = distinct(
@@ -398,7 +414,7 @@ fn grids(page: &Page) -> Vec<Grid> {
                 verticals: down,
             })
         })
-        .collect()
+        .collect())
 }
 
 fn find(parent: &mut [usize], mut index: usize) -> usize {
@@ -519,33 +535,53 @@ pub(crate) fn split_borderless<'p>(
     strips: Vec<Strip<'p>>,
     em: f32,
     budget: &mut CellBudget,
+    context: &Context,
 ) -> Result<Vec<Piece<'p>>> {
     let mut pieces = Vec::new();
     let mut pending: Vec<Strip<'p>> = Vec::new();
     let mut candidate: Vec<Strip<'p>> = Vec::new();
-    let mut bands: Vec<Gap> = Vec::new();
+    let mut bands: Option<Vec<Gap>> = None;
     for strip in strips {
+        context.check_deadline()?;
         let row = row_spans(&strip, em);
         if let Some(spans) = &row {
             let near = candidate
                 .last()
                 .is_some_and(|last| strip.bbox.y0() - last.bbox.y1() <= ROW_GAP_EM * em);
-            if near && let Some(joined) = fit(&bands, spans) {
-                bands = joined;
+            if near && bands.is_none() {
+                candidate.push(strip);
+                continue;
+            }
+            if near && let Some(joined) = bands.as_deref().and_then(|bands| fit(bands, spans)) {
+                bands = budget
+                    .fits(candidate.len() + 1, joined.len())
+                    .then_some(joined);
                 candidate.push(strip);
                 continue;
             }
         }
-        finish(&mut candidate, &bands, budget, &mut pending, &mut pieces)?;
+        finish(
+            &mut candidate,
+            bands.as_deref(),
+            budget,
+            &mut pending,
+            &mut pieces,
+        )?;
         match row {
             Some(spans) => {
-                bands = spans;
+                bands = Some(spans);
                 candidate.push(strip);
             }
             None => pending.push(strip),
         }
     }
-    finish(&mut candidate, &bands, budget, &mut pending, &mut pieces)?;
+    finish(
+        &mut candidate,
+        bands.as_deref(),
+        budget,
+        &mut pending,
+        &mut pieces,
+    )?;
     if !pending.is_empty() {
         pieces.push(Piece::Strips(pending));
     }
@@ -579,14 +615,13 @@ fn fit(bands: &[Gap], cells: &[Gap]) -> Option<Vec<Gap>> {
     let mut joined = bands.to_vec();
     let mut used = vec![false; bands.len()];
     for &(x0, x1) in cells {
-        let hits: Vec<usize> = (0..bands.len())
-            .filter(|&index| bands[index].0 < x1 && x0 < bands[index].1)
-            .collect();
-        match hits.as_slice() {
-            [] => joined.push((x0, x1)),
-            [index] if !used[*index] => {
-                used[*index] = true;
-                let band = &mut joined[*index];
+        let first = bands.partition_point(|band| band.1 <= x0);
+        let end = bands.partition_point(|band| band.0 < x1);
+        match end.saturating_sub(first) {
+            0 => joined.push((x0, x1)),
+            1 if !used[first] => {
+                used[first] = true;
+                let band = &mut joined[first];
                 *band = (band.0.min(x0), band.1.max(x1));
             }
             _ => return None,
@@ -601,21 +636,23 @@ fn fit(bands: &[Gap], cells: &[Gap]) -> Option<Vec<Gap>> {
 
 fn finish<'p>(
     candidate: &mut Vec<Strip<'p>>,
-    bands: &[Gap],
+    bands: Option<&[Gap]>,
     budget: &mut CellBudget,
     pending: &mut Vec<Strip<'p>>,
     pieces: &mut Vec<Piece<'p>>,
 ) -> Result<()> {
     let rows = std::mem::take(candidate);
     let bbox = union_all(rows.iter().map(|row| row.bbox))?;
-    let Some(bbox) = bbox.filter(|_| rows.len() >= 2 && bands.len() >= 2) else {
+    let accepted = bands.filter(|bands| {
+        rows.len() >= 2
+            && bands.len() >= 2
+            && !marker_column(&rows, bands)
+            && budget.take(rows.len(), bands.len())
+    });
+    let (Some(bbox), Some(bands)) = (bbox, accepted) else {
         pending.extend(rows);
         return Ok(());
     };
-    if marker_column(&rows, bands) || !budget.take(rows.len(), bands.len()) {
-        pending.extend(rows);
-        return Ok(());
-    }
     if !pending.is_empty() {
         pieces.push(Piece::Strips(std::mem::take(pending)));
     }
@@ -626,13 +663,8 @@ fn finish<'p>(
 fn band_of(bands: &[Gap], line: &TextLine<'_>) -> usize {
     let middle = line.bbox.center().x();
     bands
-        .iter()
-        .position(|&(x0, x1)| x0 <= middle && middle <= x1)
-        .unwrap_or_else(|| {
-            bands
-                .partition_point(|&(x0, _)| x0 <= middle)
-                .saturating_sub(1)
-        })
+        .partition_point(|&(x0, _)| x0 <= middle)
+        .saturating_sub(1)
 }
 
 fn marker_column(rows: &[Strip<'_>], bands: &[Gap]) -> bool {

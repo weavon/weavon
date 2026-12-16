@@ -1,5 +1,5 @@
 use weavon_ast::{Attr, Block};
-use weavon_core::Result;
+use weavon_core::{Context, Result};
 use weavon_pages::{DocumentSummary, Rect};
 
 use crate::BlockKind;
@@ -50,6 +50,7 @@ pub(crate) struct PageFacts<'a> {
     pub(crate) summary: Option<&'a DocumentSummary>,
     pub(crate) lexicon: &'a Lexicon,
     pub(crate) max_list_depth: usize,
+    pub(crate) context: &'a Context,
 }
 
 impl PageFacts<'_> {
@@ -213,6 +214,7 @@ fn text_blocks(lines: Vec<TextLine<'_>>, facts: &PageFacts<'_>) -> Result<Vec<Dr
     let mut groups: Vec<Group<'_>> = Vec::new();
     let mut previous: Option<Previous> = None;
     for (index, line) in lines.into_iter().enumerate() {
+        facts.context.check_deadline()?;
         let size = line.size;
         let x0 = line.bbox.x0();
         let gap_break = previous
@@ -315,7 +317,7 @@ fn continues_item(group: &Group<'_>, x0: f32, size: f32) -> bool {
 }
 
 fn continues_list(groups: &[Group<'_>], marker: &Marker, x0: f32, size: f32) -> bool {
-    for group in groups.iter().rev() {
+    for group in groups.iter().rev().take(MAX_LOOKAHEAD) {
         let GroupKind::Item {
             marker: open,
             marker_x,

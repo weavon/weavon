@@ -68,6 +68,8 @@ mod margins;
 mod runs;
 mod segments;
 mod tables;
+#[cfg(test)]
+mod tests;
 
 use weavon_ast::{Attr, Block, Pandoc};
 use weavon_core::{Context, Result};
@@ -264,14 +266,14 @@ fn analyse_page(
 ) -> Result<PageUnderstanding> {
     context.check_deadline()?;
     let (_, height) = page.boxes.display_size();
-    let split = margins::split(runs::text_runs(page), height, summary, options)?;
+    let split = margins::split(runs::text_runs(page), height, summary, options, context)?;
     let body: Vec<_> = split.body.into_iter().filter(|run| run.upright).collect();
     let body_font_size = summary
         .and_then(DocumentSummary::dominant_body_font_size)
         .or_else(|| runs::modal_size(&body));
     let em = body_font_size.unwrap_or(FALLBACK_BODY_SIZE);
     let lexicon = Lexicon::new(&body);
-    let (grid_tables, free) = tables::ruled(page, body, budget)?;
+    let (grid_tables, free) = tables::ruled(page, body, budget, context)?;
     context.check_deadline()?;
     let elements = segments::segments(free)?
         .into_iter()
@@ -289,6 +291,7 @@ fn analyse_page(
         max_list_depth: MAX_LIST_DEPTH
             .min(context.limits.max_nesting_depth / 2)
             .max(1),
+        context,
     };
     let mut drafts = Vec::new();
     for flow in layout::reading_order(elements, em, context, budget)? {
@@ -318,6 +321,7 @@ fn analyse_page(
             },
         })
         .collect();
+    context.check_deadline()?;
     Ok(PageUnderstanding {
         page: page.number,
         mode: AnalysisMode::of(summary),
@@ -370,6 +374,7 @@ pub fn understand_pages<'a>(
             sources.push(positioned.source);
         }
     }
+    context.check_deadline()?;
     Ok(DocumentUnderstanding {
         document,
         sources,
