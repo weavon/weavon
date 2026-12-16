@@ -46,7 +46,7 @@ pub(crate) fn write(doc: &mut DocumentWriter<'_>, store: &Store) -> Result<(), F
             None => None,
         };
         let name = name.unwrap_or_else(|| format!("Sheet {}", number + 1));
-        doc.block(&Block::header(1, Attr::default(), inlines(&name)))?;
+        doc.block(&Block::header(1, Attr::default(), inlines(&name)?))?;
         let tables = store.reach(
             store.refs(sheet),
             types::TST_TABLE_MODEL,

@@ -128,9 +128,9 @@ pub(crate) fn write(
         let number = index + 1;
         let slide = Slide::read(store, file)?;
         let title: Vec<String> = slide.title.iter().map(Storage::plain).collect();
-        let mut title = inlines(&title.join(" "));
+        let mut title = inlines(&title.join(" "))?;
         if title.is_empty() {
-            title = inlines(&format!("Slide {number}"));
+            title = inlines(&format!("Slide {number}"))?;
         }
         let attr = Attr::new(format!("slide-{number}"), Vec::new(), Vec::new());
         doc.block(&Block::header(1, attr, title))?;
@@ -140,11 +140,7 @@ pub(crate) fn write(
                 doc.block(&block)?;
             }
         }
-        if slide
-            .notes
-            .iter()
-            .any(|note| !inlines(&note.plain()).is_empty())
-        {
+        if slide.notes.iter().any(Storage::has_text) {
             doc.open_div(&Attr::new("", vec!["notes".into()], Vec::new()))?;
             paragraphs(doc, &slide.notes)?;
             doc.close_div()?;

@@ -43,6 +43,7 @@ const MAX_TOTAL_IWA_BYTES: u64 = 32 << 20;
 const MAX_OBJECTS: usize = 200_000;
 const MAX_XML_BYTES: u64 = 4 << 20;
 const MAX_TABLE_CELLS: usize = 100_000;
+const MAX_INLINES: usize = 8_192;
 
 weavon_plugin_sdk::export_plugin!(run);
 

@@ -83,13 +83,13 @@ impl<'a> DocumentWriter<'a> {
             meta.insert("iwork-preview", MetaValue::MetaString(name.into()));
             meta.insert(
                 "iwork-notice",
-                MetaValue::MetaInlines(inlines(PREVIEW_NOTICE)),
+                MetaValue::MetaInlines(inlines(PREVIEW_NOTICE)?),
             );
         }
         let attr = Attr::new("", vec!["iwork-notice".into()], Vec::new());
         self.block(&Block::div(
             attr,
-            vec![Block::Para(inlines(PREVIEW_NOTICE))],
+            vec![Block::Para(inlines(PREVIEW_NOTICE)?)],
         ))
     }
 

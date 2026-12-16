@@ -114,6 +114,9 @@ An input that passes a cap ends with the failure `Limit`. The constants are in `
 | Objects of the package | `MAX_OBJECTS` |
 | The XML of an iWork '09 package | `MAX_XML_BYTES` |
 | Cells of one table | `MAX_TABLE_CELLS` |
+| Words and spaces of one table cell, table name, slide title, or sheet name | `MAX_INLINES` |
+
+A paragraph with more than `MAX_INLINES` words and spaces does not end with `Limit`. The plugin continues its text in a new paragraph.
 
 ### Fuel
 

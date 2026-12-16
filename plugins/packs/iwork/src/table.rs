@@ -357,16 +357,19 @@ fn read_row(
     Ok(())
 }
 
-fn cell(text: Option<&String>) -> Cell {
-    let inlines = text.map(|text| inlines(text)).unwrap_or_default();
-    Cell {
+fn cell(text: Option<&String>) -> Result<Cell, Failure> {
+    let inlines = match text {
+        Some(text) => inlines(text)?,
+        None => Vec::new(),
+    };
+    Ok(Cell {
         content: if inlines.is_empty() {
             Vec::new()
         } else {
             vec![Block::Plain(inlines)]
         },
         ..Cell::default()
-    }
+    })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -416,17 +419,19 @@ pub(crate) fn table(
         return Err(Failure::Limit);
     }
     let body = (0..rows)
-        .map(|row| Row {
-            cells: (0..columns)
-                .map(|column| cell(grid.get(&(row, column))))
-                .collect(),
-            ..Row::default()
+        .map(|row| {
+            Ok(Row {
+                cells: (0..columns)
+                    .map(|column| cell(grid.get(&(row, column))))
+                    .collect::<Result<_, _>>()?,
+                ..Row::default()
+            })
         })
-        .collect();
+        .collect::<Result<_, Failure>>()?;
     let caption = match model.string(8)?.filter(|_| name == TableName::Caption) {
         Some(name) => Caption {
             short: None,
-            long: vec![Block::Plain(inlines(name))],
+            long: vec![Block::Plain(inlines(name)?)],
         },
         None => Caption::default(),
     };

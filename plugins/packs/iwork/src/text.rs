@@ -16,11 +16,10 @@
 use weavon_ast::{Attr, Block, Inline};
 use weavon_plugin_sdk::Failure;
 
+use crate::MAX_INLINES;
 use crate::proto::{Message, Value};
 use crate::render::DocumentWriter;
 use crate::store::ObjectId;
-
-const MAX_BUFFERED_INLINES: usize = 8_192;
 
 pub(crate) const KIND_BODY: u64 = 0;
 pub(crate) const KIND_TEXT_BOX: u64 = 3;
@@ -66,6 +65,10 @@ impl<'a> Storage<'a> {
 
     fn chars(&self) -> impl Iterator<Item = char> {
         self.text.iter().flat_map(|piece| piece.chars())
+    }
+
+    pub(crate) fn has_text(&self) -> bool {
+        self.chars().any(|c| matches!(Char::of(c), Char::Text(_)))
     }
 
     pub(crate) fn plain(&self) -> String {
@@ -119,19 +122,42 @@ impl Char {
     }
 }
 
-pub(crate) fn inlines(text: &str) -> Vec<Inline> {
+/// Gives the inlines of `text` to `emit` in runs below `MAX_INLINES`. A run
+/// ends before a word.
+pub(crate) fn inline_runs(
+    text: &str,
+    mut emit: impl FnMut(Vec<Inline>) -> Result<(), Failure>,
+) -> Result<(), Failure> {
     let mut words = Words::default();
     for c in text.chars() {
         match Char::of(c) {
-            Char::Text(c) => words.push(c),
+            Char::Text(c) => {
+                if words.is_full() {
+                    emit(std::mem::take(&mut words).finish())?;
+                }
+                words.push(c);
+            }
             Char::Space | Char::LineBreak | Char::ParagraphEnd => words.separate(Inline::Space),
             Char::Attachment | Char::Ignored => {}
         }
-        if words.inlines.len() + 2 > MAX_BUFFERED_INLINES {
-            break;
-        }
     }
-    words.finish()
+    let rest = words.finish();
+    if rest.is_empty() { Ok(()) } else { emit(rest) }
+}
+
+/// Returns the inlines of `text`, or [`Failure::Limit`] when they need more
+/// than one run of [`inline_runs`].
+pub(crate) fn inlines(text: &str) -> Result<Vec<Inline>, Failure> {
+    let mut inlines = Vec::new();
+    inline_runs(text, |run| {
+        if inlines.is_empty() {
+            inlines = run;
+            Ok(())
+        } else {
+            Err(Failure::Limit)
+        }
+    })?;
+    Ok(inlines)
 }
 
 #[derive(Default)]
@@ -144,6 +170,10 @@ struct Words {
 impl Words {
     fn push(&mut self, c: char) {
         self.word.push(c);
+    }
+
+    fn is_full(&self) -> bool {
+        self.word.is_empty() && self.inlines.len() + 2 > MAX_INLINES
     }
 
     fn end_word(&mut self) {
@@ -193,7 +223,7 @@ where
         for c in storage.chars() {
             match Char::of(c) {
                 Char::Text(c) => {
-                    if words.word.is_empty() && words.inlines.len() + 2 > MAX_BUFFERED_INLINES {
+                    if words.is_full() {
                         self.paragraph(storage, start, &mut words)?;
                     }
                     words.push(c);

@@ -8,7 +8,7 @@ use weavon_plugin_sdk::Failure;
 
 use crate::MAX_XML_BYTES;
 use crate::render::DocumentWriter;
-use crate::text::inlines;
+use crate::text::inline_runs;
 
 const SF: &str = "http://developer.apple.com/namespaces/sf";
 const ROOTS: [(&str, &str); 3] = [
@@ -59,12 +59,9 @@ pub(crate) fn write(doc: &mut DocumentWriter<'_>, bytes: &[u8]) -> Result<(), Fa
             continue;
         };
         if is(element, SF, "p") {
-            let paragraph = inlines(&element.all_text());
-            if !paragraph.is_empty() {
-                result = doc.block(&Block::Para(paragraph));
-                if result.is_err() {
-                    break;
-                }
+            result = inline_runs(&element.all_text(), |run| doc.block(&Block::Para(run)));
+            if result.is_err() {
+                break;
             }
         } else {
             stack.push(&element.children);
