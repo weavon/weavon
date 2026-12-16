@@ -1,0 +1,271 @@
+use weavon_core::{Context, Result};
+use weavon_pages::{PageImage, Rect};
+
+use crate::runs::union;
+use crate::segments::TextLine;
+use crate::tables::{self, Piece, TableModel};
+
+const MAX_CUT_DEPTH: usize = 32;
+const GUTTER_EM: f32 = 1.0;
+const COLUMN_EM: f32 = 4.0;
+const CLOSE_STRIP_EM: f32 = 0.8;
+const TOUCH: f32 = 0.5;
+
+pub(crate) enum Element<'p> {
+    Text(TextLine<'p>),
+    Image(&'p PageImage),
+    Table(TableModel<'p>),
+}
+
+impl Element<'_> {
+    pub(crate) fn bbox(&self) -> Rect {
+        match self {
+            Self::Text(line) => line.bbox,
+            Self::Image(image) => image.bbox,
+            Self::Table(table) => table.bbox,
+        }
+    }
+}
+
+pub(crate) struct Strip<'p> {
+    pub(crate) elements: Vec<Element<'p>>,
+    pub(crate) bbox: Rect,
+}
+
+type Gap = (f32, f32);
+
+struct Section<'p> {
+    strips: Vec<Strip<'p>>,
+    gutters: Vec<Gap>,
+}
+
+pub(crate) fn reading_order<'p>(
+    elements: Vec<Element<'p>>,
+    em: f32,
+    context: &Context,
+) -> Result<Vec<Vec<Element<'p>>>> {
+    let mut flows = Vec::new();
+    cut(elements, 0, em, context, &mut flows)?;
+    Ok(flows)
+}
+
+fn cut<'p>(
+    elements: Vec<Element<'p>>,
+    depth: usize,
+    em: f32,
+    context: &Context,
+    flows: &mut Vec<Vec<Element<'p>>>,
+) -> Result<()> {
+    context.check_deadline()?;
+    for piece in tables::split_borderless(strips(elements), em) {
+        let strips = match piece {
+            Piece::Table(table) => {
+                flows.push(vec![Element::Table(table)]);
+                continue;
+            }
+            Piece::Strips(strips) => strips,
+        };
+        for section in sections(strips, em) {
+            if section.gutters.is_empty() || depth >= MAX_CUT_DEPTH {
+                flows.push(
+                    section
+                        .strips
+                        .into_iter()
+                        .flat_map(|strip| strip.elements)
+                        .collect(),
+                );
+                continue;
+            }
+            for column in columns(section) {
+                cut(column, depth + 1, em, context, flows)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn strips(mut elements: Vec<Element<'_>>) -> Vec<Strip<'_>> {
+    elements.sort_by(|a, b| a.bbox().y0().total_cmp(&b.bbox().y0()));
+    let mut strips: Vec<Strip<'_>> = Vec::new();
+    for element in elements {
+        let rect = element.bbox();
+        match strips.last_mut() {
+            Some(strip) if rect.y0() < strip.bbox.y1() - TOUCH => {
+                strip.bbox = union(strip.bbox, rect);
+                strip.elements.push(element);
+            }
+            _ => strips.push(Strip {
+                elements: vec![element],
+                bbox: rect,
+            }),
+        }
+    }
+    for strip in &mut strips {
+        strip
+            .elements
+            .sort_by(|a, b| a.bbox().x0().total_cmp(&b.bbox().x0()));
+    }
+    strips
+}
+
+struct StripGaps {
+    free: Vec<Gap>,
+    interior: Vec<Gap>,
+}
+
+fn strip_gaps(strip: &Strip<'_>, extent: Gap, em: f32) -> StripGaps {
+    let mut occupied: Vec<Gap> = Vec::new();
+    let mut spans: Vec<Gap> = strip
+        .elements
+        .iter()
+        .map(|element| (element.bbox().x0(), element.bbox().x1()))
+        .collect();
+    spans.sort_by(|a, b| a.0.total_cmp(&b.0));
+    for (x0, x1) in spans {
+        match occupied.last_mut() {
+            Some(last) if x0 <= last.1 + TOUCH => last.1 = last.1.max(x1),
+            _ => occupied.push((x0, x1)),
+        }
+    }
+    let mut free = Vec::new();
+    let mut interior = Vec::new();
+    let mut edge = extent.0;
+    for (index, &(x0, x1)) in occupied.iter().enumerate() {
+        if x0 > edge {
+            free.push((edge, x0));
+            let wide_sides = index > 0 && {
+                let left = occupied[index - 1];
+                left.1 - left.0 >= COLUMN_EM * em && x1 - x0 >= COLUMN_EM * em
+            };
+            if wide_sides && x0 - edge >= GUTTER_EM * em {
+                interior.push((edge, x0));
+            }
+        }
+        edge = edge.max(x1);
+    }
+    if extent.1 > edge {
+        free.push((edge, extent.1));
+    }
+    StripGaps { free, interior }
+}
+
+fn intersect(a: &[Gap], b: &[Gap], em: f32) -> Vec<Gap> {
+    let mut out = Vec::new();
+    let (mut i, mut j) = (0, 0);
+    while i < a.len() && j < b.len() {
+        let (x0, x1) = (a[i].0.max(b[j].0), a[i].1.min(b[j].1));
+        if x1 - x0 >= GUTTER_EM * em {
+            out.push((x0, x1));
+        }
+        if a[i].1 < b[j].1 {
+            i += 1;
+        } else {
+            j += 1;
+        }
+    }
+    out
+}
+
+fn close(upper: &Strip<'_>, lower: &Strip<'_>, em: f32) -> bool {
+    lower.bbox.y0() - upper.bbox.y1() <= CLOSE_STRIP_EM * em
+}
+
+struct Span {
+    start: usize,
+    end: usize,
+    gutters: Vec<Gap>,
+}
+
+fn sections(strips: Vec<Strip<'_>>, em: f32) -> Vec<Section<'_>> {
+    let Some(extent) = strips
+        .iter()
+        .map(|strip| (strip.bbox.x0(), strip.bbox.x1()))
+        .reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))
+    else {
+        return Vec::new();
+    };
+    let gaps: Vec<StripGaps> = strips
+        .iter()
+        .map(|strip| strip_gaps(strip, extent, em))
+        .collect();
+    let mut spans = Vec::new();
+    let mut index = 0;
+    while index < strips.len() {
+        if gaps[index].interior.is_empty() {
+            index += 1;
+            continue;
+        }
+        let floor = spans.last().map_or(0, |span: &Span| span.end);
+        let span = grow_span(&strips, &gaps, index, floor, em);
+        index = span.end;
+        spans.push(span);
+    }
+    let mut rest = strips.into_iter();
+    let mut next = 0;
+    let mut sections = Vec::new();
+    for span in spans {
+        if span.start > next {
+            sections.push(Section {
+                strips: rest.by_ref().take(span.start - next).collect(),
+                gutters: Vec::new(),
+            });
+        }
+        sections.push(Section {
+            strips: rest.by_ref().take(span.end - span.start).collect(),
+            gutters: span.gutters,
+        });
+        next = span.end;
+    }
+    let tail: Vec<Strip<'_>> = rest.collect();
+    if !tail.is_empty() {
+        sections.push(Section {
+            strips: tail,
+            gutters: Vec::new(),
+        });
+    }
+    sections
+}
+
+fn grow_span(strips: &[Strip<'_>], gaps: &[StripGaps], seed: usize, floor: usize, em: f32) -> Span {
+    let mut gutters = gaps[seed].interior.clone();
+    let (mut start, mut end) = (seed, seed + 1);
+    while end < strips.len() {
+        let joined = intersect(&gutters, &gaps[end].free, em);
+        let near = !gaps[end].interior.is_empty() || close(&strips[end - 1], &strips[end], em);
+        if joined.is_empty() || !near {
+            break;
+        }
+        gutters = joined;
+        end += 1;
+    }
+    while start > floor {
+        let joined = intersect(&gutters, &gaps[start - 1].free, em);
+        if joined.is_empty() || !close(&strips[start - 1], &strips[start], em) {
+            break;
+        }
+        gutters = joined;
+        start -= 1;
+    }
+    Span {
+        start,
+        end,
+        gutters,
+    }
+}
+
+fn columns(section: Section<'_>) -> Vec<Vec<Element<'_>>> {
+    let mut middles: Vec<f32> = section
+        .gutters
+        .iter()
+        .map(|&(x0, x1)| (x0 + x1) / 2.0)
+        .collect();
+    middles.sort_by(f32::total_cmp);
+    let mut columns: Vec<Vec<Element<'_>>> = (0..=middles.len()).map(|_| Vec::new()).collect();
+    for element in section.strips.into_iter().flat_map(|strip| strip.elements) {
+        let center = element.bbox().center().x();
+        let column = middles.partition_point(|&middle| middle < center);
+        columns[column].push(element);
+    }
+    columns.retain(|column| !column.is_empty());
+    columns
+}

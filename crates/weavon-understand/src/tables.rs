@@ -1,0 +1,626 @@
+use weavon_ast::{
+    Alignment, Attr, Block, Cell, ColSpec, ColWidth, Row, Table, TableBody, TableHead,
+};
+use weavon_pages::{Color, Page, PageItem, PathOp, Point, Rect, VectorPath};
+
+use crate::inlines::{Bold, Lexicon, paragraph_inlines};
+use crate::layout::{Element, Strip};
+use crate::lists::is_bare_marker;
+use crate::runs::{TextRun, union, union_all};
+use crate::segments::{TextLine, cluster_lines};
+
+const THIN: f32 = 2.0;
+const ALIGN: f32 = 1.5;
+const JOIN: f32 = 1.5;
+const CROSS: f32 = 2.0;
+const MAX_RULES: usize = 4096;
+const ROW_GAP_EM: f32 = 2.5;
+const PROSE_WORDS: usize = 5;
+const EDGE_TOLERANCE: f32 = 1.0;
+
+type Gap = (f32, f32);
+
+pub(crate) struct TableCell<'p> {
+    column: usize,
+    span: usize,
+    lines: Vec<TextLine<'p>>,
+    frame: Gap,
+}
+
+pub(crate) struct TableModel<'p> {
+    pub(crate) bbox: Rect,
+    columns: usize,
+    rows: Vec<Vec<TableCell<'p>>>,
+}
+
+pub(crate) enum Piece<'p> {
+    Table(TableModel<'p>),
+    Strips(Vec<Strip<'p>>),
+}
+
+impl TableModel<'_> {
+    pub(crate) fn into_block(self, lexicon: &Lexicon) -> Block {
+        let header = header_rows(&self.rows);
+        let body_start = if header < self.rows.len() { header } else { 0 };
+        let col_specs = (0..self.columns)
+            .map(|column| ColSpec {
+                align: column_alignment(&self.rows[body_start..], column),
+                width: ColWidth::ColWidthDefault,
+            })
+            .collect();
+        let mut rows: Vec<Row> = self
+            .rows
+            .into_iter()
+            .map(|cells| table_row(cells, self.columns, lexicon))
+            .collect();
+        let body = rows.split_off(header);
+        Block::Table(Box::new(Table {
+            col_specs,
+            head: TableHead {
+                attr: Attr::default(),
+                rows,
+            },
+            bodies: vec![TableBody {
+                body,
+                ..TableBody::default()
+            }],
+            ..Table::default()
+        }))
+    }
+}
+
+fn table_row(cells: Vec<TableCell<'_>>, columns: usize, lexicon: &Lexicon) -> Row {
+    let mut out = Vec::new();
+    let mut next = 0;
+    for cell in cells {
+        out.extend((next..cell.column).map(|_| Cell::default()));
+        let content = if cell.lines.is_empty() {
+            Vec::new()
+        } else {
+            vec![Block::Plain(paragraph_inlines(
+                &cell.lines,
+                lexicon,
+                Bold::Keep,
+            ))]
+        };
+        out.push(Cell {
+            col_span: i64::try_from(cell.span).unwrap_or(1),
+            content,
+            ..Cell::default()
+        });
+        next = cell.column + cell.span;
+    }
+    out.extend((next..columns).map(|_| Cell::default()));
+    Row {
+        attr: Attr::default(),
+        cells: out,
+    }
+}
+
+fn cell_text(cell: &TableCell<'_>) -> String {
+    cell.lines
+        .iter()
+        .map(TextLine::text)
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn is_numeric(text: &str) -> bool {
+    let text = text.trim();
+    text.chars().any(|c| c.is_ascii_digit())
+        && text
+            .chars()
+            .all(|c| c.is_ascii_digit() || ".,%+-\u{2212}()$\u{20ac}\u{a3} ".contains(c))
+}
+
+fn header_rows(rows: &[Vec<TableCell<'_>>]) -> usize {
+    let Some((first, body)) = rows.split_first().filter(|(_, body)| !body.is_empty()) else {
+        return 0;
+    };
+    let filled = |row: &[TableCell<'_>]| row.iter().any(|cell| !cell.lines.is_empty());
+    let bold = |row: &[TableCell<'_>]| {
+        filled(row)
+            && row
+                .iter()
+                .flat_map(|cell| &cell.lines)
+                .all(|line| line.style.bold)
+    };
+    if bold(first) && !body.iter().all(|row| bold(row)) {
+        return 1;
+    }
+    let first_has_number = first
+        .iter()
+        .any(|cell| !cell.lines.is_empty() && is_numeric(&cell_text(cell)));
+    let numeric_column = first.iter().any(|head| {
+        let mut cells = body
+            .iter()
+            .flatten()
+            .filter(|cell| cell.column == head.column && !cell.lines.is_empty())
+            .peekable();
+        cells.peek().is_some() && cells.all(|cell| is_numeric(&cell_text(cell)))
+    });
+    usize::from(filled(first) && !first_has_number && numeric_column)
+}
+
+fn column_alignment(rows: &[Vec<TableCell<'_>>], column: usize) -> Alignment {
+    let sides: Vec<Gap> = rows
+        .iter()
+        .flatten()
+        .filter(|cell| cell.column == column && cell.span == 1)
+        .filter_map(|cell| {
+            let text = union_all(cell.lines.iter().map(|line| line.bbox))?;
+            Some((text.x0() - cell.frame.0, cell.frame.1 - text.x1()))
+        })
+        .collect();
+    if sides.len() < 2 {
+        return Alignment::AlignDefault;
+    }
+    let spread = |side: fn(&Gap) -> f32| {
+        let values = sides.iter().map(side);
+        values.clone().fold(f32::NEG_INFINITY, f32::max) - values.fold(f32::INFINITY, f32::min)
+    };
+    let left_fixed = spread(|gap| gap.0) <= EDGE_TOLERANCE;
+    let right_fixed = spread(|gap| gap.1) <= EDGE_TOLERANCE;
+    let centered = sides
+        .iter()
+        .all(|(left, right)| (left - right).abs() <= 2.0 * EDGE_TOLERANCE);
+    match (left_fixed, right_fixed) {
+        (true, false) => Alignment::AlignLeft,
+        (false, true) => Alignment::AlignRight,
+        (false, false) if centered => Alignment::AlignCenter,
+        _ => Alignment::AlignDefault,
+    }
+}
+
+struct Rule {
+    at: f32,
+    from: f32,
+    to: f32,
+}
+
+struct Grid {
+    xs: Vec<f32>,
+    ys: Vec<f32>,
+    verticals: Vec<Rule>,
+}
+
+impl Grid {
+    fn bbox(&self) -> Option<Rect> {
+        Rect::new(
+            *self.xs.first()?,
+            *self.ys.first()?,
+            *self.xs.last()?,
+            *self.ys.last()?,
+        )
+    }
+
+    fn cell_of(&self, point: Point) -> Option<(usize, usize)> {
+        let index = |edges: &[f32], value: f32| {
+            let after = edges.partition_point(|&edge| edge <= value);
+            (after > 0 && after < edges.len()).then(|| after - 1)
+        };
+        Some((index(&self.ys, point.y())?, index(&self.xs, point.x())?))
+    }
+
+    fn has_boundary(&self, row: usize, column: usize) -> bool {
+        let middle = (self.ys[row] + self.ys[row + 1]) / 2.0;
+        let x = self.xs[column];
+        self.verticals.iter().any(|rule| {
+            (rule.at - x).abs() <= ALIGN && rule.from - CROSS <= middle && middle <= rule.to + CROSS
+        })
+    }
+}
+
+pub(crate) fn ruled<'p>(
+    page: &Page,
+    runs: Vec<TextRun<'p>>,
+    max_cells: usize,
+) -> (Vec<TableModel<'p>>, Vec<TextRun<'p>>) {
+    let grids: Vec<(Grid, Rect)> = grids(page)
+        .into_iter()
+        .filter(|grid| (grid.ys.len() - 1).saturating_mul(grid.xs.len() - 1) <= max_cells)
+        .filter_map(|grid| grid.bbox().map(|bbox| (grid, bbox)))
+        .collect();
+    let mut buckets: Vec<Vec<Vec<Vec<TextRun<'p>>>>> = grids
+        .iter()
+        .map(|(grid, _)| vec![vec![Vec::new(); grid.xs.len() - 1]; grid.ys.len() - 1])
+        .collect();
+    let mut rest = Vec::new();
+    for run in runs {
+        let center = run.bbox.center();
+        let slot = grids.iter().enumerate().find_map(|(index, (grid, bbox))| {
+            bbox.contains_point(center)
+                .then(|| grid.cell_of(center))
+                .flatten()
+                .map(|cell| (index, cell))
+        });
+        match slot {
+            Some((index, (row, column))) => buckets[index][row][column].push(run),
+            None => rest.push(run),
+        }
+    }
+    let tables = grids
+        .into_iter()
+        .zip(buckets)
+        .filter(|(_, cells)| cells.iter().flatten().any(|runs| !runs.is_empty()))
+        .map(|((grid, bbox), cells)| grid_table(&grid, bbox, cells))
+        .collect();
+    (tables, rest)
+}
+
+fn grid_table<'p>(grid: &Grid, bbox: Rect, cells: Vec<Vec<Vec<TextRun<'p>>>>) -> TableModel<'p> {
+    let columns = grid.xs.len() - 1;
+    let rows = cells
+        .into_iter()
+        .enumerate()
+        .map(|(row, mut runs)| {
+            let mut out = Vec::new();
+            let mut column = 0;
+            while column < columns {
+                let mut span = 1;
+                while column + span < columns && !grid.has_boundary(row, column + span) {
+                    span += 1;
+                }
+                let cell_runs: Vec<TextRun<'p>> = runs[column..column + span]
+                    .iter_mut()
+                    .flat_map(std::mem::take)
+                    .collect();
+                out.push(TableCell {
+                    column,
+                    span,
+                    lines: cluster_lines(cell_runs, |run| run.bbox)
+                        .into_iter()
+                        .filter_map(TextLine::new)
+                        .collect(),
+                    frame: (grid.xs[column], grid.xs[column + span]),
+                });
+                column += span;
+            }
+            out
+        })
+        .collect();
+    TableModel {
+        bbox,
+        columns,
+        rows,
+    }
+}
+
+fn grids(page: &Page) -> Vec<Grid> {
+    let mut horizontal = Vec::new();
+    let mut vertical = Vec::new();
+    for item in &page.items {
+        if let PageItem::Path(path) = item {
+            path_rules(path, &mut horizontal, &mut vertical);
+        }
+    }
+    let horizontal = merge_collinear(horizontal);
+    let vertical = merge_collinear(vertical);
+    if horizontal.len() > MAX_RULES || vertical.len() > MAX_RULES {
+        return Vec::new();
+    }
+    let mut parent: Vec<usize> = (0..horizontal.len() + vertical.len()).collect();
+    for (h, across) in horizontal.iter().enumerate() {
+        for (v, down) in vertical.iter().enumerate() {
+            let crosses = across.from - CROSS <= down.at
+                && down.at <= across.to + CROSS
+                && down.from - CROSS <= across.at
+                && across.at <= down.to + CROSS;
+            if crosses {
+                let (a, b) = (
+                    find(&mut parent, h),
+                    find(&mut parent, horizontal.len() + v),
+                );
+                parent[a] = b;
+            }
+        }
+    }
+    let mut components: Vec<(Vec<&Rule>, Vec<Rule>)> = Vec::new();
+    let mut slot = vec![usize::MAX; parent.len()];
+    let offset = horizontal.len();
+    let mut place = |index: usize, parent: &mut Vec<usize>| {
+        let root = find(parent, index);
+        if slot[root] == usize::MAX {
+            slot[root] = components.len();
+            components.push((Vec::new(), Vec::new()));
+        }
+        slot[root]
+    };
+    let mut owners = Vec::new();
+    for index in 0..parent.len() {
+        owners.push(place(index, &mut parent));
+    }
+    for (index, rule) in horizontal.iter().enumerate() {
+        components[owners[index]].0.push(rule);
+    }
+    for (index, rule) in vertical.into_iter().enumerate() {
+        components[owners[offset + index]].1.push(rule);
+    }
+    components
+        .into_iter()
+        .filter_map(|(across, down)| {
+            let xs = distinct(
+                down.iter()
+                    .map(|rule| rule.at)
+                    .chain(across.iter().flat_map(|rule| [rule.from, rule.to])),
+            );
+            let ys = distinct(
+                across
+                    .iter()
+                    .map(|rule| rule.at)
+                    .chain(down.iter().flat_map(|rule| [rule.from, rule.to])),
+            );
+            (xs.len() >= 3 && ys.len() >= 3).then_some(Grid {
+                xs,
+                ys,
+                verticals: down,
+            })
+        })
+        .collect()
+}
+
+fn find(parent: &mut [usize], mut index: usize) -> usize {
+    while parent[index] != index {
+        parent[index] = parent[parent[index]];
+        index = parent[index];
+    }
+    index
+}
+
+fn distinct(values: impl Iterator<Item = f32>) -> Vec<f32> {
+    let mut values: Vec<f32> = values.collect();
+    values.sort_by(f32::total_cmp);
+    values.dedup_by(|later, earlier| *later - *earlier <= ALIGN);
+    values
+}
+
+fn paints(color: Color, opacity: f32) -> bool {
+    !color.is_transparent() && opacity > 0.0
+}
+
+fn path_rules(path: &VectorPath, horizontal: &mut Vec<Rule>, vertical: &mut Vec<Rule>) {
+    let stroked = path
+        .stroke
+        .as_ref()
+        .is_some_and(|stroke| paints(stroke.color, stroke.opacity));
+    let filled = path
+        .fill
+        .is_some_and(|fill| paints(fill.color, fill.opacity));
+    if stroked {
+        let mut start: Option<Point> = None;
+        let mut current: Option<Point> = None;
+        for op in &path.ops {
+            let (from, to) = match *op {
+                PathOp::MoveTo { to } => {
+                    start = Some(to);
+                    current = Some(to);
+                    continue;
+                }
+                PathOp::LineTo { to } => (current, to),
+                PathOp::CubicTo { to, .. } => {
+                    current = Some(to);
+                    continue;
+                }
+                PathOp::Close => match start {
+                    Some(to) => (current, to),
+                    None => continue,
+                },
+                _ => continue,
+            };
+            current = Some(to);
+            if let Some(from) = from {
+                add_rule(from, to, horizontal, vertical);
+            }
+        }
+    } else if filled {
+        let bbox = path.bbox;
+        let middle = bbox.center();
+        if bbox.height() <= THIN && bbox.width() >= 2.0 * THIN {
+            horizontal.push(Rule {
+                at: middle.y(),
+                from: bbox.x0(),
+                to: bbox.x1(),
+            });
+        } else if bbox.width() <= THIN && bbox.height() >= 2.0 * THIN {
+            vertical.push(Rule {
+                at: middle.x(),
+                from: bbox.y0(),
+                to: bbox.y1(),
+            });
+        }
+    }
+}
+
+fn add_rule(from: Point, to: Point, horizontal: &mut Vec<Rule>, vertical: &mut Vec<Rule>) {
+    let (dx, dy) = ((to.x() - from.x()).abs(), (to.y() - from.y()).abs());
+    if dy <= THIN / 4.0 && dx > THIN {
+        horizontal.push(Rule {
+            at: (from.y() + to.y()) / 2.0,
+            from: from.x().min(to.x()),
+            to: from.x().max(to.x()),
+        });
+    } else if dx <= THIN / 4.0 && dy > THIN {
+        vertical.push(Rule {
+            at: (from.x() + to.x()) / 2.0,
+            from: from.y().min(to.y()),
+            to: from.y().max(to.y()),
+        });
+    }
+}
+
+fn merge_collinear(mut rules: Vec<Rule>) -> Vec<Rule> {
+    rules.sort_by(|a, b| a.at.total_cmp(&b.at));
+    let mut lines: Vec<Vec<Rule>> = Vec::new();
+    for rule in rules {
+        match lines.last_mut() {
+            Some(line) if rule.at - line[0].at <= ALIGN => line.push(rule),
+            _ => lines.push(vec![rule]),
+        }
+    }
+    let mut merged = Vec::new();
+    for mut line in lines {
+        let at = line[0].at;
+        line.sort_by(|a, b| a.from.total_cmp(&b.from));
+        let mut pieces: Vec<Rule> = Vec::new();
+        for rule in line {
+            match pieces.last_mut() {
+                Some(last) if rule.from <= last.to + JOIN => last.to = last.to.max(rule.to),
+                _ => pieces.push(Rule { at, ..rule }),
+            }
+        }
+        merged.extend(pieces);
+    }
+    merged
+}
+
+pub(crate) fn split_borderless<'p>(strips: Vec<Strip<'p>>, em: f32) -> Vec<Piece<'p>> {
+    let mut pieces = Vec::new();
+    let mut pending: Vec<Strip<'p>> = Vec::new();
+    let mut candidate: Vec<Strip<'p>> = Vec::new();
+    let mut bands: Vec<Gap> = Vec::new();
+    for strip in strips {
+        let row = row_spans(&strip, em);
+        if let Some(spans) = &row {
+            let near = candidate
+                .last()
+                .is_some_and(|last| strip.bbox.y0() - last.bbox.y1() <= ROW_GAP_EM * em);
+            if near && let Some(joined) = fit(&bands, spans) {
+                bands = joined;
+                candidate.push(strip);
+                continue;
+            }
+        }
+        finish(&mut candidate, &bands, &mut pending, &mut pieces);
+        match row {
+            Some(spans) => {
+                bands = spans;
+                candidate.push(strip);
+            }
+            None => pending.push(strip),
+        }
+    }
+    finish(&mut candidate, &bands, &mut pending, &mut pieces);
+    if !pending.is_empty() {
+        pieces.push(Piece::Strips(pending));
+    }
+    pieces
+}
+
+fn row_spans(strip: &Strip<'_>, em: f32) -> Option<Vec<Gap>> {
+    let mut words = 0;
+    let mut spans = Vec::new();
+    let mut tallest: f32 = 0.0;
+    for element in &strip.elements {
+        let Element::Text(line) = element else {
+            return None;
+        };
+        if spans
+            .last()
+            .is_some_and(|&(_, x1): &Gap| line.bbox.x0() < x1)
+        {
+            return None;
+        }
+        words += line.words();
+        tallest = tallest.max(line.bbox.height());
+        spans.push((line.bbox.x0(), line.bbox.x1()));
+    }
+    let single_line = strip.bbox.height() <= 2.0 * tallest;
+    let short = words < PROSE_WORDS * spans.len();
+    (spans.len() >= 2 && single_line && short && em > 0.0).then_some(spans)
+}
+
+fn fit(bands: &[Gap], cells: &[Gap]) -> Option<Vec<Gap>> {
+    let mut joined = bands.to_vec();
+    let mut used = vec![false; bands.len()];
+    for &(x0, x1) in cells {
+        let hits: Vec<usize> = (0..bands.len())
+            .filter(|&index| bands[index].0 < x1 && x0 < bands[index].1)
+            .collect();
+        match hits.as_slice() {
+            [] => joined.push((x0, x1)),
+            [index] if !used[*index] => {
+                used[*index] = true;
+                let band = &mut joined[*index];
+                *band = (band.0.min(x0), band.1.max(x1));
+            }
+            _ => return None,
+        }
+    }
+    joined.sort_by(|a, b| a.0.total_cmp(&b.0));
+    joined
+        .windows(2)
+        .all(|pair| pair[0].1 < pair[1].0)
+        .then_some(joined)
+}
+
+fn finish<'p>(
+    candidate: &mut Vec<Strip<'p>>,
+    bands: &[Gap],
+    pending: &mut Vec<Strip<'p>>,
+    pieces: &mut Vec<Piece<'p>>,
+) {
+    let rows = std::mem::take(candidate);
+    let bbox = rows.iter().map(|row| row.bbox).reduce(union);
+    let Some(bbox) = bbox.filter(|_| rows.len() >= 2 && bands.len() >= 2) else {
+        pending.extend(rows);
+        return;
+    };
+    if marker_column(&rows, bands) {
+        pending.extend(rows);
+        return;
+    }
+    if !pending.is_empty() {
+        pieces.push(Piece::Strips(std::mem::take(pending)));
+    }
+    pieces.push(Piece::Table(borderless_table(rows, bands, bbox)));
+}
+
+fn band_of(bands: &[Gap], line: &TextLine<'_>) -> usize {
+    let middle = line.bbox.center().x();
+    bands
+        .iter()
+        .position(|&(x0, x1)| x0 <= middle && middle <= x1)
+        .unwrap_or_else(|| {
+            bands
+                .partition_point(|&(x0, _)| x0 <= middle)
+                .saturating_sub(1)
+        })
+}
+
+fn marker_column(rows: &[Strip<'_>], bands: &[Gap]) -> bool {
+    rows.iter().all(|row| {
+        row.elements.iter().all(|element| match element {
+            Element::Text(line) => band_of(bands, line) != 0 || is_bare_marker(&line.text()),
+            _ => true,
+        })
+    })
+}
+
+fn borderless_table<'p>(rows: Vec<Strip<'p>>, bands: &[Gap], bbox: Rect) -> TableModel<'p> {
+    let rows = rows
+        .into_iter()
+        .map(|row| {
+            row.elements
+                .into_iter()
+                .filter_map(|element| match element {
+                    Element::Text(line) => Some(line),
+                    _ => None,
+                })
+                .map(|line| {
+                    let column = band_of(bands, &line);
+                    TableCell {
+                        column,
+                        span: 1,
+                        lines: vec![line],
+                        frame: bands[column],
+                    }
+                })
+                .collect()
+        })
+        .collect();
+    TableModel {
+        bbox,
+        columns: bands.len(),
+        rows,
+    }
+}
