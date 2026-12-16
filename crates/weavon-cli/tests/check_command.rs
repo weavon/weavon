@@ -7,6 +7,8 @@ use std::process::{Command, Output, Stdio};
 
 use serde_json::Value;
 
+mod eol;
+
 const WEAVON: &str = env!("CARGO_BIN_EXE_weavon");
 
 const SKIPPED_LEVEL_AND_RAW_HTML: &str = "# A\n\n### B\n\nA <b>x</b>.\n";
@@ -473,21 +475,22 @@ fn compat_mode_reads_scan_and_check_as_files() {
     let work = Work::new("compat");
     work.write("scan", "Hi\n");
     work.write("check", "Hi\n");
+    let html = eol::native("<p>Hi</p>\n");
     for word in ["scan", "check"] {
         let out = work.run(&["--compat=pandoc", word]);
-        assert_eq!(text(&out.stdout), "<p>Hi</p>\n", "{word}");
+        assert_eq!(text(&out.stdout), html, "{word}");
         assert_eq!(out.status.code(), Some(0), "{word}");
         let out = work.command(&[word], "", |command| {
             command.env("WEAVON_COMPAT", "pandoc");
         });
-        assert_eq!(text(&out.stdout), "<p>Hi</p>\n", "{word}");
+        assert_eq!(text(&out.stdout), html, "{word}");
         #[cfg(unix)]
         {
             let out = work.command(&[word], "", |command| {
                 use std::os::unix::process::CommandExt;
                 command.arg0("pandoc");
             });
-            assert_eq!(text(&out.stdout), "<p>Hi</p>\n", "{word}");
+            assert_eq!(text(&out.stdout), html, "{word}");
         }
     }
     let option = work.run(&["--compat=pandoc", "check", "--fail-on", "error"]);
