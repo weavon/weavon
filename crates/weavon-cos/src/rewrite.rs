@@ -6,7 +6,7 @@ use weavon_core::byte_source::ByteSource;
 use weavon_core::shared::Sha256Hasher;
 
 use crate::dests::{NamedDests, Target};
-use crate::doc::{CosDoc, resolved};
+use crate::doc::{CosDoc, resolve_readable};
 use crate::error::{CosError, Result, skip_damage};
 use crate::limits::{CosLimits, Limit};
 use crate::object::{Dict, Indirect, ObjRef, Object, PdfString};
@@ -26,7 +26,7 @@ pub(crate) enum Unreadable {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Links {
+pub(crate) enum Destinations {
     Keep,
     Rewrite,
 }
@@ -69,7 +69,7 @@ pub(crate) struct Trailer {
 pub(crate) struct Copier<'a, 's> {
     limits: &'a CosLimits,
     unreadable: Unreadable,
-    links: Links,
+    destinations: Destinations,
     redirects: BTreeMap<(usize, ObjRef), Object>,
     pages: BTreeMap<(usize, ObjRef), Option<ObjRef>>,
     dropped: BTreeSet<(usize, ObjRef)>,
@@ -81,11 +81,15 @@ pub(crate) struct Copier<'a, 's> {
 }
 
 impl<'a, 's> Copier<'a, 's> {
-    pub(crate) fn new(limits: &'a CosLimits, unreadable: Unreadable, links: Links) -> Self {
+    pub(crate) fn new(
+        limits: &'a CosLimits,
+        unreadable: Unreadable,
+        destinations: Destinations,
+    ) -> Self {
         Copier {
             limits,
             unreadable,
-            links,
+            destinations,
             redirects: BTreeMap::new(),
             pages: BTreeMap::new(),
             dropped: BTreeSet::new(),
@@ -144,7 +148,7 @@ impl<'a, 's> Copier<'a, 's> {
         self.redirects.insert((source.index, from), to);
     }
 
-    pub(crate) fn page(&mut self, source: Source<'a, 's>, from: ObjRef, to: Option<ObjRef>) {
+    pub(crate) fn map_page(&mut self, source: Source<'a, 's>, from: ObjRef, to: Option<ObjRef>) {
         self.pages.insert((source.index, from), to);
     }
 
@@ -152,8 +156,13 @@ impl<'a, 's> Copier<'a, 's> {
         self.dropped.insert((source.index, from));
     }
 
-    pub(crate) fn copied(&self, source: Source<'a, 's>, from: ObjRef) -> Option<ObjRef> {
-        self.copied.get(&(source.index, from)).copied()
+    pub(crate) fn copied(
+        &mut self,
+        source: Source<'a, 's>,
+        from: ObjRef,
+    ) -> Result<Option<ObjRef>> {
+        self.drain()?;
+        Ok(self.copied.get(&(source.index, from)).copied())
     }
 
     pub(crate) fn enqueue(&mut self, source: Source<'a, 's>, from: ObjRef) -> Result<ObjRef> {
@@ -213,10 +222,10 @@ impl<'a, 's> Copier<'a, 's> {
         let go_to = dict.has_name(b"S", b"GoTo");
         let mut copy = Vec::with_capacity(dict.len());
         for (key, value) in dict.iter() {
-            let value = match (self.links, key.as_bytes()) {
-                (Links::Rewrite, b"Dest") => self.destination(source, value)?,
-                (Links::Rewrite, b"D") if go_to => self.destination(source, value)?,
-                (Links::Rewrite, b"A") if self.is_dead_go_to(source, value)? => None,
+            let value = match (self.destinations, key.as_bytes()) {
+                (Destinations::Rewrite, b"Dest") => self.destination(source, value)?,
+                (Destinations::Rewrite, b"D") if go_to => self.destination(source, value)?,
+                (Destinations::Rewrite, b"A") if self.is_dead_go_to(source, value)? => None,
                 (_, b"Kids") => {
                     let kids = self.without_dropped(source, value);
                     Some(self.remap_in(source, &kids, depth + 1)?)
@@ -255,15 +264,15 @@ impl<'a, 's> Copier<'a, 's> {
     /// 12.3.2.3). Returns `None` for a destination that is not valid or
     /// whose page the new file does not have.
     fn destination(&mut self, source: Source<'a, 's>, value: &Object) -> Result<Option<Object>> {
-        let mut found = resolved(source.doc, Some(value))?;
+        let mut found = resolve_readable(source.doc, Some(value))?;
         if let Some(name @ (Object::Name(_) | Object::String(_))) = &found {
             let dests = match self.dests.entry(source.index) {
                 Entry::Occupied(entry) => entry.into_mut(),
                 Entry::Vacant(entry) => entry.insert(NamedDests::read(source.doc, self.limits)?),
             };
             let named = dests.get(name).cloned();
-            found = match resolved(source.doc, named.as_ref())? {
-                Some(Object::Dict(dict)) => resolved(source.doc, dict.get(b"D"))?,
+            found = match resolve_readable(source.doc, named.as_ref())? {
+                Some(Object::Dict(dict)) => resolve_readable(source.doc, dict.get(b"D"))?,
                 other => other,
             };
         }
@@ -271,13 +280,13 @@ impl<'a, 's> Copier<'a, 's> {
             return Ok(None);
         };
         Ok(match self.pages.get(&(source.index, target.page)) {
-            Some(Some(page)) => Some(target.on(*page)),
+            Some(Some(page)) => Some(target.with_page(*page)),
             _ => None,
         })
     }
 
     fn is_dead_go_to(&mut self, source: Source<'a, 's>, action: &Object) -> Result<bool> {
-        let Some(Object::Dict(action)) = resolved(source.doc, Some(action))? else {
+        let Some(Object::Dict(action)) = resolve_readable(source.doc, Some(action))? else {
             return Ok(false);
         };
         if !action.has_name(b"S", b"GoTo") {
@@ -302,7 +311,7 @@ impl<'a, 's> Copier<'a, 's> {
         }
     }
 
-    pub(crate) fn drain(&mut self) -> Result<()> {
+    fn drain(&mut self) -> Result<()> {
         while let Some((source, from, to)) = self.queue.pop_front() {
             self.limits.check()?;
             let found = match self.unreadable {
@@ -356,11 +365,12 @@ impl<'a, 's> Copier<'a, 's> {
     }
 
     pub(crate) fn write(
-        self,
+        mut self,
         version: Version,
         trailer: &Trailer,
         out: &mut dyn Write,
     ) -> Result<()> {
+        self.drain()?;
         let mut header = format!("%PDF-{version}\n").into_bytes();
         header.extend_from_slice(BINARY_MARK);
         let mut offsets = Vec::with_capacity(self.bodies.len());

@@ -8,15 +8,15 @@ const HEX: &[u8; 16] = b"0123456789ABCDEF";
 pub(crate) const MAX_NUMBER_LEN: usize = 400;
 
 pub(crate) trait Cap {
-    type Full;
+    type Exceeded;
 
-    fn check(&self, len: usize) -> Result<(), Self::Full>;
+    fn check(&self, len: usize) -> Result<(), Self::Exceeded>;
 }
 
 struct NoCap;
 
 impl Cap for NoCap {
-    type Full = Infallible;
+    type Exceeded = Infallible;
 
     fn check(&self, _len: usize) -> Result<(), Infallible> {
         Ok(())
@@ -28,7 +28,7 @@ pub(crate) struct MaxLen(pub(crate) usize);
 pub(crate) struct TooLong;
 
 impl Cap for MaxLen {
-    type Full = TooLong;
+    type Exceeded = TooLong;
 
     fn check(&self, len: usize) -> Result<(), TooLong> {
         if len > self.0 { Err(TooLong) } else { Ok(()) }
@@ -56,7 +56,7 @@ pub(crate) fn write_capped<C: Cap>(
     object: &Object,
     out: &mut Vec<u8>,
     cap: &C,
-) -> Result<(), C::Full> {
+) -> Result<(), C::Exceeded> {
     match object {
         Object::Null => out.extend_from_slice(b"null"),
         Object::Bool(true) => out.extend_from_slice(b"true"),
@@ -85,7 +85,7 @@ pub(crate) fn write_dict_capped<C: Cap>(
     dict: &Dict,
     out: &mut Vec<u8>,
     cap: &C,
-) -> Result<(), C::Full> {
+) -> Result<(), C::Exceeded> {
     out.extend_from_slice(b"<<");
     for (index, (key, value)) in dict.iter().enumerate() {
         if index > 0 {

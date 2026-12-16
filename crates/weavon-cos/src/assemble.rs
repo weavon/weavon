@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 use std::io::Write;
 
-use crate::doc::{CosDoc, resolved};
+use crate::doc::{CosDoc, resolve_readable};
 use crate::error::{CosError, Result};
 use crate::form::acro_form;
 use crate::layers::optional_content;
@@ -10,7 +10,7 @@ use crate::object::{Dict, Name, ObjRef, Object};
 use crate::outline::Outline;
 use crate::page_range::{PageRange, PageRangeError};
 use crate::pages::{Page, PageTree};
-use crate::rewrite::{Copier, Links, Source, Trailer, Unreadable};
+use crate::rewrite::{Copier, Destinations, Source, Trailer, Unreadable};
 use crate::xref::Version;
 
 /// Writes to `out` a new file with the pages of `pages` in the order of
@@ -94,13 +94,12 @@ pub fn merge_documents(
 /// errors of the source.
 pub fn repair_document(doc: &CosDoc<'_>, out: &mut dyn Write) -> Result<()> {
     let source = Source { index: 0, doc };
-    let mut copier = Copier::new(doc.limits(), Unreadable::Null, Links::Keep);
+    let mut copier = Copier::new(doc.limits(), Unreadable::Null, Destinations::Keep);
     let root = doc
         .root()
         .ok_or_else(|| CosError::malformed(0, "the trailer names no catalog dictionary"))?;
     let root = copier.enqueue(source, root)?;
     let info = copier.copy_info(source)?;
-    copier.drain()?;
     let first_id = doc.id().map(|(first, _)| first.clone());
     let trailer = Trailer {
         root,
@@ -128,7 +127,7 @@ fn assemble(
     outlines: Outlines,
     out: &mut dyn Write,
 ) -> Result<()> {
-    let mut copier = Copier::new(limits, Unreadable::Error, Links::Rewrite);
+    let mut copier = Copier::new(limits, Unreadable::Error, Destinations::Rewrite);
     let catalog = copier.reserve()?;
     let pages_root = copier.reserve()?;
     let sources: Vec<Source<'_, '_>> = parts
@@ -149,11 +148,11 @@ fn assemble(
             copier.redirect(source, node.r, Object::Null);
         }
         for page in &tree.pages {
-            copier.page(source, page.r, None);
+            copier.map_page(source, page.r, None);
         }
         for page in part.picked.iter().filter_map(|&at| tree.pages.get(at)) {
             let to = copier.reserve()?;
-            copier.page(source, page.r, Some(to));
+            copier.map_page(source, page.r, Some(to));
             kids.push((source, page, to));
         }
         drop_omitted_annotations(&mut copier, source, part, limits)?;
@@ -186,10 +185,8 @@ fn assemble(
         Some(&source) => copier.copy_info(source)?,
         None => None,
     };
-    copier.drain()?;
     let form = acro_form(&mut copier, &sources)?;
-    copier.drain()?;
-    let layers = optional_content(&copier, &sources, limits)?;
+    let layers = optional_content(&mut copier, &sources, limits)?;
     let mut catalog_dict = Dict::new();
     catalog_dict.insert("Type", Object::Name(Name::from("Catalog")));
     catalog_dict.insert("Pages", Object::Ref(pages_root));
@@ -237,7 +234,7 @@ fn drop_omitted_annotations<'a, 's>(
         } else {
             &mut omitted
         };
-        if let Some(Object::Array(annots)) = resolved(part.doc, page.dict.get(b"Annots"))? {
+        if let Some(Object::Array(annots)) = resolve_readable(part.doc, page.dict.get(b"Annots"))? {
             owners.extend(annots.iter().filter_map(Object::as_reference));
         }
     }

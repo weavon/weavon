@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::doc::{CosDoc, resolved};
+use crate::doc::{CosDoc, resolve_readable};
 use crate::error::{CosError, Result};
 use crate::limits::{CosLimits, Limit};
 use crate::object::{Dict, Name, ObjRef, Object};
@@ -10,9 +10,9 @@ use crate::rewrite::{Copier, Source};
 
 const PLAIN_KEYS: [&str; 3] = ["Name", "Creator", "ListMode"];
 
-pub(crate) fn optional_content(
-    copier: &Copier<'_, '_>,
-    sources: &[Source<'_, '_>],
+pub(crate) fn optional_content<'a, 's>(
+    copier: &mut Copier<'a, 's>,
+    sources: &[Source<'a, 's>],
     limits: &CosLimits,
 ) -> Result<Option<Object>> {
     let mut all = Vec::new();
@@ -22,7 +22,8 @@ pub(crate) fn optional_content(
         limits.check()?;
         let doc = source.doc;
         let catalog = doc.catalog()?;
-        let Some(Object::Dict(properties)) = resolved(doc, catalog.get(b"OCProperties"))? else {
+        let Some(Object::Dict(properties)) = resolve_readable(doc, catalog.get(b"OCProperties"))?
+        else {
             continue;
         };
         let layers = Layers::read(copier, source, &properties)?;
@@ -34,15 +35,15 @@ pub(crate) fn optional_content(
             layers: &layers,
             limits,
         };
-        let own_default = match resolved(doc, properties.get(b"D"))? {
+        let own_default = match resolve_readable(doc, properties.get(b"D"))? {
             Some(Object::Dict(own_default)) => own_default,
             _ => Dict::new(),
         };
         read.add(&mut default, &own_default)?;
-        if let Some(Object::Array(configs)) = resolved(doc, properties.get(b"Configs"))? {
+        if let Some(Object::Array(configs)) = resolve_readable(doc, properties.get(b"Configs"))? {
             for config in &configs {
                 limits.check()?;
-                if let Some(Object::Dict(config)) = resolved(doc, Some(config))? {
+                if let Some(Object::Dict(config)) = resolve_readable(doc, Some(config))? {
                     let mut alternate = Config {
                         kind: Kind::Alternate,
                         ..Config::default()
@@ -72,11 +73,16 @@ struct Layers {
 }
 
 impl Layers {
-    fn read(copier: &Copier<'_, '_>, source: Source<'_, '_>, properties: &Dict) -> Result<Self> {
+    fn read<'a, 's>(
+        copier: &mut Copier<'a, 's>,
+        source: Source<'a, 's>,
+        properties: &Dict,
+    ) -> Result<Self> {
         let mut order = Vec::new();
-        if let Some(Object::Array(layers)) = resolved(source.doc, properties.get(b"OCGs"))? {
+        if let Some(Object::Array(layers)) = resolve_readable(source.doc, properties.get(b"OCGs"))?
+        {
             for layer in layers.iter().filter_map(Object::as_reference) {
-                if let Some(to) = copier.copied(source, layer) {
+                if let Some(to) = copier.copied(source, layer)? {
                     order.push((layer, to));
                 }
             }
@@ -208,7 +214,7 @@ impl Reader<'_> {
                 .order
                 .extend(self.layers.order.iter().map(|&(_, to)| Object::Ref(to))),
         }
-        if let Some(Object::Array(groups)) = resolved(self.doc, own.get(b"RBGroups"))? {
+        if let Some(Object::Array(groups)) = resolve_readable(self.doc, own.get(b"RBGroups"))? {
             for group in &groups {
                 let group = self.layer_list(Some(group))?;
                 if !group.is_empty() {
@@ -217,7 +223,7 @@ impl Reader<'_> {
             }
         }
         config.locked.extend(self.layer_list(own.get(b"Locked"))?);
-        if let Some(Object::Array(usage)) = resolved(self.doc, own.get(b"AS"))? {
+        if let Some(Object::Array(usage)) = resolve_readable(self.doc, own.get(b"AS"))? {
             for usage in &usage {
                 if let Some(usage) = self.usage(usage)? {
                     config.usage.push(usage);
@@ -228,7 +234,7 @@ impl Reader<'_> {
     }
 
     fn plain(&self, value: Option<&Object>) -> Result<Option<Object>> {
-        Ok(match resolved(self.doc, value)? {
+        Ok(match resolve_readable(self.doc, value)? {
             Some(plain @ (Object::String(_) | Object::Name(_))) => Some(plain),
             Some(Object::Array(names)) if names.iter().all(|name| name.as_name().is_some()) => {
                 Some(Object::Array(names))
@@ -238,7 +244,7 @@ impl Reader<'_> {
     }
 
     fn refs(&self, value: Option<&Object>) -> Result<Vec<ObjRef>> {
-        Ok(match resolved(self.doc, value)? {
+        Ok(match resolve_readable(self.doc, value)? {
             Some(Object::Array(items)) => items.iter().filter_map(Object::as_reference).collect(),
             _ => Vec::new(),
         })
@@ -253,7 +259,7 @@ impl Reader<'_> {
     }
 
     fn usage(&self, usage: &Object) -> Result<Option<Object>> {
-        let Some(Object::Dict(usage)) = resolved(self.doc, Some(usage))? else {
+        let Some(Object::Dict(usage)) = resolve_readable(self.doc, Some(usage))? else {
             return Ok(None);
         };
         let layers = self.layer_list(usage.get(b"OCGs"))?;
@@ -277,7 +283,7 @@ impl Reader<'_> {
         {
             return Ok(Some(Object::Ref(to)));
         }
-        Ok(match resolved(self.doc, Some(item))? {
+        Ok(match resolve_readable(self.doc, Some(item))? {
             Some(label @ Object::String(_)) => Some(label),
             Some(Object::Array(items)) => {
                 if depth >= self.limits.max_depth {

@@ -115,7 +115,7 @@ impl CosDoc<'_> {
             nodes: Vec::new(),
             leaves: Vec::new(),
         };
-        walk.kid(root, None)?;
+        walk.pages_under(root, None)?;
         walk_limits.check()?;
         let nodes: Arc<[Node]> = walk.nodes.into();
         let pages = walk
@@ -150,7 +150,7 @@ struct Walk<'d, 's> {
 }
 
 impl Walk<'_, '_> {
-    fn kid(&mut self, r: ObjRef, parent: Option<usize>) -> Result<usize> {
+    fn pages_under(&mut self, r: ObjRef, parent: Option<usize>) -> Result<usize> {
         self.walk_limits.check()?;
         if self.path.contains(&r) {
             return Err(CosError::Cycle(r));
@@ -232,7 +232,7 @@ impl Walk<'_, '_> {
                     "a /Kids item is not a reference to a dictionary",
                 ));
             };
-            count = count.saturating_add(self.kid(kid, Some(index))?);
+            count = count.saturating_add(self.pages_under(kid, Some(index))?);
         }
         self.path.pop();
         let declared = match dict.get(b"Count").map(|count| self.doc.resolve(count)) {

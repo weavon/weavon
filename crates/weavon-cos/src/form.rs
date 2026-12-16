@@ -1,6 +1,6 @@
 //! The interactive form of a new file (ISO 32000-1, 12.7.2).
 
-use crate::doc::resolved;
+use crate::doc::resolve_readable;
 use crate::error::Result;
 use crate::object::{Dict, ObjRef, Object};
 use crate::rewrite::{Copier, Source};
@@ -24,7 +24,8 @@ pub(crate) fn acro_form<'a, 's>(
     let mut sig_flags = 0;
     for &source in sources {
         let catalog = source.doc.catalog()?;
-        let Some(Object::Dict(source_form)) = resolved(source.doc, catalog.get(b"AcroForm"))?
+        let Some(Object::Dict(source_form)) =
+            resolve_readable(source.doc, catalog.get(b"AcroForm"))?
         else {
             continue;
         };
@@ -33,7 +34,7 @@ pub(crate) fn acro_form<'a, 's>(
             continue;
         }
         for key in FORM_DEFAULTS {
-            let own = resolved(source.doc, source_form.get(key.as_bytes()))?;
+            let own = resolve_readable(source.doc, source_form.get(key.as_bytes()))?;
             match (form.get(key.as_bytes()), own) {
                 (None, Some(own)) if fields.is_empty() => {
                     form.insert(key, own);
@@ -52,9 +53,11 @@ pub(crate) fn acro_form<'a, 's>(
                 .into_iter()
                 .map(|(_, to)| Object::Ref(to)),
         );
-        need_appearances |=
-            resolved(source.doc, source_form.get(b"NeedAppearances"))? == Some(Object::Bool(true));
-        if let Some(Object::Int(flags)) = resolved(source.doc, source_form.get(b"SigFlags"))? {
+        need_appearances |= resolve_readable(source.doc, source_form.get(b"NeedAppearances"))?
+            == Some(Object::Bool(true));
+        if let Some(Object::Int(flags)) =
+            resolve_readable(source.doc, source_form.get(b"SigFlags"))?
+        {
             sig_flags |= flags;
         }
         add_resources(copier, source, &source_form, &mut resources)?;
@@ -78,20 +81,22 @@ pub(crate) fn acro_form<'a, 's>(
     Ok(Some(Object::Dict(form)))
 }
 
-fn copied_refs(
-    copier: &Copier<'_, '_>,
-    source: Source<'_, '_>,
+fn copied_refs<'a, 's>(
+    copier: &mut Copier<'a, 's>,
+    source: Source<'a, 's>,
     form: &Dict,
     key: &[u8],
 ) -> Result<Vec<(ObjRef, ObjRef)>> {
-    let Some(Object::Array(items)) = resolved(source.doc, form.get(key))? else {
+    let Some(Object::Array(items)) = resolve_readable(source.doc, form.get(key))? else {
         return Ok(Vec::new());
     };
-    Ok(items
-        .iter()
-        .filter_map(Object::as_reference)
-        .filter_map(|from| Some((from, copier.copied(source, from)?)))
-        .collect())
+    let mut copied = Vec::new();
+    for from in items.iter().filter_map(Object::as_reference) {
+        if let Some(to) = copier.copied(source, from)? {
+            copied.push((from, to));
+        }
+    }
+    Ok(copied)
 }
 
 fn set_default<'a, 's>(
@@ -102,7 +107,8 @@ fn set_default<'a, 's>(
     key: &str,
     value: &Object,
 ) -> Result<()> {
-    let Some(Object::Dict(mut field)) = resolved(source.doc, Some(&Object::Ref(from)))? else {
+    let Some(Object::Dict(mut field)) = resolve_readable(source.doc, Some(&Object::Ref(from)))?
+    else {
         return Ok(());
     };
     if field.get(key.as_bytes()).is_some() {
@@ -119,11 +125,11 @@ fn add_resources<'a, 's>(
     form: &Dict,
     resources: &mut Dict,
 ) -> Result<()> {
-    let Some(Object::Dict(own)) = resolved(source.doc, form.get(b"DR"))? else {
+    let Some(Object::Dict(own)) = resolve_readable(source.doc, form.get(b"DR"))? else {
         return Ok(());
     };
     for (kind, value) in own.iter() {
-        let Some(Object::Dict(named)) = resolved(source.doc, Some(value))? else {
+        let Some(Object::Dict(named)) = resolve_readable(source.doc, Some(value))? else {
             continue;
         };
         let mut merged = match resources.get(kind.as_bytes()) {

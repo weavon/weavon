@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::doc::{CosDoc, resolved};
+use crate::doc::{CosDoc, resolve_readable};
 use crate::error::Result;
 use crate::limits::CosLimits;
 use crate::object::{ObjRef, Object};
@@ -17,12 +17,12 @@ impl NamedDests {
             names: BTreeMap::new(),
             strings: BTreeMap::new(),
         };
-        if let Some(Object::Dict(dict)) = resolved(doc, catalog.get(b"Dests"))? {
+        if let Some(Object::Dict(dict)) = resolve_readable(doc, catalog.get(b"Dests"))? {
             for (key, value) in dict.iter() {
                 dests.names.insert(key.as_bytes().to_vec(), value.clone());
             }
         }
-        let tree = match resolved(doc, catalog.get(b"Names"))? {
+        let tree = match resolve_readable(doc, catalog.get(b"Names"))? {
             Some(Object::Dict(names)) => names.get(b"Dests").cloned(),
             _ => None,
         };
@@ -42,10 +42,10 @@ impl NamedDests {
             {
                 continue;
             }
-            let Some(Object::Dict(dict)) = resolved(doc, Some(&node))? else {
+            let Some(Object::Dict(dict)) = resolve_readable(doc, Some(&node))? else {
                 continue;
             };
-            if let Some(Object::Array(pairs)) = resolved(doc, dict.get(b"Names"))? {
+            if let Some(Object::Array(pairs)) = resolve_readable(doc, dict.get(b"Names"))? {
                 for [key, value] in pairs.as_chunks::<2>().0 {
                     if let Object::String(key) = key {
                         self.strings
@@ -54,7 +54,7 @@ impl NamedDests {
                     }
                 }
             }
-            if let Some(Object::Array(kids)) = resolved(doc, dict.get(b"Kids"))? {
+            if let Some(Object::Array(kids)) = resolve_readable(doc, dict.get(b"Kids"))? {
                 stack.extend(kids.into_iter().rev());
             }
         }
@@ -103,7 +103,7 @@ impl Target {
         })
     }
 
-    pub(crate) fn on(self, page: ObjRef) -> Object {
+    pub(crate) fn with_page(self, page: ObjRef) -> Object {
         let mut dest = Vec::with_capacity(self.view.len() + 1);
         dest.push(Object::Ref(page));
         dest.extend(self.view);

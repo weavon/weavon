@@ -355,7 +355,7 @@ impl<'s> CosDoc<'s> {
     }
 }
 
-pub(crate) fn resolved(doc: &CosDoc<'_>, value: Option<&Object>) -> Result<Option<Object>> {
+pub(crate) fn resolve_readable(doc: &CosDoc<'_>, value: Option<&Object>) -> Result<Option<Object>> {
     let Some(value) = value else {
         return Ok(None);
     };
