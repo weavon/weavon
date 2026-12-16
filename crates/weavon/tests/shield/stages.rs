@@ -8,9 +8,11 @@ use crate::{FULL_CORPUS, clean, describe, injection};
 
 type Add = fn(ScanStages) -> ScanStages;
 
-const FAMILIES: [(&str, Add); 10] = [
+const FAMILIES: [(&str, Add); 12] = [
     ("unicode", ScanStages::with_unicode),
     ("intent", ScanStages::with_intent),
+    ("intent-encoded", ScanStages::with_intent_encoded),
+    ("intent-multilingual", ScanStages::with_intent_multilingual),
     ("markup-basic", ScanStages::with_markup_basic),
     ("markup-html-css", ScanStages::with_markup_html_css),
     ("markup-latex-rtf", ScanStages::with_markup_latex_rtf),
