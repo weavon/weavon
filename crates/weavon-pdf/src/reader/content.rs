@@ -48,6 +48,8 @@ const MAX_PAGE_RULES: usize = 4096;
 const MAX_PAGE_GRAPHICS: usize = 512;
 /// The largest number of segments or rectangles kept in one open path.
 const MAX_PATH_ITEMS: usize = 1024;
+/// The number of operators and glyphs between two checks of the deadline.
+const STEPS_PER_CHECK: usize = 4096;
 
 /// A 2D affine matrix `[a b c d e f]`.
 type Matrix = [f64; 6];
@@ -73,6 +75,16 @@ fn extend_bbox(bbox: &mut Option<[f64; 4]>, x: f64, y: f64) {
         }
         None => *bbox = Some([x, y, x, y]),
     }
+}
+
+/// Counts one operator or one glyph, and checks the deadline and the cancel
+/// token every [`STEPS_PER_CHECK`] steps.
+fn take_step(steps: &mut usize, document: &Document<'_>) -> Result<()> {
+    *steps += 1;
+    if steps.is_multiple_of(STEPS_PER_CHECK) {
+        document.check_deadline()?;
+    }
+    Ok(())
 }
 
 /// Returns `first × second`: the transform of `first`, then `second`.
@@ -242,6 +254,8 @@ struct Interpreter<'d, 'a> {
     forms: Vec<u32>,
     /// The content tokens of the page, the operands and the forms included.
     tokens: usize,
+    /// The operators and the glyphs of the page, the forms included.
+    steps: usize,
     /// `true` after a limit stops the page.
     stopped: bool,
     geometry: Option<Geometry>,
@@ -326,6 +340,7 @@ impl<'d, 'a> Interpreter<'d, 'a> {
             marked_overflow: 0,
             forms: Vec::new(),
             tokens: 0,
+            steps: 0,
             stopped: false,
             geometry,
         }
@@ -384,7 +399,6 @@ impl Interpreter<'_, '_> {
         let mut parser = Parser::new(data, 0, max_depth);
         let mut operands: Vec<Object> = Vec::new();
         let mut counted = 0usize;
-        let mut steps = 0usize;
         let mut limited = false;
         loop {
             let used = parser.lexer.tokens - counted;
@@ -394,10 +408,7 @@ impl Interpreter<'_, '_> {
             if self.stopped {
                 break;
             }
-            steps += 1;
-            if steps.is_multiple_of(4096) {
-                self.document.check_deadline()?;
-            }
+            take_step(&mut self.steps, self.document)?;
             parser.lexer.max_tokens = counted.saturating_add(self.tokens_left());
             let token = match parser.lexer.next() {
                 Ok(Some(token)) => token,
@@ -499,13 +510,13 @@ impl Interpreter<'_, '_> {
             b"T*" => self.next_line(),
             b"Tj" => {
                 if let Some(bytes) = operands.first().and_then(Object::as_bytes) {
-                    self.show(bytes);
+                    self.show(bytes)?;
                 }
             }
             b"'" => {
                 self.next_line();
                 if let Some(bytes) = operands.first().and_then(Object::as_bytes) {
-                    self.show(bytes);
+                    self.show(bytes)?;
                 }
             }
             b"\"" => {
@@ -513,10 +524,10 @@ impl Interpreter<'_, '_> {
                 self.state.char_spacing = number(1).unwrap_or(0.0);
                 self.next_line();
                 if let Some(bytes) = operands.get(2).and_then(Object::as_bytes) {
-                    self.show(bytes);
+                    self.show(bytes)?;
                 }
             }
-            b"TJ" => self.show_array(operands),
+            b"TJ" => self.show_array(operands)?,
             b"BMC" => self.begin_marked(operands.first().and_then(Object::as_name), None),
             b"BDC" => {
                 let (mcid, actual_text) = self.marked_properties(operands, resources)?;
@@ -585,7 +596,7 @@ impl Interpreter<'_, '_> {
         Ok(())
     }
 
-    fn show_array(&mut self, operands: &[Object]) {
+    fn show_array(&mut self, operands: &[Object]) -> Result<()> {
         for item in operands
             .first()
             .and_then(Object::as_array)
@@ -595,7 +606,7 @@ impl Interpreter<'_, '_> {
                 break;
             }
             match item {
-                Object::Str(bytes) => self.show(bytes),
+                Object::Str(bytes) => self.show(bytes)?,
                 other => {
                     if let Some(adjust) = other.as_f64() {
                         let tx =
@@ -605,6 +616,7 @@ impl Interpreter<'_, '_> {
                 }
             }
         }
+        Ok(())
     }
 
     /// The marked content id and the actual text of the property list of a

@@ -147,6 +147,8 @@ impl PdfPages<'_> {
         }
         let mut out = Page::new(number, boxes);
         out.items = items;
+        // The context can stop the reader during the last operator.
+        self.document.check_deadline()?;
         Ok(out)
     }
 }

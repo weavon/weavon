@@ -49,10 +49,11 @@ impl Interpreter<'_, '_> {
 
     /// Shows a string. The text grows only to the text budget that is
     /// left, so a long CMap destination that repeats in one string cannot
-    /// build a large string before the budget check.
-    pub(super) fn show(&mut self, bytes: &[u8]) {
+    /// build a large string before the budget check. Each glyph is one step
+    /// of the deadline checks.
+    pub(super) fn show(&mut self, bytes: &[u8]) -> Result<()> {
         if self.stopped {
-            return;
+            return Ok(());
         }
         // One byte stays for the run itself, as in `push_run`.
         let left = self
@@ -78,7 +79,14 @@ impl Interpreter<'_, '_> {
         let mut full_page = false;
         let mut shown = self.start_glyphs(&font);
         let geometry = &mut self.geometry;
+        let steps = &mut self.steps;
+        let document = &*self.document;
+        let mut stop = Ok(());
         font.glyphs(bytes, |glyph| {
+            stop = take_step(steps, document);
+            if stop.is_err() {
+                return false;
+            }
             let from = text.len();
             for c in glyph.text.chars().filter(|c| !c.is_control() || *c == '\t') {
                 if text.len() + c.len_utf8() > left {
@@ -100,6 +108,7 @@ impl Interpreter<'_, '_> {
             advance += step;
             true
         });
+        stop?;
         self.advance(advance);
         let (end_x, _) = self.point();
         if full_budget {
@@ -131,7 +140,7 @@ impl Interpreter<'_, '_> {
         };
         self.record_text(&font, &text, shown, from_actual_text);
         if text.is_empty() {
-            return;
+            return Ok(());
         }
         let run = TextRun {
             text,
@@ -147,6 +156,7 @@ impl Interpreter<'_, '_> {
             rtl_ordered: false,
         };
         self.push_run(run, from_actual_text);
+        Ok(())
     }
 
     /// Adds a run. A run that continues the last run on the same line,
