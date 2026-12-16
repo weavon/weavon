@@ -1,8 +1,8 @@
 //! The glyphs of composite fonts.
 
-use weavon_pages::{GlyphRun, Page, PageItem};
+use weavon_pages::{GlyphRun, Page, PageItem, WritingDirection};
 
-use super::{only_page, pdf, stream};
+use super::{assert_box, assert_point, only_page, pdf, stream};
 
 const DESCRIPTOR: &str = "<< /Type /FontDescriptor /FontName /TestCid /Flags 4 \
                           /FontBBox [0 -200 1000 800] /ItalicAngle 0 /Ascent 800 \
@@ -77,4 +77,29 @@ fn a_cid_to_gid_map_gives_the_glyph_ids_of_a_truetype_cid_font() {
         .map(|run| run.glyphs.iter().map(|glyph| glyph.glyph_id).collect())
         .collect();
     assert_eq!(ids, [vec![37, 5, 0], vec![1, 2], vec![1, 2]]);
+}
+
+#[test]
+fn a_vertical_font_moves_each_glyph_down_its_column() {
+    // CID 1 takes the default `/DW2 [880 -1000]` and a vertical origin at
+    // half of its width. CID 2 has the `/W2` advance -500 and the vertical
+    // origin (250, 900).
+    let page = cid_page(
+        &[("/Identity-V", "/Subtype /CIDFontType2 /W2 [2 [-500 250 900]]")],
+        &[],
+        b"BT /F1 10 Tf 100 600 Td <000100020001> Tj [500 <0001>] TJ ET",
+    );
+    let runs = runs(&page);
+    let directions: Vec<WritingDirection> = runs.iter().map(|run| run.direction).collect();
+    assert_eq!(directions, [WritingDirection::VerticalRl; 2]);
+    let glyphs: Vec<_> = runs.iter().flat_map(|run| &run.glyphs).collect();
+    let origins = [(100.0, 192.0), (100.0, 202.0), (100.0, 207.0), (100.0, 222.0)];
+    assert_eq!(glyphs.len(), origins.len());
+    for (glyph, origin) in glyphs.iter().zip(origins) {
+        assert_point(glyph.origin, origin, "vertical origin");
+    }
+    let advances: Vec<f32> = glyphs.iter().map(|glyph| glyph.advance).collect();
+    assert_eq!(advances, [10.0, 5.0, 10.0, 10.0]);
+    assert_box(glyphs[0].bbox, [95.0, 192.8, 105.0, 202.8], "default metrics");
+    assert_box(glyphs[1].bbox, [97.5, 203.0, 107.5, 213.0], "W2 metrics");
 }
