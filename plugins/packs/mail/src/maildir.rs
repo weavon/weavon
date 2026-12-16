@@ -1,5 +1,5 @@
 //! Maildir folders in a tar archive (POSIX ustar, with the GNU long name
-//! and the pax `path` records).
+//! and the pax `path` and `size` records).
 //!
 //! Each regular file in a folder named `cur` or `new` is one RFC 5322
 //! message. File names that start with a dot are skipped. The messages come
@@ -111,7 +111,7 @@ pub(crate) fn for_each_message(
 fn message_files(source: &dyn ByteSource) -> Result<Vec<MessageFile>, MailError> {
     let mut cursor = Cursor::new(source, 0, source.len());
     let mut files = Vec::new();
-    let mut long_path = None;
+    let mut extended = Extended::default();
     for _ in 0..MAX_HEADERS {
         if cursor.remaining() < BLOCK {
             return Ok(files);
@@ -123,25 +123,37 @@ fn message_files(source: &dyn ByteSource) -> Result<Vec<MessageFile>, MailError>
         if !checksum_matches(&header) {
             return Err(MailError::Malformed);
         }
-        let size = tar_number(&header[124..136]).ok_or(MailError::Malformed)?;
+        let header_size = tar_number(&header[124..136]).ok_or(MailError::Malformed)?;
         let offset = cursor.position();
+        let meta = || read_vec(source, offset, header_size, MAX_META_BYTES);
+        let size = match header[156] {
+            b'L' => {
+                extended.path = Some(field_text(&meta()?));
+                header_size
+            }
+            b'x' => {
+                extended.read_pax(&meta()?)?;
+                header_size
+            }
+            b'g' | b'K' => header_size,
+            typeflag => {
+                let Extended { path, size } = std::mem::take(&mut extended);
+                let size = size.unwrap_or(header_size);
+                if matches!(typeflag, b'0' | 0) {
+                    let path = path.unwrap_or_else(|| header_path(&header));
+                    if is_message_path(&path) {
+                        if files.len() == MAX_MESSAGES {
+                            return Err(MailError::Limit);
+                        }
+                        files.push(MessageFile { path, offset, size });
+                    }
+                }
+                size
+            }
+        };
         let padded = size
             .checked_next_multiple_of(BLOCK)
             .ok_or(MailError::Malformed)?;
-        match header[156] {
-            b'L' => long_path = Some(field_text(&read_vec(source, offset, size, MAX_META_BYTES)?)),
-            b'x' => long_path = pax_path(&read_vec(source, offset, size, MAX_META_BYTES)?),
-            b'0' | 0 => {
-                let path = long_path.take().unwrap_or_else(|| header_path(&header));
-                if is_message_path(&path) {
-                    if files.len() == MAX_MESSAGES {
-                        return Err(MailError::Limit);
-                    }
-                    files.push(MessageFile { path, offset, size });
-                }
-            }
-            _ => long_path = None,
-        }
         cursor.skip(padded)?;
     }
     Err(MailError::Limit)
@@ -162,21 +174,49 @@ fn header_path(header: &[u8; 512]) -> String {
     }
 }
 
-/// Each pax record is `LENGTH KEY=VALUE` and a newline, and `LENGTH` counts
-/// the whole record.
-fn pax_path(data: &[u8]) -> Option<String> {
-    let mut rest = data;
-    let mut path = None;
-    while !rest.is_empty() {
-        let space = rest.iter().position(|&byte| byte == b' ')?;
-        let len: usize = std::str::from_utf8(&rest[..space]).ok()?.parse().ok()?;
-        let record = rest.get(space + 1..len)?.strip_suffix(b"\n")?;
-        if let Some(value) = record.strip_prefix(b"path=") {
-            path = Some(String::from_utf8_lossy(value).into_owned());
+/// The fields of the next file header that a GNU long name header or a
+/// pax extended header replaces. A global pax header and a GNU long link
+/// name header do not use them.
+#[derive(Default)]
+struct Extended {
+    path: Option<String>,
+    size: Option<u64>,
+}
+
+impl Extended {
+    /// Each pax record is `LENGTH KEY=VALUE` and a newline, and `LENGTH`
+    /// counts the whole record.
+    fn read_pax(&mut self, data: &[u8]) -> Result<(), MailError> {
+        let mut rest = data;
+        while !rest.is_empty() {
+            let space = rest
+                .iter()
+                .position(|&byte| byte == b' ')
+                .ok_or(MailError::Malformed)?;
+            let len = decimal(&rest[..space])
+                .and_then(|len| usize::try_from(len).ok())
+                .ok_or(MailError::Malformed)?;
+            let record = rest
+                .get(space + 1..len)
+                .and_then(|record| record.strip_suffix(b"\n"))
+                .ok_or(MailError::Malformed)?;
+            if let Some(value) = record.strip_prefix(b"path=") {
+                self.path = Some(String::from_utf8_lossy(value).into_owned());
+            } else if let Some(value) = record.strip_prefix(b"size=") {
+                self.size = Some(decimal(value).ok_or(MailError::Malformed)?);
+            }
+            rest = &rest[len..];
         }
-        rest = &rest[len..];
+        Ok(())
     }
-    path
+}
+
+fn decimal(digits: &[u8]) -> Option<u64> {
+    std::str::from_utf8(digits)
+        .ok()
+        .filter(|text| text.bytes().all(|byte| byte.is_ascii_digit()))?
+        .parse()
+        .ok()
 }
 
 #[cfg(test)]
@@ -205,9 +245,27 @@ mod tests {
     }
 
     #[test]
-    fn pax_path_finds_the_path_record() {
-        let data = b"20 mtime=1700000000\n22 path=Maildir/cur/1\n";
-        assert_eq!(pax_path(data).as_deref(), Some("Maildir/cur/1"));
-        assert_eq!(pax_path(b"99 path=x\n"), None);
+    fn pax_records_give_the_path_and_the_size() {
+        let mut extended = Extended::default();
+        let data = b"20 mtime=1700000000\n22 path=Maildir/cur/1\n12 size=345\n";
+        assert_eq!(extended.read_pax(data), Ok(()));
+        assert_eq!(extended.path.as_deref(), Some("Maildir/cur/1"));
+        assert_eq!(extended.size, Some(345));
+    }
+
+    #[test]
+    fn broken_pax_records_are_malformed() {
+        for data in [
+            b"99 path=x\n".as_slice(),
+            b"0 path=x\n",
+            b"+9 path=x\n",
+            b"11 size=-5\n",
+            b"11 size=+5\n",
+            b"8 size=\n",
+            b"29 size=99999999999999999999\n",
+        ] {
+            let result = Extended::default().read_pax(data);
+            assert_eq!(result, Err(MailError::Malformed), "{data:?}");
+        }
     }
 }
