@@ -320,9 +320,9 @@ fn parse_task(
         }
         e.max(start_day + 0.5)
     } else if let Some(d) = duration {
-        excludes.advance(start_day, d.max(0.25))
+        excludes.task_end(start_day, d.max(0.25))
     } else {
-        excludes.advance(start_day, 1.0)
+        excludes.task_end(start_day, 1.0)
     };
     if !start_day.is_finite()
         || !end_day.is_finite()

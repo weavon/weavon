@@ -2,10 +2,9 @@ use super::{DateOrder, parse_date, weekday_number, weekday_of};
 
 const MAX_RANGES: usize = 256;
 
-/// Each stretch of days between two ranges takes at most 15 steps: 6
-/// excluded weekdays, 1 working day that jumps whole weeks, 7 more days and
-/// the jump over the next range.
-const MAX_STEPS: usize = 15 * (MAX_RANGES + 1);
+const STEPS_PER_RANGE: usize = 2 * 7 + 1;
+
+const MAX_STEPS: usize = STEPS_PER_RANGE * (MAX_RANGES + 1);
 
 #[derive(Debug, Clone, Copy, Default)]
 enum Weekend {
@@ -23,20 +22,15 @@ impl Weekend {
     }
 }
 
-/// The days that a task duration skips.
 #[derive(Debug, Clone, Default)]
 pub(super) struct Excludes {
     weekdays: [bool; 7],
     weekends: bool,
     weekend: Weekend,
-    /// Sorted day ranges, both ends included, with a day or more between
-    /// two ranges.
     ranges: Vec<(i64, i64)>,
 }
 
 impl Excludes {
-    /// Reads one `excludes` list: weekday names, `weekends`, dates, and
-    /// `DATE to DATE` ranges.
     pub(super) fn add(&mut self, text: &str, order: DateOrder) -> crate::StrResult<()> {
         for item in text.split(',').map(str::trim) {
             if item.eq_ignore_ascii_case("weekends") {
@@ -96,9 +90,7 @@ impl Excludes {
         self.weekdays[weekday] || (self.weekends && self.weekend.days().contains(&weekday))
     }
 
-    /// Returns the end of a task that starts at `start` and works for
-    /// `duration` days. Each skipped day moves the end one day later.
-    pub(super) fn advance(&self, start: f64, duration: f64) -> f64 {
+    pub(super) fn task_end(&self, start: f64, duration: f64) -> f64 {
         let working_days = (0..7).filter(|&day| !self.skips_weekday(day)).count();
         if working_days == 0 || (working_days == 7 && self.ranges.is_empty()) {
             return start + duration;

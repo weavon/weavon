@@ -70,39 +70,38 @@ fn gantt_error(lines: &str) -> String {
 
 #[test]
 fn gantt_excluded_days_move_the_end_of_a_duration() {
-    // 1970-01-01 is a Thursday and 2024-01-05 is a Friday.
     for (excluded, dated) in [
         (
-            "  excludes weekends\n  A : 1970-01-01, 5d\n",
-            "  A : 1970-01-01, 1970-01-08\n",
+            "  excludes weekends\n  Thursday : 1970-01-01, 5d\n",
+            "  Thursday : 1970-01-01, 1970-01-08\n",
         ),
         (
-            "  excludes weekends, 1970-01-02\n  A : 1970-01-01, 5d\n",
-            "  A : 1970-01-01, 1970-01-09\n",
+            "  excludes weekends, 1970-01-02\n  Thursday : 1970-01-01, 5d\n",
+            "  Thursday : 1970-01-01, 1970-01-09\n",
         ),
         (
-            "  excludes weekends\n  A : 2024-01-05, 1d\n",
-            "  A : 2024-01-05, 2024-01-06\n",
+            "  excludes weekends\n  Friday : 2024-01-05, 1d\n",
+            "  Friday : 2024-01-05, 2024-01-06\n",
         ),
         (
-            "  excludes weekends\n  A : 2024-01-05, 2d\n",
-            "  A : 2024-01-05, 2024-01-09\n",
+            "  excludes weekends\n  Friday : 2024-01-05, 2d\n",
+            "  Friday : 2024-01-05, 2024-01-09\n",
         ),
         (
-            "  excludes weekends\n  A : 2024-01-06, 1d\n",
-            "  A : 2024-01-06, 2024-01-09\n",
+            "  excludes weekends\n  Saturday : 2024-01-06, 1d\n",
+            "  Saturday : 2024-01-06, 2024-01-09\n",
         ),
         (
-            "  excludes weekends\n  A : 2024-01-05 12:00, 1d\n",
-            "  A : 2024-01-05 12:00, 2024-01-08 12:00\n",
+            "  excludes weekends\n  Friday noon : 2024-01-05 12:00, 1d\n",
+            "  Friday noon : 2024-01-05 12:00, 2024-01-08 12:00\n",
         ),
         (
-            "  excludes 2024-01-02, 2024-01-03 to 2024-01-04\n  A : 2024-01-01, 3d\n",
-            "  A : 2024-01-01, 2024-01-07\n",
+            "  excludes 2024-01-02, 2024-01-03 to 2024-01-04\n  Monday : 2024-01-01, 3d\n",
+            "  Monday : 2024-01-01, 2024-01-07\n",
         ),
         (
-            "  excludes 2024-01-01 to 2399-12-31\n  A : 2024-01-01, 1d\n",
-            "  A : 2024-01-01, 2400-01-02\n",
+            "  excludes 2024-01-01 to 2399-12-31\n  Monday : 2024-01-01, 1d\n",
+            "  Monday : 2024-01-01, 2400-01-02\n",
         ),
     ] {
         assert_same_gantt(excluded, dated);
@@ -111,27 +110,28 @@ fn gantt_excluded_days_move_the_end_of_a_duration() {
 
 #[test]
 fn gantt_excludes_keep_a_part_day_duration() {
-    for task in ["  A : 2024-01-05, 6h\n", "  A : 2024-01-03, 6h\n"] {
+    for task in [
+        "  Friday : 2024-01-05, 6h\n",
+        "  Wednesday : 2024-01-03, 6h\n",
+    ] {
         assert_same_gantt(&format!("  excludes weekends\n{task}"), task);
     }
 }
 
 #[test]
 fn gantt_weekend_friday_moves_the_excluded_weekend() {
-    // 2024-01-04 is a Thursday. With a Friday and Saturday weekend, the
-    // second working day is Sunday.
     for directives in [
         "  excludes weekends\n  weekend friday\n",
         "  weekend friday\n  excludes weekends\n",
     ] {
         assert_same_gantt(
-            &format!("{directives}  A : 2024-01-04, 2d\n"),
-            "  A : 2024-01-04, 2024-01-08\n",
+            &format!("{directives}  Thursday : 2024-01-04, 2d\n"),
+            "  Thursday : 2024-01-04, 2024-01-08\n",
         );
     }
     assert_same_gantt(
-        "  excludes weekends\n  weekend saturday\n  A : 2024-01-04, 2d\n",
-        "  excludes weekends\n  A : 2024-01-04, 2d\n",
+        "  excludes weekends\n  weekend saturday\n  Thursday : 2024-01-04, 2d\n",
+        "  excludes weekends\n  Thursday : 2024-01-04, 2d\n",
     );
 }
 
@@ -139,8 +139,8 @@ fn gantt_weekend_friday_moves_the_excluded_weekend() {
 fn gantt_weekend_without_excludes_weekends_skips_no_day() {
     for weekend in ["friday", "saturday"] {
         assert_same_gantt(
-            &format!("  weekend {weekend}\n  A : 2024-01-04, 2d\n"),
-            "  A : 2024-01-04, 2d\n",
+            &format!("  weekend {weekend}\n  Thursday : 2024-01-04, 2d\n"),
+            "  Thursday : 2024-01-04, 2d\n",
         );
     }
 }
@@ -156,8 +156,8 @@ fn gantt_rejects_a_weekend_other_than_friday_or_saturday() {
 #[test]
 fn gantt_excludes_do_not_read_the_word_weekdays() {
     assert_same_gantt(
-        "  excludes weekdays\n  A : 2024-01-01, 1d\n",
-        "  A : 2024-01-01, 1d\n",
+        "  excludes weekdays\n  Monday : 2024-01-01, 1d\n",
+        "  Monday : 2024-01-01, 1d\n",
     );
 }
 
@@ -207,15 +207,40 @@ fn gantt_without_a_working_day_keeps_each_duration() {
 }
 
 #[test]
-fn gantt_excluded_dates_in_each_of_256_weeks_move_a_long_duration() {
+fn gantt_excluded_dates_in_256_weeks_move_a_long_duration() {
     let monday_2024_01_01 = 19_723;
-    let day = |offset: i64| gantt::format_axis_day("%Y-%m-%d", monday_2024_01_01 + offset);
-    let wednesdays: Vec<String> = (0..256).map(|week| day(2 + 7 * week)).collect();
-    let excludes = format!("  excludes weekends, {}\n", wednesdays.join(", "));
-    // Four working days in each week: the 1,024th ends on the 256th Friday.
+    let date = |days: i64| gantt::format_axis_day("%Y-%m-%d", monday_2024_01_01 + days);
+    let (wednesday, friday, saturday) = (2, 4, 5);
+    let weeks = 256;
+
+    let wednesdays: Vec<String> = (0..weeks).map(|week| date(wednesday + 7 * week)).collect();
+    let working_days_per_week = 4;
     assert_same_gantt(
-        &format!("{excludes}  A : 2024-01-01, 1024d\n"),
-        &format!("  A : 2024-01-01, {}\n", day(7 * 255 + 5)),
+        &format!(
+            "  excludes weekends, {}\n  A : {}, {}d\n",
+            wednesdays.join(", "),
+            date(0),
+            working_days_per_week * weeks
+        ),
+        &format!("  A : {}, {}\n", date(0), date(saturday + 7 * (weeks - 1))),
+    );
+
+    let odd_week_fridays: Vec<String> = (0..weeks)
+        .map(|week| date(friday + 7 * (2 * week + 1)))
+        .collect();
+    let even_week_fridays = weeks;
+    assert_same_gantt(
+        &format!(
+            "  excludes weekends, monday, tuesday, wednesday, thursday, {}\n  A : {}, {}d\n",
+            odd_week_fridays.join(", "),
+            date(friday),
+            even_week_fridays + 1
+        ),
+        &format!(
+            "  A : {}, {}\n",
+            date(friday),
+            date(saturday + 7 * 2 * weeks)
+        ),
     );
 }
 
