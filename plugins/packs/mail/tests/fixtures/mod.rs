@@ -7,6 +7,7 @@
 
 use weavon_ast::json::{from_json, write_json};
 use weavon_ast::{Block, Inline, MetaValue};
+use weavon_plugin_sdk::Failure;
 
 pub(crate) const SUBJECT: &str = "Quarterly report – Q3";
 pub(crate) const SENDER_NAME: &str = "Alice Example";
@@ -528,28 +529,281 @@ pub(crate) fn mbox(messages: &[String]) -> Vec<u8> {
     file.into_bytes()
 }
 
+/// Appends a ustar header with the size field `size`, then `data` padded to
+/// the next 512-byte block.
+fn tar_entry(archive: &mut Vec<u8>, path: &str, typeflag: u8, size: usize, data: &[u8]) {
+    let mut header = [0u8; 512];
+    header[..path.len()].copy_from_slice(path.as_bytes());
+    header[100..107].copy_from_slice(b"0000644");
+    header[108..115].copy_from_slice(b"0000000");
+    header[116..123].copy_from_slice(b"0000000");
+    header[124..135].copy_from_slice(format!("{size:011o}").as_bytes());
+    header[136..147].copy_from_slice(b"14571600000");
+    header[156] = typeflag;
+    header[257..263].copy_from_slice(b"ustar\0");
+    header[263..265].copy_from_slice(b"00");
+    header[148..156].fill(b' ');
+    let sum: u32 = header.iter().map(|&byte| u32::from(byte)).sum();
+    header[148..155].copy_from_slice(format!("{sum:06o}\0").as_bytes());
+    archive.extend_from_slice(&header);
+    archive.extend_from_slice(data);
+    archive.resize(archive.len().next_multiple_of(512), 0);
+}
+
+/// Appends a pax extended header whose one `size` record overrides the
+/// size field of the next header (POSIX pax, the `size` keyword).
+fn pax_size(archive: &mut Vec<u8>, size: usize) {
+    let body = format!(" size={size}\n");
+    let mut len = body.len();
+    while len != body.len() + len.to_string().len() {
+        len = body.len() + len.to_string().len();
+    }
+    let record = format!("{len}{body}");
+    tar_entry(
+        archive,
+        "PaxHeaders/size",
+        b'x',
+        record.len(),
+        record.as_bytes(),
+    );
+}
+
+fn end_tar(archive: &mut Vec<u8>) {
+    archive.resize(archive.len() + 1024, 0);
+}
+
 pub(crate) fn tar(files: &[(&str, &[u8])]) -> Vec<u8> {
     let mut archive = Vec::new();
     for &(path, data) in files {
-        let mut header = [0u8; 512];
-        header[..path.len()].copy_from_slice(path.as_bytes());
-        header[100..107].copy_from_slice(b"0000644");
-        header[108..115].copy_from_slice(b"0000000");
-        header[116..123].copy_from_slice(b"0000000");
-        header[124..135].copy_from_slice(format!("{:011o}", data.len()).as_bytes());
-        header[136..147].copy_from_slice(b"14571600000");
-        header[156] = if path.ends_with('/') { b'5' } else { b'0' };
-        header[257..263].copy_from_slice(b"ustar\0");
-        header[263..265].copy_from_slice(b"00");
-        header[148..156].fill(b' ');
-        let sum: u32 = header.iter().map(|&byte| u32::from(byte)).sum();
-        header[148..155].copy_from_slice(format!("{sum:06o}\0").as_bytes());
-        archive.extend_from_slice(&header);
-        archive.extend_from_slice(data);
-        archive.resize(archive.len().next_multiple_of(512), 0);
+        let typeflag = if path.ends_with('/') { b'5' } else { b'0' };
+        tar_entry(&mut archive, path, typeflag, data.len(), data);
     }
-    archive.resize(archive.len() + 1024, 0);
+    end_tar(&mut archive);
     archive
+}
+
+/// What the plugin gives for an input: the outline of its output, or the
+/// status of its failure.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Outcome {
+    Outline(String),
+    Status(i32),
+}
+
+/// An input that a defect of the plugin once read wrong, and the outcome
+/// that the formats require.
+pub(crate) struct Regression {
+    pub(crate) name: &'static str,
+    pub(crate) input: Vec<u8>,
+    pub(crate) expected: Outcome,
+}
+
+fn malformed(name: &'static str, input: Vec<u8>) -> Regression {
+    Regression {
+        name,
+        input,
+        expected: Outcome::Status(Failure::Malformed.status()),
+    }
+}
+
+fn outline(name: &'static str, input: impl Into<Vec<u8>>, lines: &[&str]) -> Regression {
+    Regression {
+        name,
+        input: input.into(),
+        expected: Outcome::Outline(lines.join("\n")),
+    }
+}
+
+/// The top part of a message that is not multipart is its only part, so
+/// a top part with `Content-Disposition: attachment` is the attachment.
+pub(crate) fn single_part_attachment() -> Regression {
+    outline(
+        "single-part message that is an attachment",
+        format!(
+            "From: {SENDER_NAME} <{SENDER}>\r\n\
+             Subject: Report\r\n\
+             Content-Type: application/pdf\r\n\
+             Content-Disposition: attachment; filename=\"report.pdf\"\r\n\
+             Content-Transfer-Encoding: base64\r\n\
+             \r\n\
+             JVBERi0xLjcK\r\n"
+        ),
+        &[
+            "meta author: Alice Example <alice@example.com>",
+            "meta title: Report",
+            "From: Alice Example <alice@example.com>",
+            "h1: Attachments",
+            "row: Name | Type | Size (bytes)",
+            "row: report.pdf | application/pdf | 9",
+        ],
+    )
+}
+
+/// The pax size of the first message and its header size round up to the
+/// same block. The second message has no pax header, so its header size
+/// applies.
+pub(crate) fn pax_size_in_the_same_block() -> Regression {
+    let first = short_message("First", "Body one.");
+    let second = short_message("Second", "Body two is longer than the first body.");
+    let mut archive = Vec::new();
+    pax_size(&mut archive, first.len());
+    tar_entry(&mut archive, "Maildir/cur/1", b'0', 10, first.as_bytes());
+    tar_entry(
+        &mut archive,
+        "Maildir/cur/2",
+        b'0',
+        second.len(),
+        second.as_bytes(),
+    );
+    end_tar(&mut archive);
+    outline(
+        "pax size in the block of the header size",
+        archive,
+        &[
+            "h1: First",
+            "From: alice@example.com",
+            "para: Body one.",
+            "h1: Second",
+            "From: alice@example.com",
+            "para: Body two is longer than the first body.",
+        ],
+    )
+}
+
+/// The header size 0 has no data block, and the pax size has one.
+pub(crate) fn pax_size_in_another_block() -> Regression {
+    let first = short_message("First", "Body one.");
+    let second = short_message("Second", "Body two.");
+    let mut archive = Vec::new();
+    pax_size(&mut archive, first.len());
+    tar_entry(&mut archive, "Maildir/cur/1", b'0', 0, first.as_bytes());
+    tar_entry(
+        &mut archive,
+        "Maildir/cur/2",
+        b'0',
+        second.len(),
+        second.as_bytes(),
+    );
+    end_tar(&mut archive);
+    outline(
+        "pax size in a block after the header size",
+        archive,
+        &[
+            "h1: First",
+            "From: alice@example.com",
+            "para: Body one.",
+            "h1: Second",
+            "From: alice@example.com",
+            "para: Body two.",
+        ],
+    )
+}
+
+/// A paragraph holds at most 8,192 inlines, which are 4,096 words and the
+/// 4,095 spaces between them. A line of 10,000 words fills two paragraphs
+/// and starts a third.
+pub(crate) fn long_line() -> Regression {
+    let words: Vec<String> = (0..10_000).map(|n| format!("w{n}")).collect();
+    let paragraphs: Vec<String> = words
+        .chunks(4_096)
+        .map(|chunk| format!("para: {}", chunk.join(" ")))
+        .collect();
+    let mut lines = vec![
+        "meta author: alice@example.com",
+        "meta title: Long",
+        "From: alice@example.com",
+    ];
+    lines.extend(paragraphs.iter().map(String::as_str));
+    outline(
+        "line with more words than a paragraph holds",
+        short_message("Long", &words.join(" ")),
+        &lines,
+    )
+}
+
+/// A `>` in a quoted attribute value does not end the tag.
+pub(crate) fn quoted_attributes() -> Regression {
+    outline(
+        "HTML attribute values with >",
+        "Subject: Quotes\nContent-Type: text/html\n\n\
+         <p title=\"x > y\">Hello</p><p title='a > b'>World</p>",
+        &["meta title: Quotes", "para: Hello", "para: World"],
+    )
+}
+
+/// Each attachment starts with `attAttachRendData` (MS-OXTNEF), so
+/// attachment data before it is malformed.
+pub(crate) fn attachment_data_before_rend_data() -> Regression {
+    let mut file = vec![0x78, 0x9F, 0x3E, 0x22, 0x01, 0x00];
+    file.extend(tnef_record(1, 0x0001_8004, &nul("Report")));
+    file.extend(tnef_record(2, 0x0006_800F, ATTACHMENT));
+    malformed("TNEF attachment data with no attachment", file)
+}
+
+/// RFC 5322 section 4.5 permits white space before the colon of a field.
+pub(crate) fn space_before_colon() -> Regression {
+    outline(
+        "white space before the colon of the first field",
+        "From : Alice <alice@example.org>\r\nSubject: Hi\r\n\r\nBody\r\n",
+        &[
+            "meta author: Alice <alice@example.org>",
+            "meta title: Hi",
+            "From: Alice <alice@example.org>",
+            "para: Body",
+        ],
+    )
+}
+
+pub(crate) fn tab_before_colon() -> Regression {
+    outline(
+        "tab before the colon of the first field",
+        "Subject\t: Hi\r\nFrom: Alice <alice@example.org>\r\n\r\nBody\r\n",
+        &[
+            "meta author: Alice <alice@example.org>",
+            "meta title: Hi",
+            "From: Alice <alice@example.org>",
+            "para: Body",
+        ],
+    )
+}
+
+/// Each entry of `__properties_version1.0` is 16 bytes (MS-OXMSG), so a
+/// stream that ends inside an entry is malformed.
+pub(crate) fn partial_property_entry() -> Regression {
+    let mut bytes = vec![0; 32];
+    bytes.extend_from_slice(&0x0039_0040u32.to_le_bytes());
+    bytes.extend_from_slice(&6u32.to_le_bytes());
+    bytes.extend_from_slice(&SENT_FILETIME.to_le_bytes());
+    bytes.extend_from_slice(&0x3FDE_0003u32.to_le_bytes());
+    let file = cfb(vec![
+        stream("__properties_version1.0", bytes),
+        unicode(0x0037, SUBJECT),
+    ]);
+    malformed(".msg property stream that ends inside an entry", file)
+}
+
+/// `attAttachData` is the last record of [`tnef`], so the last 2 bytes are
+/// its checksum.
+pub(crate) fn attachment_data_checksum() -> Regression {
+    let mut file = tnef();
+    let len = file.len();
+    file[len - 1] ^= 0xFF;
+    malformed("TNEF attachment data with a bad checksum", file)
+}
+
+pub(crate) fn regressions() -> [Regression; 10] {
+    [
+        single_part_attachment(),
+        pax_size_in_the_same_block(),
+        pax_size_in_another_block(),
+        long_line(),
+        quoted_attributes(),
+        attachment_data_before_rend_data(),
+        space_before_colon(),
+        tab_before_colon(),
+        partial_property_entry(),
+        attachment_data_checksum(),
+    ]
 }
 
 fn inline_text(inlines: &[Inline]) -> String {

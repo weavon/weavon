@@ -23,6 +23,65 @@ fn status(input: &[u8]) -> i32 {
     run_on_bytes(crate::run, input).status
 }
 
+fn check(case: Regression) {
+    let run = run_on_bytes(crate::run, &case.input);
+    let outcome = match run.status {
+        0 => Outcome::Outline(canonical_outline(&run.output)),
+        status => Outcome::Status(status),
+    };
+    assert_eq!(outcome, case.expected, "{}", case.name);
+}
+
+#[test]
+fn single_part_message_that_is_an_attachment_gives_its_row() {
+    check(single_part_attachment());
+}
+
+#[test]
+fn pax_size_overrides_a_header_size_in_the_same_block() {
+    check(pax_size_in_the_same_block());
+}
+
+#[test]
+fn pax_size_moves_the_next_header() {
+    check(pax_size_in_another_block());
+}
+
+#[test]
+fn long_line_fills_paragraphs_up_to_the_inline_cap() {
+    check(long_line());
+}
+
+#[test]
+fn greater_than_sign_in_a_quoted_attribute_value_stays_in_the_tag() {
+    check(quoted_attributes());
+}
+
+#[test]
+fn tnef_attachment_data_before_rend_data_is_malformed() {
+    check(attachment_data_before_rend_data());
+}
+
+#[test]
+fn space_before_the_colon_of_the_first_field_is_a_message() {
+    check(space_before_colon());
+}
+
+#[test]
+fn tab_before_the_colon_of_the_first_field_is_a_message() {
+    check(tab_before_colon());
+}
+
+#[test]
+fn msg_property_stream_that_ends_inside_an_entry_is_malformed() {
+    check(partial_property_entry());
+}
+
+#[test]
+fn tnef_attachment_data_with_a_bad_checksum_is_malformed() {
+    check(attachment_data_checksum());
+}
+
 #[test]
 fn msg_gives_the_fields_body_and_attachment() {
     assert_eq!(convert(&msg()), MSG_OUTLINE);
