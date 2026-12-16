@@ -255,21 +255,33 @@ fn decimal_text(bytes: &[u8; 16]) -> Option<String> {
     Some(text)
 }
 
+/// Returns the date, and the time when it is not midnight. Up to
+/// `MAX_SECONDS`, an `f64` keeps each whole millisecond, so the time rounds
+/// to the millisecond.
 fn date_text(seconds: f64) -> Option<String> {
     const MAX_SECONDS: f64 = 1e12;
+    const MILLIS_PER_DAY: i64 = 86_400_000;
     if !seconds.is_finite() || seconds.abs() > MAX_SECONDS {
         return None;
     }
-    let total = seconds.floor() as i64 + APPLE_EPOCH;
-    let (days, time) = (total.div_euclid(86_400), total.rem_euclid(86_400));
+    let total = (seconds * 1000.0).round() as i64 + APPLE_EPOCH * 1000;
+    let (days, millis) = (
+        total.div_euclid(MILLIS_PER_DAY),
+        total.rem_euclid(MILLIS_PER_DAY),
+    );
     let (year, month, day) = civil_from_days(days);
     let date = format!("{year:04}-{month:02}-{day:02}");
-    Some(if time == 0 {
-        date
-    } else {
-        let (hour, minute, second) = (time / 3600, time / 60 % 60, time % 60);
-        format!("{date}T{hour:02}:{minute:02}:{second:02}")
-    })
+    if millis == 0 {
+        return Some(date);
+    }
+    let (time, fraction) = (millis / 1000, millis % 1000);
+    let (hour, minute, second) = (time / 3600, time / 60 % 60, time % 60);
+    let mut text = format!("{date}T{hour:02}:{minute:02}:{second:02}");
+    if fraction != 0 {
+        text.push('.');
+        text.push_str(format!("{fraction:03}").trim_end_matches('0'));
+    }
+    Some(text)
 }
 
 fn civil_from_days(days: i64) -> (i64, i64, i64) {
