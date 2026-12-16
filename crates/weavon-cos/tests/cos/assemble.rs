@@ -208,37 +208,110 @@ fn a_new_order_moves_each_page_with_its_attributes() {
     assert!(!contains(&out, b"page two"));
 }
 
+/// Returns the `/Dest` and the `/A` of each link of the first page.
+fn link_targets(bytes: &[u8]) -> Vec<(Option<Object>, Option<Object>)> {
+    let source = SliceSource(bytes);
+    let doc = CosDoc::open(&source, no_repair()).unwrap();
+    let page = &doc.pages().unwrap()[0];
+    let annots = page.dict.get(b"Annots").unwrap().as_array().unwrap();
+    annots
+        .iter()
+        .map(|annot| {
+            let annot = doc.resolve(annot).unwrap().dict().unwrap().clone();
+            let action = annot
+                .get(b"A")
+                .map(|action| doc.resolve(action).unwrap().as_object().unwrap().clone());
+            (annot.get(b"Dest").cloned(), action)
+        })
+        .collect()
+}
+
+fn first_page(bytes: &[u8]) -> ObjRef {
+    let source = SliceSource(bytes);
+    let doc = CosDoc::open(&source, no_repair()).unwrap();
+    doc.pages().unwrap()[0].r
+}
+
 #[test]
-fn a_link_to_a_page_that_is_not_selected_becomes_null() {
+fn a_link_to_a_page_that_is_not_selected_loses_its_destination() {
     let out = extracted(&two_linked_pages(), "2");
     assert_eq!(checked_contents(&out), [b"(b two) Tj"]);
     assert!(!contains(&out, b"b one"));
     assert!(!contains(&out, b"Courier"));
-    let source = SliceSource(out.as_slice());
-    let doc = CosDoc::open(&source, no_repair()).unwrap();
-    let page = &doc.pages().unwrap()[0];
-    let annots = page
-        .dict
-        .get(b"Annots")
-        .unwrap()
-        .as_array()
-        .unwrap()
-        .to_vec();
-    let dests: Vec<Object> = annots
-        .iter()
-        .map(|annot| {
-            let annot = doc.resolve(annot).unwrap();
-            annot.dict().unwrap().get(b"Dest").cloned().unwrap()
-        })
-        .collect();
-    let page_ref = Object::Ref(page.r);
     assert_eq!(
-        dests,
+        link_targets(&out),
+        [(Some(fit(first_page(&out))), None), (None, None)]
+    );
+}
+
+fn linked_pages() -> Vec<u8> {
+    let link = "/Type /Annot /Subtype /Link /Rect [0 0 1 1]";
+    let mut pdf = Pdf::new();
+    pdf.object(
+        1,
+        "<</Type /Catalog /Pages 2 0 R /Dests 20 0 R /Names <</Dests 21 0 R>>>>",
+    )
+    .object(2, "<</Type /Pages /Kids [3 0 R 4 0 R] /Count 2>>")
+    .object(3, "<</Type /Page /Parent 2 0 R>>")
+    .object(
+        4,
+        "<</Type /Page /Parent 2 0 R /Annots [10 0 R 11 0 R 12 0 R 13 0 R 14 0 R]>>",
+    )
+    .object(10, &format!("<<{link} /Dest [3 0 R /Fit]>>"))
+    .object(11, &format!("<<{link} /A <</S /GoTo /D [3 0 R /Fit]>>>>"))
+    .object(12, &format!("<<{link} /A 16 0 R>>"))
+    .object(13, &format!("<<{link} /Dest 17 0 R>>"))
+    .object(14, &format!("<<{link} /A <</S /GoTo /D 18 0 R>>>>"))
+    .object(16, "<</S /GoTo /D /one>>")
+    .object(17, "(two)")
+    .object(18, "/three")
+    .object(20, "<</one [3 0 R /Fit] /three [4 0 R /FitH 5]>>")
+    .object(21, "<</Names [(two) [4 0 R /XYZ 0 10 null]]>>");
+    pdf.xref_table("/Root 1 0 R");
+    pdf.bytes
+}
+
+#[test]
+fn a_link_or_a_go_to_action_to_a_page_that_is_not_selected_is_removed() {
+    let out = extracted(&linked_pages(), "2");
+    let page = Object::Ref(first_page(&out));
+    let dest = |rest: &str| {
+        let Object::Array(rest) = object(&format!("[{rest}]")) else {
+            panic!("{rest}");
+        };
+        Object::Array([vec![page.clone()], rest].concat())
+    };
+    let mut go_to = Dict::new();
+    go_to.insert("S", Object::Name("GoTo".into()));
+    go_to.insert("D", dest("/FitH 5"));
+    assert_eq!(
+        link_targets(&out),
         [
-            Object::Array(vec![page_ref, Object::Name("Fit".into())]),
-            Object::Array(vec![Object::Null, Object::Name("Fit".into())]),
+            (None, None),
+            (None, None),
+            (None, None),
+            (Some(dest("/XYZ 0 10 null")), None),
+            (None, Some(Object::Dict(go_to))),
         ]
     );
+}
+
+#[test]
+fn a_named_destination_that_names_itself_is_removed() {
+    let link = "/Type /Annot /Subtype /Link /Rect [0 0 1 1]";
+    let mut pdf = Pdf::new();
+    pdf.object(1, "<</Type /Catalog /Pages 2 0 R /Dests 7 0 R>>")
+        .object(2, "<</Type /Pages /Kids [3 0 R] /Count 1>>")
+        .object(3, "<</Type /Page /Parent 2 0 R /Annots [4 0 R 5 0 R]>>")
+        .object(4, &format!("<<{link} /Dest /loop>>"))
+        .object(5, &format!("<<{link} /A <</S /GoTo /D /list>>>>"))
+        .object(
+            7,
+            "<</loop <</D <</Dest /loop>>>> /list [<</S /GoTo /D /list>>]>>",
+        );
+    pdf.xref_table("/Root 1 0 R");
+    let out = extracted(&pdf.bytes, "1");
+    assert_eq!(link_targets(&out), [(None, None), (None, None)]);
 }
 
 #[test]
