@@ -10,7 +10,7 @@ use weavon_ast::{
     Attr, Block, Caption, Cell, Citation, CitationMode, ColSpec, Inline, ListAttributes, Pandoc,
     QuoteType, Row, Table, TableBody, Target,
 };
-use weavon_core::{Context, FormatSpec, WriterOptions};
+use weavon_core::{CancelToken, Context, Error, FormatSpec, WriterOptions};
 
 const FORMATS: &[&str] = &[
     "markdown",
@@ -553,6 +553,23 @@ fn a_table_over_the_cell_limit_gives_an_error() {
             write(&large, format, &mut Context::pure()).is_err(),
             "{format}"
         );
+    }
+}
+
+#[test]
+fn a_cancel_or_a_past_deadline_stops_the_writer() {
+    let doc = blocks(vec![Block::Para(vec![Inline::Str("text".into())])]);
+    for format in FORMATS {
+        let mut context = Context::pure();
+        let token = CancelToken::new();
+        token.cancel();
+        context.set_cancel_token(Some(token));
+        let result = write(&doc, format, &mut context);
+        assert!(matches!(result, Err(Error::Cancelled)), "{format}");
+        let mut context = Context::pure();
+        context.set_deadline(Some(Instant::now()));
+        let result = write(&doc, format, &mut context);
+        assert!(matches!(result, Err(Error::Timeout)), "{format}");
     }
 }
 

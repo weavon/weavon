@@ -223,7 +223,7 @@ pub(super) fn load_or_build_in(
 
     // 2. Check on-disk cache.
     if let Some(path) = cache_path
-        && let Ok(bytes) = context.host().read_file_limited(path, MAX_CACHE_BYTES)
+        && let Ok(bytes) = context.host().read_font(path, MAX_CACHE_BYTES)
         && let Some(index) = FontIndex::deserialize(&bytes)
         && index.roots == root_paths
         && stamps_fresh(context, &index.watched)
@@ -466,7 +466,7 @@ fn parse_fontconfig_file(
     if !visited.insert(path.to_owned()) {
         return;
     }
-    let Ok(bytes) = context.host().read_file_limited(path, MAX_FONTCONFIG_BYTES) else {
+    let Ok(bytes) = context.host().read_font(path, MAX_FONTCONFIG_BYTES) else {
         return;
     };
     let Ok(text) = std::str::from_utf8(&bytes) else {
@@ -886,6 +886,70 @@ mod tests {
         assert!(paths.contains(&"/home/alice/.fonts"), "{paths:?}");
         assert!(paths.contains(&"/opt/custom-fonts"), "{paths:?}");
         assert!(!paths.contains(&"/ignored/comment"), "{paths:?}");
+    }
+
+    struct FontReadsOnly(PureHost);
+
+    impl weavon_core::Host for FontReadsOnly {
+        fn read_file_limited(&mut self, _: &str, _: usize) -> std::io::Result<Vec<u8>> {
+            Err(std::io::ErrorKind::PermissionDenied.into())
+        }
+
+        fn read_font(&mut self, path: &str, max_bytes: usize) -> std::io::Result<Vec<u8>> {
+            self.0.read_file_limited(path, max_bytes)
+        }
+
+        fn path_kind(&mut self, path: &str, follow_links: bool) -> std::io::Result<PathKind> {
+            self.0.path_kind(path, follow_links)
+        }
+
+        fn list_directory(&mut self, path: &str) -> std::io::Result<Vec<weavon_core::Text>> {
+            self.0.list_directory(path)
+        }
+
+        fn path_times(&mut self, _: &str) -> std::io::Result<PathTimes> {
+            let time = weavon_core::Timestamp::default();
+            Ok(PathTimes {
+                modified: time,
+                accessed: time,
+            })
+        }
+    }
+
+    #[test]
+    fn the_index_reads_its_config_and_cache_files_as_font_files() {
+        let mut host = PureHost::default();
+        host.files.insert(
+            "/etc/fonts/fonts.conf".into(),
+            b"<fontconfig><include>conf.d</include></fontconfig>".to_vec(),
+        );
+        host.files.insert(
+            "/etc/fonts/conf.d/10-opt.conf".into(),
+            b"<fontconfig><dir>/opt/fonts</dir></fontconfig>".to_vec(),
+        );
+        let mut ctx = Context::new(Box::new(FontReadsOnly(host)));
+        let dirs = collect_fontconfig_dirs(&mut ctx);
+        assert_eq!(
+            dirs.first().map(|(dir, _)| dir.as_str()),
+            Some("/opt/fonts")
+        );
+
+        let index = FontIndex {
+            roots: vec!["/fonts".to_owned()],
+            watched: vec![DirStamp {
+                path: "/fonts".to_owned(),
+                mtime_sec: 0,
+                mtime_nsec: 0,
+            }],
+            ..FontIndex::default()
+        };
+        let mut host = PureHost::default();
+        host.files
+            .insert("/font-reads/index.bin".into(), index.serialize());
+        let mut ctx = Context::new(Box::new(FontReadsOnly(host)));
+        let roots = [("/fonts".to_owned(), 1)];
+        let (_, hit) = load_or_build_in(&mut ctx, &roots, Some("/font-reads/index.bin"));
+        assert!(hit);
     }
 
     #[test]

@@ -4,10 +4,11 @@
 //!
 //! A watcher thread checks the modification time and the size of the input
 //! and of its `x_include` files every 100 ms. After a change, the server
-//! renders the document again with source-span tracking enabled, annotates
-//! rendered HTML blocks with `data-source-line` and `data-source-line-end`
-//! attributes, updates `/sourcemap`, and broadcasts a `reload` event to
-//! WebSocket and SSE clients.
+//! waits until one more check reads the same files and the same input (five
+//! more for an empty input). Then it renders the document again with
+//! source-span tracking enabled, annotates rendered HTML blocks with
+//! `data-source-line` and `data-source-line-end` attributes, updates
+//! `/sourcemap`, and broadcasts a `reload` event to WebSocket and SSE clients.
 //!
 //! Bidirectional scroll sync endpoints:
 //! - `GET /sourcemap`: JSON mapping of rendered blocks to 1-based source line ranges.
@@ -28,7 +29,7 @@
 
 use std::io::{self, Write as _};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
@@ -138,6 +139,10 @@ const MAX_WS_CLIENTS: usize = 16;
 const MAX_SYNC_BODY_BYTES: usize = 64 << 10;
 /// Maximum number of JSON values parsed in sync/cursor payloads.
 const MAX_SYNC_JSON_VALUES: usize = 1024;
+const SETTLE_POLLS: u32 = 1;
+/// A writer that truncates a file and then writes it leaves the file empty
+/// between the two calls.
+const SETTLE_EMPTY_POLLS: u32 = 5;
 
 /// The content security policy of a rendered document.
 ///
@@ -241,31 +246,32 @@ pub fn start_preview(config: PreviewConfig) -> io::Result<PreviewHandle> {
         version: AtomicU64::new(0),
         stop: Arc::clone(&stop),
     });
-    let mut stamps = state.rebuild();
+    let watch = state
+        .config
+        .input
+        .clone()
+        .map(|input| Watch::start(&state, input));
     let handler_state = Arc::clone(&state);
     let serve = sse::serve(
         listener,
         stop,
         Arc::new(move |stream| handler_state.connection(stream)),
     )?;
-    let watcher = if state.config.input.is_some() {
-        let state = Arc::clone(&state);
-        Some(crate::spawn_boxed(
-            None,
-            None,
-            Box::new(move || {
-                while !state.stop.load(Ordering::Acquire) {
-                    thread::sleep(Duration::from_millis(100));
-                    if state.stamps() != stamps {
-                        stamps = state.rebuild();
-                        state.reload();
+    let watcher = watch
+        .map(|mut watch| {
+            let state = Arc::clone(&state);
+            crate::spawn_boxed(
+                None,
+                None,
+                Box::new(move || {
+                    while !state.stop.load(Ordering::Acquire) {
+                        thread::sleep(Duration::from_millis(100));
+                        watch.poll(&state);
                     }
-                }
-            }),
-        )?)
-    } else {
-        None
-    };
+                }),
+            )
+        })
+        .transpose()?;
     Ok(PreviewHandle {
         serve: Some(serve),
         state,
@@ -331,9 +337,76 @@ impl Drop for PreviewHandle {
 
 type Stamp = Option<(SystemTime, u64)>;
 
+#[derive(Default, PartialEq)]
+struct Stamps {
+    input: Stamp,
+    deps: Vec<Stamp>,
+}
+
 fn stamp(path: &PathBuf) -> Stamp {
     let meta = std::fs::metadata(path).ok()?;
     Some((meta.modified().ok()?, meta.len()))
+}
+
+fn stamps(input: Stamp, state: &State) -> Stamps {
+    let deps = lock(&state.page).deps.iter().map(stamp).collect();
+    Stamps { input, deps }
+}
+
+fn contents(path: &Path) -> Result<Vec<u8>, String> {
+    std::fs::read(path).map_err(|error| error.to_string())
+}
+
+struct Watch {
+    input: PathBuf,
+    shown: Stamps,
+    seen: Stamps,
+    seen_contents: Result<Vec<u8>, String>,
+    quiet_polls: u32,
+}
+
+impl Watch {
+    fn start(state: &State, input: PathBuf) -> Self {
+        let mut watch = Watch {
+            shown: Stamps::default(),
+            seen: stamps(stamp(&input), state),
+            seen_contents: contents(&input),
+            input,
+            quiet_polls: 0,
+        };
+        watch.show(state);
+        watch
+    }
+
+    fn poll(&mut self, state: &State) {
+        let now = stamps(stamp(&self.input), state);
+        if now == self.seen && now == self.shown {
+            return;
+        }
+        let read = contents(&self.input);
+        if now != self.seen || read != self.seen_contents {
+            (self.seen, self.seen_contents, self.quiet_polls) = (now, read, 0);
+            return;
+        }
+        self.quiet_polls += 1;
+        let settle = match &self.seen_contents {
+            Ok(bytes) if bytes.is_empty() => SETTLE_EMPTY_POLLS,
+            _ => SETTLE_POLLS,
+        };
+        if self.quiet_polls >= settle {
+            self.show(state);
+            state.reload();
+        }
+    }
+
+    fn show(&mut self, state: &State) {
+        let page = match &self.seen_contents {
+            Ok(bytes) => state.render(&self.input.to_string_lossy(), bytes),
+            Err(error) => error_page(&format!("{}: {error}", self.input.display())),
+        };
+        state.set_page(page);
+        self.shown = stamps(self.seen.input, state);
+    }
 }
 
 fn infer_from_extension(name: &str) -> Option<&'static str> {
@@ -352,28 +425,6 @@ fn infer_from_extension(name: &str) -> Option<&'static str> {
 }
 
 impl State {
-    fn stamps(&self) -> Vec<Stamp> {
-        let page = lock(&self.page);
-        self.config
-            .input
-            .iter()
-            .chain(&page.deps)
-            .map(stamp)
-            .collect()
-    }
-
-    /// Renders the input file and returns the stamps of the files it read.
-    fn rebuild(&self) -> Vec<Stamp> {
-        if let Some(input) = &self.config.input {
-            let page = match std::fs::read(input) {
-                Ok(bytes) => self.render(&input.to_string_lossy(), &bytes),
-                Err(error) => error_page(&format!("{}: {}", input.display(), error)),
-            };
-            self.set_page(page);
-        }
-        self.stamps()
-    }
-
     /// Keeps the files to watch of the last good render when a render fails.
     fn set_page(&self, mut page: Page) {
         let mut current = lock(&self.page);
@@ -1447,5 +1498,85 @@ mod tests {
         );
         handle.shutdown();
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    fn watched(name: &str, text: &str) -> (PathBuf, PreviewHandle, Watch) {
+        let dir =
+            std::env::temp_dir().join(format!("weavon-preview-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("doc.md");
+        std::fs::write(&path, text).unwrap();
+        let handle = preview(PreviewFormat::Html);
+        let watch = Watch::start(&handle.state, path.clone());
+        (path, handle, watch)
+    }
+
+    fn reloads(watch: &mut Watch, handle: &PreviewHandle, polls: u32) -> Vec<String> {
+        (0..polls)
+            .filter_map(|_| {
+                let version = handle.version();
+                watch.poll(&handle.state);
+                (handle.version() > version).then(|| {
+                    let raw = request_raw(
+                        handle.local_addr(),
+                        "GET /content HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n",
+                    );
+                    response_body(&raw).to_owned()
+                })
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_truncate_then_a_write_reloads_once_with_the_written_text() {
+        let (path, handle, mut watch) = watched("truncate", "# Start here\n");
+        let titles = [
+            "Two",
+            "Three is longer",
+            "Four",
+            "Five is the longest",
+            "Six",
+        ];
+        for (stall, title) in (0..5).zip(titles) {
+            let file = std::fs::File::create(&path).unwrap();
+            let mut shown = reloads(&mut watch, &handle, stall);
+            (&file)
+                .write_all(format!("# {title}\n").as_bytes())
+                .unwrap();
+            shown.extend(reloads(&mut watch, &handle, 10));
+            assert!(
+                matches!(shown.as_slice(), [page] if page.contains(title)),
+                "a writer that stalls for {stall} polls: {shown:?}"
+            );
+        }
+        handle.shutdown();
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn a_file_cleared_to_empty_reloads_as_an_empty_document() {
+        let (path, handle, mut watch) = watched("clear", "# Start here\n");
+        std::fs::write(&path, "").unwrap();
+        assert_eq!(reloads(&mut watch, &handle, 10), [""]);
+        handle.shutdown();
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn a_second_edit_with_the_same_size_and_time_reloads() {
+        let (path, handle, mut watch) = watched("same-stamp", "# Start here\n");
+        std::fs::write(&path, "# Alpha\n").unwrap();
+        let mut shown = reloads(&mut watch, &handle, 1);
+        let file = std::fs::File::options().write(true).open(&path).unwrap();
+        let modified = file.metadata().unwrap().modified().unwrap();
+        (&file).write_all(b"# Bravo\n").unwrap();
+        file.set_modified(modified).unwrap();
+        shown.extend(reloads(&mut watch, &handle, 10));
+        assert!(
+            matches!(shown.as_slice(), [page] if page.contains("Bravo")),
+            "{shown:?}"
+        );
+        handle.shutdown();
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 }

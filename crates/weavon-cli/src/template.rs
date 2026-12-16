@@ -37,6 +37,8 @@ pub struct TemplateFiles<'a> {
     pub data_dir: &'a str,
     /// The resource path, for a template file and its partials.
     pub resource_path: &'a VecDeque<String>,
+    /// The record of the files that `--depfile` names.
+    pub depfile: Option<&'a crate::convert::Depfile>,
 }
 
 impl<'a> TemplateFiles<'a> {
@@ -46,13 +48,18 @@ impl<'a> TemplateFiles<'a> {
             native: settings.sandbox,
             data_dir,
             resource_path: &settings.resource_path,
+            depfile: settings.native.depfile.as_ref(),
         }
     }
 
     /// Reads a template file or a partial.
     pub fn read(&self, path: &str, context: &mut Context) -> std::io::Result<Vec<u8>> {
         if self.native {
-            weavon::Host::read_file(&mut weavon::NativeHost, path)
+            let bytes = weavon::Host::read_file(&mut weavon::NativeHost, path)?;
+            if let Some(depfile) = self.depfile {
+                depfile.record(path);
+            }
+            Ok(bytes)
         } else {
             context.host().read_file(path)
         }
@@ -1128,6 +1135,7 @@ mod tests {
             native: false,
             data_dir: "/u",
             resource_path: &RESOURCE_PATH,
+            depfile: None,
         }
     }
 

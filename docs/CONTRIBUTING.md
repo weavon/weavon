@@ -98,7 +98,7 @@ The harness and measurement tools read these optional environment variables.
 | Variable | Content |
 | --- | --- |
 | `WEAVON_ORACLE_PANDOC` | The pinned <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> binary used as the black-box test oracle |
-| `WEAVON_HARNESS_PATH` | The `PATH` that the conformance harness gives Weavon and the oracle on Unix. The default is `/usr/bin:/bin:/usr/sbin:/sbin`. Set it where those folders do not exist, for example in a Nix build sandbox, to the folders of `perl` and of the tools that the cases call. |
+| `WEAVON_HARNESS_PATH` | The `PATH` that the conformance harness gives Weavon and the oracle on Unix. The default is the standard `PATH` of the system, as `getconf PATH` prints it. When that `PATH` has no `perl`, for example in a Nix build sandbox, the default is the `PATH` of the harness. |
 | `WEAVON_PANDOC_SRC` | A local Pandoc source tree. `tools/pandoc-testsuite/` discovers and runs command, golden, and reader cases from `test/`, `crates/weavon-data/tests/check_csl.py` replays citation commands from `test/command/*.md` under `--upstream` and `--upstream-locales`, `crates/weavon-html/tools/classes.py` and `tools/measure/suites/defaults.py` read `MANUAL.txt` for candidate names, and ignored crate parity tests run fixtures from `test/` and `data/default.csl` against Weavon and the oracle. None of them copies Pandoc text into tracked files. |
 | `WEAVON_CORPUS` | Directory for the downloaded real-document corpus |
 | `WEAVON_ENV` | Directory for runs, indexes, the data pack, the cache, and temporary files. The default is the `env` folder next to the main clone, the same folder for each linked worktree. A tool that finds no such folder prints a line that names this variable. |

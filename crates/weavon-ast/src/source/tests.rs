@@ -90,6 +90,53 @@ fn lsp_positions_use_utf16_or_utf8_columns() {
     );
 }
 
+fn long_lines() -> String {
+    let line = |count: usize| "aé€😀".repeat(count);
+    format!("{}\r\n{}\n\n{}x", line(300), line(1), line(777))
+}
+
+#[test]
+fn columns_on_long_lines_count_from_the_line_start() {
+    let text = long_lines();
+    let index = LineIndex::new(&text);
+    let expected = |offset: usize| {
+        let mut at = offset.min(text.len());
+        while !text.is_char_boundary(at) {
+            at -= 1;
+        }
+        let start = text[..at].rfind('\n').map_or(0, |newline| newline + 1);
+        let line = text[..at].matches('\n').count() + 1;
+        let prefix = &text[start..at];
+        (
+            lc(line as u32, prefix.chars().count() as u32 + 1),
+            LspPosition {
+                line: line as u32 - 1,
+                character: prefix.encode_utf16().count() as u32,
+            },
+        )
+    };
+    let actual = |offset: usize| {
+        (
+            index.line_col(&text, offset as u32).unwrap(),
+            index.lsp_position(&text, offset, ColumnUnit::Utf16),
+        )
+    };
+    let ascending: Vec<_> = (0..=text.len()).map(actual).collect();
+    let descending: Vec<_> = (0..=text.len()).rev().map(actual).collect();
+    assert!(ascending.iter().eq(descending.iter().rev()));
+    for (offset, columns) in ascending.into_iter().enumerate() {
+        assert_eq!(columns, expected(offset), "offset {offset}");
+    }
+    assert_eq!(index.line_col(&text, text.len() as u32 + 1), None);
+    assert_eq!(
+        index.lsp_position(&text, text.len() + 9, ColumnUnit::Utf8),
+        LspPosition {
+            line: 3,
+            character: (text.len() - text.rfind('\n').unwrap() - 1) as u32,
+        }
+    );
+}
+
 fn sample() -> Vec<Block> {
     vec![
         Block::header(1, Attr::default(), vec![str_("Title")]),

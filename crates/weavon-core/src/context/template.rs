@@ -39,10 +39,27 @@ impl Context {
         width: Option<usize>,
     ) -> Result<String> {
         let (limit, work_limit) = self.template_limits();
-        let output =
-            template.render_limited_width(fields, width, work_limit, limit, self.inner.deadline);
+        self.render_template_limited(template, fields, width, work_limit, limit)?
+            .ok_or_else(output_limit_error)
+    }
+
+    /// Renders template fields within byte limits for the work and the
+    /// output. Returns `Ok(None)` when the render passes a limit. Returns
+    /// the error of [`Context::check_deadline`] when the cancel token or the
+    /// deadline stops the render.
+    pub fn render_template_limited(
+        &self,
+        template: &Template,
+        fields: &weavon_templates::Context,
+        width: Option<usize>,
+        work_bytes: usize,
+        output_bytes: usize,
+    ) -> Result<Option<String>> {
+        let output = template
+            .render_doc_until(fields, work_bytes, || self.check_deadline().is_err())
+            .and_then(|doc| doc.render_limited_until(width, output_bytes, self.inner.deadline));
         self.check_deadline()?;
-        output.ok_or_else(output_limit_error)
+        Ok(output)
     }
 
     /// Renders template fields within the conversion limits, as
@@ -81,7 +98,9 @@ impl Context {
             let (limit, work_limit) = self.template_limits();
             let deadline = self.inner.deadline;
             if let Some((before, after)) =
-                template.render_around(&mut fields, "body", work_limit, deadline)
+                template.render_around_until(&mut fields, "body", work_limit, || {
+                    self.check_deadline().is_err()
+                })
                 && let Some(mut tape) = doc_to_tape(&before)
                 && let Some(after) = doc_to_tape(&after)
             {
@@ -110,9 +129,10 @@ impl Context {
         width: Option<usize>,
     ) -> Option<TemplateBody> {
         let (limit, work_limit) = self.template_limits();
-        let deadline = self.inner.deadline;
-        let (before, after) = template.render_around(fields, "body", work_limit, deadline)?;
-        let mut out = Stream::limited(width, limit).until(deadline);
+        let (before, after) = template.render_around_until(fields, "body", work_limit, || {
+            self.check_deadline().is_err()
+        })?;
+        let mut out = Stream::limited(width, limit).until(self.inner.deadline);
         out.push(before);
         Some(TemplateBody {
             out,

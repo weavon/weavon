@@ -761,7 +761,7 @@ fn extract_media_writes_files_rewrites_urls_and_sanitizes_traversal() {
             },
         );
         let mut doc = make_doc(&["media/image1.png"]);
-        extract_media(dir, &mut doc, &settings, &mut ctx).unwrap();
+        extract_media(dir, &mut doc, &settings, None, &mut ctx).unwrap();
 
         let Block::Para(inlines) = &doc.blocks[0] else {
             panic!("expected Para");
@@ -789,7 +789,7 @@ fn extract_media_writes_files_rewrites_urls_and_sanitizes_traversal() {
         },
     );
     let mut doc = make_doc(&["../evil/../../secret.png"]);
-    extract_media("safe_dir", &mut doc, &settings, &mut ctx).unwrap();
+    extract_media("safe_dir", &mut doc, &settings, None, &mut ctx).unwrap();
     let Block::Para(inlines) = &doc.blocks[0] else {
         panic!("expected Para");
     };
@@ -807,7 +807,7 @@ fn extract_media_writes_files_rewrites_urls_and_sanitizes_traversal() {
     weavon::Host::write_file(&mut host, "photo.png", png).unwrap();
     let mut ctx = Context::new(Box::new(host));
     let mut doc = make_doc(&["photo.png", "missing.png"]);
-    extract_media("md_out", &mut doc, &settings, &mut ctx).unwrap();
+    extract_media("md_out", &mut doc, &settings, None, &mut ctx).unwrap();
     let Block::Para(inlines) = &doc.blocks[0] else {
         panic!("expected Para");
     };
@@ -843,7 +843,7 @@ fn extract_media_writes_files_rewrites_urls_and_sanitizes_traversal() {
         host.files.insert(file.into(), b"x".to_vec());
         let mut ctx = Context::new(Box::new(host));
         let mut doc = make_doc(&[target]);
-        extract_media("out", &mut doc, &settings, &mut ctx).unwrap();
+        extract_media("out", &mut doc, &settings, None, &mut ctx).unwrap();
         assert_eq!(doc, make_doc(&[&format!("out/{expected}")]));
         assert_eq!(
             ctx.host().read_file(&format!("out/{expected}")).unwrap(),
@@ -855,7 +855,7 @@ fn extract_media_writes_files_rewrites_urls_and_sanitizes_traversal() {
     host.files.insert("a b.tif".into(), png.to_vec());
     let mut ctx = Context::new(Box::new(host));
     let mut doc = make_doc(&["a%20b.tif"]);
-    extract_media("out", &mut doc, &settings, &mut ctx).unwrap();
+    extract_media("out", &mut doc, &settings, None, &mut ctx).unwrap();
     let hash = weavon_archive::media::sha1_hex(png);
     assert_eq!(doc, make_doc(&[&format!("out/{hash}.tiff")]));
 
@@ -873,7 +873,7 @@ fn extract_media_writes_files_rewrites_urls_and_sanitizes_traversal() {
     let mut ctx = Context::new(Box::new(host));
     let data_url = "data:image/png;base64,eA==";
     let mut doc = make_doc(&[data_url]);
-    extract_media(&out_dir_str, &mut doc, &sb_settings, &mut ctx).unwrap();
+    extract_media(&out_dir_str, &mut doc, &sb_settings, None, &mut ctx).unwrap();
     assert_eq!(doc, make_doc(&[data_url]));
     assert!(!out_dir.exists());
     ctx.media.insert(
@@ -884,7 +884,7 @@ fn extract_media_writes_files_rewrites_urls_and_sanitizes_traversal() {
         },
     );
     let mut doc = make_doc(&["media/embedded.png", "local_only.png"]);
-    extract_media(&out_dir_str, &mut doc, &sb_settings, &mut ctx).unwrap();
+    extract_media(&out_dir_str, &mut doc, &sb_settings, None, &mut ctx).unwrap();
     let Block::Para(inlines) = &doc.blocks[0] else {
         panic!("expected Para");
     };
@@ -1248,7 +1248,7 @@ fn a_sandbox_host_keeps_its_filter_environment_to_itself() {
         .unwrap();
     let echo = |host: &mut SandboxHost| {
         let script = format!("printf %s \"${NAME}\"");
-        host.run_process("/bin/sh", &["-c".into(), script.into()], b"")
+        host.run_process("sh", &["-c".into(), script.into()], b"")
             .unwrap()
             .stdout
     };

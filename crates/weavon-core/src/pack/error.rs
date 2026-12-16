@@ -203,6 +203,8 @@ impl PackError {
 }
 
 impl fmt::Display for PackError {
+    #[cold]
+    #[inline(never)]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             PackError::Io(error) => write!(f, "A pack read or write failed ({error})."),

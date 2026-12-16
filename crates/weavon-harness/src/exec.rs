@@ -48,46 +48,67 @@ pub(crate) struct Program {
     /// The GHC runtime options (`GHCRTS`) of the oracle, `None` for Weavon.
     /// An oracle run that reaches the heap limit has no result.
     pub ghcrts: Option<&'static str>,
-    /// The `PATH` of the program and the Perl that starts it.
     #[cfg(unix)]
     pub launcher: Launcher,
 }
 
-/// The `PATH` of the program on Unix when `WEAVON_HARNESS_PATH` is not set.
-#[cfg(unix)]
-const SYSTEM_PATH: &str = "/usr/bin:/bin:/usr/sbin:/sbin";
-
-/// The fixed `PATH` that the program gets on Unix, and the `perl` in it that
-/// starts the program. The program never sees the `PATH` of the harness.
 #[cfg(unix)]
 #[derive(Debug, Clone)]
 pub(crate) struct Launcher {
     path: std::ffi::OsString,
     perl: std::path::PathBuf,
+    harness_sh: std::path::PathBuf,
 }
 
 #[cfg(unix)]
 impl Launcher {
-    /// Uses `WEAVON_HARNESS_PATH`, or the system folders when it is not set.
-    /// A system with no `/usr/bin`, such as a Nix build sandbox, sets it to
-    /// the folders of `perl` and of the tools that the cases call.
     pub(crate) fn from_env() -> Result<Launcher, String> {
         Launcher::new(
-            std::env::var_os("WEAVON_HARNESS_PATH")
-                .filter(|path| !path.is_empty())
-                .unwrap_or_else(|| SYSTEM_PATH.into()),
+            std::env::var_os("WEAVON_HARNESS_PATH").filter(|path| !path.is_empty()),
+            standard_path(),
+            std::env::var_os("PATH").unwrap_or_default(),
         )
     }
 
-    fn new(path: std::ffi::OsString) -> Result<Launcher, String> {
+    /// A Nix build sandbox has no standard `PATH` with `perl`.
+    fn new(
+        chosen: Option<std::ffi::OsString>,
+        standard: Option<std::ffi::OsString>,
+        harness: std::ffi::OsString,
+    ) -> Result<Launcher, String> {
+        let harness_sh = find_tool(&harness, "sh")
+            .ok_or_else(|| format!("no sh in the PATH {} of the harness", harness.display()))?;
+        let path = chosen
+            .or_else(|| standard.filter(|path| find_tool(path, "perl").is_some()))
+            .unwrap_or(harness);
         let perl = find_tool(&path, "perl").ok_or_else(|| {
             format!(
                 "no perl in the PATH {} of the program. Set WEAVON_HARNESS_PATH to the folders of perl and of the tools that the cases call",
                 path.display()
             )
         })?;
-        Ok(Launcher { path, perl })
+        Ok(Launcher {
+            path,
+            perl,
+            harness_sh,
+        })
     }
+}
+
+/// The `PATH` that finds the standard tools of the system, as the POSIX
+/// command `getconf PATH` gives it.
+#[cfg(unix)]
+fn standard_path() -> Option<std::ffi::OsString> {
+    use std::os::unix::ffi::OsStringExt;
+    let output = Command::new("getconf")
+        .arg("PATH")
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()
+        .filter(|output| output.status.success())?;
+    let path = output.stdout.trim_ascii_end();
+    (!path.is_empty()).then(|| std::ffi::OsString::from_vec(path.to_vec()))
 }
 
 /// Returns a file in `folder` with the name `pandoc` and the bytes of
@@ -189,18 +210,8 @@ fn stage_fixtures(args: &[String], repo_root: &Path, work_dir: &Path) -> Result<
     Ok(())
 }
 
-/// Returns the first executable `name` in a folder of the `PATH` variable
-/// of this process, or `fallback`. A Nix build sandbox has no `/usr/bin`
-/// tools, but its `PATH` has them.
 #[cfg(unix)]
-fn system_tool(name: &str, fallback: &str) -> std::path::PathBuf {
-    std::env::var_os("PATH")
-        .and_then(|paths| find_tool(&paths, name))
-        .unwrap_or_else(|| fallback.into())
-}
-
-#[cfg(unix)]
-fn find_tool(paths: &std::ffi::OsStr, name: &str) -> Option<std::path::PathBuf> {
+pub(crate) fn find_tool(paths: &std::ffi::OsStr, name: &str) -> Option<std::path::PathBuf> {
     std::env::split_paths(paths)
         .map(|folder| folder.join(name))
         .find(|path| is_executable(path))
@@ -238,7 +249,7 @@ fn kill_tree(child: &mut Child) {
 /// left is a success.
 #[cfg(unix)]
 fn kill_group(group: u32) -> bool {
-    let output = Command::new(system_tool("kill", "/bin/kill"))
+    let output = Command::new("kill")
         .args(["-9", "--", &format!("-{group}")])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -374,7 +385,7 @@ impl Program {
         #[cfg(unix)]
         let mut command = {
             use std::os::unix::process::CommandExt;
-            let mut shell = Command::new("/bin/sh");
+            let mut shell = Command::new(&self.launcher.harness_sh);
             // Perl preserves argv[0] and removes the variables that the shell adds.
             shell
                 .args(["-c", EXEC_WITH_LIMIT, "weavon-harness"])
@@ -494,7 +505,7 @@ pub(crate) fn stage_file(path: &Path, contents: &[u8]) -> std::io::Result<()> {
 #[cfg(unix)]
 fn stage_program(path: &Path, contents: &[u8]) -> std::io::Result<()> {
     use std::os::unix::fs::PermissionsExt;
-    let mut tee = Command::new(system_tool("tee", "/usr/bin/tee"))
+    let mut tee = Command::new("tee")
         .arg(path)
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
@@ -550,17 +561,32 @@ fn parallel_map_keeps_item_order() {
     assert!(workers.iter().all(|worker| worker.is_some_and(|w| w < 3)));
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
+#[cfg(unix)]
 mod tests {
     use super::*;
 
+    fn system_tool(name: &str) -> std::path::PathBuf {
+        find_tool(&std::env::var_os("PATH").unwrap_or_default(), name)
+            .unwrap_or_else(|| panic!("no {name} in the PATH of the test"))
+    }
+
     #[test]
-    fn tools_on_the_path_must_be_executable() {
-        assert!(is_executable(std::path::Path::new("/bin/sh")));
-        // A regular file without an execute bit, and a folder, are no tools.
-        assert!(!is_executable(std::path::Path::new("/etc/hosts")));
-        assert!(!is_executable(std::path::Path::new("/bin")));
-        assert!(is_executable(&system_tool("kill", "/bin/kill")));
+    fn a_tool_is_the_first_executable_file_with_its_name_in_the_path() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = PrivateDir::new().unwrap();
+        let folders = ["plain", "folder", "tool"].map(|name| dir.0.join(name));
+        for folder in &folders {
+            fs::create_dir(folder).unwrap();
+        }
+        let [plain, folder, tool] = &folders;
+        fs::write(plain.join("perl"), "").unwrap();
+        fs::create_dir(folder.join("perl")).unwrap();
+        fs::write(tool.join("perl"), "").unwrap();
+        fs::set_permissions(tool.join("perl"), fs::Permissions::from_mode(0o755)).unwrap();
+        let path = std::env::join_paths(&folders).unwrap();
+        assert_eq!(find_tool(&path, "perl"), Some(tool.join("perl")));
+        assert_eq!(find_tool(&path, "sh"), None);
     }
 
     #[test]
@@ -574,11 +600,11 @@ mod tests {
     }
 
     /// The program runs with the name `pandoc`. Bash ignores that name, but
-    /// a multi-call shell such as the BusyBox `/bin/sh` of the Nix build
-    /// sandbox looks for a tool with it.
+    /// a multi-call shell such as the BusyBox `sh` of the Nix build sandbox
+    /// looks for a tool with it.
     fn shell(timeout_ms: u64) -> Result<Program, String> {
         Ok(Program {
-            binary: system_tool("bash", "/bin/bash"),
+            binary: system_tool("bash"),
             timeout: Duration::from_millis(timeout_ms),
             ghcrts: None,
             launcher: Launcher::from_env()?,
@@ -600,7 +626,8 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
 
         let dir = work_dir("script-mode");
-        let files = BTreeMap::from([("filter".into(), b"#!/bin/sh\nprintf ready\n".to_vec())]);
+        let script = format!("#!{}\nprintf ready\n", system_tool("sh").display());
+        let files = BTreeMap::from([("filter".into(), script.into_bytes())]);
         let outcome = shell(20_000)
             .unwrap()
             .run(&sh("./filter"), b"", &files, &dir)
@@ -629,19 +656,20 @@ mod tests {
     #[test]
     fn a_staged_program_runs_while_other_threads_start_programs() {
         let dir = PrivateDir::new().unwrap();
+        let program = format!("#!{}\nexit 0\n", system_tool("sh").display());
         let stop = std::sync::atomic::AtomicBool::new(false);
         std::thread::scope(|scope| {
             for _ in 0..8 {
                 scope.spawn(|| {
                     while !stop.load(Ordering::Relaxed) {
-                        let _ = Command::new("/bin/sh").args(["-c", ":"]).status();
+                        let _ = Command::new("sh").args(["-c", ":"]).status();
                     }
                 });
             }
             let runs: std::io::Result<Vec<_>> = (0..500)
                 .map(|index| {
                     let path = dir.0.join(format!("program-{index}"));
-                    stage_file(&path, b"#!/bin/sh\nexit 0\n")?;
+                    stage_file(&path, program.as_bytes())?;
                     Command::new(&path).status()
                 })
                 .collect();
@@ -657,7 +685,7 @@ mod tests {
     fn captures_output_exit_code_and_stdin() {
         let dir = work_dir("basic");
         let program = Program {
-            binary: system_tool("python3", "/usr/bin/python3"),
+            binary: system_tool("python3"),
             ..shell(20_000).unwrap()
         };
         let script = "import sys
@@ -720,7 +748,7 @@ sys.exit(7)";
     fn the_launcher_adds_no_variables_to_the_child_environment() {
         let dir = work_dir("fixed-env");
         let program = Program {
-            binary: system_tool("perl", "/usr/bin/perl"),
+            binary: system_tool("perl"),
             ..shell(20_000).unwrap()
         };
         let path = program.launcher.path.to_str().unwrap().to_owned();
@@ -745,33 +773,70 @@ sys.exit(7)";
         fs::remove_dir_all(&dir).unwrap();
     }
 
-    #[test]
-    fn the_program_gets_the_launcher_path_and_the_perl_in_it() {
-        let dir = work_dir("launcher");
-        let tools = PrivateDir::new().unwrap();
-        let started = tools.0.join("started");
-        let perl = tools.0.join("perl");
+    fn marking_tool(folder: &Path, marks: &Path, name: &str) {
         let script = format!(
-            "#!/bin/sh\n: > '{}'\nexec '{}' \"$@\"\n",
-            started.display(),
-            system_tool("perl", "/usr/bin/perl").display()
+            "#!{}\n: > '{}'\nexec '{}' \"$@\"\n",
+            system_tool("sh").display(),
+            marks.join(format!("{name}-started")).display(),
+            system_tool(name).display()
         );
-        stage_file(&perl, script.as_bytes()).unwrap();
+        stage_file(&folder.join(name), script.as_bytes()).unwrap();
+    }
+
+    #[test]
+    fn the_program_path_is_the_variable_then_a_standard_path_with_perl_then_the_harness_path() {
+        let dir = PrivateDir::new().unwrap();
+        let folders = ["chosen", "standard", "empty"].map(|name| dir.0.join(name));
+        for folder in &folders {
+            fs::create_dir(folder).unwrap();
+        }
+        let [chosen, standard, empty] = &folders;
+        marking_tool(chosen, &dir.0, "perl");
+        marking_tool(standard, &dir.0, "perl");
+        let harness = std::env::var_os("PATH").unwrap_or_default();
+        let path = |chosen: Option<&std::path::PathBuf>, standard: Option<&std::path::PathBuf>| {
+            let launcher = Launcher::new(
+                chosen.map(|folder| folder.into()),
+                standard.map(|folder| folder.into()),
+                harness.clone(),
+            );
+            std::path::PathBuf::from(launcher.unwrap().path)
+        };
+        assert_eq!(path(Some(chosen), Some(standard)), *chosen);
+        assert_eq!(path(None, Some(standard)), *standard);
+        assert_eq!(path(None, Some(empty)), harness);
+        assert_eq!(path(None, None), harness);
+    }
+
+    #[test]
+    fn a_harness_path_without_system_folders_starts_the_program() {
+        let dir = work_dir("no-system-folders");
+        let tools = PrivateDir::new().unwrap();
+        let folders = ["bin", "system"].map(|name| tools.0.join(name));
+        for folder in &folders {
+            fs::create_dir(folder).unwrap();
+        }
+        let [bin, system] = folders;
+        for name in ["sh", "perl"] {
+            marking_tool(&bin, &tools.0, name);
+        }
         let program = Program {
-            binary: system_tool("perl", "/usr/bin/perl"),
-            launcher: Launcher::new(tools.0.clone().into_os_string()).unwrap(),
+            binary: system_tool("perl"),
+            launcher: Launcher::new(None, Some(system.into()), bin.clone().into()).unwrap(),
             ..shell(20_000).unwrap()
         };
         let outcome = program
             .run(&print_env(), b"", &BTreeMap::new(), &dir)
             .unwrap();
         let stdout = String::from_utf8(outcome.stdout_bytes().unwrap()).unwrap();
-        let path = format!("PATH={}", tools.0.display());
+        let path = format!("PATH={}", bin.display());
         assert!(stdout.lines().any(|line| line == path), "{stdout}");
-        assert!(
-            started.exists(),
-            "the perl of the launcher PATH did not start the program"
-        );
+        for name in ["sh", "perl"] {
+            assert!(
+                tools.0.join(format!("{name}-started")).exists(),
+                "the {name} of the harness PATH did not start the program"
+            );
+        }
         fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -792,7 +857,8 @@ sys.exit(7)";
     #[test]
     fn a_launcher_path_without_perl_is_an_error_that_names_the_variable() {
         let empty = PrivateDir::new().unwrap();
-        let error = Launcher::new(empty.0.clone().into_os_string()).unwrap_err();
+        let harness = std::env::var_os("PATH").unwrap_or_default();
+        let error = Launcher::new(Some(empty.0.clone().into()), None, harness).unwrap_err();
         assert!(error.contains("WEAVON_HARNESS_PATH"), "{error}");
     }
 
@@ -803,7 +869,7 @@ sys.exit(7)";
         fn new() -> std::io::Result<PrivateDir> {
             // Not `temp_dir()`: it can be on an exFAT volume, which has no named pipes.
             // On macOS the folder of the user, not `/tmp`: the build sandbox can write only that one.
-            let base = Command::new(system_tool("getconf", "/usr/bin/getconf"))
+            let base = Command::new("getconf")
                 .arg("DARWIN_USER_TEMP_DIR")
                 .output()
                 .ok()
@@ -816,9 +882,7 @@ sys.exit(7)";
                 .filter(|path| !path.is_empty())
                 .unwrap_or_else(|| "/tmp".to_owned());
             let template = format!("{}/weavon-harness.XXXXXX", base.trim_end_matches('/'));
-            let output = Command::new(system_tool("mktemp", "/usr/bin/mktemp"))
-                .args(["-d", &template])
-                .output()?;
+            let output = Command::new("mktemp").args(["-d", &template]).output()?;
             assert!(output.status.success());
             let path = String::from_utf8_lossy(&output.stdout);
             Ok(PrivateDir(path.trim_end().into()))
@@ -842,7 +906,7 @@ sys.exit(7)";
         let private = PrivateDir::new().unwrap();
         let fifo = private.0.join("fifo");
         assert!(
-            Command::new(system_tool("mkfifo", "/usr/bin/mkfifo"))
+            Command::new("mkfifo")
                 .args(["-m", "600"])
                 .arg(&fifo)
                 .status()

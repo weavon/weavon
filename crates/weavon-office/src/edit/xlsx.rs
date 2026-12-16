@@ -10,9 +10,10 @@ use super::types::{
     CellValue, EditError, EditErrorKind, EditOptions, EditOutcome, EditResult, FillMode,
     invalid_value, parse_error, verify_failed,
 };
-use crate::xlsx::XlsxReader;
+use crate::xlsx::read_without_tables;
 
 mod book;
+pub(crate) mod chart;
 mod rows;
 mod sheet;
 mod template;
@@ -137,7 +138,7 @@ fn apply(bytes: &[u8], edit: &XlsxEdit, options: &EditOptions) -> EditResult<Edi
             let located = located.or_else(|| session.locator(area.part(&sheet.name).ok()?).ok());
             let written = set_cells(&mut session, &book, &sheet, area, values)
                 .map_err(|error| at(error, &located))?;
-            return session.finish(&XlsxReader, bytes, |output, limits| {
+            return session.finish(read_without_tables, bytes, |output, limits| {
                 check_cells(output, limits, &[written])
             });
         }
@@ -158,7 +159,7 @@ fn apply(bytes: &[u8], edit: &XlsxEdit, options: &EditOptions) -> EditResult<Edi
     };
     let sheet = book.sheet(&session, sheet, None)?.clone();
     let rows = rows::apply(&mut session, &book, &sheet, row_edit)?;
-    session.finish(&XlsxReader, bytes, |output, limits| {
+    session.finish(read_without_tables, bytes, |output, limits| {
         rows::check(output, limits, &rows)
     })
 }
@@ -193,7 +194,7 @@ fn fill(
         let formulas = written.iter().any(|cells| cells.formulas);
         book::recalculate(&mut session, &book, formulas)?;
     }
-    session.finish(&XlsxReader, bytes, |output, limits| {
+    session.finish(read_without_tables, bytes, |output, limits| {
         check_cells(output, limits, &written)
     })
 }
