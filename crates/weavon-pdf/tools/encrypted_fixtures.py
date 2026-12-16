@@ -13,6 +13,13 @@ output the same on each run.
 file with Poppler (pdfinfo and pdftotext) and compares the text with the
 text that the tests expect.
 
+Poppler 26.08 does not decrypt a stream with a `/Crypt` filter that names
+a crypt filter (ISO 32000-1, 7.4.10). It reads such a stream as clear
+data. So for each of these streams, `check` writes a control file with
+the same encrypted bytes and no `/Crypt` filter, where `/StmF` selects the
+crypt filter. Poppler reads the control file, so it shows that the key of
+the stream is the key of its crypt filter.
+
 Usage:
     python3 crates/weavon-pdf/tools/encrypted_fixtures.py write
     python3 crates/weavon-pdf/tools/encrypted_fixtures.py check
@@ -23,6 +30,7 @@ import pathlib
 import random
 import subprocess
 import sys
+import tempfile
 import zlib
 from collections import namedtuple
 
@@ -119,10 +127,14 @@ class Builder:
     def __init__(self, handler, aes, rng):
         self.handler, self.aes, self.rng = handler, aes, rng
         self.objects = {}
+        self.data = {}
 
-    def encrypt(self, number, data):
-        key = self.handler.object_key(number, self.aes)
-        if not self.aes:
+    def encrypt(self, number, data, method=None):
+        """Encrypts with the default method of the file, or with `method`,
+        the /CFM value of a crypt filter that the object names."""
+        aes = self.aes if method is None else method == b"AESV2"
+        key = self.handler.object_key(number, aes)
+        if not aes:
             return rc4(key, data)
         iv = self.rng.randbytes(16)
         return iv + aes_cbc(key, iv, data)
@@ -130,9 +142,10 @@ class Builder:
     def string(self, number, text):
         return hexstring(self.encrypt(number, text))
 
-    def stream(self, number, entries, data, encrypt=True):
+    def stream(self, number, entries, data, encrypt=True, method=None):
         if encrypt:
-            data = self.encrypt(number, data)
+            data = self.encrypt(number, data, method)
+        self.data[number] = data
         body = b"<< " + entries + b" /Length " + str(len(data)).encode() + b" >>\nstream\n"
         self.objects[number] = body + data + b"\nendstream"
 
@@ -196,6 +209,67 @@ def with_xref_table(handler, version, length, permissions, method, title, lines,
     pdf.dict(7, encrypt_dict(handler, version, length, permissions, method))
     ids = hexstring(FILE_ID) + hexstring(FILE_ID)
     return pdf.write(b"/Root 1 0 R /Info 6 0 R /Encrypt 7 0 R /ID [" + ids + b"]")
+
+
+def one_page(pdf, contents):
+    pdf.dict(1, b"<< /Type /Catalog /Pages 2 0 R >>")
+    pdf.dict(2, b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>")
+    refs = b" ".join(b"%d 0 R" % number for number in contents)
+    pdf.dict(
+        3,
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+        b"/Resources << /Font << /F1 4 0 R >> >> /Contents [" + refs + b"] >>",
+    )
+    pdf.dict(4, FONT)
+
+
+def text_at(y, line):
+    return b"BT /F1 12 Tf 72 %d Td (%s) Tj ET" % (y, line.encode())
+
+
+CRYPT_FILTERS = b"/CF << /StdCF << /CFM /AESV2 /Length 16 >> /RC4CF << /CFM /V2 /Length 16 >> >>"
+
+# The streams of crypt-filters.pdf that name a crypt filter: the object,
+# the name, the /CFM value and the line.
+NAMED = [
+    (8, b"StdCF", b"AESV2", "The AES crypt filter runs before Flate."),
+    (9, b"RC4CF", b"V2", "The RC4 crypt filter adds no salt to the key."),
+]
+
+
+def crypt_filters_dict(handler, default):
+    """Poppler refuses a file whose /StmF and /StrF differ."""
+    return (
+        b"<< /Filter /Standard /V 4 /R 4 /P %d /Length 128 " % ALL
+        + CRYPT_FILTERS
+        + b" /StmF /" + default + b" /StrF /" + default
+        + b" /O " + hexstring(handler.o) + b" /U " + hexstring(handler.u) + b" >>"
+    )
+
+
+def crypt_filters(handler, rng):
+    """Returns crypt-filters.pdf and its control files (see the module text)."""
+    pdf = Builder(handler, True, rng)
+    lines = FIXTURES["crypt-filters.pdf"].lines
+    # Poppler joins the content streams of a page, and the bytes of a
+    # stream that it does not decrypt hide the text after them. So the
+    # streams that name a crypt filter come last.
+    one_page(pdf, [5, 10, 8, 9])
+    pdf.stream(5, b"", text_at(700, lines[0]))
+    pdf.stream(10, b"/Filter /Crypt /DecodeParms << /Name /Identity >>", text_at(680, lines[1]), encrypt=False)
+    for (number, name, method, line), y in zip(NAMED, (660, 640)):
+        entries = b"/Filter [/Crypt /FlateDecode] /DecodeParms [<< /Name /" + name + b" >> null]"
+        pdf.stream(number, entries, zlib.compress(text_at(y, line)), method=method)
+    pdf.dict(7, crypt_filters_dict(handler, b"StdCF"))
+    trailer = b"/Root 1 0 R /Encrypt 7 0 R /ID [" + hexstring(FILE_ID) * 2 + b"]"
+    controls = {}
+    for number, name, _, line in NAMED:
+        control = Builder(handler, True, rng)
+        one_page(control, [number])
+        control.stream(number, b"/Filter /FlateDecode", pdf.data[number], encrypt=False)
+        control.dict(7, crypt_filters_dict(handler, name))
+        controls[line] = control.write(trailer)
+    return pdf.write(trailer), controls
 
 
 XMP = b'<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?><x:xmpmeta xmlns:x="adobe:ns:meta/"><dc:title>Clear metadata</dc:title></x:xmpmeta><?xpacket end="r"?>'
@@ -278,7 +352,9 @@ def bad_padding(handler, permissions, rng):
     return pdf.write(b"/Root 1 0 R /Info 6 0 R /Encrypt 7 0 R /ID [" + ids + b"]")
 
 
-Fixture = namedtuple("Fixture", "user owner lines algorithm")
+# `named` holds the lines of the streams that name a crypt filter, which
+# Poppler does not decrypt.
+Fixture = namedtuple("Fixture", "user owner lines algorithm named", defaults=[()])
 
 FIXTURES = {
     "owner-only-rc4-128.pdf": Fixture("", "owner-secret", ["Weavon opens the owner only file."], "RC4"),
@@ -293,6 +369,18 @@ FIXTURES = {
             "The named crypt filter runs before Flate.",
         ],
         "AES",
+        ("The named crypt filter runs before Flate.",),
+    ),
+    "crypt-filters.pdf": Fixture(
+        "crypt",
+        "owner-crypt",
+        [
+            "Weavon reads the default AES stream.",
+            "The identity crypt filter keeps this text clear.",
+            *(line for _, _, _, line in NAMED),
+        ],
+        "AES",
+        tuple(line for _, _, _, line in NAMED),
     ),
     "aes-128-bad-padding.pdf": Fixture("", "owner-bad", ["The valid stream survives."], "AES"),
 }
@@ -321,26 +409,45 @@ def build():
     name = "aes-128-bad-padding.pdf"
     handler = Legacy(4, 16, b"", b"owner-bad", ALL)
     files[name] = bad_padding(handler, ALL, rng(name))
+    name = "crypt-filters.pdf"
+    files[name], _ = crypt_filters(CRYPT_HANDLER, rng(name))
     return files
+
+
+CRYPT_HANDLER = Legacy(4, 16, b"crypt", b"owner-crypt", ALL)
 
 
 def words(text):
     return " ".join(text.split())
 
 
+def poppler_text(path, flag="-upw", password=""):
+    run = subprocess.run(["pdftotext", flag, password, str(path), "-"], capture_output=True, text=True)
+    return run.returncode, words(run.stdout)
+
+
 def check():
-    """Poppler 26.08 does not decrypt a stream with a `/Crypt` filter that
-    names a crypt filter, so the check leaves out the line of that stream."""
+    """Returns the number of failures. A line in `named` is checked in its
+    control file."""
     failures = 0
-    for name, (user, owner, lines, algorithm) in FIXTURES.items():
-        lines = [line for line in lines if "named crypt filter" not in line]
+    _, controls = crypt_filters(CRYPT_HANDLER, random.Random("crypt-filters.pdf"))
+    with tempfile.TemporaryDirectory() as folder:
+        for line, data in controls.items():
+            path = pathlib.Path(folder) / "control.pdf"
+            path.write_bytes(data)
+            code, text = poppler_text(path, password="crypt")
+            ok = code == 0 and words(line) in text
+            print(f"{'ok' if ok else 'FAIL'} control file of {line!r}")
+            failures += not ok
+    for name, (user, owner, lines, algorithm, named) in FIXTURES.items():
+        lines = [line for line in lines if line not in named]
         path = OUT / name
         info = subprocess.run(["pdfinfo", "-upw", user, str(path)], capture_output=True, text=True)
         encrypted = next((line for line in info.stdout.splitlines() if line.startswith("Encrypted:")), "")
         ok = f"algorithm:{algorithm})" in encrypted
         for flag, password in (("-upw", user), ("-opw", owner)):
-            run = subprocess.run(["pdftotext", flag, password, str(path), "-"], capture_output=True, text=True)
-            ok = ok and run.returncode == 0 and all(words(line) in words(run.stdout) for line in lines)
+            code, text = poppler_text(path, flag, password)
+            ok = ok and code == 0 and all(words(line) in text for line in lines)
         if user:
             bare = subprocess.run(["pdftotext", str(path), "-"], capture_output=True, text=True)
             ok = ok and bare.returncode != 0
