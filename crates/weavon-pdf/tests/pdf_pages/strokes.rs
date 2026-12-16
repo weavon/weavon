@@ -72,3 +72,16 @@ fn unequal_axis_scales_give_each_stroke_direction_its_own_width() {
     let horizontal = strokes.iter().filter(|(horizontal, _)| *horizontal).count();
     assert_eq!(horizontal, 4, "{strokes:?}");
 }
+
+#[test]
+fn a_stroke_that_reaches_into_the_crop_box_or_the_clip_stays() {
+    let page = page_of(
+        "4 w -1 100 m -1 200 l S\n\
+         100 -1 m 200 -1 l S\n\
+         -3 300 m -3 400 l S\n\
+         q 0 0 300 300 re W n 301 100 m 301 200 l S Q",
+    );
+    let strokes = strokes(&page);
+    let horizontal: Vec<bool> = strokes.iter().map(|(horizontal, _)| *horizontal).collect();
+    assert_eq!(horizontal, [false, true, false], "{strokes:?}");
+}
