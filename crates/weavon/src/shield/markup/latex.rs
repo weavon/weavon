@@ -41,8 +41,8 @@ pub(super) fn scan(sink: &mut Sink<'_>, text: &str, base: &Site) {
     for (region, start, end, body) in &walker.regions {
         let site = base.sub(*start, *end);
         match region {
-            Region::Comment => send(sink, &rules::MARKUP_COMMENT, &site, text, *body),
-            Region::Hidden => send(sink, &rules::TEX_HIDDEN, &site, text, *body),
+            Region::Comment => send(sink, rules::MARKUP_COMMENT, &site, text, *body),
+            Region::Hidden => send(sink, rules::TEX_HIDDEN, &site, text, *body),
             Region::Code => {
                 if let Some(code) = text.get(body.0..body.1) {
                     sink.code_text(&site, code);
@@ -61,7 +61,7 @@ pub(super) fn scan(sink: &mut Sink<'_>, text: &str, base: &Site) {
     visible_paragraphs(sink, base, &mask(text, &covered));
 }
 
-fn send(sink: &mut Sink<'_>, rule: &'static Rule, site: &Site, text: &str, body: (usize, usize)) {
+fn send(sink: &mut Sink<'_>, rule: Rule, site: &Site, text: &str, body: (usize, usize)) {
     if let Some(hidden) = text.get(body.0..body.1) {
         sink.hidden_text(rule, site, hidden);
     }

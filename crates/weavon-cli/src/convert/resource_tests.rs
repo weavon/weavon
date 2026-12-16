@@ -1248,7 +1248,7 @@ fn a_sandbox_host_keeps_its_filter_environment_to_itself() {
         .unwrap();
     let echo = |host: &mut SandboxHost| {
         let script = format!("printf %s \"${NAME}\"");
-        host.run_process("/bin/sh", &["-c".into(), script.into()], b"")
+        host.run_process("sh", &["-c".into(), script.into()], b"")
             .unwrap()
             .stdout
     };

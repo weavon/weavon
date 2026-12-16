@@ -311,7 +311,19 @@ impl Template {
         work_bytes: usize,
         deadline: Option<std::time::Instant>,
     ) -> Option<Doc> {
-        render::render_with_budget(&self.0.node, context, Some(work_bytes), deadline)
+        self.render_doc_until(context, work_bytes, render::passed(deadline))
+    }
+
+    /// Evaluates the template within a byte limit. Returns `None` when
+    /// `stop` returns `true`. The renderer calls `stop` before the first
+    /// step and then after each 256 steps.
+    pub fn render_doc_until(
+        &self,
+        context: &Context,
+        work_bytes: usize,
+        mut stop: impl FnMut() -> bool,
+    ) -> Option<Doc> {
+        render::render_with_budget(&self.0.node, context, Some(work_bytes), &mut stop)
     }
 
     /// Evaluates the template around the value of `name`, which the caller
@@ -327,6 +339,29 @@ impl Template {
         work_bytes: usize,
         deadline: Option<std::time::Instant>,
     ) -> Option<(Doc, Doc)> {
+        self.render_around_until(context, name, work_bytes, render::passed(deadline))
+    }
+
+    /// Evaluates the template around the value of `name`, as
+    /// [`Template::render_around`] does. Returns `None` when `stop` returns
+    /// `true`, as [`Template::render_doc_until`] does.
+    pub fn render_around_until(
+        &self,
+        context: &mut Context,
+        name: &str,
+        work_bytes: usize,
+        mut stop: impl FnMut() -> bool,
+    ) -> Option<(Doc, Doc)> {
+        self.around(context, name, work_bytes, &mut stop)
+    }
+
+    fn around(
+        &self,
+        context: &mut Context,
+        name: &str,
+        work_bytes: usize,
+        stop: &mut dyn FnMut() -> bool,
+    ) -> Option<(Doc, Doc)> {
         const MARK: &str = "\u{F8FF}weavon-template-value\u{F8FF}";
         const WIDE_MARK: &str = "\u{F8FF}weavon-template-value\u{F8FF}-wide";
         if context.get(name).is_some() || self.0.node.pipes_value(name) {
@@ -334,7 +369,7 @@ impl Template {
         }
         let mut around = |mark: &'static str| {
             context.insert(name, Val::Simple(Doc::placeholder(mark)));
-            let doc = self.render_doc_limited(context, work_bytes, deadline);
+            let doc = render::render_with_budget(&self.0.node, context, Some(work_bytes), stop);
             context.0.remove(name);
             doc
         };

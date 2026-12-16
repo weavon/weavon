@@ -42,8 +42,8 @@ mod expand;
 
 use weavon_ast::{Attr, Block, Inline, Pandoc};
 use weavon_core::{
-    CapabilityPolicy, Context, Diagnostic, Error, Host, PolicyHost, ProgressEvent, ReaderOptions,
-    Stage, default_extensions,
+    CapabilityPolicy, Context, DecodeTextError, Diagnostic, Error, Host, PolicyHost, ProgressEvent,
+    ReaderOptions, Stage, default_extensions,
 };
 
 use crate::BoxError;
@@ -443,6 +443,22 @@ pub(crate) fn is_within(path: &str, root: &str) -> bool {
 fn fail(context: &mut Context, code: &str, message: String, help: &str) -> BoxError {
     context.emit_diagnostic(Diagnostic::error(code, message.clone()).with_help(help));
     BoxError(Box::new(Error::App(message.into())))
+}
+
+fn decode_file(bytes: Vec<u8>, path: &str, context: &mut Context) -> Result<String, BoxError> {
+    let decoded = weavon_core::decode_text(bytes).map_err(|error| match error {
+        DecodeTextError::Binary => weavon_core::input_not_text_error(path).into(),
+        error => fail(
+            context,
+            "E_INCLUDE_READ",
+            format!("{path}: {error}"),
+            "save the file as UTF-8 text",
+        ),
+    })?;
+    if let Some(warning) = decoded.warning(path) {
+        context.emit_diagnostic(warning);
+    }
+    Ok(decoded.text)
 }
 
 /// Returns the reader name for a file extension. Markdown is the default.

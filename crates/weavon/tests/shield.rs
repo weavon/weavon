@@ -21,6 +21,8 @@ mod markup;
 mod package;
 #[path = "shield/pdf.rs"]
 mod pdf;
+#[path = "shield/stages.rs"]
+mod stages;
 
 use std::collections::{BTreeSet, HashMap};
 
@@ -758,4 +760,34 @@ fn report_digest_is_the_sha256_of_the_input() {
     let report = fixture.scan(&ShieldOptions::default());
     assert_eq!(report.source_sha256(), Sha256Digest::of(&fixture.bytes));
     assert_eq!(report.source_name(), Some(fixture.name.as_str()));
+}
+
+const FULL_CORPUS_REPORTS_SHA256: &str =
+    "6234b4226b419b2e4ca89e9d3608d29bba30bfda52d9f43a79a81ec1b2fce548";
+
+#[test]
+fn reports_of_the_corpus_keep_their_digest() {
+    let mut strict = ShieldOptions::default();
+    strict.max_findings = 2;
+    strict.check_visible_directives = false;
+    let mut dump = String::new();
+    for options in [ShieldOptions::default(), strict] {
+        for fixture in injection::corpus().iter().chain(&clean::corpus()) {
+            let report = fixture.scan(&options);
+            dump.push_str(&format!("{report:?}\n"));
+            dump.push_str(&report.render_human());
+            dump.push_str(&report.render_json());
+            dump.push_str(
+                &report
+                    .render_sarif()
+                    .replace(weavon::WEAVON_VERSION, "VERSION"),
+            );
+            dump.push('\n');
+        }
+    }
+    let digest = Sha256Digest::of(dump.as_bytes()).to_string();
+    println!("corpus reports: {} bytes, sha256 {digest}", dump.len());
+    if FULL_CORPUS {
+        assert_eq!(digest, FULL_CORPUS_REPORTS_SHA256);
+    }
 }

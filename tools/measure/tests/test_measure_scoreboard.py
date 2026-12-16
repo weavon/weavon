@@ -8,6 +8,7 @@ import hashlib
 import io
 import json
 import os
+import shutil
 import sys
 import tempfile
 import unittest
@@ -109,7 +110,6 @@ class MainFlow(unittest.TestCase):
             self.addCleanup(patch.stop)
 
     def tearDown(self):
-        import shutil
         shutil.rmtree(self.folder, ignore_errors=True)
 
     def measure(self, passed: int, *extra: str, exit_code: int = 0) -> tuple[int, str, str]:
@@ -152,6 +152,27 @@ class MainFlow(unittest.TestCase):
         code, _, err = self.measure(5, exit_code=3)
         self.assertEqual(code, 2)
         self.assertIn("fake: exit code 3", err)
+        self.assertEqual(self.rows(), [])
+
+    def run_with_path(self, *programs: str, argv: list[str]) -> tuple[int, str]:
+        folder = self.folder / "path"
+        folder.mkdir()
+        for program in programs:
+            (folder / program).symlink_to(shutil.which(program))
+        err = io.StringIO()
+        with mock.patch.dict(os.environ, {"PATH": str(folder)}), contextlib.redirect_stderr(err):
+            code = measure.main(argv)
+        return code, err.getvalue()
+
+    def test_a_run_without_git_exits_2_and_says_why(self):
+        code, err = self.run_with_path(argv=["--no-build", "--stream", "test"])
+        self.assertEqual(code, 2)
+        self.assertRegex(err, r"^measure: .*'git'")
+
+    def test_a_run_without_cargo_exits_2_and_writes_no_row(self):
+        code, err = self.run_with_path("git", argv=["--stream", "test"])
+        self.assertEqual(code, 2)
+        self.assertRegex(err, r"(?m)^measure: .*'cargo'")
         self.assertEqual(self.rows(), [])
 
 

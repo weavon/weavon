@@ -380,8 +380,15 @@ def active_suites(metrics: dict[str, Metric]) -> list[str]:
     return sorted({m.suite for m in metrics.values() if m.status == "active"})
 
 
+def run_captured(argv: list[str]) -> subprocess.CompletedProcess[str]:
+    try:
+        return subprocess.run(argv, cwd=ROOT, capture_output=True, text=True)
+    except OSError as error:
+        raise ToolError(str(error)) from error
+
+
 def git(*args: str) -> str:
-    done = subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True)
+    done = run_captured(["git", *args])
     if done.returncode != 0:
         raise ToolError(f"git {' '.join(args)}: {done.stderr.strip()}")
     return done.stdout.strip()
@@ -534,8 +541,7 @@ def run_suite(suite: str, metrics: dict[str, Metric], evidence: Path, programs: 
 
 
 def build() -> None:
-    done = subprocess.run(["cargo", "build", "--quiet", "-p", "weavon-cli", "-p", "weavon-harness"],
-                          cwd=ROOT, capture_output=True, text=True)
+    done = run_captured(["cargo", "build", "--quiet", "-p", "weavon-cli", "-p", "weavon-harness"])
     if done.returncode != 0:
         raise ToolError(f"cargo build failed:\n{done.stderr[-2000:]}")
 

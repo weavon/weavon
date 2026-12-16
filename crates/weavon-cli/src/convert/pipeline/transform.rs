@@ -188,6 +188,7 @@ pub(crate) fn apply_filters(
                         data_dir,
                         reader_options,
                         settings.native.effective_filter_api(),
+                        settings.native.depfile.as_ref(),
                         context,
                     )
                 })?

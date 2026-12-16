@@ -220,58 +220,30 @@ fn hsl(hue: f32, saturation: f32, lightness: f32) -> Rgb {
 }
 
 fn named(value: &str) -> Option<Rgb> {
-    let hex = match value {
-        "transparent" => return Some(Rgb::WHITE.with_alpha(0.0)),
-        "white" => "ffffff",
-        "snow" => "fffafa",
-        "ivory" => "fffff0",
-        "ghostwhite" => "f8f8ff",
-        "whitesmoke" => "f5f5f5",
-        "floralwhite" => "fffaf0",
-        "seashell" => "fff5ee",
-        "linen" => "faf0e6",
-        "mintcream" => "f5fffa",
-        "azure" => "f0ffff",
-        "aliceblue" => "f0f8ff",
-        "honeydew" => "f0fff0",
-        "lavenderblush" => "fff0f5",
-        "oldlace" => "fdf5e6",
-        "cornsilk" => "fff8dc",
-        "beige" => "f5f5dc",
-        "lightyellow" => "ffffe0",
-        "black" => "000000",
-        "navy" => "000080",
-        "darkblue" => "00008b",
-        "midnightblue" => "191970",
-        "darkslategray" | "darkslategrey" => "2f4f4f",
-        "dimgray" | "dimgrey" => "696969",
-        "gray" | "grey" => "808080",
-        "darkgreen" => "006400",
-        "maroon" => "800000",
-        "darkred" => "8b0000",
-        "purple" => "800080",
-        "indigo" => "4b0082",
-        "darkviolet" => "9400d3",
-        "darkmagenta" => "8b008b",
-        "teal" => "008080",
-        "darkcyan" => "008b8b",
-        "brown" => "a52a2a",
-        "saddlebrown" => "8b4513",
-        "red" => "ff0000",
-        "green" => "008000",
-        "blue" => "0000ff",
-        "silver" => "c0c0c0",
-        "lightgray" | "lightgrey" => "d3d3d3",
-        "gainsboro" => "dcdcdc",
-        "yellow" => "ffff00",
-        "orange" => "ffa500",
-        "darkorange" => "ff8c00",
-        "crimson" => "dc143c",
-        "royalblue" => "4169e1",
-        "steelblue" => "4682b4",
-        "slategray" | "slategrey" => "708090",
-        "charcoal" => "36454f",
-        _ => return None,
-    };
-    parse_hex(hex)
+    if value == "transparent" {
+        return Some(Rgb::WHITE.with_alpha(0.0));
+    }
+    parse_hex(super::tables::color(value)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Rgb, parse_css, parse_hex};
+
+    #[test]
+    fn named_colors_read_their_css_values() {
+        for (name, hex) in [
+            ("White", "ffffff"),
+            ("aliceblue", "f0f8ff"),
+            ("darkslategrey", "2f4f4f"),
+            ("darkslategray", "2f4f4f"),
+            ("charcoal", "36454f"),
+            ("lightyellow !important", "ffffe0"),
+        ] {
+            assert_eq!(parse_css(name), parse_hex(hex), "{name}");
+        }
+        assert_eq!(parse_css("transparent"), Some(Rgb::WHITE.with_alpha(0.0)));
+        assert_eq!(parse_css("notacolor"), None);
+        assert_eq!(parse_css("whites"), None);
+    }
 }

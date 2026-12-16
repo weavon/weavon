@@ -20,8 +20,7 @@ mod tool_path;
 
 const WEAVON: &str = env!("CARGO_BIN_EXE_weavon");
 const SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10"/></svg>"#;
-const FAKE_RSVG: &str = r#"#!/bin/sh
-echo "$@" >> "$ARGS"
+const FAKE_RSVG: &str = r#"echo "$@" >> "$ARGS"
 input=$(cat)
 case "$input" in
 *'<svg'*) printf '\211PNG\r\n\032\nfake' ;;
@@ -44,7 +43,7 @@ fn run(label: &str, mode: &str, with_rsvg: bool, markdown: &str) -> Run {
     fs::create_dir_all(&tools).unwrap();
     if with_rsvg {
         let rsvg = tools.join("rsvg-convert");
-        fs::write(&rsvg, FAKE_RSVG).unwrap();
+        fs::write(&rsvg, tool_path::sh_script(FAKE_RSVG)).unwrap();
         fs::set_permissions(&rsvg, fs::Permissions::from_mode(0o755)).unwrap();
     }
     for name in ["a.svg", "z.svg"] {

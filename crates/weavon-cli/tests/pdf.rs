@@ -11,6 +11,8 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
 
+mod tool_path;
+
 const PDF: &[u8] = b"%PDF-mock\n";
 const ENGINE_STDERR: &str = "PDF engine stderr\n";
 fn program() -> OsString {
@@ -27,8 +29,7 @@ const BAD_ENGINE: &str = concat!(
     "\tlualatex\n\txelatex\n\tlatexmk\n\ttectonic\n\tpdflatex-dev\n",
     "\tlualatex-dev\n\tgroff\n\tpdfroff\n\ttypst\n\tcontext\n\n",
 );
-const MOCK_ENGINE: &str = r#"#!/bin/sh
-set -eu
+const MOCK_ENGINE: &str = r#"set -eu
 printf '%s\n' "$@" > "$WEAVON_PDF_TEST_DIR/arguments"
 printf 'PDF engine stderr\n' >&2
 case "${0##*/}" in
@@ -69,19 +70,16 @@ impl Fixture {
 
     fn executable(&self, name: &str, script: &str) -> PathBuf {
         let path = self.0.join(name);
-        fs::write(&path, script).unwrap();
+        fs::write(&path, tool_path::sh_script(script)).unwrap();
         fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
         path
     }
 
     fn command(&self, program: impl AsRef<OsStr>) -> Command {
         let mut paths = vec![self.0.clone()];
-        if let Some(existing) = std::env::var_os("PATH") {
-            paths.extend(std::env::split_paths(&existing));
-        } else {
-            paths.push(PathBuf::from("/usr/bin"));
-            paths.push(PathBuf::from("/bin"));
-        }
+        paths.extend(std::env::split_paths(
+            &std::env::var_os("PATH").unwrap_or_default(),
+        ));
         let mut command = Command::new(program);
         command
             .current_dir(&self.0)
@@ -334,7 +332,7 @@ fn sandbox_pdf_runs_the_engine_and_stages_a_local_image() {
 fn pdf_json_filter_gets_the_intermediate_writer() {
     let fixture = Fixture::new("json filter");
     fixture.executable("pdflatex", MOCK_ENGINE);
-    let filter = fixture.executable("filter", "#!/bin/sh\n[ \"$1\" = latex ] && exec cat\n");
+    let filter = fixture.executable("filter", "[ \"$1\" = latex ] && exec cat\n");
     let output = fixture.run(
         &["-o", "out.pdf", "--filter", filter.to_str().unwrap()],
         "Text\n",
