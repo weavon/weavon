@@ -281,6 +281,19 @@ fn quad_box(m: &Matrix, x0: f64, y0: f64, x1: f64, y1: f64) -> Option<Rect> {
     Rect::from_points(a, c)?.union(Rect::from_points(b, d)?)
 }
 
+/// The box grown by `dx` on the left and the right and `dy` on the top and
+/// the bottom. A box that does not fit in an `f32` stays as it is.
+fn grow(bbox: Rect, (dx, dy): (f64, f64)) -> Rect {
+    let edge = |value: f32, by: f64| (f64::from(value) + by) as f32;
+    Rect::new(
+        edge(bbox.x0(), -dx),
+        edge(bbox.y0(), -dy),
+        edge(bbox.x1(), dx),
+        edge(bbox.y1(), dy),
+    )
+    .unwrap_or(bbox)
+}
+
 fn path_box(ops: &[PathOp]) -> Option<Rect> {
     let mut points = ops.iter().flat_map(|op| match *op {
         PathOp::MoveTo { to } | PathOp::LineTo { to } => [Some(to), None, None],
@@ -592,7 +605,10 @@ impl Interpreter<'_, '_> {
             Some(Pens::One(pen)) => Some(pen),
             _ => None,
         };
-        if (fill.is_some() || pen.is_some()) && self.is_visible(bbox) {
+        let half = paint.line_width.abs() / 2.0;
+        let reach = (half * full[0].hypot(full[2]), half * full[1].hypot(full[3]));
+        let painted = grow(bbox, if pen.is_some() { reach } else { (0.0, 0.0) });
+        if (fill.is_some() || pen.is_some()) && self.is_visible(painted) {
             let bytes = ITEM_BYTES + usize::from(close) * OP_BYTES;
             if !self.take_bytes(bytes + pen.map_or(0, |_| dash_bytes)) {
                 return;
@@ -613,7 +629,7 @@ impl Interpreter<'_, '_> {
             let Some(bbox) = Rect::from_points(from, to) else {
                 continue;
             };
-            if !self.is_visible(bbox) {
+            if !self.is_visible(grow(bbox, reach)) {
                 continue;
             }
             if !self.take_bytes(ITEM_BYTES + 2 * OP_BYTES + dash_bytes) {
