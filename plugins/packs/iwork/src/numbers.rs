@@ -42,11 +42,16 @@ pub(crate) fn is_numbers(store: &Store, document: usize) -> bool {
 pub(crate) fn write(doc: &mut DocumentWriter<'_>, store: &Store) -> Result<(), Failure> {
     for (number, sheet) in sheets(store)?.into_iter().enumerate() {
         let name = match store.message(sheet, types::TN_SHEET) {
-            Some(sheet) => sheet.string(1)?.map(str::to_owned),
+            Some(sheet) => sheet.string(1)?,
             None => None,
         };
-        let name = name.unwrap_or_else(|| format!("Sheet {}", number + 1));
-        doc.block(&Block::header(1, Attr::default(), inlines(&name)?))?;
+        match name {
+            Some(name) => doc.block(&Block::header(1, Attr::default(), inlines(name)?))?,
+            None => {
+                let name = inlines(&format!("Sheet {}", number + 1))?;
+                doc.placeholder(Block::header(1, Attr::default(), name))?;
+            }
+        }
         let tables = store.reach(
             store.refs(sheet),
             types::TST_TABLE_MODEL,

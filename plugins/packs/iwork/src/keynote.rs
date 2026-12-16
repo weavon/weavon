@@ -128,12 +128,14 @@ pub(crate) fn write(
         let number = index + 1;
         let slide = Slide::read(store, file)?;
         let title: Vec<String> = slide.title.iter().map(Storage::plain).collect();
-        let mut title = inlines(&title.join(" "))?;
-        if title.is_empty() {
-            title = inlines(&format!("Slide {number}"))?;
-        }
+        let title = inlines(&title.join(" "))?;
         let attr = Attr::new(format!("slide-{number}"), Vec::new(), Vec::new());
-        doc.block(&Block::header(1, attr, title))?;
+        if title.is_empty() {
+            let title = inlines(&format!("Slide {number}"))?;
+            doc.placeholder(Block::header(1, attr, title))?;
+        } else {
+            doc.block(&Block::header(1, attr, title))?;
+        }
         paragraphs(doc, &slide.body)?;
         for (id, _) in store.in_file(file, types::TST_TABLE_MODEL) {
             if let Some(block) = table(store, id, TableName::Hidden)? {

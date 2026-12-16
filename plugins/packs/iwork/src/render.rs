@@ -12,6 +12,7 @@ const PREVIEW_NOTICE: &str =
 pub(crate) struct DocumentWriter<'a> {
     out: &'a mut dyn Write,
     unwritten_meta: Option<Meta>,
+    placeholders: Vec<Block>,
     needs_comma: bool,
     open_divs: usize,
 }
@@ -21,6 +22,7 @@ impl<'a> DocumentWriter<'a> {
         DocumentWriter {
             out,
             unwritten_meta: Some(Meta::default()),
+            placeholders: Vec::new(),
             needs_comma: false,
             open_divs: 0,
         }
@@ -51,16 +53,40 @@ impl<'a> DocumentWriter<'a> {
         Ok(())
     }
 
+    /// Returns `true` when the writer has written no block. A placeholder
+    /// that waits does not count.
     pub(crate) fn is_empty(&self) -> bool {
         self.unwritten_meta.is_some()
     }
 
+    fn write_placeholders(&mut self) -> Result<(), Failure> {
+        for block in std::mem::take(&mut self.placeholders) {
+            self.separate()?;
+            self.write(value_to_json(&block).as_bytes())?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn block(&mut self, block: &Block) -> Result<(), Failure> {
+        self.write_placeholders()?;
         self.separate()?;
         self.write(value_to_json(block).as_bytes())
     }
 
+    /// Writes `block`, a block with text that the plugin makes, such as the
+    /// heading `Slide 2`. Until the first other block, the block waits, and
+    /// the preview notice drops it.
+    pub(crate) fn placeholder(&mut self, block: Block) -> Result<(), Failure> {
+        if self.is_empty() {
+            self.placeholders.push(block);
+            Ok(())
+        } else {
+            self.block(&block)
+        }
+    }
+
     pub(crate) fn open_div(&mut self, attr: &Attr) -> Result<(), Failure> {
+        self.write_placeholders()?;
         self.separate()?;
         let start = format!("{{\"t\":\"Div\",\"c\":[{},[", value_to_json(attr));
         self.write(start.as_bytes())?;
@@ -79,6 +105,7 @@ impl<'a> DocumentWriter<'a> {
     }
 
     pub(crate) fn preview_notice(&mut self, name: &str) -> Result<(), Failure> {
+        self.placeholders.clear();
         if let Some(meta) = &mut self.unwritten_meta {
             meta.insert("iwork-preview", MetaValue::MetaString(name.into()));
             meta.insert(
@@ -94,6 +121,7 @@ impl<'a> DocumentWriter<'a> {
     }
 
     pub(crate) fn finish(mut self) -> Result<(), Failure> {
+        self.write_placeholders()?;
         self.start()?;
         while self.open_divs > 0 {
             self.close_div()?;
