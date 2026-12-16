@@ -1,7 +1,7 @@
 use weavon_ast::{Attr, Block, Inline, Pandoc};
 use weavon_core::{Context, PureHost};
 
-use super::svg::LINE_HEIGHT;
+use super::svg::{FONT_SIZE, LINE_HEIGHT, text_width};
 use super::*;
 
 fn render(kind: &str, source: &str) -> String {
@@ -188,11 +188,15 @@ fn filled_rect(svg: &str, fill: &str) -> (usize, Rect) {
         .unwrap_or_else(|| panic!("no rectangle with{fill}\n{svg}"))
 }
 
-fn text_y(svg: &str, content: &str) -> f64 {
+fn text_number(svg: &str, content: &str, name: &str) -> f64 {
     svg.find(&format!(">{content}</text>"))
         .and_then(|end| svg[..end].rfind("<text").map(|start| &svg[start..end]))
-        .and_then(|tag| number_attr(tag, "y"))
-        .unwrap_or_else(|| panic!("no text {content}\n{svg}"))
+        .and_then(|tag| number_attr(tag, name))
+        .unwrap_or_else(|| panic!("no text {content} with {name}\n{svg}"))
+}
+
+fn text_y(svg: &str, content: &str) -> f64 {
+    text_number(svg, content, "y")
 }
 
 fn overlap(a: &Rect, b: &Rect) -> bool {
@@ -558,6 +562,40 @@ fn d2_container_direction_is_not_a_node() {
 }
 
 #[test]
+fn class_note_is_drawn_next_to_its_class() {
+    let svg = render(
+        "mermaid",
+        "classDiagram\n  class A\n  note for A \"a note\"\n",
+    );
+    assert_svg(&svg);
+    assert!(svg.contains(">a note<"), "{svg}");
+    assert!(svg.contains("#fff5ad"), "{svg}");
+    let early = render(
+        "mermaid",
+        "classDiagram\n  note for B \"early\"\n  class B\n",
+    );
+    assert_svg(&early);
+    assert!(early.contains(">early<"), "{early}");
+    let spaced = render("mermaid", "classDiagram\n  class A\n  note for\tA \"hi\"\n");
+    assert_svg(&spaced);
+    assert!(spaced.contains(">hi<"), "{spaced}");
+    let floating = render(
+        "mermaid",
+        "classDiagram\n  class A\n  note \"General note\"\n",
+    );
+    assert_svg(&floating);
+    assert!(floating.contains(">General note<"), "{floating}");
+    assert!(floating.contains(">A<"), "{floating}");
+    let err = render_diagram_svg(
+        "mermaid",
+        "classDiagram\n  class A\n  note A \"x\"\n",
+        &DiagramOptions::default(),
+    )
+    .unwrap_err();
+    assert!(err.contains("note"), "{err}");
+}
+
+#[test]
 fn titles_are_drawn_in_sequence_state_and_er() {
     for source in [
         "sequenceDiagram\n title My Title\n A->>B: hi\n",
@@ -648,6 +686,11 @@ fn size_limits_stop_large_diagrams() {
     )
     .unwrap_err();
     assert!(error.contains("edge limit"), "{error}");
+    for note in ["note for A \"x\"\n", "note \"x\"\n"] {
+        let source = format!("classDiagram\nclass A\n{}", note.repeat(10_000));
+        let error = render_diagram_svg("mermaid", &source, &DiagramOptions::default()).unwrap_err();
+        assert!(error.contains("node limit"), "{error}");
+    }
 }
 
 #[test]
@@ -901,6 +944,10 @@ fn the_cache_accepts_each_drawing_and_refuses_unsafe_files() {
         (
             "mermaid",
             "sequenceDiagram\nactor A\nA->>B: hi\nB--xA: no\nA-)B: open\nNote over A,B: n\nalt x\nA->>A: self\nelse y\nB->>A: z\nend\nrect rgb(0,0,0)\nA->>B: r\nend",
+        ),
+        (
+            "mermaid",
+            "classDiagram\nA <|-- B\nnote for A \"<b>n</b>\"\nnote \"free\"",
         ),
         (
             "dot",
@@ -1304,6 +1351,62 @@ erDiagram
     )
     .unwrap_err();
     assert!(err.contains("closing '}'"), "{err}");
+}
+
+#[test]
+fn er_attribute_comments_and_class_underline_are_drawn() {
+    let svg = render(
+        "mermaid",
+        "erDiagram\n    CUSTOMER {\n        string name PK \"unique key\"\n    }\n",
+    );
+    assert_svg(&svg);
+    assert!(svg.contains(">unique key<"), "{svg}");
+
+    let plain = render(
+        "mermaid",
+        "classDiagram\n    class A {\n        +x()\n    }\n",
+    );
+    let underlined = render(
+        "mermaid",
+        "classDiagram\n    class A {\n        +x()$\n    }\n",
+    );
+    assert_svg(&underlined);
+    assert!(underlined.contains(">+x()<"), "{underlined}");
+    assert!(
+        underlined.matches("<line ").count() > plain.matches("<line ").count(),
+        "{underlined}"
+    );
+}
+
+#[test]
+fn er_comment_without_a_key_column_stays_inside_the_entity_box() {
+    let svg = render(
+        "mermaid",
+        "erDiagram\n    CUSTOMER {\n        string email \"contact\"\n    }\n",
+    );
+    let (_, entity) = rect_tags(&svg)
+        .next()
+        .unwrap_or_else(|| panic!("no entity box\n{svg}"));
+    let left_padding = text_number(&svg, "string", "x") - entity.0;
+    let scale = text_number(&svg, "contact", "font-size") / FONT_SIZE;
+    let comment_end = text_number(&svg, "contact", "x") + text_width("contact") * scale;
+    let right_padding = entity.2 - comment_end;
+    assert!(
+        right_padding > left_padding - 0.5,
+        "right padding {right_padding}, left padding {left_padding}\n{svg}"
+    );
+}
+
+#[test]
+fn er_attribute_comment_obeys_the_label_limit() {
+    let source = format!(
+        "erDiagram\n    A {{\n        int id \"{}\"\n    }}\n",
+        "\u{200B}".repeat(250 * 1024 / 3)
+    );
+    let error = render_diagram_svg("mermaid", &source, &DiagramOptions::default())
+        .map(|svg| svg.len())
+        .unwrap_err();
+    assert!(error.contains("label limit"), "{error}");
 }
 
 #[test]
