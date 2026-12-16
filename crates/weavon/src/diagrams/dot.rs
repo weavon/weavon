@@ -5,7 +5,7 @@
 //! and subgraphs. A subgraph with a `label` or a name that starts with
 //! `cluster` becomes a group.
 
-use super::graph::{Direction, Edge, Graph, Limits, Shape};
+use super::graph::{Direction, Edge, Endpoint, Graph, Limits, Shape};
 use super::svg::{Marker, Stroke};
 
 /// The largest nesting depth of subgraphs.
@@ -370,8 +370,8 @@ impl Parser {
             for &from in pair[0].nodes() {
                 for &to in pair[1].nodes() {
                     self.graph.edge(Edge {
-                        from,
-                        to,
+                        from: Endpoint::Node(from),
+                        to: Endpoint::Node(to),
                         label: label.clone().filter(|text| !text.is_empty()),
                         stroke,
                         head,
@@ -428,7 +428,7 @@ impl Parser {
             let named_group = name
                 .as_deref()
                 .filter(|name| name.starts_with("cluster"))
-                .map(|_| self.graph.group(String::new(), groups.len()))
+                .map(|_| self.graph.group("", String::new(), groups.len()))
                 .transpose()?;
             if let Some(group) = named_group {
                 inner_groups.push(group);
@@ -439,7 +439,7 @@ impl Parser {
             // The nodes of the subgraph: new nodes and the ends of its edges.
             let mut nodes: Vec<usize> = (before..self.graph.nodes.len()).collect();
             for edge in &self.graph.edges[start_edges..] {
-                for end in [edge.from, edge.to] {
+                for end in [edge.from, edge.to].into_iter().filter_map(Endpoint::node) {
                     if !nodes.contains(&end) {
                         nodes.push(end);
                     }

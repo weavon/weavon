@@ -8,7 +8,7 @@
 use std::collections::HashMap;
 
 use super::graph::{
-    BoxLayout, Direction, EdgeLabel, Limits, MAX_GROUP_DEPTH, MAX_GROUPS, check_label,
+    BoxLayout, Direction, EdgeLabel, Endpoint, Limits, MAX_GROUP_DEPTH, MAX_GROUPS, check_label,
     compute_layout, draw_edge_label, place_edge_labels, rect_boundary, self_loop_points,
 };
 use super::source::strip_comment;
@@ -515,7 +515,11 @@ fn compute_scope_layout(
         .iter()
         .map(|node| measure_node(node, children))
         .collect();
-    let edge_pairs: Vec<(usize, usize)> = scope.edges.iter().map(|e| (e.from, e.to)).collect();
+    let edge_pairs: Vec<(Endpoint, Endpoint)> = scope
+        .edges
+        .iter()
+        .map(|e| (Endpoint::Node(e.from), Endpoint::Node(e.to)))
+        .collect();
     let has_labels = scope.edges.iter().any(|e| e.label.is_some());
     let layout = compute_layout(
         scope.direction,

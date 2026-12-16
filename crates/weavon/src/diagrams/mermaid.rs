@@ -6,7 +6,7 @@
 //! `click`) have no effect on the layout, so the parser skips them.
 
 use super::error::ParseError;
-use super::graph::{Direction, Edge, Graph, Limits, Shape};
+use super::graph::{Direction, Edge, Endpoint, Graph, Limits, Shape};
 use super::svg::{Marker, Stroke};
 
 /// Statements that the parser skips.
@@ -28,6 +28,11 @@ pub(crate) fn parse_flowchart(
         graph.direction = Direction::parse(word)
             .ok_or_else(|| format!("unknown flowchart direction '{word}'"))?;
     }
+    // The groups are made before the statements run, so an edge can name a
+    // group that is declared later. Mermaid resolves it the same way, and a
+    // group id wins over a node id.
+    let groups = precreate_groups(&mut graph, header_line, &header_parts, body)?;
+    let mut next_group = 0usize;
     let mut open_groups: Vec<usize> = Vec::new();
     let mut parse_statement = |line_number: usize, statement: &str| -> Result<(), ParseError> {
         let statement = statement.trim();
@@ -42,12 +47,8 @@ pub(crate) fn parse_flowchart(
             return Ok(());
         }
         if first == "subgraph" {
-            let rest = statement.strip_prefix("subgraph").unwrap_or("").trim();
-            let (id, title) = subgraph_title(rest);
-            let depth = open_groups.len();
-            let group = graph
-                .group(title.unwrap_or_else(|| id.clone()), depth)
-                .map_err(|message| ParseError::syntax(line_number, message))?;
+            let group = next_group;
+            next_group += 1;
             open_groups.push(group);
             return Ok(());
         }
@@ -68,7 +69,46 @@ pub(crate) fn parse_flowchart(
     if !open_groups.is_empty() {
         return Err(ParseError::plain("a 'subgraph' has no 'end'"));
     }
+    if next_group != groups {
+        return Err(ParseError::plain("a 'subgraph' was read twice"));
+    }
     Ok(graph)
+}
+
+/// Makes each group of the statements and returns how many there are. The
+/// depth follows the `subgraph` and `end` statements, as the main pass does.
+fn precreate_groups(
+    graph: &mut Graph,
+    header_line: usize,
+    header_parts: &[&str],
+    body: &[(usize, &str)],
+) -> Result<usize, ParseError> {
+    let mut depth = 0usize;
+    let mut count = 0usize;
+    let mut scan = |line_number: usize, statement: &str| -> Result<(), ParseError> {
+        let statement = statement.trim();
+        if statement == "end" {
+            depth = depth.saturating_sub(1);
+        } else if statement.split_whitespace().next() == Some("subgraph") {
+            let rest = statement.strip_prefix("subgraph").unwrap_or("").trim();
+            let (id, title) = subgraph_title(rest);
+            graph
+                .group(&id, title.unwrap_or_else(|| id.clone()), depth)
+                .map_err(|message| ParseError::syntax(line_number, message))?;
+            depth += 1;
+            count += 1;
+        }
+        Ok(())
+    };
+    for &statement in header_parts.get(1..).unwrap_or(&[]) {
+        scan(header_line, statement)?;
+    }
+    for &(line_number, line) in body {
+        for statement in split_statements(line) {
+            scan(line_number, statement)?;
+        }
+    }
+    Ok(count)
 }
 
 /// Splits a line at `;` outside quotes, brackets and `|...|` edge labels.
@@ -164,8 +204,12 @@ const SHAPES: &[([u8; 2], [u8; 2], u8, Shape)] = &[
     (*b"> ", *b"] ", 1, Shape::Asymmetric),
 ];
 
-/// Reads one node reference and returns its index.
-fn parse_node(graph: &mut Graph, cursor: &mut Cursor, groups: &[usize]) -> crate::StrResult<usize> {
+/// Reads one node reference and returns its end of an edge.
+fn parse_node(
+    graph: &mut Graph,
+    cursor: &mut Cursor,
+    groups: &[usize],
+) -> crate::StrResult<Endpoint> {
     cursor.skip_space();
     let rest = cursor.rest();
     let mut end = 0;
@@ -195,15 +239,24 @@ fn parse_node(graph: &mut Graph, cursor: &mut Cursor, groups: &[usize]) -> crate
     }
     let id = rest.get(..end).unwrap_or("");
     cursor.at += end;
-    let index = graph.node(id)?;
-    graph.place_in_groups(groups, index);
+    let endpoint = match graph.group_named(id) {
+        Some(group) => Endpoint::Group(group),
+        None => {
+            let index = graph.node(id)?;
+            graph.place_in_groups(groups, index);
+            Endpoint::Node(index)
+        }
+    };
     for &(ref open_b, ref close_b, len, shape) in SHAPES {
         let n = usize::from(len);
         let open = std::str::from_utf8(&open_b[..n]).unwrap_or("");
         let close = std::str::from_utf8(&close_b[..n]).unwrap_or("");
         if cursor.eat(open) {
             let label = read_label(cursor, close)?;
-            if let Some(node) = graph.nodes.get_mut(index) {
+            // A shape after a group id changes nothing, as in Mermaid.
+            if let Endpoint::Node(index) = endpoint
+                && let Some(node) = graph.nodes.get_mut(index)
+            {
                 node.label = label;
                 node.shape = shape;
             }
@@ -218,7 +271,7 @@ fn parse_node(graph: &mut Graph, cursor: &mut Cursor, groups: &[usize]) -> crate
             .unwrap_or(rest.len());
         cursor.at += len;
     }
-    Ok(index)
+    Ok(endpoint)
 }
 
 /// Reads a label up to `close`. A label in double quotes can hold the
@@ -425,7 +478,7 @@ fn parse_list(
     graph: &mut Graph,
     cursor: &mut Cursor,
     groups: &[usize],
-) -> crate::StrResult<Vec<usize>> {
+) -> crate::StrResult<Vec<Endpoint>> {
     let mut nodes = vec![parse_node(graph, cursor, groups)?];
     loop {
         cursor.skip_space();
