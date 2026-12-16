@@ -291,8 +291,9 @@ pub(crate) fn interpret_items(
     page: &Page,
     page_to_display: Transform2D,
     visible: Rect,
+    max_output: usize,
 ) -> Result<(PageContent, Vec<PageItem>)> {
-    let geometry = Geometry::new(page_to_display, visible);
+    let geometry = Geometry::new(page_to_display, visible, max_output);
     let mut interpreter = Interpreter::new(document, cache, budget, Some(geometry));
     interpreter.run_page(page)?;
     let items = interpreter

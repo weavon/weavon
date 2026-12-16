@@ -18,9 +18,11 @@ use crate::{PdfResult, pdf_err};
 /// reader resolves the `/MediaBox`, `/CropBox` and `/Rotate` that a page
 /// takes from the nodes above it in the page tree.
 ///
-/// The reader has the limits of [`crate::read_pdf`]. A page that reaches a
-/// work limit keeps the items before the limit, and [`PdfPages::diagnostics`]
-/// then has a warning [`crate::PAGE_TRUNCATED_DIAGNOSTIC_CODE`].
+/// The reader has the limits of [`crate::read_pdf`]. The items of one page,
+/// with their dash arrays, glyphs and text, use at most the output size
+/// limit of `context`. A page that reaches a limit keeps the items before
+/// the limit, and [`PdfPages::diagnostics`] then has a warning
+/// [`crate::PAGE_TRUNCATED_DIAGNOSTIC_CODE`].
 ///
 /// ```
 /// # fn run(bytes: &[u8]) -> weavon_core::Result<()> {
@@ -51,6 +53,7 @@ pub fn extract_pdf_pages<'a>(bytes: &'a [u8], context: &'a Context) -> Result<Pd
         next: 0,
         cache: ResourceCache::default(),
         budget: Budget::new(context),
+        max_output: usize::try_from(context.limits.max_output_size).unwrap_or(usize::MAX),
         summary: DocumentSummaryBuilder::default(),
         diagnostics: Vec::new(),
         done: false,
@@ -73,6 +76,7 @@ pub struct PdfPages<'a> {
     next: usize,
     cache: ResourceCache,
     budget: Budget,
+    max_output: usize,
     summary: DocumentSummaryBuilder,
     diagnostics: Vec<Diagnostic>,
     done: bool,
@@ -125,6 +129,7 @@ impl PdfPages<'_> {
             page,
             boxes.pdf_to_display_transform(),
             visible,
+            self.max_output,
         )?;
         if content.skipped_streams > 0 {
             self.diagnostics.push(super::skipped_streams_warning(

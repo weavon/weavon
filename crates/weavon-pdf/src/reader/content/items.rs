@@ -7,21 +7,27 @@ use weavon_pages::{
 
 use super::*;
 
-const MAX_PAGE_ELEMENTS: usize = 1 << 20;
+/// The largest number of bytes of items that the reader keeps for one page.
+const MAX_PAGE_ITEM_BYTES: usize = 64 << 20;
+const ITEM_BYTES: usize = size_of::<PageItem>();
+const OP_BYTES: usize = size_of::<PathOp>();
+const GLYPH_BYTES: usize = size_of::<Glyph>();
+const DASH_BYTES: usize = size_of::<f32>();
 
 pub(super) struct Geometry {
     page_to_display: Matrix,
     visible: Rect,
-    elements_left: usize,
+    bytes_left: usize,
     pub(super) items: Vec<PageItem>,
 }
 
 impl Geometry {
-    pub(super) fn new(page_to_display: Transform2D, visible: Rect) -> Self {
+    /// `max_output` is the output size limit of the context.
+    pub(super) fn new(page_to_display: Transform2D, visible: Rect, max_output: usize) -> Self {
         Self {
             page_to_display: page_to_display.coefficients().map(f64::from),
             visible,
-            elements_left: MAX_PAGE_ELEMENTS,
+            bytes_left: MAX_PAGE_ITEM_BYTES.min(max_output),
             items: Vec::new(),
         }
     }
@@ -234,17 +240,19 @@ fn mcid_of(mcid: Option<i64>) -> Option<u32> {
 }
 
 impl Interpreter<'_, '_> {
-    fn take_elements(&mut self, count: usize) -> bool {
+    /// Takes `bytes` of the item bytes of the page before the reader
+    /// keeps them. A page without enough bytes stops.
+    fn take_bytes(&mut self, bytes: usize) -> bool {
         let Some(geometry) = &mut self.geometry else {
             return false;
         };
-        match geometry.elements_left.checked_sub(count) {
+        match geometry.bytes_left.checked_sub(bytes) {
             Some(left) => {
-                geometry.elements_left = left;
+                geometry.bytes_left = left;
                 true
             }
             None => {
-                geometry.elements_left = 0;
+                geometry.bytes_left = 0;
                 self.stop();
                 false
             }
@@ -354,7 +362,7 @@ impl Interpreter<'_, '_> {
             Segment::Close => Some(PathOp::Close),
         };
         if let Some(op) = op
-            && self.take_elements(1)
+            && self.take_bytes(OP_BYTES)
         {
             self.path.ops.push(op);
         }
@@ -365,14 +373,21 @@ impl Interpreter<'_, '_> {
             return;
         }
         let mut ops = std::mem::take(&mut self.path.ops);
-        if painting.close && !matches!(ops.last(), Some(PathOp::Close)) {
-            ops.push(PathOp::Close);
-        }
+        let close = painting.close && !matches!(ops.last(), Some(PathOp::Close));
         let Some(bbox) = path_box(&ops) else {
             return;
         };
-        if !self.is_visible(bbox) || !self.take_elements(1) {
+        let dash = if painting.stroke {
+            self.state.paint.dash.len()
+        } else {
+            0
+        };
+        let bytes = ITEM_BYTES + usize::from(close) * OP_BYTES + dash * DASH_BYTES;
+        if !self.is_visible(bbox) || !self.take_bytes(bytes) {
             return;
+        }
+        if close {
+            ops.push(PathOp::Close);
         }
         let paint = &self.state.paint;
         let ctm = &self.state.ctm;
@@ -410,7 +425,7 @@ impl Interpreter<'_, '_> {
         let Some(transform) = Transform2D::new(full.map(|value| value as f32)) else {
             return;
         };
-        if !self.is_visible(bbox) || !self.take_elements(1) {
+        if !self.is_visible(bbox) || !self.take_bytes(ITEM_BYTES + key.len()) {
             return;
         }
         let mut image = PageImage::new(key, width, height, bbox, transform);
@@ -466,7 +481,8 @@ impl Interpreter<'_, '_> {
         let Some(transform) = Transform2D::new(full.map(|value| value as f32)) else {
             return;
         };
-        if !self.take_elements(1 + shown.len()) {
+        let bytes = ITEM_BYTES + shown.len() * GLYPH_BYTES + text.len() + font.name.len();
+        if !self.take_bytes(bytes) {
             return;
         }
         let paint = &self.state.paint;
