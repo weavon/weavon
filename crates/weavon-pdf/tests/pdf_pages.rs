@@ -552,3 +552,6 @@ fn cancelling_between_pages_stops_before_the_next_page() {
     assert!(matches!(pages.next(), Some(Err(Error::Cancelled))));
     assert!(pages.next().is_none());
 }
+
+#[path = "pdf_pages/limits.rs"]
+mod limits;
