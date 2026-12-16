@@ -73,6 +73,7 @@ mod page_edit;
 mod page_range;
 mod pages;
 mod parser;
+mod redact;
 mod repair;
 mod rewrite;
 mod serialize;
@@ -96,6 +97,10 @@ pub use optimize::{OptimizeOptions, OptimizeStats, optimize_pdf};
 pub use page_range::{PageRange, PageRangeError};
 pub use pages::Page;
 pub use parser::parse_object;
+pub use redact::{
+    LeakPlace, RedactOptions, RedactStats, RedactTarget, RedactionLeak, RedactionReport,
+    redact_pdf, verify_redaction,
+};
 pub use serialize::write_object;
 pub use stamp::{
     ImageStamp, Layer, Placement, Stamp, StampContent, StampImage, TextStamp, stamp_pages,

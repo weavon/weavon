@@ -300,16 +300,28 @@ impl<'s> CosDoc<'s> {
     }
 
     fn load_at(&self, r: ObjRef, offset: u64, stack: &mut Vec<ObjRef>) -> Result<Indirect> {
-        let mut cur = Cursor::new(self.source, offset, &self.limits);
-        let (found, parsed) = parse_indirect(&mut cur)?;
+        let (found, object) = self.read_at(offset, stack)?;
         if found != r {
             return Err(CosError::malformed(
                 offset,
                 "the object at the offset of an entry has another number",
             ));
         }
+        Ok(object)
+    }
+
+    /// Reads the indirect object whose `N G obj` header starts at
+    /// `offset`, whatever the index holds for its number.
+    pub(crate) fn object_at(&self, offset: u64) -> Result<(ObjRef, Indirect)> {
+        self.limits.check()?;
+        self.read_at(offset, &mut Vec::new())
+    }
+
+    fn read_at(&self, offset: u64, stack: &mut Vec<ObjRef>) -> Result<(ObjRef, Indirect)> {
+        let mut cur = Cursor::new(self.source, offset, &self.limits);
+        let (found, parsed) = parse_indirect(&mut cur)?;
         let (dict, data_offset) = match parsed {
-            Parsed::Object(object) => return Ok(Indirect::Object(object)),
+            Parsed::Object(object) => return Ok((found, Indirect::Object(object))),
             Parsed::Stream { dict, data_offset } => (dict, data_offset),
         };
         let declared = match dict.get(b"Length") {
@@ -318,11 +330,12 @@ impl<'s> CosDoc<'s> {
             _ => None,
         };
         let data_len = stream::extent(self.source, data_offset, declared, &self.limits)?;
-        Ok(Indirect::Stream(StreamRef {
+        let stream = StreamRef {
             dict,
             data_offset,
             data_len,
-        }))
+        };
+        Ok((found, Indirect::Stream(stream)))
     }
 
     pub(crate) fn object_stream(&self, num: u32, stack: &mut Vec<ObjRef>) -> Result<Arc<ObjStm>> {

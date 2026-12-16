@@ -21,6 +21,7 @@ mod optimize;
 mod pages;
 mod poppler;
 mod random_access;
+mod redact;
 mod repair;
 mod stamp;
 mod syntax;
