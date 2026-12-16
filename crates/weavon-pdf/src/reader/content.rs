@@ -176,6 +176,11 @@ struct GraphicsState {
     leading: f64,
     rise: f64,
     paint: Paint,
+    /// The box in display space of the part of the page that painting can
+    /// change: the shown page, clipped by the clip path and by the boxes of
+    /// the forms. `None` when no part is left, and when the interpreter
+    /// records no items.
+    clip: Option<Rect>,
 }
 
 impl Default for GraphicsState {
@@ -190,6 +195,7 @@ impl Default for GraphicsState {
             leading: 0.0,
             rise: 0.0,
             paint: Paint::default(),
+            clip: None,
         }
     }
 }
@@ -307,8 +313,9 @@ pub(crate) fn interpret_items(
     visible: Rect,
     max_output: usize,
 ) -> Result<(PageContent, Vec<PageItem>)> {
-    let geometry = Geometry::new(page_to_display, visible, max_output);
+    let geometry = Geometry::new(page_to_display, max_output);
     let mut interpreter = Interpreter::new(document, cache, budget, Some(geometry));
+    interpreter.state.clip = Some(visible);
     interpreter.run_page(page)?;
     let items = interpreter
         .geometry
@@ -583,10 +590,13 @@ impl Interpreter<'_, '_> {
                 }
             }
             b"re" => self.path_rect(operands),
-            b"n" => self.path.clear(),
+            b"n" => {
+                self.end_path(None);
+                self.path.clear();
+            }
             _ => {
                 if let Some(painting) = Painting::of(operator) {
-                    self.record_path(&painting);
+                    self.end_path(Some(&painting));
                     self.paint_path(painting.close, painting.stroke);
                 } else if self.geometry.is_some() {
                     self.paint_operator(operator, operands, resources)?;
@@ -907,8 +917,7 @@ mod tests {
         let mut cache = ResourceCache::default();
         let mut budget = Budget::new(&context);
         let text_left = budget.text_left(0);
-        let visible = Rect::new(0.0, 0.0, 612.0, 792.0).expect("a page box");
-        let geometry = Geometry::new(Transform2D::IDENTITY, visible, usize::MAX);
+        let geometry = Geometry::new(Transform2D::IDENTITY, usize::MAX);
         let mut interpreter =
             Interpreter::new(&mut document, &mut cache, &mut budget, Some(geometry));
         let content = format!("BT /F1 10 Tf ({}) Tj ET", "x".repeat(100_000));

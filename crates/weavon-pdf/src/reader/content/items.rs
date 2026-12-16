@@ -16,18 +16,19 @@ const DASH_BYTES: usize = size_of::<f32>();
 
 pub(super) struct Geometry {
     page_to_display: Matrix,
-    visible: Rect,
     bytes_left: usize,
+    /// `true` after `W` or `W*`: the end of the path clips.
+    clip_pending: bool,
     pub(super) items: Vec<PageItem>,
 }
 
 impl Geometry {
     /// `max_output` is the output size limit of the context.
-    pub(super) fn new(page_to_display: Transform2D, visible: Rect, max_output: usize) -> Self {
+    pub(super) fn new(page_to_display: Transform2D, max_output: usize) -> Self {
         Self {
             page_to_display: page_to_display.coefficients().map(f64::from),
-            visible,
             bytes_left: MAX_PAGE_ITEM_BYTES.min(max_output),
+            clip_pending: false,
             items: Vec::new(),
         }
     }
@@ -324,9 +325,25 @@ impl Interpreter<'_, '_> {
     }
 
     fn is_visible(&self, bbox: Rect) -> bool {
-        self.geometry
-            .as_ref()
-            .is_some_and(|geometry| geometry.visible.intersect(bbox).is_some())
+        self.state
+            .clip
+            .is_some_and(|clip| clip.intersect(bbox).is_some())
+    }
+
+    /// Clips to a region in display space. A region without a finite box
+    /// does not change the clip.
+    fn clip_to(&mut self, region: Option<Rect>) {
+        if let Some(region) = region {
+            self.state.clip = self.state.clip.and_then(|clip| clip.intersect(region));
+        }
+    }
+
+    /// Clips to the `/BBox` of a form, in the user space of the form.
+    pub(super) fn clip_to_form(&mut self, [x0, y0, x1, y1]: [f64; 4]) {
+        let region = self
+            .to_display(&self.state.ctm)
+            .and_then(|full| quad_box(&full, x0, y0, x1, y1));
+        self.clip_to(region);
     }
 
     pub(super) fn paint_operator(
@@ -368,6 +385,11 @@ impl Interpreter<'_, '_> {
             b"gs" => {
                 if let Some(name) = operands.first().and_then(Object::as_name) {
                     self.graphics_state(name, resources)?;
+                }
+            }
+            b"W" | b"W*" => {
+                if let Some(geometry) = &mut self.geometry {
+                    geometry.clip_pending = true;
                 }
             }
             _ => {}
@@ -421,15 +443,26 @@ impl Interpreter<'_, '_> {
         }
     }
 
-    pub(super) fn record_path(&mut self, painting: &Painting) {
-        if self.geometry.is_none() {
-            return;
-        }
-        let mut ops = std::mem::take(&mut self.path.ops);
-        let close = painting.close && !matches!(ops.last(), Some(PathOp::Close));
-        let Some(bbox) = path_box(&ops) else {
+    /// Ends the path with a painting operator, or with `n` for `None`. A
+    /// path that `W` or `W*` marks clips after the painting (ISO 32000-1,
+    /// 8.5.4).
+    pub(super) fn end_path(&mut self, painting: Option<&Painting>) {
+        let Some(geometry) = &mut self.geometry else {
             return;
         };
+        let clip = std::mem::take(&mut geometry.clip_pending);
+        let ops = std::mem::take(&mut self.path.ops);
+        let bbox = path_box(&ops);
+        if let (Some(painting), Some(bbox)) = (painting, bbox) {
+            self.record_path(ops, bbox, painting);
+        }
+        if clip {
+            self.clip_to(bbox);
+        }
+    }
+
+    fn record_path(&mut self, mut ops: Vec<PathOp>, bbox: Rect, painting: &Painting) {
+        let close = painting.close && !matches!(ops.last(), Some(PathOp::Close));
         let dash = if painting.stroke {
             self.state.paint.dash.len()
         } else {

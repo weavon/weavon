@@ -261,6 +261,12 @@ impl Interpreter<'_, '_> {
                 {
                     self.state.ctm = multiply(&matrix, &self.state.ctm);
                 }
+                if self.geometry.is_some()
+                    && let Some(bbox) = stream.dict.get("BBox")
+                    && let Some(bbox) = self.document.rectangle(bbox)?
+                {
+                    self.clip_to_form(bbox);
+                }
                 if let Some(id) = id {
                     self.forms.push(id);
                 }
