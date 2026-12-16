@@ -11,6 +11,7 @@ use weavon_core::shared::md5_parts;
 use weavon_core::{Context, Password};
 
 use self::crypto::{Aes, Rc4, rc4};
+use super::encoding::pdf_doc;
 use super::parser::{Dict, Object, Stream, parse_error};
 use crate::{BoxError, PdfResult as Result};
 
@@ -201,8 +202,8 @@ impl Decryptor {
             encrypt_metadata,
         };
         let given = password.as_bytes();
-        let other = latin1_password(given).filter(|other| other.as_bytes() != given);
-        let key = check.key(given).or_else(|| check.key(other?.as_bytes()));
+        let other = pdf_doc_password(given).filter(|other| other != given);
+        let key = check.key(given).or_else(|| check.key(&other?));
         let Some(key) = key else {
             return Err(parse_error(if given.is_empty() {
                 "the file is encrypted and needs a password"
@@ -394,16 +395,16 @@ impl Md5Check<'_> {
     }
 }
 
-/// Returns a UTF-8 password as Latin-1 bytes when each character is in
-/// Latin-1. Revisions 2 to 4 take PDFDocEncoding, which is the same as
-/// Latin-1 for the printable characters from U+00A1.
-fn latin1_password(given: &[u8]) -> Option<Password> {
+/// Returns the first 32 characters of a UTF-8 password in PDFDocEncoding,
+/// which revisions 2 to 4 take (ISO 32000-1, 7.6.3.3, Algorithm 2), or
+/// `None` when a character is not in PDFDocEncoding.
+fn pdf_doc_password(given: &[u8]) -> Option<Vec<u8>> {
     std::str::from_utf8(given)
         .ok()?
         .chars()
-        .map(|c| u8::try_from(c).ok())
-        .collect::<Option<Vec<u8>>>()
-        .map(Password::new)
+        .take(32)
+        .map(|c| (0..=u8::MAX).find(|&code| pdf_doc(code) == Some(c)))
+        .collect()
 }
 
 #[cfg(test)]

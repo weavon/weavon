@@ -395,6 +395,10 @@ FIXTURES = {
     "owner-only-rc4-128.pdf": Fixture("", "owner-secret", ["Weavon opens the owner only file."], "RC4"),
     "rc4-40.pdf": Fixture("user40", "owner40", ["Weavon reads the RC4 40 bit text."], "RC4"),
     "rc4-128.pdf": Fixture("user128", "owner128", ["Weavon reads the RC4 128 bit text."], "RC4"),
+    # The user password is "€uro-pässwort" in PDFDocEncoding.
+    "rc4-128-pdfdoc-password.pdf": Fixture(
+        b"\xa0uro-p\xe4sswort", "owner-euro", ["A PDFDocEncoding password opens this file."], "RC4"
+    ),
     "rc4-r2-length-128.pdf": Fixture("user-r2", "owner-r2", ["Revision 2 keeps a 40 bit key."], "RC4"),
     "aes-128-length-40.pdf": Fixture("aes-v4", "owner-v4", ["Version 4 keeps a 128 bit key."], "AES"),
     "aes-128.pdf": Fixture(
@@ -436,6 +440,9 @@ def build():
     name = "rc4-128.pdf"
     handler = Legacy(3, 16, b"user128", b"owner128", ALL)
     files[name] = with_xref_table(handler, 2, 16, ALL, None, "RC4 128", lines(name), rng(name))
+    name = "rc4-128-pdfdoc-password.pdf"
+    handler = Legacy(3, 16, FIXTURES[name].user, b"owner-euro", ALL)
+    files[name] = with_xref_table(handler, 2, 16, ALL, None, "PDFDoc password", lines(name), rng(name))
     name = "rc4-r2-length-128.pdf"
     handler = Legacy(2, 5, b"user-r2", b"owner-r2", ALL)
     files[name] = with_xref_table(handler, 2, 5, ALL, None, "RC4 R2", lines(name), rng(name), bits=128)

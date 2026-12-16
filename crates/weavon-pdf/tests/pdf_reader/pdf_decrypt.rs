@@ -12,7 +12,7 @@ struct Locked {
     title: &'static str,
 }
 
-const LOCKED: [Locked; 5] = [
+const LOCKED: [Locked; 6] = [
     Locked {
         name: "rc4-40.pdf",
         user: "user40",
@@ -26,6 +26,13 @@ const LOCKED: [Locked; 5] = [
         owner: "owner128",
         text: "Weavon reads the RC4 128 bit text.\n",
         title: "RC4 128",
+    },
+    Locked {
+        name: "rc4-128-pdfdoc-password.pdf",
+        user: "€uro-pässwort",
+        owner: "owner-euro",
+        text: "A PDFDocEncoding password opens this file.\n",
+        title: "PDFDoc password",
     },
     Locked {
         name: "rc4-r2-length-128.pdf",

@@ -76,6 +76,17 @@ fn password_env_reads_the_password_from_a_variable() {
 }
 
 #[test]
+fn password_env_takes_a_password_in_pdfdocencoding() {
+    let env = [("WEAVON_TEST_PASSWORD", "€uro-pässwort")];
+    let run = convert(
+        "rc4-128-pdfdoc-password.pdf",
+        &["--password-env", "WEAVON_TEST_PASSWORD"],
+        &env,
+    );
+    assert_text(&run, "A PDFDocEncoding password opens this file.");
+}
+
+#[test]
 fn a_missing_or_wrong_password_exits_64_and_does_not_show_the_password() {
     let run = convert("aes-128.pdf", &[], &[]);
     assert_eq!(run.code, 64);
