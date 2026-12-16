@@ -1,0 +1,468 @@
+use weavon_archive::xml::{XmlElement, XmlNode};
+use weavon_ast::{Attr, Block, Inline, Meta, MetaValue, Target};
+use weavon_plugin_sdk::{Failure, Output};
+
+use crate::render::{DocumentWriter, insert_values, is_space, meta_text, push_words, trim_end};
+use crate::zip::Archive;
+use crate::{MAX_GLYPH_RUNS, MAX_INLINES, MAX_PAGES, MAX_XML_BYTES, xml};
+
+const NAMESPACES: [&str; 2] = [
+    "http://schemas.microsoft.com/xps/2005/06",
+    "http://schemas.openxps.org/oxps/v1.0",
+];
+const FIXED_REPRESENTATION: [&str; 2] = [
+    "http://schemas.microsoft.com/xps/2005/06/fixedrepresentation",
+    "http://schemas.openxps.org/oxps/v1.0/fixedrepresentation",
+];
+const CORE_PROPERTIES: [&str; 2] = [
+    "http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties",
+    "http://schemas.openxps.org/oxps/v1.0/metadata/core-properties",
+];
+const CORE_FIELDS: [(&str, &str); 5] = [
+    ("title", "title"),
+    ("subject", "subject"),
+    ("description", "description"),
+    ("language", "lang"),
+    ("created", "date"),
+];
+const PACKAGE_RELS: &str = "_rels/.rels";
+const DEFAULT_ADVANCE_EMS: f64 = 0.5;
+const INDICES_ADVANCE_PER_EM: f64 = 100.0;
+const LINE_TOLERANCE_EMS: f64 = 0.5;
+const WORD_GAP_EMS: f64 = 0.25;
+const PARAGRAPH_GAP_EMS: f64 = 1.5;
+const FONT_SIZE_CHANGE: f64 = 1.2;
+
+pub(crate) fn is_package(archive: &Archive<'_>) -> bool {
+    archive.entries().iter().any(|entry| {
+        let name = entry.name.to_ascii_lowercase();
+        name.ends_with(".fpage") || name.contains(".fpage/[")
+    })
+}
+
+fn resolve(base: &str, target: &str) -> Option<String> {
+    let target = target.split(['#', '?']).next().unwrap_or_default().trim();
+    if target.is_empty() || target.contains("://") {
+        return None;
+    }
+    let mut parts: Vec<String> = Vec::new();
+    if !target.starts_with('/') {
+        parts.extend(base.split('/').map(str::to_owned));
+        parts.pop();
+    }
+    for part in target.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop()?;
+            }
+            part => parts.push(percent_decode(part)),
+        }
+    }
+    parts.retain(|part| !part.is_empty());
+    (!parts.is_empty()).then(|| parts.join("/"))
+}
+
+fn percent_decode(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while let Some(&byte) = bytes.get(index) {
+        let hex = bytes
+            .get(index + 1..index + 3)
+            .and_then(|pair| std::str::from_utf8(pair).ok())
+            .and_then(|pair| u8::from_str_radix(pair, 16).ok());
+        match (byte, hex) {
+            (b'%', Some(value)) => {
+                out.push(value);
+                index += 3;
+            }
+            _ => {
+                out.push(byte);
+                index += 1;
+            }
+        }
+    }
+    String::from_utf8(out).unwrap_or_else(|_| text.to_owned())
+}
+
+fn read_part(archive: &mut Archive<'_>, name: &str) -> Result<Vec<u8>, Failure> {
+    if let Some(index) = archive.find(name) {
+        return archive.read(index, MAX_XML_BYTES);
+    }
+    let mut bytes = Vec::new();
+    for number in 0.. {
+        let piece = archive.find(&format!("{name}/[{number}].piece"));
+        let last = archive.find(&format!("{name}/[{number}].last.piece"));
+        let index = piece.or(last).ok_or(Failure::Malformed)?;
+        let left = MAX_XML_BYTES - bytes.len() as u64;
+        bytes.extend(archive.read(index, left)?);
+        if last.is_some() {
+            break;
+        }
+    }
+    Ok(bytes)
+}
+
+fn relationships(
+    archive: &mut Archive<'_>,
+    part: &str,
+    types: &[&str],
+) -> Result<Vec<String>, Failure> {
+    let rels = match part.rsplit_once('/') {
+        Some((folder, file)) => format!("{folder}/_rels/{file}.rels"),
+        None if part.is_empty() => PACKAGE_RELS.to_owned(),
+        None => format!("_rels/{part}.rels"),
+    };
+    if archive.find(&rels).is_none() {
+        return Ok(Vec::new());
+    }
+    let tree = xml::parse(&read_part(archive, &rels)?)?;
+    let mut targets = Vec::new();
+    for relationship in tree.root.children_local("Relationship") {
+        let kind = xml::attr(relationship, "Type").unwrap_or_default();
+        let external = xml::attr(relationship, "TargetMode") == Some("External");
+        if types.contains(&kind) && !external {
+            let target = xml::attr(relationship, "Target").unwrap_or_default();
+            targets.push(resolve(part, target).ok_or(Failure::Malformed)?);
+        }
+    }
+    Ok(targets)
+}
+
+fn root_element(archive: &mut Archive<'_>, part: &str, local: &str) -> Result<XmlElement, Failure> {
+    let tree = xml::parse(&read_part(archive, part)?)?;
+    if xml::is(&tree.root, &NAMESPACES, local) {
+        Ok(tree.root)
+    } else {
+        Err(Failure::Malformed)
+    }
+}
+
+fn sources(
+    archive: &mut Archive<'_>,
+    part: &str,
+    root: &str,
+    local: &str,
+) -> Result<Vec<String>, Failure> {
+    let element = root_element(archive, part, root)?;
+    element
+        .children_local(local)
+        .map(|child| {
+            let source = xml::attr(child, "Source").unwrap_or_default();
+            resolve(part, source).ok_or(Failure::Malformed)
+        })
+        .collect()
+}
+
+fn core_properties(archive: &mut Archive<'_>) -> Result<Meta, Failure> {
+    let mut meta = Meta::default();
+    let Some(part) = relationships(archive, "", &CORE_PROPERTIES)?
+        .into_iter()
+        .next()
+    else {
+        return Ok(meta);
+    };
+    let tree = xml::parse(&read_part(archive, &part)?)?;
+    for (local, key) in CORE_FIELDS {
+        let text = tree.root.child_local(local).map(XmlElement::all_text);
+        let text = text.as_deref().map(str::trim).unwrap_or_default();
+        match key {
+            "lang" | "date" if !text.is_empty() => {
+                meta.insert(key, MetaValue::MetaString(text.into()));
+            }
+            _ => {
+                if let Some(value) = meta_text(text) {
+                    meta.insert(key, value);
+                }
+            }
+        }
+    }
+    let creators = tree
+        .root
+        .children_local("creator")
+        .flat_map(|creator| {
+            let text = creator.all_text();
+            text.split(';').filter_map(meta_text).collect::<Vec<_>>()
+        })
+        .collect();
+    insert_values(&mut meta, "author", creators);
+    Ok(meta)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Matrix([f64; 6]);
+
+impl Matrix {
+    const IDENTITY: Matrix = Matrix([1.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
+
+    fn parse(text: &str) -> Result<Matrix, Failure> {
+        let mut values = [0.0; 6];
+        let mut numbers = text
+            .split(|c: char| c == ',' || c.is_whitespace())
+            .filter(|part| !part.is_empty());
+        for value in &mut values {
+            *value = number(numbers.next())?;
+        }
+        if numbers.next().is_some() {
+            return Err(Failure::Malformed);
+        }
+        Ok(Matrix(values))
+    }
+
+    fn then(self, outer: Matrix) -> Matrix {
+        let [a11, a12, a21, a22, adx, ady] = self.0;
+        let [b11, b12, b21, b22, bdx, bdy] = outer.0;
+        Matrix([
+            a11 * b11 + a12 * b21,
+            a11 * b12 + a12 * b22,
+            a21 * b11 + a22 * b21,
+            a21 * b12 + a22 * b22,
+            adx * b11 + ady * b21 + bdx,
+            adx * b12 + ady * b22 + bdy,
+        ])
+    }
+
+    fn apply(self, x: f64, y: f64) -> (f64, f64) {
+        let [m11, m12, m21, m22, dx, dy] = self.0;
+        (x * m11 + y * m21 + dx, x * m12 + y * m22 + dy)
+    }
+
+    fn x_scale(self) -> f64 {
+        self.0[0].hypot(self.0[1])
+    }
+
+    fn y_scale(self) -> f64 {
+        self.0[2].hypot(self.0[3])
+    }
+}
+
+fn number(text: Option<&str>) -> Result<f64, Failure> {
+    text.and_then(|text| text.trim().parse::<f64>().ok())
+        .filter(|value| value.is_finite())
+        .ok_or(Failure::Malformed)
+}
+
+fn is_resource_reference(value: &str) -> bool {
+    value.trim_start().starts_with('{')
+}
+
+fn unescape_unicode_string(text: &str) -> &str {
+    text.strip_prefix("{}").unwrap_or(text)
+}
+
+fn render_transform(element: &XmlElement) -> Result<Matrix, Failure> {
+    if let Some(text) = xml::attr(element, "RenderTransform") {
+        return if is_resource_reference(text) {
+            Ok(Matrix::IDENTITY)
+        } else {
+            Matrix::parse(text)
+        };
+    }
+    let property = format!("{}.RenderTransform", element.name.local);
+    let matrix = element
+        .child_local(&property)
+        .and_then(|property| property.child_local("MatrixTransform"))
+        .and_then(|transform| xml::attr(transform, "Matrix"));
+    matrix.map_or(Ok(Matrix::IDENTITY), Matrix::parse)
+}
+
+#[derive(Debug)]
+struct Run {
+    x: f64,
+    y: f64,
+    em: f64,
+    width: f64,
+    text: String,
+    link: Option<String>,
+}
+
+fn advance(indices: &str, chars: usize) -> f64 {
+    let mut given = 0.0;
+    let mut glyphs = 0;
+    for entry in indices.split(';') {
+        glyphs += 1;
+        let entry = entry.rsplit_once(')').map_or(entry, |(_, rest)| rest);
+        let advance = entry.split(',').nth(1).map(str::trim).unwrap_or_default();
+        match advance.parse::<f64>() {
+            Ok(value) if value.is_finite() => given += value / INDICES_ADVANCE_PER_EM,
+            _ => given += DEFAULT_ADVANCE_EMS,
+        }
+    }
+    let rest = chars.saturating_sub(glyphs) as f64;
+    given + rest * DEFAULT_ADVANCE_EMS
+}
+
+fn glyph_run(element: &XmlElement, transform: Matrix) -> Result<Option<Run>, Failure> {
+    let text = xml::attr(element, "UnicodeString").unwrap_or_default();
+    let text = unescape_unicode_string(text);
+    if text.trim_matches(is_space).is_empty() {
+        return Ok(None);
+    }
+    let transform = render_transform(element)?.then(transform);
+    let origin_x = number(xml::attr(element, "OriginX"))?;
+    let origin_y = number(xml::attr(element, "OriginY"))?;
+    let size = number(xml::attr(element, "FontRenderingEmSize"))?;
+    let (x, y) = transform.apply(origin_x, origin_y);
+    let chars = text.chars().count();
+    let advance = match xml::attr(element, "Indices") {
+        Some(indices) if !indices.trim().is_empty() => advance(indices, chars),
+        _ => chars as f64 * DEFAULT_ADVANCE_EMS,
+    };
+    Ok(Some(Run {
+        x,
+        y,
+        em: size.abs() * transform.y_scale(),
+        width: advance * size.abs() * transform.x_scale(),
+        text: text.to_owned(),
+        link: xml::attr(element, "FixedPage.NavigateUri").map(str::to_owned),
+    }))
+}
+
+fn collect_runs(nodes: &[XmlNode], transform: Matrix, runs: &mut Vec<Run>) -> Result<(), Failure> {
+    for node in nodes {
+        let XmlNode::Element(element) = node else {
+            continue;
+        };
+        match element.name.local.as_str() {
+            "Glyphs" => {
+                if let Some(run) = glyph_run(element, transform)? {
+                    if runs.len() == MAX_GLYPH_RUNS {
+                        return Err(Failure::Limit);
+                    }
+                    runs.push(run);
+                }
+            }
+            "Canvas" => {
+                let inner = render_transform(element)?.then(transform);
+                collect_runs(&element.children, inner, runs)?;
+            }
+            "AlternateContent" => {
+                let branch = element
+                    .child_local("Fallback")
+                    .or_else(|| element.child_local("Choice"));
+                if let Some(branch) = branch {
+                    collect_runs(&branch.children, transform, runs)?;
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+struct Line {
+    y: f64,
+    em: f64,
+    runs: Vec<Run>,
+}
+
+fn lines(mut runs: Vec<Run>) -> Vec<Line> {
+    runs.sort_by(|a, b| a.y.total_cmp(&b.y).then(a.x.total_cmp(&b.x)));
+    let mut lines: Vec<Line> = Vec::new();
+    for run in runs {
+        match lines.last_mut() {
+            Some(line) if (run.y - line.y).abs() <= LINE_TOLERANCE_EMS * line.em.max(run.em) => {
+                line.em = line.em.max(run.em);
+                line.runs.push(run);
+            }
+            _ => lines.push(Line {
+                y: run.y,
+                em: run.em,
+                runs: vec![run],
+            }),
+        }
+    }
+    for line in &mut lines {
+        line.runs.sort_by(|a, b| a.x.total_cmp(&b.x));
+    }
+    lines
+}
+
+fn line_inlines(line: &Line, inlines: &mut Vec<Inline>) {
+    let mut end: Option<f64> = None;
+    for run in &line.runs {
+        if end.is_some_and(|end| run.x - end > WORD_GAP_EMS * run.em)
+            && !matches!(inlines.last(), None | Some(Inline::Space))
+        {
+            inlines.push(Inline::Space);
+        }
+        match &run.link {
+            Some(url) => {
+                let mut words = Vec::new();
+                push_words(&mut words, run.text.trim_matches(is_space));
+                inlines.push(Inline::link(
+                    Attr::default(),
+                    words,
+                    Target::new(url.as_str(), ""),
+                ));
+            }
+            None => push_words(inlines, &run.text),
+        }
+        end = Some(run.x + run.width);
+    }
+}
+
+fn is_new_paragraph(previous: &Line, line: &Line) -> bool {
+    let em = previous.em.max(line.em);
+    let ratio = previous.em.max(line.em) / previous.em.min(line.em).max(f64::MIN_POSITIVE);
+    line.y - previous.y > PARAGRAPH_GAP_EMS * em || ratio > FONT_SIZE_CHANGE
+}
+
+fn page_blocks(page: &XmlElement) -> Result<Vec<Block>, Failure> {
+    let mut runs = Vec::new();
+    collect_runs(&page.children, Matrix::IDENTITY, &mut runs)?;
+    let lines = lines(runs);
+    let mut blocks = Vec::new();
+    let mut inlines = Vec::new();
+    for (index, line) in lines.iter().enumerate() {
+        let previous = index
+            .checked_sub(1)
+            .and_then(|previous| lines.get(previous));
+        if let Some(previous) = previous {
+            if is_new_paragraph(previous, line) {
+                trim_end(&mut inlines);
+                blocks.push(Block::Para(std::mem::take(&mut inlines)));
+            } else {
+                trim_end(&mut inlines);
+                inlines.push(Inline::SoftBreak);
+            }
+        }
+        line_inlines(line, &mut inlines);
+        if inlines.len() > MAX_INLINES {
+            return Err(Failure::Limit);
+        }
+    }
+    trim_end(&mut inlines);
+    if !inlines.is_empty() {
+        blocks.push(Block::Para(inlines));
+    }
+    Ok(blocks)
+}
+
+pub(crate) fn write(mut archive: Archive<'_>, output: &mut Output) -> Result<(), Failure> {
+    let sequence = relationships(&mut archive, "", &FIXED_REPRESENTATION)?
+        .into_iter()
+        .next()
+        .ok_or(Failure::Malformed)?;
+    let meta = core_properties(&mut archive)?;
+    let mut doc = DocumentWriter::start(output, &meta)?;
+    let mut number = 0;
+    for document in sources(
+        &mut archive,
+        &sequence,
+        "FixedDocumentSequence",
+        "DocumentReference",
+    )? {
+        for page in sources(&mut archive, &document, "FixedDocument", "PageContent")? {
+            number += 1;
+            if number > MAX_PAGES {
+                return Err(Failure::Limit);
+            }
+            let element = root_element(&mut archive, &page, "FixedPage")?;
+            let attr = Attr::new(format!("page-{number}"), vec!["page".into()], Vec::new());
+            doc.block(&Block::div(attr, page_blocks(&element)?))?;
+        }
+    }
+    doc.finish()
+}
