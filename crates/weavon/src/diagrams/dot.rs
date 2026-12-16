@@ -5,6 +5,8 @@
 //! and subgraphs. A subgraph with a `label` or a name that starts with
 //! `cluster` becomes a group.
 
+use std::collections::HashMap;
+
 use super::graph::{Direction, Edge, Graph, Limits, Shape};
 use super::svg::{Marker, Stroke};
 
@@ -117,12 +119,8 @@ fn tokenize(source: &str) -> crate::StrResult<Vec<Token>> {
                         depth += 1;
                         if depth > 1 {
                             in_tag = true;
-                            // A line break tag becomes a space in the text.
-                            let tag: String =
-                                chars.get(at..).unwrap_or_default().iter().take(3).collect();
-                            let tag = tag.to_ascii_lowercase();
-                            if tag.starts_with("br") || tag.starts_with("/br") {
-                                text.push(' ');
+                            if is_line_break(chars.get(at..).unwrap_or_default()) {
+                                text.push('\n');
                             }
                         }
                     }
@@ -181,8 +179,7 @@ struct Parser {
     tokens: Vec<Token>,
     at: usize,
     directed: bool,
-    /// `strict` merges an edge that repeats an existing pair.
-    strict: bool,
+    strict_edges: Option<HashMap<(usize, usize), usize>>,
     graph: Graph,
 }
 
@@ -199,12 +196,12 @@ pub(crate) fn parse_dot(source: &str, limits: Limits) -> crate::StrResult<Graph>
         tokens,
         at: 0,
         directed: false,
-        strict: false,
+        strict_edges: None,
         graph: Graph::new(limits),
     };
     parser.graph.default_shape = Shape::Ellipse;
     if parser.peek_word("strict") {
-        parser.strict = true;
+        parser.strict_edges = Some(HashMap::new());
         parser.at += 1;
     }
     if parser.peek_word("digraph") {
@@ -317,14 +314,7 @@ impl Parser {
                 for (key, value) in attributes {
                     match (kind.as_str(), key.as_str()) {
                         ("graph", "rankdir") => self.set_rankdir(&value),
-                        ("graph", "label") => match groups.last() {
-                            Some(&group) => {
-                                if let Some(group) = self.graph.groups.get_mut(group) {
-                                    group.title = value;
-                                }
-                            }
-                            None => self.graph.title = Some(value),
-                        },
+                        ("graph", "label") => self.set_label(groups, value),
                         ("node", "shape") => defaults.shape = Some(shape(&value)),
                         ("edge", "style") => defaults.edge_style = Some(edge_style(&value)),
                         _ => {}
@@ -344,14 +334,7 @@ impl Parser {
             if key == "rankdir" {
                 self.set_rankdir(&value);
             } else if key == "label" {
-                match groups.last() {
-                    Some(&group) => {
-                        if let Some(group) = self.graph.groups.get_mut(group) {
-                            group.title = value;
-                        }
-                    }
-                    None => self.graph.title = Some(value),
-                }
+                self.set_label(groups, value);
             }
             return Ok(());
         }
@@ -370,52 +353,50 @@ impl Parser {
             operands.push(self.operand(defaults, groups, depth)?);
         }
         let attributes = self.attributes()?;
-        let mut label = None;
-        let mut stroke = defaults.edge_style.unwrap_or_default();
-        let mut head = self.directed.then_some(Marker::Arrow);
-        let mut tail = None;
-        for (key, value) in &attributes {
-            match key.as_str() {
-                "label" | "xlabel" => label = Some(value.clone()),
-                "style" => stroke = edge_style(value),
-                "dir" => {
-                    (head, tail) = match value.as_str() {
-                        "back" => (None, Some(Marker::Arrow)),
-                        "both" => (Some(Marker::Arrow), Some(Marker::Arrow)),
-                        "none" => (None, None),
-                        _ => (Some(Marker::Arrow), None),
-                    }
-                }
-                _ => {}
-            }
-        }
+        let stroke = defaults.edge_style.unwrap_or_default();
+        let head = self.directed.then_some(Marker::Arrow);
         for pair in operands.windows(2) {
             for &from in pair[0].nodes() {
                 for &to in pair[1].nodes() {
-                    if self.strict && self.has_edge(from, to) {
-                        continue;
+                    if let Some(strict_edges) = &mut self.strict_edges {
+                        let key = if self.directed || from <= to {
+                            (from, to)
+                        } else {
+                            (to, from)
+                        };
+                        if let Some(&first) = strict_edges.get(&key) {
+                            if let Some(edge) = self.graph.edges.get_mut(first) {
+                                apply_edge(edge, &attributes);
+                            }
+                            continue;
+                        }
+                        strict_edges.insert(key, self.graph.edges.len());
                     }
-                    self.graph.edge(Edge {
+                    let mut edge = Edge {
                         from,
                         to,
-                        label: label.clone().filter(|text| !text.is_empty()),
+                        label: None,
                         stroke,
                         head,
-                        tail,
-                    })?;
+                        tail: None,
+                    };
+                    apply_edge(&mut edge, &attributes);
+                    self.graph.edge(edge)?;
                 }
             }
         }
         Ok(())
     }
 
-    /// Whether the pair of nodes already has an edge. In an undirected graph
-    /// the two directions are the same edge.
-    fn has_edge(&self, from: usize, to: usize) -> bool {
-        self.graph.edges.iter().any(|edge| {
-            (edge.from == from && edge.to == to)
-                || (!self.directed && edge.from == to && edge.to == from)
-        })
+    fn set_label(&mut self, groups: &[usize], value: String) {
+        match groups.last() {
+            Some(&group) => {
+                if let Some(group) = self.graph.groups.get_mut(group) {
+                    group.title = value;
+                }
+            }
+            None => self.graph.accessible_name = Some(value),
+        }
     }
 
     fn set_rankdir(&mut self, value: &str) {
@@ -527,6 +508,34 @@ fn shape(name: &str) -> Shape {
         "cylinder" => Shape::Database,
         "plaintext" | "plain" | "none" | "underline" => Shape::Plain,
         _ => Shape::Ellipse,
+    }
+}
+
+fn apply_edge(edge: &mut Edge, attributes: &[(String, String)]) {
+    for (key, value) in attributes {
+        match key.as_str() {
+            "label" | "xlabel" => edge.label = Some(value.clone()).filter(|text| !text.is_empty()),
+            "style" => edge.stroke = edge_style(value),
+            "dir" => {
+                (edge.head, edge.tail) = match value.as_str() {
+                    "back" => (None, Some(Marker::Arrow)),
+                    "both" => (Some(Marker::Arrow), Some(Marker::Arrow)),
+                    "none" => (None, None),
+                    _ => (Some(Marker::Arrow), None),
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn is_line_break(tag: &[char]) -> bool {
+    let name = tag.strip_prefix(&['/']).unwrap_or(tag);
+    match name {
+        [b, r, rest @ ..] if b.eq_ignore_ascii_case(&'b') && r.eq_ignore_ascii_case(&'r') => rest
+            .first()
+            .is_none_or(|&c| c == '>' || c == '/' || c.is_ascii_whitespace()),
+        _ => false,
     }
 }
 

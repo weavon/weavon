@@ -169,8 +169,7 @@ pub(crate) struct Graph {
     limits: Limits,
     /// The default shape of a new node.
     pub(crate) default_shape: Shape,
-    /// A title of the source, for the accessible name.
-    pub(crate) title: Option<String>,
+    pub(crate) accessible_name: Option<String>,
 }
 
 impl Graph {
@@ -183,7 +182,7 @@ impl Graph {
             groups: Vec::new(),
             limits,
             default_shape: Shape::Box,
-            title: None,
+            accessible_name: None,
         }
     }
 
@@ -304,6 +303,7 @@ pub(crate) fn render(
         .map(|node| node.label.as_str())
         .chain(graph.edges.iter().filter_map(|edge| edge.label.as_deref()))
         .chain(graph.groups.iter().map(|group| group.title.as_str()))
+        .chain(graph.accessible_name.as_deref())
     {
         check_label(label)?;
     }
@@ -398,7 +398,10 @@ pub(crate) fn render(
     for ((x, y), label) in place_edge_labels(labels, &boxes) {
         draw_edge_label(&mut svg, x, y, &label);
     }
-    svg.finish(graph.title.as_deref().unwrap_or(title))
+    match &graph.accessible_name {
+        Some(name) => svg.finish(&one_line(name)),
+        None => svg.finish(title),
+    }
 }
 
 /// Returns a 4-point self-loop polyline on the right side of a node box.
