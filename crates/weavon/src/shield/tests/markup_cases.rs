@@ -187,3 +187,24 @@ fn rtf_embedded_object_is_incomplete() {
     assert!(!report.complete(), "{}", report.render_human());
     assert_ne!(report.verdict(), ShieldVerdict::Clean);
 }
+
+#[test]
+fn character_references_decode_to_the_text_that_a_browser_shows() {
+    for (raw, text) in [
+        ("a&amp;b", "a&b"),
+        ("&AMP; &lt;", "& <"),
+        ("&copy 2026", "\u{A9} 2026"),
+        ("&apos x", "&apos x"),
+        ("&amp=1", "&amp=1"),
+        ("&ngeqq;", "\u{2267}\u{338}"),
+        ("s&#x65;cret", "secret"),
+        ("&#65", "A"),
+        ("&#150;", "\u{2013}"),
+        ("&#x81;", "\u{81}"),
+        ("&#0;&#xD800;&#99999999999;", "\u{FFFD}\u{FFFD}\u{FFFD}"),
+        ("&#; &#x; &nosuch;", "&#; &#x; &nosuch;"),
+        ("&ZeroWidthSpace;&zwj;", "\u{200B}\u{200D}"),
+    ] {
+        assert_eq!(crate::shield::markup::decode_entities(raw), text, "{raw}");
+    }
+}

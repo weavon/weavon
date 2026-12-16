@@ -4,6 +4,7 @@
 //! a signed document cannot take different values from it. A key that
 //! the schema does not name is ignored.
 
+use weavon_ast::SortCold as _;
 use weavon_ast::json::{JsonItems, JsonKind, JsonTape, JsonValue};
 
 use crate::revision::Sha256Digest;
@@ -12,10 +13,9 @@ pub(super) fn parse(bytes: &[u8], max_values: usize) -> Result<JsonTape<'_>, Str
     JsonTape::parse_with_max_values(bytes, max_values).map_err(|error| error.to_string())
 }
 
-pub(super) fn first_repeat<'a>(items: impl Iterator<Item = &'a str>) -> Option<&'a str> {
-    let mut sorted: Vec<&str> = items.collect();
-    sorted.sort_unstable();
-    sorted
+pub(super) fn first_repeat(mut items: Vec<&str>) -> Option<&str> {
+    items.sort_cold();
+    items
         .windows(2)
         .find(|pair| pair[0] == pair[1])
         .map(|pair| pair[0])
@@ -32,7 +32,7 @@ impl<'t> Object<'t> {
             return Err(format!("{what} is not a JSON object."));
         }
         let entries: Vec<_> = value.entries().collect();
-        if let Some(key) = first_repeat(entries.iter().map(|(key, _)| *key)) {
+        if let Some(key) = first_repeat(entries.iter().map(|(key, _)| *key).collect()) {
             return Err(format!("{what} has the key {key:?} two times."));
         }
         Ok(Object { what, entries })
@@ -43,9 +43,23 @@ impl<'t> Object<'t> {
             .iter()
             .find(|(name, _)| *name == key)
             .map(|(_, value)| *value)
-            .ok_or_else(|| format!("{} has no key {key:?}.", self.what))
+            .ok_or_else(|| self.missing(key))
     }
 
+    #[cold]
+    #[inline(never)]
+    fn missing(&self, key: &str) -> String {
+        format!("{} has no key {key:?}.", self.what)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn empty(&self, key: &str) -> String {
+        format!("{} has an empty value for the key {key:?}.", self.what)
+    }
+
+    #[cold]
+    #[inline(never)]
     fn wrong_type(&self, key: &str, expected: &str) -> String {
         format!(
             "{} has the key {key:?}, but its value is not {expected}.",
@@ -62,10 +76,7 @@ impl<'t> Object<'t> {
     pub(super) fn non_empty_str(&self, key: &str) -> Result<&'t str, String> {
         let text = self.str(key)?;
         if text.is_empty() {
-            Err(format!(
-                "{} has an empty value for the key {key:?}.",
-                self.what
-            ))
+            Err(self.empty(key))
         } else {
             Ok(text)
         }

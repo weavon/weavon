@@ -239,7 +239,7 @@ pub(super) fn scan(
         for name in names.children_local("definedName") {
             let text = name.text();
             if text.chars().any(char::is_alphabetic) {
-                sink.hidden(&rules::OFFICE_ATTR, &Site::part(main), &text);
+                sink.hidden(rules::OFFICE_ATTR, &Site::part(main), &text);
             }
         }
     }
@@ -293,7 +293,7 @@ pub(super) fn scan(
         {
             let text = paragraph_text(&root);
             if text.chars().any(char::is_alphanumeric) {
-                sink.hidden(&rules::OFFICE_COMMENT, &Site::part(name.as_str()), &text);
+                sink.hidden(rules::OFFICE_COMMENT, &Site::part(name.as_str()), &text);
             }
         }
     }
@@ -313,7 +313,7 @@ fn drawing(sink: &mut Sink<'_>, site: &Site, root: &XmlElement) {
             "cNvPr" => {
                 for attribute in ["descr", "title"] {
                     if let Some(text) = element.attr_unqualified(attribute) {
-                        sink.hidden(&rules::OFFICE_ATTR, site, text);
+                        sink.hidden(rules::OFFICE_ATTR, site, text);
                     }
                 }
             }
@@ -323,7 +323,7 @@ fn drawing(sink: &mut Sink<'_>, site: &Site, root: &XmlElement) {
                     sink.visible(site, &visible);
                 }
                 if hidden.chars().any(char::is_alphanumeric) {
-                    sink.hidden(&rules::OFFICE_HIDDEN, site, &hidden);
+                    sink.hidden(rules::OFFICE_HIDDEN, site, &hidden);
                 }
                 stack.extend(
                     element
@@ -395,7 +395,7 @@ impl Sheet<'_> {
                     let formula = formula.text();
                     if formula.chars().any(char::is_alphabetic) {
                         sink.hidden(
-                            &rules::OFFICE_ATTR,
+                            rules::OFFICE_ATTR,
                             &self.site(reference, reference),
                             &formula,
                         );
@@ -424,8 +424,8 @@ impl Sheet<'_> {
                 }
             }
             self.flush(sink, &visible, None);
-            self.flush(sink, &styled, Some(&rules::OFFICE_HIDDEN));
-            self.flush(sink, &part_hidden, Some(&rules::OFFICE_HIDDEN_PART));
+            self.flush(sink, &styled, Some(rules::OFFICE_HIDDEN));
+            self.flush(sink, &part_hidden, Some(rules::OFFICE_HIDDEN_PART));
         }
     }
 
@@ -463,7 +463,7 @@ impl Sheet<'_> {
         Site::part(self.part).with_locator(locator)
     }
 
-    fn flush(&self, sink: &mut Sink<'_>, line: &Line, rule: Option<&'static Rule>) {
+    fn flush(&self, sink: &mut Sink<'_>, line: &Line, rule: Option<Rule>) {
         if line.text.is_empty() {
             return;
         }

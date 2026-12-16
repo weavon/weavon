@@ -527,6 +527,47 @@ fn loop_over_a_long_list_is_linear() {
 }
 
 #[test]
+fn a_stop_ends_a_long_render_at_the_next_check() {
+    let Ok(t) = compile("$for(list)$$it$$endfor$$body$") else {
+        unreachable!("the template compiles");
+    };
+    let mut fields = list_context(20_000);
+    let mut checks = 0;
+    let whole = t.render_doc_until(&fields, usize::MAX, || {
+        checks += 1;
+        false
+    });
+    assert_eq!(
+        whole.map(|doc| doc.render(None)),
+        Some(t.render(&fields).render(None))
+    );
+    assert!(checks > 100, "{checks}");
+    let calls = &std::cell::Cell::new(0);
+    let stop_at = |call: usize| {
+        calls.set(0);
+        move || {
+            calls.set(calls.get() + 1);
+            calls.get() >= call
+        }
+    };
+    assert!(
+        t.render_doc_until(&fields, usize::MAX, stop_at(3))
+            .is_none()
+    );
+    assert_eq!(calls.get(), 3);
+    assert!(
+        t.render_around_until(&mut fields, "body", usize::MAX, stop_at(3))
+            .is_none()
+    );
+    assert_eq!(calls.get(), 3);
+    assert!(
+        t.render_around_until(&mut fields, "body", usize::MAX, stop_at(usize::MAX))
+            .is_some()
+    );
+    assert!(fields.get("body").is_none());
+}
+
+#[test]
 fn loop_work_does_not_depend_on_other_values() {
     let Ok(t) = compile("$for(author)$$author$$sep$; $endfor$") else {
         unreachable!("the template compiles");

@@ -45,7 +45,7 @@ pub(super) fn scan(_: &[u8], _: &str, _: &ReaderOptions, _: &Context) -> Result<
 
 /// The rules of each package format. They take the text of a part by name
 /// and a check of the conversion deadline.
-#[cfg(any(feature = "format-office", test))]
+#[cfg(any(feature = "format-office", all(test, feature = "format-markdown")))]
 pub(super) mod rules {
     use std::collections::{HashMap, HashSet};
     use weavon_ast::SortCold as _;

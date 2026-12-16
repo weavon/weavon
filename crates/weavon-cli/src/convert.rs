@@ -3,6 +3,7 @@
 
 mod ast_cache;
 pub(crate) mod clipper;
+mod depfile;
 mod input;
 mod metadata;
 pub(crate) mod native_steps;
@@ -13,16 +14,21 @@ mod pipeline;
 #[cfg(test)]
 mod resource_tests;
 mod resources;
+mod targets;
 #[cfg(test)]
 mod tests;
 
 pub use crate::template::{TemplateCandidate, clean_template, template_candidates};
 pub(crate) use ast_cache::{finalize_recorded_deps, record_host_reads};
+pub use depfile::Depfile;
+#[cfg(feature = "lua")]
+pub(crate) use depfile::active as active_depfile;
 pub(crate) use input::{check_utf8, native_format_spec, read_stdin_limited};
 pub use input::{decode, expand_tabs};
-pub(crate) use metadata::yaml_references;
+pub(crate) use metadata::{citation_keys, yaml_references};
 #[cfg(feature = "lua")]
 pub(crate) use metadata::{run_lua_citeproc, with_lua_citation_hooks};
+pub(crate) use output::replace_atomically;
 pub(crate) use pipeline::apply_filters;
 pub(crate) use resources::read_syntax_definition_paths;
 pub use resources::{
@@ -38,6 +44,7 @@ use std::path::Path;
 
 use weavon::ast::{Block, Inline, MetaValue, Pandoc};
 use weavon::error::io_error;
+use weavon::revision::Sha256Digest;
 use weavon::{
     Context, Error, Extension, FormatId, HighlightMethod, LogMessage, Output, ProgressEvent,
     ReaderOptions, Result, Stage, Verbosity, WrapOption, WriterOptions, formats,
@@ -58,8 +65,8 @@ use metadata::{
     metadata_options, read_metadata_files, reader_language, run_citeproc,
 };
 use output::{
-    OutputWriter, create_parent_dirs, finalize_log_and_warnings, is_zip_path, stream_json_output,
-    write_chunked_html_dir, write_output,
+    OutputWriter, StagedMedia, create_parent_dirs, finalize_log_and_warnings, is_zip_path,
+    stream_json_output, write_chunked_html_dir, write_output,
 };
 use pdf_output::{
     apply_embedded_pdf_css, has_pdf_assembly_options, pdf_assembly_requires_embedded_err,
@@ -416,6 +423,8 @@ struct Captures<'a> {
     /// Gets the loss events of the reader and the document tree, and the
     /// names of the formats. `None` turns the loss analysis off.
     loss: Option<&'a mut LossCapture>,
+    shared: Option<&'a mut pipeline::SharedRead>,
+    input_digest: Option<&'a mut Option<Sha256Digest>>,
 }
 
 /// The loss events that [`convert`] finds before the writer runs.
@@ -455,30 +464,171 @@ pub(crate) fn run_with(
         .clone()
         .unwrap_or_else(crate::default_user_data_dir);
     if settings.dump_args {
-        let mut text = settings
-            .output_file
-            .clone()
-            .unwrap_or_else(|| "-".to_owned());
-        text.push('\n');
-        let inputs = if positional.is_empty() {
-            vec!["-".to_owned()]
-        } else {
-            positional
-        };
-        for input in inputs {
-            text.push_str(&input);
-            text.push('\n');
-        }
-        return crate::write_stdout(text.as_bytes());
+        return dump_args(settings.output_file.as_deref(), positional);
     }
     let inputs = input_files(&settings, positional);
+    targets::check(&settings, &inputs)?;
+    let mut rule = depfile::Rule::start(&settings, &inputs, output.is_some())?;
 
+    let mut context = new_context(&settings, &inputs, &data_dir, host);
+
+    let can_stream_json = output.is_none()
+        && settings.native.outputs.is_empty()
+        && rule.is_none()
+        && !settings.native.envelope;
+    // `--loss-report` is a native option, so compat mode never sets it.
+    let loss_format = settings
+        .native
+        .loss_report
+        .filter(|_| settings.native.mode.is_native());
+    let needs_info_log = settings.verbosity >= Verbosity::Info
+        || settings.log_file.is_some()
+        || settings.trace
+        || loss_format.is_some()
+        || loss_report.is_some()
+        || runs_lua(&settings)
+        || (settings.native.mode.is_native() && settings.native.diagnostics.is_some());
+    if !needs_info_log {
+        context.set_record_info(false);
+    }
+    if loss_format.is_some()
+        && loss_report.is_none()
+        && let Some(report) = &settings.native.loss_report_file
+    {
+        check_written_file("--loss-report-file", report, &settings, &inputs)?;
+    }
+    let mut loss = LossCapture::default();
+    let mut single = pipeline::SharedRead::single(&context);
+    let mut input_digest = None;
+    let captures = Captures {
+        doc: capture,
+        loss: loss_format.map(|_| &mut loss),
+        shared: rule.is_some().then_some(&mut single),
+        input_digest: settings.native.envelope.then_some(&mut input_digest),
+    };
+    let convert = |context: &mut Context| {
+        if settings.native.outputs.is_empty() {
+            convert_with_cache(
+                &settings,
+                &inputs,
+                &data_dir,
+                context,
+                captures,
+                post_process,
+                process_exits,
+                can_stream_json,
+                persistent_cache.as_deref(),
+                build_dep_hash.as_deref(),
+            )
+        } else {
+            targets::convert_targets(
+                &settings,
+                &inputs,
+                &data_dir,
+                context,
+                process_exits,
+                captures.input_digest,
+            )
+        }
+    };
+    let result = match &mut rule {
+        Some(rule) => rule.run(&settings, &mut context, convert),
+        None => convert(&mut context),
+    };
+    if result.is_ok()
+        && let Some(format) = loss_format
+    {
+        let report = loss_report_of(loss, &context);
+        match loss_report {
+            Some(slot) => *slot = Some(report),
+            None => emit_loss_report(&report, format, &settings.native)?,
+        }
+    }
+    if let Some(slot) = diagnostics {
+        slot.extend(context.diagnostics().iter().cloned());
+    }
+    match result {
+        Ok(Converted::Streamed) => Ok(()),
+        Ok(converted) => {
+            let enveloped = if settings.native.envelope {
+                output::envelope(converted, input_digest, &inputs)
+            } else {
+                Ok(converted)
+            };
+            // A `--fail-if-warnings` error goes into the same diagnostics.
+            let finalized = enveloped.and_then(|converted| {
+                finalize_log_and_warnings(&settings, &context).map(|()| converted)
+            });
+            if settings.native.mode.is_native() {
+                native_steps::print_diagnostics(
+                    &settings.native,
+                    &context,
+                    finalized.as_ref().err(),
+                );
+            } else if context.state.verbosity >= Verbosity::Warning {
+                // Missing glyphs in the embedded PDF engine must never be
+                // silent, even in Pandoc-compat mode.
+                let missing: Vec<_> = context
+                    .diagnostics()
+                    .iter()
+                    .filter(|d| d.code == "W_PDF_GLYPH_MISSING")
+                    .cloned()
+                    .collect();
+                if !missing.is_empty() {
+                    let text = weavon::render_terminal(
+                        &missing,
+                        context.source_map(),
+                        crate::terminal::stderr_surface().styled(),
+                    );
+                    let _ = crate::stderr::styled(&text);
+                }
+            }
+            let mut converted = finalized?;
+            if let Some(slot) = output {
+                if let Converted::Bytes(bytes) | Converted::ChunkedHtml(bytes) = converted {
+                    *slot = Some(bytes);
+                }
+                return Ok(());
+            }
+            let path = settings.output_file.as_deref().filter(|path| *path != "-");
+            if let Some(rule) = rule {
+                converted = rule.into_targets(converted, path, single.staged);
+            }
+            match (path, converted) {
+                (_, Converted::Targets { outputs, media }) => {
+                    output::commit(outputs, media, &mut context)
+                }
+                (Some(dir), Converted::ChunkedHtml(bytes)) if !is_zip_path(dir) => {
+                    write_chunked_html_dir(dir, &bytes)
+                }
+                (path, Converted::Bytes(bytes) | Converted::ChunkedHtml(bytes)) => {
+                    write_output(path, &bytes)
+                }
+                (_, Converted::Streamed) => Ok(()),
+            }
+            .map_err(|error| error.uncaught_io(settings.native.mode))
+        }
+        Err(error) => {
+            if settings.native.mode.is_native() {
+                native_steps::print_diagnostics(&settings.native, &context, Some(&error));
+            }
+            Err(error)
+        }
+    }
+}
+
+fn new_context(
+    settings: &Settings,
+    inputs: &[String],
+    data_dir: &str,
+    host: Option<Box<dyn weavon::Host>>,
+) -> Context {
     let mut context = if settings.sandbox {
-        Context::new(Box::new(SandboxHost::new(&settings, &inputs, &data_dir)))
+        Context::new(Box::new(SandboxHost::new(settings, inputs, data_dir)))
     } else if let Some(host) = host {
         Context::new(host)
     } else {
-        Context::new(Box::new(crate::native_host(&settings, &inputs)))
+        Context::new(Box::new(crate::native_host(settings, inputs)))
     };
     if let Some(trusted) = &settings.native.trusted {
         context.set_start_guard(trusted.clone());
@@ -491,7 +641,7 @@ pub(crate) fn run_with(
     context.state.trace = settings.trace;
     context.state.input_files = inputs.iter().map(|s| s.as_str().into()).collect();
     context.state.output_file = settings.output_file.as_deref().map(Into::into);
-    context.state.user_data_dir = Some(data_dir.as_str().into());
+    context.state.user_data_dir = Some(data_dir.into());
     context.state.data_dirs = crate::pandoc_data_dirs()
         .into_iter()
         .map(Into::into)
@@ -518,111 +668,22 @@ pub(crate) fn run_with(
     {
         context.set_show_messages(false);
     }
+    context
+}
 
-    let can_stream_json = output.is_none();
-    // `--loss-report` is a native option, so compat mode never sets it.
-    let loss_format = settings
-        .native
-        .loss_report
-        .filter(|_| settings.native.mode.is_native());
-    let needs_info_log = settings.verbosity >= Verbosity::Info
-        || settings.log_file.is_some()
-        || settings.trace
-        || loss_format.is_some()
-        || loss_report.is_some()
-        || runs_lua(&settings)
-        || (settings.native.mode.is_native() && settings.native.diagnostics.is_some());
-    if !needs_info_log {
-        context.set_record_info(false);
-    }
-    if loss_format.is_some()
-        && loss_report.is_none()
-        && let Some(report) = &settings.native.loss_report_file
-    {
-        check_loss_report_file(report, &settings, &inputs)?;
-    }
-    let mut loss = LossCapture::default();
-    let captures = Captures {
-        doc: capture,
-        loss: loss_format.map(|_| &mut loss),
+fn dump_args(output_file: Option<&str>, positional: Vec<String>) -> Result<()> {
+    let mut text = output_file.unwrap_or("-").to_owned();
+    text.push('\n');
+    let inputs = if positional.is_empty() {
+        vec!["-".to_owned()]
+    } else {
+        positional
     };
-    let result = convert_with_cache(
-        &settings,
-        &inputs,
-        &data_dir,
-        &mut context,
-        captures,
-        post_process,
-        process_exits,
-        can_stream_json,
-        persistent_cache.as_deref(),
-        build_dep_hash.as_deref(),
-    );
-    if result.is_ok()
-        && let Some(format) = loss_format
-    {
-        let report = loss_report_of(loss, &context);
-        match loss_report {
-            Some(slot) => *slot = Some(report),
-            None => emit_loss_report(&report, format, &settings.native)?,
-        }
+    for input in inputs {
+        text.push_str(&input);
+        text.push('\n');
     }
-    if let Some(slot) = diagnostics {
-        slot.extend(context.diagnostics().iter().cloned());
-    }
-    match result {
-        Ok(Converted::Streamed) => Ok(()),
-        Ok(converted @ (Converted::Bytes(_) | Converted::ChunkedHtml(_))) => {
-            let (bytes, chunked) = match converted {
-                Converted::ChunkedHtml(bytes) => (bytes, true),
-                Converted::Bytes(bytes) => (bytes, false),
-                Converted::Streamed => (Vec::new(), false),
-            };
-            // A `--fail-if-warnings` error goes into the same diagnostics.
-            let finalized = finalize_log_and_warnings(&settings, &context);
-            if settings.native.mode.is_native() {
-                native_steps::print_diagnostics(
-                    &settings.native,
-                    &context,
-                    finalized.as_ref().err(),
-                );
-            } else if context.state.verbosity >= Verbosity::Warning {
-                // Missing glyphs in the embedded PDF engine must never be
-                // silent, even in Pandoc-compat mode.
-                let missing: Vec<_> = context
-                    .diagnostics()
-                    .iter()
-                    .filter(|d| d.code == "W_PDF_GLYPH_MISSING")
-                    .cloned()
-                    .collect();
-                if !missing.is_empty() {
-                    let text = weavon::render_terminal(
-                        &missing,
-                        context.source_map(),
-                        crate::terminal::stderr_surface().styled(),
-                    );
-                    let _ = crate::stderr::styled(&text);
-                }
-            }
-            finalized?;
-            if let Some(slot) = output {
-                *slot = Some(bytes);
-                return Ok(());
-            }
-            let path = settings.output_file.as_deref().filter(|path| *path != "-");
-            match path {
-                Some(dir) if chunked && !is_zip_path(dir) => write_chunked_html_dir(dir, &bytes),
-                _ => write_output(path, &bytes),
-            }
-            .map_err(|error| error.uncaught_io(settings.native.mode))
-        }
-        Err(error) => {
-            if settings.native.mode.is_native() {
-                native_steps::print_diagnostics(&settings.native, &context, Some(&error));
-            }
-            Err(error)
-        }
-    }
+    crate::write_stdout(text.as_bytes())
 }
 
 /// Makes the loss report of a conversion: the events of the reader and the
@@ -641,40 +702,68 @@ fn loss_report_of(loss: LossCapture, context: &Context) -> weavon::audit::LossRe
     weavon::audit::LossReport::new(source, target, events)
 }
 
-/// Returns an error when the file of `--loss-report-file` is an input file
-/// or the output file, because the report would overwrite that file.
+/// Returns an error when `file`, which the option `flag` names, is an input,
+/// an output, the `--log` file or the `--loss-report-file`, because the file
+/// of `flag` would overwrite that file.
 #[cold]
 #[inline(never)]
-fn check_loss_report_file(report: &str, settings: &Settings, inputs: &[String]) -> Result<()> {
+fn check_written_file(
+    flag: &str,
+    file: &str,
+    settings: &Settings,
+    inputs: &[String],
+) -> Result<()> {
     let inputs = inputs
         .iter()
         .filter(|input| *input != "-" && !is_http_url(input))
         .map(|input| ("an input", input));
-    let output = settings
-        .output_file
+    let outputs = settings
+        .native
+        .outputs
         .iter()
-        .filter(|output| *output != "-")
-        .map(|output| ("the output", output));
-    for (role, path) in inputs.chain(output) {
-        if same_file(Path::new(report), Path::new(path)) {
-            return Err(Error::Option(
-                weavon_data::concat5(
-                    "--loss-report-file ",
-                    report,
-                    " is ",
-                    role,
-                    " file, so the report would overwrite it. Give the report another file name.",
-                )
-                .into(),
-            ));
+        .map(|output| ("an output", output))
+        .chain(
+            settings
+                .output_file
+                .iter()
+                .map(|output| ("the output", output)),
+        )
+        .filter(|(_, output)| *output != "-");
+    let log = settings.log_file.iter().map(|log| ("the --log", log));
+    let report = settings
+        .native
+        .loss_report_file
+        .iter()
+        .filter(|_| flag != "--loss-report-file")
+        .map(|report| ("the --loss-report-file", report));
+    for (role, path) in inputs.chain(outputs).chain(log).chain(report) {
+        if same_file(Path::new(file), Path::new(path)) {
+            return Err(overwrite_error(flag, file, role));
         }
     }
     Ok(())
 }
 
-/// Returns `true` when two paths name the same file. The paths of a file
-/// that does not exist yet are compared by the real path of the folder and
-/// the file name.
+#[cold]
+#[inline(never)]
+fn overwrite_error(flag: &str, file: &str, role: &str) -> Error {
+    let what = if flag == "--depfile" {
+        "the dependency file"
+    } else {
+        "the report"
+    };
+    let mut message = weavon_data::concat5(flag, " ", file, " is ", role);
+    message.push_str(&weavon_data::concat5(
+        " file, so ",
+        what,
+        " would overwrite it. Give ",
+        what,
+        " another file name.",
+    ));
+    Error::Option(message.into())
+}
+
+/// Returns `true` when two paths name the same file.
 fn same_file(a: &Path, b: &Path) -> bool {
     #[cfg(unix)]
     {
@@ -683,21 +772,35 @@ fn same_file(a: &Path, b: &Path) -> bool {
             return a.dev() == b.dev() && a.ino() == b.ino();
         }
     }
-    real_path(a) == real_path(b)
+    let (a, b) = (real_path(a, true), real_path(b, true));
+    a == b
+        || cfg!(any(target_os = "macos", target_os = "windows"))
+            && a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase()
 }
 
-fn real_path(path: &Path) -> std::path::PathBuf {
-    if let Ok(real) = path.canonicalize() {
-        return real;
+fn real_path(path: &Path, resolve_links: bool) -> std::path::PathBuf {
+    let mut real = std::path::PathBuf::new();
+    for part in std::path::absolute(path)
+        .unwrap_or_else(|_| path.to_path_buf())
+        .components()
+    {
+        match part {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                real.pop();
+            }
+            part => {
+                real.push(part);
+                if resolve_links
+                    && matches!(part, std::path::Component::Normal(_))
+                    && let Ok(resolved) = real.canonicalize()
+                {
+                    real = resolved;
+                }
+            }
+        }
     }
-    let folder = path
-        .parent()
-        .filter(|folder| !folder.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
-    match (folder.canonicalize(), path.file_name()) {
-        (Ok(folder), Some(name)) => folder.join(name),
-        _ => std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf()),
-    }
+    real
 }
 
 /// Writes the loss report to the file of `--loss-report-file`, else to
@@ -738,6 +841,10 @@ enum Converted {
     /// without the `.zip` extension gets a folder with the files.
     ChunkedHtml(Vec<u8>),
     Streamed,
+    Targets {
+        outputs: Vec<(String, Converted)>,
+        media: Vec<StagedMedia>,
+    },
 }
 
 #[cfg(test)]
@@ -745,7 +852,7 @@ impl Converted {
     fn into_bytes(self) -> Vec<u8> {
         match self {
             Converted::Bytes(bytes) | Converted::ChunkedHtml(bytes) => bytes,
-            Converted::Streamed => Vec::new(),
+            Converted::Streamed | Converted::Targets { .. } => Vec::new(),
         }
     }
 }

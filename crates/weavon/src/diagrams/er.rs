@@ -68,6 +68,7 @@ struct Relation {
 }
 
 struct ErDiagram {
+    title: Option<String>,
     direction: Direction,
     entities: Vec<Entity>,
     ids: HashMap<String, usize>,
@@ -78,6 +79,7 @@ struct ErDiagram {
 impl ErDiagram {
     fn new(limits: Limits) -> Self {
         Self {
+            title: None,
             direction: Direction::TopBottom,
             entities: Vec::new(),
             ids: HashMap::new(),
@@ -172,7 +174,15 @@ pub(crate) fn render_er(
                     .ok_or_else(|| fail(format!("unknown direction '{dir_token}'").into()))?;
                 continue;
             }
-            "title" | "accTitle" | "accDescr" | "classDef" | "class" | "style" => continue,
+            "title" => {
+                let title = line.strip_prefix("title").unwrap_or("").trim();
+                if !title.is_empty() {
+                    check_label(title).map_err(fail)?;
+                    diagram.title = Some(title.to_owned());
+                }
+                continue;
+            }
+            "accTitle" | "accDescr" | "classDef" | "class" | "style" => continue,
             _ => {}
         }
 
@@ -628,5 +638,5 @@ fn layout_and_draw(diagram: &ErDiagram, ids: &str, theme: &Theme) -> crate::StrR
         draw_edge_label(&mut svg, x, y, &label);
     }
 
-    svg.finish("Entity-relationship diagram")
+    svg.finish_titled("Entity-relationship diagram", diagram.title.as_deref())
 }

@@ -674,7 +674,7 @@ impl Renderer<'_> {
             return Err(size_error());
         }
         let base_rel_count = STANDARD_RELS_COUNT + reference.relations.len();
-        let sources: Vec<(&str, &str)> = self
+        let sources: HashMap<&str, &str> = self
             .media
             .iter()
             .map(|(source, image)| (image.target.as_str(), source.as_str()))
@@ -684,10 +684,7 @@ impl Renderer<'_> {
                 // Image relationships precede hyperlinks.
                 (
                     usize::from(rel.external),
-                    sources
-                        .iter()
-                        .find(|(target, _)| *target == rel.target.as_str())
-                        .map(|(_, source)| *source),
+                    sources.get(rel.target.as_str()).copied(),
                 )
             };
             key(a).cmp(&key(b)).then_with(|| a.target.cmp(&b.target))
@@ -731,7 +728,7 @@ impl Renderer<'_> {
         let mut archive = ArchiveWriter::with_input_limit(total);
         let mut write = |name: &str, bytes: &[u8]| {
             archive
-                .write_deflated_with_time(name, bytes, Some(stamp))
+                .write_deflated_checked(name, bytes, Some(stamp), || self.context.check_deadline())?
                 .map_err(zip_error)
         };
         let types = content_types(budget, &reference, &media)?;

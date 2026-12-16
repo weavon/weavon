@@ -237,6 +237,67 @@ fn external_csv_source_renders_and_sandbox_blocks_it() {
 
 #[cfg(feature = "format-office")]
 #[test]
+fn external_csv_and_json_sources_in_utf16_and_windows_1252_keep_their_labels() {
+    let utf16 = |text: &str| {
+        let mut bytes = vec![0xFF, 0xFE];
+        for unit in text.encode_utf16() {
+            bytes.extend_from_slice(&unit.to_le_bytes());
+        }
+        bytes
+    };
+    let warning = &["W_NOT_UTF8_ENCODED"][..];
+    for (name, bytes, codes) in [
+        (
+            "utf16.csv",
+            utf16("Name,Sales\nZo\u{eb}\u{2019}s,12\n"),
+            &[][..],
+        ),
+        ("cp.csv", b"Name,Sales\nZo\xEB\x92s,12\n".to_vec(), warning),
+        (
+            "utf16.json",
+            utf16("[{\"Name\":\"Zo\u{eb}\u{2019}s\",\"Sales\":12}]"),
+            &[][..],
+        ),
+        (
+            "cp.json",
+            b"[{\"Name\":\"Zo\xEB\x92s\",\"Sales\":12}]".to_vec(),
+            warning,
+        ),
+    ] {
+        let mut host = PureHost::default();
+        host.files.insert(name.into(), bytes);
+        let mut ctx = Context::new(Box::new(host));
+        let spec = format!("type: bar\nsource: {name}\n");
+        let svg = render_chart_svg(&spec, &ChartOptions::default(), &mut ctx).unwrap();
+        assert_svg(&svg);
+        assert!(svg.contains(">Zo\u{eb}\u{2019}s<"), "{name}: {svg}");
+        let found: Vec<&str> = ctx.diagnostics().iter().map(|d| d.code.as_str()).collect();
+        assert_eq!(found, codes, "{name}");
+    }
+}
+
+#[test]
+fn a_chart_source_that_breaks_its_encoding_gives_only_the_chart_warning() {
+    let mut host = PureHost::default();
+    host.files
+        .insert("bad.csv".into(), b"\xFF\xFEh\x00i".to_vec());
+    let mut ctx = Context::new(Box::new(host));
+    let mut doc = Pandoc {
+        meta: Default::default(),
+        blocks: vec![code_block("chart", "type: bar\nsource: bad.csv\n")],
+    };
+    expand_charts(&mut doc, &ChartOptions::default(), &mut ctx).unwrap();
+    let found: Vec<&str> = ctx.diagnostics().iter().map(|d| d.code.as_str()).collect();
+    assert_eq!(found, ["W_CHART_UNSUPPORTED"]);
+    let message = &ctx.diagnostics()[0].message;
+    assert!(
+        message.contains("bad.csv': the UTF-16LE text ends inside a character at byte offset 4"),
+        "{message}"
+    );
+}
+
+#[cfg(feature = "format-office")]
+#[test]
 fn external_xlsx_source_supports_sheet_and_range() {
     let xlsx = minimal_xlsx();
     let mut host = PureHost::default();

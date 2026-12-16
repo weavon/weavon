@@ -648,8 +648,8 @@ pub(crate) fn write(
         .unwrap_or_default();
     vars.insert("date", Val::text(date));
     vars.insert("body", Val::text(output));
-    (template
-        .render_limited(&vars, budget, budget)
+    let output = context.render_template_limited(template, &vars, None, budget, budget)?;
+    (output
         .map(weavon_ast::Text::from)
         .ok_or_else(|| crate::app_err("The outline output is too large.")))
     .map_err(Into::into)
