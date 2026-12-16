@@ -559,3 +559,5 @@ mod limits;
 mod encode;
 #[path = "pdf_pages/clip.rs"]
 mod clip;
+#[path = "pdf_pages/strokes.rs"]
+mod strokes;
