@@ -747,11 +747,13 @@ impl Interpreter<'_, '_> {
         }
         let paint = &self.state.paint;
         let mut run = GlyphRun::new(font.name.as_ref(), font_size, text, bbox);
+        let fill = (paint.fill.color, paint.fill_alpha);
+        let stroke = (paint.stroke.color, paint.stroke_alpha);
+        let paints = |(color, alpha): (Color, f32)| !color.is_transparent() && alpha > 0.0;
         (run.color, run.opacity) = match paint.render_mode {
-            TextRenderMode::Stroke | TextRenderMode::StrokeClip => {
-                (paint.stroke.color, paint.stroke_alpha)
-            }
-            _ => (paint.fill.color, paint.fill_alpha),
+            TextRenderMode::Stroke | TextRenderMode::StrokeClip => stroke,
+            TextRenderMode::FillStroke | TextRenderMode::FillStrokeClip if !paints(fill) => stroke,
+            _ => fill,
         };
         run.render_mode = paint.render_mode;
         run.glyphs = glyphs;
