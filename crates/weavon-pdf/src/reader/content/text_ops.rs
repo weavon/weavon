@@ -75,9 +75,9 @@ impl Interpreter<'_, '_> {
         );
         let mut advance = 0.0;
         let mut full_budget = false;
-        let start = self.text_matrix;
-        let recording = self.geometry.is_some();
-        let mut shown = Vec::new();
+        let mut full_page = false;
+        let mut shown = self.start_glyphs(&font);
+        let geometry = &mut self.geometry;
         font.glyphs(bytes, |glyph| {
             let from = text.len();
             for c in glyph.text.chars().filter(|c| !c.is_control() || *c == '\t') {
@@ -89,14 +89,13 @@ impl Interpreter<'_, '_> {
             }
             let spacing = if glyph.is_space { word_spacing } else { 0.0 };
             let step = (glyph.width * size + char_spacing + spacing) * scale;
-            if recording {
-                shown.push(ShownGlyph {
-                    code: glyph.code,
-                    text_range: from..text.len(),
-                    x: advance,
-                    width: glyph.width * size * scale,
-                    advance: step,
-                });
+            if let (Some(shown), Some(geometry)) = (&mut shown, geometry.as_mut()) {
+                let extent = (advance, glyph.width * size * scale, step);
+                if !shown.push(geometry, glyph.code, from..text.len(), extent) {
+                    text.truncate(from);
+                    full_page = true;
+                    return false;
+                }
             }
             advance += step;
             true
@@ -106,6 +105,9 @@ impl Interpreter<'_, '_> {
         if full_budget {
             // The text budget is for the whole document.
             self.budget.exhausted = true;
+            self.stop();
+        }
+        if full_page {
             self.stop();
         }
         let from_actual_text = if let Some(actual) = self.take_active_actual_text() {
@@ -127,7 +129,7 @@ impl Interpreter<'_, '_> {
         } else {
             false
         };
-        self.record_text(&start, &font, &text, shown, from_actual_text);
+        self.record_text(&font, &text, shown, from_actual_text);
         if text.is_empty() {
             return;
         }

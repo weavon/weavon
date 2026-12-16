@@ -31,6 +31,19 @@ impl Geometry {
             items: Vec::new(),
         }
     }
+
+    fn take(&mut self, bytes: usize) -> bool {
+        match self.bytes_left.checked_sub(bytes) {
+            Some(left) => {
+                self.bytes_left = left;
+                true
+            }
+            None => {
+                self.bytes_left = 0;
+                false
+            }
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -200,12 +213,52 @@ impl Painting {
     }
 }
 
-pub(super) struct ShownGlyph {
-    pub(super) code: u32,
-    pub(super) text_range: Range<usize>,
-    pub(super) x: f64,
-    pub(super) width: f64,
-    pub(super) advance: f64,
+/// The glyphs of one shown string in display space. Each glyph takes its
+/// bytes and the bytes of its text from the page before the reader keeps
+/// it, and the first glyph also takes the bytes of the run.
+pub(super) struct ShownGlyphs {
+    /// From text space at the start of the string to display space.
+    full: Matrix,
+    rise: f64,
+    bottom: f64,
+    top: f64,
+    run_bytes: usize,
+    glyphs: Vec<Glyph>,
+}
+
+impl ShownGlyphs {
+    /// Adds the glyph at `x` in text space. Returns `false` when the page
+    /// has no bytes for it.
+    pub(super) fn push(
+        &mut self,
+        geometry: &mut Geometry,
+        code: u32,
+        text_range: Range<usize>,
+        (x, width, advance): (f64, f64, f64),
+    ) -> bool {
+        let full = &self.full;
+        let range = u32::try_from(text_range.start)
+            .ok()
+            .zip(u32::try_from(text_range.end).ok());
+        let (Some((start, end)), Some(origin), Some(bbox)) = (
+            range,
+            point(full, x, self.rise),
+            quad_box(full, x, self.bottom, x + width, self.top),
+        ) else {
+            return true;
+        };
+        let mut bytes = GLYPH_BYTES + text_range.len();
+        if self.glyphs.is_empty() {
+            bytes += self.run_bytes;
+        }
+        if !geometry.take(bytes) {
+            return false;
+        }
+        let advance = (advance * full[0].hypot(full[1])) as f32;
+        self.glyphs
+            .push(Glyph::new(code, start..end, origin, advance, bbox));
+        true
+    }
 }
 
 fn point(m: &Matrix, x: f64, y: f64) -> Option<Point> {
@@ -243,20 +296,14 @@ impl Interpreter<'_, '_> {
     /// Takes `bytes` of the item bytes of the page before the reader
     /// keeps them. A page without enough bytes stops.
     fn take_bytes(&mut self, bytes: usize) -> bool {
-        let Some(geometry) = &mut self.geometry else {
-            return false;
-        };
-        match geometry.bytes_left.checked_sub(bytes) {
-            Some(left) => {
-                geometry.bytes_left = left;
-                true
-            }
-            None => {
-                geometry.bytes_left = 0;
-                self.stop();
-                false
-            }
+        let taken = self
+            .geometry
+            .as_mut()
+            .is_some_and(|geometry| geometry.take(bytes));
+        if !taken {
+            self.stop();
         }
+        taken
     }
 
     fn to_display(&self, matrix: &Matrix) -> Option<Matrix> {
@@ -433,45 +480,44 @@ impl Interpreter<'_, '_> {
         self.push_item(PageItem::Image(image));
     }
 
-    pub(super) fn record_text(
-        &mut self,
-        start: &Matrix,
-        font: &Font,
-        text: &str,
-        glyphs: Vec<ShownGlyph>,
-        from_actual_text: bool,
-    ) {
-        if glyphs.is_empty() {
-            return;
-        }
-        let Some(full) = self.to_display(&multiply(start, &self.state.ctm)) else {
-            return;
-        };
+    /// Starts the glyphs of a string that starts at the text matrix.
+    /// `None` when the interpreter records no items.
+    pub(super) fn start_glyphs(&self, font: &Font) -> Option<ShownGlyphs> {
+        let full = self.to_display(&multiply(&self.text_matrix, &self.state.ctm))?;
         let size = self.state.font_size;
         let rise = self.state.rise;
-        let (bottom, top) = (rise + font.descent * size, rise + font.ascent * size);
-        let narrow = |range: Range<usize>| -> Option<Range<u32>> {
-            Some(u32::try_from(range.start).ok()?..u32::try_from(range.end).ok()?)
+        Some(ShownGlyphs {
+            full,
+            rise,
+            bottom: rise + font.descent * size,
+            top: rise + font.ascent * size,
+            run_bytes: ITEM_BYTES + font.name.len(),
+            glyphs: Vec::new(),
+        })
+    }
+
+    pub(super) fn record_text(
+        &mut self,
+        font: &Font,
+        text: &str,
+        shown: Option<ShownGlyphs>,
+        from_actual_text: bool,
+    ) {
+        let Some(ShownGlyphs {
+            full, mut glyphs, ..
+        }) = shown
+        else {
+            return;
         };
-        let end = text.len();
-        let mut shown = Vec::with_capacity(glyphs.len());
-        for (index, glyph) in glyphs.into_iter().enumerate() {
-            let range = match (from_actual_text, index) {
-                (false, _) => glyph.text_range,
-                (true, 0) => 0..end,
-                (true, _) => end..end,
+        if from_actual_text {
+            let Ok(end) = u32::try_from(text.len()) else {
+                return;
             };
-            let (Some(range), Some(origin), Some(bbox)) = (
-                narrow(range),
-                point(&full, glyph.x, rise),
-                quad_box(&full, glyph.x, bottom, glyph.x + glyph.width, top),
-            ) else {
-                continue;
-            };
-            let advance = (glyph.advance * full[0].hypot(full[1])) as f32;
-            shown.push(Glyph::new(glyph.code, range, origin, advance, bbox));
+            for (index, glyph) in glyphs.iter_mut().enumerate() {
+                glyph.text_range = if index == 0 { 0..end } else { end..end };
+            }
         }
-        let mut boxes = shown.iter().map(|glyph| glyph.bbox);
+        let mut boxes = glyphs.iter().map(|glyph| glyph.bbox);
         let Some(bbox) = boxes
             .next()
             .and_then(|first| boxes.try_fold(first, Rect::union))
@@ -481,12 +527,11 @@ impl Interpreter<'_, '_> {
         let Some(transform) = Transform2D::new(full.map(|value| value as f32)) else {
             return;
         };
-        let bytes = ITEM_BYTES + shown.len() * GLYPH_BYTES + text.len() + font.name.len();
-        if !self.take_bytes(bytes) {
+        if from_actual_text && !self.take_bytes(text.len()) {
             return;
         }
         let paint = &self.state.paint;
-        let font_size = (size * full[2].hypot(full[3])).abs() as f32;
+        let font_size = (self.state.font_size * full[2].hypot(full[3])).abs() as f32;
         let mut run = GlyphRun::new(font.name.as_ref(), font_size, text, bbox);
         (run.color, run.opacity) = match paint.render_mode {
             TextRenderMode::Stroke | TextRenderMode::StrokeClip => {
@@ -495,7 +540,7 @@ impl Interpreter<'_, '_> {
             _ => (paint.fill.color, paint.fill_alpha),
         };
         run.render_mode = paint.render_mode;
-        run.glyphs = shown;
+        run.glyphs = glyphs;
         run.transform = transform;
         run.mcid = mcid_of(self.mcid());
         run.clipped_out = !self.is_visible(bbox);

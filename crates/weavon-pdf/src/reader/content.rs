@@ -32,7 +32,7 @@ pub(crate) use bidi::{
 #[cfg(test)]
 use bidi::{visual_rtl_to_logical_with_actual, visual_rtl_to_logical_with_base};
 use graphics::matrix_of;
-use items::{Geometry, Paint, Painting, Segment, ShownGlyph};
+use items::{Geometry, Paint, Painting, Segment};
 
 /// The largest depth of the graphics state stack.
 const MAX_STATE_DEPTH: usize = 64;
