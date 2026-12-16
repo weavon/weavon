@@ -570,7 +570,6 @@ fn class_note_is_drawn_next_to_its_class() {
     assert_svg(&svg);
     assert!(svg.contains(">a note<"), "{svg}");
     assert!(svg.contains("#fff5ad"), "{svg}");
-    // A note before its class declaration still finds the class.
     let early = render(
         "mermaid",
         "classDiagram\n  note for B \"early\"\n  class B\n",

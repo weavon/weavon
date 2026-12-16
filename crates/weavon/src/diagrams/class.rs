@@ -27,7 +27,6 @@ const ANN_FONT: f64 = 11.5;
 const ROW_H: f64 = 20.0;
 const PAD_X: f64 = 14.0;
 const PAD_Y: f64 = 8.0;
-/// The space inside a note around its text.
 const NOTE_PAD: f64 = 10.0;
 
 #[derive(Debug, Clone)]
@@ -38,11 +37,9 @@ struct ClassBox {
     methods: Vec<String>,
 }
 
-/// A `note "text"` or `note for CLASS "text"` box.
 #[derive(Debug, Clone)]
 struct ClassNote {
     text: String,
-    /// The class index that the note belongs to, or `None` for a free note.
     class: Option<usize>,
 }
 
@@ -149,7 +146,6 @@ impl ClassDiagram {
         }
     }
 
-    /// Adds a note from a `note "text"` or `note for CLASS "text"` line.
     fn add_note(&mut self, line: &str) -> crate::StrResult<()> {
         let rest = line.strip_prefix("note").unwrap_or("");
         let (target, text) = rest.split_once('"').ok_or("a note has no quoted text")?;
@@ -706,20 +702,23 @@ fn layout_and_draw(diagram: &ClassDiagram, ids: &str, theme: &Theme) -> crate::S
         .chain(&note_metrics)
         .map(|m| (m.width, m.height))
         .collect();
-    let mut edge_pairs: Vec<(usize, usize)> =
-        diagram.edges.iter().map(|e| (e.from, e.to)).collect();
-    for (index, note) in diagram.notes.iter().enumerate() {
-        if let Some(class) = note.class {
-            // A note takes a place next to its class, without a drawn line.
-            edge_pairs.push((class_count + index, class));
-        }
-    }
+    let note_places = diagram
+        .notes
+        .iter()
+        .enumerate()
+        .filter_map(|(index, note)| Some((class_count + index, note.class?)));
+    let layout_pairs: Vec<(usize, usize)> = diagram
+        .edges
+        .iter()
+        .map(|e| (e.from, e.to))
+        .chain(note_places)
+        .collect();
     let has_labels = diagram.edges.iter().any(|e| e.label.is_some());
 
     let layout = compute_layout(
         diagram.direction,
         &sizes,
-        &edge_pairs,
+        &layout_pairs,
         &diagram.groups,
         has_labels,
         diagram.limits,
@@ -810,7 +809,6 @@ fn layout_and_draw(diagram: &ClassDiagram, ids: &str, theme: &Theme) -> crate::S
     svg.finish("Class diagram")
 }
 
-/// Draws each class box with its header, compartments and members.
 fn draw_classes(
     svg: &mut Svg,
     classes: &[ClassBox],
@@ -911,7 +909,6 @@ fn draw_classes(
     }
 }
 
-/// Draws each note box with its text.
 fn draw_notes(
     svg: &mut Svg,
     notes: &[ClassNote],
