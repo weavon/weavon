@@ -561,3 +561,5 @@ mod encode;
 mod clip;
 #[path = "pdf_pages/strokes.rs"]
 mod strokes;
+#[path = "pdf_pages/attributes.rs"]
+mod attributes;
