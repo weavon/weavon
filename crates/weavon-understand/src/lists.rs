@@ -1,4 +1,5 @@
 use weavon_ast::{Block, ListAttributes, ListNumberDelim, ListNumberStyle};
+use weavon_core::Result;
 use weavon_core::shared::parse_roman_numeral;
 use weavon_pages::Rect;
 
@@ -242,16 +243,18 @@ impl OpenList {
         }
     }
 
-    fn push(&mut self, item: ItemDraft) {
-        self.bbox = union(self.bbox, item.bbox);
+    fn push(&mut self, item: ItemDraft) -> Result<()> {
+        self.bbox = union(self.bbox, item.bbox)?;
         self.items.push(item.blocks);
+        Ok(())
     }
 
-    fn adopt(&mut self, child: ListDraft) {
-        self.bbox = union(self.bbox, child.bbox);
+    fn adopt(&mut self, child: ListDraft) -> Result<()> {
+        self.bbox = union(self.bbox, child.bbox)?;
         if let Some(last) = self.items.last_mut() {
             last.push(child.block);
         }
+        Ok(())
     }
 
     fn close(self) -> ListDraft {
@@ -267,7 +270,7 @@ impl OpenList {
     }
 }
 
-pub(crate) fn nest(items: Vec<ItemDraft>, em: f32, max_depth: usize) -> Vec<ListDraft> {
+pub(crate) fn nest(items: Vec<ItemDraft>, em: f32, max_depth: usize) -> Result<Vec<ListDraft>> {
     let tolerance = LEVEL_EM * em;
     let mut stack: Vec<OpenList> = Vec::new();
     let mut lists = Vec::new();
@@ -276,34 +279,35 @@ pub(crate) fn nest(items: Vec<ItemDraft>, em: f32, max_depth: usize) -> Vec<List
             .last()
             .is_some_and(|top| top.marker_x > item.marker_x + tolerance)
         {
-            close_top(&mut stack, &mut lists);
+            close_top(&mut stack, &mut lists)?;
         }
         let depth = stack.len();
         match stack.last_mut() {
             Some(top) if (top.marker_x - item.marker_x).abs() <= tolerance => {
                 if top.accepts(&item.marker) {
-                    top.push(item);
+                    top.push(item)?;
                 } else {
-                    close_top(&mut stack, &mut lists);
+                    close_top(&mut stack, &mut lists)?;
                     stack.push(OpenList::new(item));
                 }
             }
-            Some(top) if depth >= max_depth => top.push(item),
+            Some(top) if depth >= max_depth => top.push(item)?,
             _ => stack.push(OpenList::new(item)),
         }
     }
     while !stack.is_empty() {
-        close_top(&mut stack, &mut lists);
+        close_top(&mut stack, &mut lists)?;
     }
-    lists
+    Ok(lists)
 }
 
-fn close_top(stack: &mut Vec<OpenList>, lists: &mut Vec<ListDraft>) {
+fn close_top(stack: &mut Vec<OpenList>, lists: &mut Vec<ListDraft>) -> Result<()> {
     let Some(list) = stack.pop().map(OpenList::close) else {
-        return;
+        return Ok(());
     };
     match stack.last_mut() {
-        Some(parent) => parent.adopt(list),
+        Some(parent) => parent.adopt(list)?,
         None => lists.push(list),
     }
+    Ok(())
 }

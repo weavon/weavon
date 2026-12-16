@@ -1,8 +1,11 @@
 use weavon_ast::{Attr, Block, Caption, Inline, Target};
+use weavon_core::Error;
 use weavon_pages::{GlyphRun, PageItem, Rect};
-use weavon_understand::BlockKind;
+use weavon_understand::{BlockKind, UnderstandOptions, understand_page};
 
-use crate::common::{MONO, SERIF, image, lines, page, para, text, text_box, understand, words};
+use crate::common::{
+    MONO, SERIF, context, image, lines, page, para, text, text_box, understand, words,
+};
 
 #[test]
 fn a_line_end_hyphen_goes_away_inside_a_word_and_stays_in_a_compound() {
@@ -161,4 +164,18 @@ fn a_monospace_word_inside_prose_is_inline_code() {
             .union(text_box(SERIF, 10.0, x + 3.0, 100.0, "to start."))
             .unwrap()
     );
+}
+
+#[test]
+fn a_line_too_wide_for_an_f32_box_is_an_error() {
+    let mut page = page(1);
+    for (x0, x1, word) in [(-3e38, 0.0, "left"), (0.0, 3e38, "right")] {
+        let bbox = Rect::new(x0, 92.0, x1, 102.0).unwrap();
+        page.items
+            .push(PageItem::GlyphRun(GlyphRun::new(SERIF, 10.0, word, bbox)));
+    }
+
+    let result = understand_page(&page, None, &UnderstandOptions::default(), &context());
+
+    assert!(matches!(result, Err(Error::Parse(_))), "{result:?}");
 }

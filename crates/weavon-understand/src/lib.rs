@@ -239,7 +239,9 @@ impl DocumentUnderstanding {
 /// # Errors
 ///
 /// [`weavon_core::Error::Cancelled`] when the cancel token of `context` is
-/// set, and [`weavon_core::Error::Timeout`] when its deadline passed.
+/// set, [`weavon_core::Error::Timeout`] when its deadline passed, and
+/// [`weavon_core::Error::Parse`] when the box of a block is too large for
+/// an `f32`.
 pub fn understand_page(
     page: &Page,
     summary: Option<&DocumentSummary>,
@@ -248,16 +250,16 @@ pub fn understand_page(
 ) -> Result<PageUnderstanding> {
     context.check_deadline()?;
     let (_, height) = page.boxes.display_size();
-    let split = margins::split(runs::text_runs(page), height, summary, options);
+    let split = margins::split(runs::text_runs(page), height, summary, options)?;
     let body: Vec<_> = split.body.into_iter().filter(|run| run.upright).collect();
     let body_font_size = summary
         .and_then(DocumentSummary::dominant_body_font_size)
         .or_else(|| runs::modal_size(&body));
     let em = body_font_size.unwrap_or(FALLBACK_BODY_SIZE);
     let lexicon = Lexicon::new(&body);
-    let (grid_tables, free) = tables::ruled(page, body, context.limits.max_table_cells);
+    let (grid_tables, free) = tables::ruled(page, body, context.limits.max_table_cells)?;
     context.check_deadline()?;
-    let elements = segments::segments(free)
+    let elements = segments::segments(free)?
         .into_iter()
         .map(Element::Text)
         .chain(page.items.iter().filter_map(|item| match item {
@@ -277,9 +279,9 @@ pub fn understand_page(
     let mut drafts = Vec::new();
     for flow in layout::reading_order(elements, em, context)? {
         context.check_deadline()?;
-        drafts.extend(flow::blocks(flow, &facts));
+        drafts.extend(flow::blocks(flow, &facts)?);
     }
-    let drafts = figures::attach_captions(drafts, em);
+    let drafts = figures::attach_captions(drafts, em)?;
     let (headers, footers): (Vec<_>, Vec<_>) = if options.keep_headers_footers {
         split
             .running

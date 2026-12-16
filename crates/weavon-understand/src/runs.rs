@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 
+use weavon_core::{Error, Result};
 use weavon_pages::{GlyphRun, Page, PageItem, Rect, WritingDirection};
 
 const DESCENT_RATIO: f32 = 0.2;
@@ -120,10 +121,15 @@ pub(crate) fn modal_size<'a, 'p: 'a>(
         .map(|(quarters, _)| quarters as f32 / 4.0)
 }
 
-pub(crate) fn union(a: Rect, b: Rect) -> Rect {
-    a.union(b).unwrap_or(a)
+pub(crate) fn union(a: Rect, b: Rect) -> Result<Rect> {
+    a.union(b)
+        .ok_or_else(|| Error::Parse("the box of a block is too large for an f32".into()))
 }
 
-pub(crate) fn union_all(rects: impl IntoIterator<Item = Rect>) -> Option<Rect> {
-    rects.into_iter().reduce(union)
+pub(crate) fn union_all(rects: impl IntoIterator<Item = Rect>) -> Result<Option<Rect>> {
+    let mut rects = rects.into_iter();
+    rects
+        .next()
+        .map(|first| rects.try_fold(first, union))
+        .transpose()
 }

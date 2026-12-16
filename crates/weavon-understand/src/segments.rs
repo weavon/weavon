@@ -1,3 +1,4 @@
+use weavon_core::Result;
 use weavon_pages::Rect;
 
 use crate::runs::{FontStyle, TextRun, modal_size, union_all};
@@ -16,24 +17,26 @@ pub(crate) struct TextLine<'p> {
 }
 
 impl<'p> TextLine<'p> {
-    pub(crate) fn new(mut runs: Vec<TextRun<'p>>) -> Option<Self> {
+    pub(crate) fn new(mut runs: Vec<TextRun<'p>>) -> Result<Option<Self>> {
         runs.sort_by(|a, b| a.bbox.x0().total_cmp(&b.bbox.x0()));
-        let bbox = union_all(runs.iter().map(|run| run.bbox))?;
+        let Some(bbox) = union_all(runs.iter().map(|run| run.bbox))? else {
+            return Ok(None);
+        };
         let size = modal_size(&runs).unwrap_or(runs[0].size);
         let style = runs
             .iter()
             .map(|run| run.style)
             .reduce(FontStyle::common)
             .unwrap_or_default();
-        Some(Self {
+        Ok(Some(Self {
             runs,
             bbox,
             size,
             style,
-        })
+        }))
     }
 
-    pub(crate) fn join(lines: impl IntoIterator<Item = Self>) -> Option<Self> {
+    pub(crate) fn join(lines: impl IntoIterator<Item = Self>) -> Result<Option<Self>> {
         Self::new(lines.into_iter().flat_map(|line| line.runs).collect())
     }
 
@@ -145,10 +148,10 @@ pub(crate) fn split_at_gaps<'p>(mut runs: Vec<TextRun<'p>>) -> Vec<Vec<TextRun<'
     pieces
 }
 
-pub(crate) fn segments(runs: Vec<TextRun<'_>>) -> Vec<TextLine<'_>> {
+pub(crate) fn segments(runs: Vec<TextRun<'_>>) -> Result<Vec<TextLine<'_>>> {
     cluster_lines(runs, |run| run.bbox)
         .into_iter()
         .flat_map(split_at_gaps)
-        .filter_map(TextLine::new)
+        .filter_map(|piece| TextLine::new(piece).transpose())
         .collect()
 }

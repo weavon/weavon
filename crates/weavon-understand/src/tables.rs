@@ -1,12 +1,13 @@
 use weavon_ast::{
     Alignment, Attr, Block, Cell, ColSpec, ColWidth, Row, Table, TableBody, TableHead,
 };
+use weavon_core::Result;
 use weavon_pages::{Color, Page, PageItem, PathOp, Point, Rect, VectorPath};
 
 use crate::inlines::{Bold, Lexicon, paragraph_inlines};
 use crate::layout::{Element, Strip};
 use crate::lists::is_bare_marker;
-use crate::runs::{TextRun, union, union_all};
+use crate::runs::{TextRun, union_all};
 use crate::segments::{TextLine, cluster_lines};
 
 const THIN: f32 = 2.0;
@@ -148,8 +149,17 @@ fn column_alignment(rows: &[Vec<TableCell<'_>>], column: usize) -> Alignment {
         .flatten()
         .filter(|cell| cell.column == column && cell.span == 1)
         .filter_map(|cell| {
-            let text = union_all(cell.lines.iter().map(|line| line.bbox))?;
-            Some((text.x0() - cell.frame.0, cell.frame.1 - text.x1()))
+            let x0 = cell
+                .lines
+                .iter()
+                .map(|line| line.bbox.x0())
+                .reduce(f32::min)?;
+            let x1 = cell
+                .lines
+                .iter()
+                .map(|line| line.bbox.x1())
+                .reduce(f32::max)?;
+            Some((x0 - cell.frame.0, cell.frame.1 - x1))
         })
         .collect();
     if sides.len() < 2 {
@@ -215,7 +225,7 @@ pub(crate) fn ruled<'p>(
     page: &Page,
     runs: Vec<TextRun<'p>>,
     max_cells: usize,
-) -> (Vec<TableModel<'p>>, Vec<TextRun<'p>>) {
+) -> Result<(Vec<TableModel<'p>>, Vec<TextRun<'p>>)> {
     let grids: Vec<(Grid, Rect)> = grids(page)
         .into_iter()
         .filter(|grid| (grid.ys.len() - 1).saturating_mul(grid.xs.len() - 1) <= max_cells)
@@ -244,11 +254,15 @@ pub(crate) fn ruled<'p>(
         .zip(buckets)
         .filter(|(_, cells)| cells.iter().flatten().any(|runs| !runs.is_empty()))
         .map(|((grid, bbox), cells)| grid_table(&grid, bbox, cells))
-        .collect();
-    (tables, rest)
+        .collect::<Result<_>>()?;
+    Ok((tables, rest))
 }
 
-fn grid_table<'p>(grid: &Grid, bbox: Rect, cells: Vec<Vec<Vec<TextRun<'p>>>>) -> TableModel<'p> {
+fn grid_table<'p>(
+    grid: &Grid,
+    bbox: Rect,
+    cells: Vec<Vec<Vec<TextRun<'p>>>>,
+) -> Result<TableModel<'p>> {
     let columns = grid.xs.len() - 1;
     let rows = cells
         .into_iter()
@@ -270,20 +284,20 @@ fn grid_table<'p>(grid: &Grid, bbox: Rect, cells: Vec<Vec<Vec<TextRun<'p>>>>) ->
                     span,
                     lines: cluster_lines(cell_runs, |run| run.bbox)
                         .into_iter()
-                        .filter_map(TextLine::new)
-                        .collect(),
+                        .filter_map(|line| TextLine::new(line).transpose())
+                        .collect::<Result<_>>()?,
                     frame: (grid.xs[column], grid.xs[column + span]),
                 });
                 column += span;
             }
-            out
+            Ok(out)
         })
-        .collect();
-    TableModel {
+        .collect::<Result<_>>()?;
+    Ok(TableModel {
         bbox,
         columns,
         rows,
-    }
+    })
 }
 
 fn grids(page: &Page) -> Vec<Grid> {
@@ -473,7 +487,7 @@ fn merge_collinear(mut rules: Vec<Rule>) -> Vec<Rule> {
     merged
 }
 
-pub(crate) fn split_borderless<'p>(strips: Vec<Strip<'p>>, em: f32) -> Vec<Piece<'p>> {
+pub(crate) fn split_borderless<'p>(strips: Vec<Strip<'p>>, em: f32) -> Result<Vec<Piece<'p>>> {
     let mut pieces = Vec::new();
     let mut pending: Vec<Strip<'p>> = Vec::new();
     let mut candidate: Vec<Strip<'p>> = Vec::new();
@@ -490,7 +504,7 @@ pub(crate) fn split_borderless<'p>(strips: Vec<Strip<'p>>, em: f32) -> Vec<Piece
                 continue;
             }
         }
-        finish(&mut candidate, &bands, &mut pending, &mut pieces);
+        finish(&mut candidate, &bands, &mut pending, &mut pieces)?;
         match row {
             Some(spans) => {
                 bands = spans;
@@ -499,11 +513,11 @@ pub(crate) fn split_borderless<'p>(strips: Vec<Strip<'p>>, em: f32) -> Vec<Piece
             None => pending.push(strip),
         }
     }
-    finish(&mut candidate, &bands, &mut pending, &mut pieces);
+    finish(&mut candidate, &bands, &mut pending, &mut pieces)?;
     if !pending.is_empty() {
         pieces.push(Piece::Strips(pending));
     }
-    pieces
+    Ok(pieces)
 }
 
 fn row_spans(strip: &Strip<'_>, em: f32) -> Option<Vec<Gap>> {
@@ -558,21 +572,22 @@ fn finish<'p>(
     bands: &[Gap],
     pending: &mut Vec<Strip<'p>>,
     pieces: &mut Vec<Piece<'p>>,
-) {
+) -> Result<()> {
     let rows = std::mem::take(candidate);
-    let bbox = rows.iter().map(|row| row.bbox).reduce(union);
+    let bbox = union_all(rows.iter().map(|row| row.bbox))?;
     let Some(bbox) = bbox.filter(|_| rows.len() >= 2 && bands.len() >= 2) else {
         pending.extend(rows);
-        return;
+        return Ok(());
     };
     if marker_column(&rows, bands) {
         pending.extend(rows);
-        return;
+        return Ok(());
     }
     if !pending.is_empty() {
         pieces.push(Piece::Strips(std::mem::take(pending)));
     }
     pieces.push(Piece::Table(borderless_table(rows, bands, bbox)));
+    Ok(())
 }
 
 fn band_of(bands: &[Gap], line: &TextLine<'_>) -> usize {

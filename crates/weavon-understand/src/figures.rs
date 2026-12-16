@@ -1,4 +1,5 @@
 use weavon_ast::{Attr, Block, Caption, Inline, Target};
+use weavon_core::Result;
 use weavon_pages::{PageImage, Rect};
 
 use crate::BlockKind;
@@ -48,7 +49,7 @@ fn near(a: Rect, b: Rect, em: f32) -> bool {
     vertical <= CAPTION_GAP_EM * em && overlap > 0.0
 }
 
-pub(crate) fn attach_captions(drafts: Vec<Draft>, em: f32) -> Vec<Draft> {
+pub(crate) fn attach_captions(drafts: Vec<Draft>, em: f32) -> Result<Vec<Draft>> {
     let mut drafts: Vec<Option<Draft>> = drafts.into_iter().map(Some).collect();
     for index in 0..drafts.len() {
         let (wanted, order) = match drafts[index].as_ref().map(|draft| draft.kind) {
@@ -71,17 +72,17 @@ pub(crate) fn attach_captions(drafts: Vec<Draft>, em: f32) -> Vec<Draft> {
             continue;
         };
         if let Some(target) = drafts[index].as_mut() {
-            attach(target, caption);
+            attach(target, caption)?;
         }
     }
-    drafts.into_iter().flatten().collect()
+    Ok(drafts.into_iter().flatten().collect())
 }
 
-fn attach(target: &mut Draft, caption: Draft) {
+fn attach(target: &mut Draft, caption: Draft) -> Result<()> {
     let Block::Para(inlines) = caption.block else {
-        return;
+        return Ok(());
     };
-    target.bbox = union(target.bbox, caption.bbox);
+    target.bbox = union(target.bbox, caption.bbox)?;
     let long = vec![Block::Plain(inlines.clone())];
     match &mut target.block {
         Block::Figure(figure) => {
@@ -95,4 +96,5 @@ fn attach(target: &mut Draft, caption: Draft) {
         Block::Table(table) => table.caption.long = long,
         _ => {}
     }
+    Ok(())
 }

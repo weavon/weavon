@@ -57,7 +57,7 @@ fn cut<'p>(
     flows: &mut Vec<Vec<Element<'p>>>,
 ) -> Result<()> {
     context.check_deadline()?;
-    for piece in tables::split_borderless(strips(elements), em) {
+    for piece in tables::split_borderless(strips(elements)?, em)? {
         let strips = match piece {
             Piece::Table(table) => {
                 flows.push(vec![Element::Table(table)]);
@@ -84,14 +84,14 @@ fn cut<'p>(
     Ok(())
 }
 
-fn strips(mut elements: Vec<Element<'_>>) -> Vec<Strip<'_>> {
+fn strips(mut elements: Vec<Element<'_>>) -> Result<Vec<Strip<'_>>> {
     elements.sort_by(|a, b| a.bbox().y0().total_cmp(&b.bbox().y0()));
     let mut strips: Vec<Strip<'_>> = Vec::new();
     for element in elements {
         let rect = element.bbox();
         match strips.last_mut() {
             Some(strip) if rect.y0() < strip.bbox.y1() - TOUCH => {
-                strip.bbox = union(strip.bbox, rect);
+                strip.bbox = union(strip.bbox, rect)?;
                 strip.elements.push(element);
             }
             _ => strips.push(Strip {
@@ -105,7 +105,7 @@ fn strips(mut elements: Vec<Element<'_>>) -> Vec<Strip<'_>> {
             .elements
             .sort_by(|a, b| a.bbox().x0().total_cmp(&b.bbox().x0()));
     }
-    strips
+    Ok(strips)
 }
 
 struct StripGaps {

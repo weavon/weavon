@@ -1,4 +1,5 @@
 use weavon_ast::{Attr, Block};
+use weavon_core::Result;
 use weavon_pages::{DocumentSummary, Rect};
 
 use crate::BlockKind;
@@ -78,7 +79,7 @@ impl PageFacts<'_> {
     }
 }
 
-pub(crate) fn blocks(flow: Vec<Element<'_>>, facts: &PageFacts<'_>) -> Vec<Draft> {
+pub(crate) fn blocks(flow: Vec<Element<'_>>, facts: &PageFacts<'_>) -> Result<Vec<Draft>> {
     let mut segments = Vec::new();
     let mut others = Vec::new();
     for element in flow {
@@ -87,11 +88,12 @@ pub(crate) fn blocks(flow: Vec<Element<'_>>, facts: &PageFacts<'_>) -> Vec<Draft
             other => others.push(other),
         }
     }
-    let lines = cluster_lines(segments, |segment| segment.bbox)
+    let mut items = cluster_lines(segments, |segment| segment.bbox)
         .into_iter()
-        .filter_map(TextLine::join)
-        .map(Element::Text);
-    let mut items: Vec<Element<'_>> = lines.chain(others).collect();
+        .filter_map(|line| TextLine::join(line).transpose())
+        .map(|line| line.map(Element::Text))
+        .collect::<Result<Vec<_>>>()?;
+    items.extend(others);
     items.sort_by(|a, b| a.bbox().y0().total_cmp(&b.bbox().y0()));
     let mut drafts = Vec::new();
     let mut run = Vec::new();
@@ -99,7 +101,7 @@ pub(crate) fn blocks(flow: Vec<Element<'_>>, facts: &PageFacts<'_>) -> Vec<Draft
         match item {
             Element::Text(line) => run.push(line),
             Element::Image(image) => {
-                drafts.extend(text_blocks(std::mem::take(&mut run), facts));
+                drafts.extend(text_blocks(std::mem::take(&mut run), facts)?);
                 drafts.push(Draft::new(
                     figure_block(image),
                     BlockKind::Figure,
@@ -107,7 +109,7 @@ pub(crate) fn blocks(flow: Vec<Element<'_>>, facts: &PageFacts<'_>) -> Vec<Draft
                 ));
             }
             Element::Table(table) => {
-                drafts.extend(text_blocks(std::mem::take(&mut run), facts));
+                drafts.extend(text_blocks(std::mem::take(&mut run), facts)?);
                 let bbox = table.bbox;
                 drafts.push(Draft::new(
                     table.into_block(facts.lexicon),
@@ -117,8 +119,8 @@ pub(crate) fn blocks(flow: Vec<Element<'_>>, facts: &PageFacts<'_>) -> Vec<Draft
             }
         }
     }
-    drafts.extend(text_blocks(run, facts));
-    drafts
+    drafts.extend(text_blocks(run, facts)?);
+    Ok(drafts)
 }
 
 struct Geometry {
@@ -200,9 +202,9 @@ struct Previous {
     lead_in: bool,
 }
 
-fn text_blocks(lines: Vec<TextLine<'_>>, facts: &PageFacts<'_>) -> Vec<Draft> {
+fn text_blocks(lines: Vec<TextLine<'_>>, facts: &PageFacts<'_>) -> Result<Vec<Draft>> {
     if lines.is_empty() {
-        return Vec::new();
+        return Ok(Vec::new());
     }
     let geometry = Geometry::new(&lines);
     let texts: Vec<String> = lines.iter().map(TextLine::text).collect();
@@ -359,11 +361,11 @@ fn line_text(lines: &[TextLine<'_>]) -> String {
         .join(" ")
 }
 
-fn bbox_of<'a, 'p: 'a>(lines: impl IntoIterator<Item = &'a TextLine<'p>>) -> Option<Rect> {
+fn bbox_of<'a, 'p: 'a>(lines: impl IntoIterator<Item = &'a TextLine<'p>>) -> Result<Option<Rect>> {
     union_all(lines.into_iter().map(|line| line.bbox))
 }
 
-fn emit(groups: Vec<Group<'_>>, facts: &PageFacts<'_>) -> Vec<Draft> {
+fn emit(groups: Vec<Group<'_>>, facts: &PageFacts<'_>) -> Result<Vec<Draft>> {
     let mut drafts = Vec::new();
     let mut items = Vec::new();
     for group in groups {
@@ -371,11 +373,11 @@ fn emit(groups: Vec<Group<'_>>, facts: &PageFacts<'_>) -> Vec<Draft> {
             marker, marker_x, ..
         } = group.kind
         else {
-            flush_items(&mut items, &mut drafts, facts);
-            drafts.extend(group_draft(group, facts));
+            flush_items(&mut items, &mut drafts, facts)?;
+            drafts.extend(group_draft(group, facts)?);
             continue;
         };
-        let Some(bbox) = bbox_of(group.paragraphs.iter().flatten()) else {
+        let Some(bbox) = bbox_of(group.paragraphs.iter().flatten())? else {
             continue;
         };
         let marker_text = group
@@ -408,15 +410,19 @@ fn emit(groups: Vec<Group<'_>>, facts: &PageFacts<'_>) -> Vec<Draft> {
             bbox,
         });
     }
-    flush_items(&mut items, &mut drafts, facts);
-    drafts
+    flush_items(&mut items, &mut drafts, facts)?;
+    Ok(drafts)
 }
 
-fn flush_items(items: &mut Vec<ItemDraft>, drafts: &mut Vec<Draft>, facts: &PageFacts<'_>) {
+fn flush_items(
+    items: &mut Vec<ItemDraft>,
+    drafts: &mut Vec<Draft>,
+    facts: &PageFacts<'_>,
+) -> Result<()> {
     if items.is_empty() {
-        return;
+        return Ok(());
     }
-    for list in lists::nest(std::mem::take(items), facts.body, facts.max_list_depth) {
+    for list in lists::nest(std::mem::take(items), facts.body, facts.max_list_depth)? {
         let kind = if list.ordered {
             BlockKind::OrderedList
         } else {
@@ -424,17 +430,20 @@ fn flush_items(items: &mut Vec<ItemDraft>, drafts: &mut Vec<Draft>, facts: &Page
         };
         drafts.push(Draft::new(list.block, kind, list.bbox));
     }
+    Ok(())
 }
 
-fn group_draft(group: Group<'_>, facts: &PageFacts<'_>) -> Option<Draft> {
+fn group_draft(group: Group<'_>, facts: &PageFacts<'_>) -> Result<Option<Draft>> {
     let lines: Vec<TextLine<'_>> = group.paragraphs.into_iter().flatten().collect();
-    let bbox = bbox_of(&lines)?;
+    let Some(bbox) = bbox_of(&lines)? else {
+        return Ok(None);
+    };
     if matches!(group.kind, GroupKind::Code) {
-        return Some(Draft::new(
+        return Ok(Some(Draft::new(
             Block::code_block(Attr::default(), code_text(&lines).into()),
             BlockKind::CodeBlock,
             bbox,
-        ));
+        )));
     }
     let text = line_text(&lines);
     let caption = caption_kind(&text);
@@ -468,7 +477,7 @@ fn group_draft(group: Group<'_>, facts: &PageFacts<'_>) -> Option<Draft> {
             )
         },
     };
-    Some(draft)
+    Ok(Some(draft))
 }
 
 fn code_text(lines: &[TextLine<'_>]) -> String {
