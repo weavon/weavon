@@ -219,7 +219,7 @@ impl<'a, 's> Copier<'a, 's> {
 
     fn remap_dict_in(&mut self, source: Source<'a, 's>, dict: &Dict, depth: usize) -> Result<Dict> {
         self.enter(depth)?;
-        let go_to = dict.has_name(b"S", b"GoTo");
+        let go_to = is_go_to(source.doc, dict)?;
         let mut copy = Vec::with_capacity(dict.len());
         for (key, value) in dict.iter() {
             let value = match (self.destinations, key.as_bytes()) {
@@ -289,7 +289,7 @@ impl<'a, 's> Copier<'a, 's> {
         let Some(Object::Dict(action)) = resolve_readable(source.doc, Some(action))? else {
             return Ok(false);
         };
-        if !action.has_name(b"S", b"GoTo") {
+        if !is_go_to(source.doc, &action)? {
             return Ok(false);
         }
         Ok(match action.get(b"D") {
@@ -480,6 +480,15 @@ fn trailer_bytes(trailer: &Trailer, size: usize, id: &PdfString, xref_offset: u6
     write_dict(&dict, &mut out);
     out.extend_from_slice(format!("\nstartxref\n{xref_offset}\n%%EOF\n").as_bytes());
     out
+}
+
+/// The `/S` entry of an action can be a reference to its name.
+fn is_go_to(doc: &CosDoc<'_>, action: &Dict) -> Result<bool> {
+    let kind = resolve_readable(doc, action.get(b"S"))?;
+    Ok(kind
+        .as_ref()
+        .and_then(Object::as_name)
+        .is_some_and(|name| name.as_bytes() == b"GoTo"))
 }
 
 fn output_len(_: TooLong) -> CosError {
