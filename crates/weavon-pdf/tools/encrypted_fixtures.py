@@ -405,8 +405,8 @@ FIXTURES = {
         ("The named crypt filter runs before Flate.",),
     ),
     "crypt-filters.pdf": Fixture(
+        "",
         "crypt",
-        "owner-crypt",
         [line for *_, line in CRYPT_STREAMS],
         "AES",
         tuple(line for *_, method, line in CRYPT_STREAMS if method),
@@ -443,7 +443,7 @@ def build():
     return files
 
 
-CRYPT_HANDLER = Legacy(4, 16, b"crypt", b"owner-crypt", ALL)
+CRYPT_HANDLER = Legacy(4, 16, b"", b"crypt", ALL)
 
 
 def words(text):
@@ -464,7 +464,7 @@ def check():
         for line, data in controls.items():
             path = pathlib.Path(folder) / "control.pdf"
             path.write_bytes(data)
-            code, text = poppler_text(path, password="crypt")
+            code, text = poppler_text(path)
             ok = code == 0 and words(line) in text
             print(f"{'ok' if ok else 'FAIL'} control file of {line!r}")
             failures += not ok

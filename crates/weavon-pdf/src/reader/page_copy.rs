@@ -3,7 +3,7 @@ use std::io::Write as _;
 use weavon_core::{Context, Password, Result};
 
 use super::document::Document;
-use super::parser::{Dict, Object, find};
+use super::parser::{Dict, Object, find, parse_error};
 use crate::pdf_err;
 
 const CATALOG: u32 = 1;
@@ -27,8 +27,8 @@ const PAGE: u32 = 3;
 /// # Errors
 ///
 /// [`weavon_core::Error::Parse`] for input that is not PDF, for an
-/// encrypted file that the empty password does not open, and for input
-/// above the reader limits.
+/// encrypted file that the empty password does not open, for encrypted
+/// stream data that is not valid, and for input above the reader limits.
 /// [`weavon_core::Error::Pdf`] for a page number that the file does not
 /// have, and for a file above the output size limit.
 /// [`weavon_core::Error::Cancelled`] or [`weavon_core::Error::Timeout`] when
@@ -80,14 +80,36 @@ pub fn copy_pdf_page(bytes: &[u8], page_number: usize, context: &Context) -> Res
         file.begin();
         match document.get(id).unwrap_or(Object::Null) {
             Object::Stream(stream) => {
-                let data = document
-                    .encoded_stream_bytes(&stream)
-                    .ok()
-                    .flatten()
-                    .unwrap_or_default();
+                let filters = document.stream_filters(&stream.dict)?;
+                let Some(data) = document.decrypted(&stream, filters.crypt.as_deref())? else {
+                    return Err(parse_error(format!(
+                        "object {id} has encrypted stream data that is not valid"
+                    ))
+                    .into());
+                };
+                // The copy is not encrypted, so it has no `/Crypt` filter.
+                let decrypted = filters.crypt.is_some();
                 file.out.extend_from_slice(b"<<");
-                for (key, value) in stream.dict.iter().filter(|(key, _)| *key != "Length") {
-                    file.entry(key, value);
+                for (key, value) in stream.dict.iter() {
+                    match key.as_str() {
+                        "Length" => {}
+                        "Filter" | "DecodeParms" | "DP" if decrypted => {}
+                        _ => file.entry(key, value),
+                    }
+                }
+                let count = filters.names.len();
+                if decrypted && count > 0 {
+                    let names = filters.names.into_iter().map(Object::Name).collect();
+                    file.entry("Filter", &Object::Array(names));
+                }
+                if decrypted && filters.parms.iter().any(Option::is_some) {
+                    let parms = (filters.parms.into_iter())
+                        .chain(std::iter::repeat_with(|| None))
+                        .take(count)
+                        .map(|parms| {
+                            parms.map_or(Object::Null, |parms| Object::Dict(parms.into()))
+                        });
+                    file.entry("DecodeParms", &Object::Array(parms.collect()));
                 }
                 file.entry("Length", &Object::Int(data.len() as i64));
                 file.out.extend_from_slice(b">>\nstream\n");

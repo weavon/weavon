@@ -237,7 +237,24 @@ const CRYPT_FILTERS_TEXT: &str = "Weavon reads the default AES stream.\n\
 
 #[test]
 fn pdf_decrypt_uses_the_crypt_filter_that_a_stream_names() {
-    let (doc, context) = open("crypt-filters.pdf", Some("crypt")).expect("open the file");
+    let (doc, context) = open("crypt-filters.pdf", None).expect("open the file");
     assert_eq!(block_text(&doc.blocks), CRYPT_FILTERS_TEXT);
     assert!(!has_code(&context, STREAM_SKIPPED_DIAGNOSTIC_CODE));
+}
+
+#[test]
+fn pdf_decrypt_copies_a_page_without_the_crypt_filters() {
+    let bytes = fixture("crypt-filters.pdf");
+    let copy = copy_pdf_page(&bytes, 1, &Context::pure()).expect("copy the page");
+    let text = String::from_utf8_lossy(&copy);
+    assert!(!text.contains("/Crypt"), "{text}");
+    let (doc, _) = read(&copy);
+    assert_eq!(block_text(&doc.blocks), CRYPT_FILTERS_TEXT);
+}
+
+#[test]
+fn pdf_decrypt_refuses_to_copy_a_stream_that_does_not_decrypt() {
+    let bytes = fixture("aes-128-bad-padding.pdf");
+    let copy = copy_pdf_page(&bytes, 1, &Context::pure());
+    assert!(matches!(copy, Err(Error::Parse(_))), "{copy:?}");
 }

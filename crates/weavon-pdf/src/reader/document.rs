@@ -234,7 +234,11 @@ impl<'a> Document<'a> {
     /// Returns the data of a stream after its `/Crypt` filter `crypt`, or
     /// `None` when the data of an encrypted stream does not decrypt. Data
     /// over the stream limit is an error before the decryption.
-    fn decrypted(&mut self, stream: &Stream, crypt: Option<&str>) -> Result<Option<Cow<'a, [u8]>>> {
+    pub(crate) fn decrypted(
+        &mut self,
+        stream: &Stream,
+        crypt: Option<&str>,
+    ) -> Result<Option<Cow<'a, [u8]>>> {
         let raw = self.bytes.get(stream.data.clone()).unwrap_or_default();
         let Some((id, generation)) = stream.crypt else {
             return Ok(Some(Cow::Borrowed(raw)));
