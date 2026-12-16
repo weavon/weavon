@@ -565,3 +565,5 @@ mod strokes;
 mod attributes;
 #[path = "pdf_pages/paint.rs"]
 mod paint;
+#[path = "pdf_pages/summary.rs"]
+mod summary;
