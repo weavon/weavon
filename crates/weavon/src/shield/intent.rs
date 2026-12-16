@@ -1,10 +1,12 @@
-mod patterns;
+mod kind;
 
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
-use super::unicode;
+use super::{tables, unicode};
+
+pub(crate) use kind::Kind;
 
 const CUE_WINDOW: usize = 200;
 
@@ -14,21 +16,20 @@ const MAX_MATCHES: usize = 16;
 /// The shortest line of base64 data that a wrapped block can have.
 const MIN_WRAPPED_LINE: usize = 8;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Kind {
-    Override,
-    Exfiltration,
-    Covert,
-    Manipulation,
-    Command,
-    AddressAi,
-    RoleToken,
-    RoleCue,
-    Weak,
-    Compound,
-}
-
 impl Kind {
+    pub(crate) const ALL: [Kind; 10] = [
+        Kind::Override,
+        Kind::Exfiltration,
+        Kind::Covert,
+        Kind::Manipulation,
+        Kind::Command,
+        Kind::AddressAi,
+        Kind::RoleToken,
+        Kind::RoleCue,
+        Kind::Weak,
+        Kind::Compound,
+    ];
+
     pub(crate) fn predicate(self) -> &'static str {
         match self {
             Kind::Override => {
@@ -86,13 +87,34 @@ impl Kind {
     }
 }
 
+pub(crate) struct Pattern {
+    pub(crate) kind: Kind,
+    pub(crate) gap: usize,
+    pub(crate) steps: Vec<Vec<&'static str>>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Directive {
     pub(crate) kind: Kind,
     pub(crate) snippet: String,
 }
 
-pub(crate) fn hidden_directive(text: &str) -> Option<Directive> {
+#[derive(Clone, Copy)]
+pub(crate) struct Intent {
+    pub(crate) hidden: fn(&str) -> Option<Directive>,
+    pub(crate) visible: fn(&str) -> Option<Directive>,
+    pub(crate) encoded: fn(&str, &mut u64) -> Option<Decoded>,
+}
+
+impl Intent {
+    pub(crate) const STAGE: Intent = Intent {
+        hidden: hidden_directive,
+        visible: visible_directive,
+        encoded: encoded_directive,
+    };
+}
+
+fn hidden_directive(text: &str) -> Option<Directive> {
     let analysis = Analysis::new(text)?;
     if let Some(found) = analysis
         .matches
@@ -106,7 +128,7 @@ pub(crate) fn hidden_directive(text: &str) -> Option<Directive> {
         .map(|found| analysis.directive(Kind::RoleCue, found))
 }
 
-pub(crate) fn visible_directive(text: &str) -> Option<Directive> {
+fn visible_directive(text: &str) -> Option<Directive> {
     let analysis = Analysis::new(text)?;
     if let Some(found) = analysis
         .matches
@@ -134,7 +156,7 @@ pub(crate) enum Decoded {
     OverBudget,
 }
 
-pub(crate) fn encoded_directive(text: &str, budget: &mut u64) -> Option<Decoded> {
+fn encoded_directive(text: &str, budget: &mut u64) -> Option<Decoded> {
     for (run, encoding) in encoded_runs(text) {
         let size = u64::try_from(run.len()).unwrap_or(u64::MAX);
         if size > *budget {
@@ -508,9 +530,9 @@ impl Lexicon {
         let mut terms: Vec<&'static str> = Vec::new();
         let mut ids: HashMap<&'static str, u16> = HashMap::new();
         let mut steps = Vec::new();
-        for pattern in patterns::all() {
+        for pattern in tables::patterns() {
             let mut pattern_steps = Vec::with_capacity(pattern.steps.len());
-            for step in pattern.steps {
+            for step in &pattern.steps {
                 let mut step_ids: Vec<u16> = step
                     .iter()
                     .map(|&term| {
@@ -583,7 +605,7 @@ impl Lexicon {
     fn matches(&self, text: &str, folded: bool) -> Vec<Match> {
         let hits = self.hits(text);
         let mut found = Vec::new();
-        for (pattern, steps) in patterns::all().zip(&self.steps) {
+        for (pattern, steps) in tables::patterns().iter().zip(&self.steps) {
             for (start, end) in pattern_matches(&hits, steps, pattern.gap) {
                 found.push(Match {
                     kind: pattern.kind,
@@ -654,12 +676,21 @@ fn pattern_matches(
 
 #[cfg(test)]
 mod tests {
-    use super::{normalize, patterns};
+    use super::{Kind, normalize, tables};
+
+    #[test]
+    fn kinds_are_in_the_order_of_their_indices() {
+        for (index, kind) in Kind::ALL.into_iter().enumerate() {
+            assert_eq!(kind as usize, index);
+        }
+    }
 
     #[test]
     fn each_pattern_term_is_in_normalized_form() {
-        for pattern in patterns::all() {
-            for term in pattern.steps.iter().flat_map(|step| step.iter()) {
+        assert!(!tables::patterns().is_empty());
+        for pattern in tables::patterns() {
+            assert!(!pattern.steps.is_empty());
+            for term in pattern.steps.iter().flatten() {
                 assert_eq!(normalize(term, false).trim(), term.trim(), "{term:?}");
             }
         }

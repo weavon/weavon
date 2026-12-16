@@ -144,15 +144,15 @@ pub(super) fn sarif(report: &ShieldReport) -> String {
             out.push(',');
         }
         out.push_str("{\"id\":");
-        push_json_str(&mut out, rule.id);
+        push_json_str(&mut out, rule.id());
         out.push_str(",\"shortDescription\":{\"text\":");
-        push_json_str(&mut out, rule.subject);
+        push_json_str(&mut out, rule.subject());
         out.push_str("},\"help\":{\"text\":");
-        push_json_str(&mut out, rule.fix);
+        push_json_str(&mut out, rule.fix());
         out.push_str("},\"properties\":{\"code\":");
-        push_json_str(&mut out, rule.code);
+        push_json_str(&mut out, rule.code());
         out.push_str(",\"channel\":");
-        push_json_str(&mut out, rule.channel.as_str());
+        push_json_str(&mut out, rule.channel().as_str());
         out.push_str("}}");
     }
     out.push_str("]}},\"artifacts\":[{\"location\":{\"uri\":");
@@ -182,7 +182,7 @@ pub(super) fn sarif(report: &ShieldReport) -> String {
 fn sarif_result(out: &mut String, finding: &ShieldFinding, uri: &str) {
     let rule_index = ALL
         .iter()
-        .position(|rule| rule.id == finding.rule_id)
+        .position(|rule| rule.id() == finding.rule_id)
         .unwrap_or_default();
     out.push_str("{\"ruleId\":");
     push_json_str(out, finding.rule_id);

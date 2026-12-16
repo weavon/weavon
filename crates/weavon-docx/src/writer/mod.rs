@@ -166,7 +166,7 @@ impl BinaryWriter for DocxWriter {
             budget,
             relations,
             next_id,
-            links: Vec::new(),
+            links: HashMap::new(),
             part_links,
             link_part: LinkPart::Document,
             has_comment_links: false,
@@ -222,7 +222,7 @@ enum LinkPart {
 
 struct PartLinks {
     next_id: u64,
-    ids: Vec<(String, u64)>,
+    ids: HashMap<String, u64>,
     relations: Vec<Relationship>,
 }
 
@@ -230,7 +230,7 @@ impl PartLinks {
     fn new(next_id: u64) -> Self {
         Self {
             next_id,
-            ids: Vec::new(),
+            ids: HashMap::new(),
             relations: Vec::new(),
         }
     }
@@ -247,7 +247,7 @@ struct Renderer<'a> {
     comments: Xml,
     relations: Vec<Relationship>,
     next_id: u64,
-    links: Vec<(String, u64)>,
+    links: HashMap<String, u64>,
     part_links: Option<[PartLinks; 2]>,
     link_part: LinkPart,
     has_comment_links: bool,
@@ -454,7 +454,7 @@ impl Renderer<'_> {
             .as_mut()
             .and_then(|parts| parts.get_mut(self.link_part as usize))
         {
-            if let Some(&(_, id)) = links.ids.iter().find(|(k, _)| k == target) {
+            if let Some(&id) = links.ids.get(target) {
                 return Ok(id);
             }
             if links.relations.len() >= self.context.limits.max_archive_entries {
@@ -468,19 +468,19 @@ impl Renderer<'_> {
             links
                 .relations
                 .push(package::relationship(id, "hyperlink", target, true));
-            links.ids.push((target.to_owned(), id));
+            links.ids.insert(target.to_owned(), id);
             return Ok(id);
         }
 
         if matches!(self.link_part, LinkPart::Comments) {
             self.has_comment_links = true;
         }
-        if let Some(&(_, id)) = self.links.iter().find(|(k, _)| k == target) {
+        if let Some(&id) = self.links.get(target) {
             return Ok(id);
         }
         let id = self.id();
         self.relation(id, "hyperlink", target, true)?;
-        self.links.push((target.to_owned(), id));
+        self.links.insert(target.to_owned(), id);
         Ok(id)
     }
 

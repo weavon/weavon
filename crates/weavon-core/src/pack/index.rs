@@ -175,14 +175,14 @@ impl PackIndex {
             .array("keys")?
             .map(parse_key)
             .collect::<Result<Vec<_>, _>>()?;
-        if let Some(key_id) = first_repeat(keys.iter().map(|key| key.key_id.as_str())) {
+        if let Some(key_id) = first_repeat(keys.iter().map(|key| key.key_id.as_str()).collect()) {
             return Err(format!("The key_id {key_id:?} occurs two times."));
         }
         let packs = object
             .array("packs")?
             .map(parse_pack)
             .collect::<Result<Vec<_>, _>>()?;
-        if let Some(name) = first_repeat(packs.iter().map(|pack| pack.name.as_str())) {
+        if let Some(name) = first_repeat(packs.iter().map(|pack| pack.name.as_str()).collect()) {
             return Err(format!("The pack name {name:?} occurs two times."));
         }
         let revoked_keys = object
@@ -217,7 +217,7 @@ fn parse_key(value: JsonValue<'_>) -> Result<SigningKeyInfo, String> {
     let key = PublicKey::from_hex(public_key).ok_or_else(|| {
         format!("The public_key {public_key:?} is not 64 lowercase hexadecimal digits.")
     })?;
-    if !key.is_point_of_large_order() {
+    if !key.is_valid() {
         return Err(format!(
             "The public_key {public_key:?} is not a point of the curve, or is a point of small order."
         ));

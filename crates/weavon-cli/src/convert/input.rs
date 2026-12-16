@@ -3,8 +3,8 @@ use std::io::Read;
 use weavon::ast::walk::{VisitorMut, walk_mut};
 use weavon::ast::{Attr, Block, Inline, Pandoc};
 use weavon::{
-    Context, Error, Extension, FormatId, FormatSpec, LogMessage, Reader, ReaderOptions, Result,
-    Source, Sources, Text, formats,
+    Context, DecodeTextError, Error, Extension, FormatId, FormatSpec, LogMessage, Reader,
+    ReaderOptions, Result, Source, Sources, Text, formats,
 };
 
 use super::format_from_extension;
@@ -155,28 +155,44 @@ fn expand_tab_stops(text: &str, tab_stop: usize, max_len: usize) -> Option<Strin
     Some(out)
 }
 
-/// Decodes the bytes of a text input: UTF-8, else rejects binary data with
-/// [`Error::InputNotText`] or falls back to Latin-1.
+/// Decodes the bytes of a text input. Compat mode reads UTF-8, else rejects
+/// binary data with [`Error::InputNotText`] or falls back to Latin-1. Native
+/// mode detects the encoding with [`weavon::decode_text`].
 pub fn decode(name: &str, bytes: &[u8], context: &mut Context) -> Result<String> {
     decode_owned(name, bytes.to_vec(), context)
 }
 
 /// Decodes a text input as [`decode`] does. Valid UTF-8 needs no copy.
 pub(crate) fn decode_owned(name: &str, bytes: Vec<u8>, context: &mut Context) -> Result<String> {
-    let mut text = match String::from_utf8(bytes) {
-        Ok(mut text) => {
-            if text.starts_with('\u{feff}') {
-                text.drain(..'\u{feff}'.len_utf8());
-            }
-            text
-        }
-        Err(error) => {
-            if weavon::is_binary_input(error.as_bytes()) {
-                return Err(weavon::input_not_text_error(name));
-            }
-            let source = if name.is_empty() { "input" } else { name };
+    let source = if name.is_empty() { "input" } else { name };
+    let mut text = if context.compat_mode().is_native() {
+        let decoded = weavon::decode_text(bytes).map_err(|error| match error {
+            DecodeTextError::Binary => weavon::input_not_text_error(name),
+            error => Error::Parse(format!("{source}: {error}").into()),
+        })?;
+        if let Some(warning) = decoded.warning(source) {
+            context.emit_diagnostic(warning);
+            let shows = context.shows_messages();
+            context.set_show_messages(false);
             context.report(LogMessage::NotUtf8Encoded(source.into()));
-            error.as_bytes().iter().map(|&b| char::from(b)).collect()
+            context.set_show_messages(shows);
+        }
+        decoded.text
+    } else {
+        match String::from_utf8(bytes) {
+            Ok(mut text) => {
+                if text.starts_with('\u{feff}') {
+                    text.drain(..'\u{feff}'.len_utf8());
+                }
+                text
+            }
+            Err(error) => {
+                if weavon::is_binary_input(error.as_bytes()) {
+                    return Err(weavon::input_not_text_error(name));
+                }
+                context.report(LogMessage::NotUtf8Encoded(source.into()));
+                error.as_bytes().iter().map(|&b| char::from(b)).collect()
+            }
         }
     };
     if text.contains('\r') {

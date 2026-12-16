@@ -1,3 +1,5 @@
+#![cfg(feature = "format-markdown")]
+
 use weavon_ast::{Cell, Row, Table, TableBody};
 use weavon_core::{CompatMode, PureHost, ReaderOptions, default_extensions, render_sarif};
 
@@ -169,6 +171,215 @@ fn w008_unresolved_cross_reference() {
     let (diagnostics, _) = lint(text, &LintOptions::default());
     assert_eq!(codes(&diagnostics), ["W008"]);
     assert_eq!(spanned(&diagnostics[0], text), "@fig:missing");
+}
+
+#[test]
+fn w008_finds_cross_references_in_plain_text() {
+    let text = "![A](a.png){#fig:a}\n\nSee @fig:a, (@tbl:gone), @fig:missing. Mail user@example.com, a@fig:x, `@fig:code`, \\@fig:escaped or @smith2020.\n";
+    let mut options = ReaderOptions::default();
+    options.extensions = default_extensions("markdown");
+    options
+        .extensions
+        .disable(weavon_core::Extension::Citations);
+    for track in [false, true] {
+        let mut context = native(&[]);
+        context.set_track_source_spans(track);
+        let doc = weavon_markdown::read_markdown(text, "doc.md", &options, &mut context).unwrap();
+        let diagnostics = lint_document(&doc, Some(text), &LintOptions::default(), &mut context);
+        assert_eq!(codes(&diagnostics), ["W008", "W008"], "{diagnostics:#?}");
+        let found: Vec<&str> = diagnostics.iter().map(|d| spanned(d, text)).collect();
+        assert_eq!(found, ["@tbl:gone", "@fig:missing"]);
+    }
+}
+
+fn lint_as(text: &str, from: &str) -> Vec<Diagnostic> {
+    lint_from(text, from, true)
+}
+
+fn lint_from(text: &str, from: &str, track: bool) -> Vec<Diagnostic> {
+    let mut context = native(&[]);
+    context.set_track_source_spans(track);
+    let read = crate::pipeline::read_bytes(
+        text.as_bytes(),
+        "doc.md",
+        Some(from),
+        false,
+        false,
+        &mut context,
+    )
+    .unwrap();
+    lint_document(
+        &read.document,
+        read.text.as_deref(),
+        &LintOptions::default(),
+        &mut context,
+    )
+}
+
+fn w008_keys<'a>(diagnostics: &[Diagnostic], text: &'a str) -> Vec<&'a str> {
+    diagnostics
+        .iter()
+        .filter(|d| d.code == "W008")
+        .map(|d| spanned(d, text))
+        .collect()
+}
+
+#[test]
+fn w008_skips_a_key_in_code_and_a_key_after_a_backslash() {
+    let text = "Syntax: `@fig:missing`.\n\nEscaped: \\@fig:missing.\n";
+    for from in ["markdown", "gfm", "commonmark"] {
+        assert_eq!(codes(&lint_as(text, from)), [""; 0], "{from}");
+    }
+}
+
+#[test]
+fn w008_points_at_the_key_without_a_backslash() {
+    let text = "Write \\@fig:missing to escape it.\n\nSee @fig:missing below.\n";
+    for from in ["gfm", "commonmark"] {
+        let diagnostics = lint_as(text, from);
+        assert_eq!(w008_keys(&diagnostics, text), ["@fig:missing"], "{from}");
+        let span = diagnostics[0].primary.unwrap();
+        assert_eq!(span.start as usize, text.rfind('@').unwrap(), "{from}");
+    }
+}
+
+#[test]
+fn w008_points_at_the_whole_key() {
+    let text = "![Plot](a.png){#fig:a10}\n\nSee @fig:a10 and @fig:a1.\n";
+    for from in ["gfm+attributes", "markdown-citations"] {
+        let diagnostics = lint_as(text, from);
+        assert_eq!(w008_keys(&diagnostics, text), ["@fig:a1"], "{from}");
+        let span = diagnostics[0].primary.unwrap();
+        assert_eq!(span.start as usize, text.rfind('@').unwrap(), "{from}");
+    }
+}
+
+#[test]
+fn w008_finds_each_key_of_a_large_text_at_its_own_place() {
+    let count = 20_000;
+    let mut text = "\\@fig:x ".repeat(count);
+    for n in (0..count).rev() {
+        text.push_str(&format!("@fig:{n} "));
+    }
+    text.push('\n');
+    let diagnostics = lint_as(&text, "gfm");
+    assert_eq!(diagnostics.len(), count);
+    for diagnostic in &diagnostics {
+        let key = spanned(diagnostic, &text);
+        assert_eq!(
+            diagnostic.message,
+            format!("the cross-reference {key} has no target")
+        );
+        let end = diagnostic.primary.unwrap().end as usize;
+        assert_eq!(&text[end..=end], " ", "{key}");
+    }
+}
+
+#[test]
+fn w008_needs_a_word_boundary_before_the_key() {
+    let text = "Visit https://user-@fig:8080/path, test-@fig:x.com and o'@sec:x.com. See \
+                “@fig:q1”, ‘@fig:q2’, （@fig:q3）, 【@fig:q4】, 「@fig:q5」, 『@fig:q6』, \
+                «@fig:q7», -@fig:q8, (-@fig:q9) and '@fig:q10'.\n";
+    let keys: Vec<String> = (1..=10).map(|n| format!("@fig:q{n}")).collect();
+    for from in ["gfm", "commonmark"] {
+        assert_eq!(w008_keys(&lint_as(text, from), text), keys, "{from}");
+    }
+}
+
+fn w008_starts(text: &str, from: &str) -> [Vec<Option<usize>>; 2] {
+    [false, true].map(|track| {
+        lint_from(text, from, track)
+            .iter()
+            .filter(|d| d.code == "W008")
+            .map(|d| d.primary.map(|span| span.start as usize))
+            .collect()
+    })
+}
+
+#[test]
+fn w008_skips_a_key_outside_prose() {
+    let all = ["markdown", "gfm", "commonmark_x"];
+    let places = [
+        ("| a |\n|---|\n| `x @fig:missing` |\n", &all[..]),
+        ("```\n@fig:missing\n```\n", &all[..]),
+        ("~~~\nSee @fig:missing\n~~~\n", &all[..]),
+        ("```\nx\n    ```\nSee @fig:missing\n```\n", &all[..]),
+        ("$$\n@fig:missing\n$$\n", &["markdown", "commonmark_x"][..]),
+        (
+            "Math $x @fig:missing$ here.\n",
+            &["markdown", "commonmark_x"][..],
+        ),
+        ("An ![@fig:missing](a.png) image.\n", &all[..]),
+        ("[link](<@fig:missing>)\n", &all[..]),
+        ("[link](https://example.com \"@fig:missing\")\n", &all[..]),
+        ("<!-- @fig:missing -->\n", &all[..]),
+        (
+            "---\nnote: \"See @fig:missing\"\n---\n",
+            &["markdown", "commonmark_x"][..],
+        ),
+    ];
+    for (place, formats) in places {
+        let escaped = format!("{place}\nEscaped \\@fig:missing.\n");
+        let text = format!("{place}\nSee @fig:missing.\n");
+        let key = text.rfind('@');
+        for from in formats {
+            assert_eq!(
+                w008_starts(&escaped, from),
+                [vec![], vec![]],
+                "{from}: {escaped}"
+            );
+            assert_eq!(
+                w008_starts(&text, from),
+                [vec![key], vec![key]],
+                "{from}: {text}"
+            );
+        }
+    }
+}
+
+#[test]
+fn w008_counts_the_backslashes_before_a_key() {
+    let unescaped = "See \\\\@fig:missing.\n";
+    let escaped = "See \\\\\\@fig:missing.\n";
+    let key = unescaped.rfind('@');
+    for from in ["markdown", "gfm", "commonmark"] {
+        assert_eq!(
+            w008_starts(unescaped, from),
+            [vec![key], vec![key]],
+            "{from}"
+        );
+        assert_eq!(w008_starts(escaped, from), [vec![], vec![]], "{from}");
+    }
+}
+
+#[test]
+fn w008_needs_prose_before_the_key() {
+    let after_code = "Write `code`@fig:missing here.\n";
+    let emphasis = "See *@fig:missing* and _@fig:missing_ here.\n";
+    let key = emphasis.find('@');
+    for from in ["gfm", "commonmark"] {
+        assert_eq!(w008_starts(after_code, from), [vec![], vec![]], "{from}");
+        assert_eq!(
+            w008_starts(emphasis, from),
+            [vec![key], vec![key]],
+            "{from}"
+        );
+    }
+}
+
+#[test]
+fn w008_finds_a_key_after_delimiters_that_do_not_close() {
+    let mut text = String::new();
+    for n in 1..=400 {
+        text.push_str("a ");
+        text.push_str(&"`".repeat(n));
+        text.push_str(" it costs $5, see ![a and [b](c\n");
+    }
+    text.push_str("$$ x\n\nSee @fig:missing.\n\n<!-- open\n\n```\nfence\n");
+    let key = text.find("@fig");
+    for from in ["markdown", "gfm"] {
+        assert_eq!(w008_starts(&text, from), [vec![key], vec![key]], "{from}");
+    }
 }
 
 #[test]
@@ -392,4 +603,31 @@ See @sec:intro, @tbl:metrics, @eq:energy, [ordering](#memory-ordering), and @sec
     let (resolved, _) = lint(ch1, &opts);
     assert_eq!(codes(&resolved), ["W008"]);
     assert!(resolved[0].message.contains("@sec:nonexistent"));
+}
+
+#[test]
+fn findings_on_one_long_line_get_the_columns_of_their_characters() {
+    const IMAGES: u32 = 29_500;
+    let (lead, image) = ("é ", "![](ü.png)");
+    let part = format!("{lead}{image} ");
+    let text = part.repeat(IMAGES as usize);
+    let mut context = native(&[]);
+    context.set_track_source_spans(true);
+    let doc = read(&text, &mut context);
+    let diagnostics = lint_document(&doc, Some(&text), &LintOptions::default(), &mut context);
+    assert_eq!(diagnostics.len(), IMAGES as usize);
+    let sources = context.source_map();
+    let columns = |diagnostic: &Diagnostic| {
+        let range = sources.lookup_range(diagnostic.primary.unwrap()).unwrap();
+        (range.start, range.end)
+    };
+    let forward: Vec<_> = diagnostics.iter().map(columns).collect();
+    let backward: Vec<_> = diagnostics.iter().rev().map(columns).collect();
+    assert!(forward.iter().eq(backward.iter().rev()));
+    let chars = |text: &str| u32::try_from(text.chars().count()).unwrap();
+    let at = |col| weavon_core::LineCol { line: 1, col };
+    for (index, columns) in (0..).zip(forward) {
+        let col = chars(&part) * index + chars(lead) + 1;
+        assert_eq!(columns, (at(col), at(col + chars(image))), "image {index}");
+    }
 }

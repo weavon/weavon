@@ -202,7 +202,7 @@ pub(super) fn scan(sink: &mut Sink<'_>, package: &mut Package<'_>) {
     if package.has("meta.xml")
         && let Some(root) = package.xml(sink, "meta.xml")
     {
-        leaves(sink, &rules::OFFICE_META, &Site::part("meta.xml"), &root);
+        leaves(sink, rules::OFFICE_META, &Site::part("meta.xml"), &root);
     }
     for name in package.names("", "") {
         let key = name.to_ascii_lowercase();
@@ -237,7 +237,7 @@ impl Walker<'_, '_> {
                         || !child.attrs.is_empty()
                 }) {
                     self.sink.push(
-                        &rules::OFFICE_MACRO,
+                        rules::OFFICE_MACRO,
                         ShieldSeverity::High,
                         &self.site,
                         local,
@@ -247,12 +247,12 @@ impl Walker<'_, '_> {
             }
             "annotation" | "tracked-changes" => {
                 let text = paragraph_text(element);
-                self.check(&rules::OFFICE_COMMENT, &text);
+                self.check(rules::OFFICE_COMMENT, &text);
             }
-            "title" | "desc" => self.check(&rules::OFFICE_ATTR, &element.all_text()),
+            "title" | "desc" => self.check(rules::OFFICE_ATTR, &element.all_text()),
             "hidden-text" | "hidden-paragraph" => {
                 if let Some(text) = element.attr_local("string-value") {
-                    self.check(&rules::OFFICE_HIDDEN, text);
+                    self.check(rules::OFFICE_HIDDEN, text);
                 }
                 self.walk(element, style, Channel::Hidden);
             }
@@ -289,7 +289,7 @@ impl Walker<'_, '_> {
         }
     }
 
-    fn check(&mut self, rule: &'static Rule, text: &str) {
+    fn check(&mut self, rule: Rule, text: &str) {
         if text.chars().any(char::is_alphanumeric) {
             self.sink.hidden(rule, &self.site, text);
         }
@@ -321,8 +321,8 @@ impl Walker<'_, '_> {
             self.sink.visible(&self.site, &visible);
         }
         let hidden = std::mem::take(&mut self.hidden);
-        self.check(&rules::OFFICE_HIDDEN, &hidden);
+        self.check(rules::OFFICE_HIDDEN, &hidden);
         let hidden_part = std::mem::take(&mut self.hidden_part);
-        self.check(&rules::OFFICE_HIDDEN_PART, &hidden_part);
+        self.check(rules::OFFICE_HIDDEN_PART, &hidden_part);
     }
 }

@@ -16,6 +16,9 @@ mod command_line;
 mod programs;
 mod refused;
 mod shown;
+#[cfg(unix)]
+#[path = "../tool_path/mod.rs"]
+mod tool_path;
 
 const WEAVON: &str = env!("CARGO_BIN_EXE_weavon");
 
@@ -477,7 +480,7 @@ fn concurrent_weavon_trust_runs_keep_each_record() {
 }
 
 #[cfg(unix)]
-const SHELL_AND_LUA: &str = "#!/bin/sh\n--[[\nexec cat\n]]\nlocal h = require 'helper'\nfunction Str(el) return pandoc.Str(h.val) end\n";
+const SHELL_AND_LUA: &str = "--[[\nexec cat\n]]\nlocal h = require 'helper'\nfunction Str(el) return pandoc.Str(h.val) end\n";
 
 #[cfg(unix)]
 #[test]
@@ -488,7 +491,7 @@ fn a_filter_with_type_json_runs_as_a_json_filter() {
         "p/weavon.yaml",
         "to: plain\nfilters:\n  - path: f.lua\n    type: json\n",
     );
-    work.write("p/f.lua", SHELL_AND_LUA);
+    work.write("p/f.lua", &tool_path::sh_script(SHELL_AND_LUA));
     std::fs::set_permissions(work.path("p/f.lua"), std::fs::Permissions::from_mode(0o755))
         .expect("the filter is executable");
     work.write("p/helper.lua", "return { val = 'LUA' }\n");
@@ -563,7 +566,7 @@ fn mode(path: &std::path::Path) -> u32 {
 fn records_are_private_to_the_user_and_others_cannot_write_them() {
     use std::os::unix::fs::PermissionsExt;
     let work = Work::project("modes");
-    let output = Command::new("/bin/sh")
+    let output = Command::new("sh")
         .arg("-c")
         .arg(format!("umask 0000; exec '{WEAVON}' trust"))
         .current_dir(work.path("p"))

@@ -187,6 +187,7 @@ fn many_hidden_columns_stay_logarithmic() {
     );
 }
 
+#[cfg(any(feature = "format-html", feature = "format-office"))]
 fn column_name(mut index: usize) -> String {
     let mut name = Vec::new();
     loop {

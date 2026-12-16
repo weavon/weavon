@@ -49,7 +49,10 @@ pub(super) fn node_size(node: &Node) -> (f64, f64) {
     let (width, height) = label_size(&lines);
     let (width, height) = (width.max(24.0), height.max(LINE_HEIGHT));
     let (width, height) = match node.shape {
-        Shape::Box | Shape::Rounded | Shape::Plain => (width + 28.0, height + 18.0),
+        Shape::Box | Shape::Rounded | Shape::Plain | Shape::Asymmetric => {
+            (width + 28.0, height + 18.0)
+        }
+        Shape::Hexagon | Shape::Parallelogram | Shape::Subroutine => (width + 36.0, height + 18.0),
         Shape::Stadium => (width + 40.0, height + 18.0),
         Shape::Database => (width + 28.0, height + 30.0),
         Shape::Diamond => (width * 1.5 + 30.0, height * 1.5 + 28.0),
