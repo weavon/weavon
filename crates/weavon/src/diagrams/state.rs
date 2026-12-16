@@ -2,10 +2,12 @@
 //!
 //! Supports start/end pseudo-states (`[*]`), state labels (`state "Desc" as s1`),
 //! multi-line state descriptions (`s1 : detail`), transitions with event labels
-//! (`A --> B : event`), self-transitions, `direction TB|BT|LR|RL`, and nested
-//! composite states (`state Composite { ... }`).
+//! (`A --> B : event`), self-transitions, `direction TB|BT|LR|RL`, nested
+//! composite states (`state Composite { ... }`), `<<choice>>`, `<<fork>>` and
+//! `<<join>>` pseudo-states, notes beside a state, and concurrent regions (`--`).
 
 use std::collections::HashMap;
+use std::ops::Range;
 
 use super::graph::{
     BoxLayout, Direction, EdgeLabel, Limits, MAX_GROUP_DEPTH, MAX_GROUPS, check_label,
@@ -25,6 +27,8 @@ const DESC_ROW_H: f64 = 18.0;
 const START_R: f64 = 8.0;
 const END_OUTER_R: f64 = 10.0;
 const END_INNER_R: f64 = 6.0;
+/// The space between two concurrent regions. The divider is in its middle.
+const REGION_GAP: f64 = COMP_PAD * 2.0;
 
 #[derive(Debug, Clone)]
 enum NodeKind {
@@ -65,6 +69,14 @@ enum NoteSide {
     Right,
 }
 
+/// A note block that is open until its `end note` line.
+enum NoteBlock {
+    /// Each line joins the text of a note beside a state.
+    Beside(usize, StateNote),
+    /// A note with no place beside a state, such as `note over A`.
+    Skipped,
+}
+
 #[derive(Debug, Clone)]
 struct StateScope {
     direction: Direction,
@@ -75,7 +87,7 @@ struct StateScope {
     end_node: Option<usize>,
     /// Notes beside a state, in source order.
     notes: Vec<StateNote>,
-    /// The node count at each `--` concurrent-region divider.
+    /// The first node of each concurrent region after the first region.
     dividers: Vec<usize>,
 }
 
@@ -92,13 +104,27 @@ impl StateScope {
             dividers: Vec::new(),
         }
     }
+
+    /// The node ranges of the concurrent regions that have nodes.
+    fn regions(&self) -> Vec<Range<usize>> {
+        let mut start = 0;
+        let ends = self.dividers.iter().copied().chain([self.nodes.len()]);
+        ends.filter_map(|end| {
+            let region = start..end;
+            start = end;
+            (!region.is_empty()).then_some(region)
+        })
+        .collect()
+    }
 }
 
 struct StateDiagram {
     title: Option<String>,
     scopes: Vec<StateScope>,
     total_nodes: usize,
+    /// The transitions and the notes, which count against the edge limit.
     total_edges: usize,
+    total_dividers: usize,
     limits: Limits,
 }
 
@@ -109,6 +135,7 @@ impl StateDiagram {
             scopes: vec![StateScope::new(Direction::TopBottom)],
             total_nodes: 0,
             total_edges: 0,
+            total_dividers: 0,
             limits,
         }
     }
@@ -175,6 +202,7 @@ impl StateDiagram {
     }
 
     /// Makes the node `id` of the pseudo-state kind, and returns its index.
+    /// A composite state keeps its kind, so its child states stay drawn.
     fn ensure_pseudo(
         &mut self,
         scope_idx: usize,
@@ -188,7 +216,9 @@ impl StateDiagram {
         if let Some(scope) = self.scopes.get_mut(scope_idx)
             && let Some(&idx) = scope.ids.get(key)
         {
-            if let Some(node) = scope.nodes.get_mut(idx) {
+            if let Some(node) = scope.nodes.get_mut(idx)
+                && !matches!(node, NodeKind::Composite { .. })
+            {
                 *node = kind;
             }
             return Ok(idx);
@@ -306,18 +336,56 @@ impl StateDiagram {
         Ok(new_scope_idx)
     }
 
-    fn push_edge(&mut self, scope_idx: usize, edge: StateEdge) -> crate::StrResult<()> {
+    fn count_edge(&mut self) -> crate::StrResult<()> {
         if self.total_edges >= self.limits.max_edges {
             return Err(format!(
-                "the diagram has more than {} transitions (the edge limit)",
+                "the diagram has more than {} transitions and notes (the edge limit)",
                 self.limits.max_edges
             )
             .into());
         }
         self.total_edges += 1;
+        Ok(())
+    }
+
+    fn push_edge(&mut self, scope_idx: usize, edge: StateEdge) -> crate::StrResult<()> {
+        self.count_edge()?;
         if let Some(scope) = self.scopes.get_mut(scope_idx) {
             scope.edges.push(edge);
         }
+        Ok(())
+    }
+
+    fn push_note(&mut self, scope_idx: usize, note: StateNote) -> crate::StrResult<()> {
+        check_label(&note.text)?;
+        self.count_edge()?;
+        if let Some(scope) = self.scopes.get_mut(scope_idx) {
+            scope.notes.push(note);
+        }
+        Ok(())
+    }
+
+    /// Starts a new concurrent region at a `--` line. A region with no new
+    /// state adds no divider.
+    fn divide(&mut self, scope_idx: usize) -> crate::StrResult<()> {
+        let Some(scope) = self.scopes.get_mut(scope_idx) else {
+            return Ok(());
+        };
+        let at = scope.nodes.len();
+        if at == scope.dividers.last().copied().unwrap_or(0) {
+            return Ok(());
+        }
+        if self.total_dividers >= MAX_GROUPS {
+            return Err(format!(
+                "the diagram has more than {MAX_GROUPS} concurrent region dividers (the group limit)"
+            )
+            .into());
+        }
+        self.total_dividers += 1;
+        scope.dividers.push(at);
+        // Each region has its own `[*]` start and end states.
+        scope.start_node = None;
+        scope.end_node = None;
         Ok(())
     }
 }
@@ -386,7 +454,7 @@ pub(crate) fn render_state(
 fn parse_state_body(body: &[(usize, &str)], limits: Limits) -> crate::StrResult<StateDiagram> {
     let mut diagram = StateDiagram::new(limits);
     let mut stack: Vec<usize> = vec![0];
-    let mut pending_note: Option<(usize, StateNote)> = None;
+    let mut note_block: Option<NoteBlock> = None;
 
     for &(line_number, raw_line) in body {
         let line = strip_comment(raw_line).trim();
@@ -395,15 +463,12 @@ fn parse_state_body(body: &[(usize, &str)], limits: Limits) -> crate::StrResult<
         }
         let fail = |msg: crate::StrErr| msg.at_line(line_number);
 
-        if pending_note.is_some() {
+        if let Some(block) = note_block.as_mut() {
             if is_end_note(line) {
-                if let Some((scope_idx, note)) = pending_note.take() {
-                    check_label(&note.text)?;
-                    if let Some(scope) = diagram.scopes.get_mut(scope_idx) {
-                        scope.notes.push(note);
-                    }
+                if let Some(NoteBlock::Beside(scope_idx, note)) = note_block.take() {
+                    diagram.push_note(scope_idx, note).map_err(fail)?;
                 }
-            } else if let Some((_, note)) = pending_note.as_mut() {
+            } else if let NoteBlock::Beside(_, note) = block {
                 if !note.text.is_empty() {
                     note.text.push(' ');
                 }
@@ -421,9 +486,9 @@ fn parse_state_body(body: &[(usize, &str)], limits: Limits) -> crate::StrResult<
         }
         let current_scope = *stack.last().unwrap_or(&0);
         if line == "--" {
-            // Concurrent region divider inside a composite state.
-            if let Some(scope) = diagram.scopes.get_mut(current_scope) {
-                scope.dividers.push(scope.nodes.len());
+            // Concurrent regions are a part of a composite state only.
+            if stack.len() > 1 {
+                diagram.divide(current_scope).map_err(fail)?;
             }
             continue;
         }
@@ -458,6 +523,9 @@ fn parse_state_body(body: &[(usize, &str)], limits: Limits) -> crate::StrResult<
                     None => (rest, None),
                 };
                 let Some((side, name)) = parse_note_place(place) else {
+                    if text.is_none() {
+                        note_block = Some(NoteBlock::Skipped);
+                    }
                     continue;
                 };
                 let target = diagram
@@ -469,13 +537,8 @@ fn parse_state_body(body: &[(usize, &str)], limits: Limits) -> crate::StrResult<
                     text: text.unwrap_or("").to_owned(),
                 };
                 match text {
-                    Some(_) => {
-                        check_label(&note.text)?;
-                        if let Some(scope) = diagram.scopes.get_mut(current_scope) {
-                            scope.notes.push(note);
-                        }
-                    }
-                    None => pending_note = Some((current_scope, note)),
+                    Some(_) => diagram.push_note(current_scope, note).map_err(fail)?,
+                    None => note_block = Some(NoteBlock::Beside(current_scope, note)),
                 }
                 continue;
             }
@@ -604,7 +667,7 @@ fn parse_state_body(body: &[(usize, &str)], limits: Limits) -> crate::StrResult<
         ));
     }
 
-    if pending_note.is_some() {
+    if note_block.is_some() {
         return Err("a note block has no closing 'end note'".into());
     }
     if stack.len() > 1 {
@@ -621,6 +684,9 @@ struct ScopeLayout {
     layout: BoxLayout,
     width: f64,
     height: f64,
+    /// The position of each region divider across the flow: an x for a
+    /// vertical flow and a y for a horizontal flow.
+    dividers: Vec<f64>,
 }
 
 fn compute_scope_layout(
@@ -636,16 +702,62 @@ fn compute_scope_layout(
         .iter()
         .map(|node| measure_node(node, children))
         .collect();
-    let edge_pairs: Vec<(usize, usize)> = scope.edges.iter().map(|e| (e.from, e.to)).collect();
     let has_labels = scope.edges.iter().any(|e| e.label.is_some());
-    let layout = compute_layout(
-        scope.direction,
-        &sizes,
-        &edge_pairs,
-        &[],
-        has_labels,
-        diagram.limits,
-    )?;
+    let mut layout = BoxLayout {
+        node_center: vec![(0.0, 0.0); sizes.len()],
+        edge_middle: vec![Vec::new(); scope.edges.len()],
+        group_boxes: Vec::new(),
+        group_order: Vec::new(),
+        bounds: (0.0, 0.0, 0.0, 0.0),
+    };
+    let mut placed: Option<Bounds> = None;
+    let mut dividers = Vec::new();
+    // Each region has a layout of its own. A transition between two regions
+    // is a straight line.
+    for region in scope.regions() {
+        let (inside, pairs): (Vec<usize>, Vec<(usize, usize)>) = scope
+            .edges
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| region.contains(&e.from) && region.contains(&e.to))
+            .map(|(i, e)| (i, (e.from - region.start, e.to - region.start)))
+            .unzip();
+        let part = compute_layout(
+            scope.direction,
+            sizes.get(region.clone()).unwrap_or_default(),
+            &pairs,
+            &[],
+            has_labels,
+            diagram.limits,
+        )?;
+        let extent = part
+            .edge_middle
+            .iter()
+            .flatten()
+            .fold(part.bounds, |all, &(x, y)| union(all, (x, y, x, y)));
+        let (dx, dy) = match placed {
+            None => (0.0, 0.0),
+            Some(placed) => {
+                let (divider, shift) = next_region(scope.direction, placed, extent);
+                dividers.push(divider);
+                shift
+            }
+        };
+        for (node, &(x, y)) in region.zip(&part.node_center) {
+            if let Some(center) = layout.node_center.get_mut(node) {
+                *center = (x + dx, y + dy);
+            }
+        }
+        for (&edge, middle) in inside.iter().zip(part.edge_middle) {
+            if let Some(slot) = layout.edge_middle.get_mut(edge) {
+                *slot = middle.into_iter().map(|(x, y)| (x + dx, y + dy)).collect();
+            }
+        }
+        let (x0, y0, x1, y1) = extent;
+        let moved = (x0 + dx, y0 + dy, x1 + dx, y1 + dy);
+        placed = Some(placed.map_or(moved, |all| union(all, moved)));
+    }
+    layout.bounds = placed.unwrap_or_default();
     let (min_x, min_y, max_x, max_y) = layout.bounds;
     let width = (max_x - min_x).max(0.0);
     let height = (max_y - min_y).max(0.0);
@@ -654,7 +766,30 @@ fn compute_scope_layout(
         layout,
         width,
         height,
+        dividers,
     })
+}
+
+type Bounds = (f64, f64, f64, f64);
+
+fn union(a: Bounds, b: Bounds) -> Bounds {
+    (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3))
+}
+
+/// Places the next concurrent region after the placed regions, across the
+/// flow, with its first rank in line with theirs. Returns the position of the
+/// divider across the flow and the shift of the region.
+fn next_region(direction: Direction, placed: Bounds, region: Bounds) -> (f64, (f64, f64)) {
+    let (px0, py0, px1, py1) = placed;
+    let (x0, y0, x1, y1) = region;
+    let after_x = px1 + REGION_GAP - x0;
+    let after_y = py1 + REGION_GAP - y0;
+    match direction {
+        Direction::TopBottom => (px1 + REGION_GAP / 2.0, (after_x, py0 - y0)),
+        Direction::BottomTop => (px1 + REGION_GAP / 2.0, (after_x, py1 - y1)),
+        Direction::LeftRight => (py1 + REGION_GAP / 2.0, (px0 - x0, after_y)),
+        Direction::RightLeft => (py1 + REGION_GAP / 2.0, (px1 - x1, after_y)),
+    }
 }
 
 fn measure_node(node: &NodeKind, children: &[Option<ScopeLayout>]) -> (f64, f64) {
@@ -712,31 +847,6 @@ fn draw_scope(
         return;
     };
     let shift = |(x, y): (f64, f64)| (x + offset.0, y + offset.1);
-
-    // Concurrent region dividers, between the two regions.
-    for &at in &scope.dividers {
-        let bottom = sl
-            .layout
-            .node_center
-            .iter()
-            .take(at)
-            .zip(&sl.sizes)
-            .map(|(&(_, y), &(_, h))| y + h / 2.0)
-            .fold(f64::NEG_INFINITY, f64::max);
-        let top = sl
-            .layout
-            .node_center
-            .iter()
-            .skip(at)
-            .zip(sl.sizes.iter().skip(at))
-            .map(|(&(_, y), &(_, h))| y - h / 2.0)
-            .fold(f64::INFINITY, f64::min);
-        if bottom.is_finite() && top.is_finite() {
-            let (x0, y) = shift((sl.layout.bounds.0, (bottom + top) / 2.0));
-            let (x1, _) = shift((sl.layout.bounds.2, 0.0));
-            svg.line_styled((x0, y), (x1, y), theme.grid_axis, true);
-        }
-    }
 
     // Draw nodes (composite boxes drawn first, then their children inside).
     for ((node, &center), &(w, h)) in scope
@@ -819,10 +929,22 @@ fn draw_scope(
                     Anchor::Middle,
                     true,
                 );
-                if let Some(child_sl) = layouts.get(*child).and_then(Option::as_ref) {
+                if let (Some(child_sl), Some(child_scope)) = (
+                    layouts.get(*child).and_then(Option::as_ref),
+                    diagram.scopes.get(*child),
+                ) {
                     let (cmin_x, cmin_y, _, _) = child_sl.layout.bounds;
                     let inner_x = left + (w - child_sl.width) / 2.0 - cmin_x;
                     let inner_y = top + COMP_HEADER_H + COMP_PAD - cmin_y;
+                    // Each divider goes from border to border of the box.
+                    for &at in &child_sl.dividers {
+                        let (from, to) = if child_scope.direction.horizontal() {
+                            ((left, at + inner_y), (left + w, at + inner_y))
+                        } else {
+                            ((at + inner_x, top + COMP_HEADER_H), (at + inner_x, top + h))
+                        };
+                        svg.line_styled(from, to, theme.grid_axis, true);
+                    }
                     draw_scope(
                         diagram,
                         *child,
