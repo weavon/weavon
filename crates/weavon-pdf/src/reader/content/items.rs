@@ -233,7 +233,7 @@ impl ShownGlyphs {
     pub(super) fn push(
         &mut self,
         geometry: &mut Geometry,
-        code: u32,
+        glyph_id: u32,
         text_range: Range<usize>,
         (x, width, advance): (f64, f64, f64),
     ) -> bool {
@@ -257,7 +257,7 @@ impl ShownGlyphs {
             return false;
         }
         self.glyphs
-            .push(Glyph::new(code, start..end, origin, advance, bbox));
+            .push(Glyph::new(glyph_id, start..end, origin, advance, bbox));
         true
     }
 }

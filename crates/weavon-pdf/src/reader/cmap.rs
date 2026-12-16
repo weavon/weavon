@@ -30,6 +30,9 @@ const MAX_CMAP_OPERANDS: usize = 3 * MAX_CMAP_ENTRIES;
 const MAX_CMAP_DESTINATION: usize = 64;
 /// The largest number of bytes of text that one CMap keeps.
 const MAX_CMAP_TEXT_PER_CMAP: usize = 1 << 20;
+/// The number of CIDs, which is the largest number of entries of a
+/// `/CIDToGIDMap`.
+const CIDS: usize = 1 << 16;
 
 /// A byte range of a codespace: the code length and the lowest and
 /// highest code.
@@ -146,6 +149,9 @@ pub(crate) struct Font {
     simple: Vec<Option<String>>,
     /// The code spaces of a composite font.
     codespaces: Vec<Codespace>,
+    /// The glyph id of each CID of a TrueType CID font with a
+    /// `/CIDToGIDMap` stream. `None` when the glyph id is the CID.
+    cid_to_gid: Option<Vec<u16>>,
     widths: Widths,
     /// The size of one width unit in text space: 1/1000, or the
     /// `/FontMatrix` scale of a Type 3 font.
@@ -181,6 +187,7 @@ impl Font {
             identity_unicode: false,
             simple: simple_table(BaseEncoding::WinAnsi, &[]),
             codespaces: Vec::new(),
+            cid_to_gid: None,
             widths: Widths::Standard(StandardFont::REGULAR),
             scale: 0.001,
             bold: false,
@@ -259,6 +266,7 @@ impl Font {
             identity_unicode,
             simple: Vec::new(),
             codespaces: Vec::new(),
+            cid_to_gid: None,
             widths: Widths::Fixed(0.5),
             scale: 0.001,
             bold,
@@ -299,6 +307,17 @@ impl Font {
                 .unwrap_or(1000.0);
             let widths = composite_widths(document, metrics_dict)?;
             font.widths = Widths::Composite { default, widths };
+            if metrics_dict.get("Subtype").and_then(Object::as_name) == Some("CIDFontType2")
+                && let Object::Stream(map) = document.lookup(metrics_dict, "CIDToGIDMap")?
+                && let Ok(map) = document.decode_stream(&map)?
+            {
+                font.cid_to_gid = Some(
+                    map.chunks_exact(2)
+                        .take(CIDS)
+                        .map(|pair| pair.try_into().map_or(0, u16::from_be_bytes))
+                        .collect(),
+                );
+            }
         } else {
             font.simple = simple_encoding(document, dict, subtype, &name)?;
             if subtype == "Type3"
@@ -352,6 +371,20 @@ impl Font {
             }) {
                 break;
             }
+        }
+    }
+
+    /// The glyph id of a code. The reader takes the code of a composite font
+    /// as its CID, and a TrueType CID font maps the CID through its
+    /// `/CIDToGIDMap` (ISO 32000-1, Table 117). A CID past the map is
+    /// glyph 0. A simple font gives the code.
+    pub(crate) fn glyph_id(&self, code: u32) -> u32 {
+        match &self.cid_to_gid {
+            Some(map) => usize::try_from(code)
+                .ok()
+                .and_then(|cid| map.get(cid))
+                .map_or(0, |&gid| u32::from(gid)),
+            None => code,
         }
     }
 

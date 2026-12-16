@@ -99,7 +99,8 @@ impl Interpreter<'_, '_> {
             let step = (glyph.width * size + char_spacing + spacing) * scale;
             if let (Some(shown), Some(geometry)) = (&mut shown, geometry.as_mut()) {
                 let extent = (advance, glyph.width * size * scale, step);
-                if !shown.push(geometry, glyph.code, from..text.len(), extent) {
+                let glyph_id = font.glyph_id(glyph.code);
+                if !shown.push(geometry, glyph_id, from..text.len(), extent) {
                     text.truncate(from);
                     full_page = true;
                     return false;
