@@ -495,6 +495,15 @@ para: [i:[b:LOUD]]"
 }
 
 #[test]
+fn screenplay_styles_give_superscript_and_subscript() {
+    let paragraph = "<Paragraph Type=\"Action\"><Text>E = mc</Text><Text Style=\"Superscript\">2</Text><Text> and H</Text><Text Style=\"Subscript\">2</Text><Text>O</Text></Paragraph>";
+    assert_eq!(
+        convert(fdx_of(paragraph, "").as_bytes()),
+        "para: E = mc[sup:2] and H[sub:2]O"
+    );
+}
+
+#[test]
 fn index_numbers_past_32_bits_are_malformed() {
     let position = kf8_book_with(|skeletons, _| skeletons[0].numbers[1] |= 1 << 32);
     assert_eq!(status(&position), MALFORMED);
