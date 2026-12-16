@@ -16,6 +16,8 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+mod tool_path;
+
 const WEAVON: &str = env!("CARGO_BIN_EXE_weavon");
 const EXAMPLE: &str = "weavon notes.md -o notes.html";
 const HELP: &str = "weavon help convert";
@@ -46,7 +48,7 @@ impl Work {
         use std::os::unix::fs::PermissionsExt;
         let path = self.write(
             "slow.sh",
-            &format!("#!/bin/sh\nsleep {seconds}\nexec cat\n"),
+            &tool_path::sh_script(&format!("sleep {seconds}\nexec cat\n")),
         );
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
         path

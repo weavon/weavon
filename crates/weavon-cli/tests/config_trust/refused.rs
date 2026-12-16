@@ -40,18 +40,18 @@ fn project(work: &Work, filter: &str, mode: u32, change: Change) {
         write_mode(
             work,
             &format!("tools/{interpreter}"),
-            &format!(
-                "#!/bin/sh\n: > '{}'\ncat\n",
+            &crate::tool_path::sh_script(&format!(
+                ": > '{}'\ncat\n",
                 work.path("INTERPRETER-RAN").display()
-            ),
+            )),
             0o755,
         );
     }
     let starts_in_the_shell = !filter.contains('.');
     let first_line = if starts_in_the_shell {
-        ""
+        String::new()
     } else {
-        "#!/bin/sh\n"
+        crate::tool_path::sh_script("")
     };
     let script = format!(
         "{first_line}: > '{}'\ncat\n",
@@ -65,7 +65,7 @@ fn project(work: &Work, filter: &str, mode: u32, change: Change) {
             write_mode(
                 work,
                 "p/first.sh",
-                &format!("#!/bin/sh\ncat changed > {filter}\ncat\n"),
+                &crate::tool_path::sh_script(&format!("cat changed > {filter}\ncat\n")),
                 0o755,
             );
             format!("filters: [./first.sh, ./{filter}]\nto: plain\n")

@@ -544,37 +544,39 @@ fn resolve(val: &Val, docs: &mut Vec<Doc>, budget: &mut RenderBudget) -> Option<
 }
 
 pub(crate) fn render(node: &Node, ctx: &Context) -> Doc {
-    render_with_budget(node, ctx, None, None).unwrap_or_default()
+    render_with_budget(node, ctx, None, &mut || false).unwrap_or_default()
 }
 
 pub(crate) fn render_with_budget(
     node: &Node,
     ctx: &Context,
     remaining: Option<usize>,
-    deadline: Option<std::time::Instant>,
+    stop: &mut dyn FnMut() -> bool,
 ) -> Option<Doc> {
     let mut budget = RenderBudget {
         remaining,
-        deadline,
+        stop,
         steps: 0,
     };
     render_node(node, &Scope::Root(ctx), &mut 0, &mut budget)
 }
 
-struct RenderBudget {
+pub(crate) fn passed(deadline: Option<std::time::Instant>) -> impl FnMut() -> bool {
+    move || deadline.is_some_and(|deadline| std::time::Instant::now() >= deadline)
+}
+
+struct RenderBudget<'a> {
     remaining: Option<usize>,
-    deadline: Option<std::time::Instant>,
+    stop: &'a mut dyn FnMut() -> bool,
     steps: usize,
 }
 
-impl RenderBudget {
+impl RenderBudget<'_> {
     fn charge(&mut self, bytes: usize) -> Option<()> {
-        if let Some(deadline) = self.deadline {
-            if self.steps.is_multiple_of(256) && std::time::Instant::now() >= deadline {
-                return None;
-            }
-            self.steps = self.steps.wrapping_add(1);
+        if self.steps.is_multiple_of(256) && (self.stop)() {
+            return None;
         }
+        self.steps = self.steps.wrapping_add(1);
         if let Some(remaining) = &mut self.remaining {
             *remaining = remaining.checked_sub(bytes)?;
         }

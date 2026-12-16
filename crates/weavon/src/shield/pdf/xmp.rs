@@ -36,8 +36,8 @@ pub(super) fn text(sink: &Sink<'_>, xml: &str) -> String {
                     }
                 }
             }
-            for comment in xml_comments(xml) {
-                out.push_str(comment);
+            for rest in xml.split("<!--").skip(1) {
+                out.push_str(rest.split_once("-->").map_or(rest, |(comment, _)| comment));
                 out.push('\n');
             }
             return out;
@@ -45,12 +45,6 @@ pub(super) fn text(sink: &Sink<'_>, xml: &str) -> String {
     }
     let _ = sink;
     xml_text(xml)
-}
-
-fn xml_comments(xml: &str) -> impl Iterator<Item = &str> {
-    xml.split("<!--")
-        .skip(1)
-        .map(|rest| rest.split_once("-->").map_or(rest, |(comment, _)| comment))
 }
 
 /// Returns the text between tags, the quoted attribute values except

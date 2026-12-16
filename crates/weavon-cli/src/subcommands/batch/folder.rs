@@ -213,6 +213,11 @@ fn refuse_single_output_options(settings: &Settings) -> Result<()> {
             "weavon: --loss-report-file needs one output file, not --output-dir. Use --loss-report to write the report of each file to standard error.",
         ));
     }
+    if settings.native.depfile.is_some() {
+        return Err(crate::opt_err(
+            "weavon: --depfile needs one conversion, not --output-dir.",
+        ));
+    }
     if settings.native.max_memory.is_some() {
         return Err(crate::opt_err(
             "weavon: --max-memory needs one output file, not --output-dir.",
@@ -221,6 +226,11 @@ fn refuse_single_output_options(settings: &Settings) -> Result<()> {
     if !settings.native.outputs.is_empty() {
         return Err(crate::opt_err(
             "weavon: more than one -o needs output files, not --output-dir.",
+        ));
+    }
+    if settings.native.envelope {
+        return Err(crate::opt_err(
+            "weavon: --envelope needs -o or standard output, not --output-dir.",
         ));
     }
     Ok(())

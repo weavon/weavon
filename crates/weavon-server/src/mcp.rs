@@ -23,6 +23,7 @@ use crate::worker::Isolation;
 use tools::{Tool, ToolError};
 mod child;
 mod document;
+mod edit;
 mod handlers;
 mod tools;
 mod transport;
@@ -50,7 +51,8 @@ pub struct McpConfig {
     /// The folder that file paths of tool calls must be in. `None` is
     /// sandbox mode: tools take only inline input.
     pub root: Option<PathBuf>,
-    /// Permits writes in the root (the citation lockfile).
+    /// Permits the `edit` tool to write files in the root, and
+    /// `resolve_citations` to write the citation lockfile.
     pub allow_write: bool,
     /// Permits fetches from the citation services.
     pub allow_network: bool,
@@ -534,7 +536,7 @@ mod tests {
     }
 
     #[test]
-    fn initializes_and_lists_eight_tools() {
+    fn initializes_and_lists_six_tools() {
         let server = McpServer::new(McpConfig::default()).unwrap();
         let init = server
             .handle(br#"{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-03-26"}}"#)
@@ -548,7 +550,7 @@ mod tests {
         let list = server
             .handle(br#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#)
             .unwrap();
-        assert_eq!(list.matches(r#""inputSchema""#).count(), 8);
+        assert_eq!(list.matches(r#""inputSchema""#).count(), 6);
         assert!(
             server
                 .handle(br#"{"jsonrpc":"2.0","id":3,"method":"nope"}"#)

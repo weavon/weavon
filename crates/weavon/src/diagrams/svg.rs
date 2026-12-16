@@ -249,6 +249,8 @@ pub(crate) enum Marker {
     Open,
     /// A cross (`rd-{ids}-cross`).
     Cross,
+    /// A hollow circle (`rd-{ids}-circle`).
+    Circle,
     /// A hollow inheritance triangle (`rd-{ids}-inherit`).
     HollowTriangle,
     /// A filled composition diamond (`rd-{ids}-compose`).
@@ -266,13 +268,14 @@ pub(crate) enum Marker {
 }
 
 impl Marker {
-    const COUNT: usize = 10;
+    const COUNT: usize = 11;
 
     fn name(self) -> &'static str {
         match self {
             Marker::Arrow => "arrow",
             Marker::Open => "arrow-open",
             Marker::Cross => "cross",
+            Marker::Circle => "circle",
             Marker::HollowTriangle => "inherit",
             Marker::FilledDiamond => "compose",
             Marker::HollowDiamond => "agg",
@@ -675,6 +678,7 @@ impl Svg {
                 Marker::Arrow,
                 Marker::Open,
                 Marker::Cross,
+                Marker::Circle,
                 Marker::HollowTriangle,
                 Marker::FilledDiamond,
                 Marker::HollowDiamond,
@@ -737,6 +741,16 @@ fn marker_body(marker: Marker, theme: Theme) -> String {
                 "viewBox=\"0 0 10 10\" refX=\"5\" refY=\"5\" markerWidth=\"8\" markerHeight=\"8\" orient=\"auto\"><path d=\"M0 0 L10 10 M10 0 L0 10\" stroke=\"",
                 ink,
                 "\" stroke-width=\"2\"/>",
+            ],
+        ),
+        Marker::Circle => push_parts(
+            &mut out,
+            &[
+                "viewBox=\"0 0 10 10\" refX=\"5\" refY=\"5\" markerWidth=\"8\" markerHeight=\"8\" orient=\"auto\"><circle cx=\"5\" cy=\"5\" r=\"4\" fill=\"",
+                background,
+                "\" stroke=\"",
+                ink,
+                "\" stroke-width=\"1.5\"/>",
             ],
         ),
         Marker::HollowTriangle => push_parts(

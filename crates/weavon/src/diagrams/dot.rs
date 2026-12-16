@@ -6,7 +6,7 @@
 //! `cluster` becomes a group.
 
 use super::graph::{Direction, Edge, Graph, Limits, Shape};
-use super::svg::Stroke;
+use super::svg::{Marker, Stroke};
 
 /// The largest nesting depth of subgraphs.
 const MAX_DEPTH: usize = 32;
@@ -349,17 +349,18 @@ impl Parser {
         let attributes = self.attributes()?;
         let mut label = None;
         let mut stroke = defaults.edge_style.unwrap_or_default();
-        let (mut head, mut tail) = (self.directed, false);
+        let mut head = self.directed.then_some(Marker::Arrow);
+        let mut tail = None;
         for (key, value) in &attributes {
             match key.as_str() {
                 "label" | "xlabel" => label = Some(value.clone()),
                 "style" => stroke = edge_style(value),
                 "dir" => {
                     (head, tail) = match value.as_str() {
-                        "back" => (false, true),
-                        "both" => (true, true),
-                        "none" => (false, false),
-                        _ => (true, false),
+                        "back" => (None, Some(Marker::Arrow)),
+                        "both" => (Some(Marker::Arrow), Some(Marker::Arrow)),
+                        "none" => (None, None),
+                        _ => (Some(Marker::Arrow), None),
                     }
                 }
                 _ => {}

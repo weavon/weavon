@@ -7,7 +7,7 @@
 
 use super::error::ParseError;
 use super::graph::{Direction, Edge, Graph, Limits, Shape};
-use super::svg::Stroke;
+use super::svg::{Marker, Stroke};
 
 /// Statements that the parser skips.
 const SKIPPED: &str = "classDef class style linkStyle click accTitle accDescr direction";
@@ -154,14 +154,14 @@ const SHAPES: &[([u8; 2], [u8; 2], u8, Shape)] = &[
     (*b"([", *b"])", 2, Shape::Stadium),
     (*b"[(", *b")]", 2, Shape::Database),
     (*b"((", *b"))", 2, Shape::Circle),
-    (*b"[[", *b"]]", 2, Shape::Box),
-    (*b"{{", *b"}}", 2, Shape::Diamond),
-    (*b"[/", *b"/]", 2, Shape::Box),
-    (*b"[\\", *b"\\]", 2, Shape::Box),
+    (*b"[[", *b"]]", 2, Shape::Subroutine),
+    (*b"{{", *b"}}", 2, Shape::Hexagon),
+    (*b"[/", *b"/]", 2, Shape::Parallelogram),
+    (*b"[\\", *b"\\]", 2, Shape::Parallelogram),
     (*b"[ ", *b"] ", 1, Shape::Box),
     (*b"( ", *b") ", 1, Shape::Rounded),
     (*b"{ ", *b"} ", 1, Shape::Diamond),
-    (*b"> ", *b"] ", 1, Shape::Box),
+    (*b"> ", *b"] ", 1, Shape::Asymmetric),
 ];
 
 /// Reads one node reference and returns its index.
@@ -289,8 +289,8 @@ fn unescape_entities(text: &str) -> String {
 /// One link between two node lists.
 struct Link {
     stroke: Stroke,
-    head: bool,
-    tail: bool,
+    head: Option<Marker>,
+    tail: Option<Marker>,
     label: Option<String>,
 }
 
@@ -299,7 +299,7 @@ struct Link {
 fn parse_link(cursor: &mut Cursor) -> crate::StrResult<Option<Link>> {
     cursor.skip_space();
     let start = cursor.at;
-    let tail = cursor.eat("<");
+    let tail = cursor.eat("<").then_some(Marker::Arrow);
     let rest = cursor.rest();
     let run = rest
         .find(|c: char| !matches!(c, '-' | '.' | '='))
@@ -314,7 +314,7 @@ fn parse_link(cursor: &mut Cursor) -> crate::StrResult<Option<Link>> {
     let mut body = first.to_owned();
     // `-- text -->`, `== text ==>` and `-. text .->`.
     let opens_text = matches!(first, "--" | "==" | "-.") && cursor.rest().starts_with(' ');
-    let mut head = false;
+    let mut head = None;
     if opens_text && !cursor.rest().trim_start().starts_with(['>', '|']) {
         let closers: &[&str] = match first {
             "==" => &["==>", "==="],
@@ -347,8 +347,15 @@ fn parse_link(cursor: &mut Cursor) -> crate::StrResult<Option<Link>> {
         && rest
             .get(1..)
             .is_some_and(|s| s.starts_with(|c: char| c.is_whitespace() || c == '|'));
-    if rest.starts_with('>') || cross_or_circle {
-        head = true;
+    if rest.starts_with('>') {
+        head = Some(Marker::Arrow);
+        cursor.at += 1;
+    } else if cross_or_circle {
+        head = Some(if rest.starts_with('x') {
+            Marker::Cross
+        } else {
+            Marker::Circle
+        });
         cursor.at += 1;
     }
     let stroke = if body.contains('=') {

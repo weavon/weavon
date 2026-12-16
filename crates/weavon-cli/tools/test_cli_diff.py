@@ -1,5 +1,6 @@
 import importlib
 import os
+import shutil
 import sys
 import tempfile
 import unittest
@@ -62,7 +63,7 @@ class Programs(unittest.TestCase):
             handle.write(data)
         path = os.path.join(self.dir, name)
         with open(path, "w") as handle:
-            handle.write(f'#!/bin/sh\ncat "{blob}"\ncat "{blob}" >&2\ncat "{blob}" > out.bin\n')
+            handle.write(f'#!{shutil.which("sh")}\ncat "{blob}"\ncat "{blob}" >&2\ncat "{blob}" > out.bin\n')
         os.chmod(path, 0o755)
         return path
 

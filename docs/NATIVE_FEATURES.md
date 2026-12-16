@@ -389,6 +389,7 @@ weavon --print-config --profile pdf
 - Conversion settings (`from` or `reader`, `to` or `writer`, `standalone`, `output-file`, `output-dir`, `toc` or `table-of-contents`, `number-sections`, `citeproc`, `pdf-engine`, `columns`, `wrap`, `clean`, `main-content`, `base-url`, `diagnostics`, `filter-api`).
 - Resources and filters (`template`, `css`, `include-in-header`, `csl`, `reference-doc`, `bibliography`, `filters`, `lua-filters`, `metadata`, `variables`).
 - Batch and multi-target book builds (`title`, `author`, `chapters`, `targets`, `search`, `jobs`, `keep-going`, `emit-llms-txt`, `optimize-assets`, `max-image-width`). Each entry in `targets` accepts `output-file`, `preset` (`pdf-preset`), `standard` (`pdf-standard`), `css`, `search`, `template`, `reference-doc`, `toc`, and `number-sections`.
+- The rule levels of `weavon lint` (`lint`, with the map `rules`).
 - Named profiles under `profiles`.
 
 The `compat` key is rejected in `weavon.yaml` because Weavon chooses native or compatibility mode before reading configuration files. Use `--compat` or `WEAVON_COMPAT` instead.
@@ -430,6 +431,7 @@ These settings are pure data:
 - `standalone`, `toc` (or `table-of-contents`), `number-sections`, `citeproc`, `columns`, `wrap`, `diagnostics`, `filter-api`, `jobs`, and `keep-going`.
 - `pdf-engine: embedded`, `pdf-preset`, `pdf-standard`, `pdf-fallback` set to `off` or `document`, and `docx-live-fields`.
 - `chapters`. A book build stops when a chapter is outside the project folder, for example through `..`, an absolute path, or a symbolic link.
+- `lint`, the rule levels of `weavon lint`.
 - `targets`, with the format names and the `preset`, `standard`, `search`, `toc`, and `number-sections` of each target.
 - The book `title` and `author` as plain text, and `search`.
 - The `metadata` keys `lang`, `title`, `author`, `date`, `subtitle`, and `keywords` with a plain value. Plain text is one line. A plain value is plain text, with no `"` for `keywords`, and for `lang` a language tag such as `en-GB`. Each default template puts these values in as escaped text. A value replaces the value of the same key in the document, as `-M` does.
@@ -559,6 +561,95 @@ Weavon refuses these lists of outputs before it reads the input:
 - a defaults file that sets `output-file` after the last `-o`
 
 On macOS and Windows, Weavon treats two names that differ only in case as one file. In native mode, Weavon also refuses a `--log` file that is an output file. Compat mode keeps the rule of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->. The last `-o` is the output.
+
+## A Make rule of the files that a run read with `--depfile`
+
+Give `--depfile=FILE` to write a Make rule to `FILE`. The output files are the targets of the rule. Each file that the run read is a prerequisite. GNU Make, Ninja, and other build tools can then convert the document again when one of these files changes.
+
+```sh
+weavon report.md --bibliography refs.bib --citeproc -o report.html --depfile report.d
+```
+
+After this command, `report.d` contains one line:
+
+```make
+report.html: refs.bib report.md
+```
+
+Add `-include report.d` to your Makefile to use the rule. With more than one `-o`, each output is a target of the same rule.
+
+The rule names only the files that the run read with success. A file that Weavon looked for and did not find is not a prerequisite. The prerequisites include these files:
+
+- the input files, the defaults files, and `weavon.yaml`
+- a template file and its partials
+- the files of `--metadata-file`, `--bibliography`, `--csl`, `--citation-abbreviations`, `-H`, `-B`, `-A`, `--css`, and `--reference-doc`
+- the files of `--epub-cover-image`, `--epub-metadata`, `--epub-embed-font`, `--syntax-definition`, and `--highlight-style`
+- the programs of `--filter`, also when Weavon found them on the `PATH`, the WebAssembly filters, and the scripts of `--lua-filter`
+- a custom Lua reader or writer, the `init.lua` file of the data folder, and a JSON filter that a Lua filter runs
+- a file that a Lua filter reads through Weavon, for example the bibliography of `pandoc.utils.citeproc`
+- the files of `--pdf-prepend` and `--pdf-append`, and a style sheet of `pdf-css`
+- the images, the media, and the files of `x_include`, also when an external PDF engine makes the PDF
+- a font file that a font variable or the metadata names, for example `-V mainfont=fonts/body.ttf` or `mainfont: fonts/body.ttf` in the front matter
+
+Standard input, URLs, the output files, and the dependency file are not prerequisites. The system fonts, the fontconfig files, and the cache of the system font index are also not prerequisites. A drawing that Weavon keeps in the `--diagram-cache` folder is not a prerequisite, but another file in that folder can be one. A temporary file or folder of the run is not a prerequisite, because the run deletes it. With `--sandbox`, the rule names only the files that the sandbox let the run read. The rule also names a symbolic link by its own path, not by the path of its target.
+
+A file in the working folder has a path relative to that folder. Another file has an absolute path. A name that starts with `~` also has an absolute path, because Make reads `~/` as the home folder. Make first removes each `./` at the start of a name, so a name such as `./~/out.html` also has an absolute path. The rule names each file one time, in sorted order. Weavon writes `$` as `$$`, and it writes a backslash before a space, a tab, `#`, and `:`. In a target, Weavon also writes `%` as `\%`, so Make does not read the rule as a pattern rule. Make reads a line that starts with a word such as `-include` or `export` as a directive. So when the first word of the first target has only lowercase letters, with an optional `-` before them, Weavon writes `./` before the target. On Windows, the rule uses `/` as the path separator, and the colon of a drive (`C:/`) stays as it is. GNU Make 3.81 cannot read a name that contains a colon or that ends with a backslash.
+
+Weavon refuses `--depfile` before it reads the input in these cases:
+
+- the run writes to standard output, with no `-o` or with `-o -`
+- the file name is empty or `-`, the file name ends with a path separator, or the file is a folder
+- the dependency file is an input file, an output file, the `--log` file, or the `--loss-report-file` file
+- the command uses `--output-dir`
+
+Make reads these names in another way, so a Make rule cannot hold them:
+
+- an empty name
+- a name with `;`, `=`, `|`, `*`, `?`, `[`, `]`, or an ASCII control character other than a tab, for example a line break, NUL, or a form feed
+- a name that ends with `)`, because Make can read it as the end of an archive member, such as `lib(file)` or `lib(a.o b.o)`
+- a special target, such as `.PHONY`
+- a target with a tab
+
+Weavon refuses an output with such a name before it reads the input. It refuses another file with such a name after the conversion. After the conversion, it also refuses a dependency file that the run read, for example a template. In these cases, Weavon writes no output file and no media file. Each output file and the old dependency file stay as they were.
+
+When the conversion and the rule are ready, Weavon writes each output and the dependency file to a temporary file. Then it writes the media files of `--extract-media` and gives each temporary file its name. The dependency file gets its name last. When the run fails, Weavon does not write the dependency file. Compat mode refuses `--depfile` as an unknown option.
+
+## Untrusted-document envelope with `--envelope`
+
+An AI model that reads a converted document can take text in the document as an instruction. Give `--envelope` to `weavon`, `weavon extract`, or `weavon chunk` to put the text output between two boundary lines. Your prompt can then tell the model that the text between the lines is data, not instructions.
+
+```sh
+weavon report.md -t markdown --envelope
+weavon extract page.html --main-content --envelope
+weavon chunk notes.md --envelope -o chunks.jsonl
+```
+
+The output of the first command has this form:
+
+```text
+<<<WEAVON_UNTRUSTED_DOCUMENT_5116d110ed1db435 source="report.md" sha256="75669758c70da60d3d0bd7ee3b23cc866fbdcbee217f49b3512cbe46bc0efb65" verdict="incomplete" complete=false findings=0>>>
+# Title
+
+Some *text*.
+<<<END_WEAVON_UNTRUSTED_DOCUMENT_5116d110ed1db435>>>
+```
+
+- The boundary token is 16 lowercase hexadecimal digits from the random number generator of the operating system on each platform. When the operating system gives no random bytes, the command stops with exit code 1 and writes no output. Each run gets a new token, so a document cannot contain the close line of its own envelope. When the content contains the token, Weavon uses a different token.
+- `source` is the input as you give it on the command line. With standard input or more than one input, the open line has no `source`. Weavon escapes each quote, `<`, `>`, control character, and invisible character in the name.
+- `sha256` is the SHA-256 digest of the input bytes that Weavon read. With more than one input, it is the digest of the inputs one after the other. With a URL, it is the digest of the response body.
+- `verdict="incomplete"`, `complete=false`, and `findings=0` tell that no scan read the document. The envelope marks the text as untrusted. It does not find or remove hidden instructions.
+- The content between the lines is the normal output of the command, byte for byte. A line end follows the content when the content does not end with one, and a line end follows the close line. The open line and the close line always end with LF (`\n`), also when the content has CRLF line ends.
+
+The envelope is the same for each output format. With `weavon extract --format json`, `weavon extract --format chunks`, and `weavon chunk`, the JSON or JSON Lines output is between the lines. Remove the first line and the last line to get the normal output.
+
+With more than one `-o`, each output gets its own envelope and token. Weavon refuses `--envelope` with exit code 6 (`E_OPTION`), before it reads the input, in these cases:
+
+- the output formats `pdf`, `docx`, `odt`, `epub`, `pptx`, `xlsx`, and `chunkedhtml`, which are not text
+- an output file with the `.pdf` extension, also with `-t html`
+- `--output-dir`
+- `--pdf-check` of a PDF file with no `-o` and no `-t`, because the check report is not a conversion of the input
+
+A custom Lua writer with `ByteStringWriter` gives binary output, so `--envelope` with such a writer gives exit code 6 too. Weavon refuses the writer when it loads the script, before the conversion starts and before it writes an output file, a media file, or a log file. With `--depfile`, each output gets its envelope and the dependency file does not. Compat mode does not know `--envelope`, so `--compat=pandoc --envelope` gives the unknown option error of Pandoc.
 
 ## Native workflow subcommands
 
@@ -694,7 +785,7 @@ Options are `--check`, `-w` (`--write`, refuses symlinks), `--columns N`, and `-
 
 ### `weavon lint`
 
-`weavon lint` checks accessibility and documentation quality rules on the document tree across all input formats, with exact source ranges for Markdown, CommonMark, LaTeX, HTML, and Typst. Nine rules (`W001` through `W008` and `W010`) run in the standalone CLI, and `W009` runs when known citation keys are supplied through the library API or `weavon lsp`.
+`weavon lint` checks accessibility and documentation quality rules on the document tree across all input formats, with exact source ranges for Markdown, CommonMark, LaTeX, HTML, and Typst.
 
 | Rule | Check |
 | --- | --- |
@@ -705,8 +796,8 @@ Options are `--check`, `-w` (`--write`, refuses symlinks), `--columns N`, and `-
 | `W005` | `#fragment` link with no matching target. |
 | `W006` | Relative link or image pointing to a missing local file. |
 | `W007` | Table with no header row. |
-| `W008` | Unresolved cross-reference (`@fig:x`). |
-| `W009` | Citation key missing from supplied bibliography keys (runs when known citations are supplied through the Rust API or `weavon lsp`, not the standalone CLI). |
+| `W008` | Unresolved cross-reference (`@fig:x`), as a citation or in plain text. |
+| `W009` | Citation key missing from the bibliography. Runs when the document declares a bibliography. |
 | `W010` | Unquoted YAML front matter number such as `3.10` that YAML parses as `3.1`. |
 
 ```sh
@@ -714,7 +805,31 @@ Options are `--check`, `-w` (`--write`, refuses symlinks), `--columns N`, and `-
 weavon lint docs/*.md --diagnostics=sarif --disable W007 > lint.sarif
 ```
 
-Options are `-f` (`--from`), `--diagnostics` (`human`, `json`, `sarif`), `--disable RULE[,RULE]`, `--no-check-files`, and `--fail-on` (`error`, `warning`, `never`, defaulting to `warning`).
+Options are `-f` (`--from`), `--diagnostics` (`human`, `json`, `sarif`), `--disable RULE[,RULE]`, `--no-check-files`, `--bibliography FILE`, `--config FILE`, `--no-config`, and `--fail-on` (`error`, `warning`, `never`, defaulting to `warning`).
+
+`W009` reads the citation keys of each bibliography that applies to a document:
+
+- each `--bibliography FILE`, from the working folder
+- the `bibliography` of the front matter, from the folder of the document
+- the `references` of the front matter
+- the `bibliography` of a trusted `weavon.yaml`
+
+Weavon reads BibTeX, BibLaTeX, RIS, CSL JSON, and CSL YAML files with the readers of `--citeproc`. It reads only regular files, up to a size limit. A bibliography of the front matter must be in the project folder. The project folder is the folder of a trusted `weavon.yaml` above the document, else the nearest folder with `.git` above the document, else the folder of the document. A root, the home folder, and the temporary folder are never the project folder. The front matter of standard input can name no bibliography file. A `bibliography` with no file name, such as `''` or `false`, and `references` with no entry that has an `id`, do not count. A document with no bibliography gets no `W009` finding. A bibliography that cannot be read gives the error `E_BIBLIOGRAPHY`, and `W009` does not run for that document. `W008` also finds a cross-reference in plain text, for example `@fig:missing` in GFM. An e-mail address, an escaped `\@`, and a citation such as `@smith2020` give no `W008` finding. A key in code, math, a comment, the front matter, the description of an image, or the destination of a link is not plain text.
+
+Set the level of a rule with `lint.rules` in `weavon.yaml`. The levels are `off`, `warning`, and `error`. `--disable` turns a rule off over `weavon.yaml`, and `--no-config` ignores the file.
+
+```yaml
+bibliography: refs.bib
+lint:
+  rules:
+    W007: off
+    W009: error
+```
+
+```sh
+# Stop CI only on a citation key that is not in refs.bib
+weavon lint paper.md --fail-on=error
+```
 
 ### Sandboxed Lua filters
 

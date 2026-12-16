@@ -1,3 +1,5 @@
+#![cfg(feature = "format-markdown")]
+
 use weavon_ast::{Block, MetaValue};
 use weavon_core::{CompatMode, PureHost, default_extensions};
 

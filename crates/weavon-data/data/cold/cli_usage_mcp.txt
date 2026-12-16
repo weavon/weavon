@@ -1,8 +1,8 @@
 Usage: weavon mcp [OPTIONS]
 
 Serves the Model Context Protocol on standard input and standard output,
-or on Streamable HTTP at /mcp with --http. The tools are convert, extract,
-chunk, diff, lint, inspect, fmt and resolve_citations.
+or on Streamable HTTP at /mcp with --http. The tools are find, inspect,
+read, edit, check and convert.
 
 Options:
       --http ADDR       Serve HTTP on a loopback address, for example
@@ -11,7 +11,8 @@ Options:
                         The default is the WEAVON_MCP_TOKEN variable.
       --root DIR        Permit file paths in DIR only (the current folder).
       --sandbox         Permit no file paths: inline input only.
-      --allow-write     Permit writes in the root (the citation lockfile).
+      --allow-write     Permit edit to write files in the root, and
+                        resolve_citations to write the citation lockfile.
       --allow-network   Permit fetches from the citation services.
       --timeout SECS    The time limit of one tool call (30).
       --max-input MIB   The largest input file in MiB (64). A package can

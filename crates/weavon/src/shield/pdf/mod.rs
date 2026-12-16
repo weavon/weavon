@@ -14,6 +14,7 @@ use lex::{Comment, Dict, Lexer, Object, get};
 
 use super::markup;
 use super::rules::{self, Rule};
+use super::stages::Stage;
 use super::{ShieldSeverity, Sink, Site, find};
 
 const ANNOTATION_HIDDEN: usize = 2;
@@ -94,6 +95,21 @@ struct Document<'a> {
     fonts: RefCell<HashMap<u32, Rc<font::Font>>>,
     entries: RefCell<font::Entries>,
     forms_left: Cell<usize>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct Content {
+    page: fn(&Document<'_>, &mut Sink<'_>, &Page, &Site),
+    form_text: fn(&Document<'_>, &mut Sink<'_>, &Object, &Page, &Site) -> content::FormText,
+    loose_text: fn(&Document<'_>, &mut Sink<'_>, &Object, &Site) -> String,
+}
+
+impl Content {
+    pub(crate) const STAGE: Content = Content {
+        page: content::page,
+        form_text: content::form_text,
+        loose_text: content::loose_text,
+    };
 }
 
 pub(crate) fn scan(sink: &mut Sink<'_>, bytes: &[u8]) {
@@ -447,7 +463,7 @@ impl<'a> Document<'a> {
                 _ => format!("/S /{name}"),
             };
             sink.push(
-                &rules::PDF_ACTIVE,
+                rules::PDF_ACTIVE,
                 severity,
                 site,
                 &snippet,
@@ -461,7 +477,7 @@ impl<'a> Document<'a> {
             let lower = uri.trim().to_ascii_lowercase();
             if lower.starts_with("javascript:") || lower.starts_with("data:text/html") {
                 sink.push(
-                    &rules::PDF_ACTIVE,
+                    rules::PDF_ACTIVE,
                     ShieldSeverity::High,
                     site,
                     &uri,
@@ -471,7 +487,7 @@ impl<'a> Document<'a> {
         }
         for key in ["Alt", "ActualText", "E", "TU"] {
             if let Some(Object::String(value)) = self.value(dict, key) {
-                check(sink, &rules::PDF_ATTR, site, &text_string(value));
+                check(sink, rules::PDF_ATTR, site, &text_string(value));
             }
         }
     }
@@ -490,12 +506,12 @@ impl<'a> Document<'a> {
             for key in ["V", "DV"] {
                 match self.value(dict, key) {
                     Some(Object::String(value)) => {
-                        check(sink, &rules::PDF_COMMENT, &site, &text_string(value));
+                        check(sink, rules::PDF_COMMENT, &site, &text_string(value));
                     }
                     Some(Object::Array(values)) => {
                         for value in values {
                             if let Object::String(value) = self.resolve(value) {
-                                check(sink, &rules::PDF_COMMENT, &site, &text_string(value));
+                                check(sink, rules::PDF_COMMENT, &site, &text_string(value));
                             }
                         }
                     }
@@ -512,7 +528,7 @@ impl<'a> Document<'a> {
         let site = Site::part("Info");
         for (_, value) in info {
             if let Object::String(bytes) = self.resolve(value) {
-                check(sink, &rules::PDF_META, &site, &text_string(bytes));
+                check(sink, rules::PDF_META, &site, &text_string(bytes));
             }
         }
     }
@@ -525,7 +541,7 @@ impl<'a> Document<'a> {
                     let site = Site::part(format!("obj {number}"));
                     if let Some(data) = self.stream_data(sink, object, &site) {
                         let text = xmp::text(sink, &String::from_utf8_lossy(&data));
-                        check(sink, &rules::PDF_META, &site, &text);
+                        check(sink, rules::PDF_META, &site, &text);
                     }
                 }
                 Some("EmbeddedFile") if matches!(object, Object::Stream(..)) => {
@@ -594,8 +610,13 @@ impl<'a> Document<'a> {
                 continue;
             }
             let site = Site::part(format!("obj {number}"));
-            let text = content::loose_text(self, sink, object, &site);
-            check(sink, &rules::PDF_INVISIBLE, &site, &text);
+            match sink.stages.pdf_content {
+                Some(content) => {
+                    let text = (content.loose_text)(self, sink, object, &site);
+                    check(sink, rules::PDF_INVISIBLE, &site, &text);
+                }
+                None => sink.missing(Stage::PdfContent, &site),
+            }
         }
     }
 
@@ -637,7 +658,7 @@ impl<'a> Document<'a> {
                         .iter()
                         .all(|&byte| byte >= 0x80 || lex::is_white(byte)));
             if !marker {
-                check(sink, &rules::PDF_COMMENT, &site, &text);
+                check(sink, rules::PDF_COMMENT, &site, &text);
             }
         }
     }
@@ -679,7 +700,10 @@ impl<'a> Document<'a> {
         for (index, page) in pages.iter().enumerate() {
             let site = Site::part(format!("obj {}", page.number))
                 .with_locator(Some(format!("p{}", index + 1)));
-            content::page(self, sink, page, &site);
+            match sink.stages.pdf_content {
+                Some(content) => (content.page)(self, sink, page, &site),
+                None => sink.missing(Stage::PdfContent, &site),
+            }
             self.annotations(sink, page, &site);
         }
     }
@@ -748,7 +772,7 @@ impl<'a> Document<'a> {
             };
             for key in ["Contents", "RC", "Subj"] {
                 if let Some(Object::String(value)) = self.value(dict, key) {
-                    check(sink, &rules::PDF_COMMENT, site, &text_string(value));
+                    check(sink, rules::PDF_COMMENT, site, &text_string(value));
                 }
             }
             let flags = self
@@ -772,18 +796,22 @@ impl<'a> Document<'a> {
                     _ => Vec::new(),
                 };
                 for form in forms {
-                    let text = content::form_text(self, sink, form, page, site);
+                    let Some(content) = sink.stages.pdf_content else {
+                        sink.missing(Stage::PdfContent, site);
+                        continue;
+                    };
+                    let text = (content.form_text)(self, sink, form, page, site);
                     if hidden || key != "N" {
                         check(
                             sink,
-                            &rules::PDF_COMMENT,
+                            rules::PDF_COMMENT,
                             site,
                             &[text.visible, text.hidden].join("\n"),
                         );
                     } else {
                         sink.unicode(site, &text.visible);
                         markup::visible_paragraphs(sink, site, &text.visible);
-                        check(sink, &rules::PDF_INVISIBLE, site, &text.hidden);
+                        check(sink, rules::PDF_INVISIBLE, site, &text.hidden);
                     }
                 }
             }
@@ -861,7 +889,7 @@ fn object_header(bytes: &[u8], keyword: usize) -> Option<(u32, usize)> {
     Some((number, at))
 }
 
-fn check(sink: &mut Sink<'_>, rule: &'static Rule, site: &Site, text: &str) {
+fn check(sink: &mut Sink<'_>, rule: Rule, site: &Site, text: &str) {
     if text.chars().any(char::is_alphanumeric) {
         sink.hidden(rule, site, text);
     }

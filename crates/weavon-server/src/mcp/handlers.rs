@@ -30,12 +30,21 @@ struct ReadInput {
 }
 
 impl McpServer {
-    pub(super) fn source(
+    fn source(
         &self,
         a: Args<'_>,
         cx: &mut Context,
     ) -> Result<(Vec<u8>, Option<String>), ToolError> {
-        if let Some(path) = a.str("path") {
+        self.source_at(a.str("path"), a, cx)
+    }
+
+    pub(super) fn source_at(
+        &self,
+        path: Option<&str>,
+        a: Args<'_>,
+        cx: &mut Context,
+    ) -> Result<(Vec<u8>, Option<String>), ToolError> {
+        if let Some(path) = path {
             return Ok((self.read_file(path, cx)?, Some(path.to_owned())));
         }
         let Some(input) = a.str("input") else {
@@ -213,7 +222,7 @@ impl McpServer {
     }
 
     pub(super) fn inspect(&self, a: Args<'_>, cx: &mut Context) -> Result<Out, ToolError> {
-        let parsed = self.parse(a, cx)?;
+        let parsed = self.parse(a.str("path"), a, cx)?;
         let doc = &parsed.doc;
         let keys: Vec<String> = doc.meta.0.keys().map(|key| q(key)).collect();
         let mut outline = Vec::new();
@@ -512,7 +521,7 @@ pub(crate) fn standalone(options: &mut WriterOptions, to: &str, cx: &mut Context
     Ok(())
 }
 
-fn write_doc(doc: &Pandoc, to: &str, cx: &mut Context) -> WResult<Output> {
+pub(super) fn write_doc(doc: &Pandoc, to: &str, cx: &mut Context) -> WResult<Output> {
     let spec = formats::format_spec_with_mode(to, CompatMode::Native);
     let writer = formats::writer_with_mode(&spec.name, CompatMode::Native)
         .ok_or_else(|| weavon::Error::UnknownWriter(to.into()))?;
@@ -667,17 +676,6 @@ mod tests {
             ..McpConfig::default()
         })
         .unwrap();
-
-        let list = server
-            .handle(br#"{"jsonrpc":"2.0","id":10,"method":"tools/list"}"#)
-            .unwrap();
-        let rc_pos = list.find(r#""name":"resolve_citations""#).unwrap();
-        let rc_schema = &list[rc_pos..];
-        assert!(
-            rc_schema.contains(r#""path":{"type":"string"}"#),
-            "{rc_schema}"
-        );
-        assert!(rc_schema.contains(r#""required":[]"#), "{rc_schema}");
 
         let ok = call(
             &server,
@@ -861,6 +859,7 @@ mod tests {
         }
         let server = McpServer::new(McpConfig {
             root: Some(root.clone()),
+            allow_write: true,
             ..McpConfig::default()
         })
         .unwrap();
@@ -889,13 +888,33 @@ mod tests {
             ("lint", ""),
             ("inspect", ""),
             ("resolve_citations", ""),
+            ("read", ""),
             ("check", ""),
             ("find", r#","query":"Secret""#),
+            ("edit", r#","old":"Secret","new":"Public""#),
+            ("edit", r#","old":"Secret","new":"Public","dry_run":true"#),
         ] {
             for path in paths {
                 let args = weavon_data::concat4(r#"{"path":"#, &q(path), more, "}");
                 replies.push(call(&server, tool, &args));
             }
+        }
+        for path in paths {
+            let address = weavon_data::concat2(path, "#b1");
+            let read = call(
+                &server,
+                "read",
+                &format!(r#"{{"address":{}}}"#, q(&address)),
+            );
+            assert!(read.contains(r#""isError":true"#), "{read}");
+            replies.push(read);
+        }
+        for output in paths {
+            let args = format!(
+                r#"{{"path":"ok.md","old":"Ok","new":"No","output":{}}}"#,
+                q(output)
+            );
+            replies.push(call(&server, "edit", &args));
         }
         for path in ["inc.md", "up.md"] {
             let args = format!(r#"{{"path":{},"from":"markdown+x_include"}}"#, q(path));
@@ -927,6 +946,10 @@ mod tests {
                 );
             }
         }
+        assert_eq!(
+            std::fs::read_to_string(dir.join("outside.md")).unwrap(),
+            "Secret.\n"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

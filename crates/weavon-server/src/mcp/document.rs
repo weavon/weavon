@@ -7,21 +7,23 @@ use weavon::ast::sort::SortCold as _;
 use weavon::ast::source::NodePath;
 use weavon::lint::lint_document;
 use weavon::pipeline::read_bytes;
+use weavon::rag::estimate_tokens;
 use weavon::{Context, Diagnostic, SourceMap};
 use weavon_core::locator::{BlockNo, Locator, Part};
 use weavon_core::revision::{AnalysisId, Revision, Sha256Digest};
 use weavon_core::{FormatId, PathKind};
 
-use super::handlers::{input_format, io_error};
+use super::handlers::{input_format, io_error, write_doc};
 use super::tools::{Out, ToolError};
 use super::{Args, McpServer};
 use crate::rpc::quote as q;
 
 const ANALYSIS_ID: &str = concat!("weavon-", env!("CARGO_PKG_VERSION"), "/blocks");
+const DEFAULT_TOKENS: usize = 4000;
 const DEFAULT_MATCHES: usize = 20;
 const MAX_MATCH_TEXT: usize = 300;
 const INPUT_SOURCE: &str = "-";
-const ITEMS_PER_DEADLINE_CHECK: usize = 1024;
+pub(super) const ITEMS_PER_DEADLINE_CHECK: usize = 1024;
 
 pub(super) struct Parsed {
     revision: Revision,
@@ -41,7 +43,7 @@ impl Parsed {
         self.addressable.then(|| locator.to_string())
     }
 
-    fn block_at(&self, decoded_offset: usize) -> Option<usize> {
+    pub(super) fn block_at(&self, decoded_offset: usize) -> Option<usize> {
         let after = self
             .sorted_starts
             .partition_point(|&(start, _)| start <= decoded_offset);
@@ -52,6 +54,56 @@ impl Parsed {
 
     pub(super) fn revision_json(&self) -> String {
         revision_json(&self.revision)
+    }
+
+    fn block_index(&self, part: &Part) -> Result<usize, ToolError> {
+        let count = self.doc.blocks.len();
+        let block = match part {
+            _ if !self.addressable => {
+                return Err(ToolError::option(weavon_data::concat3(
+                    "a ",
+                    &self.format,
+                    " document has no block addresses; read it with no `address`",
+                )));
+            }
+            Part::DocBlock { block } => block.get(),
+            _ => {
+                return Err(ToolError::option(
+                    "`address` names a block, for example `b2`",
+                ));
+            }
+        };
+        match usize::try_from(block - 1) {
+            Ok(index) if index < count => Ok(index),
+            _ if count == 0 => Err(ToolError::option("the document has no blocks")),
+            _ => Err(ToolError::option(format!(
+                "the document has no block b{block}; its blocks are b1 to b{count}"
+            ))),
+        }
+    }
+
+    fn part_text(&self, index: usize, cx: &mut Context) -> Result<String, ToolError> {
+        let range = self.ranges.get(index).cloned().flatten();
+        if let Some(text) = self
+            .text
+            .as_deref()
+            .zip(range)
+            .and_then(|(text, range)| text.get(range))
+        {
+            return Ok(text.to_owned());
+        }
+        let block = Pandoc {
+            blocks: vec![self.doc.blocks[index].clone()],
+            ..Pandoc::default()
+        };
+        markdown(&block, cx)
+    }
+}
+
+fn markdown(doc: &Pandoc, cx: &mut Context) -> Result<String, ToolError> {
+    match write_doc(doc, "llm-markdown", cx)? {
+        weavon::Output::Text(text) => Ok(text.into_string()),
+        weavon::Output::Binary(_) => Ok(String::new()),
     }
 }
 
@@ -77,10 +129,133 @@ pub(super) fn comma_member(key: &str, value: Option<&str>) -> String {
     value.map_or_else(String::new, |value| format!(r#","{key}":{}"#, q(value)))
 }
 
+fn locate(address: &str) -> Result<Locator, ToolError> {
+    let text = if address.contains('#') {
+        address.to_owned()
+    } else {
+        weavon_data::concat2("-#", address)
+    };
+    text.parse()
+        .map_err(|error: weavon_core::locator::LocatorError| {
+            ToolError::option(format!("the address `{address}` is not valid. {error}"))
+        })
+}
+
+pub(super) fn upper_token_estimate(text: &str) -> usize {
+    let mut words_and_marks = 0;
+    let mut in_word = false;
+    for c in text.chars() {
+        let word = c.is_ascii_alphanumeric();
+        words_and_marks += match c {
+            _ if word => usize::from(!in_word),
+            _ if c.is_whitespace() => 0,
+            _ if c.is_ascii() => 1,
+            _ => c.len_utf8() - 1,
+        };
+        in_word = word;
+    }
+    text.len()
+        .div_ceil(4)
+        .max(words_and_marks)
+        .max(estimate_tokens(text))
+}
+
+#[derive(Debug, PartialEq)]
+struct Capped<'t> {
+    text: &'t str,
+    truncated: bool,
+}
+
+fn cap_tokens(text: &str, cap: usize) -> Capped<'_> {
+    if upper_token_estimate(text) <= cap {
+        return Capped {
+            text,
+            truncated: false,
+        };
+    }
+    let start = |end: usize| {
+        let end = (0..=end)
+            .rev()
+            .find(|&end| text.is_char_boundary(end))
+            .unwrap_or_default();
+        text.get(..end).unwrap_or_default()
+    };
+    let (mut fits, mut over) = (
+        0,
+        text.len().min(cap.saturating_mul(4).saturating_add(4)) + 1,
+    );
+    while over - fits > 1 {
+        let middle = fits + (over - fits) / 2;
+        if upper_token_estimate(start(middle)) <= cap {
+            fits = middle;
+        } else {
+            over = middle;
+        }
+    }
+    let start = start(fits);
+    let cut = match start.rfind([' ', '\n']) {
+        Some(end) if !start[..end].trim_end().is_empty() => &start[..end],
+        _ => start,
+    };
+    Capped {
+        text: cut.trim_end(),
+        truncated: true,
+    }
+}
+
 impl McpServer {
-    pub(super) fn parse(&self, a: Args<'_>, cx: &mut Context) -> Result<Parsed, ToolError> {
-        let (bytes, name) = self.source(a, cx)?;
+    pub(super) fn parse(
+        &self,
+        path: Option<&str>,
+        a: Args<'_>,
+        cx: &mut Context,
+    ) -> Result<Parsed, ToolError> {
+        let (bytes, name) = self.source_at(path, a, cx)?;
         parse_bytes(name.as_deref(), &bytes, a, cx)
+    }
+
+    pub(super) fn read_part(&self, a: Args<'_>, cx: &mut Context) -> Result<Out, ToolError> {
+        let address = a.str("address");
+        let locator = address.map(locate).transpose()?;
+        let named = locator
+            .as_ref()
+            .filter(|_| address.is_some_and(|address| address.contains('#')));
+        let path = match (a.str("path"), a.str("input")) {
+            (None, None) => named.map(Locator::path),
+            (path, _) => path,
+        };
+        let parsed = self.parse(path, a, cx)?;
+        if let Some(named) = named
+            && Path::new(named.path()) != Path::new(&parsed.revision.source_id)
+        {
+            return Err(ToolError::option(weavon_data::concat3(
+                "the address `",
+                address.unwrap_or_default(),
+                "` names another file",
+            )));
+        }
+        let (text, address) = match &locator {
+            Some(locator) => {
+                let index = parsed.block_index(locator.part())?;
+                (parsed.part_text(index, cx)?, parsed.address(index))
+            }
+            None => match &parsed.text {
+                Some(text) => (text.clone(), Some(parsed.revision.source_id.clone())),
+                None => (
+                    markdown(&parsed.doc, cx)?,
+                    Some(parsed.revision.source_id.clone()),
+                ),
+            },
+        };
+        let Capped { text, truncated } =
+            cap_tokens(&text, a.num("tokens").unwrap_or(DEFAULT_TOKENS));
+        Ok(Out::Members(format!(
+            r#""text":{},"revision":{},"tokens":{},"truncated":{truncated}{}"#,
+            q(text),
+            parsed.revision_json(),
+            upper_token_estimate(text),
+            comma_member("address", address.as_deref()),
+        )))
     }
 
     pub(super) fn find(&self, a: Args<'_>, cx: &mut Context) -> Result<Out, ToolError> {
@@ -206,8 +381,9 @@ impl McpServer {
     }
 
     pub(super) fn check(&self, a: Args<'_>, cx: &mut Context) -> Result<Out, ToolError> {
-        let parsed = self.parse(a, cx)?;
-        let options = self.lint_options(a.str("path"));
+        let path = a.str("path");
+        let parsed = self.parse(path, a, cx)?;
+        let options = self.lint_options(path);
         let diagnostics = lint_document(&parsed.doc, parsed.text.as_deref(), &options, cx);
         let findings: Vec<String> = diagnostics
             .iter()
@@ -260,7 +436,7 @@ impl McpServer {
     }
 }
 
-fn parse_bytes(
+pub(super) fn parse_bytes(
     name: Option<&str>,
     bytes: &[u8],
     a: Args<'_>,
@@ -428,7 +604,7 @@ mod tests {
     }
 
     #[test]
-    fn find_gives_the_address_of_each_of_many_blocks() {
+    fn find_and_edit_give_the_address_of_each_of_many_blocks() {
         let root = temp_root("many-blocks");
         let blocks = 20_000;
         std::fs::write(root.join("a.md"), "x\n\n".repeat(blocks)).unwrap();
@@ -444,6 +620,16 @@ mod tests {
         let found = matches(&found);
         assert_eq!(found.len(), blocks);
         assert_eq!(found[blocks - 1], ("a.md", Some("a.md#b20000"), 39_999));
+        let args =
+            json!({"path": "a.md", "old": "x", "new": "y", "replace_all": true, "dry_run": true});
+        let (failed, receipt) = structured(&server, "edit", args);
+        assert!(!failed, "{:.300}", receipt.to_string());
+        let changes = receipt["changes"].as_array().unwrap();
+        assert_eq!(changes.len(), blocks);
+        assert_eq!(
+            changes[blocks - 1],
+            json!({"line": 39_999, "address": "a.md#b20000"})
+        );
         if std::env::var_os("WEAVON_TIMING").is_some() {
             assert!(started.elapsed() < std::time::Duration::from_secs(10));
         }
@@ -451,7 +637,91 @@ mod tests {
     }
 
     #[test]
-    fn a_pdf_has_parts_with_no_address() {
+    fn read_gives_one_block_or_the_document_within_the_token_cap() {
+        let root = temp_root("read");
+        let words = "word ".repeat(400);
+        let text = format!("# Title\n\nShort block.\n\n{words}\n");
+        std::fs::write(root.join("a#1.md"), &text).unwrap();
+        std::fs::write(root.join("empty.md"), "").unwrap();
+        std::fs::create_dir_all(root.join("sub")).unwrap();
+        let crlf = "# Pets\r\n\r\nSome cats.\r\nMore cats.\r\n\r\nDogs.\r\n";
+        std::fs::write(root.join("sub/crlf.md"), crlf).unwrap();
+        let server = server(&root);
+
+        let (failed, whole) = structured(&server, "read", json!({"path": "a#1.md", "tokens": 50}));
+        assert!(!failed, "{whole}");
+        let part = whole["text"].as_str().unwrap();
+        assert!(text.starts_with(part) && part.len() < text.len(), "{part}");
+        assert!(whole["tokens"].as_u64().unwrap() <= 50, "{whole}");
+        assert_eq!(whole["truncated"], true);
+        assert_eq!(whole["address"], "a#1.md");
+        assert_eq!(whole["untrusted"], true);
+        let revision = &whole["revision"];
+        assert_eq!(revision["source"], "a#1.md");
+        let digest = Sha256Digest::of(text.as_bytes()).to_string();
+        assert_eq!(revision["source_sha256"], digest.as_str());
+        assert_eq!(revision["analysis_id"], ANALYSIS_ID);
+
+        for args in [
+            json!({"path": "a#1.md", "address": "b2"}),
+            json!({"address": "a%231.md#b2"}),
+        ] {
+            let (failed, block) = structured(&server, "read", args.clone());
+            assert!(!failed, "{args}: {block}");
+            assert_eq!(block["text"], "Short block.", "{args}");
+            assert_eq!(block["address"], "a%231.md#b2", "{args}");
+            assert_eq!(block["truncated"], false);
+        }
+
+        let native = format!("sub{}crlf.md", std::path::MAIN_SEPARATOR);
+        for args in [
+            json!({"address": "sub/crlf.md#b2"}),
+            json!({"path": native, "address": "sub/crlf.md#b2"}),
+        ] {
+            let (failed, block) = structured(&server, "read", args.clone());
+            assert!(!failed, "{args}: {block}");
+            assert_eq!(block["text"], "Some cats.\nMore cats.", "{args}");
+        }
+        let (_, capped) = structured(&server, "read", json!({"path": native, "tokens": 6}));
+        assert_eq!(capped["text"], "# Pets\n\nSome cats.", "{capped}");
+        assert_eq!(capped["truncated"], true);
+
+        let refusals = [
+            ("a#1.md", "b0", "Block numbers count from 1"),
+            ("a#1.md", "b02", "A number has no leading zero"),
+            ("a#1.md", "b4", "no block b4; its blocks are b1 to b3"),
+            ("a#1.md", "h1", "names a block, for example `b2`"),
+            ("a#1.md", "other.md#b1", "names another file"),
+            ("a#1.md", "#b1", "A locator has a path before the `#`"),
+            ("a#1.md", "b1\u{7}", "A locator holds no control character"),
+            (
+                "a#1.md",
+                "a%231.md#b1\n",
+                "A locator holds no control character",
+            ),
+            ("empty.md", "b1", "the document has no blocks"),
+        ];
+        for (path, address, reason) in refusals {
+            let args = json!({"path": path, "address": address});
+            let (failed, refused) = structured(&server, "read", args);
+            assert!(failed, "{address}: {refused}");
+            assert_eq!(refused["diagnostics"][0]["code"], "E_OPTION", "{address}");
+            assert!(message(&refused).ends_with(reason), "{address}: {refused}");
+        }
+        let (failed, refused) = structured(&server, "read", json!({"address": "#b1"}));
+        assert!(failed, "{refused}");
+        let (_, input) = structured(
+            &server,
+            "read",
+            json!({"input": "A\n\nB\n", "address": "b2"}),
+        );
+        assert_eq!(input["text"], "B");
+        assert_eq!(input["address"], "-#b2");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_pdf_has_parts_with_no_address_and_read_says_so() {
         let server = McpServer::new(McpConfig::default()).unwrap();
         let (failed, pdf) = structured(
             &server,
@@ -467,6 +737,57 @@ mod tests {
         assert!(!parts.is_empty(), "{inspected}");
         for part in parts {
             assert!(part.get("address").is_none(), "{part}");
+        }
+        let args = json!({"input": pdf, "from": "pdf", "address": "b1"});
+        let (failed, refused) = structured(&server, "read", args);
+        assert!(failed, "{refused}");
+        assert_eq!(
+            message(&refused),
+            "a pdf document has no block addresses; read it with no `address`"
+        );
+    }
+
+    #[test]
+    fn cap_tokens_keeps_a_start_of_the_text_within_the_cap() {
+        let cut = |text| Capped {
+            text,
+            truncated: true,
+        };
+        let texts = [
+            String::new(),
+            "one two three".to_owned(),
+            "word ".repeat(1000),
+            "line\r\n".repeat(300),
+            "é".repeat(999),
+            "東京".repeat(500),
+            "a,".repeat(700),
+            "🙂 x".repeat(300),
+            format!(" {}", "x".repeat(50)),
+        ];
+        for text in &texts {
+            for cap in [0, 1, 3, 10, 100, 5000, usize::MAX] {
+                let Capped {
+                    text: start,
+                    truncated,
+                } = cap_tokens(text, cap);
+                assert!(text.starts_with(start), "{cap}");
+                assert_eq!(truncated, upper_token_estimate(text) > cap, "{cap}");
+                if truncated {
+                    assert!(upper_token_estimate(start) <= cap, "{cap}: {start}");
+                    assert!(!start.ends_with(char::is_whitespace), "{cap}: {start}");
+                } else {
+                    assert_eq!(start, text);
+                }
+            }
+        }
+        assert_eq!(cap_tokens("one two three four", 3), cut("one two"));
+        assert_eq!(cap_tokens("one\r\ntwo\r\nthree four", 3), cut("one\r\ntwo"));
+        assert_eq!(cap_tokens("🙂a", 3), cut("🙂"));
+        assert_eq!(cap_tokens("東aa", 2), cut("東"));
+        let spaced = format!(" {}", "x".repeat(50));
+        assert_eq!(cap_tokens(&spaced, 5), cut(&spaced[..20]));
+        for (text, at_least) in [("東京都", 3), ("🙂🙂", 4), ("привет мир", 3)] {
+            assert!(upper_token_estimate(text) >= at_least, "{text}");
         }
     }
 

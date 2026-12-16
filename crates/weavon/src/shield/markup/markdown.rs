@@ -18,13 +18,12 @@ pub(super) fn scan(sink: &mut Sink<'_>, text: &str, base: &Site) {
     if let Some(end) = metadata_end(&masked) {
         hidden.push((0, end));
         if let Some(block) = masked.get(..end) {
-            sink.hidden_text(&rules::MD_HIDDEN, &base.sub(0, end), block);
+            sink.hidden_text(rules::MD_HIDDEN, &base.sub(0, end), block);
         }
     }
     definitions(sink, &masked, base, &mut hidden);
     links(sink, &masked, base, &mut hidden);
-    html::scan(
-        sink,
+    sink.html(
         &mask(&masked, &hidden),
         html::Mode::Markdown,
         &Sheet::default(),
@@ -242,7 +241,7 @@ fn definitions(sink: &mut Sink<'_>, text: &str, base: &Site, hidden: &mut Vec<(u
         }
         let end = offset + line.trim_end().len();
         let site = base.sub(offset, end);
-        sink.hidden_text(&rules::MD_HIDDEN, &site, line.trim());
+        sink.hidden_text(rules::MD_HIDDEN, &site, line.trim());
         let destination = destination.trim_start_matches('<').trim_end_matches('>');
         check_url(
             sink,
@@ -281,7 +280,7 @@ fn links(sink: &mut Sink<'_>, text: &str, base: &Site, hidden: &mut Vec<(usize, 
         let dest_site = base.sub(dest_start, dest_end);
         if image {
             if let Some(alt) = text.get(open + 1..close) {
-                sink.hidden_text(&rules::MD_ATTR, &base.sub(open + 1, close), alt);
+                sink.hidden_text(rules::MD_ATTR, &base.sub(open + 1, close), alt);
             }
             check_url(
                 sink,
@@ -304,7 +303,7 @@ fn links(sink: &mut Sink<'_>, text: &str, base: &Site, hidden: &mut Vec<(usize, 
         if let Some((start, end)) = inline.title
             && let Some(title) = text.get(start..end)
         {
-            sink.hidden_text(&rules::MD_ATTR, &base.sub(start, end), title);
+            sink.hidden_text(rules::MD_ATTR, &base.sub(start, end), title);
         }
     }
 }

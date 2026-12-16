@@ -8,6 +8,9 @@ use std::process::{Command, Output, Stdio};
 
 use serde_json::Value;
 
+#[cfg(unix)]
+mod tool_path;
+
 const WEAVON: &str = env!("CARGO_BIN_EXE_weavon");
 
 /// A private work folder. `Drop` removes it.
@@ -32,7 +35,8 @@ impl Work {
     #[cfg(unix)]
     fn filter(&self, name: &str, output: &str) -> String {
         use std::os::unix::fs::PermissionsExt;
-        let script = format!("#!/bin/sh\ncat >/dev/null\ncat <<'EOF'\n{output}\nEOF\n");
+        let script =
+            crate::tool_path::sh_script(&format!("cat >/dev/null\ncat <<'EOF'\n{output}\nEOF\n"));
         let path = self.write(name, &script);
         let mut permissions = std::fs::metadata(&path).expect("metadata").permissions();
         permissions.set_mode(0o755);
@@ -290,7 +294,9 @@ mod filters {
     #[test]
     fn a_json_filter_gets_the_api_version_in_native_mode() {
         let work = Work::new("filter-env");
-        let script = "#!/bin/sh\ncat >/dev/null\nprintf '{\"pandoc-api-version\":[1,23],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"%s/%s\"}]}]}' \"$PANDOC_VERSION\" \"$PANDOC_API_VERSION\"\n";
+        let script = crate::tool_path::sh_script(
+            "cat >/dev/null\nprintf '{\"pandoc-api-version\":[1,23],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"%s/%s\"}]}]}' \"$PANDOC_VERSION\" \"$PANDOC_API_VERSION\"\n",
+        );
         let filter = work.filter("env.sh", "");
         std::fs::write(&filter, script).expect("the filter is written");
         let out = run(&work, &["--filter", &filter, "-t", "plain"], "x\n");
@@ -311,8 +317,8 @@ mod filters {
     #[test]
     fn filter_api_1_22_supports_strict_legacy_filter_with_no_info_diagnostic() {
         let work = Work::new("filter-api-1-22-strict");
-        let script = r#"#!/bin/sh
-set -eu
+        let script = crate::tool_path::sh_script(
+            r#"set -eu
 input=$(cat)
 case "$input" in
     *'"pandoc-api-version":[1,22,2,1]'*) ;;
@@ -330,7 +336,8 @@ if [ "$PANDOC_VERSION" != "2.19.2" ]; then
     exit 5
 fi
 printf '{"pandoc-api-version":[1,22,2,1],"meta":{},"blocks":[{"t":"Null"},{"t":"Para","c":[{"t":"Image","c":[["fig-out",[],[]],[{"t":"Str","c":"Returned"}],["out.png","fig:title"]]}]}]}'
-"#;
+"#,
+        );
         let filter = work.filter("strict122.sh", "");
         std::fs::write(&filter, script).expect("write strict 1.22 filter");
         let md = "![Caption](pic.png \"Title\"){#fig1}\n\n> ![Inner](in.png)\n";
@@ -398,10 +405,10 @@ printf '{"pandoc-api-version":[1,22,2,1],"meta":{},"blocks":[{"t":"Null"},{"t":"
     fn failing_legacy_filter_hints_filter_api_1_22_without_retrying() {
         let work = Work::new("filter-api-hint-no-retry");
         let count_file = work.0.join("runs.txt");
-        let script = format!(
-            "#!/bin/sh\ncat >/dev/null\necho run >> {:?}\necho 'incompatible pandoc-api-version 1.23, expected 1.22' >&2\nexit 1\n",
+        let script = crate::tool_path::sh_script(&format!(
+            "cat >/dev/null\necho run >> {:?}\necho 'incompatible pandoc-api-version 1.23, expected 1.22' >&2\nexit 1\n",
             count_file.to_string_lossy()
-        );
+        ));
         let filter = work.filter("fail122.sh", "");
         std::fs::write(&filter, script).expect("write failing filter");
 
@@ -439,8 +446,8 @@ printf '{"pandoc-api-version":[1,22,2,1],"meta":{},"blocks":[{"t":"Null"},{"t":"
     #[test]
     fn weavon_yaml_filter_api_1_22_enables_legacy_json_filters() {
         let work = Work::new("filter-api-yaml");
-        let script = r#"#!/bin/sh
-set -eu
+        let script = crate::tool_path::sh_script(
+            r#"set -eu
 input=$(cat)
 case "$input" in
     *'"pandoc-api-version":[1,22,2,1]'*) ;;
@@ -451,7 +458,8 @@ if [ "$PANDOC_API_VERSION" != "1.22.2.1" ] || [ "$PANDOC_VERSION" != "2.19.2" ];
     exit 3
 fi
 printf '{"pandoc-api-version":[1,22,2,1],"meta":{},"blocks":[{"t":"Para","c":[{"t":"Str","c":"yaml-ok"}]}]}'
-"#;
+"#,
+        );
         let filter = work.filter("yaml122.sh", "");
         std::fs::write(&filter, script).expect("write yaml 1.22 filter");
         work.write("weavon.yaml", "filter-api: \"1.22\"\n");
@@ -475,10 +483,11 @@ printf '{"pandoc-api-version":[1,22,2,1],"meta":{},"blocks":[{"t":"Para","c":[{"
     #[test]
     fn filter_failing_with_unknown_tag_figure_suggests_filter_api_1_22() {
         let work = Work::new("filter-unknown-tag-figure");
-        let script = r#"#!/bin/sh
-echo "Unknown tag: Figure" >&2
+        let script = crate::tool_path::sh_script(
+            r#"echo "Unknown tag: Figure" >&2
 exit 1
-"#;
+"#,
+        );
         let filter = work.filter("panflute223.sh", "");
         std::fs::write(&filter, script).expect("write panflute 2.2.3 failure filter");
 
