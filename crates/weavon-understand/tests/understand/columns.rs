@@ -205,3 +205,28 @@ fn three_columns_read_left_to_right() {
     let expected: Vec<String> = columns.iter().map(|column| column.join(" ")).collect();
     assert_eq!(texts(&understood), expected);
 }
+
+#[test]
+fn only_a_real_roman_numeral_in_the_margin_is_a_page_number() {
+    let cases = [
+        ("Civil", false),
+        ("Mix", false),
+        ("Mild", false),
+        ("Lid", false),
+        ("iiii", false),
+        ("i", true),
+        ("iv", true),
+        ("xii", true),
+        ("XLII", true),
+    ];
+    for (word, page_number) in cases {
+        let mut page = page(1);
+        text(&mut page, SERIF, 9.0, 290.0, 40.0, word);
+        text(&mut page, SERIF, 10.0, 72.0, 300.0, "Body text.");
+
+        let understood = understand(&page, None);
+
+        let kept = texts(&understood).iter().any(|text| text == word);
+        assert_eq!(kept, !page_number, "{word}");
+    }
+}

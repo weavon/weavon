@@ -1,3 +1,4 @@
+use weavon_core::shared::parse_roman_numeral;
 use weavon_core::{Context, Result};
 use weavon_pages::DocumentSummary;
 
@@ -122,28 +123,64 @@ fn band_lines(mut runs: Vec<TextRun<'_>>) -> Vec<Vec<TextRun<'_>>> {
 }
 
 pub(crate) fn is_page_number(text: &str) -> bool {
-    let lower = text.to_lowercase().replace('/', " / ");
-    let core = lower.trim_matches(|c: char| {
+    let spaced = text.replace('/', " / ");
+    let core = spaced.trim_matches(|c: char| {
         c.is_whitespace()
             || matches!(
                 c,
                 '-' | '\u{2013}' | '\u{2014}' | '|' | '[' | ']' | '(' | ')'
             )
     });
-    let core = ["page ", "pg. ", "p. "]
-        .iter()
-        .find_map(|prefix| core.strip_prefix(prefix))
-        .unwrap_or(core);
     let tokens: Vec<&str> = core.split_whitespace().collect();
-    match tokens.as_slice() {
+    let numbers = match tokens.as_slice() {
+        [label, rest @ ..]
+            if ["page", "pg.", "p."]
+                .iter()
+                .any(|prefix| label.eq_ignore_ascii_case(prefix)) =>
+        {
+            rest
+        }
+        all => all,
+    };
+    match numbers {
         [number] => is_numeral(number),
-        [number, "of" | "/", total] => is_numeral(number) && is_numeral(total),
+        [number, of, total] if of.eq_ignore_ascii_case("of") || *of == "/" => {
+            is_numeral(number) && is_numeral(total)
+        }
         _ => false,
     }
 }
 
 fn is_numeral(token: &str) -> bool {
     let digits = token.len() <= 6 && token.bytes().all(|byte| byte.is_ascii_digit());
-    let roman = token.len() <= 8 && token.chars().all(|c| "ivxlcdm".contains(c));
-    !token.is_empty() && (digits || roman)
+    !token.is_empty() && (digits || is_roman_numeral(token))
+}
+
+fn is_roman_numeral(token: &str) -> bool {
+    const LETTERS: [(u64, &str); 13] = [
+        (1000, "M"),
+        (900, "CM"),
+        (500, "D"),
+        (400, "CD"),
+        (100, "C"),
+        (90, "XC"),
+        (50, "L"),
+        (40, "XL"),
+        (10, "X"),
+        (9, "IX"),
+        (5, "V"),
+        (4, "IV"),
+        (1, "I"),
+    ];
+    let Some(mut value) = parse_roman_numeral(token).filter(|_| token.len() <= 8) else {
+        return false;
+    };
+    let mut canonical = String::new();
+    for (unit, letters) in LETTERS {
+        while value >= unit {
+            canonical.push_str(letters);
+            value -= unit;
+        }
+    }
+    canonical.eq_ignore_ascii_case(token)
 }
