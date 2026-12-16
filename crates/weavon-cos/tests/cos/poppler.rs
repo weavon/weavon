@@ -1,7 +1,33 @@
-use std::io::Write;
+use std::io::{ErrorKind, Write};
 use std::process::{Command, Stdio};
+use std::sync::OnceLock;
+
+fn is_poppler(tool: &str) -> bool {
+    static PDFTOTEXT: OnceLock<bool> = OnceLock::new();
+    static PDFINFO: OnceLock<bool> = OnceLock::new();
+    let cell = match tool {
+        "pdftotext" => &PDFTOTEXT,
+        "pdfinfo" => &PDFINFO,
+        _ => unreachable!("{tool} is not a Poppler tool of the checks"),
+    };
+    *cell.get_or_init(|| {
+        Command::new(tool)
+            .arg("-v")
+            .output()
+            .is_ok_and(|output| names_poppler(&output.stdout) || names_poppler(&output.stderr))
+    })
+}
+
+fn names_poppler(version: &[u8]) -> bool {
+    String::from_utf8_lossy(version)
+        .to_ascii_lowercase()
+        .contains("poppler")
+}
 
 fn run(tool: &str, args: &[&str], pdf: &[u8]) -> Option<String> {
+    if !is_poppler(tool) {
+        return None;
+    }
     let mut child = Command::new(tool)
         .args(args)
         .stdin(Stdio::piped())
@@ -9,7 +35,9 @@ fn run(tool: &str, args: &[&str], pdf: &[u8]) -> Option<String> {
         .stderr(Stdio::piped())
         .spawn()
         .ok()?;
-    child.stdin.take().unwrap().write_all(pdf).unwrap();
+    if let Err(error) = child.stdin.take().unwrap().write_all(pdf) {
+        assert_eq!(error.kind(), ErrorKind::BrokenPipe, "{tool}: {error}");
+    }
     let output = child.wait_with_output().unwrap();
     assert!(
         output.status.success(),
@@ -26,7 +54,9 @@ fn run(tool: &str, args: &[&str], pdf: &[u8]) -> Option<String> {
 
 pub(crate) fn pdftotext(pdf: &[u8]) -> Option<String> {
     run("pdftotext", &["-", "-"], pdf).or_else(|| {
-        eprintln!("pdftotext is not installed, so the check of the text does not run");
+        eprintln!(
+            "the pdftotext of Poppler is not installed, so the check of the text does not run"
+        );
         None
     })
 }
@@ -73,4 +103,17 @@ pub(crate) fn words(pdf: &[u8]) -> Option<Vec<Word>> {
         }
     }
     Some(out)
+}
+
+#[test]
+fn the_version_of_poppler_names_poppler_and_the_version_of_xpdf_does_not() {
+    assert!(names_poppler(
+        b"pdftotext version 26.08.0\n\
+          Copyright 2005-2026 The Poppler Developers - http://poppler.freedesktop.org\n\
+          Copyright 1996-2011, 2022 Glyph & Cog, LLC\n"
+    ));
+    assert!(!names_poppler(
+        b"pdftotext version 4.06 [www.xpdfreader.com]\n\
+          Copyright 1996-2025 Glyph & Cog, LLC\n"
+    ));
 }
