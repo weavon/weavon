@@ -72,7 +72,8 @@ pub(crate) fn skip_space(cur: &mut Cursor<'_>) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn next_token(cur: &mut Cursor<'_>, limits: &CosLimits) -> Result<Option<Token>> {
+pub(crate) fn next_token(cur: &mut Cursor<'_>) -> Result<Option<Token>> {
+    let limits = cur.limits();
     skip_space(cur)?;
     let start = cur.pos();
     let Some(byte) = cur.next()? else {

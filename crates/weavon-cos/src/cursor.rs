@@ -3,12 +3,14 @@ use std::io;
 use weavon_core::byte_source::ByteSource;
 
 use crate::error::Result;
+use crate::limits::CosLimits;
 
 const WINDOW: usize = 4096;
 const SEARCH_CHUNK: usize = 64 * 1024;
 
 pub(crate) struct Cursor<'a> {
     src: &'a dyn ByteSource,
+    limits: &'a CosLimits,
     len: u64,
     pos: u64,
     start: u64,
@@ -16,14 +18,19 @@ pub(crate) struct Cursor<'a> {
 }
 
 impl<'a> Cursor<'a> {
-    pub(crate) fn new(src: &'a dyn ByteSource, pos: u64) -> Self {
+    pub(crate) fn new(src: &'a dyn ByteSource, pos: u64, limits: &'a CosLimits) -> Self {
         Cursor {
             src,
+            limits,
             len: src.len(),
             pos,
             start: 0,
             window: Vec::new(),
         }
+    }
+
+    pub(crate) fn limits(&self) -> &'a CosLimits {
+        self.limits
     }
 
     pub(crate) fn pos(&self) -> u64 {
@@ -41,6 +48,7 @@ impl<'a> Cursor<'a> {
         if self.pos >= self.len {
             return Ok(None);
         }
+        self.limits.check()?;
         let want = usize::try_from(self.len - self.pos).map_or(WINDOW, |rest| rest.min(WINDOW));
         self.window.resize(want, 0);
         self.src.read_exact_at(self.pos, &mut self.window)?;
@@ -74,15 +82,22 @@ pub(crate) fn read_range(src: &dyn ByteSource, offset: u64, len: usize) -> Resul
     Ok(buf)
 }
 
-pub(crate) fn find_forward(src: &dyn ByteSource, from: u64, needle: &[u8]) -> Result<Option<u64>> {
+pub(crate) fn find_forward(
+    src: &dyn ByteSource,
+    from: u64,
+    needle: &[u8],
+    limits: &CosLimits,
+    mut accept: impl FnMut(u64) -> Result<bool>,
+) -> Result<Option<u64>> {
     let mut base = from;
     loop {
+        limits.check()?;
         let chunk = read_range(src, base, SEARCH_CHUNK)?;
-        if let Some(at) = chunk
-            .windows(needle.len())
-            .position(|window| window == needle)
-        {
-            return Ok(Some(base + at as u64));
+        for (at, window) in chunk.windows(needle.len()).enumerate() {
+            let at = base + at as u64;
+            if window == needle && accept(at)? {
+                return Ok(Some(at));
+            }
         }
         if chunk.len() < SEARCH_CHUNK {
             return Ok(None);

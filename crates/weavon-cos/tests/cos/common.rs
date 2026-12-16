@@ -58,8 +58,6 @@ impl Pdf {
         pdf
     }
 
-    /// Returns a builder whose bytes start at `origin` of the file, for the
-    /// tail of a [`Sparse`] source.
     pub(crate) fn at(origin: u64) -> Self {
         Pdf {
             bytes: Vec::new(),
@@ -273,8 +271,6 @@ impl Pdf {
         offset
     }
 
-    /// Writes a cross-reference stream with the dictionary entries `dict`
-    /// after `/Type /XRef` and the rows `data` as they are.
     pub(crate) fn raw_xref_stream(&mut self, num: u32, dict: &str, data: &[u8]) -> u64 {
         let offset = self.len();
         self.stream(num, &format!("/Type /XRef {dict}"), data);
@@ -358,8 +354,6 @@ impl<S: ByteSource> ByteSource for Counting<S> {
     }
 }
 
-/// A source that sets `token` on the `pass`-th read that covers byte `at`,
-/// and counts the bytes of each later read.
 pub(crate) struct Tripwire<S> {
     inner: S,
     token: CancelToken,
@@ -403,7 +397,6 @@ impl<S: ByteSource> ByteSource for Tripwire<S> {
     }
 }
 
-/// A source whose reads of byte `at` fail.
 pub(crate) struct Failing<S> {
     pub(crate) inner: S,
     pub(crate) at: u64,
@@ -422,8 +415,6 @@ impl<S: ByteSource> ByteSource for Failing<S> {
     }
 }
 
-/// A source of `len` bytes: `head` at the start, `tail` at the end, and
-/// spaces between them.
 pub(crate) struct Sparse {
     pub(crate) head: Vec<u8>,
     pub(crate) tail: Vec<u8>,

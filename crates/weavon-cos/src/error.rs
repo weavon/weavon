@@ -25,21 +25,33 @@ pub enum CosError {
     UnsupportedFilter(Name),
     /// A chain of indirect references comes back to this reference.
     Cycle(ObjRef),
-    /// A repair scan made the cross-reference index, so an incremental
+    /// A repair scan made the cross-reference index, or the file does not
+    /// end with `startxref`, an offset and `%%EOF`, so an incremental
     /// update has no valid `/Prev` section to point at.
     DamagedXref,
     /// The cancel token of the limits is set.
     Cancelled,
     /// The deadline of the limits passed.
     Timeout,
-    /// An incremental update has a value that its cross-reference section
-    /// cannot hold, such as an offset of more than 10 digits in a table.
+    /// An incremental update needs a value that the writer cannot write,
+    /// such as an object number above 4294967294 or an offset of more than
+    /// 10 digits in a cross-reference table.
     Overflow(&'static str),
 }
 
 impl CosError {
     pub(crate) fn malformed(offset: u64, reason: &'static str) -> Self {
         CosError::Malformed { offset, reason }
+    }
+}
+
+pub(crate) fn skip_damage<T>(result: Result<T>) -> Result<Option<T>> {
+    match result {
+        Ok(value) => Ok(Some(value)),
+        Err(CosError::Malformed { .. } | CosError::UnsupportedFilter(_) | CosError::Cycle(_)) => {
+            Ok(None)
+        }
+        Err(error) => Err(error),
     }
 }
 
@@ -77,9 +89,19 @@ impl std::error::Error for CosError {
     }
 }
 
+/// Returns the `CosError` that `error` holds, or `CosError::Io` when
+/// `error` holds no `CosError`.
 impl From<io::Error> for CosError {
     fn from(error: io::Error) -> Self {
-        CosError::Io(error)
+        error.downcast::<CosError>().unwrap_or_else(CosError::Io)
+    }
+}
+
+/// Puts `error` in an `io::Error`, from which `CosError::from` takes it
+/// back.
+impl From<CosError> for io::Error {
+    fn from(error: CosError) -> Self {
+        io::Error::other(error)
     }
 }
 

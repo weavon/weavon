@@ -109,12 +109,7 @@ impl<'s> CosDoc<'s> {
             },
         );
         let mut findings = repair::inspect(&doc)?;
-        for (num, entry) in std::mem::take(&mut findings.compressed) {
-            if doc.index.len() >= doc.limits.max_objects as usize && !doc.index.contains_key(&num) {
-                return Err(CosError::Limit(Limit::Objects));
-            }
-            doc.index.entry(num).or_insert(entry);
-        }
+        doc.index.extend(std::mem::take(&mut findings.compressed));
         let size = doc.index.keys().max().map_or(0, |&num| i64::from(num) + 1);
         doc.revisions[0].trailer = repair::trailer(scan.trailer, findings, size)?;
         doc.refuse_encrypted()?;
@@ -306,8 +301,8 @@ impl<'s> CosDoc<'s> {
     }
 
     fn load_at(&self, r: ObjRef, offset: u64, stack: &mut Vec<ObjRef>) -> Result<Indirect> {
-        let mut cur = Cursor::new(self.source, offset);
-        let (found, parsed) = parse_indirect(&mut cur, &self.limits)?;
+        let mut cur = Cursor::new(self.source, offset, &self.limits);
+        let (found, parsed) = parse_indirect(&mut cur)?;
         if found != r {
             return Err(CosError::malformed(
                 offset,
@@ -323,7 +318,7 @@ impl<'s> CosDoc<'s> {
             Some(Object::Ref(len)) => self.load(*len, stack)?.as_object().and_then(Object::as_int),
             _ => None,
         };
-        let data_len = stream::extent(self.source, data_offset, declared)?;
+        let data_len = stream::extent(self.source, data_offset, declared, &self.limits)?;
         Ok(Indirect::Stream(StreamRef {
             dict,
             data_offset,

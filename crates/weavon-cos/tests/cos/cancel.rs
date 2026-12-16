@@ -15,8 +15,6 @@ struct Run {
     limits: CosLimits,
 }
 
-/// Cancels the token on the `pass`-th read of byte `start + MIB`, so a scan
-/// that starts at `start` stops in the middle of 4 MiB of data.
 fn run(bytes: Vec<u8>, start: u64, pass: usize, limits: CosLimits) -> Run {
     let token = CancelToken::new();
     let source = Tripwire::new(SliceSource(bytes), token.clone(), start + MIB, pass);

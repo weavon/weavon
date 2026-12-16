@@ -5,7 +5,7 @@ use weavon_cos::{
     XrefKind,
 };
 
-use crate::common::{CATALOG, PAGES, Pdf, no_repair, position, zlib};
+use crate::common::{CATALOG, Counting, PAGES, Pdf, no_repair, position, zlib};
 
 fn object(doc: &CosDoc<'_>, num: u32) -> Object {
     match doc.get_object(ObjRef::new(num, 0)).unwrap() {
@@ -407,5 +407,32 @@ fn a_stream_with_a_wrong_length_ends_at_endstream_before_endobj() {
     assert_eq!(
         doc.decode_stream(stream.as_stream().unwrap()).unwrap(),
         b"abc\nendstream junk\nrest"
+    );
+}
+
+#[test]
+fn the_endstream_scan_reads_each_byte_of_the_stream_about_once() {
+    let mut data = Vec::new();
+    for _ in 0..5_000 {
+        let mut hit = b"endstream junk".to_vec();
+        hit.resize(127, b' ');
+        hit.push(b'\n');
+        data.extend_from_slice(&hit);
+    }
+    let mut pdf = Pdf::with_catalog();
+    pdf.stream_with_length(3, "", "1", &data);
+    pdf.xref_table("/Root 1 0 R");
+    let len = pdf.len();
+    let source = Counting::new(SliceSource(pdf.bytes));
+    let doc = CosDoc::open(&source, no_repair()).unwrap();
+    let stream = doc.get_object(ObjRef::new(3, 0)).unwrap();
+    assert_eq!(
+        doc.decode_stream(stream.as_stream().unwrap()).unwrap(),
+        data
+    );
+    assert!(
+        source.bytes_read() < 3 * len,
+        "read {} bytes of {len}",
+        source.bytes_read()
     );
 }

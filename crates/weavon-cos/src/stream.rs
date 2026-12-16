@@ -2,25 +2,32 @@ use weavon_core::byte_source::ByteSource;
 
 use crate::cursor::{RangeReader, find_forward, read_range};
 use crate::error::{CosError, Result};
-use crate::filters::{Filter, decode, read_capped};
+use crate::filters::{Checked, Filter, decode, read_capped};
 use crate::lexer::is_whitespace;
 use crate::limits::CosLimits;
 use crate::object::{Dict, Object};
 
 const ENDSTREAM: &[u8] = b"endstream";
+const KEYWORD_SEARCH_LEN: usize = 64;
 
-pub(crate) fn extent(src: &dyn ByteSource, data_offset: u64, declared: Option<i64>) -> Result<u64> {
+pub(crate) fn extent(
+    src: &dyn ByteSource,
+    data_offset: u64,
+    declared: Option<i64>,
+    limits: &CosLimits,
+) -> Result<u64> {
     if let Some(len) = declared.and_then(|len| u64::try_from(len).ok())
         && let Some(end) = data_offset.checked_add(len)
         && end <= src.len()
-        && ends_stream(src, end)?
+        && followed_by(src, end, ENDSTREAM)?
     {
         return Ok(len);
     }
-    let Some(at) = find_forward(src, data_offset, ENDSTREAM)? else {
+    let ends_object = |at: u64| followed_by(src, at + ENDSTREAM.len() as u64, b"endobj");
+    let Some(at) = find_forward(src, data_offset, ENDSTREAM, limits, ends_object)? else {
         return Err(CosError::malformed(
             data_offset,
-            "a stream has no endstream keyword",
+            "a stream has no endstream keyword that endobj follows",
         ));
     };
     let from = at.saturating_sub(2).max(data_offset);
@@ -35,13 +42,13 @@ pub(crate) fn extent(src: &dyn ByteSource, data_offset: u64, declared: Option<i6
     Ok(at - data_offset - eol)
 }
 
-fn ends_stream(src: &dyn ByteSource, end: u64) -> Result<bool> {
-    let after = read_range(src, end, 32)?;
+fn followed_by(src: &dyn ByteSource, at: u64, keyword: &[u8]) -> Result<bool> {
+    let after = read_range(src, at, KEYWORD_SEARCH_LEN)?;
     let start = after
         .iter()
         .position(|&byte| !is_whitespace(byte))
         .unwrap_or(after.len());
-    Ok(after[start..].starts_with(ENDSTREAM))
+    Ok(after[start..].starts_with(keyword))
 }
 
 pub(crate) struct Step {
@@ -105,25 +112,23 @@ pub(crate) fn decode_data(
     chain: &[Step],
     limits: &CosLimits,
 ) -> Result<Vec<u8>> {
-    let mut raw = RangeReader::new(src, data_offset, data_len);
-    let cap = limits.max_decoded_len;
+    let mut raw = Checked::new(RangeReader::new(src, data_offset, data_len), limits);
     let Some((first, rest)) = chain.split_first() else {
-        return read_capped(&mut raw, cap);
+        return read_capped(&mut raw, limits);
     };
     let mut data = decode(
         first.filter,
         &mut raw,
         first.parms.as_ref(),
-        cap,
+        limits,
         data_offset,
     )?;
     for step in rest {
-        limits.check()?;
         data = decode(
             step.filter,
-            &mut data.as_slice(),
+            &mut Checked::new(data.as_slice(), limits),
             step.parms.as_ref(),
-            cap,
+            limits,
             data_offset,
         )?;
     }

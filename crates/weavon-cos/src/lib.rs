@@ -14,7 +14,7 @@
 //!
 //! [`IncrementalWriter`] copies each byte of the source unchanged and adds
 //! the changed objects after it, as ADR 0008 asks of the `EditOverlay`
-//! storage mode. A signature over the earlier bytes stays valid.
+//! storage mode. The bytes that an earlier signature covers do not change.
 //!
 //! ```
 //! use weavon_core::byte_source::SliceSource;

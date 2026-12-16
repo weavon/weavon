@@ -1,6 +1,7 @@
 //! Object streams (ISO 32000-1, 7.5.7) and the cache of decoded ones.
 
 use std::collections::VecDeque;
+use std::ops::Range;
 use std::sync::Arc;
 
 use weavon_core::byte_source::SliceSource;
@@ -10,14 +11,14 @@ use crate::error::{CosError, Result};
 use crate::lexer::{Token, next_token};
 use crate::limits::{CosLimits, Limit};
 use crate::object::{Dict, Object};
-use crate::parser::Parser;
+use crate::parser::parse_object;
 
 const CACHE_BYTES: usize = 8 << 20;
 
 pub(crate) struct ObjStm {
     data: Vec<u8>,
-    first: u64,
-    pub(crate) objects: Vec<(u32, u64)>,
+    offset: u64,
+    pub(crate) objects: Vec<(u32, Range<usize>)>,
 }
 
 impl ObjStm {
@@ -38,7 +39,7 @@ impl ObjStm {
             .and_then(|count| u32::try_from(count).ok());
         let first = dict
             .get_int(b"First")
-            .and_then(|first| u64::try_from(first).ok());
+            .and_then(|first| usize::try_from(first).ok());
         let (Some(count), Some(first)) = (count, first) else {
             return Err(malformed("an object stream has no valid /N or /First"));
         };
@@ -46,42 +47,53 @@ impl ObjStm {
             return Err(CosError::Limit(Limit::Objects));
         }
         let src = SliceSource(data.as_slice());
-        let mut cur = Cursor::new(&src, 0);
-        let mut objects = Vec::new();
+        let mut cur = Cursor::new(&src, 0, limits);
+        let mut header = Vec::new();
         for _ in 0..count {
-            let pair = (next_token(&mut cur, limits)?, next_token(&mut cur, limits)?);
+            let pair = (next_token(&mut cur)?, next_token(&mut cur)?);
             let (Some(Token::Int(num)), Some(Token::Int(at))) = pair else {
                 return Err(malformed(
                     "the header of an object stream is not pairs of integers",
                 ));
             };
-            let (Ok(num), Ok(at)) = (u32::try_from(num), u64::try_from(at)) else {
+            let (Ok(num), Ok(at)) = (u32::try_from(num), usize::try_from(at)) else {
                 return Err(malformed(
                     "the header of an object stream has a negative value",
                 ));
             };
-            objects.push((num, at));
+            header.push((num, first.saturating_add(at)));
         }
+        if cur.pos() > first as u64 || first > data.len() {
+            return Err(malformed(
+                "the /First value of an object stream is not between its header and its end",
+            ));
+        }
+        let ends = header.iter().skip(1).map(|&(_, start)| start);
+        let objects = header
+            .iter()
+            .zip(ends.chain([data.len()]))
+            .map(|(&(num, start), end)| {
+                (start <= end && end <= data.len()).then_some((num, start..end))
+            })
+            .collect::<Option<_>>()
+            .ok_or_else(|| malformed("the offsets of an object stream go down or past its end"))?;
         Ok(ObjStm {
             data,
-            first,
+            offset,
             objects,
         })
     }
 
     pub(crate) fn get(&self, num: u32, index: u32, limits: &CosLimits) -> Result<Object> {
-        let at_index = self
-            .objects
-            .get(index as usize)
-            .filter(|(found, _)| *found == num);
-        let Some(&(_, at)) =
-            at_index.or_else(|| self.objects.iter().find(|(found, _)| *found == num))
-        else {
-            return Ok(Object::Null);
-        };
-        let src = SliceSource(self.data.as_slice());
-        let mut cur = Cursor::new(&src, self.first.saturating_add(at));
-        Parser::new(&mut cur, limits).object(0)
+        match self.objects.get(index as usize) {
+            Some((found, bytes)) if *found == num => {
+                parse_object(&self.data[bytes.clone()], limits)
+            }
+            _ => Err(CosError::malformed(
+                self.offset,
+                "the place of a compressed object in its object stream holds another object",
+            )),
+        }
     }
 }
 

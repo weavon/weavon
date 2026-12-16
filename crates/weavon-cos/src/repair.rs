@@ -1,10 +1,10 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 
-use weavon_core::byte_source::ByteSource;
+use weavon_core::byte_source::{ByteSource, SliceSource};
 
 use crate::cursor::{Cursor, read_range};
 use crate::doc::CosDoc;
-use crate::error::{CosError, Result};
+use crate::error::{CosError, Result, skip_damage};
 use crate::lexer::{is_regular, is_whitespace};
 use crate::limits::{CosLimits, Limit};
 use crate::object::{Dict, Indirect, ObjRef, Object};
@@ -14,6 +14,8 @@ use crate::xref::XrefEntry;
 const CHUNK: usize = 1 << 20;
 const LOOK_BEHIND: usize = 128;
 const LOOK_AHEAD: usize = 8;
+const MAX_TRAILERS: usize = 16;
+const TRAILER_LEN: usize = 16 * 1024;
 
 pub(crate) struct Scan {
     pub(crate) index: HashMap<u32, XrefEntry>,
@@ -22,7 +24,7 @@ pub(crate) struct Scan {
 
 pub(crate) fn scan(src: &dyn ByteSource, limits: &CosLimits) -> Result<Scan> {
     let mut index = HashMap::new();
-    let mut trailers = Vec::new();
+    let mut trailers = VecDeque::with_capacity(MAX_TRAILERS);
     let mut window: Vec<u8> = Vec::new();
     let mut base = 0u64;
     let mut done = 0u64;
@@ -56,7 +58,10 @@ pub(crate) fn scan(src: &dyn ByteSource, limits: &CosLimits) -> Result<Scan> {
                 && ends_at(&window, at + 7)
                 && ((at > 0 && !is_regular(window[at - 1])) || base + at as u64 == 0)
             {
-                trailers.push(base + at as u64 + 7);
+                if trailers.len() == MAX_TRAILERS {
+                    trailers.pop_front();
+                }
+                trailers.push_back(base + at as u64 + 7);
             }
         }
         done = base + end as u64;
@@ -67,14 +72,24 @@ pub(crate) fn scan(src: &dyn ByteSource, limits: &CosLimits) -> Result<Scan> {
         window.drain(..drop);
         base += drop as u64;
     }
-    let trailer = trailers.iter().rev().find_map(|&at| {
-        let mut cur = Cursor::new(src, at);
-        match Parser::new(&mut cur, limits).object(0) {
-            Ok(Object::Dict(dict)) if dict.get_ref(b"Root").is_some() => Some(dict),
-            _ => None,
+    let mut trailer = None;
+    for &at in trailers.iter().rev() {
+        trailer = read_trailer(src, at, limits)?;
+        if trailer.is_some() {
+            break;
         }
-    });
+    }
     Ok(Scan { index, trailer })
+}
+
+fn read_trailer(src: &dyn ByteSource, at: u64, limits: &CosLimits) -> Result<Option<Dict>> {
+    let bytes = read_range(src, at, TRAILER_LEN)?;
+    let window = SliceSource(bytes.as_slice());
+    let mut cur = Cursor::new(&window, 0, limits);
+    Ok(match skip_damage(Parser::new(&mut cur).object(0))? {
+        Some(Object::Dict(dict)) if dict.get_ref(b"Root").is_some() => Some(dict),
+        _ => None,
+    })
 }
 
 fn ends_at(window: &[u8], at: usize) -> bool {
@@ -112,7 +127,7 @@ fn parse_digits<T: std::str::FromStr>(digits: &[u8]) -> Option<T> {
 }
 
 pub(crate) struct Findings {
-    pub(crate) compressed: Vec<(u32, XrefEntry)>,
+    pub(crate) compressed: HashMap<u32, XrefEntry>,
     catalog: Option<ObjRef>,
     xref_dict: Option<Dict>,
 }
@@ -128,39 +143,46 @@ pub(crate) fn inspect(doc: &CosDoc<'_>) -> Result<Findings> {
         .collect();
     objects.sort_unstable();
     let mut findings = Findings {
-        compressed: Vec::new(),
+        compressed: HashMap::new(),
         catalog: None,
         xref_dict: None,
     };
     for (_, r) in objects {
         doc.limits().check()?;
-        match doc.get_object(r) {
-            Ok(Indirect::Stream(stream)) if stream.dict.has_name(b"Type", b"ObjStm") => {
-                if let Ok(objstm) = doc.object_stream(r.num, &mut Vec::new()) {
-                    let entries = objstm.objects.iter().zip(0u32..);
-                    findings
-                        .compressed
-                        .extend(entries.map(|(&(num, _), index)| {
-                            (
-                                num,
-                                XrefEntry::Compressed {
-                                    stream: r.num,
-                                    index,
-                                },
-                            )
-                        }));
-                }
+        match skip_damage(doc.get_object(r))? {
+            Some(Indirect::Stream(stream)) if stream.dict.has_name(b"Type", b"ObjStm") => {
+                findings.add_compressed(doc, r.num)?;
             }
-            Ok(Indirect::Stream(stream)) if stream.dict.has_name(b"Type", b"XRef") => {
+            Some(Indirect::Stream(stream)) if stream.dict.has_name(b"Type", b"XRef") => {
                 findings.xref_dict = Some(stream.dict)
             }
-            Ok(Indirect::Object(Object::Dict(dict))) if dict.has_name(b"Type", b"Catalog") => {
+            Some(Indirect::Object(Object::Dict(dict))) if dict.has_name(b"Type", b"Catalog") => {
                 findings.catalog = Some(r)
             }
             _ => {}
         }
     }
     Ok(findings)
+}
+
+impl Findings {
+    fn add_compressed(&mut self, doc: &CosDoc<'_>, stream: u32) -> Result<()> {
+        let Some(objstm) = skip_damage(doc.object_stream(stream, &mut Vec::new()))? else {
+            return Ok(());
+        };
+        let found = doc.index();
+        for (&(num, _), index) in objstm.objects.iter().zip(0u32..) {
+            if found.contains_key(&num) || self.compressed.contains_key(&num) {
+                continue;
+            }
+            if found.len() + self.compressed.len() >= doc.limits().max_objects as usize {
+                return Err(CosError::Limit(Limit::Objects));
+            }
+            self.compressed
+                .insert(num, XrefEntry::Compressed { stream, index });
+        }
+        Ok(())
+    }
 }
 
 pub(crate) fn trailer(scanned: Option<Dict>, findings: Findings, size: i64) -> Result<Dict> {
