@@ -83,7 +83,7 @@ The host gives each run a fuel budget. `PluginLimits::restricted()` gives a smal
 
 ## The iwork plugin
 
-The plugin reads one Apple iWork package. The package is a ZIP archive with its parts at the top, or in one folder such as `Report.pages/`. The parts tell the plugin which program made the package.
+The plugin reads one Apple iWork package. The package is a ZIP archive with its parts at the top, or in one document folder such as `Report.pages/`. Other files next to the folder, such as `README.txt` or `__MACOSX/`, do not change the output. An archive with two document folders ends with the failure `Malformed`. The parts tell the plugin which program made the package.
 
 | Package | Recognised by | Output |
 | --- | --- | --- |
@@ -98,13 +98,14 @@ A package with a preview image and no text that the plugin can read gives a noti
 
 ### Caps
 
-An input that passes a cap ends with the failure `Limit`. The constants are in `iwork/src/lib.rs`.
+An input that passes a cap ends with the failure `Limit`. The constants are in `iwork/src/lib.rs`. The plugin reads the central directory of the archive and each part that it needs at their offsets, so its memory does not depend on the size of the package.
 
 | Cap | Constant |
 | --- | --- |
 | Size of the package | `MAX_INPUT_BYTES` |
 | Entries of the package | `MAX_ENTRIES` |
-| One entry after decompression | `MAX_ENTRY_BYTES` |
+| Central directory of the package | `MAX_DIRECTORY_BYTES` |
+| One entry, before and after decompression | `MAX_ENTRY_BYTES` |
 | All entries after decompression | `MAX_INFLATED_BYTES` |
 | Compression ratio of one entry | `MAX_RATIO` |
 | Snappy chunks of one `.iwa` file | `MAX_CHUNKS` |

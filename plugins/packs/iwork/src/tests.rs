@@ -305,6 +305,69 @@ fn hostile_inputs_end_with_a_status() {
     assert_eq!(status(&zip(&[("Index/Document.iwa", &bomb)])), LIMIT);
 }
 
+fn le32(bytes: &[u8], at: usize) -> usize {
+    let field: [u8; 4] = bytes[at..at + 4].try_into().unwrap_or_default();
+    u32::from_le_bytes(field) as usize
+}
+
+/// Returns `bytes` with `value` at `at`.
+fn patched(bytes: &[u8], at: usize, value: &[u8]) -> Vec<u8> {
+    let mut bytes = bytes.to_vec();
+    bytes[at..at + value.len()].copy_from_slice(value);
+    bytes
+}
+
+#[test]
+fn zip_faults_end_with_a_status() {
+    const NAME: &str = "Index/Document.iwa";
+    let document = iwa(&[text_storage(10, "Text")]);
+    let good = stored_zip(&[(NAME, &document)], 0, false).to_vec();
+    assert_eq!(convert(&good), "para: Text");
+    let end = good.len() - 22;
+    let central = le32(&good, end + 16);
+    let text = good
+        .windows(4)
+        .position(|window| window == b"Text")
+        .unwrap_or_default();
+
+    let mut commented = good.clone();
+    commented.extend_from_slice(b"comment");
+    commented[end + 20] = 7;
+    assert_eq!(convert(&commented), "para: Text");
+
+    assert_eq!(status(&patched(&good, text, b"N")), MALFORMED);
+    assert_eq!(status(&patched(&good, 30, b"J")), MALFORMED);
+    assert_eq!(status(&patched(&good, central + 8, &[1, 0])), MALFORMED);
+    assert_eq!(status(&patched(&good, central + 10, &[99, 0])), MALFORMED);
+    assert_eq!(
+        status(&patched(&good, end + 16, &u32::MAX.to_le_bytes()[..3])),
+        MALFORMED
+    );
+    assert_eq!(status(&good[..good.len() - 1]), MALFORMED);
+    let twice = stored_zip(&[(NAME, &document), (NAME, &document)], 0, false);
+    assert_eq!(status(&twice.to_vec()), MALFORMED);
+
+    let deflated = zip(&[(NAME, &document)]);
+    let central = le32(&deflated, deflated.len() - 22 + 16);
+    let size = le32(&deflated, central + 24) as u32;
+    let shorter = patched(&deflated, central + 24, &(size - 1).to_le_bytes());
+    assert_eq!(status(&shorter), MALFORMED);
+
+    let names: Vec<String> = (0..crate::MAX_ENTRIES)
+        .map(|n| format!("Data/{n}"))
+        .collect();
+    let mut files: Vec<(&str, &[u8])> =
+        names.iter().map(|name| (name.as_str(), &b""[..])).collect();
+    files.push((NAME, &document));
+    assert_eq!(status(&stored_zip(&files, 0, false).to_vec()), LIMIT);
+    files.truncate(crate::MAX_ENTRIES - 2);
+    files.push((NAME, &document));
+    assert_eq!(
+        convert(&stored_zip(&files, 0, false).to_vec()),
+        "para: Text"
+    );
+}
+
 #[test]
 fn decompressed_bytes_of_one_file_stop_at_their_cap() {
     let record = records(&[object(5, 9, Proto::default().bytes(1, &[7; 1_000]), &[])]);

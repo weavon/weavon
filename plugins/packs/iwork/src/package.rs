@@ -1,12 +1,13 @@
 //! The parts are at the top of the archive, or in one folder such as
-//! `Report.pages/` when a program zipped the document bundle.
+//! `Report.pages/` when a program zipped the document bundle. Other files
+//! next to the folder do not change the parts.
 
-use weavon_archive::zip::{Archive, ArchiveError, ArchiveLimits};
-use weavon_plugin_sdk::Failure;
+use weavon_plugin_sdk::{Failure, Input};
 
-use crate::{MAX_ENTRIES, MAX_ENTRY_BYTES, MAX_INFLATED_BYTES, MAX_INPUT_BYTES, MAX_RATIO};
+use crate::zip::Archive;
 
 const MAC_METADATA: &str = "__MACOSX/";
+const MARKERS: [&str; 3] = ["Index/Document.iwa", "index.xml", "index.apxl"];
 const PREVIEWS: [&str; 5] = [
     "preview.jpg",
     "preview-web.jpg",
@@ -72,69 +73,74 @@ fn relative<'n>(name: &'n str, root: &str) -> Option<&'n str> {
     normal.then_some(rest)
 }
 
-fn root_of<'n>(names: &[&'n str]) -> &'n str {
+/// Returns the folder of the document bundle. It is the one folder with a
+/// part in `MARKERS`, and a folder inside it does not count. With no such
+/// folder, it is the top, or the one folder of each name.
+fn root_of<'n>(names: &[&'n str]) -> Result<&'n str, Failure> {
+    let mut roots: Vec<&str> = names
+        .iter()
+        .filter(|name| relative(name, "").is_some())
+        .filter_map(|name| MARKERS.iter().find_map(|marker| name.strip_suffix(marker)))
+        .filter(|root| root.is_empty() || root.ends_with('/'))
+        .collect();
+    roots.sort_unstable();
+    roots.dedup();
+    let mut outer = roots.iter().filter(|root| {
+        !roots
+            .iter()
+            .any(|other| other.len() < root.len() && root.starts_with(*other))
+    });
+    match (outer.next(), outer.next()) {
+        (Some(root), None) => return Ok(root),
+        (Some(_), Some(_)) => return Err(Failure::Malformed),
+        (None, _) => {}
+    }
     if names
         .iter()
         .any(|name| relative(name, "").and_then(Part::of).is_some())
     {
-        return "";
+        return Ok("");
     }
     let Some(first) = names.first() else {
-        return "";
+        return Ok("");
     };
     let folder = first.split_inclusive('/').next().unwrap_or_default();
     let shared = folder.ends_with('/') && names.iter().all(|name| name.starts_with(folder));
-    if shared { folder } else { "" }
-}
-
-fn archive_failure(error: ArchiveError) -> Failure {
-    match error {
-        ArchiveError::InputTooLarge { .. }
-        | ArchiveError::TooManyEntries { .. }
-        | ArchiveError::EntryTooLarge { .. }
-        | ArchiveError::TotalTooLarge { .. }
-        | ArchiveError::CompressionRatioExceeded { .. } => Failure::Limit,
-        _ => Failure::Malformed,
-    }
+    Ok(if shared { folder } else { "" })
 }
 
 #[derive(Debug)]
 pub(crate) struct Entry {
     pub(crate) part: Part,
-    pub(crate) archive_name: String,
     pub(crate) package_path: String,
+    archive_index: usize,
 }
 
-pub(crate) struct Package<'a> {
-    archive: Archive<'a>,
+pub(crate) struct Package<'i> {
+    archive: Archive<'i>,
     entries: Vec<Entry>,
 }
 
-impl<'a> Package<'a> {
-    pub(crate) fn open(bytes: &'a [u8]) -> Result<Self, Failure> {
-        let limits = ArchiveLimits {
-            max_input: MAX_INPUT_BYTES,
-            max_entries: MAX_ENTRIES,
-            max_total: MAX_INFLATED_BYTES,
-            max_entry: MAX_ENTRY_BYTES,
-            max_ratio: Some(MAX_RATIO),
-        };
-        let archive = Archive::open(bytes, limits).map_err(archive_failure)?;
-        let mut names: Vec<&str> = archive
-            .entry_names()
-            .into_iter()
-            .filter(|name| !name.ends_with('/') && !name.starts_with(MAC_METADATA))
+impl<'i> Package<'i> {
+    pub(crate) fn open(input: &'i Input) -> Result<Self, Failure> {
+        let archive = Archive::open(input)?;
+        let mut names: Vec<(&str, usize)> = archive
+            .entries()
+            .iter()
+            .enumerate()
+            .map(|(index, entry)| (entry.name.as_str(), index))
+            .filter(|(name, _)| !name.ends_with('/') && !name.starts_with(MAC_METADATA))
             .collect();
         names.sort_unstable();
-        let root = root_of(&names);
+        let root = root_of(&names.iter().map(|(name, _)| *name).collect::<Vec<_>>())?;
         let entries = names
             .iter()
-            .filter_map(|name| {
+            .filter_map(|(name, archive_index)| {
                 let path = relative(name, root)?;
                 Some(Entry {
                     part: Part::of(path)?,
-                    archive_name: (*name).to_owned(),
                     package_path: path.to_owned(),
+                    archive_index: *archive_index,
                 })
             })
             .collect();
@@ -149,11 +155,9 @@ impl<'a> Package<'a> {
         self.entries.iter().position(|entry| entry.part == part)
     }
 
-    pub(crate) fn read(&mut self, index: usize) -> Result<Vec<u8>, Failure> {
+    /// Reads entry `index` when it has at most `cap` bytes.
+    pub(crate) fn read(&mut self, index: usize, cap: u64) -> Result<Vec<u8>, Failure> {
         let entry = self.entries.get(index).ok_or(Failure::Malformed)?;
-        self.archive
-            .read(&entry.archive_name)
-            .map_err(archive_failure)?
-            .ok_or(Failure::Malformed)
+        self.archive.read(entry.archive_index, cap)
     }
 }

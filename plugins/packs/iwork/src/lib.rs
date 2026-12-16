@@ -24,6 +24,7 @@ mod snappy;
 mod store;
 mod table;
 mod text;
+mod zip;
 
 use weavon_plugin_sdk::{Error, Failure, Input, Output};
 
@@ -31,8 +32,9 @@ use package::{Package, Part};
 use render::DocumentWriter;
 use store::Store;
 
-const MAX_INPUT_BYTES: u64 = 16 << 20;
+const MAX_INPUT_BYTES: u64 = 4 << 30;
 const MAX_ENTRIES: usize = 4_096;
+const MAX_DIRECTORY_BYTES: u64 = 2 << 20;
 const MAX_ENTRY_BYTES: u64 = 8 << 20;
 const MAX_INFLATED_BYTES: u64 = 32 << 20;
 const MAX_RATIO: u64 = 100;
@@ -57,17 +59,16 @@ weavon_plugin_sdk::export_plugin!(run);
 /// [`Failure::Input`] or [`Failure::Output`] when the host refuses a read or
 /// a write.
 pub fn run(input: &Input, output: &mut Output) -> Result<(), Failure> {
-    let bytes = input
-        .read_slice_at(0, input.len(), MAX_INPUT_BYTES)
-        .map_err(|error| match error {
-            Error::TooLarge { .. } => Failure::Limit,
-            Error::UnexpectedEof => Failure::Malformed,
-            _ => Failure::Input,
-        })?;
-    if !bytes.starts_with(b"PK") {
-        return Err(Failure::UnknownFormat);
+    if input.len() > MAX_INPUT_BYTES {
+        return Err(Failure::Limit);
     }
-    let mut package = Package::open(&bytes)?;
+    let mut magic = [0; 2];
+    match input.read_exact_at(0, &mut magic) {
+        Ok(()) if magic == *b"PK" => {}
+        Ok(()) | Err(Error::UnexpectedEof) => return Err(Failure::UnknownFormat),
+        Err(_) => return Err(Failure::Input),
+    }
+    let mut package = Package::open(input)?;
     let mut doc = DocumentWriter::new(output);
     let legacy = package
         .first(Part::LegacyPresentation)
@@ -75,10 +76,7 @@ pub fn run(input: &Input, output: &mut Output) -> Result<(), Failure> {
     if package.entries().iter().any(|entry| entry.part.is_iwa()) {
         write_iwa(&mut doc, &mut package)?;
     } else if let Some(index) = legacy {
-        let xml = package.read(index)?;
-        if xml.len() as u64 > MAX_XML_BYTES {
-            return Err(Failure::Limit);
-        }
+        let xml = package.read(index, MAX_XML_BYTES)?;
         legacy::write(&mut doc, &xml)?;
     } else if package.first(Part::Preview).is_none() {
         return Err(Failure::UnknownFormat);
@@ -106,7 +104,7 @@ fn write_iwa(doc: &mut DocumentWriter<'_>, package: &mut Package<'_>) -> Result<
     let store = Store::read(
         decoded
             .into_iter()
-            .map(|index| Ok((index, package.read(index)?))),
+            .map(|index| Ok((index, package.read(index, MAX_ENTRY_BYTES)?))),
     )?;
     let entries = package.entries();
     let slides: Vec<keynote::SlideFile<'_>> = entries
