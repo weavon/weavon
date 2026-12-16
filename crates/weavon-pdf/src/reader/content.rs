@@ -840,7 +840,7 @@ fn visual_rtl_to_logical(text: &str) -> String {
 mod tests {
     use super::*;
 
-    fn single_page_content(stream_body: &str) -> PageContent {
+    fn single_page_pdf(stream_body: &str) -> Vec<u8> {
         let mut objects = vec![
             b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
             b"<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 612 792] >>".to_vec(),
@@ -871,12 +871,41 @@ mod tests {
             )
             .bytes(),
         );
+        pdf
+    }
+
+    fn single_page_content(stream_body: &str) -> PageContent {
+        let pdf = single_page_pdf(stream_body);
         let ctx = weavon_core::Context::pure();
         let mut budget = Budget::new(&ctx);
         let mut doc = Document::open(&pdf, &ctx).expect("open pdf");
         let pages = doc.pages().expect("pages");
         let mut cache = ResourceCache::default();
         interpret(&mut doc, &mut cache, &mut budget, &pages[0]).expect("interpret")
+    }
+
+    #[test]
+    fn cancelling_stops_a_long_string_before_it_keeps_its_text() {
+        let pdf = single_page_pdf("");
+        let token = weavon_core::CancelToken::new();
+        let mut context = weavon_core::Context::pure();
+        context.set_cancel_token(Some(token.clone()));
+        let mut document = Document::open(&pdf, &context).expect("open pdf");
+        let pages = document.pages().expect("pages");
+        let mut cache = ResourceCache::default();
+        let mut budget = Budget::new(&context);
+        let text_left = budget.text_left(0);
+        let visible = Rect::new(0.0, 0.0, 612.0, 792.0).expect("a page box");
+        let geometry = Geometry::new(Transform2D::IDENTITY, visible, usize::MAX);
+        let mut interpreter =
+            Interpreter::new(&mut document, &mut cache, &mut budget, Some(geometry));
+        let content = format!("BT /F1 10 Tf ({}) Tj ET", "x".repeat(100_000));
+        token.cancel();
+        let read = interpreter.run(content.as_bytes(), &pages[0].resources, 0);
+        let cancelled = matches!(read.map_err(|error| *error.0), Err(weavon_core::Error::Cancelled));
+        assert!(cancelled, "the string ran to its end");
+        assert!(interpreter.out.runs.is_empty());
+        assert_eq!(budget.text_left(0), text_left, "the string kept its text");
     }
 
     #[test]
