@@ -228,8 +228,6 @@ impl<'d, 's> IncrementalWriter<'d, 's> {
         self.doc.limits().check()
     }
 
-    /// Returns the cross-reference section of the update and the end of the
-    /// file. Its length does not depend on the `/ID` digest.
     fn section(
         &self,
         rows: &[(u32, Row)],

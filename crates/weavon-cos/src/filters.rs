@@ -50,7 +50,6 @@ pub(crate) fn decode(
     Ok(out)
 }
 
-/// Returns `data` with the `FlateDecode` filter applied.
 pub(crate) fn flate_encode(data: &[u8]) -> Result<Vec<u8>> {
     let mut encoder = ZlibEncoder::new(Vec::new(), Compression::default());
     encoder.write_all(data)?;

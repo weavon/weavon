@@ -109,8 +109,6 @@ pub(crate) fn is_number_start(byte: u8) -> bool {
     matches!(byte, b'+' | b'-' | b'.' | b'0'..=b'9')
 }
 
-/// Reads the regular characters of an operator of a content stream, such as
-/// `Tj` or `T*` (ISO 32000-1, 7.8.2).
 pub(crate) fn operator(cur: &mut Cursor<'_>) -> Result<Vec<u8>> {
     let start = cur.pos();
     match cur.next()? {

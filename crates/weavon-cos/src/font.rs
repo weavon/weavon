@@ -1,6 +1,3 @@
-//! The codes, the text and the widths of the glyphs of a font (ISO
-//! 32000-1, 9.2 to 9.10).
-
 use std::ops::Range;
 
 use crate::cmap::CMap;
@@ -40,7 +37,6 @@ impl StandardFont {
         }
     }
 
-    /// Returns the font dictionary with `WinAnsiEncoding`.
     pub(crate) fn dict(self) -> Dict {
         let mut dict = Dict::new();
         dict.insert("Type", Object::Name(Name::from("Font")));
@@ -54,16 +50,14 @@ impl StandardFont {
         match self {
             StandardFont::Helvetica => Metrics::Helvetica,
             StandardFont::HelveticaBold => Metrics::HelveticaBold,
-            StandardFont::TimesRoman | StandardFont::TimesBold => Metrics::Helvetica,
+            StandardFont::TimesRoman | StandardFont::TimesBold => APPROXIMATE,
             StandardFont::Courier | StandardFont::CourierBold => Metrics::Mono,
         }
     }
 }
 
-/// One glyph of a string.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Glyph {
-    /// The place of the code in the string.
     pub(crate) bytes: Range<usize>,
     pub(crate) text: String,
     /// The horizontal displacement in 1/1000 of a text space unit.
@@ -75,12 +69,12 @@ pub(crate) struct Glyph {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Metrics {
-    /// Also the widths of a font whose own widths the crate does not have,
-    /// such as Times.
     Helvetica,
     HelveticaBold,
     Mono,
 }
+
+const APPROXIMATE: Metrics = Metrics::Helvetica;
 
 #[derive(Debug, Clone, PartialEq)]
 enum Widths {
@@ -98,10 +92,9 @@ enum Widths {
 
 #[derive(Debug, Clone, PartialEq)]
 enum Codes {
-    /// One byte for each code, and the text of each code.
     Simple(Box<[Option<char>; 256]>),
-    /// The codespace of a CMap, or two bytes for each code.
-    Composite(Option<CMap>),
+    Cmap(CMap),
+    TwoByte,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -136,19 +129,16 @@ impl Font {
         }
     }
 
-    /// Splits `bytes` into glyphs.
     pub(crate) fn glyphs(&self, bytes: &[u8]) -> Vec<Glyph> {
         let mut glyphs = Vec::new();
         let mut at = 0;
         while at < bytes.len() {
             let len = match &self.codes {
                 Codes::Simple(_) => 1,
-                Codes::Composite(cmap) => cmap
-                    .as_ref()
-                    .and_then(|cmap| cmap.code_len(&bytes[at..]))
-                    .unwrap_or(2)
-                    .min(bytes.len() - at),
-            };
+                Codes::Cmap(cmap) => cmap.code_len(&bytes[at..]).unwrap_or(2),
+                Codes::TwoByte => 2,
+            }
+            .min(bytes.len() - at);
             let range = at..at + len;
             let code = bytes[range.clone()]
                 .iter()
@@ -170,7 +160,7 @@ impl Font {
         }
         let found = match &self.codes {
             Codes::Simple(table) => table.get(code as usize).copied().flatten(),
-            Codes::Composite(_) => None,
+            Codes::Cmap(_) | Codes::TwoByte => None,
         };
         found.unwrap_or(char::REPLACEMENT_CHARACTER).to_string()
     }
@@ -194,18 +184,20 @@ impl Font {
         }
     }
 
-    /// Returns the bytes of `text` in a simple font, with `?` for a
-    /// character that the encoding does not have.
-    pub(crate) fn encode(&self, text: &str) -> Vec<u8> {
+    fn code(&self, c: char) -> Option<u8> {
         let Codes::Simple(table) = &self.codes else {
-            return text.bytes().filter(u8::is_ascii).collect();
+            return None;
         };
-        text.chars()
-            .map(|c| {
-                let found = table.iter().position(|&slot| slot == Some(c));
-                found.map_or(b'?', |code| code as u8)
-            })
-            .collect()
+        let code = table.iter().position(|&slot| slot == Some(c))?;
+        u8::try_from(code).ok()
+    }
+
+    pub(crate) fn encode(&self, text: &str) -> Option<Vec<u8>> {
+        text.chars().map(|c| self.code(c)).collect()
+    }
+
+    pub(crate) fn encode_lossy(&self, text: &str) -> Vec<u8> {
+        text.chars().map(|c| self.code(c).unwrap_or(b'?')).collect()
     }
 
     /// Returns the width of `bytes` in 1/1000 of a text space unit.
@@ -213,8 +205,6 @@ impl Font {
         self.glyphs(bytes).iter().map(|glyph| glyph.width).sum()
     }
 
-    /// Reads the font dictionary `dict`. A part of the font that cannot be
-    /// read takes a default.
     pub(crate) fn load(overlay: &Overlay<'_, '_>, dict: &Dict) -> Result<Font> {
         let to_unicode = match overlay.stream(dict.get(b"ToUnicode"))? {
             Some((_, stream)) => match skip_damage(overlay.decode(&stream))? {
@@ -325,8 +315,10 @@ fn simple_widths(
         Metrics::Mono
     } else if (has(b"helvetica") || has(b"arial")) && has(b"bold") {
         Metrics::HelveticaBold
-    } else {
+    } else if has(b"helvetica") || has(b"arial") {
         Metrics::Helvetica
+    } else {
+        APPROXIMATE
     }))
 }
 
@@ -381,7 +373,7 @@ fn composite(overlay: &Overlay<'_, '_>, dict: &Dict) -> Result<Font> {
     }
     let descriptor = overlay.dict(descendant.get(b"FontDescriptor"))?;
     let mut font = Font {
-        codes: Codes::Composite(encoding),
+        codes: encoding.map_or(Codes::TwoByte, Codes::Cmap),
         to_unicode: None,
         widths: Widths::Cid { ranges, default },
         ascent: ASCENT,
@@ -402,8 +394,6 @@ fn set_extent(font: &mut Font, descriptor: Option<&Dict>) {
     font.descent = value(b"Descent").map_or(DESCENT, |descent| descent.min(DESCENT));
 }
 
-/// Helvetica widths for the bytes 32 to 126, from the writer of
-/// `weavon-pdf`.
 const HELVETICA: [u16; 95] = [
     278, 278, 355, 556, 556, 889, 667, 191, 333, 333, 389, 584, 278, 333, 278, 278, // ' '../
     556, 556, 556, 556, 556, 556, 556, 556, 556, 556, // 0..9
@@ -416,7 +406,6 @@ const HELVETICA: [u16; 95] = [
     334, 260, 334, 584, // {..~
 ];
 
-/// Helvetica-Bold widths for the bytes 32 to 126.
 const HELVETICA_BOLD: [u16; 95] = [
     278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 333, 278, 278, // ' '../
     556, 556, 556, 556, 556, 556, 556, 556, 556, 556, // 0..9
@@ -429,9 +418,8 @@ const HELVETICA_BOLD: [u16; 95] = [
     389, 280, 389, 584, // {..~
 ];
 
-/// The base letter of each byte from 0xC0 to 0xFF, for the width of an
-/// accented letter. `*` marks a byte with its own width.
 const LATIN1_BASE: &[u8; 64] = b"AAAAAA*CEEEEIIIIDNOOOOO*OUUUUYP*aaaaaa*ceeeeiiiidnooooo*ouuuuypy";
+const OWN_WIDTH: u8 = b'*';
 
 fn standard_width(metrics: Metrics, code: u32) -> f64 {
     let bold = match metrics {
@@ -451,7 +439,7 @@ fn helvetica_width(byte: u8, bold: bool) -> u16 {
     match byte {
         32..=126 => table[usize::from(byte - 32)],
         0xEC..=0xEF => 278,
-        0xC0..=0xFF if LATIN1_BASE[usize::from(byte - 0xC0)] != b'*' => {
+        0xC0..=0xFF if LATIN1_BASE[usize::from(byte - 0xC0)] != OWN_WIDTH => {
             table[usize::from(LATIN1_BASE[usize::from(byte - 0xC0)] - 32)]
         }
         0x82 | 0x91 | 0x92 => pick(222, 278),
@@ -489,8 +477,9 @@ mod tests {
     #[test]
     fn a_standard_font_measures_and_encodes_win_ansi_text() {
         let font = Font::standard(StandardFont::Helvetica);
-        let bytes = font.encode("Hi \u{201C}\u{4E00}");
-        assert_eq!(bytes, b"Hi \x93?");
+        assert_eq!(font.encode("Hi \u{201C}"), Some(b"Hi \x93".to_vec()));
+        assert_eq!(font.encode("Hi \u{4E00}"), None);
+        assert_eq!(font.encode_lossy("Hi \u{4E00}"), b"Hi ?");
         assert_eq!(font.text_width(b"Hi"), 722.0 + 222.0);
         let glyphs = font.glyphs(b"a b");
         assert!(glyphs[1].space);

@@ -1,6 +1,3 @@
-//! Each check of [`verify_redaction`] has a file that fails it and a file
-//! that passes it.
-
 use weavon_core::CancelToken;
 use weavon_core::byte_source::SliceSource;
 use weavon_cos::{
@@ -26,10 +23,6 @@ q 50 0 0 50 300 400 cm /Im1 Do Q\n\
 q 280 280 40 40 re W n 0 1 0 rg 0 0 612 792 re f Q\n\
 BT /F1 12 Tf 72 100 Td (Footer stays) Tj ET\n";
 
-/// Returns a two-page file with the secret in the page text, in a TJ array
-/// with kerning, in a hexadecimal string in capitals, in a form XObject, in
-/// the document information, in an annotation and its appearance, in an
-/// outline item and in the XMP metadata.
 fn secret_pdf() -> Vec<u8> {
     let mut pdf = Pdf::new();
     pdf.object(
@@ -127,7 +120,6 @@ fn lowercase_count(bytes: &[u8], needle: &str) -> usize {
         .count()
 }
 
-/// Returns a one-page file that shows `content` in Helvetica.
 fn one_page(content: &[u8]) -> Vec<u8> {
     let mut pdf = Pdf::new();
     pdf.object(1, "<</Type /Catalog /Pages 2 0 R>>")
@@ -539,14 +531,17 @@ fn nested_forms_past_the_depth_limit_are_refused_and_a_form_cycle_is_dropped() {
 #[test]
 fn a_stream_that_the_check_cannot_decode_is_unchecked() {
     let mut pdf = Pdf::new();
-    pdf.object(1, "<</Type /Catalog /Pages 2 0 R>>")
-        .object(2, "<</Type /Pages /Kids [] /Count 0>>")
-        .stream(4, "/Filter /PrivateDecode", b"\x80\x0b\x60\x50")
-        .stream(
-            5,
-            "/Type /XObject /Subtype /Image /Filter /DCTDecode",
-            b"\xFF\xD8\xFF\xD9",
-        );
+    pdf.object(
+        1,
+        "<</Type /Catalog /Pages 2 0 R /PieceInfo <</A 4 0 R /B 5 0 R>>>>",
+    )
+    .object(2, "<</Type /Pages /Kids [] /Count 0>>")
+    .stream(4, "/Filter /PrivateDecode", b"\x80\x0b\x60\x50")
+    .stream(
+        5,
+        "/Type /XObject /Subtype /Image /Filter /DCTDecode",
+        b"\xFF\xD8\xFF\xD9",
+    );
     pdf.xref_table("/Root 1 0 R");
     let found = report(&pdf.bytes, &[SECRET]);
     assert!(!found.clean);
@@ -556,6 +551,9 @@ fn a_stream_that_the_check_cannot_decode_is_unchecked() {
         [ObjRef::new(4, 0)],
         "image data is not text"
     );
+    let (out, stats) = redacted(&pdf.bytes, &[secret_target()], &RedactOptions::default());
+    assert_eq!(stats.unchecked, 1, "{stats:?}");
+    assert_eq!(report(&out, &[SECRET]).unchecked.len(), 1);
 
     let plain = one_page(b"BT /F1 12 Tf 72 700 Td (Nothing to see) Tj ET");
     let found = report(&plain, &[SECRET]);
@@ -563,6 +561,8 @@ fn a_stream_that_the_check_cannot_decode_is_unchecked() {
         found.clean && found.leaks.is_empty() && found.unchecked.is_empty(),
         "{found:?}"
     );
+    let (_, stats) = redacted(&plain, &[secret_target()], &RedactOptions::default());
+    assert_eq!(stats.unchecked, 0, "{stats:?}");
 }
 
 #[test]
@@ -573,6 +573,8 @@ fn a_redaction_refuses_a_target_that_is_not_valid() {
     let rect = Rect::new(0.0, 0.0, 10.0, 10.0).unwrap();
     let mut gray = RedactOptions::default();
     gray.fill = Some([0.5, f64::NAN, 0.5]);
+    let mut label = RedactOptions::default();
+    label.label = Some("\u{6A5F}\u{5BC6}".to_owned());
     let cases = [
         (
             vec![RedactTarget::Text {
@@ -590,6 +592,7 @@ fn a_redaction_refuses_a_target_that_is_not_valid() {
             RedactOptions::default(),
         ),
         (vec![secret_target()], gray),
+        (vec![RedactTarget::Region { page: 1, rect }], label),
     ];
     for (targets, options) in cases {
         let mut out = Vec::new();

@@ -24,8 +24,6 @@ pub(crate) enum Destinations {
     Rewrite,
 }
 
-/// A source file of a new file. An overlay, when there is one, holds the
-/// changes to the objects of the source.
 #[derive(Clone, Copy)]
 pub(crate) struct Source<'a, 's> {
     pub(crate) index: usize,
@@ -281,8 +279,6 @@ impl<'a, 's> Copier<'a, 's> {
         })
     }
 
-    /// Copies the `/Info` value of a trailer, and returns the reference of
-    /// the dictionary in the new file.
     pub(crate) fn copy_info(
         &mut self,
         source: Source<'a, 's>,
@@ -360,7 +356,6 @@ impl<'a, 's> Copier<'a, 's> {
             && dict.get_ref(b"P").is_some_and(dropped)
     }
 
-    /// Writes the new file, and returns the number of its objects.
     pub(crate) fn write(
         mut self,
         version: Version,
@@ -374,7 +369,8 @@ impl<'a, 's> Copier<'a, 's> {
     }
 }
 
-/// The `/S` entry of an action can be a reference to its name.
+/// The `/S` entry of an action can be a reference to its name (ISO
+/// 32000-1, 7.3.10).
 fn is_go_to(doc: &CosDoc<'_>, action: &Dict) -> Result<bool> {
     let kind = resolve_readable(doc, action.get(b"S"))?;
     Ok(kind

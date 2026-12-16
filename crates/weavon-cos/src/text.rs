@@ -1,10 +1,6 @@
-//! Text strings (ISO 32000-1, 7.9.2.2).
-
 use crate::encoding::pdf_doc;
 use crate::object::PdfString;
 
-/// Returns the string of printable ASCII characters, tabs and line breaks
-/// as PDFDocEncoding, and other text as UTF-16BE with a byte order mark.
 pub(crate) fn text_string(text: &str) -> PdfString {
     if text
         .bytes()
@@ -19,8 +15,6 @@ pub(crate) fn text_string(text: &str) -> PdfString {
     PdfString::hex(bytes)
 }
 
-/// Returns the text of a text string in UTF-16BE or UTF-8 with a byte
-/// order mark, or in PDFDocEncoding.
 pub(crate) fn decode(bytes: &[u8]) -> String {
     if let Some(units) = bytes.strip_prefix(&[0xFE, 0xFF]) {
         let units: Vec<u16> = units

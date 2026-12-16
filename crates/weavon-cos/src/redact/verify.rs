@@ -1,6 +1,3 @@
-//! The check that a file holds no text of a list, in any revision, object,
-//! stream or page.
-
 use std::collections::BTreeSet;
 
 use weavon_core::byte_source::ByteSource;
@@ -16,7 +13,7 @@ use crate::object::{Dict, Indirect, ObjRef, Object, StreamRef};
 use crate::objstm::ObjStm;
 use crate::overlay::Overlay;
 use crate::page_edit::content_refs;
-use crate::redact::IMAGE_FILTERS;
+use crate::redact::is_image;
 use crate::redact::pattern::{self, Pattern};
 use crate::redact::walk::{Fonts, Glyph, Mark, reading_order, walk};
 use crate::repair;
@@ -103,7 +100,7 @@ pub fn verify_redaction(
     check.bytes(source, &needles, &limits)?;
     let doc = CosDoc::open(source, limits)?;
     let mut headers = Vec::new();
-    repair::headers(source, doc.limits(), |r, offset| {
+    repair::headers_and_trailer(source, doc.limits(), |r, offset| {
         if headers.len() >= doc.limits().max_objects as usize {
             return Err(CosError::Limit(Limit::Objects));
         }
@@ -129,8 +126,6 @@ pub fn verify_redaction(
     })
 }
 
-/// Returns the byte forms of a pattern in lowercase: UTF-8,
-/// PDFDocEncoding, UTF-16BE, and the hexadecimal digits of each.
 fn needles(text: &str) -> Vec<Vec<u8>> {
     let mut forms = BTreeSet::new();
     for case in [text.to_owned(), text.to_lowercase(), text.to_uppercase()] {
@@ -166,8 +161,6 @@ impl Check<'_> {
         self.leaks.insert(RedactionLeak { pattern, place });
     }
 
-    /// Looks for each needle in the bytes of the file, with an overlap
-    /// between the chunks.
     fn bytes(
         &mut self,
         source: &dyn ByteSource,
@@ -228,7 +221,7 @@ impl Check<'_> {
             }
         };
         for (index, pattern) in self.patterns.iter().enumerate() {
-            if pattern::holds(pattern, &data) {
+            if pattern::in_bytes(pattern, &data) {
                 self.leak(index, LeakPlace::Stream(r));
             }
         }
@@ -251,8 +244,6 @@ impl Check<'_> {
         Ok(())
     }
 
-    /// Looks for each pattern in the text of each page, in the order of the
-    /// content and in reading order.
     fn pages(&mut self, doc: &CosDoc<'_>) -> Result<()> {
         let overlay = Overlay::new(doc);
         let mut fonts = Fonts::default();
@@ -333,8 +324,6 @@ impl Check<'_> {
         }
     }
 
-    /// Returns the glyphs of a content stream, with the glyphs of each form
-    /// XObject at the place of its `Do`.
     fn glyphs(
         &mut self,
         overlay: &Overlay<'_, '_>,
@@ -379,22 +368,11 @@ impl Check<'_> {
     }
 }
 
-fn is_image(dict: &Dict) -> bool {
-    let filters = match dict.get(b"Filter") {
-        Some(Object::Name(name)) => vec![name.clone()],
-        Some(Object::Array(items)) => items.iter().filter_map(Object::as_name).cloned().collect(),
-        _ => Vec::new(),
-    };
-    filters
-        .iter()
-        .any(|filter| IMAGE_FILTERS.contains(&filter.as_bytes()))
-}
-
 fn holds_string(pattern: &Pattern, object: &Object) -> bool {
     match object {
         Object::String(string) => {
             pattern::contains(pattern, &text::decode(&string.bytes))
-                || pattern::holds(pattern, &string.bytes)
+                || pattern::in_bytes(pattern, &string.bytes)
         }
         Object::Array(items) => items.iter().any(|item| holds_string(pattern, item)),
         Object::Dict(dict) => dict.iter().any(|(_, value)| holds_string(pattern, value)),

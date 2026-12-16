@@ -24,7 +24,7 @@ pub(crate) struct Scan {
 
 pub(crate) fn scan(src: &dyn ByteSource, limits: &CosLimits) -> Result<Scan> {
     let mut index = HashMap::new();
-    let trailer = headers(src, limits, |r, offset| {
+    let trailer = headers_and_trailer(src, limits, |r, offset| {
         if index.len() >= limits.max_objects as usize && !index.contains_key(&r.num) {
             return Err(CosError::Limit(Limit::Objects));
         }
@@ -40,10 +40,7 @@ pub(crate) fn scan(src: &dyn ByteSource, limits: &CosLimits) -> Result<Scan> {
     Ok(Scan { index, trailer })
 }
 
-/// Calls `visit` with each `N G obj` header of the file and its offset, in
-/// the order of the file, and returns the last trailer dictionary that
-/// names a catalog. An object of each revision has its own header.
-pub(crate) fn headers(
+pub(crate) fn headers_and_trailer(
     src: &dyn ByteSource,
     limits: &CosLimits,
     mut visit: impl FnMut(ObjRef, u64) -> Result<()>,

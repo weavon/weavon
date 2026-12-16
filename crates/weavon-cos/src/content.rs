@@ -1,6 +1,3 @@
-//! The operators and operands of a content stream (ISO 32000-1, 7.8.2), and
-//! its inline images (8.9.7).
-
 use weavon_core::byte_source::SliceSource;
 
 use crate::cursor::Cursor;
@@ -11,7 +8,6 @@ use crate::object::{Dict, Object};
 use crate::parser::Parser;
 use crate::serialize::write_object;
 
-/// One operation of a content stream.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Item {
     /// An operator with the operands before it, as in `1 0 0 1 5 5 cm`.
@@ -32,8 +28,6 @@ impl Item {
     }
 }
 
-/// Reads each operation of `bytes`. Each operand and each operator counts
-/// as one entry of [`CosLimits::max_entries`].
 pub(crate) fn parse(bytes: &[u8], limits: &CosLimits) -> Result<Vec<Item>> {
     let src = SliceSource(bytes);
     let mut cur = Cursor::new(&src, 0, limits);
@@ -189,7 +183,6 @@ fn find_end(bytes: &[u8], start: usize) -> Option<(usize, usize)> {
     None
 }
 
-/// Appends the PDF syntax of `items` to `out`, one operation on each line.
 pub(crate) fn write(items: &[Item], out: &mut Vec<u8>) {
     for item in items {
         match item {
@@ -217,7 +210,6 @@ pub(crate) fn write(items: &[Item], out: &mut Vec<u8>) {
     }
 }
 
-/// Returns the bytes of one operation.
 pub(crate) fn op_bytes(operator: &[u8], operands: &[Object]) -> Vec<u8> {
     let mut out = Vec::new();
     write(&[Item::op(operator, operands.to_vec())], &mut out);

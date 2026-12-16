@@ -1,16 +1,12 @@
-//! The normal appearance streams of filled fields (ISO 32000-1, 12.5.5
-//! and 12.7.3.3).
-
 use crate::content::{self, Item};
 use crate::error::{Result, skip_damage};
 use crate::font::{Font, StandardFont};
-use crate::forms::{Field, FieldTree};
+use crate::forms::{FieldTree, TerminalField};
 use crate::geometry::{Bounds, Matrix, number};
 use crate::object::{Dict, Name, Object, PdfString};
 use crate::overlay::{Overlay, Stream};
 use crate::serialize::write_object;
 
-/// What a widget of a text or a choice field shows.
 pub(crate) enum Shown {
     /// One line, or the lines of a multiline field.
     Text { text: String, multiline: bool },
@@ -31,7 +27,6 @@ const MIN_SIZE: f64 = 4.0;
 const LEADING: f64 = 1.15;
 const HIGHLIGHT: &[u8] = b"0.6 0.75 0.85 rg\n";
 
-/// The font, the size and the color of a default appearance string.
 struct Style {
     name: Name,
     resource: Object,
@@ -40,7 +35,7 @@ struct Style {
     color: Vec<Item>,
 }
 
-fn style(overlay: &Overlay<'_, '_>, tree: &FieldTree, field: &Field) -> Result<Style> {
+fn style(overlay: &Overlay<'_, '_>, tree: &FieldTree, field: &TerminalField) -> Result<Style> {
     let da = tree.default_appearance(field);
     let items = skip_damage(content::parse(&da, overlay.limits()))?.unwrap_or_default();
     let mut name = Name::from("Helv");
@@ -90,12 +85,10 @@ fn style(overlay: &Overlay<'_, '_>, tree: &FieldTree, field: &Field) -> Result<S
     })
 }
 
-/// Returns the normal appearance of a text field or a choice field for the
-/// widget `widget`.
 pub(crate) fn text_appearance(
     overlay: &Overlay<'_, '_>,
     tree: &FieldTree,
-    field: &Field,
+    field: &TerminalField,
     widget: &Dict,
     shown: &Shown,
 ) -> Result<Stream> {
@@ -146,7 +139,7 @@ pub(crate) fn text_appearance(
             multiline: false,
         } => {
             let by_height = inner.height() / line_height(1.0);
-            let text_width = style.font.text_width(&style.font.encode(text)) / 1000.0;
+            let text_width = style.font.text_width(&style.font.encode_lossy(text)) / 1000.0;
             let by_width = if text_width > 0.0 {
                 inner.width() / text_width
             } else {
@@ -171,7 +164,7 @@ pub(crate) fn text_appearance(
             text,
             multiline: false,
         } => {
-            let bytes = style.font.encode(text);
+            let bytes = style.font.encode_lossy(text);
             let text_width = style.font.text_width(&bytes) * size / 1000.0;
             let y = inner.y0 + (inner.height() - line_height(size)) / 2.0
                 - size * style.font.descent / 1000.0;
@@ -193,7 +186,7 @@ pub(crate) fn text_appearance(
             let y = inner.y0 + (inner.height() - line_height(size)) / 2.0
                 - size * style.font.descent / 1000.0;
             for (index, c) in text.chars().take(*cells).enumerate() {
-                let bytes = style.font.encode(&c.to_string());
+                let bytes = style.font.encode_lossy(&c.to_string());
                 let char_width = style.font.text_width(&bytes) * size / 1000.0;
                 lines.push((index as f64 * cell + (cell - char_width) / 2.0, y, bytes));
             }
@@ -213,7 +206,7 @@ pub(crate) fn text_appearance(
                     ));
                 }
                 let baseline = y - (leading - line_height(size)) / 2.0 - baseline_from_top;
-                lines.push((inner.x0, baseline, style.font.encode(option)));
+                lines.push((inner.x0, baseline, style.font.encode_lossy(option)));
                 y -= leading;
             }
         }
@@ -251,7 +244,6 @@ pub(crate) fn text_appearance(
     ))
 }
 
-/// Returns the dictionary of a form XObject.
 pub(crate) fn form_dict(bbox: Bounds, matrix: Option<Matrix>, resources: Dict) -> Dict {
     let mut dict = Dict::new();
     dict.insert("Type", Object::Name(Name::from("XObject")));
@@ -264,8 +256,6 @@ pub(crate) fn form_dict(bbox: Bounds, matrix: Option<Matrix>, resources: Dict) -
     dict
 }
 
-/// Returns the appearances of a check box with no appearance: a check mark
-/// of ZapfDingbats for the state `on` and an empty `/Off`.
 pub(crate) fn check_appearances(rect: Bounds) -> (Stream, Stream) {
     let size = rect.height().min(rect.width()) * 0.8;
     let x = (rect.width() - size * 0.8) / 2.0;
@@ -332,15 +322,13 @@ fn color_op(characteristics: &Dict, key: &[u8], stroke: bool) -> Option<Vec<u8>>
     Some(content::op_bytes(operator, &numbers))
 }
 
-/// Splits `text` into lines no wider than `width` at the spaces, and
-/// inside a word that is wider than the line.
 fn wrap(font: &Font, text: &str, size: f64, width: f64) -> Vec<Vec<u8>> {
     let fits = |bytes: &[u8]| font.text_width(bytes) * size / 1000.0 <= width;
     let mut lines = Vec::new();
     for paragraph in text.split('\n') {
         let mut line: Vec<u8> = Vec::new();
         for word in paragraph.split(' ') {
-            let word = font.encode(word);
+            let word = font.encode_lossy(word);
             let mut candidate = line.clone();
             if !candidate.is_empty() {
                 candidate.push(b' ');

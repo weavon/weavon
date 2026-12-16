@@ -1,14 +1,9 @@
-//! New content under and over the content of a page, and the resources
-//! that the new content names.
-
 use crate::content::{self, Item};
 use crate::error::{Result, skip_damage};
 use crate::object::{Dict, Name, ObjRef, Object};
 use crate::overlay::{Node, Overlay, Stream};
 use crate::pages::Page;
 
-/// The changes to one page. The page gets its own copy of its resources, so
-/// a page that shares them with other pages does not change those pages.
 pub(crate) struct PageEdit {
     pub(crate) r: ObjRef,
     pub(crate) dict: Dict,
@@ -36,8 +31,6 @@ impl PageEdit {
         })
     }
 
-    /// Adds `value` to the `category` of the resources with a new name that
-    /// starts with `prefix`, and returns the name.
     pub(crate) fn add_resource(
         &mut self,
         overlay: &Overlay<'_, '_>,
@@ -121,7 +114,7 @@ fn add_content(overlay: &mut Overlay<'_, '_>, data: Vec<u8>) -> Result<ObjRef> {
 }
 
 /// Returns the content streams of a `/Contents` value, which is a stream
-/// or an array of streams.
+/// or an array of streams (ISO 32000-1, Table 30).
 pub(crate) fn content_refs(
     overlay: &Overlay<'_, '_>,
     value: Option<&Object>,

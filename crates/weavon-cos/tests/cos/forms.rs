@@ -11,8 +11,6 @@ use crate::poppler::{pdfinfo_pages, pdftotext};
 const CATALOG: &str = "<</Type /Catalog /Pages 2 0 R /AcroForm 20 0 R /StructTreeRoot 30 0 R \
     /MarkInfo <</Marked true>> /Metadata 31 0 R /OCProperties <</OCGs [32 0 R] /D <</ON [32 0 R]>>>>>>";
 
-/// The objects of a one-page file with a field of each type. Each change
-/// replaces text in the object that holds it.
 fn form_pdf(changes: &[(&str, &str)]) -> Vec<u8> {
     let mut objects: Vec<(u32, String, Option<&[u8]>)> = vec![
         (1, CATALOG.to_owned(), None),
@@ -178,7 +176,6 @@ fn dict_of(doc: &CosDoc<'_>, r: ObjRef) -> weavon_cos::Dict {
     doc.get_object(r).unwrap().dict().unwrap().clone()
 }
 
-/// Returns the decoded normal appearance of the widget `widget`.
 fn normal_appearance(bytes: &[u8], widget: u32) -> (weavon_cos::Dict, Vec<u8>) {
     let source = SliceSource(bytes);
     let doc = CosDoc::open(&source, no_repair()).unwrap();

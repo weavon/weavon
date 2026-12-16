@@ -1,6 +1,3 @@
-//! Transformation matrices and boxes of the PDF coordinate spaces (ISO
-//! 32000-1, 8.3).
-
 use crate::edit::Rect;
 use crate::object::Object;
 
@@ -20,13 +17,11 @@ impl Matrix {
         Matrix([x, 0.0, 0.0, y, 0.0, 0.0])
     }
 
-    /// Returns a counterclockwise rotation by `degrees`.
     pub(crate) fn rotate(degrees: f64) -> Matrix {
         let (sin, cos) = degrees.to_radians().sin_cos();
         Matrix([cos, sin, -sin, cos, 0.0, 0.0])
     }
 
-    /// Returns the matrix of six finite numbers.
     pub(crate) fn from_objects(items: &[Object]) -> Option<Matrix> {
         let mut values = [0.0; 6];
         if items.len() != 6 {
@@ -38,8 +33,6 @@ impl Matrix {
         Some(Matrix(values))
     }
 
-    /// Returns the matrix that applies `self` and then `next`, which is
-    /// the product `self × next`.
     pub(crate) fn then(self, next: Matrix) -> Matrix {
         let [a, b, c, d, e, f] = self.0;
         let [na, nb, nc, nd, ne, nf] = next.0;
@@ -58,8 +51,6 @@ impl Matrix {
         (a * x + c * y + e, b * x + d * y + f)
     }
 
-    /// Returns the box that holds the four corners of `bounds` after the
-    /// matrix moves them.
     pub(crate) fn bounds(self, bounds: Bounds) -> Bounds {
         Bounds::around(
             [
@@ -76,13 +67,11 @@ impl Matrix {
         self.0.iter().all(|value| value.is_finite())
     }
 
-    /// Returns the six numbers as PDF objects.
     pub(crate) fn to_objects(self) -> Vec<Object> {
         self.0.iter().map(|&value| number(value)).collect()
     }
 }
 
-/// A box with `x0 <= x1` and `y0 <= y1`. Its width or its height can be 0.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Bounds {
     pub(crate) x0: f64,
@@ -142,8 +131,6 @@ impl Bounds {
         self.y1 - self.y0
     }
 
-    /// Returns `true` when the boxes share a point. Boxes that only touch
-    /// at an edge share it.
     pub(crate) fn overlaps(self, other: Bounds) -> bool {
         self.x0 <= other.x1 && other.x0 <= self.x1 && self.y0 <= other.y1 && other.y0 <= self.y1
     }
@@ -172,7 +159,8 @@ impl Bounds {
 }
 
 /// Returns an integer object for a whole number, else a real number. A
-/// value that is not finite has no PDF form and becomes 0.
+/// value that is not finite has no PDF form (ISO 32000-1, 7.3.3) and
+/// becomes 0.
 pub(crate) fn number(value: f64) -> Object {
     if !value.is_finite() {
         return Object::Int(0);

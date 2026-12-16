@@ -1,7 +1,3 @@
-//! The first pass over a content stream: the glyphs that it shows, with
-//! their text and their boxes on the page, and the paths, images and forms
-//! that it paints (ISO 32000-1, 8.4, 9.3 and 9.4).
-
 use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 use std::rc::Rc;
@@ -13,27 +9,17 @@ use crate::geometry::{Bounds, Matrix};
 use crate::object::{Dict, Name, ObjRef, Object};
 use crate::overlay::Overlay;
 
-/// One glyph that a text operation shows.
 pub(crate) struct Glyph {
-    /// The index of the operation.
     pub(crate) item: usize,
-    /// The index of the string in the operands of `Tj`, `'` and `"`, or in
-    /// the array of `TJ`.
     pub(crate) part: usize,
-    /// The bytes of the code in the string.
     pub(crate) bytes: Range<usize>,
     pub(crate) text: String,
-    /// The box on the page, from the descent to the ascent of the font.
     pub(crate) bounds: Bounds,
-    /// The start of the glyph on the baseline, on the page.
     pub(crate) origin: (f64, f64),
-    /// The height of the text on the page, which groups glyphs into lines.
     pub(crate) height: f64,
-    /// The `TJ` number whose displacement is the advance of the glyph.
-    pub(crate) adjust: f64,
+    pub(crate) tj_advance: f64,
 }
 
-/// What an operation paints, other than text.
 pub(crate) enum Mark {
     /// The painting operation of a path: the box of the path on the page
     /// and the index of its first operation.
@@ -56,7 +42,6 @@ pub(crate) struct Walk {
     pub(crate) marks: BTreeMap<usize, Mark>,
 }
 
-/// The fonts that a run has read, by reference.
 #[derive(Default)]
 pub(crate) struct Fonts(HashMap<ObjRef, Rc<Font>>);
 
@@ -78,8 +63,6 @@ struct Text {
     line: Matrix,
 }
 
-/// Walks `items`, which use the resources `resources`, with the matrix
-/// `ctm` from their space to the page.
 pub(crate) fn walk(
     overlay: &Overlay<'_, '_>,
     items: &[Item],
@@ -136,12 +119,21 @@ struct Walker<'w, 'o, 'd, 's> {
     state: State,
     saved: Vec<State>,
     text: Text,
-    /// The first operation and the box of the path in construction, and
-    /// whether a `W` clips with it.
-    path: Option<(usize, Bounds, bool)>,
-    /// The open `BDC` operations, with the number of glyphs before each.
-    marked: Vec<Option<(usize, usize)>>,
+    path: Option<OpenPath>,
+    marked: Vec<Option<OpenMarked>>,
     out: Walk,
+}
+
+#[derive(Clone, Copy)]
+struct OpenPath {
+    first: usize,
+    bounds: Bounds,
+    clip: bool,
+}
+
+struct OpenMarked {
+    item: usize,
+    first_glyph: usize,
 }
 
 fn numbers<const N: usize>(operands: &[Object]) -> Option<[f64; N]> {
@@ -255,11 +247,16 @@ impl Walker<'_, '_, '_, '_> {
             b"h" => {}
             b"W" | b"W*" => {
                 if let Some(path) = &mut self.path {
-                    path.2 = true;
+                    path.clip = true;
                 }
             }
             b"S" | b"s" | b"f" | b"F" | b"f*" | b"B" | b"B*" | b"b" | b"b*" | b"n" => {
-                if let Some((first, bounds, clip)) = self.path.take() {
+                if let Some(OpenPath {
+                    first,
+                    bounds,
+                    clip,
+                }) = self.path.take()
+                {
                     let ctm = self.state.ctm.0;
                     let scale = (ctm[0] * ctm[3] - ctm[1] * ctm[2]).abs().sqrt();
                     let pad = self.state.line_width * scale / 2.0;
@@ -285,11 +282,14 @@ impl Walker<'_, '_, '_, '_> {
                 }
             }
             b"BMC" => self.marked.push(None),
-            b"BDC" => self.marked.push(Some((index, self.out.glyphs.len()))),
+            b"BDC" => self.marked.push(Some(OpenMarked {
+                item: index,
+                first_glyph: self.out.glyphs.len(),
+            })),
             b"EMC" => {
-                if let Some(Some((start, glyphs))) = self.marked.pop() {
-                    let range = glyphs..self.out.glyphs.len();
-                    self.out.marks.insert(start, Mark::Marked(range));
+                if let Some(Some(open)) = self.marked.pop() {
+                    let range = open.first_glyph..self.out.glyphs.len();
+                    self.out.marks.insert(open.item, Mark::Marked(range));
                 }
             }
             _ => {}
@@ -319,8 +319,15 @@ impl Walker<'_, '_, '_, '_> {
         let (x, y) = self.state.ctm.apply(x, y);
         let point = Bounds::new(x, y, x, y);
         self.path = Some(match self.path {
-            Some((first, bounds, clip)) => (first, bounds.union(point), clip),
-            None => (index, point, false),
+            Some(path) => OpenPath {
+                bounds: path.bounds.union(point),
+                ..path
+            },
+            None => OpenPath {
+                first: index,
+                bounds: point,
+                clip: false,
+            },
         });
     }
 
@@ -366,7 +373,7 @@ impl Walker<'_, '_, '_, '_> {
             let width = glyph.width / 1000.0;
             let shape = Bounds::new(0.0, font.descent / 1000.0, width, font.ascent / 1000.0);
             let spacing = state.char_spacing + if glyph.space { state.word_spacing } else { 0.0 };
-            let adjust = if size == 0.0 {
+            let tj_advance = if size == 0.0 {
                 -glyph.width
             } else {
                 -(glyph.width + spacing * 1000.0 / size)
@@ -381,7 +388,7 @@ impl Walker<'_, '_, '_, '_> {
                 bounds: render.bounds(shape),
                 origin: (x, y),
                 height: (top_x - x).hypot(top_y - y),
-                adjust,
+                tj_advance,
             });
             let advance = (width * size + spacing) * state.scale;
             self.text.matrix = Matrix::translate(advance, 0.0).then(self.text.matrix);
@@ -414,8 +421,6 @@ impl Walker<'_, '_, '_, '_> {
     }
 }
 
-/// Returns the glyph indices in reading order: by line from the top of the
-/// page, then from left to right.
 pub(crate) fn reading_order(glyphs: &[Glyph]) -> Vec<usize> {
     let mut order: Vec<usize> = (0..glyphs.len()).collect();
     let line = |glyph: &Glyph| {

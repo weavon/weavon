@@ -1,6 +1,3 @@
-//! The code ranges and the text mappings of a CMap (ISO 32000-1, 9.7.5
-//! and 9.10.3).
-
 use std::collections::BTreeMap;
 
 use crate::content::{self, Item};
@@ -20,7 +17,6 @@ enum Target {
     /// The text of the first code. Each next code adds one to the last
     /// UTF-16 unit.
     First(Vec<u16>),
-    /// The text of each code of the range.
     Each(Vec<String>),
 }
 
@@ -32,8 +28,6 @@ pub(crate) struct CMap {
 }
 
 impl CMap {
-    /// Reads the `codespacerange`, `bfchar` and `bfrange` sections of a
-    /// CMap stream. Other operators have no effect.
     pub(crate) fn parse(bytes: &[u8], limits: &CosLimits) -> Result<CMap> {
         let mut cmap = CMap::default();
         for item in content::parse(bytes, limits)? {
@@ -88,8 +82,6 @@ impl CMap {
         Ok(cmap)
     }
 
-    /// Returns the length of the code at the start of `bytes`, when a
-    /// codespace range holds it.
     pub(crate) fn code_len(&self, bytes: &[u8]) -> Option<usize> {
         self.codespaces.iter().find_map(|space| {
             let code = bytes.get(..space.len)?;
@@ -106,7 +98,6 @@ impl CMap {
         !self.codespaces.is_empty()
     }
 
-    /// Returns the text of `code`.
     pub(crate) fn text(&self, code: u32) -> Option<String> {
         if let Some(text) = self.chars.get(&code) {
             return Some(text.clone());

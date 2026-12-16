@@ -1,6 +1,3 @@
-//! The bytes of a new file: its objects, one cross-reference section and
-//! the trailer (ISO 32000-1, 7.5).
-
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::sync::Arc;
@@ -25,17 +22,12 @@ const ID_LEN: usize = 16;
 const PACK: usize = 100;
 const PACKED_VERSION: Version = Version { major: 1, minor: 5 };
 
-/// How a new file stores its objects.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Layout {
-    /// Each object on its own, and a cross-reference table.
     Plain,
-    /// The objects that are not streams in object streams, and a
-    /// cross-reference stream (ISO 32000-1, 7.5.7 and 7.5.8).
     Packed,
 }
 
-/// The syntax of one object, without its `N 0 obj` line.
 pub(crate) enum Body<'s> {
     Object(Vec<u8>),
     Stream {
@@ -87,7 +79,6 @@ fn header(num: u32) -> String {
     format!("{num} 0 obj\n")
 }
 
-/// Writes the file of `bodies`, whose keys are the object numbers from 1.
 pub(crate) fn write_file(
     bodies: &BTreeMap<u32, Body<'_>>,
     version: Version,
@@ -234,7 +225,6 @@ fn object_stream<'s>(chunk: &[(u32, &[u8])]) -> Result<Body<'s>> {
     Ok(stream_body(dict, data))
 }
 
-/// Returns a stream with `/Filter /FlateDecode` and the length of `data`.
 fn stream_body<'s>(mut dict: Dict, data: Vec<u8>) -> Body<'s> {
     dict.insert("Filter", Object::Name(Name::from("FlateDecode")));
     dict.insert("Length", Object::Int(data.len() as i64));

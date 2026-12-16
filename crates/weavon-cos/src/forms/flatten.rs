@@ -1,12 +1,9 @@
-//! The flattening of a form: the normal appearance of each widget becomes
-//! content of its page, and the fields leave the form.
-
 use std::collections::BTreeSet;
 
 use crate::content;
 use crate::error::Result;
 use crate::forms::fill::{refresh, update};
-use crate::forms::{Field, FieldKind, FieldTree};
+use crate::forms::{FieldKind, FieldTree, TerminalField};
 use crate::geometry::{Bounds, Matrix};
 use crate::object::{Dict, Name, ObjRef, Object};
 use crate::overlay::{Node, Overlay};
@@ -16,16 +13,13 @@ use crate::page_edit::PageEdit;
 const HIDDEN: i64 = 1 << 1;
 const NO_VIEW: i64 = 1 << 5;
 
-/// Draws the normal appearance of each widget into the content of its page
-/// and removes the widgets and the fields. A signature field that holds a
-/// signature stays a field unless `signatures` is `true`.
 pub(crate) fn flatten(
     overlay: &mut Overlay<'_, '_>,
     tree: &FieldTree,
     signatures: bool,
 ) -> Result<()> {
     let regenerate = tree.form.get(b"NeedAppearances").and_then(Object::as_bool) == Some(true);
-    let mut picked: Vec<&Field> = Vec::new();
+    let mut picked: Vec<&TerminalField> = Vec::new();
     for field in &tree.fields {
         overlay.limits().check()?;
         let signed = matches!(field.inherited.get(b"V"), Some(Object::Dict(_)));
@@ -69,10 +63,10 @@ pub(crate) fn flatten(
         edit.finish(overlay)?;
     }
     let nodes: Vec<ObjRef> = picked.iter().map(|field| field.r).collect();
-    remove_nodes(overlay, tree, &nodes)
+    prune_field_tree(overlay, tree, &nodes)
 }
 
-fn has_appearances(overlay: &Overlay<'_, '_>, field: &Field) -> Result<bool> {
+fn has_appearances(overlay: &Overlay<'_, '_>, field: &TerminalField) -> Result<bool> {
     for &widget in &field.widgets {
         let dict = overlay
             .dict(Some(&Object::Ref(widget)))?
@@ -179,9 +173,7 @@ fn burn(
     Ok(())
 }
 
-/// Removes fields and widgets from the field tree. A field whose kids all
-/// leave leaves too. A form with no field left leaves the catalog.
-pub(crate) fn remove_nodes(
+pub(crate) fn prune_field_tree(
     overlay: &mut Overlay<'_, '_>,
     tree: &FieldTree,
     nodes: &[ObjRef],

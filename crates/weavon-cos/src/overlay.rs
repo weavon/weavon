@@ -22,7 +22,6 @@ use crate::output::{Layout, Trailer};
 use crate::rewrite::{Copier, Destinations, Source, Unreadable};
 use crate::stream;
 
-/// The value of an object after the changes.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Node {
     Object(Object),
@@ -35,7 +34,6 @@ pub(crate) struct Stream {
     pub(crate) data: Data,
 }
 
-/// The data of a stream, encoded with the filters of its dictionary.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Data {
     Source { offset: u64, len: u64 },
@@ -60,12 +58,9 @@ impl Node {
     }
 }
 
-/// How the full rewrite stores the objects.
 pub(crate) struct Rewrite {
     pub(crate) layout: Layout,
-    /// Each object of a key becomes a reference to the object of its value.
     pub(crate) redirects: BTreeMap<ObjRef, ObjRef>,
-    /// The first string of the `/ID` of the source stays.
     pub(crate) keep_id: bool,
 }
 
@@ -100,7 +95,6 @@ impl<'d, 's> Overlay<'d, 's> {
             .ok_or_else(|| CosError::malformed(0, "the trailer names no catalog dictionary"))
     }
 
-    /// Returns the `/Info` value of the trailer of the new file.
     pub(crate) fn info(&self) -> Option<&Object> {
         self.info.as_ref()
     }
@@ -116,8 +110,6 @@ impl<'d, 's> Overlay<'d, 's> {
         Ok(node_of(self.doc.get_object(r)?))
     }
 
-    /// Follows the references of `object` to a value. A reference that
-    /// comes back to itself is a [`CosError::Cycle`].
     pub(crate) fn resolve(&self, object: &Object) -> Result<Node> {
         let mut current = object.clone();
         let mut seen = Vec::new();
@@ -139,8 +131,6 @@ impl<'d, 's> Overlay<'d, 's> {
         }
     }
 
-    /// Returns the direct object that `value` is or refers to. A value that
-    /// cannot be read, or that is a stream, counts as absent.
     pub(crate) fn object(&self, value: Option<&Object>) -> Result<Option<Object>> {
         let Some(value) = value else {
             return Ok(None);
@@ -165,7 +155,6 @@ impl<'d, 's> Overlay<'d, 's> {
         })
     }
 
-    /// Returns the stream that `value` refers to and its reference.
     pub(crate) fn stream(&self, value: Option<&Object>) -> Result<Option<(ObjRef, Stream)>> {
         let Some(Object::Ref(r)) = value else {
             return Ok(None);
@@ -184,7 +173,6 @@ impl<'d, 's> Overlay<'d, 's> {
         self.set(r, Node::Object(object));
     }
 
-    /// Adds `node` with a new object number.
     pub(crate) fn add(&mut self, node: Node) -> Result<ObjRef> {
         self.limits().check()?;
         if self.next_num >= self.limits().max_objects {
@@ -200,7 +188,6 @@ impl<'d, 's> Overlay<'d, 's> {
         self.changes.get(&r)
     }
 
-    /// Returns the data of `stream` after its filters.
     pub(crate) fn decode(&self, stream: &Stream) -> Result<Vec<u8>> {
         match &stream.data {
             Data::Source { offset, len } => self.doc.decode_stream(&StreamRef {
@@ -220,7 +207,6 @@ impl<'d, 's> Overlay<'d, 's> {
         }
     }
 
-    /// Returns the encoded data of `stream`, as the file stores it.
     pub(crate) fn raw(&self, stream: &Stream) -> Result<Vec<u8>> {
         match &stream.data {
             Data::Source { offset, len } => {
@@ -232,7 +218,6 @@ impl<'d, 's> Overlay<'d, 's> {
         }
     }
 
-    /// Returns each object that the catalog and the `/Info` value reach.
     pub(crate) fn reachable(&self) -> Result<BTreeSet<ObjRef>> {
         let mut seen = BTreeSet::new();
         let mut queue = VecDeque::from([Object::Ref(self.root()?)]);
@@ -258,7 +243,6 @@ impl<'d, 's> Overlay<'d, 's> {
         Ok(seen)
     }
 
-    /// Writes the source and an incremental update with the changes.
     pub(crate) fn write_update(&self, out: &mut dyn Write) -> Result<()> {
         let mut writer = IncrementalWriter::new(self.doc)?;
         for (&r, node) in &self.changes {
@@ -278,13 +262,7 @@ impl<'d, 's> Overlay<'d, 's> {
         writer.write_to(out)
     }
 
-    /// Writes a new file with the objects that the catalog and the `/Info`
-    /// value reach, and returns the number of objects and of bytes.
-    pub(crate) fn write_rewrite(
-        &self,
-        rewrite: &Rewrite,
-        out: &mut dyn Write,
-    ) -> Result<(u64, u64)> {
+    pub(crate) fn write_rewrite(&self, rewrite: &Rewrite, out: &mut dyn Write) -> Result<Written> {
         let limits = self.limits();
         let source = Source {
             index: 0,
@@ -309,8 +287,16 @@ impl<'d, 's> Overlay<'d, 's> {
         };
         let mut counted = Counted { out, len: 0 };
         let objects = copier.write(self.doc.version(), &trailer, rewrite.layout, &mut counted)?;
-        Ok((objects, counted.len))
+        Ok(Written {
+            objects,
+            bytes: counted.len,
+        })
     }
+}
+
+pub(crate) struct Written {
+    pub(crate) objects: u64,
+    pub(crate) bytes: u64,
 }
 
 pub(crate) fn node_of(found: Indirect) -> Node {
@@ -326,7 +312,6 @@ pub(crate) fn node_of(found: Indirect) -> Node {
     }
 }
 
-/// Appends each reference in `object` to `refs`.
 pub(crate) fn collect_refs(object: &Object, refs: &mut Vec<ObjRef>) {
     match object {
         Object::Ref(r) => refs.push(*r),

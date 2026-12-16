@@ -45,7 +45,6 @@ fn stamp_error(base: &[u8], stamp: &Stamp) -> CosError {
     error
 }
 
-/// Returns the decoded content streams of each page, in order.
 fn page_streams(bytes: &[u8]) -> Vec<Vec<Vec<u8>>> {
     let source = SliceSource(bytes);
     let doc = CosDoc::open(&source, no_repair()).unwrap();
@@ -81,8 +80,6 @@ fn resources(bytes: &[u8], page: usize) -> Dict {
     }
 }
 
-/// Returns `true` when each `Q` of the content closes a `q`, and each `q`
-/// has its `Q` at the end.
 fn balanced(streams: &[Vec<u8>]) -> bool {
     let mut depth = 0i64;
     for token in streams
@@ -114,9 +111,6 @@ fn one_page(page: &str, contents: &[(u32, &[u8])]) -> Vec<u8> {
     pdf.bytes
 }
 
-/// Three pages of text that share their resources. Page 1 turns 90
-/// degrees, page 2 has two content streams with an open `q`, and page 3
-/// has a Flate stream.
 fn text_pages() -> Vec<u8> {
     let mut pdf = Pdf::new();
     pdf.object(1, "<</Type /Catalog /Pages 2 0 R>>")
@@ -399,7 +393,6 @@ fn a_jpeg_and_a_gray_image_keep_their_samples() {
     );
 }
 
-/// Returns the dictionary and the raw data of the image of page 1.
 fn image_of(bytes: &[u8]) -> (Dict, Vec<u8>) {
     let source = SliceSource(bytes);
     let doc = CosDoc::open(&source, no_repair()).unwrap();
@@ -440,6 +433,7 @@ fn a_stamp_refuses_a_value_that_is_not_finite_or_out_of_range() {
         cases.push(text_stamp("x", size));
     }
     cases.push(text_stamp("", 10.0));
+    cases.push(text_stamp("x\u{4E00}", 10.0));
     let mut colored = TextStamp::new("x", StandardFont::Courier, 10.0);
     colored.color = [0.0, 2.0, 0.0];
     cases.push(Stamp::new(StampContent::Text(colored)));

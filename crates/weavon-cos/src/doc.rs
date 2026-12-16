@@ -310,8 +310,6 @@ impl<'s> CosDoc<'s> {
         Ok(object)
     }
 
-    /// Reads the indirect object whose `N G obj` header starts at
-    /// `offset`, whatever the index holds for its number.
     pub(crate) fn object_at(&self, offset: u64) -> Result<(ObjRef, Indirect)> {
         self.limits.check()?;
         self.read_at(offset, &mut Vec::new())

@@ -1,6 +1,3 @@
-//! Text and images that a caller stamps on pages, such as a watermark or a
-//! page header.
-
 use std::io::Write;
 
 use crate::content;
@@ -15,8 +12,8 @@ use crate::overlay::{Node, Overlay, Stream};
 use crate::page_edit::PageEdit;
 use crate::page_range::PageRange;
 
-/// A stamp: its content, its place on the page, its opacity, its rotation
-/// and its layer.
+/// A stamp with its content, its place on the page, its opacity, its
+/// rotation and its layer.
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct Stamp {
@@ -117,7 +114,8 @@ pub enum StampImage {
         width: u32,
         /// The number of rows.
         height: u32,
-        /// The samples: `width × height × 3` bytes.
+        /// One red, one green and one blue byte for each pixel, row by row
+        /// from the top.
         pixels: Vec<u8>,
     },
     /// Rows of 8-bit gray samples, from the top row.
@@ -126,7 +124,7 @@ pub enum StampImage {
         width: u32,
         /// The number of rows.
         height: u32,
-        /// The samples: `width × height` bytes.
+        /// One gray byte for each pixel, row by row from the top.
         pixels: Vec<u8>,
     },
     /// A baseline or progressive JPEG file of 8-bit samples.
@@ -166,7 +164,6 @@ pub enum Layer {
     Background,
 }
 
-/// The margin of [`Placement::Header`] and [`Placement::Footer`].
 const MARGIN: f64 = 36.0;
 
 /// Stamps each page of `pages` and writes the source and an incremental
@@ -180,8 +177,9 @@ const MARGIN: f64 = 36.0;
 /// # Errors
 ///
 /// [`CosError::Invalid`] for a number that is not finite, an opacity or a
-/// color component outside 0 to 1, a size of 0 or less, empty text, or
-/// image data that does not fit its size. [`CosError::Page`] for a page
+/// color component outside 0 to 1, a size of 0 or less, empty text, a
+/// character that the font cannot show, or image data that does not fit
+/// its size. [`CosError::Page`] for a page
 /// with no valid `/MediaBox`. [`CosError::Pages`] when `pages` does not
 /// fit the document, and the errors of [`CosDoc::pages`] and of
 /// [`IncrementalWriter::write_to`](crate::IncrementalWriter::write_to).
@@ -214,7 +212,6 @@ pub fn stamp_pages(
     overlay.write_update(out)
 }
 
-/// The checked content of a stamp, with the objects that each page shares.
 struct Drawing {
     width: f64,
     height: f64,
@@ -259,7 +256,9 @@ impl Drawing {
                     return Err(CosError::Invalid("the stamp text is empty"));
                 }
                 let metrics = Font::standard(text.font);
-                let encoded = metrics.encode(&text.text);
+                let encoded = metrics.encode(&text.text).ok_or(CosError::Invalid(
+                    "the font has no glyph for a character of the stamp text",
+                ))?;
                 let font = overlay.add(Node::Object(Object::Dict(text.font.dict())))?;
                 Ok(Drawing {
                     width: metrics.text_width(&encoded) * text.size / 1000.0,
@@ -292,8 +291,6 @@ impl Drawing {
         }
     }
 
-    /// Returns the content that draws the stamp on one page, and adds its
-    /// resources to the page.
     fn draw(
         &self,
         overlay: &Overlay<'_, '_>,
@@ -394,7 +391,6 @@ impl Drawing {
     }
 }
 
-/// Returns the image XObject of `image` (ISO 32000-1, 8.9.5).
 fn image_stream(image: &StampImage) -> Result<Stream> {
     let mut dict = Dict::new();
     dict.insert("Type", Object::Name(Name::from("XObject")));

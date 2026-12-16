@@ -1,13 +1,3 @@
-//! Redaction that removes content from the file, and a check that a file
-//! holds no text of a list.
-//!
-//! [`redact_pdf`] does not draw a box over intact content. It removes each
-//! glyph, path and image that a target covers from the content streams and
-//! the form XObjects, removes the matched text from each string, and writes
-//! a new file with no earlier revision. [`verify_redaction`] looks for the
-//! text in the bytes of the file, in each object of each revision, in each
-//! decoded stream and in the text of each page.
-
 mod pattern;
 mod rewrite;
 mod verify;
@@ -24,7 +14,7 @@ use crate::edit::Rect;
 use crate::error::{CosError, Result, skip_damage};
 use crate::font::{Font, StandardFont};
 use crate::forms::FieldTree;
-use crate::forms::flatten::remove_nodes;
+use crate::forms::flatten::prune_field_tree;
 use crate::geometry::{Bounds, Matrix, number};
 use crate::object::{Dict, ObjRef, Object, PdfString};
 use crate::output::Layout;
@@ -99,15 +89,29 @@ pub struct RedactStats {
     /// The streams other than content that lost text, or that became
     /// empty because they held the text.
     pub streams: u64,
+    /// The streams that are not image data and that the redaction cannot
+    /// decode, so a match in them stays. [`verify_redaction`] lists them
+    /// in [`RedactionReport::unchecked`].
+    pub unchecked: u64,
 }
 
-/// The filters of image data that the crate cannot decode.
-pub(crate) const IMAGE_FILTERS: [&[u8]; 4] = [
+const UNDECODED_IMAGE_FILTERS: [&[u8]; 4] = [
     b"DCTDecode",
     b"JPXDecode",
     b"JBIG2Decode",
     b"CCITTFaxDecode",
 ];
+
+pub(crate) fn is_image(dict: &Dict) -> bool {
+    let filters = match dict.get(b"Filter") {
+        Some(Object::Name(name)) => vec![name.clone()],
+        Some(Object::Array(items)) => items.iter().filter_map(Object::as_name).cloned().collect(),
+        _ => Vec::new(),
+    };
+    filters
+        .iter()
+        .any(|filter| UNDECODED_IMAGE_FILTERS.contains(&filter.as_bytes()))
+}
 
 /// Removes the content of each target from `doc`, and writes a new file
 /// with no earlier revision to `out`.
@@ -120,12 +124,14 @@ pub(crate) const IMAGE_FILTERS: [&[u8]; 4] = [
 /// stream that holds the text. A region target removes each glyph, path,
 /// image and annotation that the rectangle overlaps. A page with a removed
 /// area gets a box of [`RedactOptions::fill`], and the page thumbnail
-/// goes.
+/// goes. A stream that the redaction cannot decode stays, and
+/// [`RedactStats::unchecked`] counts it.
 ///
 /// # Errors
 ///
 /// [`CosError::Invalid`] for a text target with no character other than
-/// whitespace, or a fill component outside 0 to 1. [`CosError::Page`] for
+/// whitespace, a fill component outside 0 to 1, or a label with a
+/// character that Helvetica cannot show. [`CosError::Page`] for
 /// a region on a page that the document does not have, and for a page
 /// whose content cannot be decoded, because its text cannot be removed.
 /// [`CosError::Limit`] when a form XObject nests deeper than
@@ -168,14 +174,25 @@ pub fn redact_pdf(
             "a fill component is not a number from 0 to 1",
         ));
     }
+    let label = match options.label.as_deref().filter(|label| !label.is_empty()) {
+        Some(label) => Some(
+            Font::standard(StandardFont::Helvetica)
+                .encode(label)
+                .ok_or(CosError::Invalid(
+                    "Helvetica has no glyph for a character of the label",
+                ))?,
+        ),
+        None => None,
+    };
     let mut overlay = Overlay::new(doc);
     let tree = FieldTree::read(&overlay)?;
     let mut run = Run {
         redactor: Redactor::new(&patterns),
         patterns: &patterns,
         options,
-        done: BTreeSet::new(),
-        gone: BTreeSet::new(),
+        label,
+        written: BTreeSet::new(),
+        removed: BTreeSet::new(),
         stats: RedactStats::default(),
     };
     for (index, page) in pages.iter().enumerate() {
@@ -185,13 +202,13 @@ pub fn redact_pdf(
     }
     if let Some(tree) = &tree {
         let widgets: Vec<ObjRef> = run
-            .gone
+            .removed
             .iter()
             .copied()
             .filter(|r| tree.parents.contains_key(r))
             .collect();
         if !widgets.is_empty() {
-            remove_nodes(&mut overlay, tree, &widgets)?;
+            prune_field_tree(&mut overlay, tree, &widgets)?;
         }
     }
     if !patterns.is_empty() {
@@ -217,11 +234,9 @@ struct Run<'r> {
     redactor: Redactor<'r>,
     patterns: &'r [Pattern],
     options: &'r RedactOptions,
-    /// The streams that the redaction already wrote, which the sweep of
-    /// the streams skips.
-    done: BTreeSet<ObjRef>,
-    /// The annotations that left their page.
-    gone: BTreeSet<ObjRef>,
+    label: Option<Vec<u8>>,
+    written: BTreeSet<ObjRef>,
+    removed: BTreeSet<ObjRef>,
     stats: RedactStats,
 }
 
@@ -259,7 +274,7 @@ impl Run<'_> {
             .redact(overlay, items, resources, Matrix::IDENTITY, regions)?;
         if outcome.changed || !regions.is_empty() {
             let r = overlay.add(Node::Stream(encoded(Dict::new(), &outcome.items)?))?;
-            self.done.insert(r);
+            self.written.insert(r);
             dict.insert("Contents", Object::Ref(r));
             dict.insert("Resources", Object::Dict(outcome.resources));
         }
@@ -267,7 +282,15 @@ impl Run<'_> {
         let annots = overlay.array(dict.get(b"Annots"))?.unwrap_or_default();
         let mut kept = Vec::with_capacity(annots.len());
         for annot in &annots {
-            if self.keeps_annotation(overlay, annot, regions)? {
+            let Some(annot_dict) = overlay.dict(Some(annot))? else {
+                kept.push(annot.clone());
+                continue;
+            };
+            if self.removes_annotation(overlay, &annot_dict, regions)? {
+                self.removed.extend(annot.as_reference());
+                self.stats.annotations += 1;
+            } else {
+                self.redact_appearances(overlay, &annot_dict)?;
                 kept.push(annot.clone());
             }
         }
@@ -286,37 +309,28 @@ impl Run<'_> {
         }
     }
 
-    /// Returns `false` for an annotation that a region overlaps, or whose
-    /// parent left. Redacts the appearance streams of an annotation that
-    /// stays.
-    fn keeps_annotation(
-        &mut self,
-        overlay: &mut Overlay<'_, '_>,
-        annot: &Object,
+    fn removes_annotation(
+        &self,
+        overlay: &Overlay<'_, '_>,
+        dict: &Dict,
         regions: &[Bounds],
     ) -> Result<bool> {
-        let Some(dict) = overlay.dict(Some(annot))? else {
-            return Ok(true);
-        };
         let rect = overlay
             .array(dict.get(b"Rect"))?
             .and_then(|rect| Bounds::from_objects(&rect));
         let covered = rect.is_some_and(|rect| regions.iter().any(|region| region.overlaps(rect)));
         let orphan = dict
             .get_ref(b"Parent")
-            .is_some_and(|parent| self.gone.contains(&parent));
-        if covered || orphan {
-            if let Some(r) = annot.as_reference() {
-                self.gone.insert(r);
-            }
-            self.stats.annotations += 1;
-            return Ok(false);
-        }
+            .is_some_and(|parent| self.removed.contains(&parent));
+        Ok(covered || orphan)
+    }
+
+    fn redact_appearances(&mut self, overlay: &mut Overlay<'_, '_>, dict: &Dict) -> Result<()> {
         if self.patterns.is_empty() {
-            return Ok(true);
+            return Ok(());
         }
         let Some(appearances) = overlay.dict(dict.get(b"AP"))? else {
-            return Ok(true);
+            return Ok(());
         };
         for (_, value) in appearances.iter() {
             let mut streams = Vec::new();
@@ -329,15 +343,14 @@ impl Run<'_> {
                 }
             }
             for r in streams {
-                if self.done.insert(r) {
+                if self.written.insert(r) {
                     self.redactor.appearance(overlay, r)?;
                 }
             }
         }
-        Ok(true)
+        Ok(())
     }
 
-    /// Paints a box over each area, with the label in each region box.
     fn paint(
         &mut self,
         overlay: &mut Overlay<'_, '_>,
@@ -360,15 +373,9 @@ impl Run<'_> {
             ));
             drawn.extend_from_slice(b"f\n");
         }
-        let label = self
-            .options
-            .label
-            .as_deref()
-            .filter(|label| !label.is_empty());
-        if let Some(label) = label {
+        if let Some(encoded) = &self.label {
             let font = Font::standard(StandardFont::Helvetica);
-            let encoded = font.encode(label);
-            let width = font.text_width(&encoded) / 1000.0;
+            let width = font.text_width(encoded) / 1000.0;
             let name = edit.add_resource(
                 overlay,
                 "Font",
@@ -403,9 +410,6 @@ impl Run<'_> {
         edit.finish(overlay)
     }
 
-    /// Removes the text from each string of each object that the catalog
-    /// and the document information reach, and from each stream that the
-    /// page walk did not write.
     fn sweep(&mut self, overlay: &mut Overlay<'_, '_>) -> Result<()> {
         if let Some(info @ Object::Dict(_)) = overlay.info().cloned()
             && let Some(clean) = self.scrub(&info)
@@ -428,7 +432,7 @@ impl Run<'_> {
                         stream.dict = clean;
                         changed = true;
                     }
-                    if !self.done.contains(&r)
+                    if !self.written.contains(&r)
                         && let Some(clean) = self.scrub_stream(overlay, &stream)?
                     {
                         stream = clean;
@@ -483,22 +487,16 @@ impl Run<'_> {
         }
     }
 
-    /// Removes the text from an XMP stream, and empties another stream
-    /// that holds the text. A stream that cannot be decoded stays, and
-    /// [`verify_redaction`] lists it.
     fn scrub_stream(
         &mut self,
         overlay: &Overlay<'_, '_>,
         stream: &Stream,
     ) -> Result<Option<Stream>> {
-        let image = stream
-            .dict
-            .get_name(b"Filter")
-            .is_some_and(|filter| IMAGE_FILTERS.contains(&filter.as_bytes()));
-        if image {
+        if is_image(&stream.dict) {
             return Ok(None);
         }
         let Some(data) = skip_damage(overlay.decode(stream))? else {
+            self.stats.unchecked += 1;
             return Ok(None);
         };
         let mut dict = stream.dict.clone();
@@ -518,7 +516,7 @@ impl Run<'_> {
         if !self
             .patterns
             .iter()
-            .any(|pattern| pattern::holds(pattern, &data))
+            .any(|pattern| pattern::in_bytes(pattern, &data))
         {
             return Ok(None);
         }

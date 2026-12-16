@@ -1,8 +1,3 @@
-//! The single-byte encodings of simple fonts and the text of glyph names
-//! (ISO 32000-1, Annex D, and the Adobe Glyph List form of `uniXXXX` and
-//! `uXXXX` names). The tables are those of the PDF reader of `weavon-pdf`.
-
-/// A named single-byte encoding.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BaseEncoding {
     Standard,
@@ -22,7 +17,6 @@ impl BaseEncoding {
         }
     }
 
-    /// Returns the character of a code.
     pub(crate) fn decode(self, code: u8) -> Option<char> {
         match self {
             Self::Standard => standard(code),
@@ -32,8 +26,6 @@ impl BaseEncoding {
         }
     }
 
-    /// Returns the code of a character, or `None` when the encoding has no
-    /// code for it.
     pub(crate) fn encode(self, c: char) -> Option<u8> {
         (0..=255u8).find(|&code| self.decode(code) == Some(c))
     }
@@ -80,8 +72,6 @@ fn standard(code: u8) -> Option<char> {
     }
 }
 
-/// Returns the character of a byte of a text string in PDFDocEncoding
-/// (ISO 32000-1, Annex D.2).
 pub(crate) fn pdf_doc(code: u8) -> Option<char> {
     match code {
         0x09 | 0x0A | 0x0D => Some(char::from(code)),
@@ -99,7 +89,6 @@ fn glyph_name(span: Span) -> &'static str {
         .unwrap_or_default()
 }
 
-/// Returns the text of a glyph name, or `None` for an unknown name.
 pub(crate) fn glyph_text(name: &str) -> Option<String> {
     let base = name.split('.').next().unwrap_or(name);
     if let Some(&(_, text)) = LIGATURES
@@ -184,7 +173,6 @@ const PDF_DOC_LOW: [u16; 8] = [
     0x02D8, 0x02C7, 0x02C6, 0x02D9, 0x02DD, 0x02DB, 0x02DA, 0x02DC,
 ];
 
-/// `PDFDocEncoding` for the bytes 0x80 to 0xA0.
 const PDF_DOC_HIGH: [u16; 33] = [
     0x2022, 0x2020, 0x2021, 0x2026, 0x2014, 0x2013, 0x0192, 0x2044, 0x2039, 0x203A, 0x2212, 0x2030,
     0x201E, 0x201C, 0x201D, 0x2018, 0x2019, 0x201A, 0x2122, 0xFB01, 0xFB02, 0x0141, 0x0152, 0x0160,
@@ -499,7 +487,6 @@ static GLYPHS: [(Span, char); 285] = [
     ((1377, 1381), '\u{3B6}'),
 ];
 
-/// Ligatures that become their letters, for text that a reader can search.
 static LIGATURES: [(Span, Span); 10] = [
     ((1301, 1304), (1408, 1410)),
     ((1301, 1306), (1408, 1411)),

@@ -1,6 +1,3 @@
-//! The second pass over a content stream: the operations without the
-//! redacted glyphs, paths and images.
-
 use std::collections::{BTreeSet, HashMap};
 
 use crate::content::{self, Item};
@@ -15,22 +12,18 @@ use crate::redact::pattern::{self, Pattern};
 use crate::redact::walk::{Fonts, Glyph, Mark, reading_order, walk};
 use crate::text;
 
-/// The redacted content of one content stream.
 pub(crate) struct Outcome {
     pub(crate) items: Vec<Item>,
     pub(crate) resources: Dict,
     pub(crate) changed: bool,
-    /// The boxes of the removed text on the page.
     pub(crate) boxes: Vec<Bounds>,
 }
 
-/// What a form XObject becomes after the redaction of its content.
 #[derive(Clone)]
 enum FormResult {
     Same,
     Changed(ObjRef, Vec<Bounds>),
-    /// A form that names itself cannot be drawn, so its `Do` goes.
-    Drop,
+    Cycle,
 }
 
 pub(crate) struct Redactor<'p> {
@@ -59,14 +52,10 @@ impl<'p> Redactor<'p> {
         }
     }
 
-    /// Forgets the forms of the last page, whose regions were other ones.
     pub(crate) fn next_page(&mut self) {
         self.forms.clear();
     }
 
-    /// Redacts `items`, which use `resources`, with the matrix `ctm` from
-    /// their space to the page. Text that a pattern matches and each glyph,
-    /// path and image that a region overlaps go.
     pub(crate) fn redact(
         &mut self,
         overlay: &mut Overlay<'_, '_>,
@@ -103,9 +92,9 @@ impl<'p> Redactor<'p> {
                     drop.insert(index);
                 }
                 Mark::Form { name, r, ctm } => {
-                    match self.form(overlay, *r, *ctm, &resources, regions)? {
+                    match self.redacted_form(overlay, *r, *ctm, &resources, regions)? {
                         FormResult::Same => {}
-                        FormResult::Drop => {
+                        FormResult::Cycle => {
                             drop.insert(index);
                         }
                         FormResult::Changed(copy, form_boxes) => {
@@ -223,10 +212,7 @@ impl<'p> Redactor<'p> {
             .then(|| Item::op(operator, vec![operands[0].clone(), Object::Dict(kept)]))
     }
 
-    /// Redacts a form XObject, and returns its redacted copy. The copy
-    /// leaves the source form for its other uses, whose matrix or regions
-    /// differ.
-    fn form(
+    fn redacted_form(
         &mut self,
         overlay: &mut Overlay<'_, '_>,
         r: ObjRef,
@@ -239,7 +225,7 @@ impl<'p> Redactor<'p> {
             return Ok(found.clone());
         }
         if self.stack.contains(&r) {
-            return Ok(FormResult::Drop);
+            return Ok(FormResult::Cycle);
         }
         if self.stack.len() >= overlay.limits().max_depth {
             return Err(CosError::Limit(Limit::Depth));
@@ -271,12 +257,9 @@ impl<'p> Redactor<'p> {
         Ok(result)
     }
 
-    /// Redacts an appearance stream of an annotation in place. The text of
-    /// an appearance does not depend on its place, so each user of the
-    /// stream takes the redacted text.
     pub(crate) fn appearance(&mut self, overlay: &mut Overlay<'_, '_>, r: ObjRef) -> Result<()> {
         if let FormResult::Changed(copy, _) =
-            self.form(overlay, r, Matrix::IDENTITY, &Dict::new(), &[])?
+            self.redacted_form(overlay, r, Matrix::IDENTITY, &Dict::new(), &[])?
         {
             let node = overlay.get(copy)?;
             overlay.set(r, node);
@@ -285,8 +268,6 @@ impl<'p> Redactor<'p> {
     }
 }
 
-/// Returns a stream of `items` with Flate data and the other entries of
-/// `dict`.
 pub(crate) fn encoded(mut dict: Dict, items: &[Item]) -> Result<Stream> {
     let mut data = Vec::new();
     content::write(items, &mut data);
@@ -301,8 +282,6 @@ fn is_path_op(item: &Item) -> bool {
     matches!(item, Item::Op { operator, .. } if PATH_OPERATORS.contains(&operator.as_slice()))
 }
 
-/// Returns a name for a redacted copy of the form `name` that the
-/// resources do not use.
 fn fresh_name(overlay: &Overlay<'_, '_>, resources: &Dict, name: &Name) -> Result<Name> {
     let xobjects = overlay.dict(resources.get(b"XObject"))?.unwrap_or_default();
     let base = String::from_utf8_lossy(name.as_bytes()).into_owned();
@@ -312,9 +291,6 @@ fn fresh_name(overlay: &Overlay<'_, '_>, resources: &Dict, name: &Name) -> Resul
         .unwrap_or_else(|| name.clone()))
 }
 
-/// Returns the operations that show the glyphs of a text operation that
-/// are not gone. A gone glyph becomes a `TJ` number with its advance, so
-/// the next glyphs keep their places.
 fn text_items(item: &Item, glyphs: &[Glyph], gone: &[bool]) -> Vec<Item> {
     let Item::Op { operands, operator } = item else {
         return vec![item.clone()];
@@ -333,7 +309,7 @@ fn text_items(item: &Item, glyphs: &[Glyph], gone: &[bool]) -> Vec<Item> {
                         form: string.form,
                     }));
                 }
-                out.push(number(glyph.adjust));
+                out.push(number(glyph.tj_advance));
             } else {
                 run.extend_from_slice(&string.bytes[glyph.bytes.clone()]);
             }

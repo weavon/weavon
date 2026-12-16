@@ -1,13 +1,10 @@
-//! The values that a caller fills in the fields of a form (ISO 32000-1,
-//! 12.7.4).
-
 use std::collections::BTreeSet;
 use std::io::Write;
 
 use crate::doc::CosDoc;
 use crate::error::{CosError, Result};
 use crate::forms::appearance::{Shown, check_appearances, text_appearance};
-use crate::forms::{Field, FieldKind, FieldTree, choice_options, flatten, on_state};
+use crate::forms::{FieldKind, FieldTree, TerminalField, choice_options, flatten, on_state};
 use crate::geometry::Bounds;
 use crate::object::{Dict, Name, ObjRef, Object};
 use crate::overlay::{Node, Overlay};
@@ -118,7 +115,7 @@ pub fn fill_form(
 fn fill_field(
     overlay: &mut Overlay<'_, '_>,
     tree: &FieldTree,
-    field: &Field,
+    field: &TerminalField,
     value: &FillValue,
 ) -> Result<()> {
     match (field.kind, value) {
@@ -186,10 +183,11 @@ fn fill_field(
     }
 }
 
-/// Sets the `/V` of a check box or a radio group to `state`, or to `/Off`,
-/// and the `/AS` of each widget. A widget whose on state is `state` turns
-/// on.
-fn set_state(overlay: &mut Overlay<'_, '_>, field: &Field, state: Option<String>) -> Result<()> {
+fn set_state(
+    overlay: &mut Overlay<'_, '_>,
+    field: &TerminalField,
+    state: Option<String>,
+) -> Result<()> {
     let mut found = state.is_none();
     for &widget in &field.widgets {
         let dict = overlay
@@ -218,8 +216,6 @@ fn set_state(overlay: &mut Overlay<'_, '_>, field: &Field, state: Option<String>
     })
 }
 
-/// Gives a check box widget with no appearance a check mark for the state
-/// `Yes`, and returns the state.
 fn add_check_appearances(
     overlay: &mut Overlay<'_, '_>,
     widget: ObjRef,
@@ -243,12 +239,10 @@ fn add_check_appearances(
     Ok("Yes".to_owned())
 }
 
-/// Selects the options of a choice field whose export value or text is in
-/// `choices`.
 fn select(
     overlay: &mut Overlay<'_, '_>,
     tree: &FieldTree,
-    field: &Field,
+    field: &TerminalField,
     choices: &[String],
 ) -> Result<()> {
     let options = choice_options(overlay, field)?;
@@ -300,12 +294,10 @@ fn select(
     refresh(overlay, tree, field)
 }
 
-/// Gives each widget of a text field or a choice field a new normal
-/// appearance that shows the current value of the field.
 pub(crate) fn refresh(
     overlay: &mut Overlay<'_, '_>,
     tree: &FieldTree,
-    field: &Field,
+    field: &TerminalField,
 ) -> Result<()> {
     let own = overlay
         .dict(Some(&Object::Ref(field.r)))?
@@ -390,8 +382,6 @@ pub(crate) fn refresh(
     Ok(())
 }
 
-/// Changes the dictionary of the object `r` with `change`. An object that
-/// is not a dictionary does not change.
 pub(crate) fn update(
     overlay: &mut Overlay<'_, '_>,
     r: ObjRef,

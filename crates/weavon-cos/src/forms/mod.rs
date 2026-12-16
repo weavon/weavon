@@ -1,7 +1,3 @@
-//! The interactive form of a file (ISO 32000-1, 12.7): its fields, the
-//! values that a caller fills in, and the flattening of the fields into
-//! page content.
-
 mod appearance;
 mod fill;
 pub(crate) mod flatten;
@@ -64,18 +60,19 @@ pub struct Widget {
     pub state: Option<String>,
 }
 
-/// A terminal form field: a field whose kids are widgets.
+/// A terminal form field, which is a field whose kids are widgets.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FormField {
-    /// The full name: the `/T` of the field and of its ancestors, joined
-    /// with periods.
+    /// The full name, which joins the `/T` of the field and of its
+    /// ancestors with periods.
     pub name: String,
     /// The type of the field.
     pub kind: FieldKind,
     /// The `/V` of the field or of its nearest ancestor that sets it.
     pub value: Option<FieldValue>,
-    /// The values that [`fill_form`] takes for the field: the options of a
-    /// choice field, or the on states of a check box or a radio group.
+    /// The values that [`fill_form`] takes for the field. These are the
+    /// options of a choice field, or the on states of a check box or a radio
+    /// group.
     pub options: Vec<String>,
     /// The widgets of the field.
     pub widgets: Vec<Widget>,
@@ -137,8 +134,7 @@ pub fn list_form_fields(doc: &CosDoc<'_>) -> Result<Vec<FormField>> {
     Ok(out)
 }
 
-/// A terminal field of the field tree.
-pub(crate) struct Field {
+pub(crate) struct TerminalField {
     pub(crate) r: ObjRef,
     pub(crate) name: String,
     pub(crate) kind: FieldKind,
@@ -149,7 +145,7 @@ pub(crate) struct Field {
     pub(crate) inherited: Dict,
 }
 
-impl Field {
+impl TerminalField {
     pub(crate) fn flag(&self, bit: u32) -> bool {
         self.flags & (1 << (bit - 1)) != 0
     }
@@ -158,13 +154,9 @@ impl Field {
 const INHERITED: [&str; 6] = ["FT", "Ff", "V", "DA", "Q", "MaxLen"];
 
 pub(crate) struct FieldTree {
-    /// The `/AcroForm` reference, or `None` for a dictionary in the
-    /// catalog.
     pub(crate) form_ref: Option<ObjRef>,
     pub(crate) form: Dict,
-    pub(crate) fields: Vec<Field>,
-    /// The parent of each field and widget, or `None` for an item of
-    /// `/Fields`.
+    pub(crate) fields: Vec<TerminalField>,
     pub(crate) parents: BTreeMap<ObjRef, Option<ObjRef>>,
 }
 
@@ -247,7 +239,7 @@ impl FieldTree {
             }
             if let Some(kind) = field_kind(&own) {
                 let flags = own.get_int(b"Ff").unwrap_or(0);
-                self.fields.push(Field {
+                self.fields.push(TerminalField {
                     r,
                     name,
                     kind,
@@ -265,13 +257,13 @@ impl FieldTree {
         Ok(())
     }
 
-    pub(crate) fn find(&self, name: &str) -> Option<&Field> {
+    pub(crate) fn find(&self, name: &str) -> Option<&TerminalField> {
         self.fields.iter().find(|field| field.name == name)
     }
 
-    /// Returns the default appearance string of a field: its own `/DA`, or
-    /// the `/DA` of the form (ISO 32000-1, 12.7.3.3).
-    pub(crate) fn default_appearance(&self, field: &Field) -> Vec<u8> {
+    /// Returns the `/DA` of the field, or the `/DA` of the form when the
+    /// field has none (ISO 32000-1, 12.7.3.3).
+    pub(crate) fn default_appearance(&self, field: &TerminalField) -> Vec<u8> {
         field
             .inherited
             .get(b"DA")
@@ -295,7 +287,7 @@ fn field_kind(inherited: &Dict) -> Option<FieldKind> {
     })
 }
 
-fn field_value(overlay: &Overlay<'_, '_>, field: &Field) -> Result<Option<FieldValue>> {
+fn field_value(overlay: &Overlay<'_, '_>, field: &TerminalField) -> Result<Option<FieldValue>> {
     let Some(value) = overlay.object(field.inherited.get(b"V"))? else {
         return Ok(None);
     };
@@ -318,9 +310,9 @@ pub(crate) fn name_text(name: &Name) -> String {
     String::from_utf8_lossy(name.as_bytes()).into_owned()
 }
 
-/// Returns the name of the on state of a check box or a radio button: the
-/// key of its normal appearances other than `/Off` (ISO 32000-1,
-/// 12.7.4.2.3).
+/// Returns the key of the normal appearances of a check box or a radio
+/// button other than `/Off`, which is the name of its on state (ISO
+/// 32000-1, 12.7.4.2.3).
 pub(crate) fn on_state(overlay: &Overlay<'_, '_>, widget: &Dict) -> Result<Option<String>> {
     let Some(appearances) = overlay.dict(widget.get(b"AP"))? else {
         return Ok(None);
@@ -335,7 +327,6 @@ pub(crate) fn on_state(overlay: &Overlay<'_, '_>, widget: &Dict) -> Result<Optio
     })
 }
 
-/// One option of a choice field (ISO 32000-1, Table 231).
 pub(crate) struct ChoiceOption {
     pub(crate) export: String,
     pub(crate) display: String,
@@ -343,7 +334,7 @@ pub(crate) struct ChoiceOption {
 
 pub(crate) fn choice_options(
     overlay: &Overlay<'_, '_>,
-    field: &Field,
+    field: &TerminalField,
 ) -> Result<Vec<ChoiceOption>> {
     let dict = overlay
         .dict(Some(&Object::Ref(field.r)))?

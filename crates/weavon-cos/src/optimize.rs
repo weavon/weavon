@@ -1,7 +1,3 @@
-//! A smaller copy of a file: only the objects that the catalog reaches,
-//! one copy of each set of equal objects, compressed streams, and object
-//! streams.
-
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::Write;
 
@@ -50,9 +46,7 @@ pub struct OptimizeStats {
     pub compressed_streams: u64,
 }
 
-/// The `/Type` values of objects whose identity matters, so two equal
-/// objects of these types stay two objects.
-const IDENTITY_TYPES: [&[u8]; 13] = [
+const NEVER_MERGED_TYPES: [&[u8]; 13] = [
     b"Catalog",
     b"Pages",
     b"Page",
@@ -68,8 +62,7 @@ const IDENTITY_TYPES: [&[u8]; 13] = [
     b"Bead",
 ];
 
-/// Keys that link an object into a tree, so the object has an identity.
-const IDENTITY_KEYS: [&[u8]; 4] = [b"Parent", b"Kids", b"P", b"FT"];
+const NEVER_MERGED_KEYS: [&[u8]; 4] = [b"Parent", b"Kids", b"P", b"FT"];
 
 /// The resource categories that a content stream names (ISO 32000-1,
 /// Table 33).
@@ -130,7 +123,7 @@ pub fn optimize_pdf(
         redirects,
         keep_id: true,
     };
-    let (objects_after, bytes_after) = overlay.write_rewrite(&rewrite, out)?;
+    let written = overlay.write_rewrite(&rewrite, out)?;
     let objects_before = doc
         .index()
         .values()
@@ -143,9 +136,9 @@ pub fn optimize_pdf(
         .count() as u64;
     Ok(OptimizeStats {
         objects_before,
-        objects_after,
+        objects_after: written.objects,
         bytes_before: doc.source().len(),
-        bytes_after,
+        bytes_after: written.bytes,
         deduped_objects,
         compressed_streams,
     })
@@ -176,19 +169,16 @@ fn strip_metadata(overlay: &mut Overlay<'_, '_>) -> Result<()> {
     Ok(())
 }
 
-/// Where the resources of a page are.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Owner {
-    /// An indirect dictionary that pages can share.
     Shared(ObjRef),
-    /// A direct dictionary of the page or of an ancestor, which the page
-    /// gets its own copy of.
-    Page(ObjRef),
+    Direct(ObjRef),
 }
 
-/// The names that the content of some pages uses, or `None` when a content
-/// stream cannot be read, so each resource stays.
-type Used = Option<BTreeSet<(Vec<u8>, Vec<u8>)>>;
+enum Used {
+    All,
+    Names(BTreeSet<(Vec<u8>, Vec<u8>)>),
+}
 
 fn remove_unused_resources(overlay: &mut Overlay<'_, '_>) -> Result<()> {
     let mut owners: BTreeMap<Owner, (Dict, Used)> = BTreeMap::new();
@@ -199,7 +189,7 @@ fn remove_unused_resources(overlay: &mut Overlay<'_, '_>) -> Result<()> {
         };
         let owner = match value {
             Object::Ref(r) => Owner::Shared(*r),
-            _ => Owner::Page(page.r),
+            _ => Owner::Direct(page.r),
         };
         let Some(resources) = overlay.dict(Some(value))? else {
             continue;
@@ -207,18 +197,16 @@ fn remove_unused_resources(overlay: &mut Overlay<'_, '_>) -> Result<()> {
         let used = used_names(overlay, page.dict.get(b"Contents"))?;
         let entry = owners
             .entry(owner)
-            .or_insert((resources, Some(BTreeSet::new())));
-        entry.1 = match (entry.1.take(), used) {
-            (Some(mut all), Some(used)) => {
-                all.extend(used);
-                Some(all)
-            }
-            _ => None,
-        };
+            .or_insert((resources, Used::Names(BTreeSet::new())));
+        if let (Used::Names(all), Used::Names(used)) = (&mut entry.1, &used) {
+            all.extend(used.iter().cloned());
+        } else {
+            entry.1 = Used::All;
+        }
     }
     let only_pages = shared_by_pages_only(overlay, &owners)?;
     for (owner, (resources, used)) in owners {
-        let Some(used) = used else {
+        let Used::Names(used) = used else {
             continue;
         };
         let mut pruned = resources.clone();
@@ -246,7 +234,7 @@ fn remove_unused_resources(overlay: &mut Overlay<'_, '_>) -> Result<()> {
                 overlay.set_object(r, Object::Dict(pruned))
             }
             Owner::Shared(_) => {}
-            Owner::Page(page) => {
+            Owner::Direct(page) => {
                 let mut dict = overlay.dict(Some(&Object::Ref(page)))?.unwrap_or_default();
                 dict.insert("Resources", Object::Dict(pruned));
                 overlay.set_object(page, Object::Dict(dict));
@@ -256,9 +244,6 @@ fn remove_unused_resources(overlay: &mut Overlay<'_, '_>) -> Result<()> {
     Ok(())
 }
 
-/// Returns the shared resource dictionaries that only the `/Resources`
-/// entries of pages and page tree nodes name. A form XObject or a pattern
-/// can name the same dictionary, and its content uses other names.
 fn shared_by_pages_only(
     overlay: &Overlay<'_, '_>,
     owners: &BTreeMap<Owner, (Dict, Used)>,
@@ -267,7 +252,7 @@ fn shared_by_pages_only(
         .keys()
         .filter_map(|owner| match owner {
             Owner::Shared(r) => Some(*r),
-            Owner::Page(_) => None,
+            Owner::Direct(_) => None,
         })
         .collect();
     let mut refs = Vec::new();
@@ -295,19 +280,18 @@ fn shared_by_pages_only(
     Ok(shared)
 }
 
-/// Returns each (category, name) pair that the content streams name.
 fn used_names(overlay: &Overlay<'_, '_>, contents: Option<&Object>) -> Result<Used> {
     let mut used = BTreeSet::new();
     for r in content_refs(overlay, contents)? {
         overlay.limits().check()?;
         let Some((_, stream)) = overlay.stream(Some(&Object::Ref(r)))? else {
-            return Ok(None);
+            return Ok(Used::All);
         };
         let Some(data) = skip_damage(overlay.decode(&stream))? else {
-            return Ok(None);
+            return Ok(Used::All);
         };
         let Some(items) = skip_damage(content::parse(&data, overlay.limits()))? else {
-            return Ok(None);
+            return Ok(Used::All);
         };
         for item in &items {
             let (category, name): (&[u8], Option<&Object>) = match item {
@@ -331,16 +315,9 @@ fn used_names(overlay: &Overlay<'_, '_>, contents: Option<&Object>) -> Result<Us
             }
         }
     }
-    Ok(Some(used))
+    Ok(Used::Names(used))
 }
 
-/// Finds the sets of equal objects, and returns a redirect from each object
-/// of a set to the first object of the set.
-///
-/// Two objects are equal when their syntax, with each reference replaced
-/// by a mark, has the same SHA-256 digest, and their references go to
-/// equal objects in the same order. Each round of the loop splits the sets
-/// by the sets of the referenced objects, until no set splits.
 fn equal_objects(
     overlay: &Overlay<'_, '_>,
     reachable: &BTreeSet<ObjRef>,
@@ -356,41 +333,18 @@ fn equal_objects(
         overlay.limits().check()?;
         let node = overlay.get(r)?;
         let mut children = Vec::new();
-        let unique = r == root || Some(r) == info || node.dict().is_some_and(has_identity);
-        let shape = shape(overlay, &node, &mut children)?;
+        let unique = r == root || Some(r) == info || node.dict().is_some_and(never_merged);
+        let digest = masked_digest(overlay, &node, &mut children)?;
         let next = digests.len() as u32;
         let class = if unique {
             digests.insert(digest_of_ref(r), next);
             next
         } else {
-            *digests.entry(shape).or_insert(next)
+            *digests.entry(digest).or_insert(next)
         };
         nodes.push((r, class, children));
     }
-    let mut classes: HashMap<ObjRef, u32> =
-        nodes.iter().map(|(r, class, _)| (*r, *class)).collect();
-    let mut count = digests.len();
-    loop {
-        overlay.limits().check()?;
-        let mut signatures: HashMap<(u32, Vec<u32>), u32> = HashMap::new();
-        let mut next = HashMap::with_capacity(classes.len());
-        for (r, _, children) in &nodes {
-            let signature = (
-                classes[r],
-                children
-                    .iter()
-                    .map(|child| classes.get(child).copied().unwrap_or(u32::MAX))
-                    .collect(),
-            );
-            let fresh = signatures.len() as u32;
-            next.insert(*r, *signatures.entry(signature).or_insert(fresh));
-        }
-        classes = next;
-        if signatures.len() == count {
-            break;
-        }
-        count = signatures.len();
-    }
+    let classes = split_by_children(overlay, &nodes, digests.len())?;
     let mut first: HashMap<u32, ObjRef> = HashMap::new();
     let mut redirects = BTreeMap::new();
     for &r in reachable {
@@ -407,11 +361,41 @@ fn equal_objects(
     Ok(redirects)
 }
 
-fn has_identity(dict: &Dict) -> bool {
-    IDENTITY_TYPES
+fn split_by_children(
+    overlay: &Overlay<'_, '_>,
+    nodes: &[(ObjRef, u32, Vec<ObjRef>)],
+    mut count: usize,
+) -> Result<HashMap<ObjRef, u32>> {
+    let mut classes: HashMap<ObjRef, u32> =
+        nodes.iter().map(|(r, class, _)| (*r, *class)).collect();
+    loop {
+        overlay.limits().check()?;
+        let mut signatures: HashMap<(u32, Vec<u32>), u32> = HashMap::new();
+        let mut next = HashMap::with_capacity(classes.len());
+        for (r, _, children) in nodes {
+            let signature = (
+                classes[r],
+                children
+                    .iter()
+                    .map(|child| classes.get(child).copied().unwrap_or(u32::MAX))
+                    .collect(),
+            );
+            let fresh = signatures.len() as u32;
+            next.insert(*r, *signatures.entry(signature).or_insert(fresh));
+        }
+        classes = next;
+        if signatures.len() == count {
+            return Ok(classes);
+        }
+        count = signatures.len();
+    }
+}
+
+fn never_merged(dict: &Dict) -> bool {
+    NEVER_MERGED_TYPES
         .iter()
         .any(|kind| dict.has_name(b"Type", kind))
-        || IDENTITY_KEYS.iter().any(|key| dict.get(key).is_some())
+        || NEVER_MERGED_KEYS.iter().any(|key| dict.get(key).is_some())
         || (dict.get(b"Rect").is_some() && dict.get(b"Subtype").is_some())
 }
 
@@ -423,9 +407,11 @@ fn digest_of_ref(r: ObjRef) -> [u8; 32] {
     hasher.finish()
 }
 
-/// Returns the SHA-256 digest of the syntax of `node` with each reference
-/// replaced by `0 0 R`, and appends the references to `children`.
-fn shape(overlay: &Overlay<'_, '_>, node: &Node, children: &mut Vec<ObjRef>) -> Result<[u8; 32]> {
+fn masked_digest(
+    overlay: &Overlay<'_, '_>,
+    node: &Node,
+    children: &mut Vec<ObjRef>,
+) -> Result<[u8; 32]> {
     let mut hasher = Sha256Hasher::new();
     let mut bytes = Vec::new();
     match node {
@@ -467,8 +453,6 @@ fn marked(object: &Object, children: &mut Vec<ObjRef>) -> Object {
     }
 }
 
-/// Returns the stream with `/FlateDecode` when it has no filter and Flate
-/// makes it smaller.
 fn compress(overlay: &Overlay<'_, '_>, stream: &Stream) -> Result<Option<Stream>> {
     let filtered = stream
         .dict

@@ -1,8 +1,6 @@
 use std::io::Write;
 use std::process::{Command, Stdio};
 
-/// Runs a Poppler tool on `pdf` through standard input, and returns its
-/// output. Returns `None` when the tool is not installed.
 fn run(tool: &str, args: &[&str], pdf: &[u8]) -> Option<String> {
     let mut child = Command::new(tool)
         .args(args)
@@ -26,7 +24,6 @@ fn run(tool: &str, args: &[&str], pdf: &[u8]) -> Option<String> {
     Some(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
-/// Returns the text of each page as `pdftotext` reads it.
 pub(crate) fn pdftotext(pdf: &[u8]) -> Option<String> {
     run("pdftotext", &["-", "-"], pdf).or_else(|| {
         eprintln!("pdftotext is not installed, so the check of the text does not run");
@@ -34,7 +31,6 @@ pub(crate) fn pdftotext(pdf: &[u8]) -> Option<String> {
     })
 }
 
-/// Returns the number of pages that `pdfinfo` reads.
 pub(crate) fn pdfinfo_pages(pdf: &[u8]) -> Option<usize> {
     let info = run("pdfinfo", &["-"], pdf)?;
     info.lines()
@@ -55,7 +51,6 @@ pub(crate) struct Word {
     pub(crate) y_max: f64,
 }
 
-/// Returns each word of the file with its box.
 pub(crate) fn words(pdf: &[u8]) -> Option<Vec<Word>> {
     let html = run("pdftotext", &["-bbox", "-", "-"], pdf)?;
     let attribute = |line: &str, name: &str| -> f64 {

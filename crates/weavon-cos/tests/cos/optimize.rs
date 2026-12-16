@@ -10,9 +10,6 @@ use crate::poppler::{pdfinfo_pages, pdftotext};
 
 const TEXT: &[u8] = b"BT /F1 12 Tf 72 700 Td (Hello optimize) Tj ET\n";
 
-/// Returns a file with two revisions, an object that nothing reaches, two
-/// equal fonts, two equal images, two equal pages and annotations, a JPEG
-/// stream, an XMP stream and a font that no content uses.
 fn bloated() -> Vec<u8> {
     let content = TEXT.repeat(40);
     let mut pdf = Pdf::new();
@@ -93,7 +90,6 @@ fn optimized(base: &[u8], options: &OptimizeOptions) -> (Vec<u8>, OptimizeStats)
     (out, stats)
 }
 
-/// Returns each object of the file, from the cross-reference index.
 fn objects(doc: &CosDoc<'_>) -> Vec<(u32, Indirect)> {
     (1..doc.size())
         .filter_map(|num| {
