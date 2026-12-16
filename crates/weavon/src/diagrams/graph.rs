@@ -256,8 +256,18 @@ impl Graph {
         Ok(self.groups.len() - 1)
     }
 
-    /// Adds a node to each open group.
+    /// Adds a node to each open group. When a group that is not open already
+    /// holds the node, the node joins no new group, so the groups of a node
+    /// nest.
     pub(crate) fn place_in_groups(&mut self, groups: &[usize], node: usize) {
+        if self
+            .groups
+            .iter()
+            .enumerate()
+            .any(|(index, group)| group.members.contains(&node) && !groups.contains(&index))
+        {
+            return;
+        }
         for &group in groups {
             self.add_member(group, node);
         }

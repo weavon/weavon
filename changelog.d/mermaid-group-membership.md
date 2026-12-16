@@ -1,3 +1,3 @@
 ### Fixed
 
-- A node named by overlapping or nested subgraphs now belongs to each of them.
+- A Mermaid or DOT node that a subgraph names and that a nested subgraph names again now belongs to both subgraphs.
