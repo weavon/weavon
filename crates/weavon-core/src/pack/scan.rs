@@ -17,7 +17,7 @@ pub(super) fn top_level_str(bytes: &[u8], key: &str) -> Result<String, String> {
                     return Err(format!("The value of the key {key:?} is not a string."));
                 }
                 let mut value = String::new();
-                scan.string(|c| value.push(c))?;
+                scan.string(Some(&mut value))?;
                 found = Some(value);
             } else {
                 scan.skip_value()?;
@@ -80,14 +80,13 @@ impl Scan<'_> {
     }
 
     fn key_is(&mut self, key: &str) -> Result<bool, String> {
-        let mut expected = key.chars();
-        let mut same = true;
-        self.string(|c| same &= expected.next() == Some(c))?;
+        let mut name = String::new();
+        self.string(Some(&mut name))?;
         self.expect(b':')?;
-        Ok(same && expected.next().is_none())
+        Ok(name == key)
     }
 
-    fn string(&mut self, mut sink: impl FnMut(char)) -> Result<(), String> {
+    fn string(&mut self, mut out: Option<&mut String>) -> Result<(), String> {
         self.expect(b'"')?;
         loop {
             let c = self
@@ -96,11 +95,14 @@ impl Scan<'_> {
                 .and_then(|rest| rest.chars().next())
                 .ok_or_else(|| self.error())?;
             self.at += c.len_utf8();
-            match c {
+            let c = match c {
                 '"' => return Ok(()),
-                '\\' => sink(self.escape()?),
+                '\\' => self.escape()?,
                 '\0'..='\u{1f}' => return Err(self.error()),
-                _ => sink(c),
+                _ => c,
+            };
+            if let Some(out) = out.as_deref_mut() {
+                out.push(c);
             }
         }
     }
@@ -197,14 +199,14 @@ impl Scan<'_> {
                     depth += 1;
                     if !self.eat(if object { b'}' } else { b']' }) {
                         if object {
-                            self.string(|_| {})?;
+                            self.string(None)?;
                             self.expect(b':')?;
                         }
                         continue;
                     }
                     depth -= 1;
                 }
-                Some(b'"') => self.string(|_| {})?,
+                Some(b'"') => self.string(None)?,
                 _ => self.literal()?,
             }
             loop {
@@ -214,7 +216,7 @@ impl Scan<'_> {
                 let object = (objects >> inner) & 1 == 1;
                 if self.eat(b',') {
                     if object {
-                        self.string(|_| {})?;
+                        self.string(None)?;
                         self.expect(b':')?;
                     }
                     break;

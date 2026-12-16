@@ -87,7 +87,7 @@ impl State {
 }
 
 struct Run {
-    rule: Option<&'static Rule>,
+    rule: Option<Rule>,
     start: usize,
     end: usize,
     text: String,
@@ -358,16 +358,13 @@ impl Reader<'_, '_, '_, '_> {
                 }
                 return;
             }
-            Destination::Info => Some(&rules::OFFICE_META),
-            Destination::Annotation => Some(&rules::OFFICE_COMMENT),
-            Destination::Field => Some(&rules::OFFICE_ATTR),
-            Destination::Text if self.hides() => Some(&rules::RTF_HIDDEN),
+            Destination::Info => Some(rules::OFFICE_META),
+            Destination::Annotation => Some(rules::OFFICE_COMMENT),
+            Destination::Field => Some(rules::OFFICE_ATTR),
+            Destination::Text if self.hides() => Some(rules::RTF_HIDDEN),
             Destination::Text => None,
         };
-        let same = self
-            .run
-            .as_ref()
-            .is_some_and(|run| run.rule.map(|rule| rule.id) == rule.map(|rule| rule.id));
+        let same = self.run.as_ref().is_some_and(|run| run.rule == rule);
         if !same {
             self.flush();
         }

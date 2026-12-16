@@ -127,8 +127,12 @@ def command(argv: list[str], log: Path, env: dict[str, str] | None = None) -> st
     with open(log, "a", encoding="utf-8") as stream:
         stream.write(f"$ {' '.join(argv)}\n")
         stream.flush()
-        code = subprocess.run(argv, cwd=ROOT, stdout=stream, stderr=subprocess.STDOUT,
-                              env={**os.environ, **(env or {})}).returncode
+        try:
+            code = subprocess.run(argv, cwd=ROOT, stdout=stream, stderr=subprocess.STDOUT,
+                                  env={**os.environ, **(env or {})}).returncode
+        except OSError as error:
+            stream.write(f"{error}\n")
+            return str(error)
     return None if code == 0 else f"exit code {code} of {' '.join(argv)[:160]}"
 
 
@@ -194,13 +198,8 @@ def lost_units(baseline: list[str], report_units: list[dict]) -> list[str]:
 
 
 def harness(gate: Gate, log: Path) -> str | None:
-    try:
-        measure.build()
-        result = measure.run_suite(HARNESS_SUITE, gate.metrics, gate.evidence, gate.snapshot())
-    except measure.ToolError as error:
-        log.write_text(f"{error}\n", encoding="utf-8")
-        return str(error).splitlines()[0]
-    gate.results.append(result)
+    measure.build()
+    gate.results.append(measure.run_suite(HARNESS_SUITE, gate.metrics, gate.evidence, gate.snapshot()))
     baseline = json.loads((ROOT / "spec" / "baseline.json").read_text(encoding="utf-8"))["passing"]
     report = json.loads((gate.evidence / "harness-report.json").read_text(encoding="utf-8"))
     lost = lost_units(baseline, report["units"])
@@ -292,18 +291,13 @@ def unit_regressions(results: list[measure.SuiteResult], history: list[measure.R
 
 
 def head_contains(commit: str) -> bool:
-    return subprocess.run(["git", "merge-base", "--is-ancestor", commit, "HEAD"], cwd=ROOT,
-                          capture_output=True).returncode == 0
+    return measure.run_captured(["git", "merge-base", "--is-ancestor", commit, "HEAD"]).returncode == 0
 
 
 def measurement(gate: Gate, log: Path) -> str | None:
     suites = [] if gate.quick else [s for s in gate_suites(gate.metrics) if s != HARNESS_SUITE]
     for suite in suites:
-        try:
-            gate.results.append(measure.run_suite(suite, gate.metrics, gate.evidence, gate.snapshot()))
-        except measure.ToolError as error:
-            log.write_text(f"{error}\n", encoding="utf-8")
-            return str(error).splitlines()[0]
+        gate.results.append(measure.run_suite(suite, gate.metrics, gate.evidence, gate.snapshot()))
     rows = [measure.Row("", "", "", "-", key, passed, total, result.tool, str(result.evidence))
             for result in gate.results for key, (passed, total) in sorted(result.counts.rows.items())]
     known: dict[str, bool] = {}
@@ -385,7 +379,7 @@ def main(argv: list[str] | None = None) -> int:
         commit = measure.git("rev-parse", "HEAD")
         changed = changed_files()
         _, evidence = measure.new_evidence_dir("gate", commit)
-    except measure.ToolError as error:
+    except (measure.ToolError, OSError) as error:
         print(f"gate: FAIL before the first step: {error}")
         return 1
     gate = Gate(evidence, args.base, args.quick, metrics)
@@ -398,7 +392,11 @@ def main(argv: list[str] | None = None) -> int:
                 log = evidence / f"{step.name}.log"
                 log.touch()
                 begun = time.monotonic()
-                reason = step.run(gate, log)
+                try:
+                    reason = step.run(gate, log)
+                except measure.ToolError as error:
+                    log.write_text(f"{error}\n", encoding="utf-8")
+                    reason = str(error).splitlines()[0]
                 done.append({"name": step.name, "seconds": round(time.monotonic() - begun, 1),
                              "status": "pass" if reason is None else "fail", "reason": reason, "log": str(log)})
                 if reason is not None:

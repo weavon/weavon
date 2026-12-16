@@ -2,6 +2,7 @@ help-all			0
 diagnostics		human|json|sarif	0
 loss-report		human|json|sarif	1
 loss-report-file		PATH	0
+depfile		FILE	0
 clean			0
 main-content			0
 base-url		URL	0
@@ -36,3 +37,4 @@ pdf-watermark		TEXT	0
 pdf-bates		SPEC	0
 pdf-check		pdfa-2u|pdfua-1|all	1
 filter-api		1.22|1.23	0
+envelope			0

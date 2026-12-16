@@ -17,6 +17,7 @@ pub mod compat;
 mod context;
 pub mod control;
 pub mod diagnostics;
+mod encoding;
 pub mod error;
 mod extensions;
 #[rustfmt::skip]
@@ -58,6 +59,7 @@ pub use diagnostics::{
     Severity, TerminalText, did_you_mean, render_diagnostics_envelope, render_human, render_json,
     render_sarif, render_terminal, terminal_bytes, terminal_text,
 };
+pub use encoding::{DecodeTextError, DecodedText, TextEncoding, decode_text};
 pub use error::{DEADLINE_MESSAGE, Error, Result, Uncaught};
 pub use extensions::{
     Extension, Extensions, FormatSpec, NATIVE_EXTENSIONS, default_extensions, format_extensions,

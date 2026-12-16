@@ -34,7 +34,7 @@ use weavon_templates::Val;
 
 use super::args::{Arg, Args};
 use super::batch::{output_extension, resolve_real_path, write_bytes_atomic};
-use super::document::{note, write_output};
+use super::document::{note, note_diagnostics, write_output};
 use crate::convert::{decode, format_from_extension, native_format_spec};
 use data::{DataLoadOptions, MAX_DATA_FILE_BYTES, MergeRow, MergeValue, load_dataset};
 use paths::{
@@ -132,6 +132,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         range: cli.range.as_deref(),
     };
     let dataset = load_dataset(&data_bytes, data_path, &data_opts, &mut load_ctx)?;
+    note_diagnostics(&load_ctx);
     let rows = &dataset.rows;
     let defaults = dataset.defaults.as_ref();
 

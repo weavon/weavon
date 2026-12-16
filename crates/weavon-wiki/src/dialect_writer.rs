@@ -69,9 +69,7 @@ pub(super) fn write(
             .output_limit
             .min(usize::try_from(context.limits.max_output_size).unwrap_or(usize::MAX));
         let work_limit = limit.saturating_mul(4);
-        let output =
-            template.render_limited_width(fields, None, work_limit, limit, context.deadline());
-        context.check_deadline()?;
+        let output = context.render_template_limited(template, fields, None, work_limit, limit)?;
         (output.map(Into::into).ok_or_else(output_error)).map_err(Into::into)
     } else {
         let mut text = body.text;

@@ -106,6 +106,63 @@ class Steps(unittest.TestCase):
         self.assertEqual(record["filter"], "two")
         self.assertEqual(record["steps"][-1]["status"], "not-run")
 
+    def path_with(self, *programs: str) -> str:
+        folder = self.runs / "path"
+        folder.mkdir()
+        for program in programs:
+            (folder / program).symlink_to(shutil.which(program))
+        return str(folder)
+
+    def test_a_command_whose_program_is_missing_fails_and_its_log_says_why(self):
+        log = self.runs / "missing.log"
+        with mock.patch.dict(os.environ, {"PATH": self.path_with()}):
+            reason = gate.command(["cargo", "--version"], log)
+        self.assertIn("'cargo'", reason)
+        self.assertIn("'cargo'", log.read_text())
+
+    def test_a_step_whose_program_is_missing_fails_the_gate_with_a_report(self):
+        steps = [self.step("one", None), gate.Step("tests", gate.cargo("--version")), self.step("three", None)]
+        with mock.patch.dict(os.environ, {"PATH": self.path_with("git")}):
+            code, out, err, record = self.run_gate(steps)
+        self.assertEqual(code, 1)
+        self.assertRegex(out, r"^gate: FAIL at tests after \d+s: .*'cargo'")
+        self.assertIn("'cargo'", err)
+        self.assertEqual(record["result"], "fail")
+        self.assertEqual([(s["name"], s["status"]) for s in record["steps"]],
+                         [("one", "pass"), ("tests", "fail"), ("three", "not-run")])
+
+    def test_a_gate_without_git_fails_before_the_first_step(self):
+        out = io.StringIO()
+        with mock.patch.object(gate, "STEPS", [self.step("one", None)]), \
+                mock.patch.dict(os.environ, {"PATH": self.path_with()}), contextlib.redirect_stdout(out):
+            code = gate.main([])
+        self.assertEqual((code, self.ran), (1, []))
+        self.assertRegex(out.getvalue(), r"^gate: FAIL before the first step: .*'git'")
+
+    def test_the_harness_step_without_cargo_fails_the_gate_with_a_report(self):
+        with mock.patch.dict(os.environ, {"PATH": self.path_with("git")}):
+            code, out, err, record = self.run_gate([gate.Step("harness", gate.harness)])
+        self.assertEqual(code, 1)
+        self.assertRegex(out, r"^gate: FAIL at harness after \d+s: .*'cargo'")
+        self.assertIn("'cargo'", err)
+        self.assertEqual([(s["name"], s["status"]) for s in record["steps"]], [("harness", "fail")])
+
+    def test_the_measurement_step_without_git_fails_the_gate_with_a_report(self):
+        scoreboard = self.runs / "main.tsv"
+        measure.append_rows(scoreboard, [measure.Row("2026-11-17T00:00:00Z", "c" * 40, "no", "-", "fake.units",
+                                                     7, 10, "t", "/e")])
+        without_git = self.path_with()
+
+        def measurement(gate_, log):
+            with mock.patch.dict(os.environ, {"PATH": without_git}):
+                return gate.measurement(gate_, log)
+
+        with mock.patch.object(gate, "BUILD_SCOREBOARD", scoreboard):
+            code, out, _, record = self.run_gate([gate.Step("measurement", measurement)], "--quick")
+        self.assertEqual(code, 1)
+        self.assertRegex(out, r"^gate: FAIL at measurement after \d+s: .*'git'")
+        self.assertEqual([(s["name"], s["status"]) for s in record["steps"]], [("measurement", "fail")])
+
     def test_the_real_gate_has_each_step_of_the_contract(self):
         names = [s.name for s in gate.STEPS]
         expected_shared = [c.name for c in gate.unified_gate.checks_for_profile("measure")]

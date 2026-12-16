@@ -122,7 +122,15 @@ pub(super) fn write_odt(
     resources.insert("meta.xml".into(), "application/xml", meta.into_bytes());
     let manifest = manifest(&resources);
     resources.charge(context, manifest.len().saturating_add(MIME.len()), 2)?;
+    write_package(resources, &manifest, stamp, context)
+}
 
+pub(super) fn write_package(
+    mut resources: Resources,
+    manifest: &str,
+    stamp: i64,
+    context: &Context,
+) -> Result<Vec<u8>> {
     let mut archive = ArchiveWriter::new();
     archive
         .write_stored_with_time("mimetype", MIME.as_bytes(), Some(stamp))
@@ -134,7 +142,7 @@ pub(super) fn write_odt(
     };
     let mut write = |name: &str, bytes: &[u8]| {
         archive
-            .write_deflated_with_time(name, bytes, Some(stamp))
+            .write_deflated_checked(name, bytes, Some(stamp), || context.check_deadline())?
             .map_err(zip_error)
     };
     let meta = take_part("meta.xml")

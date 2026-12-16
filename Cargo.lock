@@ -639,6 +639,7 @@ dependencies = [
  "weavon-asciidoc",
  "weavon-ast",
  "weavon-bibtex",
+ "weavon-buildutil",
  "weavon-citeproc",
  "weavon-commonmark",
  "weavon-core",
@@ -775,6 +776,7 @@ name = "weavon-cli"
 version = "0.3.1"
 dependencies = [
  "flate2",
+ "getrandom",
  "nix",
  "rustix",
  "serde",
@@ -1287,6 +1289,7 @@ name = "weavon-server"
 version = "0.3.1"
 dependencies = [
  "flate2",
+ "nix",
  "serde",
  "serde_json",
  "weavon",

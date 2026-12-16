@@ -227,6 +227,27 @@ fn an_encoding_of_y_at_or_above_p_or_of_x_zero_with_sign_one_does_not_decode() {
 }
 
 #[test]
+fn is_valid_accepts_each_rfc_8032_key_and_refuses_each_key_that_verify_refuses() {
+    for [name, _, public, _, _] in RFC_8032_VECTORS {
+        assert!(PublicKey::from_hex(public).unwrap().is_valid(), "{name}");
+    }
+    let identity = PublicKey::from_hex(&format!("01{}", "0".repeat(62))).unwrap();
+    assert!(!identity.is_valid());
+    for point in SMALL_ORDER_POINTS {
+        assert!(!PublicKey::from_bytes(array(point)).is_valid(), "{point}");
+    }
+    let mut p = [0xff; 32];
+    p[0] = 0xed;
+    p[31] = 0x7f;
+    let mut identity_with_sign = [0u8; 32];
+    identity_with_sign[0] = 1;
+    identity_with_sign[31] = 0x80;
+    for bytes in [p, identity_with_sign, [0xff; 32]] {
+        assert!(!PublicKey::from_bytes(bytes).is_valid(), "{bytes:02x?}");
+    }
+}
+
+#[test]
 fn each_key_of_small_order_fails_and_the_identity_key_would_take_any_message() {
     let (_, message, signature) = rfc_vector_test_3();
     for point in SMALL_ORDER_POINTS {
