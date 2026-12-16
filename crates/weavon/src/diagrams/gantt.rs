@@ -11,7 +11,7 @@ use super::svg::{Anchor, FONT_SIZE, Svg, text_width};
 use super::theme::Theme;
 
 mod ticks;
-use ticks::{TickInterval, parse_tick_interval, tick_days, weekday_number};
+use ticks::{TickInterval, parse_tick_interval, tick_days};
 
 const ROW_H: f64 = 28.0;
 const SECTION_H: f64 = 26.0;
@@ -52,12 +52,10 @@ enum DateOrder {
     Mdy,
 }
 
-/// The axis settings of a Gantt chart.
 #[derive(Debug, Clone, Copy)]
 struct Axis<'a> {
     format: Option<&'a str>,
     interval: Option<TickInterval>,
-    /// The first day of the week, 0 for Sunday.
     week_start: usize,
 }
 
@@ -129,7 +127,9 @@ pub(crate) fn render_gantt(
                 continue;
             }
             "weekday" => {
-                week_start = weekday_number(rest)
+                week_start = WEEKDAY_NAMES
+                    .iter()
+                    .position(|day| day.eq_ignore_ascii_case(rest))
                     .ok_or_else(|| fail(format!("unknown weekday '{rest}'").into()))?;
                 continue;
             }
@@ -807,7 +807,8 @@ fn draw_ticks(svg: &mut Svg, timeline: &Timeline, is_calendar: bool, axis: Axis<
     } = timeline;
     let mut prev_label_right = label_col_w;
     let ticks = tick_days(min_day, max_day, span, axis.interval, axis.week_start);
-    for (tick_count, &tick) in ticks.iter().enumerate() {
+    for (tick_count, day) in ticks.into_iter().enumerate() {
+        let tick = day as f64;
         let x = timeline.day_to_x(tick);
         svg.line_styled((x, grid_top), (x, grid_bottom), theme.grid, false);
         let text = format_tick_day(tick, is_calendar, axis.format);

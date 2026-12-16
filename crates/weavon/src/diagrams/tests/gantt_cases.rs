@@ -216,12 +216,11 @@ gantt
     );
 }
 
+const PLAIN_GANTT: &str = "gantt\n  dateFormat YYYY-MM-DD\n  A : 2024-01-03, 10d\n";
+
 #[test]
-fn gantt_tick_interval_sets_the_axis_step() {
-    let plain = render(
-        "mermaid",
-        "gantt\n  dateFormat YYYY-MM-DD\n  A : 2024-01-03, 10d\n",
-    );
+fn gantt_day_tick_interval_ticks_each_day() {
+    let plain = render("mermaid", PLAIN_GANTT);
     let daily = render(
         "mermaid",
         "gantt\n  dateFormat YYYY-MM-DD\n  tickInterval 1day\n  A : 2024-01-03, 10d\n",
@@ -229,8 +228,10 @@ fn gantt_tick_interval_sets_the_axis_step() {
     assert_svg(&daily);
     assert!(!plain.contains("Jan 03"), "{plain}");
     assert!(daily.contains("Jan 03"), "{daily}");
+}
 
-    // A week interval starts on Sunday, or on the day that `weekday` names.
+#[test]
+fn gantt_week_ticks_start_on_sunday_or_on_the_weekday() {
     let week = render(
         "mermaid",
         "gantt\n  dateFormat YYYY-MM-DD\n  tickInterval 1week\n  A : 2024-01-03, 20d\n",
@@ -246,8 +247,10 @@ fn gantt_tick_interval_sets_the_axis_step() {
         "{monday}"
     );
     assert!(!monday.contains("Jan 07"), "{monday}");
+}
 
-    // A month interval starts on the first day of each month.
+#[test]
+fn gantt_month_ticks_start_on_the_first_day_of_a_month() {
     let month = render(
         "mermaid",
         "gantt\n  dateFormat YYYY-MM-DD\n  tickInterval 1month\n  A : 2024-01-03, 80d\n",
@@ -256,16 +259,21 @@ fn gantt_tick_interval_sets_the_axis_step() {
         month.contains("Feb 01") && month.contains("Mar 01"),
         "{month}"
     );
+}
 
-    // A weekday alone changes nothing.
+#[test]
+fn gantt_weekday_without_a_tick_interval_keeps_the_default_ticks() {
     assert_eq!(
         render(
             "mermaid",
             "gantt\n  dateFormat YYYY-MM-DD\n  weekday monday\n  A : 2024-01-03, 10d\n"
         ),
-        plain
+        render("mermaid", PLAIN_GANTT)
     );
+}
 
+#[test]
+fn gantt_rejects_an_unknown_tick_interval_or_weekday() {
     for setting in [
         "tickInterval 1hour",
         "tickInterval nope",
@@ -288,21 +296,20 @@ fn tick_interval_result(interval: &str, start: &str) -> std::result::Result<Stri
     render_diagram_svg("mermaid", &source, &DiagramOptions::default())
 }
 
-/// The x of the sidebar divider and of each tick gridline. The divider is
-/// the vertical line that starts highest, at the top of the axis header.
 fn divider_and_gridlines(svg: &str) -> (f64, Vec<f64>) {
-    let mut lines: Vec<(f64, f64)> = svg
+    let mut vertical_lines_by_top: Vec<(f64, f64)> = svg
         .split("<line")
         .skip(1)
         .filter_map(|part| {
             let tag = &part[..part.find("/>")?];
-            let x = number_attr(tag, "x1")?;
-            (x == number_attr(tag, "x2")?).then_some((number_attr(tag, "y1")?, x))
+            let (x, top) = (number_attr(tag, "x1")?, number_attr(tag, "y1")?);
+            (x == number_attr(tag, "x2")?).then_some((top, x))
         })
         .collect();
-    lines.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let (_, divider) = lines.remove(0);
-    (divider, lines.into_iter().map(|(_, x)| x).collect())
+    vertical_lines_by_top.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let (_header_top, divider) = vertical_lines_by_top.remove(0);
+    let gridlines = vertical_lines_by_top.into_iter().map(|(_, x)| x);
+    (divider, gridlines.collect())
 }
 
 #[test]
