@@ -497,14 +497,25 @@ fn injection_names_the_stage_that_a_format_needs() {
         "paper.tex",
         "\\documentclass{article}\n\\begin{document}\nHi\n\\end{document}\n",
     );
+    work.write("letter.rtf", "{\\rtf1\\ansi Hi\\par}\n");
+    work.write("guide.rst", "Title\n=====\n\nHi\n");
+    work.write("guide.adoc", "= Title\n\nHi\n");
+    work.write("notes.org", "* Title\nHi\n");
     work.write("fake.pdf", "%PDF-1.7\n%%EOF\n");
     work.write("fake.docx", "PK\u{3}\u{4}not a package");
+    work.write("fake.epub", "PK\u{3}\u{4}not a package");
     work.write("blob.bin", "\0\u{1}\u{2}\0");
-    let cases: [(&str, &[&str]); 5] = [
+    let cases: [(&str, &[&str]); 11] = [
+        ("both.md", &["markup-basic"]),
         ("page.html", &["markup-html-css"]),
         ("paper.tex", &["markup-latex-rtf"]),
+        ("letter.rtf", &["markup-latex-rtf"]),
+        ("guide.rst", &["markup-basic"]),
+        ("guide.adoc", &["markup-basic"]),
+        ("notes.org", &["markup-basic"]),
         ("fake.pdf", &["pdf-structure"]),
         ("fake.docx", &["office"]),
+        ("fake.epub", &["office"]),
         (
             "blob.bin",
             &["The input is binary data in a format that the scan cannot read."],
