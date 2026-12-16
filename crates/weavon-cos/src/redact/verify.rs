@@ -26,8 +26,9 @@ pub struct RedactionReport {
     /// `true` when the check found no text of the list and read each
     /// object and stream that it had to read.
     pub clean: bool,
-    /// Each place that holds a text of the list. The list keeps the first
-    /// 32 byte offsets of each text.
+    /// Each place that holds a text of the list. For each text, the list
+    /// keeps a fixed number of [`LeakPlace::Bytes`] places, the first in
+    /// the file.
     pub leaks: Vec<RedactionLeak>,
     /// The objects that the check cannot read, so a text of the list can
     /// hide in them. These are objects that do not parse, streams that are
