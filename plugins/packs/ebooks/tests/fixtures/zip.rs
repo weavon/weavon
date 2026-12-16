@@ -211,3 +211,103 @@ pub(crate) fn stored_zip_of_len(files: &[(String, Vec<u8>)], len: u64) -> Layout
     let empty = stored_zip(&named, 0, false).len();
     stored_zip(&named, len - empty, false)
 }
+
+pub(crate) const UTF8_NAME: u16 = 1 << 11;
+pub(crate) const UNICODE_PATH: u16 = 0x7075;
+
+pub(crate) struct RawEntry {
+    pub(crate) name: Vec<u8>,
+    pub(crate) flags: u16,
+    pub(crate) extra: Vec<u8>,
+    pub(crate) method: u16,
+    pub(crate) data: Vec<u8>,
+    pub(crate) crc: u32,
+    pub(crate) size: u32,
+}
+
+impl RawEntry {
+    pub(crate) fn stored(name: &[u8], data: &[u8]) -> RawEntry {
+        RawEntry {
+            name: name.to_vec(),
+            flags: 0,
+            extra: Vec::new(),
+            method: 0,
+            data: data.to_vec(),
+            crc: crc32(data),
+            size: u32::try_from(data.len()).expect("the entry is below 4 GiB"),
+        }
+    }
+
+    pub(crate) fn deflated(name: &[u8], data: &[u8]) -> RawEntry {
+        let archive = zip(&[("entry", data)]);
+        let field = |at: usize| usize::from(u16::from_le_bytes([archive[at], archive[at + 1]]));
+        let compressed = u32::from_le_bytes(archive[18..22].try_into().expect("4 bytes"));
+        let start = 30 + field(26) + field(28);
+        RawEntry {
+            method: 8,
+            data: archive[start..start + compressed as usize].to_vec(),
+            ..RawEntry::stored(name, data)
+        }
+    }
+
+    pub(crate) fn unicode_path(mut self, name_crc: u32, name: &str) -> RawEntry {
+        put16(&mut self.extra, UNICODE_PATH);
+        put16(&mut self.extra, 5 + name.len() as u16);
+        self.extra.push(1);
+        put32(&mut self.extra, name_crc);
+        self.extra.extend_from_slice(name.as_bytes());
+        self
+    }
+}
+
+pub(crate) fn name_crc(name: &[u8]) -> u32 {
+    crc32(name)
+}
+
+pub(crate) fn raw_zip(entries: &[RawEntry]) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut central = Vec::new();
+    for entry in entries {
+        let offset = u32::try_from(out.len()).expect("the archive is below 4 GiB");
+        let compressed = u32::try_from(entry.data.len()).expect("the entry is below 4 GiB");
+        let name_len = entry.name.len() as u16;
+        put32(&mut out, 0x0403_4B50);
+        for value in [20, entry.flags, entry.method, 0, 0] {
+            put16(&mut out, value);
+        }
+        for value in [entry.crc, compressed, entry.size] {
+            put32(&mut out, value);
+        }
+        put16(&mut out, name_len);
+        put16(&mut out, 0);
+        out.extend_from_slice(&entry.name);
+        out.extend_from_slice(&entry.data);
+
+        put32(&mut central, 0x0201_4B50);
+        for value in [0x031E, 20, entry.flags, entry.method, 0, 0] {
+            put16(&mut central, value);
+        }
+        for value in [entry.crc, compressed, entry.size] {
+            put32(&mut central, value);
+        }
+        for value in [name_len, entry.extra.len() as u16, 0, 0, 0] {
+            put16(&mut central, value);
+        }
+        put32(&mut central, 0);
+        put32(&mut central, offset);
+        central.extend_from_slice(&entry.name);
+        central.extend_from_slice(&entry.extra);
+    }
+    let count = entries.len() as u16;
+    let directory_offset = u32::try_from(out.len()).expect("the archive is below 4 GiB");
+    let directory_size = central.len() as u32;
+    out.extend_from_slice(&central);
+    put32(&mut out, 0x0605_4B50);
+    for value in [0, 0, count, count] {
+        put16(&mut out, value);
+    }
+    put32(&mut out, directory_size);
+    put32(&mut out, directory_offset);
+    put16(&mut out, 0);
+    out
+}

@@ -494,3 +494,65 @@ fn filepos_with_spaces_around_the_equals_sign_has_its_anchor() {
         mobi_outline().replace(&format!("filepos{original}"), &format!("filepos{target}"))
     );
 }
+
+fn deflated_comic(info: RawEntry) -> Vec<u8> {
+    raw_zip(&[info, RawEntry::stored(b"1.jpg", b"\xFF\xD8 page")])
+}
+
+#[test]
+fn deflated_entry_with_bytes_after_its_end_is_malformed() {
+    let info = COMIC_INFO.as_bytes();
+    assert_eq!(
+        status(&deflated_comic(RawEntry::deflated(b"ComicInfo.xml", info))),
+        0
+    );
+    let mut padded = RawEntry::deflated(b"ComicInfo.xml", info);
+    padded.data.extend_from_slice(b"junk");
+    assert_eq!(status(&deflated_comic(padded)), MALFORMED);
+}
+
+#[test]
+fn zip64_end_record_with_a_bad_length_is_malformed() {
+    let page: &[u8] = b"\xFF\xD8 page";
+    let archive = stored_zip(&[("1.jpg", page)], 0, true).to_vec();
+    assert_eq!(status(&archive), 0);
+    let at = find(&archive, b"PK\x06\x06") + 4;
+    for size in [43u64, 44 + 1, 44 + 1000, u64::MAX] {
+        let mut archive = archive.clone();
+        archive[at..at + 8].copy_from_slice(&size.to_le_bytes());
+        assert_eq!(status(&archive), MALFORMED, "{size}");
+    }
+}
+
+fn page_path(entry: RawEntry) -> String {
+    let outline = convert(&raw_zip(&[entry]));
+    let line = outline
+        .lines()
+        .find(|line| line.starts_with("figure#page-1"))
+        .expect("the comic has a page");
+    line.rsplit_once("](")
+        .and_then(|(_, path)| path.strip_suffix(')'))
+        .expect("the page has an image")
+        .to_owned()
+}
+
+#[test]
+fn entry_names_are_code_page_437_unless_marked_as_unicode() {
+    let page: &[u8] = b"\xFF\xD8 page";
+    let raw = b"\xC3\xA9.jpg";
+    assert_eq!(
+        page_path(RawEntry::stored(raw, page)),
+        "\u{251C}\u{2310}.jpg"
+    );
+    let utf8 = RawEntry {
+        flags: UTF8_NAME,
+        ..RawEntry::stored(raw, page)
+    };
+    assert_eq!(page_path(utf8), "\u{E9}.jpg");
+    let cp437 = b"\x82.jpg";
+    let marked = RawEntry::stored(cp437, page).unicode_path(name_crc(cp437), "\u{C9}t\u{E9}.jpg");
+    assert_eq!(page_path(marked), "\u{C9}t\u{E9}.jpg");
+    let stale =
+        RawEntry::stored(cp437, page).unicode_path(name_crc(b"other.jpg"), "\u{C9}t\u{E9}.jpg");
+    assert_eq!(page_path(stale), "\u{E9}.jpg");
+}

@@ -15,9 +15,11 @@ const ZIP64_LOCATOR: [u8; 4] = *b"PK\x06\x07";
 const LOCAL_LEN: u64 = 30;
 const END_LEN: usize = 22;
 const ZIP64_END_LEN: u64 = 56;
+const ZIP64_END_HEAD: u64 = 12;
 const ZIP64_LOCATOR_LEN: u64 = 20;
 const MAX_COMMENT: usize = 0xFFFF;
 const ZIP64_EXTRA: u16 = 1;
+const UNICODE_PATH_EXTRA: u16 = 0x7075;
 const WIDE: u64 = 0xFFFF_FFFF;
 const ENCRYPTED: u16 = 1;
 const UTF8_NAME: u16 = 1 << 11;
@@ -134,7 +136,16 @@ fn zip64_directory(input: &Input, end_offset: u64) -> Result<Directory, Failure>
     let bytes = read(input, record, ZIP64_END_LEN, ZIP64_END_LEN)?;
     let mut end = Record { bytes: &bytes };
     end.signature(ZIP64_END)?;
-    end.take(12)?;
+    let record_len = end.u64()?;
+    if record_len < ZIP64_END_LEN - ZIP64_END_HEAD
+        || record
+            .checked_add(ZIP64_END_HEAD)
+            .and_then(|start| start.checked_add(record_len))
+            .is_none_or(|record_end| record_end > locator_offset)
+    {
+        return Err(Failure::Malformed);
+    }
+    end.take(4)?;
     let (disk, directory_disk) = (end.u32()?, end.u32()?);
     let (on_disk, count) = (end.u64()?, end.u64()?);
     let (size, offset) = (end.u64()?, end.u64()?);
@@ -197,12 +208,35 @@ impl Entry {
     }
 }
 
-fn entry_name(raw: &[u8], flags: u16) -> String {
-    match std::str::from_utf8(raw) {
-        Ok(name) => name.to_owned(),
-        Err(_) if flags & UTF8_NAME != 0 => String::from_utf8_lossy(raw).into_owned(),
-        Err(_) => cp437(raw),
+/// Decodes the name of an entry: the UTF-8 name of an Info-ZIP Unicode
+/// Path field whose CRC-32 is that of `raw`, then UTF-8 when the flags mark
+/// the name as UTF-8 (APPNOTE appendix D), and code page 437 otherwise.
+fn entry_name(raw: &[u8], flags: u16, extra: &[u8]) -> String {
+    if let Some(name) = unicode_path(raw, extra) {
+        name
+    } else if flags & UTF8_NAME != 0 {
+        String::from_utf8_lossy(raw).into_owned()
+    } else {
+        cp437(raw)
     }
+}
+
+fn unicode_path(raw: &[u8], extra: &[u8]) -> Option<String> {
+    let mut fields = Record { bytes: extra };
+    while !fields.bytes.is_empty() {
+        let (id, len) = (fields.u16().ok()?, fields.u16().ok()?);
+        let data = fields.take(len.into()).ok()?;
+        let mut field = Record { bytes: data };
+        if id != UNICODE_PATH_EXTRA || field.array::<1>().ok()? != [1] {
+            continue;
+        }
+        let mut crc = Crc::new();
+        crc.update(raw);
+        if field.u32().ok()? == crc.sum() {
+            return Some(String::from_utf8_lossy(field.bytes).into_owned());
+        }
+    }
+    None
 }
 
 fn entries(directory: &[u8], count: u64) -> Result<Vec<Entry>, Failure> {
@@ -233,7 +267,7 @@ fn entries(directory: &[u8], count: u64) -> Result<Vec<Entry>, Failure> {
         .widen(extra)?;
         names.push(name);
         entries.push(Entry {
-            name: entry_name(name, flags),
+            name: entry_name(name, flags, extra),
             raw_name: name.to_vec(),
             location,
         });
@@ -342,6 +376,7 @@ impl<'i> Archive<'i> {
 
 fn inflate(input: &Input, mut offset: u64, end: u64, size: u64) -> Result<Vec<u8>, Failure> {
     let room = usize::try_from(size).map_err(|_| Failure::Limit)?;
+    let compressed = end - offset;
     let mut out = Vec::with_capacity(room);
     let mut inflater = Decompress::new(false);
     let mut chunk = vec![0; (end - offset).min(MAX_READ as u64) as usize];
@@ -361,7 +396,7 @@ fn inflate(input: &Input, mut offset: u64, end: u64, size: u64) -> Result<Vec<u8
             .map_err(|_| Failure::Malformed)?;
         start += (inflater.total_in() - before_in) as usize;
         if status == Status::StreamEnd {
-            return if out.len() as u64 == size {
+            return if out.len() as u64 == size && inflater.total_in() == compressed {
                 Ok(out)
             } else {
                 Err(Failure::Malformed)
