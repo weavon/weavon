@@ -3,6 +3,7 @@ use std::iter::FusedIterator;
 use weavon_core::{Context, Diagnostic, Result};
 use weavon_pages::{
     DocumentSummary, DocumentSummaryBuilder, Page, PageBoxes, PageNumber, Rect, Rotation,
+    Transform2D,
 };
 
 use super::budget::Budget;
@@ -14,7 +15,8 @@ use crate::{PdfResult, pdf_err};
 ///
 /// Each [`Page`] is in display space. Its unit is the point, its origin is
 /// the top left of the visible crop box after the `/Rotate` turn, and y goes
-/// down. The page has its glyph runs, paths and images in paint order. The
+/// down. A page with a `/UserUnit` of `u` has `u` points for each unit of
+/// user space, so its boxes and its items are `u` times larger. The page has its glyph runs, paths and images in paint order. The
 /// reader resolves the `/MediaBox`, `/CropBox` and `/Rotate` that a page
 /// takes from the nodes above it in the page tree.
 ///
@@ -118,16 +120,20 @@ impl PdfPages<'_> {
     fn read(&mut self, index: usize, number: PageNumber) -> PdfResult<Page> {
         self.document.check_deadline()?;
         let page = &self.pages[index];
-        let boxes = page_boxes(&mut self.document, page)?;
+        let unit = user_unit(&mut self.document, page)?;
+        let boxes = page_boxes(&mut self.document, page, unit)?;
         let (width, height) = boxes.display_size();
-        let visible = Rect::new(0.0, 0.0, width, height)
-            .ok_or_else(|| pdf_err(format!("page {}: the page has no size", index + 1)))?;
+        let no_size = || pdf_err(format!("page {}: the page has no size", index + 1));
+        let visible = Rect::new(0.0, 0.0, width, height).ok_or_else(no_size)?;
+        let page_to_display = Transform2D::new([unit as f32, 0.0, 0.0, unit as f32, 0.0, 0.0])
+            .and_then(|scale| scale.multiply(boxes.pdf_to_display_transform()))
+            .ok_or_else(no_size)?;
         let (content, items) = content::interpret_items(
             &mut self.document,
             &mut self.cache,
             &mut self.budget,
             page,
-            boxes.pdf_to_display_transform(),
+            page_to_display,
             visible,
             self.max_output,
         )?;
@@ -176,13 +182,31 @@ impl Iterator for PdfPages<'_> {
 impl FusedIterator for PdfPages<'_> {}
 
 const MAX_COORDINATE: f64 = 1.0e6;
+/// The largest `/UserUnit` (ISO 32000-1, Annex C).
+const MAX_USER_UNIT: f64 = 75_000.0;
 
-fn rect([x0, y0, x1, y1]: [f64; 4]) -> Option<Rect> {
-    let edge = |value: f64| value.clamp(-MAX_COORDINATE, MAX_COORDINATE) as f32;
+/// The number of points in one unit of user space: the `/UserUnit` of the
+/// page when it is above 0 and at most [`MAX_USER_UNIT`], or else 1
+/// (ISO 32000-1, Table 30).
+fn user_unit(document: &mut Document<'_>, page: &document::Page) -> PdfResult<f64> {
+    let unit = document.lookup(&page.dict, "UserUnit")?.as_f64();
+    Ok(unit
+        .filter(|unit| *unit > 0.0 && *unit <= MAX_USER_UNIT)
+        .unwrap_or(1.0))
+}
+
+/// A rectangle of user space in points, for `unit` points per unit.
+fn rect([x0, y0, x1, y1]: [f64; 4], unit: f64) -> Option<Rect> {
+    let edge = |value: f64| (value.clamp(-MAX_COORDINATE, MAX_COORDINATE) * unit) as f32;
     Rect::new(edge(x0), edge(y0), edge(x1), edge(y1))
 }
 
-fn page_boxes(document: &mut Document<'_>, page: &document::Page) -> PdfResult<PageBoxes> {
+fn page_boxes(
+    document: &mut Document<'_>,
+    page: &document::Page,
+    unit: f64,
+) -> PdfResult<PageBoxes> {
+    let rect = |rectangle| rect(rectangle, unit);
     let media = rect(page.media_box).ok_or_else(|| pdf_err("the media box is not a rectangle"))?;
     let mut boxes = PageBoxes::new(media);
     if let Some(crop) = page.crop_box.and_then(rect) {
