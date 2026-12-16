@@ -111,6 +111,9 @@ fn gantt_date_format_sets_the_field_order() {
         "gantt\n  dateFormat YYYY.MM.DD\n  A : 2024.03.05, 1d\n",
         "gantt\n  dateFormat MM/DD/YYYY\n  A : 03/05/2024, 1d\n",
         "gantt\n  dateFormat YYYY-MM-DD HH:mm\n  A : 2024-03-05 00:00, 1d\n",
+        "gantt\n  dateFormat YYYY-MM-DDTHH:mm\n  A : 2024-03-05T00:00, 1d\n",
+        "gantt\n  dateFormat YYYY-MM-DD HH:mm:ss\n  A : 2024-03-05 00:00:00, 1d\n",
+        "gantt\n  dateFormat YYYY-MM-DDTHH:mm:ss\n  A : 2024-03-05T00:00:00, 1d\n",
     ] {
         assert_eq!(render("mermaid", source), expected, "{source}");
     }
