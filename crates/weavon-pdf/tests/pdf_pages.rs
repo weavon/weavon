@@ -555,3 +555,5 @@ fn cancelling_between_pages_stops_before_the_next_page() {
 
 #[path = "pdf_pages/limits.rs"]
 mod limits;
+#[path = "pdf_pages/encode.rs"]
+mod encode;
