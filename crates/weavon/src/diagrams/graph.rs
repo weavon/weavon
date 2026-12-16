@@ -48,7 +48,7 @@ impl Direction {
         })
     }
 
-    pub(crate) fn horizontal(self) -> bool {
+    fn horizontal(self) -> bool {
         matches!(self, Direction::LeftRight | Direction::RightLeft)
     }
 }

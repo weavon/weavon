@@ -27,7 +27,6 @@ const DESC_ROW_H: f64 = 18.0;
 const START_R: f64 = 8.0;
 const END_OUTER_R: f64 = 10.0;
 const END_INNER_R: f64 = 6.0;
-/// The space between two concurrent regions. The divider is in its middle.
 const REGION_GAP: f64 = COMP_PAD * 2.0;
 
 #[derive(Debug, Clone)]
@@ -42,10 +41,8 @@ enum NodeKind {
         label: String,
         scope: usize,
     },
-    /// A `<<choice>>` pseudo-state: a diamond.
     Choice,
-    /// A `<<fork>>` or `<<join>>` pseudo-state: a thick bar.
-    Fork,
+    ForkJoin,
 }
 
 #[derive(Debug, Clone)]
@@ -55,7 +52,6 @@ struct StateEdge {
     label: Option<String>,
 }
 
-/// A note beside a state.
 #[derive(Debug, Clone)]
 struct StateNote {
     target: usize,
@@ -69,11 +65,8 @@ enum NoteSide {
     Right,
 }
 
-/// A note block that is open until its `end note` line.
 enum NoteBlock {
-    /// Each line joins the text of a note beside a state.
-    Beside(usize, StateNote),
-    /// A note with no place beside a state, such as `note over A`.
+    Beside { scope: usize, note: StateNote },
     Skipped,
 }
 
@@ -85,10 +78,8 @@ struct StateScope {
     edges: Vec<StateEdge>,
     start_node: Option<usize>,
     end_node: Option<usize>,
-    /// Notes beside a state, in source order.
     notes: Vec<StateNote>,
-    /// The first node of each concurrent region after the first region.
-    dividers: Vec<usize>,
+    region_starts: Vec<usize>,
 }
 
 impl StateScope {
@@ -101,14 +92,13 @@ impl StateScope {
             start_node: None,
             end_node: None,
             notes: Vec::new(),
-            dividers: Vec::new(),
+            region_starts: Vec::new(),
         }
     }
 
-    /// The node ranges of the concurrent regions that have nodes.
     fn regions(&self) -> Vec<Range<usize>> {
         let mut start = 0;
-        let ends = self.dividers.iter().copied().chain([self.nodes.len()]);
+        let ends = self.region_starts.iter().copied().chain([self.nodes.len()]);
         ends.filter_map(|end| {
             let region = start..end;
             start = end;
@@ -122,8 +112,7 @@ struct StateDiagram {
     title: Option<String>,
     scopes: Vec<StateScope>,
     total_nodes: usize,
-    /// The transitions and the notes, which count against the edge limit.
-    total_edges: usize,
+    edge_limit_used: usize,
     total_dividers: usize,
     limits: Limits,
 }
@@ -134,7 +123,7 @@ impl StateDiagram {
             title: None,
             scopes: vec![StateScope::new(Direction::TopBottom)],
             total_nodes: 0,
-            total_edges: 0,
+            edge_limit_used: 0,
             total_dividers: 0,
             limits,
         }
@@ -178,7 +167,8 @@ impl StateDiagram {
                     match node {
                         NodeKind::Simple { label: cur, .. }
                         | NodeKind::Composite { label: cur, .. } => *cur = clean,
-                        NodeKind::Start | NodeKind::End | NodeKind::Choice | NodeKind::Fork => {}
+                        NodeKind::Start | NodeKind::End | NodeKind::Choice | NodeKind::ForkJoin => {
+                        }
                     }
                 }
             }
@@ -201,7 +191,6 @@ impl StateDiagram {
         Ok(idx)
     }
 
-    /// Makes the node `id` of the pseudo-state kind, and returns its index.
     /// A composite state keeps its kind, so its child states stay drawn.
     fn ensure_pseudo(
         &mut self,
@@ -336,20 +325,20 @@ impl StateDiagram {
         Ok(new_scope_idx)
     }
 
-    fn count_edge(&mut self) -> crate::StrResult<()> {
-        if self.total_edges >= self.limits.max_edges {
+    fn charge_edge_limit(&mut self) -> crate::StrResult<()> {
+        if self.edge_limit_used >= self.limits.max_edges {
             return Err(format!(
                 "the diagram has more than {} transitions and notes (the edge limit)",
                 self.limits.max_edges
             )
             .into());
         }
-        self.total_edges += 1;
+        self.edge_limit_used += 1;
         Ok(())
     }
 
     fn push_edge(&mut self, scope_idx: usize, edge: StateEdge) -> crate::StrResult<()> {
-        self.count_edge()?;
+        self.charge_edge_limit()?;
         if let Some(scope) = self.scopes.get_mut(scope_idx) {
             scope.edges.push(edge);
         }
@@ -358,21 +347,19 @@ impl StateDiagram {
 
     fn push_note(&mut self, scope_idx: usize, note: StateNote) -> crate::StrResult<()> {
         check_label(&note.text)?;
-        self.count_edge()?;
+        self.charge_edge_limit()?;
         if let Some(scope) = self.scopes.get_mut(scope_idx) {
             scope.notes.push(note);
         }
         Ok(())
     }
 
-    /// Starts a new concurrent region at a `--` line. A region with no new
-    /// state adds no divider.
     fn divide(&mut self, scope_idx: usize) -> crate::StrResult<()> {
         let Some(scope) = self.scopes.get_mut(scope_idx) else {
             return Ok(());
         };
         let at = scope.nodes.len();
-        if at == scope.dividers.last().copied().unwrap_or(0) {
+        if at == scope.region_starts.last().copied().unwrap_or(0) {
             return Ok(());
         }
         if self.total_dividers >= MAX_GROUPS {
@@ -382,7 +369,7 @@ impl StateDiagram {
             .into());
         }
         self.total_dividers += 1;
-        scope.dividers.push(at);
+        scope.region_starts.push(at);
         // Each region has its own `[*]` start and end states.
         scope.start_node = None;
         scope.end_node = None;
@@ -413,7 +400,7 @@ pub(crate) fn render_state(
                     }
                 }
                 NodeKind::Composite { label, .. } => check_label(label)?,
-                NodeKind::Start | NodeKind::End | NodeKind::Choice | NodeKind::Fork => {}
+                NodeKind::Start | NodeKind::End | NodeKind::Choice | NodeKind::ForkJoin => {}
             }
         }
         for edge in &scope.edges {
@@ -465,10 +452,10 @@ fn parse_state_body(body: &[(usize, &str)], limits: Limits) -> crate::StrResult<
 
         if let Some(block) = note_block.as_mut() {
             if is_end_note(line) {
-                if let Some(NoteBlock::Beside(scope_idx, note)) = note_block.take() {
-                    diagram.push_note(scope_idx, note).map_err(fail)?;
+                if let Some(NoteBlock::Beside { scope, note }) = note_block.take() {
+                    diagram.push_note(scope, note).map_err(fail)?;
                 }
-            } else if let NoteBlock::Beside(_, note) = block {
+            } else if let NoteBlock::Beside { note, .. } = block {
                 if !note.text.is_empty() {
                     note.text.push(' ');
                 }
@@ -486,7 +473,7 @@ fn parse_state_body(body: &[(usize, &str)], limits: Limits) -> crate::StrResult<
         }
         let current_scope = *stack.last().unwrap_or(&0);
         if line == "--" {
-            // Concurrent regions are a part of a composite state only.
+            // A divider goes across a composite box, and the root has no box.
             if stack.len() > 1 {
                 diagram.divide(current_scope).map_err(fail)?;
             }
@@ -538,7 +525,12 @@ fn parse_state_body(body: &[(usize, &str)], limits: Limits) -> crate::StrResult<
                 };
                 match text {
                     Some(_) => diagram.push_note(current_scope, note).map_err(fail)?,
-                    None => note_block = Some(NoteBlock::Beside(current_scope, note)),
+                    None => {
+                        note_block = Some(NoteBlock::Beside {
+                            scope: current_scope,
+                            note,
+                        });
+                    }
                 }
                 continue;
             }
@@ -574,7 +566,7 @@ fn parse_state_body(body: &[(usize, &str)], limits: Limits) -> crate::StrResult<
                     }
                     Some("fork" | "join") => {
                         diagram
-                            .ensure_pseudo(current_scope, id, NodeKind::Fork)
+                            .ensure_pseudo(current_scope, id, NodeKind::ForkJoin)
                             .map_err(fail)?;
                     }
                     Some("end") => {
@@ -684,9 +676,7 @@ struct ScopeLayout {
     layout: BoxLayout,
     width: f64,
     height: f64,
-    /// The position of each region divider across the flow: an x for a
-    /// vertical flow and a y for a horizontal flow.
-    dividers: Vec<f64>,
+    dividers: Vec<Divider>,
 }
 
 fn compute_scope_layout(
@@ -772,23 +762,30 @@ fn compute_scope_layout(
 
 type Bounds = (f64, f64, f64, f64);
 
+#[derive(Debug, Clone, Copy)]
+enum Divider {
+    Vertical(f64),
+    Horizontal(f64),
+}
+
 fn union(a: Bounds, b: Bounds) -> Bounds {
     (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3))
 }
 
 /// Places the next concurrent region after the placed regions, across the
-/// flow, with its first rank in line with theirs. Returns the position of the
-/// divider across the flow and the shift of the region.
-fn next_region(direction: Direction, placed: Bounds, region: Bounds) -> (f64, (f64, f64)) {
+/// flow, with its first rank in line with theirs.
+fn next_region(direction: Direction, placed: Bounds, region: Bounds) -> (Divider, (f64, f64)) {
     let (px0, py0, px1, py1) = placed;
     let (x0, y0, x1, y1) = region;
     let after_x = px1 + REGION_GAP - x0;
     let after_y = py1 + REGION_GAP - y0;
+    let between_x = px1 + REGION_GAP / 2.0;
+    let between_y = py1 + REGION_GAP / 2.0;
     match direction {
-        Direction::TopBottom => (px1 + REGION_GAP / 2.0, (after_x, py0 - y0)),
-        Direction::BottomTop => (px1 + REGION_GAP / 2.0, (after_x, py1 - y1)),
-        Direction::LeftRight => (py1 + REGION_GAP / 2.0, (px0 - x0, after_y)),
-        Direction::RightLeft => (py1 + REGION_GAP / 2.0, (px1 - x1, after_y)),
+        Direction::TopBottom => (Divider::Vertical(between_x), (after_x, py0 - y0)),
+        Direction::BottomTop => (Divider::Vertical(between_x), (after_x, py1 - y1)),
+        Direction::LeftRight => (Divider::Horizontal(between_y), (px0 - x0, after_y)),
+        Direction::RightLeft => (Divider::Horizontal(between_y), (px1 - x1, after_y)),
     }
 }
 
@@ -797,7 +794,7 @@ fn measure_node(node: &NodeKind, children: &[Option<ScopeLayout>]) -> (f64, f64)
         NodeKind::Start => (START_R * 2.0 + 4.0, START_R * 2.0 + 4.0),
         NodeKind::End => (END_OUTER_R * 2.0 + 4.0, END_OUTER_R * 2.0 + 4.0),
         NodeKind::Choice => (44.0, 44.0),
-        NodeKind::Fork => (64.0, 12.0),
+        NodeKind::ForkJoin => (64.0, 12.0),
         NodeKind::Simple {
             label,
             descriptions,
@@ -876,7 +873,7 @@ fn draw_scope(
                     theme.node_fill,
                 );
             }
-            NodeKind::Fork => {
+            NodeKind::ForkJoin => {
                 svg.rect(left, cy - 4.0, w, 8.0, 2.0, theme.ink, false);
             }
             NodeKind::Simple {
@@ -929,19 +926,18 @@ fn draw_scope(
                     Anchor::Middle,
                     true,
                 );
-                if let (Some(child_sl), Some(child_scope)) = (
-                    layouts.get(*child).and_then(Option::as_ref),
-                    diagram.scopes.get(*child),
-                ) {
+                if let Some(child_sl) = layouts.get(*child).and_then(Option::as_ref) {
                     let (cmin_x, cmin_y, _, _) = child_sl.layout.bounds;
                     let inner_x = left + (w - child_sl.width) / 2.0 - cmin_x;
                     let inner_y = top + COMP_HEADER_H + COMP_PAD - cmin_y;
-                    // Each divider goes from border to border of the box.
-                    for &at in &child_sl.dividers {
-                        let (from, to) = if child_scope.direction.horizontal() {
-                            ((left, at + inner_y), (left + w, at + inner_y))
-                        } else {
-                            ((at + inner_x, top + COMP_HEADER_H), (at + inner_x, top + h))
+                    for &divider in &child_sl.dividers {
+                        let (from, to) = match divider {
+                            Divider::Vertical(x) => {
+                                ((x + inner_x, top + COMP_HEADER_H), (x + inner_x, top + h))
+                            }
+                            Divider::Horizontal(y) => {
+                                ((left, y + inner_y), (left + w, y + inner_y))
+                            }
                         };
                         svg.line_styled(from, to, theme.grid_axis, true);
                     }
@@ -993,7 +989,6 @@ fn draw_scope(
         }
     }
 
-    // Notes beside their state, drawn last so they stay legible.
     for note in &scope.notes {
         let (Some(&center), Some(&(w, _))) = (
             sl.layout.node_center.get(note.target),
@@ -1059,7 +1054,6 @@ fn state_boundary(
     rect_boundary(size, center, toward)
 }
 
-/// Reads `right of X` or `left of X`.
 fn parse_note_place(place: &str) -> Option<(NoteSide, &str)> {
     let lower = place.to_ascii_lowercase();
     if lower.starts_with("right of ") {

@@ -1071,7 +1071,6 @@ fn diagram_limits_stop_hostile_sources() {
         "Note over A: n\n".repeat(5_000)
     );
     fails("mermaid", &notes, "edge limit");
-    // 10,000 state notes count against the edge limit.
     let notes = format!(
         "stateDiagram-v2\nA\n{}",
         "note right of A : x\n".repeat(10_000)
@@ -1425,7 +1424,6 @@ fn state_diagram_draws_choice_fork_and_composite_descriptions() {
          Diff : compared versions\n",
     );
     assert_svg(&svg);
-    // A choice is a diamond and a fork a bar, not a rounded state box.
     assert!(svg.contains("<polygon "), "{svg}");
     assert!(svg.contains("Diff: compared versions"), "{svg}");
 }
@@ -1449,13 +1447,11 @@ fn state_notes_and_concurrent_regions_are_drawn() {
     assert_svg(&svg);
     assert!(svg.contains(">inline note<"), "{svg}");
     assert!(svg.contains(">block note<"), "{svg}");
-    // The concurrent-region divider is a dashed line.
     assert!(svg.contains("stroke-dasharray=\"4 4\""), "{svg}");
 }
 
 type Segment = ((f64, f64), (f64, f64));
 
-/// The dashed region dividers of a state diagram.
 fn dividers(svg: &str) -> Vec<Segment> {
     svg.split("<line")
         .skip(1)
@@ -1472,7 +1468,6 @@ fn dividers(svg: &str) -> Vec<Segment> {
         .collect()
 }
 
-/// The segments of each arrow outside the marker definitions.
 fn arrow_segments(svg: &str) -> Vec<Segment> {
     let body = svg.split_once("</defs>").map_or(svg, |(_, body)| body);
     let mut segments = Vec::new();
@@ -1488,7 +1483,6 @@ fn arrow_segments(svg: &str) -> Vec<Segment> {
     segments
 }
 
-/// The anchor point of a one-line text.
 fn text_point(svg: &str, content: &str) -> (f64, f64) {
     let end = svg
         .find(&format!(">{content}</text>"))
@@ -1501,7 +1495,6 @@ fn text_point(svg: &str, content: &str) -> (f64, f64) {
     )
 }
 
-/// The side of the line through `segment` on which `point` lies.
 fn side(segment: Segment, point: (f64, f64)) -> f64 {
     let ((x1, y1), (x2, y2)) = segment;
     ((x2 - x1) * (point.1 - y1) - (y2 - y1) * (point.0 - x1)).signum()
