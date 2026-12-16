@@ -295,6 +295,112 @@ fn path_box(ops: &[PathOp]) -> Option<Rect> {
         })
 }
 
+/// Calls `each` with the start and the end of each straight line of a path,
+/// and `true` for the first line of a subpath.
+fn for_each_line(ops: &[PathOp], mut each: impl FnMut(Point, Point, bool)) {
+    let (mut start, mut current, mut first) = (None, None, true);
+    for op in ops {
+        match *op {
+            PathOp::MoveTo { to } => {
+                (start, current, first) = (Some(to), Some(to), true);
+                continue;
+            }
+            PathOp::LineTo { to } => {
+                if let Some(from) = current {
+                    each(from, to, first);
+                }
+                current = Some(to);
+            }
+            PathOp::CubicTo { to, .. } => current = Some(to),
+            PathOp::Close => {
+                if let (Some(from), Some(to)) = (current, start) {
+                    each(from, to, first);
+                }
+                (current, first) = (start, true);
+                continue;
+            }
+            _ => {}
+        }
+        first = false;
+    }
+}
+
+/// The scales of a stroke along one line in display space.
+#[derive(Clone, Copy)]
+struct Pen {
+    /// The stroke width for a line width of 1.
+    width: f64,
+    /// The display length of one user-space unit along the line. It scales
+    /// the dashes.
+    length: f64,
+}
+
+impl Pen {
+    /// The pen of a matrix that scales all directions the same. For another
+    /// matrix it is the mean scale.
+    fn mean(full: &Matrix) -> Self {
+        let scale = (full[0] * full[3] - full[1] * full[2]).abs().sqrt();
+        Pen {
+            width: scale,
+            length: scale,
+        }
+    }
+
+    /// The pen of the line from `from` to `to` in display space, with the
+    /// length of the line in user space. The user-space pen is a circle that
+    /// `full` maps to an ellipse, so the width across a line depends on its
+    /// direction (ISO 32000-1, 8.4.3.2).
+    fn of_line(full: &Matrix, from: Point, to: Point) -> Option<(Self, f64)> {
+        let dx = f64::from(to.x()) - f64::from(from.x());
+        let dy = f64::from(to.y()) - f64::from(from.y());
+        let det = full[0] * full[3] - full[1] * full[2];
+        let ux = (full[3] * dx - full[2] * dy) / det;
+        let uy = (full[0] * dy - full[1] * dx) / det;
+        let user = ux.hypot(uy);
+        let length = dx.hypot(dy) / user;
+        let width = det.abs() / length;
+        let pen = Pen { width, length };
+        (length > 0.0 && length.is_finite() && width.is_finite()).then_some((pen, user))
+    }
+
+    fn is_near(self, other: Self) -> bool {
+        (self.width - other.width).abs() <= 1e-4 * self.width.max(other.width)
+    }
+}
+
+/// The pens of a stroked path.
+enum Pens {
+    /// One pen strokes the whole path.
+    One(Pen),
+    /// The lines of the path need different pens.
+    Each,
+}
+
+impl Pens {
+    /// A path of lines that need different widths gets a pen for each line.
+    /// A path with a curve has no exact single width, so it takes the mean
+    /// scale.
+    fn of(full: &Matrix, ops: &[PathOp]) -> Self {
+        let mean = Pen::mean(full);
+        if ops.iter().any(|op| matches!(op, PathOp::CubicTo { .. })) {
+            return Self::One(mean);
+        }
+        let mut first = None;
+        let mut same = true;
+        for_each_line(ops, |from, to, _| {
+            if let Some((pen, _)) = Pen::of_line(full, from, to) {
+                let reference = *first.get_or_insert(pen);
+                same &= pen.is_near(reference);
+            }
+        });
+        match (first, same) {
+            (Some(pen), true) => Self::One(pen),
+            (None, _) => Self::One(mean),
+            (Some(_), false) => Self::Each,
+        }
+    }
+}
+
 fn mcid_of(mcid: Option<i64>) -> Option<u32> {
     mcid.and_then(|mcid| u32::try_from(mcid).ok())
 }
@@ -462,45 +568,91 @@ impl Interpreter<'_, '_> {
     }
 
     fn record_path(&mut self, mut ops: Vec<PathOp>, bbox: Rect, painting: &Painting) {
-        let close = painting.close && !matches!(ops.last(), Some(PathOp::Close));
-        let dash = if painting.stroke {
-            self.state.paint.dash.len()
-        } else {
-            0
-        };
-        let bytes = ITEM_BYTES + usize::from(close) * OP_BYTES + dash * DASH_BYTES;
-        if !self.is_visible(bbox) || !self.take_bytes(bytes) {
+        let Some(full) = self.to_display(&self.state.ctm) else {
             return;
-        }
+        };
+        let close = painting.close && !matches!(ops.last(), Some(PathOp::Close));
         if close {
             ops.push(PathOp::Close);
         }
         let paint = &self.state.paint;
-        let ctm = &self.state.ctm;
-        let scale = (ctm[0] * ctm[3] - ctm[1] * ctm[2]).abs().sqrt();
-        let mut path = VectorPath::new(ops, bbox);
-        path.fill = painting.fill.map(|rule| {
+        let dash_bytes = paint.dash.len() * DASH_BYTES;
+        let fill = painting.fill.map(|rule| {
             let mut fill = Fill::new(paint.fill.color);
             fill.opacity = paint.fill_alpha;
             fill.rule = rule;
             fill
         });
-        if painting.stroke {
-            path.stroke = (|| {
-                let mut stroke = Stroke::new(paint.stroke.color, narrow(paint.line_width * scale)?);
-                stroke.opacity = paint.stroke_alpha;
-                stroke.dash = paint
-                    .dash
-                    .iter()
-                    .map(|&dash| narrow(dash * scale))
-                    .collect::<Option<_>>()?;
-                stroke.dash_phase = narrow(paint.dash_phase * scale)?;
-                Some(stroke)
-            })();
+        let pens = painting.stroke.then(|| Pens::of(&full, &ops));
+        let mut lines = Vec::new();
+        if let Some(Pens::Each) = pens {
+            for_each_line(&ops, |from, to, first| lines.push((from, to, first)));
         }
-        if path.fill.is_none() && path.stroke.is_none() {
+        let pen = match pens {
+            Some(Pens::One(pen)) => Some(pen),
+            _ => None,
+        };
+        if (fill.is_some() || pen.is_some()) && self.is_visible(bbox) {
+            let bytes = ITEM_BYTES + usize::from(close) * OP_BYTES;
+            if !self.take_bytes(bytes + pen.map_or(0, |_| dash_bytes)) {
+                return;
+            }
+            let stroke = pen.and_then(|pen| self.stroke(pen, 0.0));
+            self.push_path(ops, bbox, fill, stroke);
+        }
+        let mut offset = 0.0;
+        for (from, to, first) in lines {
+            if first {
+                offset = 0.0;
+            }
+            let Some((pen, length)) = Pen::of_line(&full, from, to) else {
+                continue;
+            };
+            let start = offset;
+            offset += length;
+            let Some(bbox) = Rect::from_points(from, to) else {
+                continue;
+            };
+            if !self.is_visible(bbox) {
+                continue;
+            }
+            if !self.take_bytes(ITEM_BYTES + 2 * OP_BYTES + dash_bytes) {
+                return;
+            }
+            let ops = vec![PathOp::MoveTo { to: from }, PathOp::LineTo { to }];
+            let stroke = self.stroke(pen, start);
+            self.push_path(ops, bbox, None, stroke);
+        }
+    }
+
+    /// The stroke of the paint with `pen`, `offset` user-space units into
+    /// the subpath. `None` when a value does not fit in an `f32`.
+    fn stroke(&self, pen: Pen, offset: f64) -> Option<Stroke> {
+        let paint = &self.state.paint;
+        let mut stroke = Stroke::new(paint.stroke.color, narrow(paint.line_width * pen.width)?);
+        stroke.opacity = paint.stroke_alpha;
+        stroke.dash = paint
+            .dash
+            .iter()
+            .map(|&dash| narrow(dash * pen.length))
+            .collect::<Option<_>>()?;
+        stroke.dash_phase = narrow((paint.dash_phase + offset) * pen.length)?;
+        Some(stroke)
+    }
+
+    fn push_path(
+        &mut self,
+        ops: Vec<PathOp>,
+        bbox: Rect,
+        fill: Option<Fill>,
+        stroke: Option<Stroke>,
+    ) {
+        if fill.is_none() && stroke.is_none() {
             return;
         }
+        let mut path = VectorPath::new(ops, bbox);
+        path.fill = fill;
+        path.stroke = stroke;
         path.mcid = mcid_of(self.mcid());
         self.push_item(PageItem::Path(path));
     }
