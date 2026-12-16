@@ -11,10 +11,6 @@ use crate::object::{Dict, Indirect, ObjRef, Object};
 const INHERITABLE: [&str; 4] = ["Resources", "MediaBox", "CropBox", "Rotate"];
 
 /// A page of the page tree.
-///
-/// The pages of one tree share the inheritable values of their ancestors,
-/// so a large value on a node takes memory once and not once for each
-/// page.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Page {
     /// The reference of the page object.
@@ -154,7 +150,6 @@ struct Walk<'d, 's> {
 }
 
 impl Walk<'_, '_> {
-    /// Walks the page or the node `r`, and returns its number of pages.
     fn kid(&mut self, r: ObjRef, parent: Option<usize>) -> Result<usize> {
         self.walk_limits.check()?;
         if self.path.contains(&r) {
@@ -254,8 +249,9 @@ impl Walk<'_, '_> {
         Ok(count)
     }
 
-    /// Returns `false` for an absent value and for a reference to a `null`
-    /// object, which counts as absent (ISO 32000-1, 7.3.10).
+    /// Returns `false` for an absent value, for `null`, and for a reference
+    /// to a `null` object. Each counts as absent (ISO 32000-1, 7.3.9 and
+    /// 7.3.10).
     fn is_set(&self, value: Option<&Object>) -> Result<bool> {
         Ok(match value {
             None | Some(Object::Null) => false,

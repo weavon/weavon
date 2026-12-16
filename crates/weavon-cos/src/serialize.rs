@@ -7,9 +7,7 @@ const HEX: &[u8; 16] = b"0123456789ABCDEF";
 
 pub(crate) const MAX_NUMBER_LEN: usize = 400;
 
-/// A limit of the output length of a write.
 pub(crate) trait Cap {
-    /// The error of a write that passes the limit.
     type Full;
 
     fn check(&self, len: usize) -> Result<(), Self::Full>;
@@ -25,10 +23,8 @@ impl Cap for NoCap {
     }
 }
 
-/// The most bytes that the output can have after a write.
 pub(crate) struct MaxLen(pub(crate) usize);
 
-/// A write passed its [`MaxLen`].
 pub(crate) struct TooLong;
 
 impl Cap for MaxLen {
@@ -56,9 +52,6 @@ pub(crate) fn write_dict(dict: &Dict, out: &mut Vec<u8>) {
     let Ok(()) = write_dict_capped(dict, out, &NoCap);
 }
 
-/// Appends the PDF syntax of `object` to `out`, and stops when `out` passes
-/// the limit of `cap`. Each check follows one number, name, string or
-/// bracket, so `out` passes the limit by one of them at most.
 pub(crate) fn write_capped<C: Cap>(
     object: &Object,
     out: &mut Vec<u8>,

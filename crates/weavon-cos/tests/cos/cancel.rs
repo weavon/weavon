@@ -100,8 +100,6 @@ fn a_cancel_stops_the_repair_inside_an_object() {
     assert_stopped(&run, CosDoc::open(&run.source, run.limits.clone()));
 }
 
-/// Cancels the token in the write that gives it the last byte of the
-/// output.
 struct CancelAtEnd {
     token: CancelToken,
     end: usize,

@@ -70,18 +70,13 @@ impl NamedDests {
     }
 }
 
-/// An explicit destination: a page and the view of it (ISO 32000-1,
-/// Table 151).
+/// An explicit destination (ISO 32000-1, Table 151).
 pub(crate) struct Target {
     pub(crate) page: ObjRef,
     view: Vec<Object>,
 }
 
 impl Target {
-    /// Returns the target of an array such as `[3 0 R /XYZ 0 792 null]`.
-    /// Returns `None` when the first item is not a reference, the second
-    /// item is not a view name, or the view has another number of
-    /// parameters.
     pub(crate) fn parse(dest: &Object) -> Option<Self> {
         let [Object::Ref(page), view @ ..] = dest.as_array()? else {
             return None;
@@ -108,7 +103,6 @@ impl Target {
         })
     }
 
-    /// Returns the destination with `page` in place of its page.
     pub(crate) fn on(self, page: ObjRef) -> Object {
         let mut dest = Vec::with_capacity(self.view.len() + 1);
         dest.push(Object::Ref(page));

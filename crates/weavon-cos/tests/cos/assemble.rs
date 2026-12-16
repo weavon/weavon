@@ -208,7 +208,6 @@ fn a_new_order_moves_each_page_with_its_attributes() {
     assert!(!contains(&out, b"page two"));
 }
 
-/// Returns the `/Dest` and the `/A` of each link of the first page.
 fn link_targets(bytes: &[u8]) -> Vec<(Option<Object>, Option<Object>)> {
     let source = SliceSource(bytes);
     let doc = CosDoc::open(&source, no_repair()).unwrap();
@@ -713,8 +712,6 @@ fn a_repair_of_a_file_with_no_xref_and_no_trailer_finds_its_catalog() {
     assert_eq!(raw_contents(&out, 1), raw_contents(&three_pages(), 1));
 }
 
-/// A form with a text field of two widgets, one on each page, and a check
-/// box whose field is its widget on page 2. No widget has a `/P` entry.
 fn form_pages(font: &str, base_font: &str) -> Vec<u8> {
     let mut pdf = Pdf::new();
     pdf.object(
@@ -902,8 +899,6 @@ fn the_merge_limits_stop_the_page_walk_of_each_file() {
     ));
 }
 
-/// Three layers. "Hidden" is off by default, and the alternate
-/// configuration turns each layer off but "Third".
 fn layered_pages() -> Vec<u8> {
     let mut pdf = Pdf::new();
     pdf.object(
@@ -937,8 +932,6 @@ fn layered_pages() -> Vec<u8> {
     pdf.bytes
 }
 
-/// Two layers of a file whose default configuration turns each layer off
-/// but "B on".
 fn other_layered_page() -> Vec<u8> {
     let mut pdf = Pdf::new();
     pdf.object(
@@ -973,9 +966,6 @@ fn layer_name(doc: &CosDoc<'_>, layer: &Object) -> Vec<u8> {
         .clone()
 }
 
-/// Returns the name of each layer of `/OCGs` and its state after the
-/// configuration `config`: on, off, or `None` when the configuration
-/// does not change it (ISO 32000-1, Table 101).
 fn layer_states(doc: &CosDoc<'_>, config: &Dict) -> Vec<(Vec<u8>, Option<bool>)> {
     let list = |key: &[u8]| match config.get(key) {
         Some(list) => doc

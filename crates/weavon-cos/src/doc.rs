@@ -355,8 +355,6 @@ impl<'s> CosDoc<'s> {
     }
 }
 
-/// Returns the direct object that `value` is or refers to. Returns `None`
-/// for no value, for a stream, and for a damaged object.
 pub(crate) fn resolved(doc: &CosDoc<'_>, value: Option<&Object>) -> Result<Option<Object>> {
     let Some(value) = value else {
         return Ok(None);

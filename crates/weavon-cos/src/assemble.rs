@@ -215,10 +215,9 @@ fn assemble(
     copier.write(version, &trailer, out)
 }
 
-/// Leaves out each annotation that only the pages that `part` does not
-/// pick list in `/Annots`. A widget has no `/P` entry in many files, so the
-/// `/Annots` arrays are the record of the page of each annotation (ISO
-/// 32000-1, Table 30 and Table 164).
+/// The `/P` entry of an annotation is optional, and many files have widgets
+/// with no `/P`. So the `/Annots` arrays of the pages are the record of the
+/// page of each annotation (ISO 32000-1, Table 30 and Table 164).
 fn drop_omitted_annotations<'a, 's>(
     copier: &mut Copier<'a, 's>,
     source: Source<'a, 's>,

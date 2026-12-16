@@ -8,19 +8,8 @@ use crate::limits::{CosLimits, Limit};
 use crate::object::{Dict, Name, ObjRef, Object};
 use crate::rewrite::{Copier, Source};
 
-/// The entries of a configuration that hold no layer, and that the new
-/// configuration takes from the first source that sets them.
 const LABELS: [&str; 3] = ["Name", "Creator", "ListMode"];
 
-/// Returns the `/OCProperties` of the new file, after the copy.
-///
-/// The new file lists the layers (optional content groups) of each source
-/// that the copy has. Its default configuration gives each layer the state
-/// that the default configuration of its source gives it, so a layer that
-/// is off by default stays off. Each alternate configuration of a source
-/// changes only the layers of that source. `/Order`, `/RBGroups`,
-/// `/Locked` and `/AS` keep only the layers that the copy has. The result
-/// is `None` when the copy has no layer.
 pub(crate) fn optional_content(
     copier: &Copier<'_, '_>,
     sources: &[Source<'_, '_>],
@@ -74,8 +63,6 @@ pub(crate) fn optional_content(
     Ok(Some(Object::Dict(properties)))
 }
 
-/// The layers of one source that the copy has, in the order of its
-/// `/OCGs`, with their new references.
 struct Layers {
     order: Vec<(ObjRef, ObjRef)>,
     new: BTreeMap<ObjRef, ObjRef>,
@@ -96,8 +83,8 @@ impl Layers {
     }
 }
 
-/// A configuration of the new file (ISO 32000-1, Table 101), which the
-/// configurations of the sources fill one after another.
+/// An optional content configuration dictionary of the new file (ISO
+/// 32000-1, Table 101).
 #[derive(Default)]
 struct Config {
     labels: Dict,
@@ -150,8 +137,6 @@ struct Reader<'r> {
 }
 
 impl Reader<'_> {
-    /// Adds the configuration `own` of the source to `config`. `base` is the
-    /// state of a layer when `own` has no `/BaseState`, or has `/Unchanged`.
     fn add(&self, config: &mut Config, own: &Dict, base: Option<bool>) -> Result<()> {
         for key in LABELS {
             if config.labels.get(key.as_bytes()).is_none()
@@ -223,8 +208,6 @@ impl Reader<'_> {
         Ok(())
     }
 
-    /// Returns a value that holds no reference: a string, a name, or an
-    /// array of names.
     fn label(&self, value: Option<&Object>) -> Result<Option<Object>> {
         Ok(match resolved(self.doc, value)? {
             Some(label @ (Object::String(_) | Object::Name(_))) => Some(label),
@@ -242,8 +225,6 @@ impl Reader<'_> {
         })
     }
 
-    /// Returns the new references of the layers of the array `value` that
-    /// the copy has.
     fn layer_list(&self, value: Option<&Object>) -> Result<Vec<Object>> {
         Ok(self
             .refs(value)?
@@ -252,8 +233,6 @@ impl Reader<'_> {
             .collect())
     }
 
-    /// Returns a usage application dictionary with the layers that the copy
-    /// has, or `None` when it has none of them (ISO 32000-1, Table 103).
     fn usage(&self, usage: &Object) -> Result<Option<Object>> {
         let Some(Object::Dict(usage)) = resolved(self.doc, Some(usage))? else {
             return Ok(None);
@@ -273,8 +252,6 @@ impl Reader<'_> {
         Ok(Some(Object::Dict(copy)))
     }
 
-    /// Returns an item of `/Order`: a layer that the copy has, a label, or a
-    /// nested array that still has a layer (ISO 32000-1, Table 101).
     fn order(&self, item: &Object, depth: usize) -> Result<Option<Object>> {
         if let Object::Ref(layer) = item
             && let Some(&to) = self.layers.new.get(layer)

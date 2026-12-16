@@ -25,15 +25,9 @@ pub(crate) enum Unreadable {
     Error,
 }
 
-/// What the copy does with the destination of a link, of a `GoTo` action
-/// and of an outline item.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Links {
-    /// Copies each destination as it is.
     Keep,
-    /// Writes each destination as an explicit destination to its new page,
-    /// and removes a destination to a page that the new file does not
-    /// have.
     Rewrite,
 }
 
@@ -119,9 +113,6 @@ impl<'a, 's> Copier<'a, 's> {
         self.set_body(r.num, Body::Object(bytes))
     }
 
-    /// Returns the bytes of object `r`, and stops with
-    /// [`Limit::OutputLen`] as soon as they pass the room that the other
-    /// objects leave, before they take more memory.
     fn object_bytes(&self, r: ObjRef, object: &Object) -> Result<Vec<u8>> {
         let mut out = format!("{} 0 obj\n", r.num).into_bytes();
         write_capped(object, &mut out, &self.room(r.num)).map_err(output_len)?;
@@ -153,22 +144,14 @@ impl<'a, 's> Copier<'a, 's> {
         self.redirects.insert((source.index, from), to);
     }
 
-    /// Maps the page `from` of `source` to the page `to` of the new file,
-    /// or to no page. A reference to a page with no new page becomes
-    /// `null`.
     pub(crate) fn page(&mut self, source: Source<'a, 's>, from: ObjRef, to: Option<ObjRef>) {
         self.pages.insert((source.index, from), to);
     }
 
-    /// Leaves out the annotation `from` of `source`, because only pages that
-    /// the new file does not have list it in `/Annots`. A reference to it
-    /// becomes `null`, and a `/Kids` array loses it.
     pub(crate) fn drop_annotation(&mut self, source: Source<'a, 's>, from: ObjRef) {
         self.dropped.insert((source.index, from));
     }
 
-    /// Returns the new reference of the object `from` of `source`, when the
-    /// copy has it.
     pub(crate) fn copied(&self, source: Source<'a, 's>, from: ObjRef) -> Option<ObjRef> {
         self.copied.get(&(source.index, from)).copied()
     }
@@ -258,8 +241,6 @@ impl<'a, 's> Copier<'a, 's> {
         Object::Array(kids.iter().filter(|kid| !dropped(kid)).cloned().collect())
     }
 
-    /// Checks the limits before the copy goes into an array or a
-    /// dictionary at `depth`.
     fn enter(&self, depth: usize) -> Result<()> {
         self.limits.check()?;
         if depth >= self.limits.max_depth {
@@ -268,10 +249,11 @@ impl<'a, 's> Copier<'a, 's> {
         Ok(())
     }
 
-    /// Returns the explicit destination (ISO 32000-1, 12.3.2.2) that
-    /// `value` is, refers to or names, with the page of the new file in it.
-    /// Returns `None` for a destination that is not valid or whose page
-    /// the new file does not have.
+    /// Returns the explicit destination that `value` is, refers to, or names,
+    /// with the page of the new file in it. A name can lead to a dictionary
+    /// whose `/D` entry holds the destination (ISO 32000-1, 12.3.2.2 and
+    /// 12.3.2.3). Returns `None` for a destination that is not valid or
+    /// whose page the new file does not have.
     fn destination(&mut self, source: Source<'a, 's>, value: &Object) -> Result<Option<Object>> {
         let mut found = resolved(source.doc, Some(value))?;
         if let Some(name @ (Object::Name(_) | Object::String(_))) = &found {

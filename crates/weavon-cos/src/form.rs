@@ -5,18 +5,13 @@ use crate::error::Result;
 use crate::object::{Dict, ObjRef, Object};
 use crate::rewrite::{Copier, Source};
 
-/// The entries of a field that its kids inherit from the form when the
-/// field does not set them (ISO 32000-1, Table 218 and Table 222).
+/// The entries that a variable text field takes from the `/AcroForm` when
+/// the field and its ancestors do not set them (ISO 32000-1, Table 218 and
+/// Table 222). The new file has one `/AcroForm`. So a top-level field of a
+/// later source that does not set an entry gets the value of its own
+/// source, when the new `/AcroForm` does not have that value.
 const FORM_DEFAULTS: [&str; 2] = ["DA", "Q"];
 
-/// Returns the `/AcroForm` of the new file, after the copy of the pages.
-///
-/// Its `/Fields` are the top-level fields of each source that the copy
-/// has, because a kept widget reaches them through `/Parent`. Its
-/// `/DA`, `/Q` and default resources come first from the first source. A
-/// top-level field of another source that does not set `/DA` or `/Q` gets
-/// the value of its own source, so it keeps its appearance. The result is
-/// `None` when the copy has no field.
 pub(crate) fn acro_form<'a, 's>(
     copier: &mut Copier<'a, 's>,
     sources: &[Source<'a, 's>],
@@ -83,8 +78,6 @@ pub(crate) fn acro_form<'a, 's>(
     Ok(Some(Object::Dict(form)))
 }
 
-/// Returns the references of the array `key` of `form` that the copy has,
-/// with their new references.
 fn copied_refs(
     copier: &Copier<'_, '_>,
     source: Source<'_, '_>,
@@ -120,8 +113,6 @@ fn set_default<'a, 's>(
     copier.put(to, &Object::Dict(field))
 }
 
-/// Adds the default resources of `form` to `resources`. A resource name
-/// that an earlier source uses keeps the resource of that source.
 fn add_resources<'a, 's>(
     copier: &mut Copier<'a, 's>,
     source: Source<'a, 's>,

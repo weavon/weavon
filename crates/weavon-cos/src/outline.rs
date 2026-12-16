@@ -7,11 +7,8 @@ use crate::limits::{CosLimits, Limit};
 use crate::object::{Dict, Indirect, Name, ObjRef, Object};
 use crate::rewrite::{Copier, Source};
 
-/// The entries that link an outline item to the others. The new outline
-/// writes them again from its own tree.
 const LINKS: [&str; 6] = ["Parent", "Prev", "Next", "First", "Last", "Count"];
 
-/// The outline items of the sources, as one tree.
 pub(crate) struct Outline<'a, 's> {
     root: ObjRef,
     top: Vec<Item<'a, 's>>,
@@ -26,15 +23,6 @@ struct Item<'a, 's> {
 }
 
 impl<'a, 's> Outline<'a, 's> {
-    /// Reads the outline of each source, and gives each item a new
-    /// reference. The top-level items of the sources follow one another.
-    ///
-    /// # Errors
-    ///
-    /// [`CosError::Cycle`] when an item occurs two times in the outline of
-    /// its source, [`CosError::Limit`] when the outline has more than
-    /// `max_depth` levels, and [`CosError::Malformed`] when an item is not
-    /// a dictionary.
     pub(crate) fn plan(
         copier: &mut Copier<'a, 's>,
         sources: &[Source<'a, 's>],
@@ -70,7 +58,6 @@ impl<'a, 's> Outline<'a, 's> {
         Ok(Some(Outline { root, top }))
     }
 
-    /// Writes the outline, and returns the reference of its root.
     pub(crate) fn write(self, copier: &mut Copier<'a, 's>) -> Result<ObjRef> {
         let visible = write_level(copier, &self.top, self.root)?;
         let mut root = Dict::new();
@@ -93,8 +80,6 @@ struct Read<'c, 'a, 's> {
 }
 
 impl<'a, 's> Read<'_, 'a, 's> {
-    /// Reads the items from `first` on through `/Next`, each with the
-    /// items under it.
     fn level(&mut self, first: Option<ObjRef>, depth: usize) -> Result<Vec<Item<'a, 's>>> {
         if depth >= self.limits.max_depth {
             return Err(CosError::Limit(Limit::Depth));
@@ -133,9 +118,9 @@ impl<'a, 's> Read<'_, 'a, 's> {
     }
 }
 
-/// Writes the items of `level` under `parent`, and returns the number of
-/// items that the level shows: each item, and the items under each open
-/// item.
+/// Returns the number of visible items of `level`. That number is each item
+/// and the visible items under each open item, as the `/Count` of an
+/// outline item counts them (ISO 32000-1, Table 152 and Table 153).
 fn write_level<'a, 's>(
     copier: &mut Copier<'a, 's>,
     level: &[Item<'a, 's>],
