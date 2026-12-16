@@ -101,7 +101,7 @@ impl<'a, 's> Copier<'a, 's> {
         self.limits.check()?;
         let num = u32::try_from(self.bodies.len() + 1)
             .ok()
-            .filter(|&num| num <= self.limits.max_objects)
+            .filter(|&num| num < self.limits.max_objects)
             .ok_or(CosError::Limit(Limit::Objects))?;
         let r = ObjRef::new(num, 0);
         self.put(r, &Object::Null)?;

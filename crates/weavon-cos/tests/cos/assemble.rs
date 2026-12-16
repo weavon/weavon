@@ -447,7 +447,7 @@ fn the_merge_limits_count_the_objects_and_the_bytes_of_all_files() {
     let objects = |bytes: &[u8]| {
         let source = SliceSource(bytes);
         let doc = CosDoc::open(&source, no_repair()).unwrap();
-        doc.trailer().get_int(b"Size").unwrap() as u32 - 1
+        doc.trailer().get_int(b"Size").unwrap() as u32
     };
     let limits = CosLimits {
         max_objects: objects(&single),

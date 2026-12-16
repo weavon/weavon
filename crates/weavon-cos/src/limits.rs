@@ -19,7 +19,8 @@ pub struct CosLimits {
     pub max_string_len: usize,
     /// The most bytes in one name.
     pub max_name_len: usize,
-    /// The most object numbers in the cross-reference index.
+    /// The most object numbers in the cross-reference index, with the free
+    /// object 0. A new file of these limits opens under the same limits.
     pub max_objects: u32,
     /// The most cross-reference sections on the `/Prev` chain.
     pub max_revisions: usize,
