@@ -4,11 +4,8 @@ use crate::cursor::Cursor;
 use crate::error::{CosError, Result};
 use crate::limits::{CosLimits, Limit};
 use crate::object::{Name, PdfString};
+use crate::serialize::MAX_NUMBER_LEN;
 
-/// The longest number token. It holds each decimal form of an `f64` that
-/// `write_object` writes.
-const MAX_NUMBER_LEN: usize = 400;
-/// The longest keyword token. A longer run of regular bytes is malformed.
 const MAX_KEYWORD_LEN: usize = 32;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -57,7 +54,6 @@ pub(crate) fn is_regular(byte: u8) -> bool {
     !is_whitespace(byte) && !is_delimiter(byte)
 }
 
-/// Skips white space and comments.
 pub(crate) fn skip_space(cur: &mut Cursor<'_>) -> Result<()> {
     while let Some(byte) = cur.peek()? {
         if is_whitespace(byte) {
@@ -76,7 +72,6 @@ pub(crate) fn skip_space(cur: &mut Cursor<'_>) -> Result<()> {
     Ok(())
 }
 
-/// Reads the next token, or `None` at the end of the source.
 pub(crate) fn next_token(cur: &mut Cursor<'_>, limits: &CosLimits) -> Result<Option<Token>> {
     skip_space(cur)?;
     let start = cur.pos();
@@ -109,7 +104,6 @@ pub(crate) fn next_token(cur: &mut Cursor<'_>, limits: &CosLimits) -> Result<Opt
     Ok(Some(token))
 }
 
-/// Collects the regular bytes after `first`, up to `max` bytes.
 fn regular_run(cur: &mut Cursor<'_>, first: u8, max: usize, start: u64) -> Result<Vec<u8>> {
     let mut run = vec![first];
     while let Some(byte) = cur.peek()? {
@@ -255,8 +249,6 @@ fn literal_string(cur: &mut Cursor<'_>, limits: &CosLimits, start: u64) -> Resul
     }
 }
 
-/// Reads the escape after a backslash in a literal string. `None` is a
-/// line continuation, which adds no byte.
 fn escape(cur: &mut Cursor<'_>, start: u64) -> Result<Option<u8>> {
     let Some(byte) = cur.next()? else {
         return Err(CosError::malformed(

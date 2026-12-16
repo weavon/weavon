@@ -11,13 +11,9 @@ use crate::object::{Dict, Name, ObjRef, Object, PdfString};
 use crate::serialize::{write_dict, write_object};
 use crate::xref::{XrefEntry, XrefKind};
 
-/// The bytes that one step of the copy of the source reads.
 const COPY_CHUNK: usize = 64 * 1024;
-/// The generation of the head of the free list, object 0.
 const FREE_HEAD_GENERATION: u16 = 65535;
 
-/// The form of the cross-reference section that the update writes. It is
-/// the form of the newest section of the source.
 #[derive(Debug, Clone, Copy)]
 enum XrefStyle {
     Table,
@@ -371,7 +367,6 @@ fn link_free_list(entries: &mut Vec<(u32, XrefEntry)>) {
     }
 }
 
-/// Splits entries sorted by number into runs of consecutive numbers.
 fn runs(entries: &[(u32, XrefEntry)]) -> impl Iterator<Item = &[(u32, XrefEntry)]> {
     entries.chunk_by(|a, b| b.0 == a.0.saturating_add(1))
 }

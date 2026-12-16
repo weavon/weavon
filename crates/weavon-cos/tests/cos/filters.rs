@@ -3,7 +3,6 @@ use weavon_cos::{CosDoc, CosError, CosLimits, Limit, Name, ObjRef};
 
 use crate::common::{Pdf, no_repair, zlib};
 
-/// Decodes the data of a file with one stream that has `dict` and `data`.
 fn decode(dict: &str, data: &[u8], limits: CosLimits) -> Result<Vec<u8>, CosError> {
     let mut pdf = Pdf::with_catalog();
     pdf.stream(3, dict, data);
@@ -89,7 +88,6 @@ fn paeth(left: u8, up: u8, up_left: u8) -> u8 {
     }
 }
 
-/// Encodes `rows` with the PNG filter `kinds[i]` on row `i`.
 fn png_encode(rows: &[Vec<u8>], kinds: &[u8], bpp: usize) -> Vec<u8> {
     let mut out = Vec::new();
     let mut prior = vec![0u8; rows[0].len()];
@@ -186,6 +184,17 @@ fn a_flate_bomb_stops_at_the_decoded_length_limit() {
         decode("/Filter /FlateDecode", &bomb, limits).unwrap().len(),
         4 << 20
     );
+}
+
+#[test]
+fn flate_data_cut_after_some_output_gives_that_output() {
+    let text: Vec<u8> = (0..4096u32).map(|i| (i * 7919 % 251) as u8).collect();
+    let full = zlib(&text);
+    let flate = |data: &[u8]| decode("/Filter /FlateDecode", data, CosLimits::default());
+    assert_eq!(flate(&full[..full.len() - 4]).unwrap(), text);
+    let half = flate(&full[..full.len() / 2]).unwrap();
+    assert!(!half.is_empty() && half.len() < text.len());
+    assert!(text.starts_with(&half));
 }
 
 #[test]

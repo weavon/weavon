@@ -1,5 +1,3 @@
-//! The extent of stream data in the source, and the filter chain of a stream.
-
 use weavon_core::byte_source::ByteSource;
 
 use crate::cursor::{RangeReader, find_forward, read_range};
@@ -11,9 +9,6 @@ use crate::object::{Dict, Object};
 
 const ENDSTREAM: &[u8] = b"endstream";
 
-/// Returns the number of data bytes of a stream whose data starts at
-/// `data_offset`. The `/Length` value counts when `endstream` follows it.
-/// Else the data ends at the end of line before the next `endstream`.
 pub(crate) fn extent(src: &dyn ByteSource, data_offset: u64, declared: Option<i64>) -> Result<u64> {
     if let Some(len) = declared.and_then(|len| u64::try_from(len).ok())
         && let Some(end) = data_offset.checked_add(len)
@@ -49,14 +44,11 @@ fn ends_stream(src: &dyn ByteSource, end: u64) -> Result<bool> {
     Ok(after[start..].starts_with(ENDSTREAM))
 }
 
-/// One step of the filter chain of a stream.
 pub(crate) struct Step {
     filter: Filter,
     parms: Option<Dict>,
 }
 
-/// Reads `/Filter` and `/DecodeParms` of a stream dictionary. `resolve`
-/// gives the direct value of each object in them.
 pub(crate) fn filter_chain(
     dict: &Dict,
     data_offset: u64,
@@ -106,7 +98,6 @@ pub(crate) fn filter_chain(
         .collect()
 }
 
-/// Reads the data of a stream and decodes it with `chain`.
 pub(crate) fn decode_data(
     src: &dyn ByteSource,
     data_offset: u64,

@@ -1,9 +1,3 @@
-//! The repair scan for a file whose cross-reference data is damaged.
-//!
-//! The scan reads the file one chunk at a time and records each `N G obj`
-//! and each `trailer` keyword. A later object with the same number hides an
-//! earlier one, as a later revision does.
-
 use std::collections::HashMap;
 
 use weavon_core::byte_source::ByteSource;
@@ -18,9 +12,7 @@ use crate::parser::Parser;
 use crate::xref::XrefEntry;
 
 const CHUNK: usize = 1 << 20;
-/// The bytes of the previous chunk that stay for the look-behind of `N G`.
-const KEEP: usize = 128;
-/// The bytes after a keyword that tell whether the keyword ends there.
+const LOOK_BEHIND: usize = 128;
 const LOOK_AHEAD: usize = 8;
 
 pub(crate) struct Scan {
@@ -71,7 +63,7 @@ pub(crate) fn scan(src: &dyn ByteSource, limits: &CosLimits) -> Result<Scan> {
         if at_end {
             break;
         }
-        let drop = window.len().saturating_sub(KEEP);
+        let drop = window.len().saturating_sub(LOOK_BEHIND);
         window.drain(..drop);
         base += drop as u64;
     }
@@ -89,8 +81,6 @@ fn ends_at(window: &[u8], at: usize) -> bool {
     window.get(at).is_none_or(|&byte| !is_regular(byte))
 }
 
-/// Reads `N G` with white space before `obj` at `at`, and returns the
-/// reference and the offset of `N` in the window.
 fn header_before(window: &[u8], at: usize, base: u64) -> Option<(ObjRef, usize)> {
     let back = |end: usize, test: fn(u8) -> bool| -> usize {
         window[..end]
@@ -121,16 +111,12 @@ fn parse_digits<T: std::str::FromStr>(digits: &[u8]) -> Option<T> {
     std::str::from_utf8(digits).ok()?.parse().ok()
 }
 
-/// What the objects of a repaired index tell about the file.
 pub(crate) struct Findings {
     pub(crate) compressed: Vec<(u32, XrefEntry)>,
     catalog: Option<ObjRef>,
     xref_dict: Option<Dict>,
 }
 
-/// Reads each object of the repaired index in file order. It lists the
-/// objects of each object stream, and finds the last catalog and the last
-/// cross-reference stream dictionary.
 pub(crate) fn inspect(doc: &CosDoc<'_>) -> Result<Findings> {
     let mut objects: Vec<(u64, ObjRef)> = doc
         .index()
@@ -177,9 +163,6 @@ pub(crate) fn inspect(doc: &CosDoc<'_>) -> Result<Findings> {
     Ok(findings)
 }
 
-/// Makes the trailer of a repaired file. It is the last `trailer`
-/// dictionary, else the last cross-reference stream dictionary, else a new
-/// dictionary that names the last catalog.
 pub(crate) fn trailer(scanned: Option<Dict>, findings: Findings, size: i64) -> Result<Dict> {
     let has_root = |dict: &Dict| dict.get_ref(b"Root").is_some();
     let mut trailer = scanned

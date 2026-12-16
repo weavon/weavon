@@ -6,8 +6,6 @@ use crate::common::{Counting, Pdf, no_repair};
 const OBJECTS: u32 = 5000;
 const CONTENT_LEN: usize = 2048;
 
-/// A file with a catalog and `OBJECTS - 2` content streams of `CONTENT_LEN` bytes each.
-/// Returns the file and the offset of its cross-reference data.
 fn large_pdf(xref_stream: bool) -> (Vec<u8>, u64) {
     let mut pdf = Pdf::with_catalog();
     for num in 3..OBJECTS {
@@ -23,8 +21,6 @@ fn large_pdf(xref_stream: bool) -> (Vec<u8>, u64) {
     (pdf.bytes, xref)
 }
 
-/// Opens the file, reads object 2500 and decodes its data, and returns the
-/// number of bytes that the reads took from the source.
 fn bytes_read_for_one_object(bytes: &[u8]) -> u64 {
     let source = Counting::new(SliceSource(bytes));
     let doc = CosDoc::open(&source, no_repair()).unwrap();

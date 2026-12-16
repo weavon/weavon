@@ -3,6 +3,8 @@ use crate::object::{Dict, Name, Object, PdfString, StringForm};
 
 const HEX: &[u8; 16] = b"0123456789ABCDEF";
 
+pub(crate) const MAX_NUMBER_LEN: usize = 400;
+
 /// Appends the PDF syntax of `object` to `out`.
 ///
 /// The output is the same for equal objects. One space separates the

@@ -12,12 +12,8 @@ use crate::limits::{CosLimits, Limit};
 use crate::object::{Dict, Object};
 use crate::parser::Parser;
 
-/// The decoded bytes that the cache keeps. The newest object stream stays
-/// in the cache even when it alone passes this size.
 const CACHE_BYTES: usize = 8 << 20;
 
-/// A decoded object stream, with the number and offset of each object in
-/// it.
 pub(crate) struct ObjStm {
     data: Vec<u8>,
     first: u64,
@@ -25,7 +21,6 @@ pub(crate) struct ObjStm {
 }
 
 impl ObjStm {
-    /// Reads the header of the decoded data of an object stream.
     pub(crate) fn parse(
         data: Vec<u8>,
         dict: &Dict,
@@ -74,9 +69,6 @@ impl ObjStm {
         })
     }
 
-    /// Returns object `num`, which the cross-reference entry puts at place
-    /// `index`. A wrong place falls back to a search of the header. An
-    /// object that the stream does not hold is null.
     pub(crate) fn get(&self, num: u32, index: u32, limits: &CosLimits) -> Result<Object> {
         let at_index = self
             .objects
@@ -93,7 +85,6 @@ impl ObjStm {
     }
 }
 
-/// The object streams that were decoded last, newest at the back.
 #[derive(Default)]
 pub(crate) struct ObjStmCache {
     entries: VecDeque<(u32, Arc<ObjStm>)>,

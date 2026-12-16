@@ -8,7 +8,6 @@ use crate::lexer::{Keyword, Token, next_token};
 use crate::limits::{CosLimits, Limit};
 use crate::object::{Dict, Name, ObjRef, Object};
 
-/// The body of an indirect object before the length of a stream is known.
 pub(crate) enum Parsed {
     Object(Object),
     Stream { dict: Dict, data_offset: u64 },
@@ -32,7 +31,6 @@ pub fn parse_object(bytes: &[u8], limits: &CosLimits) -> Result<Object> {
     }
 }
 
-/// Parses `N G obj` and the object after it at the cursor.
 pub(crate) fn parse_indirect(cur: &mut Cursor<'_>, limits: &CosLimits) -> Result<(ObjRef, Parsed)> {
     let start = cur.pos();
     let header = (
@@ -130,7 +128,6 @@ impl<'c, 'a> Parser<'c, 'a> {
         })
     }
 
-    /// Reads `N G R` after the integer `num`, or keeps the integer.
     fn int_or_ref(&mut self, num: i64) -> Object {
         let after = self.cur.pos();
         if let Ok(Some(Token::Int(generation))) = next_token(self.cur, self.limits)

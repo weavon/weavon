@@ -9,7 +9,6 @@ use crate::lexer::{hex_digit, is_whitespace};
 use crate::limits::Limit;
 use crate::object::{Dict, Name};
 
-/// A filter that the crate can decode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Filter {
     Flate,
@@ -30,9 +29,6 @@ impl Filter {
     }
 }
 
-/// Decodes `input` with `filter` and its decode parameters. The output
-/// stops with [`Limit::DecodedLen`] past `cap` bytes. `offset` is the
-/// offset of the stream data, for errors.
 pub(crate) fn decode(
     filter: Filter,
     input: &mut dyn Read,
@@ -49,7 +45,6 @@ pub(crate) fn decode(
     Ok(out)
 }
 
-/// Reads all of `input`, up to `cap` bytes.
 pub(crate) fn read_capped(input: &mut dyn Read, cap: u64) -> Result<Vec<u8>> {
     let mut out = Vec::new();
     input.take(cap.saturating_add(1)).read_to_end(&mut out)?;

@@ -4,12 +4,9 @@ use weavon_core::byte_source::ByteSource;
 
 use crate::error::Result;
 
-/// The bytes that one refill of a [`Cursor`] reads.
 const WINDOW: usize = 4096;
-/// The bytes that one step of a forward search reads.
 const SEARCH_CHUNK: usize = 64 * 1024;
 
-/// A position in a [`ByteSource`] with a small window of the bytes there.
 pub(crate) struct Cursor<'a> {
     src: &'a dyn ByteSource,
     len: u64,
@@ -69,7 +66,6 @@ impl<'a> Cursor<'a> {
     }
 }
 
-/// Reads `len` bytes at `offset`, or fewer at the end of the source.
 pub(crate) fn read_range(src: &dyn ByteSource, offset: u64, len: usize) -> Result<Vec<u8>> {
     let rest = src.len().saturating_sub(offset);
     let want = usize::try_from(rest).map_or(len, |rest| rest.min(len));
@@ -78,8 +74,6 @@ pub(crate) fn read_range(src: &dyn ByteSource, offset: u64, len: usize) -> Resul
     Ok(buf)
 }
 
-/// Returns the offset of the first `needle` at or after `from`. The search
-/// holds one chunk of the source at a time.
 pub(crate) fn find_forward(src: &dyn ByteSource, from: u64, needle: &[u8]) -> Result<Option<u64>> {
     let mut base = from;
     loop {
@@ -97,7 +91,6 @@ pub(crate) fn find_forward(src: &dyn ByteSource, from: u64, needle: &[u8]) -> Re
     }
 }
 
-/// An [`io::Read`] over the bytes `offset..offset + len` of a source.
 pub(crate) struct RangeReader<'a> {
     src: &'a dyn ByteSource,
     pos: u64,

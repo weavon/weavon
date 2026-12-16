@@ -96,8 +96,6 @@ impl PdfString {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Dict(Vec<(Name, Object)>);
 
-/// A dictionary with more entries than this finds a repeated key through a
-/// hash map, not a linear search.
 const SMALL_DICT: usize = 16;
 
 impl Dict {

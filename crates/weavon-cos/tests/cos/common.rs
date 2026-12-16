@@ -30,9 +30,6 @@ enum Entry {
     Free { generation: u16 },
 }
 
-/// Writes PDF files for the tests. A section lists the objects written
-/// since the section before it, and the trailer of each section after the
-/// first gets a `/Prev` entry.
 pub(crate) struct Pdf {
     pub(crate) bytes: Vec<u8>,
     section: BTreeMap<u32, Entry>,
@@ -84,7 +81,6 @@ impl Pdf {
         self
     }
 
-    /// Writes a stream whose `/Length` is the length of `data`.
     pub(crate) fn stream(&mut self, num: u32, dict: &str, data: &[u8]) -> &mut Self {
         self.stream_with_length(num, dict, &data.len().to_string(), data)
     }
@@ -102,7 +98,6 @@ impl Pdf {
         self.object_bytes(num, 0, &body)
     }
 
-    /// Writes a Flate object stream that holds `objects`.
     pub(crate) fn object_stream(&mut self, num: u32, objects: &[(u32, &str)]) -> &mut Self {
         let mut header = String::new();
         let mut body = String::new();
@@ -157,7 +152,6 @@ impl Pdf {
         offset
     }
 
-    /// Writes a cross-reference table for the section and returns its offset.
     pub(crate) fn xref_table(&mut self, extra: &str) -> u64 {
         let offset = self.len();
         let entries = self.take_section();
@@ -182,8 +176,6 @@ impl Pdf {
         self.finish_section(offset)
     }
 
-    /// Writes a cross-reference stream object `num` for the section, with
-    /// `/W [1 4 2]` and Flate data. `predictor` adds the PNG Up predictor.
     pub(crate) fn xref_stream(&mut self, num: u32, extra: &str, predictor: bool) -> u64 {
         let offset = self.write_xref_stream(num, extra, predictor);
         self.finish_section(offset)
@@ -228,9 +220,6 @@ impl Pdf {
         offset
     }
 
-    /// Writes a hybrid section. A cross-reference stream `stream_num` holds
-    /// the compressed objects, and a table holds the direct objects. The
-    /// trailer of the table names the stream in `/XRefStm`.
     pub(crate) fn hybrid(&mut self, stream_num: u32, extra: &str) -> u64 {
         let section = std::mem::take(&mut self.section);
         let (compressed, direct): (BTreeMap<_, _>, BTreeMap<_, _>) = section
@@ -273,7 +262,6 @@ fn png_up(rows: &[Vec<u8>]) -> Vec<u8> {
     out
 }
 
-/// A source that counts the bytes that each read gives.
 pub(crate) struct Counting<S> {
     inner: S,
     read: AtomicU64,

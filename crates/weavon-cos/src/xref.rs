@@ -14,10 +14,8 @@ use crate::object::{Dict, Object};
 use crate::parser::{Parsed, Parser, parse_indirect};
 use crate::stream;
 
-/// The bytes at the start of a file that can hold the `%PDF-` header.
-const HEAD: usize = 1024;
-/// The bytes at the end of a file that can hold the `startxref` keyword.
-const TAIL: usize = 1024;
+const HEADER_SEARCH_LEN: usize = 1024;
+const STARTXREF_SEARCH_LEN: usize = 1024;
 
 /// The PDF version of the file header, as in `%PDF-1.7`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -102,7 +100,7 @@ pub(crate) struct Chain {
 }
 
 pub(crate) fn find_header(src: &dyn ByteSource) -> Result<Version> {
-    let head = read_range(src, 0, HEAD)?;
+    let head = read_range(src, 0, HEADER_SEARCH_LEN)?;
     let missing = || CosError::malformed(0, "the first 1024 bytes have no %PDF-x.y header");
     let at = head
         .windows(5)
@@ -126,8 +124,8 @@ pub(crate) fn find_header(src: &dyn ByteSource) -> Result<Version> {
 }
 
 fn find_startxref(src: &dyn ByteSource, limits: &CosLimits) -> Result<u64> {
-    let start = src.len().saturating_sub(TAIL as u64);
-    let tail = read_range(src, start, TAIL)?;
+    let start = src.len().saturating_sub(STARTXREF_SEARCH_LEN as u64);
+    let tail = read_range(src, start, STARTXREF_SEARCH_LEN)?;
     let Some(at) = tail.windows(9).rposition(|window| window == b"startxref") else {
         return Err(CosError::malformed(
             start,
@@ -336,7 +334,6 @@ fn read_stream_section(
 }
 
 /// Reads the rows of a cross-reference stream (ISO 32000-1, 7.5.8.3).
-/// Rows that the data does not hold are absent.
 fn stream_entries(dict: &Dict, data: &[u8], offset: u64) -> Result<Vec<(u32, XrefEntry)>> {
     let malformed = || {
         CosError::malformed(
