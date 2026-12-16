@@ -60,9 +60,9 @@ impl FsPackStore {
     /// An exclusive lock of the operating system holds from the read of the
     /// kept index to the rename. So of two calls at the same time, the second
     /// one checks against the index of the first one. On Unix the store locks
-    /// the folder. On a file system that cannot lock a folder, such as NFS,
-    /// it locks the file `index.lock` in the folder and keeps that file. On
-    /// Windows it locks the file `index.lock` and deletes it after the call.
+    /// the folder. On Windows, and on a file system that cannot lock a
+    /// folder, such as NFS, it locks the file `index.lock` in the folder and
+    /// keeps that file.
     ///
     /// # Errors
     ///
@@ -358,7 +358,7 @@ impl Folder {
         fs::rename(self.0.join(from), self.0.join(to))
     }
 
-    fn lock(&self) -> io::Result<FolderLock> {
+    fn lock(&self) -> io::Result<File> {
         use std::os::windows::fs::OpenOptionsExt;
         use std::time::{Duration, Instant};
         const LONGEST_WAIT: Duration = Duration::from_secs(10);
@@ -376,12 +376,7 @@ impl Folder {
                 .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
                 .open(&path)
             {
-                Ok(file) if is_lock_file(&file.metadata()?) => {
-                    return Ok(FolderLock {
-                        file: Some(file),
-                        path,
-                    });
-                }
+                Ok(file) if is_lock_file(&file.metadata()?) => return Ok(file),
                 Ok(_) => {
                     return Err(io::Error::new(
                         io::ErrorKind::InvalidInput,
@@ -421,20 +416,6 @@ fn is_lock_file(meta: &fs::Metadata) -> bool {
     use std::os::windows::fs::MetadataExt;
     const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0000_0400;
     meta.is_file() && meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0
-}
-
-#[cfg(windows)]
-struct FolderLock {
-    file: Option<File>,
-    path: PathBuf,
-}
-
-#[cfg(windows)]
-impl Drop for FolderLock {
-    fn drop(&mut self) {
-        drop(self.file.take());
-        let _ = fs::remove_file(&self.path);
-    }
 }
 
 #[cfg(test)]
