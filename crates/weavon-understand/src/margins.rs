@@ -153,7 +153,7 @@ pub(crate) fn is_page_number(text: &str) -> bool {
 
 fn is_numeral(token: &str) -> bool {
     let digits = token.len() <= 6 && token.bytes().all(|byte| byte.is_ascii_digit());
-    !token.is_empty() && (digits || is_roman_numeral(token))
+    !token.is_empty() && (digits || token.len() <= 8 && is_roman_numeral(token))
 }
 
 fn is_roman_numeral(token: &str) -> bool {
@@ -172,7 +172,7 @@ fn is_roman_numeral(token: &str) -> bool {
         (4, "IV"),
         (1, "I"),
     ];
-    let Some(mut value) = parse_roman_numeral(token).filter(|_| token.len() <= 8) else {
+    let Some(mut value) = parse_roman_numeral(token) else {
         return false;
     };
     let mut canonical = String::new();

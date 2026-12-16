@@ -169,17 +169,12 @@ fn header_rows(rows: &[Vec<TableCell<'_>>], columns: usize) -> usize {
 fn column_alignments(rows: &[Vec<TableCell<'_>>], columns: usize) -> Vec<Alignment> {
     let mut sides: Vec<Vec<Gap>> = vec![Vec::new(); columns];
     for cell in rows.iter().flatten().filter(|cell| cell.span == 1) {
-        let x0 = cell
+        let text = cell
             .lines
             .iter()
-            .map(|line| line.bbox.x0())
-            .reduce(f32::min);
-        let x1 = cell
-            .lines
-            .iter()
-            .map(|line| line.bbox.x1())
-            .reduce(f32::max);
-        if let (Some(x0), Some(x1), Some(column)) = (x0, x1, sides.get_mut(cell.column)) {
+            .map(|line| (line.bbox.x0(), line.bbox.x1()))
+            .reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)));
+        if let (Some((x0, x1)), Some(column)) = (text, sides.get_mut(cell.column)) {
             column.push((x0 - cell.frame.0, cell.frame.1 - x1));
         }
     }
