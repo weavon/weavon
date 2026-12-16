@@ -110,10 +110,10 @@ impl Container {
             Ok(Container::Tnef)
         } else if maildir::is_tar(head) {
             Ok(Container::MaildirTar)
-        } else if head.starts_with(mbox::SEPARATOR) {
-            Ok(Container::Mbox)
         } else if rfc5322::starts_with_header_field(head) {
             Ok(Container::Message)
+        } else if head.starts_with(mbox::SEPARATOR) {
+            Ok(Container::Mbox)
         } else {
             Err(MailError::Unknown)
         }

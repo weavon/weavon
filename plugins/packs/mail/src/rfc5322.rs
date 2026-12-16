@@ -27,13 +27,18 @@ fn message_error(error: MessageError) -> MailError {
 }
 
 /// A header field name is printable ASCII other than the colon, as RFC 5322
-/// section 2.2 defines.
+/// section 2.2 defines. Spaces and tabs can come before the colon, by the
+/// obsolete syntax of section 4.5.
 pub(crate) fn starts_with_header_field(head: &[u8]) -> bool {
     let name_len = head
         .iter()
         .take_while(|&&byte| byte.is_ascii_graphic() && byte != b':')
         .count();
-    name_len > 0 && head.get(name_len) == Some(&b':')
+    let mut after_name = head
+        .iter()
+        .skip(name_len)
+        .skip_while(|&&byte| matches!(byte, b' ' | b'\t'));
+    name_len > 0 && after_name.next() == Some(&b':')
 }
 
 pub(crate) fn read(source: &dyn ByteSource) -> Result<Mail, MailError> {
