@@ -553,19 +553,19 @@ fn cancelling_between_pages_stops_before_the_next_page() {
     assert!(pages.next().is_none());
 }
 
-#[path = "pdf_pages/limits.rs"]
-mod limits;
-#[path = "pdf_pages/encode.rs"]
-mod encode;
-#[path = "pdf_pages/clip.rs"]
-mod clip;
-#[path = "pdf_pages/strokes.rs"]
-mod strokes;
 #[path = "pdf_pages/attributes.rs"]
 mod attributes;
-#[path = "pdf_pages/paint.rs"]
-mod paint;
-#[path = "pdf_pages/summary.rs"]
-mod summary;
+#[path = "pdf_pages/clip.rs"]
+mod clip;
+#[path = "pdf_pages/encode.rs"]
+mod encode;
 #[path = "pdf_pages/fonts.rs"]
 mod fonts;
+#[path = "pdf_pages/limits.rs"]
+mod limits;
+#[path = "pdf_pages/paint.rs"]
+mod paint;
+#[path = "pdf_pages/strokes.rs"]
+mod strokes;
+#[path = "pdf_pages/summary.rs"]
+mod summary;

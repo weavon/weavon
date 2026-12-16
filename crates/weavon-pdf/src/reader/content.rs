@@ -923,7 +923,10 @@ mod tests {
         let content = format!("BT /F1 10 Tf ({}) Tj ET", "x".repeat(100_000));
         token.cancel();
         let read = interpreter.run(content.as_bytes(), &pages[0].resources, 0);
-        let cancelled = matches!(read.map_err(|error| *error.0), Err(weavon_core::Error::Cancelled));
+        let cancelled = matches!(
+            read.map_err(|error| *error.0),
+            Err(weavon_core::Error::Cancelled)
+        );
         assert!(cancelled, "the string ran to its end");
         assert!(interpreter.out.runs.is_empty());
         assert_eq!(budget.text_left(0), text_left, "the string kept its text");

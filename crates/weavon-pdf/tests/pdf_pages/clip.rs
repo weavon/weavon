@@ -73,7 +73,10 @@ fn content_outside_the_box_of_a_form_is_hidden() {
               200 200 m 300 200 l S\n\
               BT /F1 10 Tf 2 2 Td (Inside) Tj ET",
         ),
-        stream("", b"q 1 0 0 1 50 50 cm /Fm1 Do Q BT /F1 10 Tf 100 300 Td (Shown) Tj ET"),
+        stream(
+            "",
+            b"q 1 0 0 1 50 50 cm /Fm1 Do Q BT /F1 10 Tf 100 300 Td (Shown) Tj ET",
+        ),
     ];
     let (page, _) = page_and_body_size(&pdf(&objects));
     assert!(run(&page, "Hidden").is_invisible());
