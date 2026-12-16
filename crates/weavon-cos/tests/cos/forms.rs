@@ -127,6 +127,10 @@ fn form_pdf(changes: &[(&str, &str)]) -> Vec<u8> {
     pdf.bytes
 }
 
+/// Takes the signature out of the signature field, so a flatten does not
+/// refuse the form.
+const UNSIGNED: (&str, &str) = ("/V 50 0 R ", "");
+
 const BOX: &str = "/Type /XObject /Subtype /Form /BBox [0 0 20 20]";
 
 const FORM: &str = "<</Fields [10 0 R 16 0 R 12 0 R 17 0 R 15 0 R 18 0 R 19 0 R] \
@@ -359,16 +363,18 @@ fn a_filled_text_field_gets_a_clipped_appearance_in_the_font_of_its_da() {
 }
 
 #[test]
-fn a_password_field_shows_a_star_for_each_character() {
-    let base = form_pdf(&[("/T (name)", "/T (name) /Ff 8192")]);
-    let out = fill(&base, &[("name", text("secret"))], &FillOptions::default());
-    let (_, data) = normal_appearance(&out, 10);
+fn a_password_field_keeps_its_text_out_of_the_file() {
+    let base = form_pdf(&[("/T (name)", "/T (name) /Ff 8192"), UNSIGNED]);
+    let error = fill_error(&base, &[("name", text("s3cr3t"))]);
     assert!(
-        contains(&data, b"(******) Tj"),
-        "{}",
-        String::from_utf8_lossy(&data)
+        matches!(&error, CosError::Field { name, .. } if name == "name"),
+        "{error:?}"
     );
-    assert!(!contains(&data, b"secret"));
+    let out = fill(&base, &[("name", text("s3cr3t"))], &FillOptions::flatten());
+    assert!(!contains(&out, b"s3cr3t") && !contains(&out, b"733363723374"));
+    if let Some(text) = pdftotext(&out) {
+        assert!(text.contains("******"), "{text:?}");
+    }
 }
 
 #[test]
@@ -456,7 +462,11 @@ fn poppler_reads_the_filled_values_in_the_appearances() {
 
 #[test]
 fn a_flatten_draws_each_appearance_on_the_page_and_removes_the_fields() {
-    let out = fill(&form_pdf(&[]), &standard_values(), &FillOptions::flatten());
+    let out = fill(
+        &form_pdf(&[UNSIGNED]),
+        &standard_values(),
+        &FillOptions::flatten(),
+    );
     let source = SliceSource(out.as_slice());
     let doc = CosDoc::open(&source, no_repair()).unwrap();
     let catalog = dict_of(&doc, doc.root().unwrap());
@@ -465,7 +475,6 @@ fn a_flatten_draws_each_appearance_on_the_page_and_removes_the_fields() {
         b"MarkInfo",
         b"Metadata",
         b"OCProperties",
-        b"AcroForm",
     ] {
         assert!(
             catalog.get(key).is_some(),
@@ -473,17 +482,9 @@ fn a_flatten_draws_each_appearance_on_the_page_and_removes_the_fields() {
             String::from_utf8_lossy(key)
         );
     }
-    let fields = list_form_fields(&doc).unwrap();
-    let names: Vec<&str> = fields.iter().map(|field| field.name.as_str()).collect();
-    assert_eq!(names, ["sig"], "the signed signature field stays a field");
-    let page = &doc.pages().unwrap()[0];
-    let annots = page.dict.get(b"Annots").unwrap().as_array().unwrap();
-    assert_eq!(annots, [Object::Ref(ObjRef::new(18, 0))]);
-    let form = dict_of(&doc, ObjRef::new(20, 0));
-    assert_eq!(
-        form.get(b"Fields"),
-        Some(&Object::Array(vec![Object::Ref(ObjRef::new(18, 0))]))
-    );
+    assert!(catalog.get(b"AcroForm").is_none());
+    assert!(list_form_fields(&doc).unwrap().is_empty());
+    assert!(doc.pages().unwrap()[0].dict.get(b"Annots").is_none());
 
     let Some(text) = pdftotext(&out) else {
         return;
@@ -520,8 +521,65 @@ fn a_flatten_of_signatures_removes_the_form() {
 }
 
 #[test]
+fn a_flatten_refuses_a_signed_or_certified_form_and_writes_nothing() {
+    let certified = form_pdf(&[
+        UNSIGNED,
+        ("/Type /Catalog", "/Type /Catalog /Perms <</DocMDP 50 0 R>>"),
+    ]);
+    for base in [form_pdf(&[]), certified] {
+        let source = SliceSource(base.as_slice());
+        let doc = CosDoc::open(&source, no_repair()).unwrap();
+        let mut out = Vec::new();
+        let error = fill_form(
+            &doc,
+            &[("name", text("Ada"))],
+            &FillOptions::flatten(),
+            &mut out,
+        )
+        .unwrap_err();
+        assert!(matches!(error, CosError::Invalid(_)), "{error:?}");
+        assert!(out.is_empty(), "{} bytes before the error", out.len());
+    }
+}
+
+#[test]
+fn a_radio_group_keeps_one_button_on_and_never_turns_on_two() {
+    let base = form_pdf(&[]);
+    for value in [FillValue::Checked(false), select("Off")] {
+        let error = fill_error(&base, &[("color", value)]);
+        assert!(
+            matches!(&error, CosError::Field { name, .. } if name == "color"),
+            "{error:?}"
+        );
+    }
+    let twins = form_pdf(&[("/Blue 43 0 R", "/Red 43 0 R")]);
+    for value in [FillValue::Checked(true), select("Red")] {
+        let error = fill_error(&twins, &[("color", value)]);
+        assert!(
+            matches!(&error, CosError::Field { name, .. } if name == "color"),
+            "{error:?}"
+        );
+    }
+    let unison = form_pdf(&[
+        ("/Blue 43 0 R", "/Red 43 0 R"),
+        ("/Ff 49152", "/Ff 33603584"),
+    ]);
+    let out = fill(
+        &unison,
+        &[("color", select("Red"))],
+        &FillOptions::default(),
+    );
+    let source = SliceSource(out.as_slice());
+    let doc = CosDoc::open(&source, no_repair()).unwrap();
+    for widget in [13, 14] {
+        let dict = dict_of(&doc, ObjRef::new(widget, 0));
+        assert_eq!(dict.get(b"AS"), Some(&Object::Name("Red".into())));
+    }
+}
+
+#[test]
 fn a_flatten_maps_the_bbox_of_the_appearance_onto_the_widget_rect() {
-    let out = fill(&form_pdf(&[]), &[], &FillOptions::flatten());
+    let out = fill(&form_pdf(&[UNSIGNED]), &[], &FillOptions::flatten());
     let source = SliceSource(out.as_slice());
     let doc = CosDoc::open(&source, no_repair()).unwrap();
     let page = &doc.pages().unwrap()[0];
@@ -539,6 +597,7 @@ fn a_flatten_regenerates_the_appearances_that_the_form_needs() {
     let base = form_pdf(&[
         ("/SigFlags 3", "/SigFlags 3 /NeedAppearances true"),
         ("/V (old) /Rect", "/V (Grace) /Rect"),
+        UNSIGNED,
     ]);
     let out = fill(&base, &[], &FillOptions::flatten());
     let Some(text) = pdftotext(&out) else {

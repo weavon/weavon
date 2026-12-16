@@ -5,7 +5,7 @@ use weavon_cos::{
     OptimizeOptions, OptimizeStats, PdfString, XrefKind, optimize_pdf,
 };
 
-use crate::common::{Pdf, contains, no_repair};
+use crate::common::{Counting, Pdf, contains, no_repair};
 use crate::poppler::{pdfinfo_pages, pdftotext};
 
 const TEXT: &[u8] = b"BT /F1 12 Tf 72 700 Td (Hello optimize) Tj ET\n";
@@ -325,5 +325,112 @@ fn an_optimize_past_a_limit_writes_nothing() {
     let mut out = Vec::new();
     let error = optimize_pdf(&doc, &OptimizeOptions::default(), &mut out).unwrap_err();
     assert!(matches!(error, CosError::Cancelled), "{error:?}");
+    assert!(out.is_empty());
+}
+
+#[test]
+fn remove_unused_resources_reads_the_content_streams_of_a_page_as_one() {
+    let mut pdf = Pdf::new();
+    pdf.object(1, "<</Type /Catalog /Pages 2 0 R>>")
+        .object(
+            2,
+            "<</Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 200 200]>>",
+        )
+        .object(
+            3,
+            "<</Type /Page /Parent 2 0 R /Contents [4 0 R 5 0 R] \
+             /Resources <</Font <</F1 7 0 R /F2 8 0 R>> \
+             /ColorSpace <</DefaultRGB 9 0 R /CS0 10 0 R>>>>>>",
+        )
+        .stream(4, "", b"BT /F1 12")
+        .stream(5, "", b"Tf 20 100 Td (Split) Tj ET 1 0 0 rg 0 0 10 10 re f")
+        .object(7, "<</Type /Font /Subtype /Type1 /BaseFont /Helvetica>>")
+        .object(8, "<</Type /Font /Subtype /Type1 /BaseFont /Courier>>")
+        .object(9, "[/CalRGB <</WhitePoint [0.9505 1 1.089]>>]")
+        .object(10, "[/CalGray <</WhitePoint [0.9505 1 1.089]>>]");
+    pdf.xref_table("/Root 1 0 R");
+    let mut options = OptimizeOptions::default();
+    options.remove_unused_resources = true;
+    let (out, _) = optimized(&pdf.bytes, &options);
+    let source = SliceSource(out.as_slice());
+    let doc = CosDoc::open(&source, no_repair()).unwrap();
+    let pages = page_dicts(&doc);
+    let resources = resolve_dict(&doc, pages[0].1.get(b"Resources").unwrap());
+    let fonts = resolve_dict(&doc, resources.get(b"Font").unwrap());
+    assert!(
+        fonts.get(b"F1").is_some() && fonts.get(b"F2").is_none(),
+        "{fonts:?}"
+    );
+    let spaces = resolve_dict(&doc, resources.get(b"ColorSpace").unwrap());
+    assert!(
+        spaces.get(b"DefaultRGB").is_some() && spaces.get(b"CS0").is_none(),
+        "{spaces:?}"
+    );
+    if let Some(text) = pdftotext(&out) {
+        assert!(text.contains("Split"), "{text:?}");
+    }
+}
+
+#[test]
+fn an_optimize_reads_a_large_stream_in_bounded_parts() {
+    let large = vec![b'x'; 4 << 20];
+    let mut pdf = Pdf::new();
+    pdf.object(
+        1,
+        "<</Type /Catalog /Pages 2 0 R /PieceInfo <</A <</Private 4 0 R>>>>>>",
+    )
+    .object(2, "<</Type /Pages /Kids [] /Count 0>>")
+    .stream(4, "/Filter /FlateDecode", &large);
+    pdf.xref_table("/Root 1 0 R");
+    let source = Counting::new(SliceSource(pdf.bytes.as_slice()));
+    let doc = CosDoc::open(&source, no_repair()).unwrap();
+    let mut out = Vec::new();
+    optimize_pdf(&doc, &OptimizeOptions::default(), &mut out).unwrap();
+    assert!(out.len() > large.len());
+    assert!(
+        source.widest_read() <= 1 << 20,
+        "one read of {} bytes",
+        source.widest_read()
+    );
+}
+
+fn signed_pdf() -> Vec<u8> {
+    let mut pdf = Pdf::new();
+    pdf.object(
+        1,
+        "<</Type /Catalog /Pages 2 0 R /AcroForm <</Fields [10 0 R] /SigFlags 3>> \
+         /Perms <</DocMDP 11 0 R>>>>",
+    )
+    .object(
+        2,
+        "<</Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 200 200]>>",
+    )
+    .object(
+        3,
+        "<</Type /Page /Parent 2 0 R /Contents 4 0 R /Annots [10 0 R]>>",
+    )
+    .stream(4, "", b"0 0 1 rg 10 10 20 20 re f")
+    .object(
+        10,
+        "<</Type /Annot /Subtype /Widget /FT /Sig /T (sig) /V 11 0 R /P 3 0 R \
+         /Rect [10 150 110 190]>>",
+    )
+    .object(
+        11,
+        "<</Type /Sig /Filter /Adobe.PPKLite /SubFilter /adbe.pkcs7.detached \
+         /ByteRange [0 100 200 300] /Contents <0001020304>>>",
+    );
+    pdf.xref_table("/Root 1 0 R");
+    pdf.bytes
+}
+
+#[test]
+fn an_optimize_refuses_a_signed_file() {
+    let base = signed_pdf();
+    let source = SliceSource(base.as_slice());
+    let doc = CosDoc::open(&source, no_repair()).unwrap();
+    let mut out = Vec::new();
+    let error = optimize_pdf(&doc, &OptimizeOptions::default(), &mut out).unwrap_err();
+    assert!(matches!(error, CosError::Invalid(_)), "{error:?}");
     assert!(out.is_empty());
 }

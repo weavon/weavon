@@ -8,7 +8,7 @@ use weavon_cos::{
 use crate::common::{Pdf, contains, no_repair, zlib};
 use crate::poppler::{pdftotext, words};
 
-const SECRET: &str = "John Smith";
+pub(crate) const SECRET: &str = "John Smith";
 
 const PAGE_ONE: &[u8] = b"BT /F1 12 Tf 72 700 Td (Patient: John Smith, born 1970) Tj ET\n\
 BT /F1 12 Tf 72 680 Td [(Doctor: Jo) 20 (hn Sm) -5 (ith of Leeds)] TJ ET\n\
@@ -77,14 +77,14 @@ fn secret_pdf() -> Vec<u8> {
     pdf.bytes
 }
 
-fn secret_target() -> RedactTarget {
+pub(crate) fn secret_target() -> RedactTarget {
     RedactTarget::Text {
         text: SECRET.to_owned(),
         ignore_case: true,
     }
 }
 
-fn redacted(
+pub(crate) fn redacted(
     base: &[u8],
     targets: &[RedactTarget],
     options: &RedactOptions,
@@ -103,15 +103,15 @@ fn redacted(
     (out, stats)
 }
 
-fn report(bytes: &[u8], patterns: &[&str]) -> RedactionReport {
+pub(crate) fn report(bytes: &[u8], patterns: &[&str]) -> RedactionReport {
     verify_redaction(&SliceSource(bytes), patterns, no_repair()).unwrap()
 }
 
-fn places(report: &RedactionReport) -> Vec<LeakPlace> {
+pub(crate) fn places(report: &RedactionReport) -> Vec<LeakPlace> {
     report.leaks.iter().map(|leak| leak.place).collect()
 }
 
-fn lowercase_count(bytes: &[u8], needle: &str) -> usize {
+pub(crate) fn lowercase_count(bytes: &[u8], needle: &str) -> usize {
     let lower = bytes.to_ascii_lowercase();
     let needle = needle.to_ascii_lowercase();
     lower
@@ -120,7 +120,7 @@ fn lowercase_count(bytes: &[u8], needle: &str) -> usize {
         .count()
 }
 
-fn one_page(content: &[u8]) -> Vec<u8> {
+pub(crate) fn one_page(content: &[u8]) -> Vec<u8> {
     let mut pdf = Pdf::new();
     pdf.object(1, "<</Type /Catalog /Pages 2 0 R>>")
         .object(

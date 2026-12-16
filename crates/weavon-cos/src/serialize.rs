@@ -216,6 +216,16 @@ mod tests {
     }
 
     #[test]
+    fn a_capped_write_stops_before_a_dictionary_key_that_passes_the_cap() {
+        let dict: Dict = [(Name::new(vec![b'k'; 4096]), Object::Null)]
+            .into_iter()
+            .collect();
+        let mut out = b"[".to_vec();
+        assert!(write_capped(&Object::Dict(dict), &mut out, &MaxLen(100)).is_err());
+        assert!(out.len() <= 100, "{} bytes", out.len());
+    }
+
+    #[test]
     fn the_escaped_length_is_the_length_of_the_written_bytes() {
         let bytes: Vec<u8> = (0..=255).collect();
         let objects = [

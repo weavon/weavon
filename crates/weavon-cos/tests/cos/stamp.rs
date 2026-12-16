@@ -353,10 +353,10 @@ fn an_image_stamp_adds_one_image_that_each_page_shares() {
 
 #[test]
 fn a_jpeg_and_a_gray_image_keep_their_samples() {
-    let mut jpeg = vec![
-        0xFF, 0xD8, 0xFF, 0xC0, 0x00, 0x0B, 8, 0x00, 0x03, 0x00, 0x05, 1, 1, 0x11, 0,
-    ];
-    jpeg.extend_from_slice(&[0xFF, 0xD9]);
+    let mut jpeg = JPEG_HEAD.to_vec();
+    jpeg.extend_from_slice(&[
+        0xFF, 0xDA, 0x00, 0x08, 1, 1, 0x00, 0, 0x3F, 0, 0x12, 0x34, 0xFF, 0xD9,
+    ]);
     let base = one_page(
         "<</Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R>>",
         &[(4, b"")],
@@ -392,6 +392,12 @@ fn a_jpeg_and_a_gray_image_keep_their_samples() {
         Some(&Object::Name("DeviceGray".into()))
     );
 }
+
+/// The start of image marker and a frame header of 5 by 3 gray samples
+/// (ITU-T T.81, B.2.2).
+const JPEG_HEAD: &[u8] = &[
+    0xFF, 0xD8, 0xFF, 0xC0, 0x00, 0x0B, 8, 0x00, 0x03, 0x00, 0x05, 1, 1, 0x11, 0,
+];
 
 fn image_of(bytes: &[u8]) -> (Dict, Vec<u8>) {
     let source = SliceSource(bytes);
@@ -445,10 +451,13 @@ fn a_stamp_refuses_a_value_that_is_not_finite_or_out_of_range() {
     cases.push(Stamp::new(StampContent::Image(ImageStamp::new(
         short, 1.0, 1.0,
     ))));
-    let jpeg = StampImage::Jpeg(b"not a jpeg".to_vec());
-    cases.push(Stamp::new(StampContent::Image(ImageStamp::new(
-        jpeg, 1.0, 1.0,
-    ))));
+    for jpeg in [b"not a jpeg".to_vec(), JPEG_HEAD.to_vec()] {
+        cases.push(Stamp::new(StampContent::Image(ImageStamp::new(
+            StampImage::Jpeg(jpeg),
+            1.0,
+            1.0,
+        ))));
+    }
     let gray = StampImage::Gray {
         width: 1,
         height: 1,
@@ -472,6 +481,46 @@ fn a_stamp_refuses_a_value_that_is_not_finite_or_out_of_range() {
 fn a_page_with_no_media_box_is_refused() {
     let base = one_page("<</Type /Page /Parent 2 0 R /Contents 4 0 R>>", &[(4, b"")]);
     let error = stamp_error(&base, &text_stamp("x", 10.0));
+    assert!(
+        matches!(error, CosError::Page { number: 1, .. }),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn a_header_stays_in_the_part_of_the_crop_box_that_the_media_box_holds() {
+    let base = one_page(
+        "<</Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /CropBox [0 0 200 400] \
+         /Contents 4 0 R>>",
+        &[(4, b"")],
+    );
+    let mut header = text_stamp("TOP", 20.0);
+    header.placement = Placement::Header;
+    let out = stamped(&base, &all(), &header);
+    let streams = page_streams(&out);
+    let stamp = String::from_utf8_lossy(streams[0].last().unwrap()).into_owned();
+    let matrix: Vec<f64> = stamp
+        .lines()
+        .find_map(|line| line.strip_suffix(" cm"))
+        .unwrap()
+        .split(' ')
+        .map(|value| value.parse().unwrap())
+        .collect();
+    assert!(
+        matrix[5] > 100.0 && matrix[5] < 200.0 - 36.0,
+        "the header is not in the page: {stamp}"
+    );
+    if let Some(words) = words(&out) {
+        let top = words.iter().find(|word| word.text == "TOP").unwrap();
+        assert!(top.y_min > 30.0 && top.y_max < 66.0, "{top:?}");
+    }
+
+    let apart = one_page(
+        "<</Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /CropBox [300 300 400 400] \
+         /Contents 4 0 R>>",
+        &[(4, b"")],
+    );
+    let error = stamp_error(&apart, &header);
     assert!(
         matches!(error, CosError::Page { number: 1, .. }),
         "{error:?}"

@@ -505,15 +505,23 @@ mod tests {
 
     #[test]
     fn the_frame_header_gives_the_size_and_the_components() {
-        let mut jpeg = vec![0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x04, 0x4A, 0x46];
-        jpeg.extend_from_slice(&[0xFF, 0xEE, 0x00, 0x07, b'A', b'd', b'o', b'b', b'e']);
-        jpeg.extend_from_slice(&[0xFF, 0xC0, 0x00, 0x08, 8, 0x01, 0x02, 0x03, 0x04, 4]);
+        let mut head = vec![0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x04, 0x4A, 0x46];
+        head.extend_from_slice(&[0xFF, 0xEE, 0x00, 0x07, b'A', b'd', b'o', b'b', b'e']);
+        head.extend_from_slice(&[0xFF, 0xC0, 0x00, 0x08, 8, 0x01, 0x02, 0x03, 0x04, 4]);
+        let mut jpeg = head.clone();
+        jpeg.extend_from_slice(&[0xFF, 0xDA, 0x00, 0x08, 1, 1, 0, 0, 0x3F, 0, 0x55]);
+        jpeg.extend_from_slice(&[0xFF, 0x00, 0x66, 0xFF, 0xD9]);
         let frame = jpeg_frame(&jpeg).unwrap();
         assert_eq!(
             (frame.width, frame.height, frame.components, frame.adobe),
             (0x0304, 0x0102, 4, true)
         );
-        assert!(jpeg_frame(&jpeg[..jpeg.len() - 3]).is_none());
+        assert!(
+            jpeg_frame(&head).is_none(),
+            "a file that ends after the frame"
+        );
+        assert!(jpeg_frame(&jpeg[..jpeg.len() - 2]).is_none(), "no EOI");
+        assert!(jpeg_frame(&head[..head.len() - 3]).is_none());
         assert!(jpeg_frame(b"\xFF\xD8\xFF\xDA\x00\x02").is_none());
         assert!(jpeg_frame(b"GIF89a").is_none());
     }
