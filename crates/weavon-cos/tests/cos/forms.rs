@@ -246,6 +246,30 @@ fn the_list_has_each_terminal_field_with_its_type_value_options_page_and_rect() 
 }
 
 #[test]
+fn the_list_reads_the_read_only_and_required_flags_and_their_inheritance() {
+    let plain = fields(&form_pdf(&[]));
+    assert!(
+        plain
+            .iter()
+            .all(|field| !field.read_only && !field.required)
+    );
+    let flagged = fields(&form_pdf(&[
+        ("/T (name)", "/T (name) /Ff 1"),
+        ("/Ff 131072", "/Ff 131074"),
+        ("<</T (address)", "<</T (address) /Ff 1"),
+        ("/Parent 16 0 R /Ff 4096", "/Parent 16 0 R"),
+    ]));
+    let flags = |name| {
+        let field = field(&flagged, name);
+        (field.read_only, field.required)
+    };
+    assert_eq!(flags("name"), (true, false));
+    assert_eq!(flags("size"), (false, true));
+    assert_eq!(flags("address.city"), (true, false));
+    assert_eq!(flags("agree"), (false, false));
+}
+
+#[test]
 fn a_file_with_no_form_has_no_field_and_refuses_a_value() {
     let mut pdf = Pdf::with_catalog();
     pdf.xref_table("/Root 1 0 R");

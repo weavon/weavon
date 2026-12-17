@@ -76,6 +76,12 @@ pub struct FormField {
     pub options: Vec<String>,
     /// The widgets of the field.
     pub widgets: Vec<Widget>,
+    /// The field takes no change from a user (`/Ff` bit 1, ISO 32000-1,
+    /// Table 221). [`fill_form`] still sets it.
+    pub read_only: bool,
+    /// The field must have a value when the form is submitted (`/Ff` bit 2,
+    /// ISO 32000-1, Table 221).
+    pub required: bool,
 }
 
 /// Returns each terminal field of the interactive form of `doc`, in the
@@ -129,6 +135,8 @@ pub fn list_form_fields(doc: &CosDoc<'_>) -> Result<Vec<FormField>> {
             value: field_value(&overlay, field)?,
             options,
             widgets,
+            read_only: field.flag(1),
+            required: field.flag(2),
         });
     }
     Ok(out)
