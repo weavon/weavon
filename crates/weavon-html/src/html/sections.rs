@@ -586,12 +586,15 @@ impl Html<'_> {
             return Ok(());
         }
         let added = number.and_then(|n| n.added.as_deref());
-        let (name, mut attrs) = self.header_attrs(level, attr, added);
+        // Pandoc renders the text before the attributes, and so warns for it first.
+        let ((name, mut attrs), later) = self.warn_later(|w| w.header_attrs(level, attr, added));
         attrs.extend(trailing);
         self.inline_element(name, &attrs, |w| match number {
             Some(number) => w.number_and_inlines(&number.shown, inlines, depth),
             None => w.inlines(inlines, depth),
-        })
+        })?;
+        self.report_later(later);
+        Ok(())
     }
 
     /// Renders a div whose first class is `section` and whose first block is
