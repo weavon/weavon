@@ -2,6 +2,8 @@
 
 use super::config::{self, MermaidConfig};
 
+const MAX_DIRECTIVES: usize = 64;
+
 /// The header and the body of a Mermaid source, with the front matter and the
 /// comment lines removed.
 pub(crate) struct MermaidSource<'a> {
@@ -52,7 +54,7 @@ impl<'a> MermaidSource<'a> {
             return Err("the Mermaid diagram is empty".into());
         };
         let mut config = config::parse_front_matter(&front_matter)?;
-        for directive in directives {
+        for directive in directives.into_iter().take(MAX_DIRECTIVES) {
             config.add_init(directive);
         }
         Ok(MermaidSource {
@@ -67,7 +69,8 @@ impl<'a> MermaidSource<'a> {
 /// The payload of an `%%{init: ...}%%` directive.
 fn init_directive(rest: &str) -> Option<&str> {
     let inner = rest.strip_prefix('{')?.strip_suffix("}%%")?;
-    Some(inner.trim().strip_prefix("init:")?.trim())
+    let colon = inner.trim().strip_prefix("init")?.trim_start();
+    Some(colon.strip_prefix(':')?.trim())
 }
 
 /// The part of `line` before its first `%%`.

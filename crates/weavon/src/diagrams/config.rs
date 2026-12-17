@@ -11,10 +11,10 @@ const MAX_DEPTH: usize = 32;
 /// The largest number of entries in one mapping.
 const MAX_ENTRIES: usize = 256;
 
-/// A configuration value: a mapping or a scalar.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Value {
     Map(Vec<(String, Value)>),
+    Sequence,
     Scalar(String),
 }
 
@@ -47,7 +47,7 @@ impl MermaidConfig {
     pub(crate) fn text(&self, path: &str) -> Option<&str> {
         match self.get(path)? {
             Value::Scalar(text) => Some(text),
-            Value::Map(_) => None,
+            Value::Map(_) | Value::Sequence => None,
         }
     }
 
@@ -80,14 +80,25 @@ fn merge(into: &mut Value, from: Value) {
     match (into, from) {
         (Value::Map(into), Value::Map(from)) => {
             for (key, value) in from {
-                match into.iter_mut().find(|(name, _)| *name == key) {
-                    Some((_, existing)) => merge(existing, value),
-                    None => into.push((key, value)),
+                if let Some(existing) = entry(into, key) {
+                    merge(existing, value);
                 }
             }
         }
         (into, from) => *into = from,
     }
+}
+
+fn entry(entries: &mut Vec<(String, Value)>, key: String) -> Option<&mut Value> {
+    let index = match entries.iter().position(|(name, _)| *name == key) {
+        Some(index) => index,
+        None if entries.len() < MAX_ENTRIES => {
+            entries.push((key, Value::Map(Vec::new())));
+            entries.len() - 1
+        }
+        None => return None,
+    };
+    entries.get_mut(index).map(|(_, value)| value)
 }
 
 /// Parses the lines of a front matter and returns its `config:` value.
@@ -102,8 +113,12 @@ pub(crate) fn parse_front_matter(lines: &[(usize, &str)]) -> crate::StrResult<Me
         let indent = line.len() - line.trim_start().len();
         cleaned.push((line_number, indent, text));
     }
+    let indent = cleaned.first().map_or(0, |&(_, indent, _)| indent);
     let mut at = 0;
-    let root = parse_block(&cleaned, &mut at, 0, 0)?;
+    let root = parse_block(&cleaned, &mut at, indent, 0)?;
+    if let Some(&(line_number, _, _)) = cleaned.get(at) {
+        return Err(unexpected_indentation(line_number));
+    }
     let config = match root {
         Value::Map(entries) => entries
             .into_iter()
@@ -131,10 +146,7 @@ fn parse_block(
             break;
         }
         if line_indent > indent {
-            return Err(
-                crate::StrErr::from("unexpected indentation in the front matter")
-                    .at_line(line_number),
-            );
+            return Err(unexpected_indentation(line_number));
         }
         let Some((key, rest)) = text.split_once(':') else {
             return Err(crate::StrErr::from("a front matter line has no ':'").at_line(line_number));
@@ -144,22 +156,49 @@ fn parse_block(
         let rest = rest.trim();
         let value = if rest.is_empty() {
             match lines.get(*at) {
+                Some(&(_, next_indent, next))
+                    if next_indent >= indent && is_sequence_item(next) =>
+                {
+                    skip_value_lines(lines, at, indent);
+                    Value::Sequence
+                }
                 Some(&(_, next_indent, _)) if next_indent > indent => {
                     parse_block(lines, at, next_indent, depth + 1)?
                 }
                 _ => Value::Scalar(String::new()),
             }
-        } else if rest.starts_with('{') {
-            parse_flow(rest).unwrap_or(Value::Scalar(rest.to_owned()))
         } else {
-            Value::Scalar(unquote(rest))
+            let value = if rest.starts_with(['{', '[']) {
+                parse_flow(rest).unwrap_or(Value::Scalar(rest.to_owned()))
+            } else {
+                Value::Scalar(unquote(rest))
+            };
+            skip_value_lines(lines, at, indent);
+            value
         };
-        entries.push((key, value));
-        if entries.len() > MAX_ENTRIES {
+        let Some(existing) = entry(&mut entries, key) else {
             return Err("the front matter has too many entries".into());
-        }
+        };
+        *existing = value;
     }
     Ok(Value::Map(entries))
+}
+
+fn unexpected_indentation(line_number: usize) -> crate::StrErr {
+    crate::StrErr::from("unexpected indentation in the front matter").at_line(line_number)
+}
+
+fn is_sequence_item(text: &str) -> bool {
+    text == "-" || text.starts_with("- ")
+}
+
+fn skip_value_lines(lines: &[(usize, usize, &str)], at: &mut usize, indent: usize) {
+    while let Some(&(_, line_indent, text)) = lines.get(*at) {
+        if line_indent < indent || (line_indent == indent && !is_sequence_item(text)) {
+            break;
+        }
+        *at += 1;
+    }
 }
 
 /// Parses one flow value, the form of an `init` directive.
@@ -200,6 +239,7 @@ impl Flow<'_> {
         self.skip_space();
         match self.peek()? {
             '{' => self.mapping(depth),
+            '[' => self.sequence(depth),
             '\'' | '"' => Some(Value::Scalar(self.quoted()?)),
             _ => {
                 let start = self.at;
@@ -219,57 +259,108 @@ impl Flow<'_> {
     }
 
     fn mapping(&mut self, depth: usize) -> Option<Value> {
-        self.bump();
         let mut entries: Vec<(String, Value)> = Vec::new();
-        loop {
-            self.skip_space();
-            if self.peek()? == '}' {
-                self.bump();
-                return Some(Value::Map(entries));
-            }
-            let key = match self.peek()? {
-                '\'' | '"' => self.quoted()?,
+        self.items('}', |flow| {
+            let key = match flow.peek()? {
+                '\'' | '"' => flow.quoted()?,
                 _ => {
-                    let start = self.at;
-                    while let Some(c) = self.peek() {
-                        if c == ':' || matches!(c, ',' | '}') {
+                    let start = flow.at;
+                    while let Some(c) = flow.peek() {
+                        if matches!(c, ':' | ',' | '}') {
                             break;
                         }
-                        self.bump();
+                        flow.bump();
                     }
-                    self.text.get(start..self.at)?.trim().to_owned()
+                    flow.text.get(start..flow.at)?.trim().to_owned()
                 }
             };
+            flow.skip_space();
+            if flow.peek()? != ':' {
+                return None;
+            }
+            flow.bump();
+            let value = flow.value(depth + 1)?;
+            *entry(&mut entries, key)? = value;
+            Some(())
+        })?;
+        Some(Value::Map(entries))
+    }
+
+    fn sequence(&mut self, depth: usize) -> Option<Value> {
+        self.items(']', |flow| flow.value(depth + 1).map(drop))?;
+        Some(Value::Sequence)
+    }
+
+    fn items(&mut self, close: char, mut item: impl FnMut(&mut Self) -> Option<()>) -> Option<()> {
+        self.bump();
+        loop {
             self.skip_space();
-            if self.peek()? != ':' {
-                return None;
+            if self.peek()? == close {
+                self.bump();
+                return Some(());
             }
-            self.bump();
-            entries.push((key, self.value(depth + 1)?));
-            if entries.len() > MAX_ENTRIES {
-                return None;
-            }
+            item(self)?;
             self.skip_space();
             match self.peek()? {
                 ',' => {
                     self.bump();
                 }
-                '}' => {}
+                c if c == close => {}
                 _ => return None,
             }
         }
     }
 
+    /// Reads a quoted scalar. A double-quoted scalar takes the escapes of
+    /// JSON, and a single-quoted scalar writes its quote as `''`, as in YAML.
     fn quoted(&mut self) -> Option<String> {
         let quote = self.bump()?;
         let mut out = String::new();
         loop {
-            let c = self.bump()?;
-            if c == quote {
-                return Some(out);
+            match self.bump()? {
+                '\'' if quote == '\'' && self.peek() == Some('\'') => {
+                    self.bump();
+                    out.push('\'');
+                }
+                c if c == quote => return Some(out),
+                '\\' if quote == '"' => out.push(self.escape()?),
+                c => out.push(c),
             }
-            out.push(c);
         }
+    }
+
+    fn escape(&mut self) -> Option<char> {
+        Some(match self.bump()? {
+            'b' => '\u{8}',
+            'f' => '\u{c}',
+            'n' => '\n',
+            'r' => '\r',
+            't' => '\t',
+            'u' => {
+                let first = self.code_unit()?;
+                let second = if (0xD800..0xDC00).contains(&first) {
+                    if self.bump()? != '\\' || self.bump()? != 'u' {
+                        return None;
+                    }
+                    Some(self.code_unit()?)
+                } else {
+                    None
+                };
+                char::decode_utf16([first].into_iter().chain(second))
+                    .next()?
+                    .ok()?
+            }
+            other => other,
+        })
+    }
+
+    fn code_unit(&mut self) -> Option<u16> {
+        let hex = self.text.get(self.at..self.at + 4)?;
+        if !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return None;
+        }
+        self.at += 4;
+        u16::from_str_radix(hex, 16).ok()
     }
 }
 
