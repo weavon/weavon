@@ -144,10 +144,18 @@ impl<'d> Layout<'d, '_> {
                 if let Some(d) = span_dir {
                     self.dir_stack.push(d);
                 }
+                let boxed = source.filter(BlockFormat::boxed);
                 let result = self.tagged("P", |layout| {
                     let mut pieces = Vec::new();
                     layout.inlines(inlines, &style, 0, &mut pieces)?;
-                    layout.paragraph(&pieces, x, w, size, lh, align, gap)
+                    if let Some(format) = &boxed {
+                        layout.open_box(format, x, w, lh)?;
+                    }
+                    layout.paragraph(&pieces, x, w, size, lh, align, gap)?;
+                    if let Some(format) = &boxed {
+                        layout.close_box(format);
+                    }
+                    Ok(())
                 });
                 self.drawn_para_format = None;
                 if span_dir.is_some() {

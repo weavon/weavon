@@ -5,10 +5,10 @@ use weavon_scene::{
     Align, Baseline, Color, ColorRef, Column, ColumnLayout, Columns, Direction, Indent, Length,
     LineFraction, LineHundredths, LineSpacing, NonEmpty, Orientation, OutlineLevel, PageMargins,
     PageNumbering, PageSetup, PageSize, ParaFormat, PositiveLength, RunFormat, SectionStart,
-    SignedLength, Space, Strike, Underline, UnderlineStyle, VerticalAlign, WordSection,
+    Shading, SignedLength, Space, Strike, Underline, UnderlineStyle, VerticalAlign, WordSection,
 };
 
-use super::table::TableProps;
+use super::table::{self, BOTTOM, END, START, Sides, TOP, TableProps};
 use crate::ns::DocxNs;
 use crate::xml::{CompactDoc, ElemRef};
 
@@ -30,6 +30,8 @@ pub(super) struct ParaProps {
     page_break_before: Option<bool>,
     widow_control: Option<bool>,
     outline_level: Option<Option<OutlineLevel>>,
+    borders: Sides,
+    shading: Option<Option<Shading>>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -104,8 +106,10 @@ impl ParaProps {
             keep_lines,
             page_break_before,
             widow_control,
-            outline_level
+            outline_level,
+            shading
         );
+        table::over_sides(&mut self.borders, &top.borders);
     }
 
     pub(super) fn format(&self) -> ParaFormat {
@@ -130,11 +134,16 @@ impl ParaProps {
             keep_lines,
             page_break_before,
             widow_control,
-            outline_level
+            outline_level,
+            shading
         );
         if self.rtl == Some(true) {
             f.direction = Direction::Rtl;
         }
+        let side = |at: usize| self.borders[at].flatten();
+        let borders = &mut f.borders;
+        (borders.top, borders.start) = (side(TOP), side(START));
+        (borders.bottom, borders.end) = (side(BOTTOM), side(END));
         f
     }
 
@@ -158,6 +167,8 @@ impl ParaProps {
                     };
                 }
                 "jc" => p.align = w("val").map(align),
+                "pBdr" => p.borders = table::sides(ns, child),
+                "shd" => p.shading = Some(table::shading(ns, child)),
                 "contextualSpacing" => p.contextual_spacing = Some(on(ns, child)),
                 "bidi" => p.rtl = Some(on(ns, child)),
                 "keepNext" => p.keep_next = Some(on(ns, child)),

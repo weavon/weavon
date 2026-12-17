@@ -355,6 +355,12 @@ enum FrameKind {
         pad_y: f64,
         radius: f64,
     },
+    /// The fill and the side lines of a Word paragraph. The paragraph draws
+    /// its top and bottom lines.
+    Word {
+        fill: Option<Rgb>,
+        edges: [Option<Edge>; 4],
+    },
 }
 
 impl FrameKind {
@@ -364,6 +370,7 @@ impl FrameKind {
             FrameKind::Callout { .. } => 8.0,
             FrameKind::Code { .. } => 6.0,
             FrameKind::Box { pad_y, .. } => pad_y,
+            FrameKind::Word { .. } => 0.0,
         }
     }
 }

@@ -170,6 +170,11 @@ pub(super) struct BlockFormat {
     pub(super) italic: bool,
     pub(super) break_after: bool,
     pub(super) keep_next: bool,
+    /// The fill of the paragraph (`w:shd`).
+    pub(super) fill: Option<Rgb>,
+    /// The borders of the paragraph (`w:pBdr`), in the order of
+    /// [`SourceCell::edges`].
+    pub(super) edges: [Option<Edge>; 4],
 }
 
 impl BlockFormat {
@@ -181,6 +186,11 @@ impl BlockFormat {
         (self.size, self.line_height(), x + start, width)
     }
 
+    /// The paragraph has a fill or a border.
+    pub(super) fn boxed(&self) -> bool {
+        self.fill.is_some() || self.edges.iter().any(Option::is_some)
+    }
+
     pub(super) fn line_height(&self) -> f64 {
         match self.line {
             LineRule::Multiple(lines) => self.single * lines,
@@ -190,12 +200,22 @@ impl BlockFormat {
     }
 }
 
-/// A border line of a Word table cell.
+/// A border line of a Word table cell or paragraph.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct Edge {
     /// The width in points.
     pub(super) width: f64,
     pub(super) color: Rgb,
+    /// The space between the line and the text of a paragraph, in points.
+    pub(super) space: f64,
+}
+
+fn edge(border: Option<Border>) -> Option<Edge> {
+    border.map(|border| Edge {
+        width: points(border.width).max(0.25),
+        color: rgb(border.color).unwrap_or_default(),
+        space: points(border.space),
+    })
 }
 
 /// The fill and the borders of a Word table cell. The borders are at the
@@ -233,12 +253,6 @@ impl SourceTable {
         if table_shape(tree) != shape {
             return None;
         }
-        let edge = |border: Option<Border>| {
-            border.map(|border| Edge {
-                width: points(border.width).max(0.25),
-                color: rgb(border.color).unwrap_or_default(),
-            })
-        };
         let cell = |row: usize, col: u32| {
             let word = scene.cell_source(source, PandocCell::new(row as u32, col))?;
             let format = &table.cells().get(word as usize)?.format;
@@ -290,7 +304,7 @@ impl SourceTable {
 /// The source of a block, or of the table of a `Block::Table`.
 #[derive(Debug)]
 enum Source {
-    Block(BlockFormat),
+    Block(Box<BlockFormat>),
     Table(SourceTable),
 }
 
@@ -365,7 +379,7 @@ impl SourceLayout {
                         {
                             first_para = Some(format);
                         }
-                        Source::Block(format)
+                        Source::Block(Box::new(format))
                     }),
             };
             if let Some(source) = source {
@@ -721,6 +735,7 @@ fn block_format(scene: &SceneDoc, para: &Paragraph) -> (BlockFormat, bool) {
         .any(page_break);
     let break_after = last_text.is_some_and(|at| para.runs.iter().skip(at + 1).any(page_break));
     let start = indent(p.start, size).max(0.0);
+    let b = p.borders;
     let format = BlockFormat {
         before: space(p.space_before, single),
         after: space(p.space_after, single),
@@ -737,6 +752,8 @@ fn block_format(scene: &SceneDoc, para: &Paragraph) -> (BlockFormat, bool) {
         italic: first_text_format.italic && text_formats().all(|f| f.italic),
         break_after,
         keep_next: p.keep_next,
+        fill: p.shading.and_then(|shading| rgb(shading.fill)),
+        edges: [b.top, b.end, b.bottom, b.start].map(edge),
     };
     (format, p.page_break_before || break_before)
 }
