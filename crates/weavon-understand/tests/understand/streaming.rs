@@ -7,7 +7,7 @@ use weavon_understand::{
     AnalysisMode, BlockKind, UnderstandOptions, understand_page, understand_pages,
 };
 
-use crate::common::{SERIF, block_text, context, lines, page, text, texts, understand};
+use crate::common::{SERIF, block_text, context, lines, page, summary_of, text, texts, understand};
 
 fn report_page(number: u32) -> Page {
     let mut page = page(number);
@@ -155,4 +155,30 @@ fn a_cancel_after_the_last_page_gives_no_result() {
     let result = understand_pages(stream, None, &UnderstandOptions::default(), &context);
 
     assert_eq!(result.err(), Some(Error::Cancelled));
+}
+
+#[test]
+fn the_analysis_identity_follows_the_summary_and_the_options() {
+    let summary = summary_of((1..=4).map(report_page));
+    let page = report_page(2);
+    let with = |summary, options: &UnderstandOptions| {
+        understand_page(&page, summary, options, &context())
+            .unwrap()
+            .analysis
+    };
+    let defaults = UnderstandOptions::default();
+    let mut kept = UnderstandOptions::default();
+    kept.keep_headers_footers = true;
+
+    let document = with(Some(&summary), &defaults);
+
+    assert_eq!(document.segmentation_version, "understand-1");
+    assert_eq!(document, with(Some(&summary), &defaults));
+    assert_ne!(document, with(None, &defaults));
+    assert_ne!(document, with(Some(&summary), &kept));
+    assert_ne!(
+        document,
+        with(Some(&summary_of((1..=5).map(report_page))), &defaults)
+    );
+    assert_eq!(understand(&page, None).display_size, (612.0, 792.0));
 }

@@ -103,7 +103,7 @@ fn beside_body(piece: &[TextRun<'_>], body: &[TextRun<'_>], context: &Context) -
     Ok(false)
 }
 
-fn band_ratio(ratio: f32) -> f32 {
+pub(crate) fn band_ratio(ratio: f32) -> f32 {
     if ratio.is_nan() {
         0.0
     } else {

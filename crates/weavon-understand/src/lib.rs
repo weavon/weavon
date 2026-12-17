@@ -74,6 +74,7 @@ mod tables;
 mod tests;
 
 use weavon_ast::{Attr, Block, Pandoc};
+use weavon_core::revision::{AnalysisId, Sha256Digest};
 use weavon_core::{Context, Result};
 use weavon_pages::{DocumentSummary, Page, PageNumber, Rect, SummaryLimits, WritingDirection};
 
@@ -85,6 +86,7 @@ use crate::runs::TextRun;
 use crate::tables::CellBudget;
 
 const FALLBACK_BODY_SIZE: f32 = 10.0;
+const SEGMENTATION_VERSION: &str = "understand-1";
 const MAX_LIST_DEPTH: usize = 16;
 
 /// The settings of an analysis.
@@ -197,8 +199,17 @@ pub struct PositionedBlock {
 pub struct PageUnderstanding {
     /// The page.
     pub page: PageNumber,
+    /// The width and the height of the shown page, the space of each
+    /// [`BlockSource::bbox`].
+    pub display_size: (f32, f32),
     /// Which facts guided the analysis.
     pub mode: AnalysisMode,
+    /// The analysis that numbered the blocks. Its `segmentation_version`
+    /// names the version of this crate's block division, and its
+    /// fingerprint covers the summary, the options and the limits of the
+    /// context. Two analyses of the same page with the same identity give
+    /// the same blocks.
+    pub analysis: AnalysisId,
     /// The size of body text that the analysis compared headings with. It
     /// is the size of the summary, or else the most frequent size of the
     /// page. It is `None` when neither has text.
@@ -268,7 +279,8 @@ fn analyse_page(
     budget: &mut CellBudget,
 ) -> Result<PageUnderstanding> {
     context.check_deadline()?;
-    let (_, height) = page.boxes.display_size();
+    let display_size = page.boxes.display_size();
+    let (_, height) = display_size;
     let split = margins::split(runs::text_runs(page), height, summary, options, context)?;
     let upright: Vec<_> = split.body.into_iter().filter(|run| run.upright).collect();
     let body_font_size = summary
@@ -336,10 +348,37 @@ fn analyse_page(
     context.check_deadline()?;
     Ok(PageUnderstanding {
         page: page.number,
+        display_size,
         mode: AnalysisMode::of(summary),
+        analysis: analysis_id(summary, options, context),
         body_font_size,
         blocks,
     })
+}
+
+fn analysis_id(
+    summary: Option<&DocumentSummary>,
+    options: &UnderstandOptions,
+    context: &Context,
+) -> AnalysisId {
+    let mut settings = b"weavon-understand settings 1".to_vec();
+    settings.push(match AnalysisMode::of(summary) {
+        AnalysisMode::DocumentWide => 0,
+        AnalysisMode::PriorPages => 1,
+        AnalysisMode::PageLocal => 2,
+    });
+    let numbers = [
+        summary.map_or(0, DocumentSummary::fingerprint),
+        u64::from(options.keep_headers_footers),
+        u64::from(margins::band_ratio(options.header_band_ratio).to_bits()),
+        u64::from(margins::band_ratio(options.footer_band_ratio).to_bits()),
+        context.limits.max_table_cells as u64,
+        context.limits.max_nesting_depth as u64,
+    ];
+    for number in numbers {
+        settings.extend_from_slice(&number.to_le_bytes());
+    }
+    AnalysisId::new(SEGMENTATION_VERSION).with_fingerprint(Sha256Digest::of(&settings))
 }
 
 fn flow_drafts(
