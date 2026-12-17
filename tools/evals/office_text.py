@@ -1,11 +1,3 @@
-"""Text edits of the Office edit gate: replace text across run boundaries and set a cell.
-
-The target phrase of each replace case is split across two to four runs with
-different formatting, sometimes with proofing or bookmark marks between the
-runs. Some cases put the same phrase, in one run, in a second paragraph. The
-edit names one paragraph, shape or cell, so that second copy must not change.
-"""
-
 from __future__ import annotations
 
 import re
@@ -63,7 +55,6 @@ def sentence(pick: Picker, tag: str) -> str:
 
 
 def replace_in_runs(fragment: str, tag: str, old: str, new: str) -> str:
-    """Replace `old` in the text of the `tag` elements of `fragment`; the first run of the phrase gets `new`."""
     pattern = re.compile(rf"<{tag}(?:\s[^>]*)?>(.*?)</{tag}>", re.S)
     matches = list(pattern.finditer(fragment))
     values = [unescape(match.group(1)) for match in matches]
@@ -94,11 +85,10 @@ def splice(document: str, span: tuple[int, int], tag: str, old: str, new: str) -
     return document[:start] + replace_in_runs(document[start:end], tag, old, new) + document[end:]
 
 
-def expected_paragraphs(before: list[o.Paragraph], changed: dict[str, str], inserted: dict[int, str]) -> list[o.Paragraph]:
-    """`inserted` maps an index of the result list to the text of a new paragraph."""
+def expected_paragraphs(before: list[o.Paragraph], changed: dict[str, str], inserted_at: dict[int, str]) -> list[o.Paragraph]:
     result = [o.Paragraph(p.locator, changed.get(p.locator or "", p.text)) for p in before]
-    for index in sorted(inserted):
-        result.insert(index, o.Paragraph(None, inserted[index]))
+    for index in sorted(inserted_at):
+        result.insert(index, o.Paragraph(None, inserted_at[index]))
     return result
 
 
@@ -149,7 +139,7 @@ def build_docx_replace(pick: Picker) -> Built:
     if place == "header":
         header, body = target_xml + others[0], "".join(others[1:])
     elif place == "table":
-        cells = [[(ids[count + 1], "Item"), (ids[count + 2], "Note")], [(ids[count + 3], "Row 1"), (ids[0], "")]]
+        cells = [[o.Paragraph(ids[count + 1], "Item"), o.Paragraph(ids[count + 2], "Note")], [o.Paragraph(ids[count + 3], "Row 1"), o.Paragraph(ids[0], "")]]
         table = o.w_table(cells).replace(o.w_paragraph(ids[0], o.w_run("")), target_xml)
         body = "".join(others[:target]) + table + "".join(others[target:])
     else:
@@ -257,7 +247,6 @@ def check_pptx_shapes(case, inputs: tuple[bytes, ...], output: bytes) -> list[st
 
 
 def numbers_sheet(pick: Picker, rows: int, strings: list[str]) -> tuple[str, dict[str, o.Cell]]:
-    """A table with a header row and `rows` data rows; strings go to the shared string list."""
     cells: dict[str, o.Cell] = {}
     xml_rows = []
     header = ("Item", "Q1", "Q2", "Q3")
@@ -423,7 +412,6 @@ REFERENCE = re.compile(r"(?<![A-Za-z_])(\$?)([A-Z]{1,3})(\$?)(\d+)(?![\d(])")
 
 
 def shift_formula(formula: str, at: int) -> str:
-    """Move each reference to row `at` or below one row down, as an inserted row does."""
     return REFERENCE.sub(lambda m: f"{m[1]}{m[2]}{m[3]}{int(m[4]) + (int(m[4]) >= at)}", formula)
 
 

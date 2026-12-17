@@ -10,8 +10,8 @@ A case passes when the output gives the expected pages, each kept page keeps
 its content stream bytes (after decoding), a tagged input keeps its
 structure tree, and an incremental edit keeps the input as a byte prefix and
 changes no object outside the address. A redact case passes only when no
-redacted term is recoverable: not from the bytes, a decoded stream, a string
-of any revision, or the text of a page.
+redacted term is recoverable from the bytes, a decoded stream, a string of
+any revision, or the text of a page.
 
 usage: pdf_edit_corpus.py generate CORPUS
        pdf_edit_corpus.py reference CORPUS OUTPUTS
@@ -24,6 +24,7 @@ usage: pdf_edit_corpus.py generate CORPUS
 from __future__ import annotations
 
 import sys
+import zlib
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -72,8 +73,6 @@ class Field:
 
 @dataclass
 class Draft:
-    """A synthetic document before it is written: lines of text for each page, and the extras of the case."""
-
     producer: Producer
     pages: list[list[str]]
     fields: tuple[Field, ...] = ()
@@ -484,7 +483,6 @@ def widget_faults(document: ps.Document, pages: list[Ref]) -> list[str]:
 
 
 def content_text(document: ps.Document, data: bytes) -> list[str]:
-    """The shown text of a stream read as page content, so a term split across kerned TJ pieces joins up."""
     try:
         return [" ".join(ps.resources_text(document, data, None).split())]
     except (ps.PdfError, ValueError, IndexError):
@@ -492,7 +490,6 @@ def content_text(document: ps.Document, data: bytes) -> list[str]:
 
 
 def verify_redaction(data: bytes, terms: list[str]) -> list[str]:
-    """Each place a redacted term is still recoverable; an empty list means none is."""
     faults = []
     lowered = data.lower()
     for term in terms:
@@ -508,7 +505,7 @@ def verify_redaction(data: bytes, terms: list[str]) -> list[str]:
         if isinstance(value, Stream) and value.dict.get("Subtype") != "Image":
             try:
                 decoded = ps.decode(value)
-            except Exception as error:  # A stream that does not decode can hide a term, so the check cannot pass.
+            except (ps.PdfError, zlib.error, ValueError) as error:
                 faults.append(f"inconclusive: object {number} at byte {offset} does not decode ({error})")
                 continue
             texts.append(decoded.decode("latin-1"))

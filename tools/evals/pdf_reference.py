@@ -1,11 +1,3 @@
-"""Reference edits of the PDF edit gate.
-
-The gate runs these edits on its own inputs to prove that each case can
-pass. Page operations that change one object write an incremental update;
-extract, merge, flatten, optimize and redact write a new file that keeps
-only the objects that the catalog and the document information reach.
-"""
-
 from __future__ import annotations
 
 import re
@@ -45,8 +37,7 @@ def roots(document: ps.Document) -> dict:
     return {key: document.trailer[key] for key in ("Root", "Info") if isinstance(document.trailer.get(key), Ref)}
 
 
-def rewrite(document: ps.Document, objects: dict[int, object]) -> bytes:
-    """Write a new file with the objects that the catalog and the document information reach."""
+def write_reachable(document: ps.Document, objects: dict[int, object]) -> bytes:
     trailer = roots(document)
     seen: set[int] = set()
     stack = [ref.num for ref in trailer.values()]
@@ -137,7 +128,6 @@ def stamp(inputs: tuple[bytes, ...], params: dict) -> bytes:
 
 
 def prune_structure(document: ps.Document, objects: dict[int, object], catalog: dict, kept: set[int]) -> None:
-    """Drop the structure elements of removed pages and their parent tree entries."""
     tree_ref = catalog.get("StructTreeRoot")
     if not isinstance(tree_ref, Ref):
         return
@@ -172,7 +162,7 @@ def extract(inputs: tuple[bytes, ...], params: dict) -> bytes:
     catalog = dict(document.root())
     objects[catalog["Pages"].num] = {**document.get(catalog["Pages"]), "Kids": keep, "Count": len(keep)}
     prune_structure(document, objects, catalog, {ref.num for ref in keep})
-    return rewrite(document, objects)
+    return write_reachable(document, objects)
 
 
 def merge(inputs: tuple[bytes, ...], params: dict) -> bytes:
@@ -203,7 +193,7 @@ def merge(inputs: tuple[bytes, ...], params: dict) -> bytes:
         tree["ParentTree"] = {"Nums": first.get(tree["ParentTree"])["Nums"] + shifted}
         tree["ParentTreeNextKey"] = shift + extra.get("ParentTreeNextKey", len(second_pages))
         objects[tree_ref.num] = tree
-    return rewrite(first, objects)
+    return write_reachable(first, objects)
 
 
 def flatten(inputs: tuple[bytes, ...], params: dict) -> bytes:
@@ -236,7 +226,7 @@ def flatten(inputs: tuple[bytes, ...], params: dict) -> bytes:
     catalog = dict(document.root())
     catalog.pop("AcroForm", None)
     objects[catalog_number] = catalog
-    return rewrite(document, objects)
+    return write_reachable(document, objects)
 
 
 def optimize(inputs: tuple[bytes, ...], params: dict) -> bytes:
@@ -276,7 +266,6 @@ def scrub_value(value: object, terms: list[str]) -> object:
 
 
 def scrub_content(data: bytes, terms: list[str]) -> bytes:
-    """Remove the terms from the text of each text operator; a kerned TJ array becomes one Tj string."""
     tokens = ps.content_tokens(data)
     for index, token in enumerate(tokens):
         operand = tokens[index - 1] if index else None
@@ -307,4 +296,4 @@ def redact(inputs: tuple[bytes, ...], params: dict) -> bytes:
             objects[number] = Stream(header, data)
         else:
             objects[number] = scrub_value(value, terms)
-    return rewrite(document, objects)
+    return write_reachable(document, objects)

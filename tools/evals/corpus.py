@@ -29,8 +29,6 @@ SCHEMA_VERSION = 1
 
 
 class Picker:
-    """Deterministic choices keyed by a case id and a tag."""
-
     def __init__(self, key: str) -> None:
         self.key = key
 
@@ -165,7 +163,7 @@ def verify_case(gate: Gate, case: Case, output: bytes | None) -> list[str]:
         return ["no output"]
     try:
         return gate.op(case.op).check(case, case.inputs, output)
-    except Exception as error:  # The output comes from the editor under test, so any parse error is a fault.
+    except Exception as error:
         return [f"the checker could not read the output: {type(error).__name__}: {error}"]
 
 

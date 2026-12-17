@@ -1,12 +1,3 @@
-"""Build and read the OOXML packages of the Office edit gate.
-
-A package is an ordered mapping from part name to part bytes. The writer
-stores each part with no compression and a fixed time stamp, so one set of
-parts always gives the same file bytes. The readers give the locators that
-the gate checks: `w14:paraId` of a Word paragraph, the slide id and shape id
-of a slide, and the address of a spreadsheet cell.
-"""
-
 from __future__ import annotations
 
 import io
@@ -81,7 +72,6 @@ def read_package(data: bytes) -> Parts:
 
 
 def package_faults(data: bytes) -> list[str]:
-    """Faults of the repository OOXML checker, tools/check_ooxml_package.py."""
     try:
         package = zipfile.ZipFile(io.BytesIO(data))
     except zipfile.BadZipFile as error:
@@ -186,7 +176,7 @@ def xlsx_sheets(parts: Parts) -> dict[str, str]:
 
 
 def string_item_text(item: ElementTree.Element) -> str:
-    """The text of a shared or inline string: its `t` child, or the `t` of each run, never a phonetic run."""
+    """The text of a shared or inline string is its `t` child or the `t` of each run, never of a phonetic run (`rPh`)."""
     direct = item.find(q(S, "t"))
     if direct is not None:
         return direct.text or ""
@@ -253,7 +243,6 @@ def column_index(letters: str) -> int:
 
 
 def range_values(cells: dict[str, Cell], reference: str) -> list[str]:
-    """The values of a range such as `Sheet1!$B$2:$B$6`, in row-major order."""
     area = reference.rsplit("!", 1)[-1]
     first, _, last = area.partition(":")
     first_column, first_row = split_address(first)
@@ -285,7 +274,6 @@ def content_types(defaults: dict[str, str], overrides: dict[str, str]) -> bytes:
 
 
 def rels(entries: list[tuple[str, str, str]]) -> bytes:
-    """Each entry is (id, type, target); a short type is below the officeDocument relationship namespace."""
     body = "".join(
         f'<Relationship Id="{rid}" Type="{kind if "://" in kind else REL_TYPE + kind}" Target="{target}"/>'
         for rid, kind, target in entries
@@ -336,7 +324,6 @@ WORD_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml."
 
 
 def docx_package(title: str, body: str, header: str | None = None) -> Parts:
-    """A Word package. `body` is the content of `w:body` before `w:sectPr`."""
     overrides = {
         "word/document.xml": WORD_TYPE + "document.main+xml",
         "word/styles.xml": WORD_TYPE + "styles+xml",
@@ -380,12 +367,11 @@ def w_paragraph(para_id: str, inner: str, style: str | None = None) -> str:
     return f'<w:p w14:paraId="{para_id}" w14:textId="77777777">{props}{inner}</w:p>'
 
 
-def w_table(rows: list[list[tuple[str, str]]]) -> str:
-    """A table; each cell is (paraId, text)."""
+def w_table(rows: list[list[Paragraph]]) -> str:
     columns = len(rows[0])
     grid = "".join('<w:gridCol w:w="2000"/>' for _ in range(columns))
     body = "".join(
-        "<w:tr>" + "".join(f'<w:tc><w:tcPr><w:tcW w:w="2000" w:type="dxa"/></w:tcPr>{w_paragraph(pid, w_run(value))}</w:tc>' for pid, value in row) + "</w:tr>"
+        "<w:tr>" + "".join(f'<w:tc><w:tcPr><w:tcW w:w="2000" w:type="dxa"/></w:tcPr>{w_paragraph(cell.locator, w_run(cell.text))}</w:tc>' for cell in row) + "</w:tr>"
         for row in rows
     )
     return f'<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/></w:tblPr><w:tblGrid>{grid}</w:tblGrid>{body}</w:tbl>'
@@ -421,7 +407,6 @@ P_ROOT = f'xmlns:a="{A}" xmlns:r="{R}" xmlns:p="{P}"'
 
 
 def p_shape(shape_id: int, name: str, paragraphs: list[str], y: int) -> str:
-    """A text box; each paragraph is the inner XML of `a:p`."""
     body = "".join(f"<a:p>{inner}</a:p>" for inner in paragraphs)
     return (
         f'<p:sp><p:nvSpPr><p:cNvPr id="{shape_id}" name={attr(name)}/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr>'
@@ -505,7 +490,6 @@ def sheet_xml(rows: str) -> bytes:
 
 
 def shared_strings_xml(items: list[str]) -> bytes:
-    """Each item is the inner XML of `si`."""
     body = "".join(f"<si>{item}</si>" for item in items)
     return f'{DECLARATION}<sst xmlns="{S}" count="{len(items)}" uniqueCount="{len(items)}">{body}</sst>'.encode()
 
@@ -537,8 +521,7 @@ def xlsx_package(title: str, sheets: list[tuple[str, bytes]], strings: list[str]
     return parts
 
 
-def untouched_faults(before: Parts, after: Parts, touched: list[str], added: list[str]) -> list[str]:
-    """Each part outside `touched` keeps its bytes; each new part starts with a prefix of `added`."""
+def untouched_faults(before: Parts, after: Parts, touched: list[str], added_prefixes: list[str]) -> list[str]:
     faults = []
     for name, data in before.items():
         if name in touched:
@@ -548,6 +531,6 @@ def untouched_faults(before: Parts, after: Parts, touched: list[str], added: lis
         elif after[name] != data:
             faults.append(f"{name}: an untouched part changed")
     for name in after:
-        if name not in before and not any(name.startswith(prefix) for prefix in added):
-            faults.append(f"{name}: a new part outside {added or 'the allowed parts'}")
+        if name not in before and not any(name.startswith(prefix) for prefix in added_prefixes):
+            faults.append(f"{name}: a new part outside {added_prefixes or 'the allowed parts'}")
     return faults

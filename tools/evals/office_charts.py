@@ -1,9 +1,9 @@
-"""Chart edits of the Office edit gate (claim M39): add an editable chart to a slide or a sheet.
+"""Chart edits of the Office edit gate (claim M39) add an editable chart to a slide or a sheet.
 
 A chart is editable when Office can open its data. Each series takes its
 values through a `c:numRef` formula, and the formula resolves to cells that
-hold the cached values: cells of the embedded workbook of a PPTX chart
-(`c:externalData`), or cells of the host workbook of an XLSX chart.
+hold the cached values. For a PPTX chart, the cells are in the embedded
+workbook (`c:externalData`). For an XLSX chart, they are in the host workbook.
 """
 
 from __future__ import annotations
@@ -249,7 +249,6 @@ def apply_xlsx_chart(inputs: tuple[bytes, ...], params: dict) -> bytes:
 
 
 def charts_of(parts: o.Parts, host: str) -> list[str]:
-    """Chart parts that a graphic frame of `host` shows, through a drawing part for a sheet."""
     tree, rels = o.xml(parts[host]), o.relationships(parts, host)
     found = [rels[node.get(o.q(o.R, "id"), "")].target for node in tree.iter(o.q(o.C, "chart"))]
     for drawing in tree.iter(o.q(o.S, "drawing")):
@@ -257,8 +256,7 @@ def charts_of(parts: o.Parts, host: str) -> list[str]:
     return found
 
 
-def points(source: ElementTree.Element | None) -> tuple[str | None, list[str]]:
-    """The formula and the cached values of a data source (`c:cat`, `c:val`, `c:tx`, `c:xVal`, `c:yVal`)."""
+def formula_and_cache(source: ElementTree.Element | None) -> tuple[str | None, list[str]]:
     if source is None:
         return None, []
     formula = source.findtext(f".//{o.q(o.C, 'f')}")
@@ -276,7 +274,6 @@ def same_values(got: list[str], want: list[str], numeric: bool) -> bool:
 
 
 def source_cells(parts: o.Parts, chart: str, formula: str, host_parts: o.Parts) -> list[str]:
-    """The cell values behind a chart formula, from the embedded workbook or from the host workbook."""
     sheet_name = formula.rsplit("!", 1)[0].strip("'")
     link = o.xml(parts[chart]).find(o.q(o.C, "externalData"))
     if link is not None:
@@ -305,7 +302,7 @@ def chart_faults(parts: o.Parts, chart: str, spec: dict) -> list[str]:
             ("values", node.find(o.q(o.C, "yVal" if scatter else "val")), want["values"], True),
         )
         for label, source, expected, numeric in checks:
-            formula, cached = points(source)
+            formula, cached = formula_and_cache(source)
             if not same_values(cached, expected, numeric):
                 faults.append(f"{chart}: series {index} {label} {cached}, expected {expected}")
             elif formula is None:

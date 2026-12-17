@@ -190,8 +190,7 @@ def number(value: float | None, pattern: str) -> str:
     return "not run" if value is None else format(value, pattern)
 
 
-def table(report: dict) -> str:
-    """The comparison table of the proof page."""
+def markdown_table(report: dict) -> str:
     lines = [
         "| Model | Tasks done with Weavon | Median calls, Weavon | Median calls, baseline | Tokens, Weavon | Tokens, baseline | Fewer tokens | First pick of Weavon | M11b |",
         "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |",
@@ -324,8 +323,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.json:
         write_json(args.json, report)
     if args.markdown:
-        write_atomic(args.markdown, table(report).encode())
-    print(table(report), end="")
+        write_atomic(args.markdown, markdown_table(report).encode())
+    print(markdown_table(report), end="")
     return 0 if report["m11b"] == "pass" else 1
 
 

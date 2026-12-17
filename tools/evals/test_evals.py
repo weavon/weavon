@@ -1,8 +1,3 @@
-"""Tests of the release checks in tools/evals.
-
-Each check must pass its reference result and fail each planted fault.
-"""
-
 from __future__ import annotations
 
 import contextlib
@@ -391,7 +386,7 @@ class AgentBenchmarkTest(unittest.TestCase):
             score_of(lines)
 
     def test_the_table_has_one_row_for_each_model(self) -> None:
-        table = ae.table(score_of(run_log()))
+        table = ae.markdown_table(score_of(run_log()))
         rows = [[cell.strip() for cell in line.strip("|").split("|")] for line in table.splitlines() if line.startswith("| model-")]
         self.assertEqual([row[0] for row in rows], ["model-a", "model-b", "model-c"])
         _, done, median, baseline_median, tokens, baseline_tokens, fewer, first_pick, verdict = rows[0]

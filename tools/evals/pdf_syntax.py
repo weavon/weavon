@@ -1,12 +1,3 @@
-"""Read and write the PDF files of the PDF edit gate.
-
-The reader scans each `N G obj` definition in file order, so it sees every
-revision of an incrementally updated file, and it opens object streams. The
-latest definition of each object number wins. Text extraction reads the
-string operands of the text operators and follows Form XObjects; a font that
-it cannot decode makes the text unavailable, never empty.
-"""
-
 from __future__ import annotations
 
 import re
@@ -180,7 +171,6 @@ class Lexer:
 
 
 def parse_object(data: bytes, position: int) -> tuple[object, int]:
-    """Parse the value after `N G obj` at `position`; return it and the end of `endobj`."""
     lexer = Lexer(data, position)
     value = lexer.value()
     lexer.skip()
@@ -330,7 +320,6 @@ class Writer:
 
 
 def append_update(original: bytes, changed: dict[int, object], trailer_updates: dict | None = None) -> bytes:
-    """Write an incremental update: the original bytes stay a prefix of the result."""
     document = parse_pdf(original)
     previous = int(re.findall(rb"startxref\s+(\d+)", original)[-1])
     eol = b"\r\n" if b"\r\n" in original[:64] else b"\n"
@@ -492,7 +481,7 @@ def strings_in(value: object, depth: int = 0) -> list[bytes]:
 
 
 def text_forms(raw: bytes) -> list[str]:
-    """The readings of a PDF string: PDFDocEncoding as Latin-1, and UTF-16 when it has a byte order mark."""
+    """A PDF string reads as PDFDocEncoding, here approximated by Latin-1, and also as UTF-16 when it has a byte order mark."""
     forms = [raw.decode("latin-1")]
     if raw[:2] in (b"\xfe\xff", b"\xff\xfe"):
         forms.append(raw.decode("utf-16", "replace"))

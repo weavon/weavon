@@ -1,10 +1,3 @@
-"""Structural edits of the Office edit gate (claim M11f): insert a paragraph, a table row, a slide or a sheet row.
-
-Each untouched node keeps its locator: a paragraph keeps its `w14:paraId`, a
-slide keeps its slide id and part, and a cell below an inserted row moves one
-row down with its formula references moved the same way.
-"""
-
 from __future__ import annotations
 
 import re
@@ -64,7 +57,7 @@ def build_docx_insert_row(pick: Picker) -> Built:
     header = [f"Column {c + 1}" for c in range(columns)]
     grid = [header] + [[f"R{r}C{c + 1}" for c in range(columns)] for r in range(1, rows + 1)]
     cell_ids = iter(ids[before:])
-    table = o.w_table([[(next(cell_ids), value) for value in row] for row in grid])
+    table = o.w_table([[o.Paragraph(next(cell_ids), value) for value in row] for row in grid])
     tail = o.w_paragraph(ids[-1], o.w_run("End of table."))
     after_row = pick.int("after-row", 1, rows + 1)
     new_cells = [f"New {c + 1}" for c in range(columns)]
