@@ -4,15 +4,17 @@ use weavon_core::locator::{BlockNo, FormatFamily, PageNo, Part};
 use weavon_core::{BinaryReader, Context, ReaderOptions};
 
 use super::fill::Tally;
+use super::opc::refuse_strict;
 use super::session::Session;
 use super::types::{
     Budget, EditError, EditErrorKind, EditOptions, EditOutcome, EditResult, FillMode,
-    invalid_value, not_found, unsupported,
+    invalid_value, not_found,
 };
 use crate::pptx::PptxReader;
 
 pub(crate) mod chart;
 mod deck;
+mod new_slide;
 mod slides;
 mod text;
 
@@ -208,7 +210,21 @@ fn apply(bytes: &[u8], edit: &PptxEdit, options: &EditOptions) -> EditResult<Edi
                 slides::check(output, limits, &order)
             })
         }
-        PptxEdit::InsertSlide { .. } => Err(unsupported("A slide insert is not available")),
+        PptxEdit::InsertSlide { to, title, body } => {
+            refuse_strict(&deck.presentation)?;
+            budget.take(title.len() + body.iter().map(String::len).sum::<usize>())?;
+            let order = slides::insert(&mut session, &deck, *to, title, body)?;
+            let mut expected = vec![title.clone()];
+            expected.extend(body.iter().cloned());
+            let change = SlideChange {
+                page: *to,
+                expected,
+            };
+            session.finish(read_deck, bytes, |output, limits| {
+                slides::check(output, limits, &order)?;
+                text::check(output, limits, &[change])
+            })
+        }
         PptxEdit::DeleteSlide { slide } => {
             let order = slides::delete(&mut session, &deck, slide_page(slide)?)?;
             session.finish(read_deck, bytes, |output, limits| {

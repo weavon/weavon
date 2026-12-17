@@ -3,7 +3,8 @@ use weavon_core::revision::EditChange;
 
 use super::pptx::{NOTES1, code, edit, paras, slide_ids};
 use super::{
-    TRANSITIONAL, changed_entries, deck, names, options, page, part, patched, shape, slide_part,
+    TRANSITIONAL, changed_entries, deck, mapping, names, options, page, part, patched, shape,
+    slide_part,
 };
 use crate::edit::{PptxEdit, edit_pptx};
 
@@ -259,7 +260,10 @@ fn insert_slide_fills_the_placeholders_of_the_layout_of_the_slide_before() {
         outcome.receipt().changes.as_slice(),
         [EditChange::Inserted { .. }]
     ));
-    assert_eq!(outcome.receipt().moves.len(), 2);
+    let moves = mapping(&outcome);
+    assert!(moves.contains(&("deck.pptx#p2".into(), "deck.pptx#p3".into())));
+    assert!(moves.contains(&("deck.pptx#p3/b1".into(), "deck.pptx#p4/b1".into())));
+    assert!(!moves.iter().any(|(old, _)| old.starts_with("deck.pptx#p1")));
 }
 
 #[test]

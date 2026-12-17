@@ -67,6 +67,18 @@ impl Deck {
         })
     }
 
+    /// Returns the slide size of `p:sldSz` in EMU, or the size of a 4:3
+    /// slide when the presentation does not give one.
+    pub(super) fn slide_size(&self) -> (u64, u64) {
+        let tree = self.presentation.tree();
+        tree.child(0, Vocab::Presentation, "sldSz")
+            .and_then(|node| {
+                let read = |name| tree.attr(node, name)?.trim().parse::<u64>().ok();
+                Some((read("cx")?, read("cy")?))
+            })
+            .unwrap_or((9_144_000, 6_858_000))
+    }
+
     pub(super) fn slide(&self, page: PageNo) -> EditResult<&SlideRef> {
         usize::try_from(page.get() - 1)
             .ok()

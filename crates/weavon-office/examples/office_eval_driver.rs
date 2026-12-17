@@ -152,7 +152,26 @@ fn run(op: &Op, params: &Value, input: &Path) -> Result<Vec<u8>, Failure> {
             )
         }
         Op::PptxInsertSlide => {
-            return Err("the engine has no operation for this case".to_owned());
+            let to = params["after"]
+                .as_u64()
+                .and_then(|after| u32::try_from(after + 1).ok())
+                .and_then(PageNo::new)
+                .ok_or("no slide position")?;
+            let body = params["body"]
+                .as_array()
+                .ok_or("no body")?
+                .iter()
+                .map(|line| text(line).map(str::to_owned))
+                .collect::<Result<_, _>>()?;
+            edit_pptx(
+                &bytes,
+                &PptxEdit::InsertSlide {
+                    to,
+                    title: param(params, "title")?.to_owned(),
+                    body,
+                },
+                &options,
+            )
         }
     };
     outcome.map(|outcome| outcome.into_bytes()).map_err(fault)
