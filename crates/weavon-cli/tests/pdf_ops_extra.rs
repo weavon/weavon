@@ -247,7 +247,9 @@ fn reorder_moves_tagged_content_in_physical_and_logical_order() {
         assert_eq!(elem.dict().unwrap().get_ref(b"Pg"), Some(page.r));
         let key = page.dict.get_int(b"StructParents").unwrap();
         let pair = nums
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .find(|pair| pair[0].as_int() == Some(key))
             .unwrap();
         assert_eq!(pair[1].as_array().unwrap(), std::slice::from_ref(kid));

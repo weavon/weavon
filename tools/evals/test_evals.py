@@ -218,6 +218,18 @@ class PdfGateTest(unittest.TestCase):
                 output = ps.append_update(rotated, {page.num: changed})
                 self.assertIn(f"/{key}", " ".join(faults_of(PDF, case, output)))
 
+    def test_tagged_pages_cannot_drop_all_marked_content(self) -> None:
+        case = first(PDF_CASES, "redact", lambda c: c.expect["struct_elements"] is not None)
+        document = ps.parse_pdf(reference.redact(case.inputs, case.params))
+        page = document.get(ps.page_refs(document)[0])
+        stream = document.get(page["Contents"])
+        stream.data = stream.data.replace(b"/MCID", b"/Other")
+        tree = document.get(document.root()["StructTreeRoot"])
+        slots = tree["ParentTree"]["Nums"][1]
+        document.get(slots.pop())["K"] = []
+        output = ps.Writer().write(document.objects, reference.roots(document))
+        self.assertIn("MCID", " ".join(faults_of(PDF, case, output)))
+
     def test_a_missing_parent_tree_fails(self) -> None:
         case = first(PDF_CASES, "extract", lambda c: c.expect["struct_elements"] is not None)
         output = reference.extract(case.inputs, case.params)
@@ -241,6 +253,10 @@ class PdfGateTest(unittest.TestCase):
         nums[1], nums[3] = nums[3], nums[1]
         self.assertIn("/ParentTree", " ".join(faults()))
         nums[1], nums[3] = nums[3], nums[1]
+        first_page = document.get(ps.page_refs(document)[0])
+        key = first_page.pop("StructParents")
+        self.assertIn("/StructParents", " ".join(faults()))
+        first_page["StructParents"] = key
         document.get(nums[1][0])["K"] = 1
         self.assertIn("MCID", " ".join(faults()))
 
@@ -280,6 +296,14 @@ class RedactionTest(unittest.TestCase):
     def test_the_input_holds_each_term(self) -> None:
         faults = pdf_edit_corpus.verify_redaction(self.case.inputs[0], self.terms)
         self.assertEqual({term for term in self.terms if any(repr(term) in fault for fault in faults)}, set(self.terms))
+
+    def test_redaction_must_preserve_line_breaks(self) -> None:
+        def combine(document: ps.Document) -> None:
+            page = document.get(ps.page_refs(document)[0])
+            text = " ".join(ps.page_text(document, page).split()).encode()
+            document.objects[page["Contents"].num] = ps.Stream({}, b"BT /F1 11 Tf (" + text + b") Tj ET")
+
+        self.assertIn("the remaining text", " ".join(faults_of(PDF, self.case, self.rewrite(combine))))
 
     def test_a_planted_term_in_the_document_information_fails(self) -> None:
         def leak(document: ps.Document) -> None:
