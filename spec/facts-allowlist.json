@@ -3247,18 +3247,6 @@
       "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
     },
     {
-      "path": "crates/weavon-yaml/src/resolve.rs",
-      "text": "/// (957 KB) take 4.5 s of wall time in a debug build on a loaded machine.",
-      "class": "not-a-fact",
-      "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
-    },
-    {
-      "path": "crates/weavon-yaml/src/resolve.rs",
-      "text": "/// number of 19999 hexadecimal digits takes 0.036 s and 49 such numbers",
-      "class": "not-a-fact",
-      "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
-    },
-    {
       "path": "crates/weavon/src/cache/persistent.rs",
       "text": "/// Largest decompressed payload accepted from a cache file (64 MiB), guarding",
       "class": "not-a-fact",
@@ -4094,7 +4082,7 @@
     },
     {
       "path": "docs/ISSUES.md",
-      "text": "| I-DOCX-03 | DOCX reader (`weavon-docx`) | All 105 of 105 Pandoc `readers/docx` testsuite cases pass. One `.docx` corpus document (`tika-testword-numbered-list-docx`, 10 of 11 pass) keeps minor differences on a `mark` span containing a line break and `lowerGreek` list continuation/reset. | Partial. All 105 Pandoc DOCX reader testsuite cases pass. |",
+      "text": "| I-DOCX-03 | DOCX reader (`weavon-docx`) | All 105 Pandoc `readers/docx` testsuite cases pass. One `.docx` corpus document (`tika-testword-numbered-list-docx`, 10 of 11 pass) keeps minor differences on a `mark` span containing a line break and `lowerGreek` list continuation/reset. | Partial. 105 of 105 Pandoc DOCX reader testsuite cases pass. |",
       "class": "not-a-fact",
       "reason": "known-issue specification, parser limit, or deliberate difference breakdown"
     },
@@ -4250,7 +4238,7 @@
     },
     {
       "path": "docs/PANDOC_TESTSUITE.md",
-      "text": "| `command` | 1884 | 1884 | 1879 | 0 |",
+      "text": "| `command` | 1884 | 1884 | 1881 | 0 |",
       "class": "record",
       "reason": "upstream Pandoc 3.14 Haskell-only test group count in Pandoc testsuite breakdown"
     },
@@ -4574,7 +4562,7 @@
     },
     {
       "path": "docs/PANDOC_TESTSUITE.md",
-      "text": "| `old` | 174 | 174 | 172 | 0 |",
+      "text": "| `old` | 174 | 174 | 174 | 0 |",
       "class": "record",
       "reason": "upstream Pandoc 3.14 Haskell-only test group count in Pandoc testsuite breakdown"
     },
@@ -4604,7 +4592,7 @@
     },
     {
       "path": "docs/PANDOC_TESTSUITE.md",
-      "text": "| `readers/pptx` | 1 | 1 | 0 | 0 |",
+      "text": "| `readers/pptx` | 1 | 1 | 1 | 0 |",
       "class": "record",
       "reason": "upstream Pandoc 3.14 Haskell-only test group count in Pandoc testsuite breakdown"
     },
