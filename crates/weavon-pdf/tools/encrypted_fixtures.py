@@ -5,9 +5,9 @@ The files use the standard security handler of ISO 32000-2, 7.6.4.
 Revisions 2 and 3 use RC4 with 40 and 128 bit keys, revision 4 uses
 AES-128, and revisions 5 and 6 use AES-256.
 
-The script takes MD5 and SHA-2 from hashlib, and AES from the openssl
-command, so it shares no code with the Rust reader. A fixed seed for each
-file makes the output the same on each run.
+The script takes MD5 and SHA-2 from hashlib, NFKC from unicodedata, and AES
+from the openssl command, so it shares no code with the Rust reader. A
+fixed seed for each file makes the output the same on each run.
 
 `write` writes the files to tests/fixtures/encrypted. `check` opens each
 file with Poppler (pdfinfo and pdftotext) and compares the text with the
@@ -20,8 +20,12 @@ the same encrypted bytes and no `/Crypt` filter, where `/StmF` selects the
 crypt filter. Poppler reads the control file, so it shows that the key of
 the stream is the key of its crypt filter.
 
-Poppler 26.08 does not check /Perms, so it opens aes-256-r6-bad-perms.pdf,
-which shows that only /Perms is not valid in that file.
+Poppler 26.08 does not apply SASLprep to a password of revisions 5 and 6,
+so `check` gives it the SASLprep form. Poppler also cuts a password to 32
+bytes, so it does not open a file of revision 6 with a longer password.
+`check` reports each such password as a skip. Poppler does not check
+/Perms, so it opens aes-256-r6-bad-perms.pdf, which shows that only /Perms
+is not valid in that file.
 
 Usage:
     python3 crates/weavon-pdf/tools/encrypted_fixtures.py write
@@ -34,6 +38,7 @@ import random
 import subprocess
 import sys
 import tempfile
+import unicodedata
 import zlib
 from collections import namedtuple
 
@@ -124,6 +129,21 @@ class Legacy:
         salt = b"sAlT" if aes else b""
         digest = md5(self.key, number.to_bytes(4, "little")[:3], b"\x00\x00", salt)
         return digest[: min(len(self.key) + 5, 16)]
+
+
+# RFC 3454, B.1 and C.1.2.
+NOTHING = set("\u00ad\u034f\u1806\u180b\u180c\u180d\u200b\u200c\u200d\u2060\ufeff") | {
+    chr(code) for code in range(0xFE00, 0xFE10)
+}
+SPACES = set("\u00a0\u1680\u202f\u205f\u3000") | {chr(code) for code in range(0x2000, 0x200B)}
+
+
+def sasl_prep(text):
+    """Returns the password bytes of revisions 5 and 6 (ISO 32000-2,
+    7.6.4.3.3): the mapping and NFKC of SASLprep (RFC 4013), then at most
+    127 bytes of UTF-8, cut on a character boundary."""
+    mapped = "".join(" " if c in SPACES else c for c in text if c not in NOTHING)
+    return unicodedata.normalize("NFKC", mapped).encode()[:127].decode(errors="ignore").encode()
 
 
 def hash_2b(password, salt, data, revision):
@@ -488,6 +508,10 @@ FIXTURES = {
         "AES-256",
         ("The named crypt filter runs before Flate.",),
     ),
+    # The passwords as a person types them. The file holds their SASLprep form.
+    "aes-256-r6-saslprep.pdf": Fixture(
+        "\ufb01\u00a0U\u0308ni\u0308code", "\u00f6" * 70, ["A SASLprep password opens this file."], "AES-256"
+    ),
     # /Perms states /EncryptMetadata false, and the dictionary states true.
     "aes-256-r6-bad-perms.pdf": Fixture("perms-user", "perms-owner", ["The permissions do not match."], "AES-256"),
 }
@@ -530,9 +554,10 @@ def build():
     for name, revision, title, options in [
         ("aes-256-r5.pdf", 5, "AES 256 R5", {}),
         ("aes-256-r6.pdf", 6, "AES 256 R6", {"boundary": True}),
+        ("aes-256-r6-saslprep.pdf", 6, "AES 256 SASLprep", {}),
         ("aes-256-r6-bad-perms.pdf", 6, "Bad Perms", {"perms_metadata": False}),
     ]:
-        user, owner = (password.encode() for password in FIXTURES[name][:2])
+        user, owner = (sasl_prep(password) for password in FIXTURES[name][:2])
         seeded = rng(name)
         handler = Modern(revision, user, owner, ALL, seeded, **options)
         files[name] = with_xref_table(handler, 5, 32, ALL, b"AESV3", title, lines(name), seeded)
@@ -572,11 +597,16 @@ def check():
             failures += not ok
     for name, (user, owner, lines, algorithm, named) in FIXTURES.items():
         lines = [line for line in lines if line not in named]
+        if algorithm == "AES-256":
+            user, owner = sasl_prep(user), sasl_prep(owner)
         path = OUT / name
         info = subprocess.run(["pdfinfo", "-upw", user, str(path)], capture_output=True, text=True)
         encrypted = next((line for line in info.stdout.splitlines() if line.startswith("Encrypted:")), "")
         ok = f"algorithm:{algorithm})" in encrypted
         for flag, password in (("-upw", user), ("-opw", owner)):
+            if len(password) > 32:
+                print(f"skip {name} {flag}: the password has more than 32 bytes")
+                continue
             code, text = poppler_text(path, flag, password)
             ok = ok and code == 0 and all(words(line) in text for line in lines)
         if user:

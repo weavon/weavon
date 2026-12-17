@@ -3,6 +3,7 @@
 //! 4 also uses AES-128, and revisions 5 and 6 use AES-256.
 
 mod crypto;
+mod saslprep;
 
 use std::fmt;
 use std::rc::Rc;
@@ -12,6 +13,7 @@ use weavon_core::shared::{md5_parts, sha256, sha256_parts};
 use weavon_core::{Context, Password};
 
 use self::crypto::{Aes, Decryption, Rc4};
+use self::saslprep::sasl_prep;
 use super::encoding::pdf_doc;
 use super::parser::{Dict, Object, parse_error};
 use crate::{BoxError, PdfResult as Result};
@@ -196,7 +198,13 @@ impl Decryptor {
                 user_key,
                 context,
             };
-            let key = check.key(&given[..given.len().min(127)])?;
+            let first = &given[..given.len().min(127)];
+            let mut key = check.key(first)?;
+            if key.is_none()
+                && let Some(other) = sasl_prep(given).filter(|other| other != first)
+            {
+                key = check.key(&other)?;
+            }
             if let Some(key) = &key {
                 // ISO 32000-2, 7.6.4.4.12, Algorithm 13.
                 let mut perms = *perms;

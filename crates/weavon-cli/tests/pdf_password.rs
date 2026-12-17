@@ -107,6 +107,20 @@ fn password_opens_an_aes_256_file() {
 }
 
 #[test]
+fn password_env_takes_a_password_that_saslprep_normalizes() {
+    let env = [(
+        "WEAVON_TEST_PASSWORD",
+        "\u{fb01}\u{a0}U\u{308}ni\u{308}code",
+    )];
+    let run = convert(
+        "aes-256-r6-saslprep.pdf",
+        &["--password-env", "WEAVON_TEST_PASSWORD"],
+        &env,
+    );
+    assert_text(&run, "A SASLprep password opens this file.");
+}
+
+#[test]
 fn a_missing_or_wrong_password_exits_64_and_does_not_show_the_password() {
     for file in ["aes-128.pdf", "aes-256-r6.pdf"] {
         let run = convert(file, &[], &[]);

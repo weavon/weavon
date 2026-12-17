@@ -655,7 +655,7 @@ A custom Lua writer with `ByteStringWriter` gives binary output, so `--envelope`
 
 The PDF reader opens a file that the standard security handler encrypts. Revisions 2, 3, and 4 use RC4-40, RC4-128, or AES-128, and revisions 5 and 6 use AES-256. A file with only an owner password opens with no option. For a file with a user password, give the user password or the owner password.
 
-For revisions 5 and 6, the reader uses at most 127 bytes of the UTF-8 password. The reader refuses a file of revision 5 or 6 when its `/Perms` value does not agree with its encryption dictionary, with exit code 64.
+For revisions 5 and 6, the reader uses at most 127 bytes of the UTF-8 password. When the password does not open the file, the reader tries it again after SASLprep (RFC 4013). SASLprep removes some invisible characters, changes the other space characters to the ASCII space, and applies the Unicode normalization NFKC. For example, the password `ﬁle` with the ligature `ﬁ` then opens a file with the password `file`. The reader refuses a file of revision 5 or 6 when its `/Perms` value does not agree with its encryption dictionary, with exit code 64.
 
 ```sh
 weavon report.pdf -t markdown --password "$PDF_PASSWORD"

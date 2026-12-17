@@ -134,6 +134,24 @@ fn pdf_decrypt_opens_an_aes_256_file_with_only_an_owner_password() {
 }
 
 #[test]
+fn pdf_decrypt_takes_a_revision_6_password_after_saslprep() {
+    let name = "aes-256-r6-saslprep.pdf";
+    let text = "A SASLprep password opens this file.\n";
+    let owner = "\u{f6}".repeat(70);
+    for password in [
+        "\u{fb01}\u{a0}U\u{308}ni\u{308}code",
+        "fi \u{dc}n\u{ef}code",
+        "\u{fb01}\u{3000}\u{dc}\u{ad}n\u{ef}code",
+        &owner,
+        &owner[..126],
+    ] {
+        assert_reads(name, Some(password), text, "AES 256 SASLprep");
+    }
+    let message = parse_error(name, Some(&owner[..124]));
+    assert!(message.contains("does not open"), "{message}");
+}
+
+#[test]
 fn pdf_decrypt_refuses_perms_that_do_not_match_the_dictionary() {
     let bytes = fixture("aes-256-r6-bad-perms.pdf");
     let mut permissions = fixture("aes-256-r6.pdf");
