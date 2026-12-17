@@ -363,17 +363,19 @@ fn a_document_deeper_than_the_limit_is_an_error() {
     assert!(render(vec![shallow], &WriterOptions::default()).is_ok());
 }
 
+/// A section number is in the output, so a heading whose number is longer
+/// than the output limit stops the writer before the number is made.
 #[test]
-fn a_huge_heading_level_gets_no_number() {
+fn a_huge_heading_level_is_an_output_limit_error() {
+    let heading = |level| Block::header(level, Attr::default(), vec![Inline::Str("h".into())]);
     let mut options = WriterOptions::default();
     options.number_sections = true;
-    let first = Block::header(1, Attr::default(), vec![]);
-    let huge = Block::header(1 << 40, Attr::new("h", vec![], vec![]), vec![]);
-    let output = render(vec![first, huge], &options).unwrap();
-    assert!(
-        output.ends_with("<p class=\"heading\" id=\"h\"></p>"),
-        "{output}"
-    );
+    let doc = Pandoc {
+        meta: Default::default(),
+        blocks: vec![heading(1), heading(i64::MAX)],
+    };
+    let error = write(&doc, &options, &mut Context::pure(), Version::Html5).unwrap_err();
+    assert!(error.to_string().contains("output limit"), "{error}");
 }
 
 #[test]

@@ -38,7 +38,9 @@ use blocks::{
 #[cfg(test)]
 pub(crate) use inlines::MATH_ENVIRONMENTS;
 use inlines::{obfuscate, starts_math_environment};
-use sections::{DivPart, LooseSection, SectionNumber, div_part, holds_a_section_div};
+use sections::{
+    DivPart, LooseSection, SectionCounters, SectionNumber, div_part, holds_a_section_div,
+};
 
 /// Renders a document: through the template of the options, or as an HTML
 /// fragment without a final newline when the options have no template.
@@ -405,7 +407,7 @@ pub(crate) struct Html<'a> {
     notes: Vec<(usize, Tape)>,
     pending_from: usize,
     /// The counters of the numbered section levels. They start at the offsets.
-    section_numbers: Vec<i64>,
+    section_numbers: SectionCounters,
     /// The number of notes that are in the output already or dropped.
     flushed: usize,
     /// The number of notes sections in the output.
@@ -499,11 +501,14 @@ impl<'a> Html<'a> {
             out: Sink::recorder(),
             notes: Vec::new(),
             pending_from: 0,
-            section_numbers: if matches!(version, Version::Epub2 | Version::Epub3) {
-                Vec::new()
-            } else {
-                options.number_offset.clone()
-            },
+            section_numbers: SectionCounters::new(
+                if matches!(version, Version::Epub2 | Version::Epub3) {
+                    &[]
+                } else {
+                    &options.number_offset
+                },
+                usize::try_from(context.limits.max_output_size).unwrap_or(usize::MAX),
+            ),
             flushed: 0,
             note_groups: 0,
             block_level: 0,

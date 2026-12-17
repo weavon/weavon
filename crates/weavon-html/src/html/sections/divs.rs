@@ -140,7 +140,7 @@ impl Html<'_> {
             inlines,
             rest,
         } = heading;
-        let number = self.next_section_number(level, header);
+        let number = self.next_section_number(level, header)?;
         let id = if section.id.is_empty() {
             &header.id
         } else {

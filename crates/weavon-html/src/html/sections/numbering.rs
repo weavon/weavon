@@ -8,6 +8,66 @@ pub(in super::super) struct SectionNumber {
     pub(in super::super) added: Option<String>,
 }
 
+/// The counters of the numbered section levels, from level 1. A deep heading
+/// leaves a long run of zero counters, so only the counters that were set
+/// are kept, in the order of their levels.
+pub(in super::super) struct SectionCounters {
+    set: Vec<(usize, i64)>,
+    /// The bytes that the generated numbers can still take. Each generated
+    /// number is in the output, so their sum is at most the output limit.
+    budget: usize,
+}
+
+impl SectionCounters {
+    pub(in super::super) fn new(offsets: &[i64], budget: usize) -> Self {
+        let set = offsets
+            .iter()
+            .enumerate()
+            .map(|(index, offset)| (index + 1, *offset))
+            .collect();
+        Self { set, budget }
+    }
+
+    /// Adds one to the counter of `level` and clears each deeper counter.
+    fn count(&mut self, level: usize) {
+        let kept = self.set.partition_point(|(at, _)| *at <= level);
+        self.set.truncate(kept);
+        match self.set.last_mut() {
+            Some((at, value)) if *at == level => *value = value.wrapping_add(1),
+            _ => self.set.push((level, 1)),
+        }
+    }
+
+    /// Returns the number of the counters up to `level`, as `1.0.2`.
+    fn number(&mut self, level: usize) -> Result<String> {
+        let set = &self.set[..self.set.partition_point(|(at, _)| *at <= level)];
+        let digits: usize = set
+            .iter()
+            .map(|(_, value)| value.to_string().len() - 1)
+            .sum();
+        let length = level
+            .saturating_mul(2)
+            .saturating_sub(1)
+            .saturating_add(digits);
+        self.budget = self
+            .budget
+            .checked_sub(length)
+            .ok_or_else(|| Error::App("The HTML output exceeds the output limit.".into()))?;
+        let mut text = String::with_capacity(length);
+        let mut set = set.iter().peekable();
+        for at in 1..=level {
+            if at > 1 {
+                text.push('.');
+            }
+            match set.next_if(|(set_at, _)| *set_at == at) {
+                Some((_, value)) => text.push_str(&value.to_string()),
+                None => text.push('0'),
+            }
+        }
+        Ok(text)
+    }
+}
+
 /// Returns the value of the first `number` pair.
 fn own_number(attr: &Attr) -> Option<&Text> {
     attr.attributes
@@ -41,18 +101,25 @@ impl Html<'_> {
     }
 
     /// Counts a section heading and returns its number, when sections are numbered.
-    pub(super) fn next_section_number(&mut self, level: i64, attr: &Attr) -> Option<SectionNumber> {
-        let generated = self.count_section(level, attr)?;
-        Some(match own_number(attr) {
-            Some(own) => SectionNumber {
+    pub(super) fn next_section_number(
+        &mut self,
+        level: i64,
+        attr: &Attr,
+    ) -> Result<Option<SectionNumber>> {
+        let Some(depth) = self.count_section(level, attr) else {
+            return Ok(None);
+        };
+        if let Some(own) = own_number(attr) {
+            return Ok(Some(SectionNumber {
                 shown: own.to_string(),
                 added: None,
-            },
-            None => SectionNumber {
-                shown: generated.clone(),
-                added: Some(generated),
-            },
-        })
+            }));
+        }
+        let generated = self.section_numbers.number(depth)?;
+        Ok(Some(SectionNumber {
+            shown: generated.clone(),
+            added: Some(generated),
+        }))
     }
 
     /// Returns the number of a heading that is not on the section path:
@@ -67,10 +134,10 @@ impl Html<'_> {
         })
     }
 
-    /// Advances the section counters and returns the generated number.
-    /// Pandoc counts the levels from the smallest heading level of the
-    /// document, and its counters wrap around as 64-bit integers.
-    fn count_section(&mut self, level: i64, attr: &Attr) -> Option<String> {
+    /// Advances the section counters and returns the number of levels of the
+    /// number. Pandoc counts the levels from the smallest heading level of
+    /// the document, and its counters wrap around as 64-bit integers.
+    fn count_section(&mut self, level: i64, attr: &Attr) -> Option<usize> {
         if !self.options.number_sections || attr.has_class("unnumbered") {
             return None;
         }
@@ -80,21 +147,16 @@ impl Html<'_> {
         let absolute = !self.epub() && self.options.number_offset.iter().any(|offset| *offset != 0);
         let base = if absolute { 1 } else { self.min_level };
         if absolute && level < 1 {
-            return Some(String::new());
+            return Some(0);
         }
         let depth = i128::from(level) - i128::from(base) + 1;
-        let depth = usize::try_from(depth)
-            .ok()
-            .filter(|d| (1..=self.max_depth).contains(d))?;
-        if self.section_numbers.len() < depth {
-            self.section_numbers.resize(depth, 0);
+        if depth < 1 {
+            return None;
         }
-        self.section_numbers.truncate(depth);
-        if let Some(last) = self.section_numbers.last_mut() {
-            *last = last.wrapping_add(1);
-        }
-        let parts: Vec<String> = self.section_numbers.iter().map(i64::to_string).collect();
-        Some(parts.join("."))
+        // A depth past `usize` has no number that fits in the output limit.
+        let depth = usize::try_from(depth).unwrap_or(usize::MAX);
+        self.section_numbers.count(depth);
+        Some(depth)
     }
 
     pub(super) fn number_and_inlines(

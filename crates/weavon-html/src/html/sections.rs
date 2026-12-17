@@ -5,7 +5,7 @@ mod flat;
 mod numbering;
 
 pub(super) use divs::{DivPart, div_part, holds_a_section_div};
-pub(super) use numbering::SectionNumber;
+pub(super) use numbering::{SectionCounters, SectionNumber};
 
 fn heading_tag(level: i64) -> Option<&'static str> {
     Some(match level {
@@ -287,7 +287,7 @@ impl Html<'_> {
             rest: children_blocks,
             rest_spans,
         } = section;
-        let number = self.next_section_number(level, attr);
+        let number = self.next_section_number(level, attr)?;
         self.open_toc_entry(level, &attr.id, &attr.classes, number.as_ref(), inlines)?;
         let moves = attr
             .attributes
