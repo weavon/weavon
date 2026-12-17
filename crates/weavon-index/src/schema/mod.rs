@@ -10,7 +10,7 @@ use std::ops::Range;
 use weavon_ast::json::JsonWriter;
 
 use self::model::{Check, Node, Operand, Shape, Source, escape_pointer};
-use self::scan::{Fields, Found, Hit, Scan};
+use self::scan::{Cell, Fields, Found, Hit, ROOT, Scan};
 use self::value::{Decimal, Value};
 use crate::document::{DocPath, DocumentText};
 use crate::error::IndexError;
@@ -173,7 +173,9 @@ impl Schema {
             missing: Vec::new(),
             conflicts: Vec::new(),
         };
-        let data = resolver.object(0, "").unwrap_or(Tree::Object(Vec::new()));
+        let data = resolver
+            .object(ROOT, "")
+            .unwrap_or(Tree::Object(Vec::new()));
         Ok(Extraction {
             data: data.field_value(),
             evidence: resolver.evidence,
@@ -306,8 +308,6 @@ fn write_conflict(out: &mut JsonWriter, conflict: &Conflict) {
     });
 }
 
-/// The values found, with the numbers as the document writes them so that
-/// a check can round at the written scale.
 enum Tree {
     Leaf(Value),
     Array(Vec<Tree>),
@@ -389,8 +389,6 @@ impl Resolver<'_, '_> {
         }
     }
 
-    /// Resolves an object. It is absent when no field has a value, but the
-    /// root is always present.
     fn object(&mut self, slot: usize, pointer: &str) -> Option<Tree> {
         let mut entries = Vec::new();
         let mut missing = Vec::new();
@@ -413,7 +411,7 @@ impl Resolver<'_, '_> {
                 None => {}
             }
         }
-        if entries.is_empty() && slot != 0 {
+        if entries.is_empty() && slot != ROOT {
             return None;
         }
         self.missing.append(&mut missing);
@@ -482,7 +480,9 @@ impl Resolver<'_, '_> {
             let item_pointer = format!("{pointer}/{index}");
             let mut entries = Vec::new();
             for (child, node) in children.iter().enumerate() {
-                let Some((_, value, span)) = row.cells.iter().find(|cell| cell.0 == child) else {
+                let Some(Cell { value, span, .. }) =
+                    row.cells.iter().find(|cell| cell.child == child)
+                else {
                     continue;
                 };
                 let child_pointer = format!("{item_pointer}/{}", escape_pointer(&node.name));
@@ -539,8 +539,6 @@ impl Resolver<'_, '_> {
     }
 }
 
-/// Applies `step` to `start` and each term of `operands`. It returns `None`
-/// when a term is absent or the result overflows, so the check is skipped.
 fn combine(
     object: &Tree,
     operands: &[Operand],
@@ -564,8 +562,6 @@ fn combine(
     Some(result)
 }
 
-/// Returns the numbers of an operand: one for a field, one for each item
-/// for `items[].field`, and `None` in place of a number that is absent.
 fn terms(object: &Tree, source: &Source) -> Vec<Option<Decimal>> {
     match source {
         Source::Field(name) => vec![object.get(name).and_then(Tree::number)],

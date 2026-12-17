@@ -7,8 +7,7 @@ const MAX_NESTING: usize = 32;
 const MAX_FINDS: usize = 4096;
 
 /// A JSON Schema `pattern`: the part of ECMA-262 regular expressions that
-/// has no backreference and no lookaround. The matcher runs all paths at
-/// once, so its time is the text length times the program length.
+/// has no backreference and no lookaround.
 #[derive(Debug, Clone)]
 pub(super) struct Pattern {
     program: Vec<Inst>,
@@ -61,7 +60,6 @@ enum Node {
 }
 
 impl Pattern {
-    /// Parses `source`, or returns what is wrong with it.
     pub(super) fn parse(source: &str) -> Result<Self, &'static str> {
         if source.chars().count() > MAX_PATTERN_CHARS {
             return Err("the pattern is longer than 1024 characters");
@@ -88,9 +86,6 @@ impl Pattern {
         find(&self.program, text, 0).is_some()
     }
 
-    /// Returns the matches of the pattern without its outer `^` and `$`,
-    /// leftmost and longest first, that are not inside a word and that
-    /// match the whole pattern. It looks at most `MAX_FINDS` places.
     pub(super) fn find_words(&self, text: &str) -> Vec<Range<usize>> {
         let mut found = Vec::new();
         let mut from = 0;

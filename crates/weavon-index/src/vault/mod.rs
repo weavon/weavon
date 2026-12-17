@@ -33,6 +33,8 @@ const SEARCH_POLICY: &str =
 const MAX_TOKEN_BYTES: usize = 64;
 const MAX_BLOCKS_PER_POSTING: usize = 8;
 const LEAD_CHARS: usize = 200;
+const FNV_OFFSET_BASIS: u32 = 0x811C_9DC5;
+const FNV_PRIME: u32 = 0x0100_0193;
 
 /// The settings of [`Vault::build`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -96,8 +98,6 @@ pub struct Vault {
     pub files: Vec<VaultFile>,
 }
 
-/// The postings of one term in one document: the number of times that the
-/// term occurs and the first blocks that hold it, where 0 is the title.
 struct Posting {
     count: u32,
     blocks: Vec<u32>,
@@ -128,7 +128,7 @@ impl Vault {
                 raw_chars.extend(part.chars().filter(|c| !c.is_ascii()));
                 let folded = fold(part);
                 folded_chars.extend(folded.chars().filter(|c| !c.is_ascii()));
-                for term in terms(&folded, false) {
+                for term in terms(&folded) {
                     let posting =
                         postings
                             .entry(term)
@@ -187,12 +187,7 @@ impl Vault {
     }
 }
 
-/// Splits folded text into the terms of the vault. A run of letters,
-/// digits and the marks after them is one term. A run of CJK characters
-/// gives each character and each pair of neighbors, or for a query only
-/// the pairs when the run has two characters or more. A term longer than
-/// `MAX_TOKEN_BYTES` is dropped.
-fn terms(folded: &str, query: bool) -> Vec<String> {
+fn terms(folded: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut word = String::new();
     let mut run: Vec<char> = Vec::new();
@@ -203,9 +198,7 @@ fn terms(folded: &str, query: bool) -> Vec<String> {
         word.clear();
     };
     let flush_run = |run: &mut Vec<char>, out: &mut Vec<String>| {
-        if run.len() == 1 || !query {
-            out.extend(run.iter().map(char::to_string));
-        }
+        out.extend(run.iter().map(char::to_string));
         out.extend(run.windows(2).map(|pair| pair.iter().collect::<String>()));
         run.clear();
     };
@@ -235,13 +228,11 @@ fn terms(folded: &str, query: bool) -> Vec<String> {
     out
 }
 
-/// Returns the shard of a term: the FNV-1a 32-bit hash of its UTF-8 bytes
-/// modulo the shard count. `vault.js` computes the same hash.
 fn shard_of(term: &str, shard_count: usize) -> usize {
-    let mut hash: u32 = 0x811C_9DC5;
+    let mut hash = FNV_OFFSET_BASIS;
     for &byte in term.as_bytes() {
         hash ^= u32::from(byte);
-        hash = hash.wrapping_mul(0x0100_0193);
+        hash = hash.wrapping_mul(FNV_PRIME);
     }
     hash as usize % shard_count
 }
@@ -259,7 +250,6 @@ fn lead(text: &DocumentText) -> String {
     body.chars().take(LEAD_CHARS).collect()
 }
 
-/// Escapes text for HTML content and for an attribute value in quotes.
 fn html(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
@@ -432,22 +422,20 @@ mod tests {
     #[test]
     fn terms_split_words_and_cjk_runs() {
         assert_eq!(
-            terms("payment terms, net-30", false),
+            terms("payment terms, net-30"),
             ["payment", "terms", "net", "30"]
         );
         assert_eq!(
-            terms("合同期限", false),
+            terms("合同期限"),
             ["合", "同", "期", "限", "合同", "同期", "期限"]
         );
-        assert_eq!(terms("合同期限", true), ["合同", "同期", "期限"]);
-        assert_eq!(terms("合", true), ["合"]);
-        assert_eq!(terms("e\u{301}te", false), ["e\u{301}te"]);
-        assert!(terms(&"a".repeat(65), false).is_empty());
+        assert_eq!(terms("e\u{301}te"), ["e\u{301}te"]);
+        assert!(terms(&"a".repeat(65)).is_empty());
     }
 
     #[test]
     fn shards_use_fnv_1a() {
-        assert_eq!(shard_of("", 1 << 31), 0x811C_9DC5 % (1 << 31));
+        assert_eq!(shard_of("", 1 << 31), FNV_OFFSET_BASIS as usize % (1 << 31));
         assert_eq!(shard_of("a", usize::MAX), 0xE40C_292C);
     }
 

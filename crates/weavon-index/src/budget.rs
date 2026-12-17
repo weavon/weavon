@@ -106,17 +106,18 @@ struct Unit {
 /// the header, the first row and the last row of each table. It then gives
 /// the full text back to blocks in reading order while the budget permits.
 /// When the budget is too small for that, it omits blocks from the end,
-/// headings last, and gives no full text back. Each omitted part has a marker with a locator that reads
-/// the part again, such as `[2 rows omitted -> read invoice.md#b4]`. When
-/// the budget is too small for the markers, the text is empty and
-/// [`BudgetedRead::omissions`] still holds each locator.
+/// headings last, and gives no full text back. Each omitted part has a
+/// marker with a locator that reads the part again, such as
+/// `[2 rows omitted -> read invoice.md#b4]`. When the budget is too small
+/// for the markers, the text is empty and [`BudgetedRead::omissions`]
+/// still holds each locator.
 ///
 /// A table is a block whose lines each start with `|`, or whose lines
 /// each have the same number of tabs.
 ///
 /// # Errors
 ///
-/// The interrupt.
+/// [`IndexError::Cancelled`] or [`IndexError::Timeout`] from `interrupt`.
 pub fn read_within(
     path: &DocPath,
     document: &DocumentText,
@@ -181,7 +182,8 @@ pub fn read_within(
         }
         omit(&mut units, low);
         if low == 0 {
-            give_back(&mut units, max_tokens, counter, &tokens_of, interrupt)?;
+            let given = give_back(&mut units, max_tokens, counter, &tokens_of, interrupt)?;
+            take_back_until_fits(&mut units, given, max_tokens, &tokens_of, interrupt)?;
         }
     }
     let (mut text, omissions) = render(path, &units);
@@ -197,17 +199,13 @@ pub fn read_within(
     })
 }
 
-/// Gives the full text back to shortened blocks in reading order. The cost
-/// of each block is the count of its own text, so the sum can miss for a
-/// counter that counts a whole text differently from its parts. The last
-/// loop takes full text away again until the whole text fits.
 fn give_back(
     units: &mut [Unit],
     max_tokens: usize,
     counter: &dyn TokenCounter,
     tokens_of: &dyn Fn(&[Unit]) -> usize,
     interrupt: &Interrupt,
-) -> Result<(), IndexError> {
+) -> Result<Vec<usize>, IndexError> {
     let mut spare = max_tokens.saturating_sub(tokens_of(units));
     let mut given = Vec::new();
     for (at, unit) in units.iter_mut().enumerate() {
@@ -224,6 +222,16 @@ fn give_back(
             given.push(at);
         }
     }
+    Ok(given)
+}
+
+fn take_back_until_fits(
+    units: &mut [Unit],
+    mut given: Vec<usize>,
+    max_tokens: usize,
+    tokens_of: &dyn Fn(&[Unit]) -> usize,
+    interrupt: &Interrupt,
+) -> Result<(), IndexError> {
     while tokens_of(units) > max_tokens {
         interrupt.check()?;
         let Some(at) = given.pop() else {

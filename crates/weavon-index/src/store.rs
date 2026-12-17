@@ -373,8 +373,7 @@ fn not_a_lock_file() -> IndexError {
 }
 
 /// Repeats an open or a rename that another process blocks for a short
-/// time, such as a reader of the old file or a virus scanner. The interrupt
-/// stops the repeats.
+/// time, such as a reader of the old file or a virus scanner.
 #[cfg(windows)]
 fn retry<T>(
     interrupt: &Interrupt,

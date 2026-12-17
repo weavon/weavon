@@ -71,7 +71,6 @@ impl Check {
     }
 }
 
-/// A term of a sum or a product. A name that starts with `-` subtracts.
 pub(super) struct Operand {
     pub(super) negative: bool,
     pub(super) source: Source,
@@ -413,9 +412,6 @@ fn humanize(name: &str) -> String {
     out
 }
 
-/// Returns the folded words of a label, without text in parentheses and
-/// without leading numbers, with `#` as `number`, with `sub-total` as one
-/// word, and with common short forms such as `qty` in full.
 pub(super) fn label_words(text: &str) -> Vec<String> {
     let mut plain = String::with_capacity(text.len());
     let mut depth = 0usize;

@@ -14,10 +14,9 @@ const MAX_HITS: usize = 256;
 const MAX_ROWS: usize = 10_000;
 const LEADING_WORDS: [&str; 4] = ["the", "this", "our", "your"];
 const LINKS: [&str; 6] = ["shall be", "will be", "equals", "is", "of", "="];
+const MIN_TABLE_COLUMNS: usize = 2;
+pub(super) const ROOT: usize = 0;
 
-/// How a value came to a field: by its full label, by the last words of
-/// a longer label, or by a scan for its pattern or enum values. A better
-/// class hides the values of a worse class.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Class {
     Scan,
@@ -25,19 +24,22 @@ pub(super) enum Class {
     Exact,
 }
 
-/// One node of the schema, with its place in the tree.
 pub(super) struct Slot<'s> {
     pub(super) node: &'s Node,
     pub(super) parent: Option<usize>,
     pub(super) children: Vec<usize>,
 }
 
-/// The schema as a flat list of slots, with a table from each label key
-/// to the slots that it names inside the object that is its scope.
 pub(super) struct Fields<'s> {
     pub(super) slots: Vec<Slot<'s>>,
-    labels: HashMap<(usize, String), Vec<usize>>,
+    labels: HashMap<Label, Vec<usize>>,
     tables: Vec<usize>,
+}
+
+#[derive(PartialEq, Eq, Hash)]
+struct Label {
+    scope: usize,
+    key: String,
 }
 
 impl<'s> Fields<'s> {
@@ -92,19 +94,20 @@ impl<'s> Fields<'s> {
     }
 
     fn name(&mut self, scope: usize, key: String, slot: usize) {
-        let slots = self.labels.entry((scope, key)).or_default();
+        let slots = self.labels.entry(Label { scope, key }).or_default();
         if !slots.contains(&slot) {
             slots.push(slot);
         }
     }
 
-    /// Finds the slot that a text label names. The innermost scope comes
-    /// first, and in a scope the whole label comes before its last words.
-    /// A label that names two slots names none.
     fn find(&self, scopes: &[usize], words: &[String]) -> Option<(usize, Class)> {
         for &scope in scopes.iter().rev() {
             for skip in 0..words.len() {
-                let Some(slots) = self.labels.get(&(scope, words[skip..].concat())) else {
+                let suffix = Label {
+                    scope,
+                    key: words[skip..].concat(),
+                };
+                let Some(slots) = self.labels.get(&suffix) else {
                     continue;
                 };
                 let &[slot] = slots.as_slice() else {
@@ -113,8 +116,11 @@ impl<'s> Fields<'s> {
                 if skip == 0 {
                     return Some((slot, Class::Exact));
                 }
-                let head = self.labels.get(&(scope, words[..skip].concat()));
-                return head.is_none().then_some((slot, Class::Suffix));
+                let head = Label {
+                    scope,
+                    key: words[..skip].concat(),
+                };
+                return (!self.labels.contains_key(&head)).then_some((slot, Class::Suffix));
             }
         }
         None
@@ -130,7 +136,6 @@ impl<'s> Fields<'s> {
     }
 }
 
-/// A value that the scan found for a slot.
 pub(super) struct Hit {
     pub(super) found: Found,
     pub(super) class: Class,
@@ -144,11 +149,20 @@ pub(super) enum Found {
     Many(Vec<Value>),
 }
 
-/// A row of a table that gives one item of an array of objects. Each
-/// cell names the child of the item object, its value and its place.
 pub(super) struct Row {
     pub(super) block: usize,
-    pub(super) cells: Vec<(usize, Value, Range<usize>)>,
+    pub(super) cells: Vec<Cell>,
+}
+
+pub(super) struct Cell {
+    pub(super) child: usize,
+    pub(super) value: Value,
+    pub(super) span: Range<usize>,
+}
+
+struct Column {
+    cell: usize,
+    child: usize,
 }
 
 pub(super) struct Scan {
@@ -326,7 +340,6 @@ impl Reader<'_, '_> {
         }
     }
 
-    /// Reads a list such as `red, green; blue`. Each part must be a value.
     fn list(
         &self,
         scalar: &Scalar,
@@ -356,8 +369,6 @@ impl Reader<'_, '_> {
         Some((Found::Many(values), span))
     }
 
-    /// Reads sentences that start with a label and end with a value, as in
-    /// `The Effective Date is March 1, 2024.` or `Total 1,296.00`.
     fn sentences(&mut self, block: usize, text: &str, line: Range<usize>, scopes: &[usize]) {
         for sentence in sentences(&text[line.clone()]) {
             let sentence = line.start + sentence.start..line.start + sentence.end;
@@ -416,9 +427,6 @@ impl Reader<'_, '_> {
         }
     }
 
-    /// Reads a table whose first row names the children of the items of
-    /// an array of objects. Each later row with the same number of cells
-    /// whose cells all read as values gives one item.
     fn table(&mut self, block: usize, text: &str, rows: &[Vec<Range<usize>>]) {
         let [header, body @ ..] = rows else {
             return;
@@ -426,7 +434,7 @@ impl Reader<'_, '_> {
         if body.is_empty() {
             return;
         }
-        let mut best: Option<(usize, Vec<(usize, usize)>)> = None;
+        let mut best: Option<(usize, Vec<Column>)> = None;
         let mut tied = false;
         for &slot in &self.fields.tables {
             let Some(columns) = self.columns(slot, text, header) else {
@@ -453,8 +461,8 @@ impl Reader<'_, '_> {
         for row in body.iter().filter(|row| row.len() == header.len()) {
             let mut cells = Vec::new();
             let mut fits = true;
-            for &(column, child) in &columns {
-                let span = row[column].clone();
+            for &Column { cell, child } in &columns {
+                let span = row[cell].clone();
                 if span.is_empty() {
                     continue;
                 }
@@ -462,16 +470,17 @@ impl Reader<'_, '_> {
                     continue;
                 };
                 match value::parse(scalar, &text[span.clone()], self.decimal_comma) {
-                    Some((value, part)) => {
-                        cells.push((child, value, span.start + part.start..span.start + part.end))
-                    }
+                    Some((value, part)) => cells.push(Cell {
+                        child,
+                        value,
+                        span: span.start + part.start..span.start + part.end,
+                    }),
                     None => fits = false,
                 }
             }
-            let complete = children
-                .iter()
-                .enumerate()
-                .all(|(child, node)| !node.required || cells.iter().any(|cell| cell.0 == child));
+            let complete = children.iter().enumerate().all(|(child, node)| {
+                !node.required || cells.iter().any(|cell| cell.child == child)
+            });
             let rows = &mut self.out.rows[slot];
             if fits && complete && !cells.is_empty() && rows.len() < MAX_ROWS {
                 rows.push(Row { block, cells });
@@ -479,15 +488,7 @@ impl Reader<'_, '_> {
         }
     }
 
-    /// Maps the header cells to the scalar children of the item object of
-    /// `slot`. The map must hold each required child and two children or
-    /// more, or each child when the item has fewer.
-    fn columns(
-        &self,
-        slot: usize,
-        text: &str,
-        header: &[Range<usize>],
-    ) -> Option<Vec<(usize, usize)>> {
+    fn columns(&self, slot: usize, text: &str, header: &[Range<usize>]) -> Option<Vec<Column>> {
         let Shape::Array(item) = &self.fields.slots[slot].node.shape else {
             return None;
         };
@@ -497,9 +498,9 @@ impl Reader<'_, '_> {
         let scalars: Vec<usize> = (0..children.len())
             .filter(|&child| matches!(children[child].shape, Shape::Scalar(_)))
             .collect();
-        let mut columns: Vec<(usize, usize)> = Vec::new();
-        for (column, cell) in header.iter().enumerate() {
-            let words = label_words(&text[cell.clone()]);
+        let mut columns: Vec<Column> = Vec::new();
+        for (cell, span) in header.iter().enumerate() {
+            let words = label_words(&text[span.clone()]);
             if words.is_empty() || words.len() > MAX_LABEL_WORDS {
                 continue;
             }
@@ -522,21 +523,19 @@ impl Reader<'_, '_> {
                 _ => None,
             };
             if let Some(child) = pick
-                && !columns.iter().any(|&(_, taken)| taken == child)
+                && !columns.iter().any(|column| column.child == child)
             {
-                columns.push((column, child));
+                columns.push(Column { cell, child });
             }
         }
         let required = scalars
             .iter()
             .filter(|&&child| children[child].required)
-            .all(|&child| columns.iter().any(|&(_, taken)| taken == child));
-        (required && columns.len() >= scalars.len().clamp(1, 2)).then_some(columns)
+            .all(|&child| columns.iter().any(|column| column.child == child));
+        let enough = columns.len() >= scalars.len().clamp(1, MIN_TABLE_COLUMNS);
+        (required && enough).then_some(columns)
     }
 
-    /// Finds the values of a string field with a pattern or an enum that
-    /// has no labelled value. The field takes a value only when the
-    /// document holds one distinct value of that kind.
     fn fall_back(
         &mut self,
         slot: usize,
@@ -582,9 +581,6 @@ impl Reader<'_, '_> {
     }
 }
 
-/// Splits a line into cells at `|`, at tabs, or at runs of two spaces or
-/// more. A `|` at the start or end of the line is a border and gives no
-/// cell. Each cell is trimmed and can be empty.
 fn cells(line: &str, start: usize) -> Vec<Range<usize>> {
     let mut raw: Vec<Range<usize>> = Vec::new();
     if line.contains('|') {
@@ -644,7 +640,6 @@ fn cells(line: &str, start: usize) -> Vec<Range<usize>> {
         .collect()
 }
 
-/// Returns `true` for a line such as `|---|:--:|` or `------`.
 fn is_rule(line: &str) -> bool {
     let line = line.trim();
     line.contains(['-', '='])
@@ -654,8 +649,6 @@ fn is_rule(line: &str) -> bool {
             .all(|c| matches!(c, '-' | '=' | ':' | '|' | '+' | ' ' | '\t'))
 }
 
-/// Splits `Label: value` at its first colon that a space or the end
-/// follows. The label has a letter and no more than `MAX_LABEL_BYTES`.
 fn label_value(cell: &str) -> Option<(Range<usize>, Range<usize>)> {
     let (at, colon) = cell.char_indices().find(|&(at, c)| {
         (c == ':'
@@ -678,8 +671,6 @@ fn label_value(cell: &str) -> Option<(Range<usize>, Range<usize>)> {
     ))
 }
 
-/// Splits a line into sentences at `. `, `; ` and `! ` before a capital
-/// letter, so `Mar. 1` stays in one sentence.
 fn sentences(line: &str) -> Vec<Range<usize>> {
     let mut out = Vec::new();
     let mut start = 0;
@@ -713,7 +704,6 @@ fn words(text: &str) -> Vec<Range<usize>> {
     out
 }
 
-/// Finds `word` in `text` as whole words, with case folded.
 fn whole_words(text: &str, word: &str) -> Vec<Range<usize>> {
     let lower = text.to_lowercase();
     let needle = word.to_lowercase();

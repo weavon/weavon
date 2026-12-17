@@ -793,8 +793,6 @@ pub(crate) fn cjk_dictionary() -> String {
         .collect()
 }
 
-/// Documents whose words fold: full-width letters, a ligature, sharp s,
-/// accents and a dotted capital I.
 pub(crate) const FOLD_DOCUMENTS: &[(&str, &str)] = &[
     (
         "fold/strasse.txt",
@@ -818,8 +816,6 @@ pub(crate) const FOLD_DOCUMENTS: &[(&str, &str)] = &[
     ),
 ];
 
-/// The corpus of the vault tests: 995 synthetic documents and the five
-/// documents of `FOLD_DOCUMENTS`.
 pub(crate) fn vault_corpus() -> Vec<(String, String)> {
     let mut texts = synthetic_corpus(995, 0x7A_0017);
     texts.extend(
@@ -834,10 +830,6 @@ fn is_cjk_char(c: char) -> bool {
     matches!(u32::from(c), 0x3040..=0x30FF | 0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xAC00..=0xD7FF)
 }
 
-/// Picks `count` queries from the corpus text: a word as the text writes
-/// it, or two neighboring CJK characters. Each query has the sorted paths
-/// whose folded text holds the folded query as a whole word, or for CJK
-/// as two neighboring characters.
 pub(crate) fn vault_queries(
     texts: &[(String, String)],
     count: usize,

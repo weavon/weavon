@@ -203,9 +203,6 @@ impl Titles {
         Titles { words, starts }
     }
 
-    /// Finds the longest title at each place of `text`. A tie between two
-    /// documents gives no match. With `marked`, a match must stand between
-    /// marks. The caller drops the matches of the document's own title.
     fn find(&self, text: &str, words: &[Word], marked: bool) -> Vec<(usize, Range<usize>)> {
         let mut out: Vec<(usize, Range<usize>)> = Vec::new();
         let mut at = 0;
@@ -252,8 +249,6 @@ impl Titles {
     }
 }
 
-/// Returns `true` when the text at `start..end` has a mark or the edge of
-/// the text on each side, so `Title.` or `"Title,"` stands alone.
 fn stands_alone(text: &str, start: usize, end: usize) -> bool {
     let mark = |c: char| {
         matches!(
@@ -493,8 +488,6 @@ fn write_place(out: &mut JsonWriter, place: &Place) {
     });
 }
 
-/// Quotes a DOT identifier. Inside quotes, DOT needs `\` before `"` and
-/// before `\`, and a line break is written as `\n`.
 fn dot_id(text: &str) -> String {
     let mut out = String::with_capacity(text.len() + 2);
     out.push('"');
@@ -527,8 +520,6 @@ fn unique(keys: impl Iterator<Item = Option<String>>) -> HashMap<String, usize> 
         .collect()
 }
 
-/// Returns the DOI and the arXiv identifier that a line of the first
-/// blocks gives at its start, as in `DOI: 10.5555/x` or `arXiv:2101.01234`.
 fn own_ids(text: &DocumentText) -> (Option<String>, Option<String>) {
     let mut doi = None;
     let mut arxiv = None;
@@ -553,11 +544,10 @@ fn own_ids(text: &DocumentText) -> (Option<String>, Option<String>) {
 
 type Found = (usize, CitationMatch, Place, Vec<Place>);
 
-/// What a reference entry names: another document, the document that
-/// holds the entry, or nothing in the corpus when it is `None`.
 enum Target {
     Document(usize, CitationMatch),
     Itself,
+    Outside,
 }
 
 #[derive(Default)]
@@ -602,7 +592,7 @@ impl Reader<'_> {
                 parse::entries(index, &block.text, &mut entries);
             }
         }
-        let resolved: Vec<Option<Target>> = entries
+        let resolved: Vec<Target> = entries
             .iter()
             .map(|entry| self.resolve(&self.text.blocks[entry.block].text[entry.span.clone()]))
             .collect();
@@ -616,7 +606,7 @@ impl Reader<'_> {
             if in_references {
                 continue;
             }
-            self.inline(index, &mut out);
+            self.inline_citations(index, &mut out);
             if entries.is_empty() {
                 continue;
             }
@@ -656,9 +646,9 @@ impl Reader<'_> {
         for ((entry, found), mentions) in entries.iter().zip(resolved).zip(mentions) {
             let place = self.place(entry.block, entry.span.clone());
             match found {
-                Some(Target::Document(to, by)) => out.citations.push((to, by, place, mentions)),
-                Some(Target::Itself) => {}
-                None => out.unresolved.push(Unresolved {
+                Target::Document(to, by) => out.citations.push((to, by, place, mentions)),
+                Target::Itself => {}
+                Target::Outside => out.unresolved.push(Unresolved {
                     kind: UnresolvedKind::Entry,
                     path: self.path().to_owned(),
                     place,
@@ -669,9 +659,7 @@ impl Reader<'_> {
         Ok(out)
     }
 
-    /// Resolves a reference entry by its DOI, its arXiv identifier or the
-    /// title that stands between marks in it.
-    fn resolve(&self, entry: &str) -> Option<Target> {
+    fn resolve(&self, entry: &str) -> Target {
         let target = |to: usize, by| {
             if to == self.from {
                 Target::Itself
@@ -681,27 +669,31 @@ impl Reader<'_> {
         };
         let dois = parse::dois(entry);
         if let Some(&to) = dois.iter().find_map(|(_, key)| self.dois.get(key)) {
-            return Some(target(to, CitationMatch::Doi));
+            return target(to, CitationMatch::Doi);
         }
         let arxiv = parse::arxiv_ids(entry);
         if let Some(&to) = arxiv.iter().find_map(|(_, key)| self.arxiv.get(key)) {
-            return Some(target(to, CitationMatch::Arxiv));
+            return target(to, CitationMatch::Arxiv);
         }
         let words = parse::words(entry);
         let found = self.titles.find(entry, &words, true);
-        let &(to, _) = found.first()?;
+        let Some(&(to, _)) = found.first() else {
+            return Target::Outside;
+        };
         if to == self.from {
-            return Some(Target::Itself);
+            return Target::Itself;
         }
         let other = &self.graph.documents[to];
         let excluded = (!dois.is_empty() && other.doi.is_some())
             || (!arxiv.is_empty() && other.arxiv.is_some());
-        (!excluded).then_some(Target::Document(to, CitationMatch::Title))
+        if excluded {
+            Target::Outside
+        } else {
+            Target::Document(to, CitationMatch::Title)
+        }
     }
 
-    /// Finds the DOIs, arXiv identifiers and titles of other documents in
-    /// a block outside the reference list.
-    fn inline(&self, index: usize, out: &mut Findings) {
+    fn inline_citations(&self, index: usize, out: &mut Findings) {
         let block = &self.text.blocks[index];
         let mut found = Vec::new();
         for (span, key) in parse::dois(&block.text) {
@@ -726,10 +718,6 @@ impl Reader<'_> {
         }
     }
 
-    /// Links each reference such as `Section 4.2` to the heading of that
-    /// key. A heading has a key when it starts with a cross-reference such
-    /// as `Article III` or with a number such as `4.2`, which gives the
-    /// keys `section 4.2` and `clause 4.2`.
     fn cross_references(&self, out: &mut Findings) {
         let blocks = &self.text.blocks;
         let mut headings: HashMap<String, Option<usize>> = HashMap::new();
@@ -740,22 +728,10 @@ impl Reader<'_> {
                 .or_insert(Some(block));
         };
         for (index, block) in blocks.iter().enumerate() {
-            if block.kind != BlockKind::Heading {
-                continue;
-            }
-            for entity in extract_entities(&block.text) {
-                if entity.kind == EntityKind::CrossReference && entity.span.start == 0 {
-                    name(entity.key, index);
+            if block.kind == BlockKind::Heading {
+                for key in heading_keys(&block.text) {
+                    name(key, index);
                 }
-            }
-            let number_end = block
-                .text
-                .find(|c: char| !(c.is_ascii_digit() || c == '.'))
-                .unwrap_or(block.text.len());
-            let number = block.text[..number_end].trim_end_matches('.');
-            if !number.is_empty() && number.starts_with(|c: char| c.is_ascii_digit()) {
-                name(format!("section {number}"), index);
-                name(format!("clause {number}"), index);
             }
         }
         for (index, block) in blocks.iter().enumerate() {
@@ -795,4 +771,21 @@ impl Reader<'_> {
             }
         }
     }
+}
+
+fn heading_keys(heading: &str) -> Vec<String> {
+    let mut keys: Vec<String> = extract_entities(heading)
+        .into_iter()
+        .filter(|entity| entity.kind == EntityKind::CrossReference && entity.span.start == 0)
+        .map(|entity| entity.key)
+        .collect();
+    let number_end = heading
+        .find(|c: char| !(c.is_ascii_digit() || c == '.'))
+        .unwrap_or(heading.len());
+    let number = heading[..number_end].trim_end_matches('.');
+    if number.starts_with(|c: char| c.is_ascii_digit()) {
+        keys.push(format!("section {number}"));
+        keys.push(format!("clause {number}"));
+    }
+    keys
 }

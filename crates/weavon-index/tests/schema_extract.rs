@@ -24,7 +24,6 @@ fn schema(name: &str) -> Schema {
     Schema::parse(&fixture(&format!("{name}.schema.json"))).unwrap()
 }
 
-/// Reads plain text with its first line as the title.
 fn document(text: &str) -> DocumentText {
     let (title, body) = text.split_once('\n').unwrap_or((text, ""));
     DocumentText::from_plain_text("text", title, body)
@@ -256,7 +255,6 @@ enum Fault {
     DueBeforeIssue,
 }
 
-/// A generated invoice and the values that its text writes.
 struct Case {
     text: String,
     truth: BTreeMap<String, FieldValue>,

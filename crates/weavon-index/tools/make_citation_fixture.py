@@ -11,11 +11,10 @@ from __future__ import annotations
 
 import random
 from pathlib import Path
+from typing import NamedTuple
 
 OUT = Path(__file__).resolve().parent.parent / "tests" / "fixtures" / "citations"
 
-# Each line is a citing paper and its cited papers with the way that the
-# reference entry names them: by DOI, by arXiv identifier or by title only.
 ADJACENCY = """
 p02 p01:doi
 p03 p01:title p02:doi
@@ -67,9 +66,7 @@ p49 p48:arxiv p38:doi
 p50 p49:doi p46:doi p02:title
 """
 
-# Papers in author and year style. The others use numbered references.
 AUTHOR_YEAR = {"p33", "p42", "p50"}
-# p34 cites p08 only by a DOI in its text and has no reference list.
 INLINE = {"p34": ("p08", "doi")}
 
 SURNAMES = """Lima Okafor Chen Diaz Park Novak Haddad Ivanova Mensah Kowalski
@@ -254,8 +251,6 @@ def render_inline(paper: str, title_of: dict[str, str]) -> str:
     ]) + "\n"
 
 
-# Two contracts, written by hand. The statement of work names the master
-# agreement by its title, and each document refers to its own headings.
 CONTRACTS = {
     "msa": """Master Services Agreement
 
@@ -301,14 +296,23 @@ A data pipeline and a dashboard.
 """,
 }
 CONTRACT_EDGES = [("contracts/sow.txt", "contracts/msa.txt", "title")]
-# path, key, reference text, reference block, heading block
+
+
+class CrossReference(NamedTuple):
+    path: str
+    key: str
+    text: str
+    source: str
+    target: str
+
+
 CONTRACT_CROSS_REFERENCES = [
-    ("contracts/msa.txt", "article 1", "Article I", "b2", "b1"),
-    ("contracts/msa.txt", "exhibit a", "Exhibit A", "b2", "b13"),
-    ("contracts/msa.txt", "section 2.1", "Section 2.1", "b4", "b5"),
-    ("contracts/msa.txt", "section 2.3", "Section 2.3(a)", "b4", "b7"),
-    ("contracts/msa.txt", "section 3.2", "Section 3.2", "b10", "b11"),
-    ("contracts/sow.txt", "schedule 1", "Schedule 1", "b3", "b4"),
+    CrossReference("contracts/msa.txt", "article 1", "Article I", "b2", "b1"),
+    CrossReference("contracts/msa.txt", "exhibit a", "Exhibit A", "b2", "b13"),
+    CrossReference("contracts/msa.txt", "section 2.1", "Section 2.1", "b4", "b5"),
+    CrossReference("contracts/msa.txt", "section 2.3", "Section 2.3(a)", "b4", "b7"),
+    CrossReference("contracts/msa.txt", "section 3.2", "Section 3.2", "b10", "b11"),
+    CrossReference("contracts/sow.txt", "schedule 1", "Schedule 1", "b3", "b4"),
 ]
 CONTRACT_UNRESOLVED = [
     ("contracts/msa.txt", "cross-reference", "Article IV"),
@@ -317,14 +321,13 @@ CONTRACT_UNRESOLVED = [
 ]
 
 
-def blocks(text: str) -> list[str]:
-    """Splits text as DocumentText::from_plain_text does, after the title line."""
+def plain_text_blocks(text: str) -> list[str]:
     body = text.split("\n", 1)[1] if "\n" in text else ""
     return [part.strip() for part in body.split("\n\n") if part.strip()]
 
 
 def locator(text: str, needle: str) -> str:
-    for index, block in enumerate(blocks(text), start=1):
+    for index, block in enumerate(plain_text_blocks(text), start=1):
         if needle in block:
             return f"b{index}"
     raise SystemExit(f"no block holds {needle!r}")
@@ -355,8 +358,12 @@ def main() -> None:
             continue
         path = f"papers/{paper}.txt"
         source = locator(text, "Section 3 describes")
-        cross_rows.append((path, "section 3", "Section 3", source, locator(text, "3. Method")))
-        cross_rows.append((path, "section 4", "Section 4", source, locator(text, "4. Results")))
+        cross_rows.append(
+            CrossReference(path, "section 3", "Section 3", source, locator(text, "3. Method"))
+        )
+        cross_rows.append(
+            CrossReference(path, "section 4", "Section 4", source, locator(text, "4. Results"))
+        )
     contracts = OUT / "contracts"
     contracts.mkdir(parents=True, exist_ok=True)
     for name, text in CONTRACTS.items():

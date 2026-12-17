@@ -462,8 +462,6 @@ fn matches(index: &CorpusIndex, raw: &str, terms: &[&str]) -> (usize, Vec<Range<
     (seen.iter().filter(|&&seen| seen).count(), merged)
 }
 
-/// An ASCII text folds to its lowercase form and gives ASCII tokens only,
-/// so it holds a term only when its lowercase form holds the term.
 fn may_hold_a_term(text: &str, terms: &[&str]) -> bool {
     !text.is_ascii()
         || terms.iter().any(|term| {
@@ -527,5 +525,14 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn ascii_text_folds_to_its_lowercase_form() {
+        let ascii: String = (0u8..128).map(char::from).collect();
+        assert_eq!(fold(&ascii), ascii.to_ascii_lowercase());
+        assert!(may_hold_a_term("Payment TERMS", &["terms"]));
+        assert!(!may_hold_a_term("Payment terms", &["fees"]));
+        assert!(may_hold_a_term("Zahlungsbedingungen \u{fc}", &["fees"]));
     }
 }

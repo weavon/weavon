@@ -24,8 +24,6 @@ const GROUP_SPACES: [char; 4] = [' ', '\u{A0}', '\u{202F}', '\u{2009}'];
 const TRUE_WORDS: [&str; 7] = ["yes", "y", "true", "x", "[x]", "\u{2611}", "\u{2612}"];
 const FALSE_WORDS: [&str; 5] = ["no", "n", "false", "[ ]", "\u{2610}"];
 
-/// An exact decimal number: `mantissa` times ten to the power `-scale`.
-/// The scale is the number of fraction digits that the document writes.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Decimal {
     mantissa: i128,
@@ -78,8 +76,6 @@ impl Decimal {
         }
     }
 
-    /// Returns `true` when `self` rounds to `written` at the scale of
-    /// `written`. A value half way between two steps rounds either way.
     pub(super) fn rounds_to(self, written: Decimal) -> bool {
         let scale = self.scale.max(written.scale);
         let (Some(exact), Some(shown), Some(step)) = (
@@ -153,7 +149,6 @@ impl std::fmt::Display for Decimal {
     }
 }
 
-/// A typed value that a document writes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Value {
     Number(Decimal),
@@ -161,9 +156,6 @@ pub(super) enum Value {
     Bool(bool),
 }
 
-/// Reads `text` as a value of `scalar`. The range is the part of `text`
-/// that holds the value. Only a pattern match can be a part smaller than
-/// the trimmed text.
 pub(super) fn parse(
     scalar: &Scalar,
     text: &str,
@@ -228,12 +220,12 @@ fn parse_string(scalar: &Scalar, text: &str, span: Range<usize>) -> Option<(Valu
     Some((Value::Text(choice.clone()), span))
 }
 
-/// Returns the range of `text` without outer space and without one `,`
-/// or `;` at the end, or a `.` too when `period` is `true`.
-pub(super) fn trimmed(text: &str, period: bool) -> Range<usize> {
+pub(super) fn trimmed(text: &str, strip_period: bool) -> Range<usize> {
     let start = text.len() - text.trim_start().len();
     let mut end = text.trim_end().len();
-    if end > start && (text[..end].ends_with([',', ';']) || period && text[..end].ends_with('.')) {
+    if end > start
+        && (text[..end].ends_with([',', ';']) || strip_period && text[..end].ends_with('.'))
+    {
         end -= 1;
     }
     start..end.max(start)
@@ -250,8 +242,6 @@ fn parse_bool(text: &str) -> Option<bool> {
     }
 }
 
-/// Reads a date in ISO form, in the US or UK written form, or as numbers
-/// with `/`, `.` or `-` when the order of day and month is clear.
 pub(super) fn parse_date(text: &str) -> Option<String> {
     let text = text.strip_prefix("the ").unwrap_or(text);
     if let [date] = extract_entities(text).as_slice()
@@ -287,8 +277,6 @@ pub(super) fn parse_date(text: &str) -> Option<String> {
     }
 }
 
-/// Reads a whole number expression such as `$1,296.00`, `(450.00)`,
-/// `1.234,56 EUR`, `8%`, `4.5 million` or `24 months`.
 pub(super) fn parse_number(text: &str, decimal_comma: bool, money: bool) -> Option<Decimal> {
     let mut rest = text.trim();
     let mut negative = false;
@@ -373,10 +361,11 @@ fn strip_currency_suffix(text: &str) -> Option<&str> {
         .map(str::trim_end)
 }
 
-/// Reads the digits of a number with group marks and one decimal mark.
-/// When only one `,` or `.` is present and three digits follow it, the
-/// mark is a decimal mark when `decimal_comma` says that the document
-/// writes decimals with that mark.
+fn lone_mark_is_decimal(text: &str, at: usize, is_document_decimal_mark: bool) -> bool {
+    let digits_after = text.len() - at - 1;
+    digits_after != 3 || text[..at] == *"0" || is_document_decimal_mark
+}
+
 fn digits(text: &str, decimal_comma: bool) -> Option<Decimal> {
     if text.is_empty()
         || !text.starts_with(|c: char| c.is_ascii_digit())
@@ -403,14 +392,8 @@ fn digits(text: &str, decimal_comma: bool) -> Option<Decimal> {
         (Some(at), None) | (None, Some(at)) => {
             let mark_is_comma = last_comma.is_some();
             let count = if mark_is_comma { commas } else { dots };
-            let after = text.len() - at - 1;
-            if count > 1 {
-                None
-            } else if after != 3 || text[..at] == *"0" || mark_is_comma == decimal_comma {
-                Some(at)
-            } else {
-                None
-            }
+            let decimal = lone_mark_is_decimal(text, at, mark_is_comma == decimal_comma);
+            (count == 1 && decimal).then_some(at)
         }
         (None, None) => None,
     };
@@ -446,8 +429,6 @@ fn digits(text: &str, decimal_comma: bool) -> Option<Decimal> {
     Decimal::new(mantissa, fraction.len() as u32)
 }
 
-/// Returns `true` when the numbers of `texts` show that the document
-/// writes decimals with a comma, as in `1.234,56` or `12,50`.
 pub(super) fn writes_decimal_comma<'a>(texts: impl Iterator<Item = &'a str>) -> bool {
     let mut votes = 0i64;
     for text in texts {

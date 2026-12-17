@@ -1,6 +1,3 @@
-// Searches a Weavon vault in the browser. It folds and splits the query as
-// the vault builder does, loads only the shards of the query terms, and
-// writes results with textContent only.
 (function () {
   "use strict";
 
@@ -11,6 +8,8 @@
   var MARK = /\p{M}/u;
   var CJK = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Bopomofo}\p{Script=Thai}\p{Script=Lao}\p{Script=Myanmar}\p{Script=Khmer}]/u;
   var encoder = new TextEncoder();
+  var FNV_OFFSET_BASIS = 0x811c9dc5;
+  var FNV_PRIME = 0x01000193;
 
   globalThis.WEAVON_VAULT_SHARD = function (number, terms) {
     loaded[number] = terms;
@@ -90,9 +89,9 @@
   }
 
   function shardOf(term, count) {
-    var hash = 0x811c9dc5;
+    var hash = FNV_OFFSET_BASIS;
     for (var byte of encoder.encode(term)) {
-      hash = Math.imul(hash ^ byte, 0x01000193) >>> 0;
+      hash = Math.imul(hash ^ byte, FNV_PRIME) >>> 0;
     }
     return hash % count;
   }
@@ -110,8 +109,6 @@
     });
   }
 
-  // Returns the documents that hold each term of the query, best first,
-  // with the first block that holds the rarest term.
   async function search(query, meta, load) {
     var wanted = terms(query, meta);
     if (wanted.length === 0) {
@@ -129,17 +126,17 @@
     lists.sort(function (a, b) { return a.length - b.length; });
     var total = meta.docs.length;
     var scores = new Map();
-    lists[0].forEach(function (posting) {
-      scores.set(posting[0], { score: 0, block: posting[2][0] });
+    lists[0].forEach(function ([doc, , blocks]) {
+      scores.set(doc, { score: 0, block: blocks[0] });
     });
     lists.forEach(function (postings) {
       var weight = Math.log(1 + total / postings.length);
       var seen = new Set();
-      postings.forEach(function (posting) {
-        var entry = scores.get(posting[0]);
+      postings.forEach(function ([doc, count]) {
+        var entry = scores.get(doc);
         if (entry) {
-          entry.score += posting[1] * weight;
-          seen.add(posting[0]);
+          entry.score += count * weight;
+          seen.add(doc);
         }
       });
       scores.forEach(function (_, doc) {

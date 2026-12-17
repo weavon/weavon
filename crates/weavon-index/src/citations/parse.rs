@@ -1,8 +1,9 @@
-use std::ops::Range;
+use std::ops::{Range, RangeInclusive};
 
 use crate::fold::fold;
 
 const MAX_DOI_BYTES: usize = 256;
+const DOI_PREFIX_DIGITS: RangeInclusive<usize> = 4..=9;
 const MAX_MARKER_NUMBERS: u32 = 64;
 const MAX_ENTRY_NUMBER: u32 = 999;
 const REFERENCE_HEADINGS: [&str; 7] = [
@@ -15,14 +16,11 @@ const REFERENCE_HEADINGS: [&str; 7] = [
     "citations",
 ];
 
-/// A word of a text, with its byte range and its folded form.
 pub(super) struct Word {
     pub(super) span: Range<usize>,
     pub(super) folded: String,
 }
 
-/// Splits `text` into words of letters and digits, each folded by itself
-/// so that each word keeps its exact range.
 pub(super) fn words(text: &str) -> Vec<Word> {
     let mut out = Vec::new();
     let mut start = None;
@@ -42,7 +40,6 @@ pub(super) fn words(text: &str) -> Vec<Word> {
     out
 }
 
-/// Returns `true` when a heading names a list of references.
 pub(super) fn is_reference_heading(text: &str) -> bool {
     let key: String = words(text)
         .into_iter()
@@ -52,8 +49,6 @@ pub(super) fn is_reference_heading(text: &str) -> bool {
     REFERENCE_HEADINGS.contains(&key.as_str())
 }
 
-/// Finds each DOI, as `10.` with four to nine digits, `/` and a suffix
-/// without space. The key is the lowercase DOI without a closing mark.
 pub(super) fn dois(text: &str) -> Vec<(Range<usize>, String)> {
     let bytes = text.as_bytes();
     let mut out = Vec::new();
@@ -66,7 +61,7 @@ pub(super) fn dois(text: &str) -> Vec<(Range<usize>, String)> {
             .take_while(|b| b.is_ascii_digit())
             .count();
         let slash = start + 3 + digits;
-        if !(4..=9).contains(&digits) || bytes.get(slash) != Some(&b'/') {
+        if !DOI_PREFIX_DIGITS.contains(&digits) || bytes.get(slash) != Some(&b'/') {
             continue;
         }
         let suffix = text[slash + 1..]
@@ -84,8 +79,6 @@ pub(super) fn dois(text: &str) -> Vec<(Range<usize>, String)> {
     out
 }
 
-/// Finds each arXiv identifier after `arXiv:` or `arxiv.org/abs/`, in the
-/// form `2101.01234` or `hep-th/9901001`. The key has no version.
 pub(super) fn arxiv_ids(text: &str) -> Vec<(Range<usize>, String)> {
     let lower = text.to_ascii_lowercase();
     let mut out = Vec::new();
@@ -134,16 +127,13 @@ fn arxiv_id(text: &str) -> Option<(String, usize)> {
     alone.then_some((id, end))
 }
 
-/// One entry of a list of references, as a range of a block.
 pub(super) struct Entry {
     pub(super) number: Option<u32>,
     pub(super) block: usize,
     pub(super) span: Range<usize>,
 }
 
-/// Returns the number of a line that starts with `[3]`, `3.` or `3)`, and
-/// the byte length of that mark.
-pub(super) fn entry_number(line: &str) -> Option<(u32, usize)> {
+fn entry_number(line: &str) -> Option<u32> {
     let digits_at = usize::from(line.starts_with('['));
     let digits = line[digits_at..]
         .bytes()
@@ -152,18 +142,14 @@ pub(super) fn entry_number(line: &str) -> Option<(u32, usize)> {
     if digits == 0 || digits > 4 {
         return None;
     }
-    let close = &line[digits_at + digits..];
-    let mark = match (digits_at, close.chars().next()) {
-        (1, Some(']')) | (0, Some('.' | ')')) => 1,
-        _ => return None,
-    };
-    let number = line[digits_at..digits_at + digits].parse().ok()?;
-    Some((number, digits_at + digits + mark))
+    let closed = matches!(
+        (digits_at, line[digits_at + digits..].chars().next()),
+        (1, Some(']')) | (0, Some('.' | ')'))
+    );
+    closed.then_some(())?;
+    line[digits_at..digits_at + digits].parse().ok()
 }
 
-/// Splits the lines of a reference block into entries. A numbered line
-/// starts an entry and the lines after it continue that entry. Without
-/// numbers, each line is one entry.
 pub(super) fn entries(block: usize, text: &str, out: &mut Vec<Entry>) {
     let mut offset = 0;
     for line in text.split('\n') {
@@ -174,7 +160,7 @@ pub(super) fn entries(block: usize, text: &str, out: &mut Vec<Entry>) {
             continue;
         }
         match entry_number(&text[start..end]) {
-            Some((number, _)) => out.push(Entry {
+            Some(number) => out.push(Entry {
                 number: Some(number),
                 block,
                 span: start..end,
@@ -191,9 +177,6 @@ pub(super) fn entries(block: usize, text: &str, out: &mut Vec<Entry>) {
     }
 }
 
-/// Finds markers such as `[3]`, `[2, 5]` or `[4-6]` and returns each
-/// marker with its numbers. A number above 999, such as a year, is not
-/// an entry number.
 pub(super) fn markers(text: &str) -> Vec<(Range<usize>, Vec<u32>)> {
     let mut out = Vec::new();
     for (open, _) in text.match_indices('[') {
@@ -232,8 +215,6 @@ pub(super) fn markers(text: &str) -> Vec<(Range<usize>, Vec<u32>)> {
     out
 }
 
-/// An author and year citation such as `(Lima et al., 2021)` or
-/// `Chen and Diaz (2018)`: the range, the first surname and the year.
 pub(super) struct AuthorYear {
     pub(super) span: Range<usize>,
     pub(super) surname: String,
@@ -258,7 +239,10 @@ pub(super) fn author_years(text: &str) -> Vec<AuthorYear> {
             continue;
         }
         let (names, end) = if let Some(head) = text[..at].strip_suffix(", ") {
-            (parenthetical(head, &text[year_end..]), year_end)
+            (
+                closes_parenthetical(head, &text[year_end..]).then_some(head),
+                year_end,
+            )
         } else if let Some(head) = text[..at].strip_suffix('(')
             && bytes.get(year_end) == Some(&b')')
         {
@@ -283,17 +267,13 @@ pub(super) fn author_years(text: &str) -> Vec<AuthorYear> {
     out
 }
 
-/// Returns the names of an item of a parenthetical citation such as
-/// `(Lima et al., 2021; Chen, 2019)`, when the year closes the item.
-fn parenthetical<'a>(head: &'a str, tail: &str) -> Option<&'a str> {
-    let open = head.rfind(['(', ';'])?;
-    let paren = head[..=open].rfind('(')?;
-    let closed = !head[paren..].contains(')') && tail.starts_with([')', ';']);
-    closed.then_some(head)
+fn closes_parenthetical(head: &str, tail: &str) -> bool {
+    let paren = head
+        .rfind(['(', ';'])
+        .and_then(|open| head[..=open].rfind('('));
+    paren.is_some_and(|paren| !head[paren..].contains(')') && tail.starts_with([')', ';']))
 }
 
-/// Returns the start of a name group at the end of `text`, such as
-/// `Lima et al.`, `Chen and Diaz` or `Park`. Each name has a capital.
 fn trailing_names(text: &str) -> Option<usize> {
     let mut offset = 0;
     let words: Vec<(usize, &str)> = text
@@ -318,8 +298,6 @@ fn trailing_names(text: &str) -> Option<usize> {
     .map(|start| start + text[start..].len() - text[start..].trim_start_matches(['(', ';']).len())
 }
 
-/// Returns the first surname of `Lima et al.`, `Chen and Diaz`,
-/// `Chen & Diaz` or `Park`. A surname starts with a capital letter.
 fn first_surname(item: &str) -> Option<String> {
     let item = item.strip_suffix(" et al.").unwrap_or(item);
     let first = item
@@ -330,24 +308,22 @@ fn first_surname(item: &str) -> Option<String> {
     let valid = first.starts_with(char::is_uppercase)
         && first
             .chars()
-            .all(|c| c.is_alphabetic() || matches!(c, '-' | '\''))
-        && !first.is_empty();
+            .all(|c| c.is_alphabetic() || matches!(c, '-' | '\''));
     valid.then(|| fold(first))
 }
 
-/// Returns `true` when the first author of an entry has `surname` and the
-/// entry holds `year` as a word. The first author is the first word of two
-/// letters or more after the entry number, so `[2] A. Lima, B. Chen` and
-/// `Lima, A., & Chen, B.` both start with Lima.
 pub(super) fn entry_matches(entry: &str, surname: &str, year: &str) -> bool {
     let words = words(entry);
-    let first = words.iter().find(|word| {
-        word.folded.chars().count() > 1 && !word.folded.bytes().all(|b| b.is_ascii_digit())
-    });
     let dated = words.iter().any(|word| {
         word.folded == year || (word.folded.len() == 5 && word.folded.starts_with(year))
     });
-    first.is_some_and(|word| word.folded == surname) && dated
+    first_author(&words).is_some_and(|word| word.folded == surname) && dated
+}
+
+fn first_author(words: &[Word]) -> Option<&Word> {
+    words.iter().find(|word| {
+        word.folded.chars().count() > 1 && !word.folded.bytes().all(|b| b.is_ascii_digit())
+    })
 }
 
 #[cfg(test)]
