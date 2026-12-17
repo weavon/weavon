@@ -393,13 +393,33 @@ pub struct NativeDef {
     pub optional: bool,
 }
 
+/// The native option whose argument is a secret. A scan of the command
+/// line takes the next argument as its value also in compat mode, so no
+/// message shows the secret, and `Debug` does not show it.
+pub const SECRET: &str = "password";
+
 /// One native option of the command line.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct NativeAction {
     /// The long name of the option.
     pub name: &'static str,
     /// The argument, if the option has one.
     pub value: Option<String>,
+    /// The number of Pandoc options before this option.
+    pub at: usize,
+}
+
+impl std::fmt::Debug for NativeAction {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let value = match self.name {
+            SECRET => self.value.as_ref().map(|_| "[REDACTED]"),
+            _ => self.value.as_deref(),
+        };
+        f.debug_struct("NativeAction")
+            .field("name", &self.name)
+            .field("value", &value)
+            .finish()
+    }
 }
 
 fn find_short(c: char) -> Option<&'static OptDef> {
@@ -488,12 +508,16 @@ fn parse_long<'a>(
         parsed.native.push(NativeAction {
             name: def.long,
             value,
+            at: parsed.actions.len(),
         });
         return;
     }
     let def = match find_long(name) {
         Ok(def) => def,
         Err(candidates) if candidates.is_empty() => {
+            if name == SECRET && inline.is_none() {
+                rest.next();
+            }
             parsed.unknown.push(typed);
             return;
         }
@@ -558,6 +582,7 @@ fn parse_short<'a>(
                         parsed.native.push(NativeAction {
                             name: def.long,
                             value: None,
+                            at: parsed.actions.len(),
                         });
                         continue;
                     };
@@ -575,6 +600,7 @@ fn parse_short<'a>(
                     parsed.native.push(NativeAction {
                         name: def.long,
                         value: Some(value),
+                        at: parsed.actions.len(),
                     });
                     return;
                 }

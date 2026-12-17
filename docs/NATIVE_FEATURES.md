@@ -394,6 +394,16 @@ weavon --print-config --profile pdf
 
 The `compat` key is rejected in `weavon.yaml` because Weavon chooses native or compatibility mode before reading configuration files. Use `--compat` or `WEAVON_COMPAT` instead.
 
+### A book from Markdown, CSV, and image files
+
+Give the chapters on the command line or in `chapters`, and give the outputs with `--target`. Weavon reads each chapter one time with the reader of its extension. Each target then writes from its own copy of the book.
+
+```sh
+weavon build --target pdf,docx,html,epub report.md sales.csv chart.svg
+```
+
+A chapter with the extension `.svg`, `.png`, `.jpg`, `.jpeg`, or `.gif` becomes one paragraph with the image, as `![chart](chart.svg)` does in a Markdown chapter. The text of the image is the file name without its extension. When `from` sets the reader of the chapters, that reader also reads an image chapter.
+
 ### Filters in a book with `targets`
 
 A book with `targets` runs `filters` and `lua-filters` once for each target, on its own copy of the assembled chapters. The filters run after the citations and the diagrams, and before the writer. `FORMAT` in a Lua filter, and the first argument of a JSON filter, is the format of the target, for example `html` or `epub`. A `pdf` target gives `latex`, as `weavon doc.md -o doc.pdf` does.
@@ -562,6 +572,27 @@ Weavon refuses these lists of outputs before it reads the input:
 
 On macOS and Windows, Weavon treats two names that differ only in case as one file. In native mode, Weavon also refuses a `--log` file that is an output file. Compat mode keeps the rule of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->. The last `-o` is the output.
 
+## The parts of the input for each output with `--map`
+
+Give `--map TRACK` before an `-o` to keep only that track of the input in that output. Give `--map=-TRACK` to remove the track. These are the tracks:
+
+- `body`: the content outside the speaker notes.
+- `notes`: the speaker notes, which are the `notes` divs. The PowerPoint reader makes them.
+- `comments`: the `comment-start` and `comment-end` spans. The Word reader makes them with `--track-changes=all`.
+- `images`: the images, and each figure with an image.
+- `lang:TAG`: the content in the language TAG. The `lang` attribute of a div or a span, or the `lang` metadata, gives the language. `lang:en` also takes `en-GB`. Text with no language is not in a language track.
+
+```sh
+weavon deck.pptx --map body -o public.html --map notes -o speaker.md
+weavon report.docx --track-changes=all --map=-comments -o clean.pdf
+```
+
+Each `--map` applies to the next `-o`. With one output, each `--map` applies to that output, also after the `-o`. The steps apply in order. For each part of the input, the last step that names a track of that part decides. When the first step removes a track, the other parts stay. For example, `--map body --map=-images` keeps the body without its images. A paragraph, a div, or another container stays when a part of its content stays. When no part of a list item stays, Weavon removes the item. A table keeps each row and each cell, and a cell with no part that stays is empty. The metadata stays in each output.
+
+Weavon applies the map after the read, the `x_include` files, and the diagrams, and before the filters. Outputs with different maps share one read of the input.
+
+Weavon refuses an unknown track, and a `--map` after the last of more than one `-o`, before it reads the input. When a `--map` keeps a track that the input does not have, Weavon stops with `--map TRACK found nothing in the input.` and writes no output. Compat mode refuses `--map` as an unknown option.
+
 ## A Make rule of the files that a run read with `--depfile`
 
 Give `--depfile=FILE` to write a Make rule to `FILE`. The output files are the targets of the rule. Each file that the run read is a prerequisite. GNU Make, Ninja, and other build tools can then convert the document again when one of these files changes.
@@ -650,6 +681,19 @@ With more than one `-o`, each output gets its own envelope and token. Weavon ref
 - `--pdf-check` of a PDF file with no `-o` and no `-t`, because the check report is not a conversion of the input
 
 A custom Lua writer with `ByteStringWriter` gives binary output, so `--envelope` with such a writer gives exit code 6 too. Weavon refuses the writer when it loads the script, before the conversion starts and before it writes an output file, a media file, or a log file. With `--depfile`, each output gets its envelope and the dependency file does not. Compat mode does not know `--envelope`, so `--compat=pandoc --envelope` gives the unknown option error of Pandoc.
+
+## Encrypted PDF input with `--password`
+
+The PDF reader opens a file that the standard security handler encrypts. Revisions 2, 3, and 4 use RC4-40, RC4-128, or AES-128, and revisions 5 and 6 use AES-256. A file with only an owner password opens with no option. For a file with a user password, give the user password or the owner password.
+
+For revisions 5 and 6, the reader uses the UTF-8 password up to byte 127. When the password does not open the file, the reader tries it again after SASLprep (RFC 4013). SASLprep removes some invisible characters, changes the other space characters to the ASCII space, and applies the Unicode normalization NFKC. For example, the password `ﬁle` with the ligature `ﬁ` then opens a file with the password `file`. The reader refuses a file of revision 5 or 6 when its `/Perms` value does not agree with its encryption dictionary, with exit code 64.
+
+```sh
+weavon report.pdf -t markdown --password "$PDF_PASSWORD"
+weavon report.pdf -t markdown --password-env PDF_PASSWORD
+```
+
+`--password-env VAR` reads the password from the environment variable `VAR`, so the password is not in the process list. Weavon refuses the two options together. A missing or wrong password stops the conversion with exit code 64, and the message does not show the password. `--compat=pandoc` does not know the options.
 
 ## Native workflow subcommands
 
@@ -768,6 +812,76 @@ weavon diff old.md new.md -t html -s -o diff.html
 ```
 
 Output formats (`-t` or inferred from `-o`) are `criticmarkup` (default), `html`, `markdown`, `docx`, `json`, and `pdf`. Additional options are `-f`, `--from-old`, `--from-new`, `--author`, `--date`, `--no-word-level`, `--stats`, `-s` (`--standalone`), and `-o`.
+
+### `weavon extract --ocr`
+
+The PDF reader does no optical character recognition (OCR). A page with images and no text is a scanned page. `weavon extract --ocr CMD` runs the program `CMD` for each scanned page and uses the output of the program as the content of the page.
+
+```sh
+weavon extract scan.pdf --ocr ./ocr-tesseract.sh --ocr-max-pages 50 --timeout 600 -o scan.md
+```
+
+Weavon starts `CMD` one time for each scanned page:
+
+- The standard input is a PDF file with only that page. The page keeps its media box, crop box, rotation, resources, and content streams.
+- `WEAVON_OCR_PAGE` is the number of the page in the input file. The first page is 1. `WEAVON_OCR_WIDTH_PT` and `WEAVON_OCR_HEIGHT_PT` give the size of the media box in points, and `WEAVON_OCR_IMAGE_COUNT` gives the number of images on the page.
+- The program writes the text of the page to the standard output, at most 1 MiB, and exits with code 0.
+
+Weavon reads the output as Pandoc JSON when it starts with `{`, as HTML when it starts with `<`, and as Markdown in all other cases. Output that is not Pandoc JSON also reads as Markdown. The headings, tables, and lists of the output stay headings, tables, and lists. Plain text reads as Markdown, so the plain text of Tesseract gives one paragraph for each block of lines. A form feed is a line end.
+
+When the program fails, exits with a code that is not 0, or writes no text, Weavon prints a warning and the page gives the warning `W_PDF_SCANNED_PAGE_NEEDS_OCR`. The other pages do not change. `--ocr-max-pages N` runs `CMD` on the first N scanned pages only, and each scanned page after them gives `W_PDF_SCANNED_PAGE_NEEDS_OCR`. `--timeout` is the time limit of the full command with each OCR run, and its default is 30 seconds.
+
+This adapter makes an image of the page with `pdftoppm` of Poppler and reads the image with Tesseract:
+
+```sh
+#!/bin/sh
+# ocr-tesseract.sh: writes the text of the one-page PDF file on standard input.
+set -eu
+dir=$(mktemp -d)
+trap 'rm -rf "$dir"' EXIT
+cat > "$dir/page.pdf"
+pdftoppm -r 300 -png -singlefile "$dir/page.pdf" "$dir/page"
+tesseract "$dir/page.png" stdout
+```
+
+This adapter sends the image of the page to a vision language model through an OpenAI-compatible chat completions API and writes the Markdown answer. Set `OCR_URL` to the address of the chat completions endpoint, for example `http://localhost:8000/v1/chat/completions`. Set `OCR_MODEL` to the name of the model, and `OCR_API_KEY` when the API needs a key. On Windows, give `--ocr "python ocr-vlm.py"`.
+
+```python
+#!/usr/bin/env python3
+"""ocr-vlm.py: writes the one-page PDF file on standard input as Markdown."""
+import base64
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import urllib.request
+
+with tempfile.TemporaryDirectory() as folder:
+    pdf = os.path.join(folder, "page.pdf")
+    with open(pdf, "wb") as file:
+        file.write(sys.stdin.buffer.read())
+    subprocess.run(["pdftoppm", "-r", "150", "-png", "-singlefile", pdf, os.path.join(folder, "page")], check=True)
+    with open(os.path.join(folder, "page.png"), "rb") as file:
+        image = base64.b64encode(file.read()).decode()
+prompt = "Write the text of this page as Markdown. Use # for headings and pipe tables for tables. Write only the Markdown."
+body = {
+    "model": os.environ["OCR_MODEL"],
+    "messages": [{"role": "user", "content": [
+        {"type": "text", "text": prompt},
+        {"type": "image_url", "image_url": {"url": "data:image/png;base64," + image}},
+    ]}],
+}
+headers = {"Content-Type": "application/json"}
+if "OCR_API_KEY" in os.environ:
+    headers["Authorization"] = "Bearer " + os.environ["OCR_API_KEY"]
+request = urllib.request.Request(os.environ["OCR_URL"], json.dumps(body).encode(), headers)
+with urllib.request.urlopen(request, timeout=120) as response:
+    text = json.load(response)["choices"][0]["message"]["content"].strip()
+if text.startswith("```"):
+    text = text.split("\n", 1)[-1].rsplit("```", 1)[0]
+print(text)
+```
 
 ### `weavon fmt`
 

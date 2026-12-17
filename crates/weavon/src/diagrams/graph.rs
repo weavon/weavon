@@ -18,7 +18,10 @@ pub(crate) use layout::{BoxLayout, compute_layout};
 
 use std::collections::HashMap;
 
-use super::svg::{Anchor, LINE_HEIGHT, Marker, Stroke, Svg, label_lines, label_size};
+use super::style::{Style, StyleMap};
+use super::svg::{
+    Anchor, LINE_HEIGHT, Marker, Paint, Stroke, Svg, TextPaint, label_lines, label_size,
+};
 use super::theme::Theme;
 use layout::node_size;
 
@@ -190,6 +193,8 @@ pub(crate) struct Graph {
     limits: Limits,
     /// The default shape of a new node.
     pub(crate) default_shape: Shape,
+    pub(crate) accessible_name: Option<String>,
+    pub(crate) styles: StyleMap,
 }
 
 impl Graph {
@@ -203,6 +208,8 @@ impl Graph {
             groups: Vec::new(),
             limits,
             default_shape: Shape::Box,
+            accessible_name: None,
+            styles: StyleMap::default(),
         }
     }
 
@@ -292,13 +299,15 @@ impl Graph {
         self.group_ids.get(id).copied()
     }
 
-    /// Adds a node to each open group when no group holds it yet. A node
-    /// stays in the first group that names it.
+    /// Adds a node to each open group. When a group that is not open already
+    /// holds the node, the node joins no new group, so the groups of a node
+    /// nest.
     pub(crate) fn place_in_groups(&mut self, groups: &[usize], node: usize) {
         if self
             .groups
             .iter()
-            .any(|group| group.members.contains(&node))
+            .enumerate()
+            .any(|(index, group)| group.members.contains(&node) && !groups.contains(&index))
         {
             return;
         }
@@ -335,6 +344,7 @@ pub(crate) fn render(
         .map(|node| node.label.as_str())
         .chain(graph.edges.iter().filter_map(|edge| edge.label.as_deref()))
         .chain(graph.groups.iter().map(|group| group.title.as_str()))
+        .chain(graph.accessible_name.as_deref())
     {
         check_label(label)?;
     }
@@ -380,7 +390,7 @@ pub(crate) fn render(
     }
     // Edges.
     let mut labels = Vec::new();
-    for (edge, middle) in graph.edges.iter().zip(&layout.edge_middle) {
+    for (index, (edge, middle)) in graph.edges.iter().zip(&layout.edge_middle).enumerate() {
         let Some(from) = end_geometry(edge.from, graph, &layout, &sizes) else {
             continue;
         };
@@ -402,23 +412,38 @@ pub(crate) fn render(
         points.dedup_by(|a, b| (a.0 - b.0).abs() < 0.05 && (a.1 - b.1).abs() < 0.05);
         let head = edge.head;
         let tail = edge.tail;
-        svg.polyline(&points, edge.stroke, tail, head);
+        let style = graph.styles.edge(index);
+        let paint = Paint {
+            stroke: style.stroke.as_deref(),
+            stroke_width: style.stroke_width.as_deref(),
+            dasharray: style.dasharray.as_deref(),
+            opacity: style.opacity.as_deref(),
+        };
+        svg.polyline_painted(&points, paint, edge.stroke, tail, head);
         if let Some(label) = &edge.label {
             labels.push((points, label.clone()));
         }
     }
     // Nodes.
-    for ((node, &(x, y)), &(width, height)) in
-        graph.nodes.iter().zip(&layout.node_center).zip(&sizes)
+    let node_styles = graph.styles.resolve(&graph.ids, graph.nodes.len());
+    for (((node, &(x, y)), &(width, height)), style) in graph
+        .nodes
+        .iter()
+        .zip(&layout.node_center)
+        .zip(&sizes)
+        .zip(&node_styles)
     {
-        draw_node(&mut svg, node, x, y, width, height);
+        draw_node(&mut svg, node, style, x, y, width, height);
     }
     // Edge labels go last, so a line does not cross them.
     let boxes = node_boxes(&layout.node_center, &sizes);
     for ((x, y), label) in place_edge_labels(labels, &boxes) {
         draw_edge_label(&mut svg, x, y, &label);
     }
-    svg.finish(title)
+    match &graph.accessible_name {
+        Some(name) => svg.finish(&one_line(name)),
+        None => svg.finish(title),
+    }
 }
 
 /// Returns a 4-point self-loop polyline on the right side of a node box.
@@ -720,23 +745,34 @@ impl<'a> EdgePath<'a> {
     }
 }
 
-fn draw_node(svg: &mut Svg, node: &Node, x: f64, y: f64, width: f64, height: f64) {
+fn draw_node(svg: &mut Svg, node: &Node, style: &Style, x: f64, y: f64, width: f64, height: f64) {
     let theme = svg.theme();
-    let fill = theme.node_fill;
+    let fill = style.fill.as_deref().unwrap_or(theme.node_fill);
+    let paint = Paint {
+        stroke: style.stroke.as_deref(),
+        stroke_width: style.stroke_width.as_deref(),
+        dasharray: style.dasharray.as_deref(),
+        opacity: style.opacity.as_deref(),
+    };
     let (left, top) = (x - width / 2.0, y - height / 2.0);
     match node.shape {
-        Shape::Box => svg.rect(left, top, width, height, 0.0, fill, false),
-        Shape::Rounded => svg.rect(left, top, width, height, 8.0, fill, false),
-        Shape::Stadium => svg.rect(left, top, width, height, height / 2.0, fill, false),
+        Shape::Box => svg.rect_painted(left, top, width, height, 0.0, fill, paint, false),
+        Shape::Rounded => svg.rect_painted(left, top, width, height, 8.0, fill, paint, false),
+        Shape::Stadium => {
+            svg.rect_painted(left, top, width, height, height / 2.0, fill, paint, false);
+        }
         Shape::Plain => {}
-        Shape::Diamond => svg.polygon(
+        Shape::Diamond => svg.polygon_painted(
             &[(x, top), (left + width, y), (x, top + height), (left, y)],
             fill,
+            paint,
         ),
-        Shape::Circle | Shape::Ellipse => svg.ellipse(x, y, width / 2.0, height / 2.0, fill),
+        Shape::Circle | Shape::Ellipse => {
+            svg.ellipse_painted(x, y, width / 2.0, height / 2.0, fill, paint);
+        }
         Shape::Hexagon => {
             let slant = 12.0;
-            svg.polygon(
+            svg.polygon_painted(
                 &[
                     (left + slant, top),
                     (left + width - slant, top),
@@ -746,11 +782,12 @@ fn draw_node(svg: &mut Svg, node: &Node, x: f64, y: f64, width: f64, height: f64
                     (left, y),
                 ],
                 fill,
+                paint,
             );
         }
         Shape::Parallelogram => {
             let slant = 12.0;
-            svg.polygon(
+            svg.polygon_painted(
                 &[
                     (left + slant, top),
                     (left + width, top),
@@ -758,10 +795,11 @@ fn draw_node(svg: &mut Svg, node: &Node, x: f64, y: f64, width: f64, height: f64
                     (left, top + height),
                 ],
                 fill,
+                paint,
             );
         }
         Shape::Subroutine => {
-            svg.rect(left, top, width, height, 0.0, fill, false);
+            svg.rect_painted(left, top, width, height, 0.0, fill, paint, false);
             svg.line((left + 6.0, top), (left + 6.0, top + height), false);
             svg.line(
                 (left + width - 6.0, top),
@@ -771,7 +809,7 @@ fn draw_node(svg: &mut Svg, node: &Node, x: f64, y: f64, width: f64, height: f64
         }
         Shape::Asymmetric => {
             let notch = 10.0;
-            svg.polygon(
+            svg.polygon_painted(
                 &[
                     (left + notch, top),
                     (left + width, top),
@@ -780,6 +818,7 @@ fn draw_node(svg: &mut Svg, node: &Node, x: f64, y: f64, width: f64, height: f64
                     (left, y),
                 ],
                 fill,
+                paint,
             );
         }
         Shape::Database => {
@@ -805,7 +844,7 @@ fn draw_node(svg: &mut Svg, node: &Node, x: f64, y: f64, width: f64, height: f64
             push_pt(" Z M", left, t1);
             push_pt(" A", rx, ry);
             push_pt(" 0 0 0 ", right, t1);
-            svg.raw_path(&data, fill, (left, top, width, height));
+            svg.raw_path(&data, fill, paint, (left, top, width, height));
         }
     }
     let lines = label_lines(&node.label);
@@ -814,5 +853,20 @@ fn draw_node(svg: &mut Svg, node: &Node, x: f64, y: f64, width: f64, height: f64
     } else {
         0.0
     };
-    svg.text(x, y + offset, &lines, Anchor::Middle, false);
+    let bold = match style.font_weight.as_deref() {
+        Some("bold") => true,
+        Some(weight) => weight.parse::<u32>().is_ok_and(|weight| weight >= 600),
+        None => false,
+    };
+    let text = TextPaint {
+        fill: style.color.as_deref(),
+        font_size: style
+            .font_size
+            .as_deref()
+            .and_then(|size| size.parse().ok()),
+        bold,
+        italic: style.font_style.as_deref() == Some("italic"),
+        opacity: style.opacity.as_deref(),
+    };
+    svg.text_painted(x, y + offset, &lines, Anchor::Middle, text);
 }

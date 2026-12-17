@@ -15,6 +15,7 @@ members = [
     "crates/weavon-pages",
     "crates/weavon-cos",
     "crates/weavon-understand",
+    "crates/weavon-index",
     "crates/weavon-align",
     "crates/weavon",
     "crates/weavon-cli",
@@ -75,6 +76,7 @@ members = [
 exclude = [
     "bindings/python/native",
     "bindings/node/native",
+    "plugins/packs",
     "crates/weavon-ast/fuzz",
     "crates/weavon-citeproc/fuzz",
     "crates/weavon-cli/fuzz",
@@ -125,6 +127,7 @@ weavon-scene = { path = "crates/weavon-scene", version = "0.3.1" }
 weavon-pages = { path = "crates/weavon-pages", version = "0.3.1" }
 weavon-cos = { path = "crates/weavon-cos", version = "0.3.1" }
 weavon-understand = { path = "crates/weavon-understand", version = "0.3.1" }
+weavon-index = { path = "crates/weavon-index", version = "0.3.1" }
 weavon-align = { path = "crates/weavon-align", version = "0.3.1" }
 weavon = { path = "crates/weavon", version = "0.3.1" }
 weavon-cli = { path = "crates/weavon-cli", version = "0.3.1" }
@@ -189,7 +192,7 @@ mlua = { version = "=0.12.2", default-features = false, features = ["lua54"] }
 mlua-sys = { version = "=0.13.0", default-features = false, features = ["lua54", "external"] }
 cc = "=1.11.1"
 compact_str = { version = "=0.10.0", default-features = false, features = ["std"] }
-unicode-bidi = { version = "=0.3.18", default-features = false, features = ["hardcoded-data"] }
+unicode-bidi = { version = "=0.3.18", default-features = false }
 unicode-linebreak = "=0.1.5"
 getrandom = { version = "0.4.3", default-features = false }
 

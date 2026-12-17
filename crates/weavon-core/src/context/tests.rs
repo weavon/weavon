@@ -15,6 +15,8 @@ fn native_host_generates_random_bytes() {
     assert_eq!(first.len(), 33);
     assert_eq!(second.len(), 33);
     assert_ne!(first, second);
+    assert_ne!(first, [0; 33]);
+    assert_ne!(second, [0; 33]);
 }
 
 #[test]
@@ -1778,6 +1780,16 @@ fn open_regular_nofollow_reads_regular_and_rejects_dir_and_symlink() {
                 .kind(),
             io::ErrorKind::InvalidInput
         );
+    }
+    #[cfg(windows)]
+    {
+        let link = dir.join("link.txt");
+        if std::os::windows::fs::symlink_file(&file, &link).is_ok() {
+            assert_eq!(
+                super::open_regular_nofollow(&link).unwrap_err().kind(),
+                io::ErrorKind::PermissionDenied
+            );
+        }
     }
     let _ = std::fs::remove_dir_all(&dir);
 }

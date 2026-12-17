@@ -10,7 +10,7 @@ use super::graph::{Direction, Edge, Endpoint, Graph, Limits, Shape};
 use super::svg::{Marker, Stroke};
 
 /// Statements that the parser skips.
-const SKIPPED: &str = "classDef class style linkStyle click accTitle accDescr direction";
+const SKIPPED: &str = "click accTitle accDescr direction";
 
 /// Parses a flowchart. `body` are the statements after the header line.
 pub(crate) fn parse_flowchart(
@@ -50,6 +50,16 @@ pub(crate) fn parse_flowchart(
             let group = next_group;
             next_group += 1;
             open_groups.push(group);
+            return Ok(());
+        }
+        if first == "classDef" || first == "class" || first == "style" || first == "linkStyle" {
+            let rest = statement.get(first.len()..).unwrap_or("");
+            match first {
+                "classDef" => graph.styles.class_def(rest),
+                "class" => graph.styles.assign_class(rest),
+                "style" => graph.styles.direct(rest),
+                _ => graph.styles.link(rest),
+            }
             return Ok(());
         }
         if SKIPPED.split(' ').any(|s| s == first) {
@@ -269,7 +279,11 @@ fn parse_node(
         let len = rest
             .find(|c: char| !(c.is_alphanumeric() || c == '_' || c == '-'))
             .unwrap_or(rest.len());
+        let class = rest.get(..len).unwrap_or("");
         cursor.at += len;
+        if !class.is_empty() {
+            graph.styles.inline_class(id, class);
+        }
     }
     Ok(endpoint)
 }

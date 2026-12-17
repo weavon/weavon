@@ -8,7 +8,7 @@ Weavon converts a document in three steps, as Pandoc does.
 
 ## Workspace crates
 
-The <!-- fact:crates -->67<!-- /fact --> workspace members are in [`Cargo.toml`](../Cargo.toml). Each crate link opens its manifest and dependency list. [`adr/0006-crates.md`](adr/0006-crates.md) gives the layer of each crate and the dependencies that each layer permits, and `tools/adr/check_crates.py` checks them. All crates except `weavon-harness` are published on crates.io (<!-- fact:crates_published_of -->66 of 67<!-- /fact -->).
+The <!-- fact:crates -->68<!-- /fact --> workspace members are in [`Cargo.toml`](../Cargo.toml). Each crate link opens its manifest and dependency list. [`adr/0006-crates.md`](adr/0006-crates.md) gives the layer of each crate and the dependencies that each layer permits, and `tools/adr/check_crates.py` checks them. The publish workflow publishes each crate except `weavon-harness` to crates.io (<!-- fact:crates_published_of -->67 of 68<!-- /fact -->).
 
 ### Core and library
 
@@ -70,6 +70,7 @@ The <!-- fact:crates -->67<!-- /fact --> workspace members are in [`Cargo.toml`]
 | [`weavon-embed`](../crates/weavon-embed/Cargo.toml) | HTML resource embedding. |
 | [`weavon-font`](../crates/weavon-font/Cargo.toml) | Pure-Rust TrueType and OpenType font parser, subsetter, bidirectional layout, line breaking, and shaping. |
 | [`weavon-highlight`](../crates/weavon-highlight/Cargo.toml) | Syntax highlighting engine with original Rust definitions and permissively licensed KDE definitions. |
+| [`weavon-index`](../crates/weavon-index/Cargo.toml) | Persistent BM25 search index and contract entity table of a document corpus, with incremental updates and CJK word segmentation. |
 | [`weavon-lua`](../crates/weavon-lua/Cargo.toml) | Lua 5.4 and LPeg, Lua filters, and custom readers and writers. |
 | [`weavon-math`](../crates/weavon-math/Cargo.toml) | Math conversion, including TeX math to MathML, convert-time SVG (`--math-svg`), and document inlines. |
 | [`weavon-pdf`](../crates/weavon-pdf/Cargo.toml) | PDF conversion through external engines, and the embedded AST-direct PDF 1.7 engine of ADR 31 (`--pdf-engine=embedded`). |
@@ -167,7 +168,7 @@ limit, and the output limit while it runs. The crate has
 
 ADRs 28 through 34 in [`ADR.md`](ADR.md) define the seven areas that extend
 the conversion pipeline beyond Pandoc compatibility. Most of this architecture
-shipped across `v0.1.0` through `v0.3.0`; remaining items are noted below.
+shipped in <!-- fact:release_binary_version_v -->v0.3.1<!-- /fact --> or an earlier release. The list below notes the remaining items.
 
 - **Dual conversion modes (ADR 28, shipped).** `--compat=pandoc` and `pandoc` symlink
   invocations preserve strict
@@ -415,7 +416,8 @@ The opt-in Cargo feature `reader-pdf` adds `weavon_pdf::read_pdf` and
    `reader/layout.rs` gives the blocks of each page that the tree does not
    cover.
 4. A page with images and no text goes to the `PdfPageFallback` hook. With
-   no hook, it gives `W_PDF_SCANNED_PAGE_NEEDS_OCR`.
+   no hook, it gives `W_PDF_SCANNED_PAGE_NEEDS_OCR`. `reader/page_copy.rs`
+   copies one page to a PDF file of its own, for example for an OCR program.
 
 The reader treats each file as hostile. A parsed object shares its data
 through `Rc`, so the object cache and the inherited page attributes copy

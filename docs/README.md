@@ -23,7 +23,7 @@ first.
 
 | Document | Purpose |
 | --- | --- |
-| [Architecture](ARCHITECTURE.md) | Conversion pipeline, all <!-- fact:crates -->67<!-- /fact --> workspace crates, shared interfaces, and reader and writer rules |
+| [Architecture](ARCHITECTURE.md) | Conversion pipeline, all <!-- fact:crates -->68<!-- /fact --> workspace crates, shared interfaces, and reader and writer rules |
 | [`ADR.md`](ADR.md) | Architecture decision records through ADR 41 |
 | [`adr/`](adr/README.md) | Decision records for commands, locators, output stability, seams, planes, crate layers, layout input, storage modes, scope, the CSS licence, and errors |
 | [`ISSUES.md`](ISSUES.md) | Known divergences from Pandoc, deliberate safety limits, and open findings |
@@ -56,7 +56,7 @@ first.
 
 | Path | Content |
 | --- | --- |
-| [`Cargo.toml`](../Cargo.toml) | Workspace manifest for the [<!-- fact:crates -->67<!-- /fact --> crates](ARCHITECTURE.md#workspace-crates) |
+| [`Cargo.toml`](../Cargo.toml) | Workspace manifest for the [<!-- fact:crates -->68<!-- /fact --> crates](ARCHITECTURE.md#workspace-crates) |
 | [`install.sh`](../install.sh), [`install.ps1`](../install.ps1) | One-line installers for macOS and Linux, and for Windows. They download a GitHub Release and check its SHA-256 checksum. |
 | [`init.sh`](../init.sh) | Installs the commit-msg hook, builds the workspace, and runs the tests and the baseline |
 | [`action.yml`](../action.yml) | The GitHub Action that installs `weavon` on a Linux, macOS, or Windows runner and can also put a `pandoc` command on the PATH that runs Weavon |
@@ -114,6 +114,7 @@ first.
 | `tools/roundtrip/` | Round-trip scores of DOCX, ODT, EPUB, HTML, LaTeX, and Markdown through Markdown, against `benchmarks/roundtrip/baseline.json` |
 | `tools/custom-writers/` | Lua custom writer probe suite (10 probes for each of the 400 pivot trees) |
 | `tools/server/` | `pandoc-server` HTTP and CGI compatibility suite |
+| `tools/compat/` | HTTP shims that answer the APIs of Gotenberg, the Apache Tika server, docling-serve, and the Unstructured API with Weavon, and their contract suites ([`README.md`](../tools/compat/README.md)) |
 | `tools/extension-caps/` | Extension capability probes across all 1,719 `(direction, format, extension)` pairs |
 | `tools/pandoc-testsuite/` | Runner for the external Pandoc test suite (`$WEAVON_PANDOC_SRC/test`) |
 | `tools/corpus/` | Open-licence real-document corpus runner (`$WEAVON_CORPUS`) |
@@ -127,6 +128,9 @@ first.
 | `tools/asciidoc-grid/` | Judge of the inline marks of the native AsciiDoc writer, with Asciidoctor 2.0.26 as the judge (CI runs it) |
 | `tools/math-parity/` | Writers of the golden files for the math parity tests |
 | `tools/recipes/` | The scripts, Lua filters, and defaults files of the [recipes](recipes/README.md), the tests of each recipe (`tests/`), and the runner `run_recipes.py` that the `recipes` gate profile and `.github/workflows/recipes.yml` run |
+| `tools/evals/` | The Office edit gate, the PDF edit gate, and the agent benchmark, which measure an editor and an agent ([`README.md`](../tools/evals/README.md)) |
+| `tools/same_behaviour/` | The kit that `scripts/same-behaviour.sh` runs to prove that a commit keeps the behaviour of Weavon ([`README.md`](../tools/same_behaviour/README.md)) |
+| `tools/mime-table/` | Writes the MIME table of `weavon-archive` (`crates/weavon-archive/data/mime.tsv`) from runs of the Pandoc oracle |
 | `tools/site/` | Site generator (`build_site.py`, with `--check` for CI), the dashboard data check (`check_dashboard.py`), and the IndexNow notifier |
 | `tools/fetch-csl-locales.sh` | Installs the optional upstream CSL style and locale files into a data directory |
 | `tools/icc_gen.py` | Writes the small sRGB ICC profile that the PDF writer embeds |

@@ -3,6 +3,7 @@ use std::io;
 
 use crate::limits::Limit;
 use crate::object::{Name, ObjRef};
+use crate::page_range::PageRangeError;
 
 /// An error of a read or a write of PDF objects.
 #[derive(Debug)]
@@ -12,7 +13,7 @@ pub enum CosError {
     Io(io::Error),
     /// The bytes do not follow the PDF syntax.
     Malformed {
-        /// The byte offset in the source where the problem starts.
+        /// The byte offset of the problem, or zero if the offset is unknown.
         offset: u64,
         /// What is wrong.
         reason: &'static str,
@@ -23,7 +24,7 @@ pub enum CosError {
     Encrypted,
     /// A stream uses a filter that the crate cannot decode.
     UnsupportedFilter(Name),
-    /// A chain of indirect references comes back to this reference.
+    /// A reference occurs twice in a chain or a tree that requires unique nodes.
     Cycle(ObjRef),
     /// A repair scan made the cross-reference index, or the file does not
     /// end with `startxref`, an offset and `%%EOF`, so an incremental
@@ -37,6 +38,25 @@ pub enum CosError {
     /// such as an object number above 4294967294 or an offset of more than
     /// 10 digits in a cross-reference table.
     Overflow(&'static str),
+    /// A page list does not fit the pages of the document.
+    Pages(PageRangeError),
+    /// A page cannot take a change.
+    Page {
+        /// The 1-based number of the page.
+        number: usize,
+        /// Why the page cannot take the change.
+        reason: &'static str,
+    },
+    /// A form field cannot take a value.
+    Field {
+        /// The full name of the field.
+        name: String,
+        /// Why the field cannot take the value.
+        reason: &'static str,
+    },
+    /// An argument of the call is not valid, such as a number that is not
+    /// finite or an opacity above 1.
+    Invalid(&'static str),
 }
 
 impl CosError {
@@ -60,7 +80,7 @@ impl fmt::Display for CosError {
         match self {
             CosError::Io(error) => write!(f, "the PDF bytes cannot be read or written ({error})"),
             CosError::Malformed { offset, reason } => {
-                write!(f, "malformed PDF at byte {offset} ({reason})")
+                write!(f, "the PDF is malformed at byte {offset} ({reason})")
             }
             CosError::Limit(limit) => write!(f, "the PDF passed the limit {limit}"),
             CosError::Encrypted => f.write_str("the PDF is encrypted"),
@@ -76,6 +96,16 @@ impl fmt::Display for CosError {
             CosError::Cancelled => f.write_str("the read was cancelled"),
             CosError::Timeout => f.write_str("the read passed its deadline"),
             CosError::Overflow(reason) => write!(f, "the update cannot be written ({reason})"),
+            CosError::Pages(error) => {
+                write!(f, "the page list does not fit the document ({error})")
+            }
+            CosError::Page { number, reason } => {
+                write!(f, "page {number} cannot take the change ({reason})")
+            }
+            CosError::Field { name, reason } => {
+                write!(f, "the form field {name} cannot take the value ({reason})")
+            }
+            CosError::Invalid(reason) => write!(f, "the argument is not valid ({reason})"),
         }
     }
 }
@@ -84,8 +114,15 @@ impl std::error::Error for CosError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             CosError::Io(error) => Some(error),
+            CosError::Pages(error) => Some(error),
             _ => None,
         }
+    }
+}
+
+impl From<PageRangeError> for CosError {
+    fn from(error: PageRangeError) -> Self {
+        CosError::Pages(error)
     }
 }
 

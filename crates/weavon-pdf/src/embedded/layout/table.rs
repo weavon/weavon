@@ -6,7 +6,65 @@ pub(super) struct TableGeometry<'a> {
     pub(super) widths: &'a [f64],
     pub(super) size: f64,
     pub(super) lh: f64,
-    pub(super) pad: f64,
+    pub(super) pad: Pad,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct WordTable {
+    pub(super) size: f64,
+    pub(super) lh: f64,
+    pub(super) pad: Pad,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct LineBox {
+    before: f64,
+    after: f64,
+    size: f64,
+    lh: f64,
+    align: Align,
+}
+
+impl LineBox {
+    fn plain(size: f64, lh: f64, align: Align) -> Self {
+        Self {
+            before: 0.0,
+            after: 0.0,
+            size,
+            lh,
+            align,
+        }
+    }
+
+    fn height(&self) -> f64 {
+        self.before + self.lh + self.after
+    }
+}
+
+pub(super) struct WordPara {
+    pieces: Range<usize>,
+    line: LineBox,
+}
+
+impl CellLayout {
+    fn line_box(&self, k: usize, size: f64, lh: f64) -> LineBox {
+        let plain = LineBox::plain(size, lh, self.align);
+        self.boxes.get(k).copied().unwrap_or(plain)
+    }
+}
+
+enum LineTops {
+    Shared(Vec<f64>),
+    Cells(Vec<Vec<f64>>),
+}
+
+impl LineTops {
+    fn of(&self, cell: usize) -> &[f64] {
+        match self {
+            Self::Shared(tops) => tops,
+            Self::Cells(cells) => cells.get(cell).map_or(&[], Vec::as_slice),
+        }
+    }
 }
 
 impl<'d> Layout<'d, '_> {
@@ -24,6 +82,7 @@ impl<'d> Layout<'d, '_> {
             self.caption(&table.caption.long, x, w, depth)?;
             self.flush_gap();
         }
+        let word = self.word_table(table);
         let base_size = self.s.font_size * 0.9;
         let base_pad = 4.0;
         let sections = collect_table_sections(table);
@@ -32,15 +91,17 @@ impl<'d> Layout<'d, '_> {
         // For tables up to 24 columns, probe cell metrics side-effect-free so
         // wide portrait tables (including merged-column reports) can tighten
         // padding or step font size smoothly without duplicating links/notes.
-        let (eff_size, eff_pad) = if est_cols > 1 && est_cols <= 24 {
-            let probe =
-                self.build_table_flows(table, &sections, base_size, base_pad, depth, true)?;
-            select_table_density(probe.columns, &probe.minimum, w, base_size, base_pad)
-        } else {
-            (base_size, base_pad)
+        let (eff_size, eff_pad) = match word {
+            Some(word) => (word.size, word.pad.x() / 2.0),
+            None if est_cols > 1 && est_cols <= 24 => {
+                let probe =
+                    self.build_table_flows(table, &sections, base_size, base_pad, depth, true)?;
+                select_table_density(probe.columns, &probe.minimum, w, base_size, base_pad)
+            }
+            None => (base_size, base_pad),
         };
         let size = eff_size;
-        let lh = size * 1.35;
+        let lh = word.map_or(size * 1.35, |word| word.lh);
 
         let BuiltTableFlows {
             flows,
@@ -98,13 +159,19 @@ impl<'d> Layout<'d, '_> {
                 self.flush_gap();
             }
             let band_cols = band.len();
-            let pad = if (w / band_cols as f64) < 12.0 {
-                (w / band_cols as f64 * 0.15).clamp(0.5, eff_pad)
-            } else {
-                eff_pad
-            };
+            let pad = word.map_or_else(
+                || {
+                    let pad = if (w / band_cols as f64) < 12.0 {
+                        (w / band_cols as f64 * 0.15).clamp(0.5, eff_pad)
+                    } else {
+                        eff_pad
+                    };
+                    Pad::even(pad, pad)
+                },
+                |word| word.pad,
+            );
             let widths = if bands.len() == 1 {
-                column_widths(table, &natural, &minimum, w, 2.0 * pad)
+                self.table_widths(table, &natural, &minimum, w, pad.x())
             } else {
                 let mut band_nat = natural.get(band.clone()).unwrap_or(&[]).to_vec();
                 let mut band_min = minimum.get(band.clone()).unwrap_or(&[]).to_vec();
@@ -125,8 +192,8 @@ impl<'d> Layout<'d, '_> {
                         }
                     })
                     .collect();
-                distribute_spanned_widths(&band_spans, &mut band_nat, &mut band_min, 2.0 * pad);
-                shared_widths_slice(&band_nat, &band_min, w, 2.0 * pad)
+                distribute_spanned_widths(&band_spans, &mut band_nat, &mut band_min, pad.x());
+                shared_widths_slice(&band_nat, &band_min, w, pad.x())
             };
             let mut lefts = Vec::with_capacity(band_cols);
             let mut left = x;
@@ -143,10 +210,10 @@ impl<'d> Layout<'d, '_> {
                 .iter()
                 .map(|row| {
                     let lines = row.cells.iter().map(|cell| cell.lines.len()).max();
-                    lines.unwrap_or(0).max(1) as f64 * lh + 2.0 * pad
+                    lines.unwrap_or(0).max(1) as f64 * lh + pad.y()
                 })
                 .sum();
-            let repeat_count = if page_room - head_height >= lh + 2.0 * pad {
+            let repeat_count = if page_room - head_height >= lh + pad.y() {
                 head_count
             } else {
                 0
@@ -173,9 +240,37 @@ impl<'d> Layout<'d, '_> {
             self.flush_gap();
             self.caption(&table.caption.long, x, w, depth)?;
         }
-        let gap = self.para_gap();
-        self.gap(gap);
+        if word.is_none() {
+            let gap = self.para_gap();
+            self.gap(gap);
+        }
         Ok(())
+    }
+
+    pub(super) fn word_table(&self, table: &Table) -> Option<WordTable> {
+        let source = self.s.source.table(table)?;
+        Some(WordTable {
+            size: self.s.font_size,
+            lh: self.body_lh(),
+            pad: source.pad,
+        })
+    }
+
+    /// The column widths of `table`. The grid of its Word source gives them.
+    /// Else the column specs and the content give them.
+    pub(super) fn table_widths(
+        &self,
+        table: &Table,
+        natural: &[f64],
+        minimum: &[f64],
+        w: f64,
+        padding: f64,
+    ) -> Vec<f64> {
+        self.s
+            .source
+            .table(table)
+            .and_then(|source| source.widths(natural.len(), w))
+            .unwrap_or_else(|| column_widths(table, natural, minimum, w, padding))
     }
 
     fn band_row_layouts(
@@ -183,7 +278,7 @@ impl<'d> Layout<'d, '_> {
         flows: &[(Vec<CellFlow>, Vec<SpannedGap>)],
         band: &Range<usize>,
         widths: &[f64],
-        pad: f64,
+        pad: Pad,
         size: f64,
     ) -> Vec<RowLayout> {
         let mut layouts: Vec<RowLayout> = Vec::with_capacity(flows.len());
@@ -228,21 +323,17 @@ impl<'d> Layout<'d, '_> {
                 if cell.header.is_some() || local_span > 1 || cell.row_span > 1 {
                     self.tags.set_attributes(elem, attributes);
                 }
-                let cell_dir = paragraph_base_direction(&cell.pieces, self.effective_dir());
-                let cell_lines = self.wrap_table_cell(
-                    &cell.pieces,
-                    (width - 2.0 * pad).max(1.0),
-                    size,
-                    cell.align,
-                    cell_dir,
-                );
+                let (cell_lines, boxes) = self.wrap_cell(cell, (width - pad.x()).max(1.0), size);
                 cell_layouts.push(CellLayout {
                     col: local_col,
                     span: local_span,
                     row_span: cell.row_span,
                     align: cell.align,
                     fill: cell.fill,
+                    edges: cell.edges,
+                    valign: cell.valign,
                     lines: cell_lines,
+                    boxes,
                     elem,
                 });
             }
@@ -258,8 +349,9 @@ impl<'d> Layout<'d, '_> {
                     Some(SpannedGap {
                         col: cs - band.start,
                         col_span: ce - cs,
-                        is_bottom: g.is_bottom,
+                        rows_left: g.rows_left,
                         fill: g.fill,
+                        edges: g.edges,
                     })
                 })
                 .collect();
@@ -287,40 +379,35 @@ impl<'d> Layout<'d, '_> {
         let mut minimum = vec![0.0f64; columns];
         let mut spanned_metrics: Vec<(usize, usize, f64, f64)> = Vec::new();
         let base_style = self.style(size);
+        let settings = self.s;
+        let source = settings.source.table(table);
+        let mut tree_row = 0;
 
         for section in sections {
             let sec_len = section.len();
-            // Active spans from earlier rows in this section:
-            // `(col, col_span, remaining_rows, fill)`.
-            let mut active_spans: Vec<(usize, usize, usize, Option<Rgb>)> = Vec::new();
+            let mut active_spans: Vec<SpannedGap> = Vec::new();
             for (row_idx, &(row, heads)) in section.iter().enumerate() {
+                tree_row += 1;
                 self.ctx.check_deadline()?;
                 let remaining_in_section = sec_len - row_idx;
                 let max_occ = active_spans
                     .iter()
-                    .map(|&(c, cs, _, _)| c + cs)
+                    .map(|span| span.col + span.col_span)
                     .max()
                     .unwrap_or(0);
                 let mut occupied_col = vec![false; max_occ];
-                let mut spanned_gaps = Vec::with_capacity(active_spans.len());
-                for &(c, cs, rem, fill) in &active_spans {
-                    if let Some(slots) = occupied_col.get_mut(c..c + cs) {
+                for span in &active_spans {
+                    if let Some(slots) = occupied_col.get_mut(span.col..span.col + span.col_span) {
                         slots.fill(true);
                     }
-                    spanned_gaps.push(SpannedGap {
-                        col: c,
-                        col_span: cs,
-                        is_bottom: rem == 1,
-                        fill,
-                    });
                 }
 
                 let row_rule = self.resolve_element_box_rule("tr", &row.attr);
                 let row_text = DivTextStyle::of(&row_rule);
                 let mut col = 0usize;
                 let mut cells = Vec::new();
-                let mut new_spans: Vec<(usize, usize, usize, Option<Rgb>)> = Vec::new();
-                for cell in &row.cells {
+                let mut new_spans = Vec::new();
+                for (index, cell) in row.cells.iter().enumerate() {
                     while occupied_col.get(col).copied().unwrap_or(false) {
                         col += 1;
                     }
@@ -386,11 +473,16 @@ impl<'d> Layout<'d, '_> {
                         (None, None) => header.map(|_| TABLE_HEAD),
                         (cell_fill, row_fill) => cell_fill.flatten().or(row_fill.flatten()),
                     };
-                    let pieces = if measure {
-                        self.measure_flow(&cell.content, &cell_style, depth)?
-                    } else {
-                        self.flow(&cell.content, &cell_style, depth)?
+                    let word = source.map(|t| (t, t.cell(tree_row - 1, index).unwrap_or_default()));
+                    let fill = match word {
+                        Some((t, cell)) if t.fills => cell.fill,
+                        _ => fill,
                     };
+                    let edges = word.filter(|(t, _)| t.borders).map(|(_, cell)| cell.edges);
+                    let valign = word.map_or(0.0, |(_, cell)| cell.valign);
+                    let plain = source.map(|_| LineBox::plain(size, self.body_lh(), align));
+                    let (pieces, paras) =
+                        self.cell_flow(&cell.content, &cell_style, plain, depth, measure)?;
                     let measure_cfg = self.table_cell_break_config(f64::INFINITY, size, align);
                     let (cell_nat, cell_min) =
                         knuth_plass::measure_cell_bounds(&pieces, measure_cfg, &mut self.ts);
@@ -405,7 +497,13 @@ impl<'d> Layout<'d, '_> {
                         spanned_metrics.push((col, col_span, cell_nat, cell_min));
                     }
                     if row_span > 1 {
-                        new_spans.push((col, col_span, row_span - 1, fill));
+                        new_spans.push(SpannedGap {
+                            col,
+                            col_span,
+                            rows_left: row_span - 1,
+                            fill,
+                            edges,
+                        });
                     }
                     cells.push(CellFlow {
                         col,
@@ -414,7 +512,10 @@ impl<'d> Layout<'d, '_> {
                         align,
                         header,
                         fill,
+                        edges,
+                        valign,
                         pieces,
+                        paras,
                     });
                     col += col_span;
                 }
@@ -423,10 +524,10 @@ impl<'d> Layout<'d, '_> {
                     natural.resize(columns, 0.0);
                     minimum.resize(columns, 0.0);
                 }
-                flows.push((cells, spanned_gaps));
-                active_spans.retain_mut(|span_entry| {
-                    span_entry.2 = span_entry.2.saturating_sub(1);
-                    span_entry.2 > 0
+                flows.push((cells, active_spans.clone()));
+                active_spans.retain_mut(|span| {
+                    span.rows_left = span.rows_left.saturating_sub(1);
+                    span.rows_left > 0
                 });
                 active_spans.extend(new_spans);
             }
@@ -451,8 +552,7 @@ impl<'d> Layout<'d, '_> {
         geometry: &TableGeometry<'_>,
         repeat: &[RowLayout],
     ) -> Result<()> {
-        let lh = geometry.lh;
-        let pad = geometry.pad;
+        let pads = geometry.pad.y();
         let total = row
             .cells
             .iter()
@@ -460,15 +560,14 @@ impl<'d> Layout<'d, '_> {
             .max()
             .unwrap_or(0)
             .max(1);
-        let page_lines =
-            ((self.top() - self.bottom() - 2.0 * self.reserved_bottom_pad() - 2.0 * pad) / lh)
-                .floor();
+        let page = self.top() - self.bottom() - 2.0 * self.reserved_bottom_pad() - pads;
+        let page_lines = row_fit(row, geometry, 0, page);
         let mut start = 0;
         // After a page break, the row draws at least one line once no earlier
         // note continues, so the loop always ends.
         let mut fresh = false;
         loop {
-            let fit = ((self.y - self.content_bottom() - 2.0 * pad) / lh).floor();
+            let fit = row_fit(row, geometry, start, self.y - self.content_bottom() - pads);
             let remaining = total - start;
             let whole = remaining as f64 <= fit;
             let whole_row_fits_on_new_page = start == 0 && remaining as f64 <= page_lines;
@@ -566,11 +665,11 @@ impl<'d> Layout<'d, '_> {
             pad,
         } = *geometry;
         let top = self.y;
-        let (line_offsets, height) = self.segment_metrics(row, geometry, from, to);
-        let line_tops: Vec<f64> = line_offsets.iter().map(|offset| top - offset).collect();
+        let (cell_tops, height) = self.segment_metrics(row, geometry, from, to);
         let mut grid = String::new();
         let mut fills = String::new();
-        for cell in &row.cells {
+        for (index, cell) in row.cells.iter().enumerate() {
+            let tops = cell_tops.of(index);
             let cell_x = lefts.get(cell.col).copied().unwrap_or(0.0);
             let cell_w: f64 = widths
                 .get(cell.col..cell.col + cell.span)
@@ -582,49 +681,40 @@ impl<'d> Layout<'d, '_> {
                 fill(&mut fills, color, x, top - height, cell_w, height);
             }
             let end = to.min(cell.lines.len());
+            let lines = cell.lines.get(from.min(end)..end).unwrap_or(&[]);
+            let used = (lines.len().checked_sub(1))
+                .and_then(|last| Some((tops.get(last)?, cell.line_box(from + last, size, lh))))
+                .map_or(pad.top, |(offset, line)| offset + line.lh + line.after);
+            let drop = cell.valign * (height - pad.bottom - used);
             self.tags.push(cell.elem);
-            for (offset, line) in cell
-                .lines
-                .get(from.min(end)..end)
-                .unwrap_or(&[])
-                .iter()
-                .enumerate()
-            {
-                let line_top = line_tops
+            for (offset, line) in lines.iter().enumerate() {
+                let line_top = tops
                     .get(offset)
-                    .copied()
-                    .unwrap_or(top - pad - offset as f64 * lh);
+                    .map_or(top - pad.top - offset as f64 * lh, |offset| top - offset);
+                let line_box = cell.line_box(from + offset, size, lh);
                 self.draw_line(
                     line,
-                    cell_x + pad,
-                    cell_w - 2.0 * pad,
-                    line_top,
-                    lh,
-                    size,
-                    cell.align,
+                    cell_x + pad.start,
+                    cell_w - pad.x(),
+                    line_top - drop,
+                    line_box.lh,
+                    line_box.size,
+                    line_box.align,
                 );
             }
             self.tags.end();
-            if cell.row_span <= 1 {
-                stroke_rect(
-                    &mut grid,
-                    GRID,
-                    self.shift_x(cell_x),
-                    top - height,
-                    cell_w,
-                    height,
-                );
-            } else {
-                stroke_cell_edges(
-                    &mut grid,
-                    GRID,
-                    self.shift_x(cell_x),
-                    top - height,
-                    cell_w,
-                    height,
-                    true,
-                    false,
-                );
+            let rect = [self.shift_x(cell_x), top - height, cell_w, height];
+            let whole = cell.row_span <= 1;
+            match &cell.edges {
+                Some(edges) => stroke_edges(&mut grid, edges, rect, true, whole),
+                None if whole => {
+                    let [x, y, w, h] = rect;
+                    stroke_rect(&mut grid, GRID, x, y, w, h);
+                }
+                None => {
+                    let [x, y, w, h] = rect;
+                    stroke_cell_edges(&mut grid, GRID, x, y, w, h, true, false);
+                }
             }
         }
         for gap in &row.spanned_gaps {
@@ -638,16 +728,14 @@ impl<'d> Layout<'d, '_> {
                 let x = self.shift_x(cell_x);
                 fill(&mut fills, color, x, top - height, cell_w, height);
             }
-            stroke_cell_edges(
-                &mut grid,
-                GRID,
-                self.shift_x(cell_x),
-                top - height,
-                cell_w,
-                height,
-                false,
-                gap.is_bottom,
-            );
+            let rect = [self.shift_x(cell_x), top - height, cell_w, height];
+            match &gap.edges {
+                Some(edges) => stroke_edges(&mut grid, edges, rect, false, gap.rows_left == 1),
+                None => {
+                    let [x, y, w, h] = rect;
+                    stroke_cell_edges(&mut grid, GRID, x, y, w, h, false, gap.rows_left == 1);
+                }
+            }
         }
         if !fills.is_empty() {
             let z = self.frame_z + self.frames.len() + 1;
@@ -658,16 +746,39 @@ impl<'d> Layout<'d, '_> {
         self.check_size()
     }
 
-    /// Returns the top of each line of a row slice below the row top, and
-    /// the height of the slice with the vertical extras of tall content.
     fn segment_metrics(
         &self,
         row: &RowLayout,
         geometry: &TableGeometry<'_>,
         from: usize,
         to: usize,
-    ) -> (Vec<f64>, f64) {
+    ) -> (LineTops, f64) {
         let TableGeometry { size, lh, pad, .. } = *geometry;
+        if row.cells.iter().any(|cell| !cell.boxes.is_empty()) {
+            let mut height = pad.y();
+            let tops = row
+                .cells
+                .iter()
+                .map(|cell| {
+                    let end = to.min(cell.lines.len());
+                    let lines = cell.lines.get(from.min(end)..end).unwrap_or(&[]);
+                    let mut cursor = pad.top;
+                    let tops = (from..).zip(lines).map(|(k, line)| {
+                        let line_box = cell.line_box(k, size, lh);
+                        let (above, below) =
+                            line.line_vertical_extra(line_box.size, line_box.lh, &self.ts);
+                        cursor += line_box.before + above.max(0.0);
+                        let top = cursor;
+                        cursor += line_box.lh + below.max(0.0) + line_box.after;
+                        top
+                    });
+                    let tops = tops.collect();
+                    height = height.max(cursor + pad.bottom);
+                    tops
+                })
+                .collect();
+            return (LineTops::Cells(tops), height);
+        }
         let line_count = to.saturating_sub(from);
         let mut line_above = vec![0.0f64; line_count];
         let mut line_below = vec![0.0f64; line_count];
@@ -690,7 +801,7 @@ impl<'d> Layout<'d, '_> {
             }
         }
         let mut line_offsets = Vec::with_capacity(line_count);
-        let mut cursor = pad;
+        let mut cursor = pad.top;
         for offset in 0..line_count {
             let above = line_above.get(offset).copied().unwrap_or(0.0);
             let below = line_below.get(offset).copied().unwrap_or(0.0);
@@ -698,7 +809,104 @@ impl<'d> Layout<'d, '_> {
             line_offsets.push(cursor);
             cursor += lh + below;
         }
-        let height = (cursor + pad).max(line_count as f64 * lh + 2.0 * pad);
-        (line_offsets, height)
+        let height = (cursor + pad.bottom).max(line_count as f64 * lh + pad.y());
+        (LineTops::Shared(line_offsets), height)
     }
+
+    fn cell_flow(
+        &mut self,
+        blocks: &'d [Block],
+        style: &RunStyle,
+        plain: Option<LineBox>,
+        depth: usize,
+        measure: bool,
+    ) -> Result<(Vec<Piece>, Vec<WordPara>)> {
+        let mut out = Vec::new();
+        let mut paras = Vec::new();
+        let source = &self.s.source;
+        let Some(plain) = plain.filter(|_| blocks.iter().any(|b| source.block(b).is_some())) else {
+            self.flow_into(blocks, style, depth, &mut out, measure)?;
+            return Ok((out, paras));
+        };
+        for block in blocks {
+            let mark = out.len();
+            if !paras.is_empty() {
+                out.push(Piece::Break);
+            }
+            let start = out.len();
+            let format = source.block(block).copied();
+            let line = format.map_or(plain, |f| LineBox {
+                before: f.before,
+                after: f.after,
+                size: f.size,
+                lh: f.line_height(),
+                align: f.align,
+            });
+            let style = match format {
+                Some(format) => &self.para_style(format.size, Some(format)),
+                None => style,
+            };
+            self.flow_into(slice::from_ref(block), style, depth, &mut out, measure)?;
+            if out.len() == start {
+                out.truncate(mark);
+            } else {
+                paras.push(WordPara {
+                    pieces: start..out.len(),
+                    line,
+                });
+            }
+        }
+        Ok((out, paras))
+    }
+
+    fn wrap_cell(&mut self, cell: &CellFlow, w: f64, size: f64) -> (Vec<Line>, Vec<LineBox>) {
+        let dir = paragraph_base_direction(&cell.pieces, self.effective_dir());
+        if cell.paras.is_empty() {
+            let lines = self.wrap_table_cell(&cell.pieces, w, size, cell.align, dir);
+            return (lines, Vec::new());
+        }
+        let (mut lines, mut boxes) = (Vec::new(), Vec::new());
+        for WordPara { pieces, line: para } in &cell.paras {
+            let pieces = cell.pieces.get(pieces.clone()).unwrap_or_default();
+            let wrapped = self.wrap_table_cell(pieces, w, para.size, para.align, dir);
+            let last = wrapped.len().saturating_sub(1);
+            for (k, line) in wrapped.into_iter().enumerate() {
+                lines.push(line);
+                boxes.push(LineBox {
+                    before: if k == 0 { para.before } else { 0.0 },
+                    after: if k == last { para.after } else { 0.0 },
+                    ..*para
+                });
+            }
+        }
+        (lines, boxes)
+    }
+
+    pub(super) fn cell_height(&mut self, cell: &CellFlow, w: f64, size: f64, lh: f64) -> f64 {
+        let (lines, boxes) = self.wrap_cell(cell, w, size);
+        if boxes.is_empty() {
+            lines.len() as f64 * lh
+        } else {
+            boxes.iter().map(LineBox::height).sum()
+        }
+    }
+}
+
+fn row_fit(row: &RowLayout, geometry: &TableGeometry<'_>, start: usize, room: f64) -> f64 {
+    let TableGeometry { size, lh, .. } = *geometry;
+    if row.cells.iter().all(|cell| cell.boxes.is_empty()) {
+        return (room / lh).floor();
+    }
+    let mut fit = f64::INFINITY;
+    for cell in &row.cells {
+        let mut used = 0.0;
+        for k in start..cell.lines.len() {
+            used += cell.line_box(k, size, lh).height();
+            if used > room {
+                fit = fit.min((k - start) as f64);
+                break;
+            }
+        }
+    }
+    fit
 }

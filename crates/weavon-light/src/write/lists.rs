@@ -75,10 +75,28 @@ impl<'a, 'd> State<'a, 'd> {
                 continue;
             }
             let mut item = Doc::default();
+            let mut started = false;
+            let mut blank_before = false;
             for (i, block) in blocks.iter().enumerate() {
                 let body = self.block(block)?;
+                if self.format == Vimdoc
+                    && body.is_empty()
+                    && !writes_blank_line_when_empty(block)
+                    && (started
+                        || blocks[i + 1..]
+                            .first()
+                            .is_some_and(|next| !matches!(next, Block::Table(_))))
+                {
+                    continue;
+                }
+                let first = if self.format == Vimdoc {
+                    !started
+                } else {
+                    i == 0
+                };
+                started = true;
                 let nested = matches!(block, Block::BulletList(_) | Block::OrderedList(..));
-                if i == 0 {
+                if first {
                     item = if nested && self.format == T2t {
                         literal(prefix.as_str()) + body
                     } else if nested && matches!(self.format, Muse | Vimdoc) {
@@ -117,22 +135,22 @@ impl<'a, 'd> State<'a, 'd> {
                     // As between top level blocks, a Muse block follows a
                     // plain block without an empty line. So does a Vimdoc
                     // block other than a table, since a Vimdoc header brings
-                    // its own, and also after a code block or a line block.
-                    let previous = &blocks[i - 1];
+                    // its own.
                     let after_plain = match self.format {
-                        Muse => !muse_blank_before(block) && ends_plain(previous),
-                        Vimdoc => {
-                            !matches!(block, Block::Table(_))
-                                && (ends_plain(previous)
-                                    || matches!(
-                                        previous,
-                                        Block::CodeBlock(..) | Block::LineBlock(_)
-                                    ))
-                        }
+                        Muse => !muse_blank_before(block) && ends_plain(&blocks[i - 1]),
+                        Vimdoc => !matches!(block, Block::Table(_)) && !blank_before,
                         _ => false,
                     };
                     let t2t_rule = self.format == T2t && matches!(block, Block::HorizontalRule);
-                    item = if self.format == T2t && !t2t_rule
+                    item = if self.format == Vimdoc
+                        && blank_before
+                        && body.is_empty()
+                        && matches!(block, Block::Table(_))
+                    {
+                        // Pandoc writes the blank line before a table without
+                        // rows.
+                        item + layout::blankline() + layout::vfill("")
+                    } else if self.format == T2t && !t2t_rule
                         || after_plain
                         || nested
                             && !(matches!(self.format, Muse | Vimdoc)
@@ -143,6 +161,7 @@ impl<'a, 'd> State<'a, 'd> {
                         item.above_blank(body)
                     };
                 }
+                blank_before = vimdoc_blank_after(block, blank_before);
             }
             if blocks.is_empty() {
                 // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> keeps the space after the marker of an empty
@@ -475,4 +494,40 @@ fn haddock_ends_plain(blocks: &[Block]) -> bool {
             .is_some_and(|blocks| haddock_ends_plain(blocks)),
         _ => false,
     }
+}
+
+fn vimdoc_blank_after(block: &Block, blank_before: bool) -> bool {
+    let mut levels = vec![std::slice::from_ref(block).iter()];
+    while let Some(level) = levels.last_mut() {
+        let Some(block) = level.next_back() else {
+            levels.pop();
+            continue;
+        };
+        match block {
+            Block::Div(b) => levels.push(b.1.iter()),
+            Block::Plain(items) if items.is_empty() => {}
+            Block::Plain(_) | Block::CodeBlock(..) | Block::LineBlock(_) => return false,
+            Block::Figure(b) if matches!(b.1.long.last(), Some(Block::Plain(_))) => return false,
+            _ => return true,
+        }
+    }
+    blank_before
+}
+
+fn writes_blank_line_when_empty(block: &Block) -> bool {
+    let mut pending = vec![block];
+    while let Some(block) = pending.pop() {
+        match block {
+            Block::Para(_)
+            | Block::BlockQuote(_)
+            | Block::BulletList(_)
+            | Block::OrderedList(..)
+            | Block::DefinitionList(_)
+            | Block::Table(_) => return true,
+            Block::Div(b) => pending.extend(&b.1),
+            Block::Figure(b) => pending.extend(&b.2),
+            _ => {}
+        }
+    }
+    false
 }

@@ -108,6 +108,7 @@ GATE_WORKFLOWS: dict[str, dict[str, bool]] = {
         "--profile musl": True,
         "--profile semver": True,
         "--profile linux-packages": True,
+        "--profile plugin-packs": True,
     },
     ".github/workflows/benchmarks.yml": {"--check bench-results": True},
     ".github/workflows/speed-probe.yml": {"--check bench-results": True},
@@ -136,6 +137,7 @@ GATE_WORKFLOWS: dict[str, dict[str, bool]] = {
 }
 
 PINNED_TOOLS = {"cargo-deny": "0.22.1", "cargo-audit": "0.23.0", "cargo-semver-checks": "0.52.0"}
+PLUGIN_PACKS = "plugins/packs/Cargo.toml"
 # The Asciidoctor gem that ci.yml installs for the asciidoc-grid check.
 ASCIIDOCTOR_VERSION = "2.0.26"
 SEMVER_BASELINE = "0.3.0"
@@ -659,6 +661,7 @@ def check_cargo_deny(ctx: GateContext) -> Result:
         ("Cargo.toml", "deny.toml"),
         ("bindings/python/native/Cargo.toml", "bindings/python/native/deny.toml"),
         ("bindings/node/native/Cargo.toml", "bindings/node/native/deny.toml"),
+        (PLUGIN_PACKS, "plugins/packs/deny.toml"),
     ]
     for manifest, config in targets:
         manifest_path = ctx.root / manifest
@@ -1136,6 +1139,25 @@ def check_wasm(ctx: GateContext) -> Result:
     return PASSED
 
 
+def check_plugin_packs(ctx: GateContext) -> Result:
+    if missing := missing_wasm_target(ctx):
+        return missing
+    workspace = ["--locked", "--manifest-path", PLUGIN_PACKS, "--workspace"]
+    wasm = ["--target", "wasm32-unknown-unknown"]
+    for argv, env in (
+        (["cargo", "fmt", "--manifest-path", PLUGIN_PACKS, "--all", "--", "--check"], None),
+        (["cargo", "build", *workspace, "--release", *wasm], None),
+        (["cargo", "clippy", *workspace, *wasm, "--", "-D", "warnings"], None),
+        (["cargo", "clippy", *workspace, "--all-targets", "--", "-D", "warnings"], None),
+        (["cargo", "doc", *workspace, "--no-deps"], {"RUSTDOCFLAGS": "-D warnings"}),
+        (["cargo", "test", *workspace], None),
+    ):
+        code, _ = run_cmd(argv, ctx, env=env)
+        if code != 0:
+            return failed(f"exit code {code} of {' '.join(argv)}")
+    return PASSED
+
+
 def check_rust_tests(ctx: GateContext) -> Result:
     local_baseline = ctx.root / "target/harness/local-baseline.json"
     harness_bin = repo_paths.cargo_binary("weavon-harness", "debug", root=ctx.root)
@@ -1321,17 +1343,34 @@ def check_generated_files(ctx: GateContext) -> Result:
     return failed("; ".join(reasons)) if reasons else PASSED
 
 
+SKIPPED_TEST_FOLDERS = {"__pycache__", "node_modules"}
+TEST_FOLDERS_RUN_ELSEWHERE = ("tools", "tools/measure")
+
+
+def tool_test_folders(root: Path) -> list[Path]:
+    folders: set[Path] = set()
+    for base in [root / "tools", *root.glob("crates/*/tools")]:
+        for parent, names, files in os.walk(base):
+            names[:] = [name for name in names if not name.startswith(".") and name not in SKIPPED_TEST_FOLDERS]
+            if any(name.startswith("test_") and name.endswith(".py") for name in files):
+                folders.add(Path(parent))
+    folders -= {root / name for name in TEST_FOLDERS_RUN_ELSEWHERE}
+
+    def read_from_a_parent(folder: Path) -> bool:
+        while (folder / "__init__.py").is_file():
+            folder = folder.parent
+            if folder in folders:
+                return True
+        return False
+
+    return sorted(folder for folder in folders if not read_from_a_parent(folder))
+
+
 def check_tool_tests(ctx: GateContext) -> Result:
     folders: list[Path] = []
     if (ctx.root / "scripts/test_gate.py").is_file():
         folders.append(ctx.root / "scripts")
-    tool_dirs = sorted(
-        {p.parent for p in ctx.root.glob("tools/*/test_*.py") if p.parent.name != "measure"}
-        | {p.parent for p in ctx.root.glob("tools/*/tests/test_*.py")}
-        | {p.parent for p in ctx.root.glob("crates/*/tools/test_*.py")}
-        | {p.parent for p in ctx.root.glob("crates/*/tools/tests/test_*.py")}
-    )
-    folders.extend(tool_dirs)
+    folders.extend(tool_test_folders(ctx.root))
     failures: list[str] = []
     for folder in folders:
         code, _ = run_cmd(
@@ -2356,6 +2395,7 @@ CHECKS: list[Check] = [
     Check("trust-second-user", check_trust_second_user, ("ci",), "A second user cannot change a trusted program, in a container with two users", hosts=("linux",)),
     Check("cargo-features", check_cargo_features, ("ci",), "Each Cargo feature set of weavon, and server isolation"),
     Check("wasm-check", check_wasm, ("ci",), "WebAssembly wasm32 build and all-formats tests"),
+    Check("plugin-packs", check_plugin_packs, ("local", "plugin-packs"), "Format, wasm32 build, clippy, rustdoc, and tests of the plugins/packs workspace"),
     Check("docs-fmt", check_docs_fmt, ("local", "ci", "release"), "weavon fmt --check and AST round-trip on repo docs"),
     Check("ecosystem-tests", check_ecosystem_tests, ("local", "ci", "release", "publish"), "Installer and ecosystem integration tests"),
     Check("bench-results", check_bench_results, ("local", "ci", "measure"), "Benchmark result files: fields, medians, inputs, and a measured commit in the history"),

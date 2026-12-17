@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use weavon_core::byte_source::ByteSource;
 
 use crate::cursor::Cursor;
-use crate::error::{CosError, Result};
+use crate::error::{CosError, Result, skip_damage};
 use crate::limits::{CosLimits, Limit};
 use crate::object::{Dict, Indirect, ObjRef, Object, PdfString, StreamRef};
 use crate::objstm::{ObjStm, ObjStmCache};
@@ -68,8 +68,8 @@ impl<'s> CosDoc<'s> {
         };
         let doc = Self::with_chain(source, limits, version, chain);
         doc.refuse_encrypted()?;
-        match doc.check_catalog() {
-            Ok(()) => Ok(doc),
+        match doc.catalog() {
+            Ok(_) => Ok(doc),
             Err(CosError::Malformed { .. }) if repairable => {
                 Self::repaired(source, doc.limits, version)
             }
@@ -113,21 +113,20 @@ impl<'s> CosDoc<'s> {
         let size = doc.index.keys().max().map_or(0, |&num| i64::from(num) + 1);
         doc.revisions[0].trailer = repair::trailer(scan.trailer, findings, size)?;
         doc.refuse_encrypted()?;
-        doc.check_catalog()?;
+        doc.catalog()?;
         Ok(doc)
     }
 
     fn refuse_encrypted(&self) -> Result<()> {
-        match self.trailer().get(b"Encrypt") {
-            Some(_) => Err(CosError::Encrypted),
-            None => Ok(()),
+        if self.revisions.iter().any(|rev| encrypts(&rev.trailer)) {
+            return Err(CosError::Encrypted);
         }
+        Ok(())
     }
 
-    fn check_catalog(&self) -> Result<()> {
-        let catalog = self.root().map(|root| self.get_object(root)).transpose()?;
-        match catalog {
-            Some(Indirect::Object(Object::Dict(_))) => Ok(()),
+    pub(crate) fn catalog(&self) -> Result<Dict> {
+        match self.root().map(|root| self.get_object(root)).transpose()? {
+            Some(Indirect::Object(Object::Dict(catalog))) => Ok(catalog),
             _ => Err(CosError::malformed(
                 0,
                 "the trailer names no catalog dictionary",
@@ -222,13 +221,23 @@ impl<'s> CosDoc<'s> {
     /// [`CosError::Limit`] after [`CosLimits::max_ref_depth`] references,
     /// and the errors of [`CosDoc::get_object`].
     pub fn resolve(&self, object: &Object) -> Result<Indirect> {
-        let mut stack = Vec::new();
-        self.resolve_in(object, &mut stack)
+        Ok(self.resolve_with_holder(object)?.1)
     }
 
-    fn resolve_in(&self, object: &Object, stack: &mut Vec<ObjRef>) -> Result<Indirect> {
+    pub(crate) fn resolve_with_holder(
+        &self,
+        object: &Object,
+    ) -> Result<(Option<ObjRef>, Indirect)> {
+        self.resolve_in(object, &mut Vec::new())
+    }
+
+    fn resolve_in(
+        &self,
+        object: &Object,
+        stack: &mut Vec<ObjRef>,
+    ) -> Result<(Option<ObjRef>, Indirect)> {
         let Object::Ref(mut current) = *object else {
-            return Ok(Indirect::Object(object.clone()));
+            return Ok((None, Indirect::Object(object.clone())));
         };
         let mut seen = Vec::new();
         loop {
@@ -241,7 +250,7 @@ impl<'s> CosDoc<'s> {
             seen.push(current);
             match self.load(current, stack)? {
                 Indirect::Object(Object::Ref(next)) => current = next,
-                found => return Ok(found),
+                found => return Ok((Some(current), found)),
             }
         }
     }
@@ -260,7 +269,7 @@ impl<'s> CosDoc<'s> {
     }
 
     fn decode_in(&self, stream: &StreamRef, stack: &mut Vec<ObjRef>) -> Result<Vec<u8>> {
-        let mut resolve = |object: &Object| match self.resolve_in(object, stack)? {
+        let mut resolve = |object: &Object| match self.resolve_in(object, stack)?.1 {
             Indirect::Object(object) => Ok(object),
             Indirect::Stream(_) => Err(CosError::malformed(
                 stream.data_offset,
@@ -275,6 +284,17 @@ impl<'s> CosDoc<'s> {
             &chain,
             &self.limits,
         )
+    }
+
+    /// Tells whether the index holds `r` at `offset`. A reference in an
+    /// object of an earlier revision can name an object that a later
+    /// revision replaced (ISO 32000-1, 7.5.6).
+    pub(crate) fn is_current(&self, r: ObjRef, offset: u64) -> bool {
+        self.index.get(&r.num)
+            == Some(&XrefEntry::InUse {
+                offset,
+                generation: r.generation,
+            })
     }
 
     fn load(&self, r: ObjRef, stack: &mut Vec<ObjRef>) -> Result<Indirect> {
@@ -301,29 +321,42 @@ impl<'s> CosDoc<'s> {
     }
 
     fn load_at(&self, r: ObjRef, offset: u64, stack: &mut Vec<ObjRef>) -> Result<Indirect> {
-        let mut cur = Cursor::new(self.source, offset, &self.limits);
-        let (found, parsed) = parse_indirect(&mut cur)?;
+        let (found, object) = self.read_at(offset, stack)?;
         if found != r {
             return Err(CosError::malformed(
                 offset,
                 "the object at the offset of an entry has another number",
             ));
         }
+        Ok(object)
+    }
+
+    pub(crate) fn object_at(&self, offset: u64) -> Result<(ObjRef, Indirect)> {
+        self.limits.check()?;
+        self.read_at(offset, &mut Vec::new())
+    }
+
+    fn read_at(&self, offset: u64, stack: &mut Vec<ObjRef>) -> Result<(ObjRef, Indirect)> {
+        let mut cur = Cursor::new(self.source, offset, &self.limits);
+        let (found, parsed) = parse_indirect(&mut cur)?;
         let (dict, data_offset) = match parsed {
-            Parsed::Object(object) => return Ok(Indirect::Object(object)),
+            Parsed::Object(object) => return Ok((found, Indirect::Object(object))),
             Parsed::Stream { dict, data_offset } => (dict, data_offset),
         };
         let declared = match dict.get(b"Length") {
             Some(Object::Int(len)) => Some(*len),
-            Some(Object::Ref(len)) => self.load(*len, stack)?.as_object().and_then(Object::as_int),
+            Some(Object::Ref(len)) if self.is_current(found, offset) => {
+                self.load(*len, stack)?.as_object().and_then(Object::as_int)
+            }
             _ => None,
         };
         let data_len = stream::extent(self.source, data_offset, declared, &self.limits)?;
-        Ok(Indirect::Stream(StreamRef {
+        let stream = StreamRef {
             dict,
             data_offset,
             data_len,
-        }))
+        };
+        Ok((found, Indirect::Stream(stream)))
     }
 
     pub(crate) fn object_stream(&self, num: u32, stack: &mut Vec<ObjRef>) -> Result<Arc<ObjStm>> {
@@ -354,4 +387,18 @@ impl<'s> CosDoc<'s> {
             .put(num, Arc::clone(&objstm));
         Ok(objstm)
     }
+}
+
+pub(crate) fn encrypts(trailer: &Dict) -> bool {
+    trailer.get(b"Encrypt").is_some()
+}
+
+pub(crate) fn resolve_readable(doc: &CosDoc<'_>, value: Option<&Object>) -> Result<Option<Object>> {
+    let Some(value) = value else {
+        return Ok(None);
+    };
+    Ok(match skip_damage(doc.resolve(value))? {
+        Some(Indirect::Object(object)) => Some(object),
+        _ => None,
+    })
 }

@@ -3,7 +3,7 @@ use std::collections::{HashMap, VecDeque};
 use weavon_core::byte_source::{ByteSource, SliceSource};
 
 use crate::cursor::{Cursor, read_range};
-use crate::doc::CosDoc;
+use crate::doc::{CosDoc, encrypts};
 use crate::error::{CosError, Result, skip_damage};
 use crate::lexer::{is_regular, is_whitespace};
 use crate::limits::{CosLimits, Limit};
@@ -24,6 +24,27 @@ pub(crate) struct Scan {
 
 pub(crate) fn scan(src: &dyn ByteSource, limits: &CosLimits) -> Result<Scan> {
     let mut index = HashMap::new();
+    let trailer = headers_and_trailer(src, limits, |r, offset| {
+        if index.len() >= limits.max_objects as usize && !index.contains_key(&r.num) {
+            return Err(CosError::Limit(Limit::Objects));
+        }
+        index.insert(
+            r.num,
+            XrefEntry::InUse {
+                offset,
+                generation: r.generation,
+            },
+        );
+        Ok(())
+    })?;
+    Ok(Scan { index, trailer })
+}
+
+pub(crate) fn headers_and_trailer(
+    src: &dyn ByteSource,
+    limits: &CosLimits,
+    mut visit: impl FnMut(ObjRef, u64) -> Result<()>,
+) -> Result<Option<Dict>> {
     let mut trailers = VecDeque::with_capacity(MAX_TRAILERS);
     let mut window: Vec<u8> = Vec::new();
     let mut base = 0u64;
@@ -43,16 +64,7 @@ pub(crate) fn scan(src: &dyn ByteSource, limits: &CosLimits) -> Result<Scan> {
         for at in first..end {
             if window[at..].starts_with(b"obj") && ends_at(&window, at + 3) {
                 if let Some((r, start)) = header_before(&window, at, base) {
-                    if index.len() >= limits.max_objects as usize && !index.contains_key(&r.num) {
-                        return Err(CosError::Limit(Limit::Objects));
-                    }
-                    index.insert(
-                        r.num,
-                        XrefEntry::InUse {
-                            offset: base + start as u64,
-                            generation: r.generation,
-                        },
-                    );
+                    visit(r, base + start as u64)?;
                 }
             } else if window[at..].starts_with(b"trailer")
                 && ends_at(&window, at + 7)
@@ -72,14 +84,17 @@ pub(crate) fn scan(src: &dyn ByteSource, limits: &CosLimits) -> Result<Scan> {
         window.drain(..drop);
         base += drop as u64;
     }
-    let mut trailer = None;
+    let mut newest = None;
     for &at in trailers.iter().rev() {
-        trailer = read_trailer(src, at, limits)?;
-        if trailer.is_some() {
-            break;
+        match read_trailer(src, at, limits)? {
+            Some(trailer) if encrypts(&trailer) => return Err(CosError::Encrypted),
+            Some(trailer) => {
+                newest.get_or_insert(trailer);
+            }
+            None => {}
         }
     }
-    Ok(Scan { index, trailer })
+    Ok(newest)
 }
 
 fn read_trailer(src: &dyn ByteSource, at: u64, limits: &CosLimits) -> Result<Option<Dict>> {
@@ -154,6 +169,9 @@ pub(crate) fn inspect(doc: &CosDoc<'_>) -> Result<Findings> {
                 findings.add_compressed(doc, r.num)?;
             }
             Some(Indirect::Stream(stream)) if stream.dict.has_name(b"Type", b"XRef") => {
+                if encrypts(&stream.dict) {
+                    return Err(CosError::Encrypted);
+                }
                 findings.xref_dict = Some(stream.dict)
             }
             Some(Indirect::Object(Object::Dict(dict))) if dict.has_name(b"Type", b"Catalog") => {

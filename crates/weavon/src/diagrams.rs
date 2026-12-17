@@ -24,6 +24,7 @@
 pub(crate) use weavon_core::shared::words_to_inlines as words;
 
 mod class;
+mod config;
 mod d2;
 mod dot;
 mod er;
@@ -34,6 +35,7 @@ mod mermaid;
 mod sequence;
 mod source;
 mod state;
+mod style;
 pub(crate) mod svg;
 #[cfg(test)]
 mod tests;
@@ -43,14 +45,15 @@ mod theme;
 
 use std::collections::HashMap;
 
-use weavon_ast::walk::walk_blocks_mut;
+use weavon_ast::source::{NodeRef, for_each_node};
+use weavon_ast::walk::{query_blocks, walk_blocks_mut};
 use weavon_ast::{Attr, Block, Format, Inline, Pandoc, Target};
 use weavon_core::shared::sha256_hex;
 use weavon_core::{ByteSpan, Context, Diagnostic, FileId, FormatId, MediaItem, Result};
 
 /// The version of the renderers. A change of the output changes this value,
 /// so old cache files do not match.
-pub const RENDERER_VERSION: &str = "weavon-diagrams-20";
+pub const RENDERER_VERSION: &str = "weavon-diagrams-27";
 
 /// The code block classes that name a diagram language.
 const CLASSES: &str = "mermaid dot graphviz d2 pikchr";
@@ -192,9 +195,15 @@ fn render_mermaid(
     source: &str,
     limits: graph::Limits,
     ids: &str,
-    theme: &theme::Theme,
+    default_theme: &theme::Theme,
 ) -> crate::StrResult<String> {
     let source = source::MermaidSource::parse(source)?;
+    // The `theme` setting of the source wins over the theme of the language.
+    let theme = source
+        .config
+        .text("theme")
+        .and_then(theme::Theme::mermaid)
+        .unwrap_or(*default_theme);
     let keyword = source
         .header
         .split(|c: char| c.is_whitespace() || c == ';')
@@ -204,13 +213,19 @@ fn render_mermaid(
         "flowchart" | "graph" | "flowchart-elk" => {
             let graph =
                 mermaid::parse_flowchart(source.header_line, source.header, &source.body, limits)?;
-            graph::render(&graph, "Flowchart", ids, theme)
+            graph::render(&graph, "Flowchart", ids, &theme)
         }
-        "sequenceDiagram" => sequence::render_sequence(&source.body, limits, ids, theme),
-        "erDiagram" => er::render_er(&source.body, limits, ids, theme),
-        "classDiagram" | "classDiagram-v2" => class::render_class(&source.body, limits, ids, theme),
-        "stateDiagram" | "stateDiagram-v2" => state::render_state(&source.body, limits, ids, theme),
-        "gantt" => gantt::render_gantt(&source.body, limits, ids, theme),
+        "sequenceDiagram" => {
+            sequence::render_sequence(&source.body, &source.config, limits, ids, &theme)
+        }
+        "erDiagram" => er::render_er(&source.body, limits, ids, &theme),
+        "classDiagram" | "classDiagram-v2" => {
+            class::render_class(&source.body, limits, ids, &theme)
+        }
+        "stateDiagram" | "stateDiagram-v2" => {
+            state::render_state(&source.body, limits, ids, &theme)
+        }
+        "gantt" => gantt::render_gantt(&source.body, limits, ids, &theme),
         other => Err(format!("the Mermaid diagram type '{other}' is not supported").into()),
     }
 }
@@ -346,7 +361,7 @@ fn safe_cache_dir(dir: &str) -> bool {
 const SVG_ELEMENTS: &str = "svg defs marker path rect circle ellipse polygon line text tspan";
 
 /// The attributes of a drawing.
-const SVG_ATTRIBUTES: &str = "xmlns viewBox width height role aria-label font-family font-size font-weight font-style id refX refY markerWidth markerHeight orient d fill fill-opacity stroke stroke-opacity stroke-width stroke-dasharray x y rx ry cx cy r points x1 y1 x2 y2 dy text-anchor dominant-baseline marker-start marker-end";
+const SVG_ATTRIBUTES: &str = "xmlns viewBox width height role aria-label font-family font-size font-weight font-style id refX refY markerWidth markerHeight orient d fill fill-opacity stroke stroke-opacity stroke-width stroke-dasharray opacity x y rx ry cx cy r points x1 y1 x2 y2 dy text-anchor dominant-baseline marker-start marker-end";
 
 /// Returns `true` when `text` has the form of a drawing of the renderers:
 /// only their elements and attributes, no comment, no blank line (which
@@ -447,12 +462,14 @@ pub fn expand_diagrams_with_cache(
         .source_map()
         .file_content(FileId(0))
         .map(str::to_owned);
+    let mut code_spans = code_block_spans(doc, context).into_iter();
+    let mut search_from = 0usize;
     let mut stats = DiagramStats::default();
     let mut failure = None;
     #[inline(never)]
     #[allow(
         clippy::too_many_arguments,
-        reason = "the walk passes each cache, statistic and error handle as a separate argument"
+        reason = "the walk passes each cache, statistic and span handle as a separate argument"
     )]
     fn visit(
         block: &mut Block,
@@ -460,6 +477,8 @@ pub fn expand_diagrams_with_cache(
         persistent: Option<&crate::cache::PersistentCache>,
         cache: &mut Cache<'_>,
         source: Option<&str>,
+        search_from: &mut usize,
+        code_spans: &mut std::vec::IntoIter<Option<ByteSpan>>,
         stats: &mut DiagramStats,
         failure: &mut Option<weavon_core::Error>,
         context: &mut Context,
@@ -470,6 +489,7 @@ pub fn expand_diagrams_with_cache(
         let Block::CodeBlock(b) = block else {
             return;
         };
+        let own_span = code_spans.next().flatten();
         let (attr, text) = &**b;
         let Some(kind) = attr
             .classes
@@ -513,7 +533,16 @@ pub fn expand_diagrams_with_cache(
                         format!("the {kind} diagram is not drawn: {message}"),
                     )
                     .with_help("the code block stays as it is");
-                    if let Some(span) = source.and_then(|source| find_span(source, text)) {
+                    let span = own_span.or_else(|| {
+                        let source = source?;
+                        find_span_from(source, text, *search_from)
+                            .map(|(span, after)| {
+                                *search_from = after;
+                                span
+                            })
+                            .or_else(|| find_span(source, text))
+                    });
+                    if let Some(span) = span {
                         diagnostic = diagnostic.with_span(span);
                     }
                     context.emit_diagnostic(diagnostic);
@@ -530,6 +559,8 @@ pub fn expand_diagrams_with_cache(
             persistent,
             &mut cache,
             source.as_deref(),
+            &mut search_from,
+            &mut code_spans,
             &mut stats,
             &mut failure,
             context,
@@ -541,14 +572,63 @@ pub fn expand_diagrams_with_cache(
     }
 }
 
-/// Returns the span of the first occurrence of `text` in the source.
+/// Returns the exact source span of each code block, in the order of
+/// [`walk_blocks_mut`].
+fn code_block_spans(doc: &Pandoc, context: &Context) -> Vec<Option<ByteSpan>> {
+    let table = context.span_table();
+    if table.is_empty() {
+        return Vec::new();
+    }
+    let push_pathless_code_blocks = |inlines: &Vec<Inline>, spans: &mut Vec<Option<ByteSpan>>| {
+        query_blocks(inlines, |block| {
+            if matches!(block, Block::CodeBlock(_)) {
+                spans.push(None);
+            }
+        });
+    };
+    let mut spans = Vec::new();
+    for_each_node(&doc.blocks, &mut |path, node| {
+        match node {
+            NodeRef::Block(Block::CodeBlock(_)) => spans.push(
+                table
+                    .get_or_ancestor(path)
+                    .and_then(|span| context.source_map().map_reader_span(span)),
+            ),
+            NodeRef::Caption(caption) => {
+                if let Some(short) = &caption.short {
+                    push_pathless_code_blocks(short, &mut spans);
+                }
+            }
+            NodeRef::Inline(Inline::Cite(cite)) => {
+                for citation in &cite.0 {
+                    push_pathless_code_blocks(&citation.prefix, &mut spans);
+                    push_pathless_code_blocks(&citation.suffix, &mut spans);
+                }
+            }
+            _ => {}
+        }
+        true
+    });
+    spans
+}
+
+/// Returns the span of the first non-blank line of `text` in the source.
 pub(crate) fn find_span(source: &str, text: &str) -> Option<ByteSpan> {
+    find_span_from(source, text, 0).map(|(span, _)| span)
+}
+
+/// Returns the span of the first non-blank line of `text` at or after
+/// `from`, and the offset after that span.
+fn find_span_from(source: &str, text: &str, from: usize) -> Option<(ByteSpan, usize)> {
     let needle = text.lines().find(|line| !line.trim().is_empty())?;
-    let start = source.find(needle)?;
-    Some(ByteSpan::new(
-        FileId(0),
-        u32::try_from(start).ok()?,
-        u32::try_from(start + needle.len()).ok()?,
+    let start = from + source.get(from..)?.find(needle)?;
+    Some((
+        ByteSpan::new(
+            FileId(0),
+            u32::try_from(start).ok()?,
+            u32::try_from(start + needle.len()).ok()?,
+        ),
+        start + needle.len(),
     ))
 }
 

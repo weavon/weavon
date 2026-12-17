@@ -3,7 +3,7 @@ use weavon_ast::SortCold as _;
 
 use crate::CrateResult as Result;
 use weavon_ast::{Attr, Block, Caption, Inline, ListAttributes, MathType};
-use weavon_core::{Error, shared};
+use weavon_core::{CompatMode, Error, shared};
 
 use super::{State, attrs, include_key};
 
@@ -39,7 +39,7 @@ impl State<'_> {
             if self.attribute_entry(lines, &mut i) {
                 continue;
             }
-            let attributes = pending(lines, &mut i);
+            let attributes = pending(lines, &mut i, self.context.compat_mode());
             if i >= lines.len() {
                 break;
             }
@@ -228,6 +228,23 @@ impl State<'_> {
             let figure = Block::figure(Attr::default(), caption, vec![Block::Plain(vec![image])]);
             for field in named {
                 attributes.parse(field);
+            }
+            if attributes.attr.id.is_empty()
+                && let Some(anchor) = attributes.anchor
+            {
+                let (id, label) = anchor
+                    .split_once(',')
+                    .map_or((anchor, None), |(id, label)| (id, Some(label)));
+                if !id.is_empty()
+                    && !id.contains(char::is_whitespace)
+                    && (label.is_none() || self.context.compat_mode().is_native())
+                {
+                    attributes.attr.id = weavon_core::shared::text_from(id);
+                    if let Some(label) = label {
+                        let label = self.inlines(label.trim(), depth + 1)?;
+                        self.define_label(id, label);
+                    }
+                }
             }
             attributes.attr.attributes.sort_cold();
             attributes.title = None;
@@ -470,9 +487,10 @@ impl State<'_> {
         let conditional = ["ifdef::", "ifndef::", "ifeval::"]
             .iter()
             .any(|prefix| line.starts_with(prefix));
+        let mode = self.context.compat_mode();
         while lines
             .get(*i)
-            .is_some_and(|line| !interrupt(line, sections_allowed && !conditional))
+            .is_some_and(|line| !interrupt(line, sections_allowed && !conditional, mode))
         {
             *i += 1;
         }
@@ -701,12 +719,16 @@ fn heading(line: &str) -> Option<(usize, &str)> {
     (!title.is_empty()).then_some((count - 1, title))
 }
 
-fn pending<'a>(lines: &[&'a str], i: &mut usize) -> attrs::Attributes<'a> {
+/// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> reads an anchor line
+/// that ends in a space as text.
+fn pending<'a>(lines: &[&'a str], i: &mut usize, mode: CompatMode) -> attrs::Attributes<'a> {
     let mut attributes = attrs::Attributes::default();
-    while let Some(text) = lines.get(*i).map(|line| line.trim_end()) {
+    while let Some(&line) = lines.get(*i) {
+        let text = line.trim_end();
         if let Some(value) = text
             .strip_prefix("[[")
             .and_then(|value| value.strip_suffix("]]"))
+            .filter(|_| mode.is_native() || text.len() == line.len())
         {
             attributes.anchor = Some(value);
         } else if let Some(value) = attribute_line(text) {
@@ -796,23 +818,26 @@ fn horizontal(line: &str) -> bool {
         || matches!(line, "---" | "***" | "- - -" | "* * *" | "_ _ _")
 }
 
-fn interrupt(line: &str, sections: bool) -> bool {
+/// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> continues the text
+/// over heading, anchor, title and block macro lines.
+fn interrupt(line: &str, sections: bool, mode: CompatMode) -> bool {
     let text = line.trim_end();
     text.trim().is_empty()
-        || sections && heading(text).is_some()
         || fence(text).is_some()
         || horizontal(text)
         || code_fence(text).is_some()
         || text == "<<<"
         || attribute_line(text).is_some()
-        || text.starts_with("[[") && text.ends_with("]]")
-        || title_line(text).is_some()
         || marker(text).is_some()
         || definition(text).is_some()
         || attrs::macro_args(text, "include::").is_some_and(|(_, value)| value.is_empty())
-        || ["image::", "video::", "audio::", "toc::"]
-            .into_iter()
-            .any(|name| attrs::macro_args(text, name).is_some())
+        || mode.is_native()
+            && (sections && heading(text).is_some()
+                || text.starts_with("[[") && text.ends_with("]]")
+                || title_line(text).is_some()
+                || ["image::", "video::", "audio::", "toc::"]
+                    .into_iter()
+                    .any(|name| attrs::macro_args(text, name).is_some()))
 }
 
 fn admonition(style: &str) -> Option<&'static str> {

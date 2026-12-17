@@ -11,9 +11,8 @@ use weavon_core::shared::is_haskell_space;
 use weavon_core::shared::meta_context::meta_to_context;
 use weavon_core::{Context, FormatId, LogMessage, WrapOption, WriterOptions};
 use weavon_layout::{
-    Color, Doc, bg, blankline, blanklines, bold, cblock, chomp, cr, fg, hang, hcat, hsep, italic,
-    lblock, link, literal, nest, nowrap, prefixed, rblock, space, strikeout, text, underlined,
-    vcat, vfill, vsep,
+    Color, Doc, bg, blankline, bold, cblock, chomp, cr, fg, hang, hcat, hsep, italic, lblock, link,
+    literal, nest, nowrap, prefixed, rblock, space, strikeout, text, underlined, vcat, vfill, vsep,
 };
 use weavon_templates::Val;
 
@@ -25,6 +24,7 @@ pub(super) fn write(
     let depth = context.limits.max_nesting_depth;
     let limit = usize::try_from(context.limits.max_input_size).unwrap_or(usize::MAX);
     let width = usize::try_from(options.columns).unwrap_or_default();
+    let raw_ansi = context.compat_mode().is_native();
     let renderer = RefCell::new(Renderer {
         context,
         options,
@@ -33,6 +33,7 @@ pub(super) fn write(
         registry: None,
         padding: 0,
         table_limit_exceeded: false,
+        raw_ansi,
     });
     let mut scope = if options.template.is_some() {
         meta_to_context(
@@ -56,12 +57,14 @@ pub(super) fn write(
     };
     let mut body = chomp(render.blocks(blocks));
     let has_notes = !render.notes.is_empty();
+    // With notes, the output ends in a line break when the last note does.
+    let notes_break = render.notes.last().is_some_and(|note| note.2);
     if has_notes {
         body += blankline() + render.separator() + blankline();
         let items = std::mem::take(&mut render.notes)
             .into_iter()
             .enumerate()
-            .map(|(index, (note, bare))| {
+            .map(|(index, (note, bare, _))| {
                 let end = if bare { "." } else { ". " };
                 hang(
                     5,
@@ -115,7 +118,12 @@ pub(super) fn write(
             "The ANSI output exceeds the size limit.",
         )));
     }
-    let output = if options.template.is_none() && !has_notes && ends_with_line_break(&doc.blocks) {
+    let breaks = if has_notes {
+        notes_break
+    } else {
+        render.ends_with_line_break(&doc.blocks)
+    };
+    let output = if options.template.is_none() && breaks {
         output + literal("\n")
     } else {
         output
@@ -132,37 +140,60 @@ pub(super) fn write(
         .map_err(Into::into)
 }
 
-fn ends_with_line_break(mut blocks: &[Block]) -> bool {
-    while let Some(Block::Div(b)) = blocks.last() {
-        let (_, children) = &**b;
-        blocks = children;
-    }
-    match blocks.last() {
-        Some(
-            Block::Header(..)
-            | Block::OrderedList(..)
-            | Block::DefinitionList(_)
-            | Block::BlockQuote(_)
-            | Block::HorizontalRule,
-        ) => true,
-        // Code ends with a line break only when its text does.
-        Some(Block::CodeBlock(b)) => b.1.is_empty() || b.1.ends_with('\n'),
-        Some(Block::Plain(items) | Block::Para(items)) => inlines_end_with_line_break(items),
-        Some(Block::BulletList(items)) => {
-            items.last().is_some_and(|item| ends_with_line_break(item))
-        }
-        Some(Block::LineBlock(lines)) => lines
-            .last()
-            .is_some_and(|line| line.is_empty() || inlines_end_with_line_break(line)),
-        Some(Block::Figure(b)) => {
-            if !b.1.long.is_empty() {
-                ends_with_line_break(&b.1.long)
-            } else {
-                ends_with_line_break(&b.2)
+fn inlines_write_nothing(items: &[Inline], raw_ansi: bool) -> bool {
+    items.iter().all(|item| match item {
+        Inline::Str(value) => value.is_empty(),
+        Inline::Emph(xs)
+        | Inline::Underline(xs)
+        | Inline::Strong(xs)
+        | Inline::Strikeout(xs)
+        | Inline::SmallCaps(xs) => inlines_write_nothing(xs, raw_ansi),
+        Inline::Cite(b) => inlines_write_nothing(&b.1, raw_ansi),
+        Inline::Span(b) => inlines_write_nothing(&b.1, raw_ansi),
+        Inline::Math(_, tex) => tex.is_empty(),
+        Inline::RawInline(b) => !raw_ansi || b.0 != FormatId::Ansi || b.1.is_empty(),
+        _ => false,
+    })
+}
+
+enum InlinesEnd {
+    Nothing,
+    WhiteSpace,
+    Text { line_break_after: bool },
+}
+
+fn inlines_end(items: &[Inline], raw_ansi: bool) -> InlinesEnd {
+    let mut white = false;
+    let mut broken = false;
+    let mut levels = vec![items.iter()];
+    while let Some(level) = levels.last_mut() {
+        let Some(item) = level.next_back() else {
+            levels.pop();
+            continue;
+        };
+        match item {
+            Inline::Space | Inline::SoftBreak => white = true,
+            Inline::LineBreak if !white && !broken => {
+                return InlinesEnd::Text {
+                    line_break_after: true,
+                };
+            }
+            Inline::LineBreak => broken = true,
+            Inline::Span(b) => levels.push(b.1.iter()),
+            Inline::Cite(b) => levels.push(b.1.iter()),
+            _ if inlines_write_nothing(std::slice::from_ref(item), raw_ansi) => {}
+            _ => {
+                return InlinesEnd::Text {
+                    line_break_after: broken
+                        || !white && inlines_end_with_line_break(std::slice::from_ref(item)),
+                };
             }
         }
-        Some(Block::Table(table)) => ends_with_line_break(&table.caption.long),
-        _ => false,
+    }
+    if white || broken {
+        InlinesEnd::WhiteSpace
+    } else {
+        InlinesEnd::Nothing
     }
 }
 
@@ -252,11 +283,14 @@ struct Renderer<'a> {
     context: &'a mut Context,
     options: &'a WriterOptions,
     width: usize,
-    /// Each note's body, and whether it has no text at all.
-    notes: Vec<(Doc, bool)>,
+    /// Each note's body, whether it has no text at all, and whether it ends
+    /// with a line break.
+    notes: Vec<(Doc, bool, bool)>,
     registry: Option<Cow<'static, weavon_highlight::Registry>>,
     padding: usize,
     table_limit_exceeded: bool,
+    /// Pandoc leaves out raw `ansi` content.
+    raw_ansi: bool,
 }
 
 impl Renderer<'_> {
@@ -355,9 +389,92 @@ impl Renderer<'_> {
                 body + blankline() + nest(2, chomp(self.blocks(&caption.long))) + blankline()
             }
             Block::Table(table) => self.table(table),
-            Block::RawBlock(b) if b.0 == FormatId::Ansi => literal(&b.1) + blankline(),
+            Block::RawBlock(b) if self.raw_ansi && b.0 == FormatId::Ansi => {
+                literal(&b.1) + blankline()
+            }
             Block::RawBlock(..) => Doc::default(),
         }
+    }
+
+    fn ends_with_line_break(&self, blocks: &[Block]) -> bool {
+        self.last_text_ends_with_line_break(blocks).unwrap_or(false)
+    }
+
+    /// Pandoc ends the output with a line break when a last line of white
+    /// space follows text.
+    fn last_text_ends_with_line_break(&self, blocks: &[Block]) -> Option<bool> {
+        let mut white = false;
+        let mut levels = vec![blocks.iter()];
+        while let Some(level) = levels.last_mut() {
+            let Some(block) = level.next_back() else {
+                levels.pop();
+                continue;
+            };
+            let breaks = match block {
+                Block::Div(b) => {
+                    levels.push(b.1.iter());
+                    continue;
+                }
+                Block::Header(..)
+                | Block::OrderedList(..)
+                | Block::DefinitionList(_)
+                | Block::BlockQuote(_)
+                | Block::HorizontalRule => Some(true),
+                Block::CodeBlock(b) if self.highlights(&b.0) => Some(false),
+                Block::CodeBlock(b) if b.1.is_empty() => None,
+                Block::CodeBlock(b) if b.1.ends_with('\n') => return Some(false),
+                Block::CodeBlock(_) => Some(false),
+                Block::Plain(items) | Block::Para(items) => match inlines_end(items, self.raw_ansi)
+                {
+                    InlinesEnd::Nothing => None,
+                    InlinesEnd::WhiteSpace => {
+                        white = true;
+                        None
+                    }
+                    InlinesEnd::Text { line_break_after } => Some(line_break_after),
+                },
+                Block::LineBlock(lines) => match lines.split_last() {
+                    None => None,
+                    Some((last, _)) if last.is_empty() => Some(true),
+                    Some((last, rest)) => match inlines_end(last, self.raw_ansi) {
+                        InlinesEnd::WhiteSpace
+                            if !rest.iter().any(|line| {
+                                matches!(inlines_end(line, self.raw_ansi), InlinesEnd::Text { .. })
+                            }) =>
+                        {
+                            white = true;
+                            None
+                        }
+                        InlinesEnd::WhiteSpace => Some(true),
+                        InlinesEnd::Nothing => Some(false),
+                        InlinesEnd::Text { line_break_after } => Some(line_break_after),
+                    },
+                },
+                Block::BulletList(items) => {
+                    items.last().map(|item| self.ends_with_line_break(item))
+                }
+                Block::Figure(b) => self
+                    .last_text_ends_with_line_break(&b.1.long)
+                    .or_else(|| self.last_text_ends_with_line_break(&b.2)),
+                Block::Table(table) if table.col_specs.is_empty() => None,
+                Block::Table(table) => Some(self.ends_with_line_break(&table.caption.long)),
+                Block::RawBlock(..) => None,
+            };
+            if let Some(breaks) = breaks {
+                return Some(breaks || white);
+            }
+        }
+        None
+    }
+
+    fn highlights(&self, attr: &weavon_ast::Attr) -> bool {
+        self.options.highlight_method != weavon_core::HighlightMethod::None
+            && !attr.classes.is_empty()
+            && (attr.has_class("html")
+                || self
+                    .registry
+                    .as_deref()
+                    .is_some_and(|registry| registry.lookup_classes(&attr.classes).is_some()))
     }
 
     fn code_block(&mut self, attr: &weavon_ast::Attr, code: &str) -> Doc {
@@ -391,21 +508,14 @@ impl Renderer<'_> {
                 None => {}
             }
         }
-        // Empty lines inside the code stay, as blank lines between the others.
         let mut lines = Doc::default();
-        let mut empty = 0;
-        for line in code.split_terminator('\n') {
-            if line.is_empty() {
-                empty += 1;
-                continue;
+        for (index, line) in code.split('\n').enumerate() {
+            if index > 0 {
+                lines += fg(Color::Red, literal("\n"));
             }
-            if empty > 0 && !lines.is_empty() {
-                lines += blanklines(empty);
-            } else if !lines.is_empty() {
-                lines += cr();
+            if !line.is_empty() {
+                lines += fg(Color::Red, literal(line));
             }
-            empty = 0;
-            lines += fg(Color::Red, literal(line));
         }
         nest(4, lines) + blankline()
     }
@@ -659,19 +769,20 @@ impl Renderer<'_> {
             }
             Inline::Note(blocks) => {
                 let index = self.notes.len();
-                self.notes.push((Doc::default(), false));
+                self.notes.push((Doc::default(), false, false));
                 let note = chomp(self.blocks(blocks));
                 // A note without any text ends at its number. White space
                 // still counts as text.
                 let bare =
                     note.is_empty() && weavon_core::shared::stringify_blocks(blocks).is_empty();
+                let breaks = self.ends_with_line_break(blocks);
                 if let Some(slot) = self.notes.get_mut(index) {
-                    *slot = (note, bare);
+                    *slot = (note, bare, breaks);
                 }
                 let label = (index + 1).to_string();
                 text(script(&label, true).unwrap_or(label))
             }
-            Inline::RawInline(b) if b.0 == FormatId::Ansi => literal(&b.1),
+            Inline::RawInline(b) if self.raw_ansi && b.0 == FormatId::Ansi => literal(&b.1),
             Inline::RawInline(..) => Doc::default(),
         }
     }

@@ -5,9 +5,10 @@ use weavon_scene::{
     Align, Baseline, Color, ColorRef, Column, ColumnLayout, Columns, Direction, Indent, Length,
     LineFraction, LineHundredths, LineSpacing, NonEmpty, Orientation, OutlineLevel, PageMargins,
     PageNumbering, PageSetup, PageSize, ParaFormat, PositiveLength, RunFormat, SectionStart,
-    SignedLength, Space, Strike, Underline, UnderlineStyle, VerticalAlign, WordSection,
+    Shading, SignedLength, Space, Strike, Underline, UnderlineStyle, VerticalAlign, WordSection,
 };
 
+use super::table::{self, BOTTOM, END, START, Sides, TOP, TableProps};
 use crate::ns::DocxNs;
 use crate::xml::{CompactDoc, ElemRef};
 
@@ -29,6 +30,10 @@ pub(super) struct ParaProps {
     page_break_before: Option<bool>,
     widow_control: Option<bool>,
     outline_level: Option<Option<OutlineLevel>>,
+    borders: Sides,
+    shading: Option<Option<Shading>>,
+    num: Option<u32>,
+    level: Option<u8>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -44,6 +49,37 @@ pub(super) struct RunProps {
     underline: Option<Option<Underline>>,
     baseline: Option<Baseline>,
     hidden: Option<bool>,
+    font: Option<FontRef>,
+}
+
+#[derive(Debug, Clone)]
+enum FontRef {
+    Name(String),
+    Major,
+    Minor,
+}
+
+#[derive(Debug, Default)]
+pub(super) struct ThemeFonts {
+    major: Option<String>,
+    minor: Option<String>,
+}
+
+impl ThemeFonts {
+    pub(super) fn read(doc: Option<&CompactDoc>) -> Self {
+        fn child<'a>(el: ElemRef<'a>, name: &str) -> Option<ElemRef<'a>> {
+            el.elements().find(|c| c.local_is(name))
+        }
+        let latin = |name: &str| {
+            let scheme = child(child(doc?.root(), "themeElements")?, "fontScheme")?;
+            let face = child(child(scheme, name)?, "latin")?.attr_unqualified("typeface")?;
+            Some(face.trim().to_owned()).filter(|face| !face.is_empty())
+        };
+        Self {
+            major: latin("majorFont"),
+            minor: latin("minorFont"),
+        }
+    }
 }
 
 macro_rules! over {
@@ -72,8 +108,27 @@ impl ParaProps {
             keep_lines,
             page_break_before,
             widow_control,
-            outline_level
+            outline_level,
+            shading,
+            num,
+            level
         );
+        table::over_sides(&mut self.borders, &top.borders);
+    }
+
+    /// The `w:numId` and the `w:ilvl` of a paragraph with these style
+    /// properties and the direct properties `direct`. A value in `direct`
+    /// wins. The level is 0 when no `w:ilvl` sets it.
+    #[inline(never)]
+    pub(super) fn list(&self, direct: &Self) -> Option<(u32, u8)> {
+        let num = direct.num.or(self.num)?;
+        Some((num, direct.level.or(self.level).unwrap_or(0)))
+    }
+
+    /// The properties set a `w:numId`, so a list level applies after the
+    /// style (ECMA-376 17.7.2).
+    pub(super) fn numbered(&self) -> bool {
+        self.num.is_some()
     }
 
     pub(super) fn format(&self) -> ParaFormat {
@@ -98,11 +153,16 @@ impl ParaProps {
             keep_lines,
             page_break_before,
             widow_control,
-            outline_level
+            outline_level,
+            shading
         );
         if self.rtl == Some(true) {
             f.direction = Direction::Rtl;
         }
+        let side = |at: usize| self.borders[at].flatten();
+        let borders = &mut f.borders;
+        (borders.top, borders.start) = (side(TOP), side(START));
+        (borders.bottom, borders.end) = (side(BOTTOM), side(END));
         f
     }
 
@@ -126,6 +186,13 @@ impl ParaProps {
                     };
                 }
                 "jc" => p.align = w("val").map(align),
+                "pBdr" => p.borders = table::sides(ns, child),
+                "numPr" => {
+                    let val = |name| decimal(ns.w_attr_val(ns.w_child(child, name)?));
+                    p.num = val("numId");
+                    p.level = val("ilvl").and_then(|level| level.try_into().ok());
+                }
+                "shd" => p.shading = Some(table::shading(ns, child)),
                 "contextualSpacing" => p.contextual_spacing = Some(on(ns, child)),
                 "bidi" => p.rtl = Some(on(ns, child)),
                 "keepNext" => p.keep_next = Some(on(ns, child)),
@@ -148,8 +215,16 @@ impl RunProps {
     pub(super) fn over(&mut self, top: &Self) {
         over!(
             self, top, size, size_cs, color, bold, italic, caps, small_caps, strike, underline,
-            baseline, hidden
+            baseline, hidden, font
         );
+    }
+
+    pub(super) fn latin_font<'a>(&'a self, theme: &'a ThemeFonts) -> Option<&'a str> {
+        match self.font.as_ref()? {
+            FontRef::Name(name) => Some(name),
+            FontRef::Major => theme.major.as_deref(),
+            FontRef::Minor => theme.minor.as_deref(),
+        }
     }
 
     pub(super) fn format(&self) -> RunFormat {
@@ -207,6 +282,11 @@ impl RunProps {
                     });
                 }
                 "vanish" => r.hidden = Some(on(ns, child)),
+                "rFonts" => {
+                    let w = |name: &str| child.attr_w(ns.w_uri, name);
+                    r.font = font_ref(w("asciiTheme"), w("ascii"))
+                        .or_else(|| font_ref(w("hAnsiTheme"), w("hAnsi")));
+                }
                 _ => {}
             }
         }
@@ -219,6 +299,8 @@ struct StyleDef {
     based_on: Option<String>,
     para: ParaProps,
     run: RunProps,
+    /// The table properties of a table style. `None` for other styles.
+    table: Option<TableProps>,
 }
 
 #[derive(Debug, Default)]
@@ -228,6 +310,7 @@ pub(super) struct StyleTable {
     styles: HashMap<String, StyleDef>,
     default_para: Option<String>,
     resolved: HashMap<String, (ParaProps, RunProps)>,
+    default_table: Option<String>,
 }
 
 impl StyleTable {
@@ -257,28 +340,45 @@ impl StyleTable {
                 continue;
             };
             let kind = style.attr_w(ns.w_uri, "type").unwrap_or("paragraph");
-            if !matches!(kind, "paragraph" | "character") {
-                continue;
-            }
-            if kind == "paragraph"
-                && style.attr_w(ns.w_uri, "default").is_some_and(truthy)
-                && table.default_para.is_none()
-            {
-                table.default_para = Some(id.to_owned());
-            }
-            let def = StyleDef {
-                based_on: ns
-                    .w_child(style, "basedOn")
-                    .and_then(|b| b.attr_w(ns.w_uri, "val"))
-                    .map(str::to_owned),
-                para: ns
-                    .w_child(style, "pPr")
-                    .map(|ppr| ParaProps::read(&ns, ppr))
-                    .unwrap_or_default(),
-                run: ns
-                    .w_child(style, "rPr")
-                    .map(|rpr| RunProps::read(&ns, rpr))
-                    .unwrap_or_default(),
+            let based_on = ns
+                .w_child(style, "basedOn")
+                .and_then(|b| b.attr_w(ns.w_uri, "val"))
+                .map(str::to_owned);
+            let default = style.attr_w(ns.w_uri, "default").is_some_and(truthy);
+            let def = match kind {
+                "table" => {
+                    if default && table.default_table.is_none() {
+                        table.default_table = Some(id.to_owned());
+                    }
+                    StyleDef {
+                        based_on,
+                        para: ParaProps::default(),
+                        run: RunProps::default(),
+                        table: Some(
+                            ns.w_child(style, "tblPr")
+                                .map(|pr| TableProps::read(&ns, pr))
+                                .unwrap_or_default(),
+                        ),
+                    }
+                }
+                "paragraph" | "character" => {
+                    if kind == "paragraph" && default && table.default_para.is_none() {
+                        table.default_para = Some(id.to_owned());
+                    }
+                    StyleDef {
+                        based_on,
+                        para: ns
+                            .w_child(style, "pPr")
+                            .map(|ppr| ParaProps::read(&ns, ppr))
+                            .unwrap_or_default(),
+                        run: ns
+                            .w_child(style, "rPr")
+                            .map(|rpr| RunProps::read(&ns, rpr))
+                            .unwrap_or_default(),
+                        table: None,
+                    }
+                }
+                _ => continue,
             };
             table.styles.entry(id.to_owned()).or_insert(def);
         }
@@ -287,7 +387,7 @@ impl StyleTable {
 
     pub(super) fn para_style<'a>(&'a self, pstyle: Option<&'a str>) -> Option<&'a str> {
         pstyle
-            .filter(|id| self.styles.contains_key(*id))
+            .filter(|id| self.styles.get(*id).is_some_and(|def| def.table.is_none()))
             .or(self.default_para.as_deref())
     }
 
@@ -301,7 +401,7 @@ impl StyleTable {
             if chain.len() >= MAX_BASED_ON_CHAIN || chain.contains(&at) {
                 break;
             }
-            let Some(def) = self.styles.get(at) else {
+            let Some(def) = self.styles.get(at).filter(|def| def.table.is_none()) else {
                 break;
             };
             chain.push(at);
@@ -317,6 +417,31 @@ impl StyleTable {
         }
         let out = (para, run);
         self.resolved.insert(id.to_owned(), out.clone());
+        out
+    }
+
+    /// The table properties of the table style `id`, or of the default table
+    /// style, with the styles that it is based on.
+    pub(super) fn table(&self, id: Option<&str>) -> TableProps {
+        let table = |at: &str| {
+            let def = self.styles.get(at)?;
+            Some((def.based_on.as_deref(), def.table.as_ref()?))
+        };
+        let mut chain = Vec::new();
+        let mut next = id
+            .filter(|id| table(id).is_some())
+            .or(self.default_table.as_deref());
+        while let Some((based_on, props)) = next.and_then(table) {
+            if chain.len() >= MAX_BASED_ON_CHAIN {
+                break;
+            }
+            chain.push(props);
+            next = based_on;
+        }
+        let mut out = TableProps::default();
+        for props in chain.iter().rev() {
+            out.over(props);
+        }
         out
     }
 }
@@ -471,6 +596,12 @@ fn columns(ns: &DocxNs, cols: ElemRef<'_>) -> ColumnLayout {
     layout
 }
 
+/// The number in a decimal attribute value (`ST_DecimalNumber`).
+#[inline(never)]
+pub(super) fn decimal(value: Option<&str>) -> Option<u32> {
+    value?.trim().parse().ok()
+}
+
 pub(super) fn on(ns: &DocxNs, el: ElemRef<'_>) -> bool {
     el.attr_w(ns.w_uri, "val").is_none_or(truthy)
 }
@@ -499,7 +630,7 @@ pub(super) fn twips(value: &str) -> Option<i64> {
     (twips.is_finite() && twips.abs() <= f64::from(i32::MAX)).then_some(twips as i64)
 }
 
-fn length(twips: i64) -> Length {
+pub(super) fn length(twips: i64) -> Length {
     u32::try_from(twips).map_or(Length::ZERO, Length::twips)
 }
 
@@ -577,7 +708,7 @@ fn align(value: &str) -> Align {
     }
 }
 
-fn color(value: &str) -> Option<ColorRef> {
+pub(super) fn color(value: &str) -> Option<ColorRef> {
     let value = value.trim();
     if value.eq_ignore_ascii_case("auto") {
         return Some(ColorRef::Auto);
@@ -589,6 +720,19 @@ fn color(value: &str) -> Option<ColorRef> {
     Some(ColorRef::Rgb {
         color: Color::rgb(r, g, b),
     })
+}
+
+/// The font of a theme attribute, else of a name attribute of `w:rFonts`.
+/// A theme attribute takes the place of the name (ECMA-376 17.3.2.26).
+fn font_ref(theme: Option<&str>, name: Option<&str>) -> Option<FontRef> {
+    match theme {
+        Some(theme) if theme.starts_with("major") => Some(FontRef::Major),
+        Some(_) => Some(FontRef::Minor),
+        None => {
+            let name = name?.trim();
+            (!name.is_empty()).then(|| FontRef::Name(name.to_owned()))
+        }
+    }
 }
 
 fn underline(value: &str) -> Option<Underline> {

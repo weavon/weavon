@@ -5,10 +5,14 @@
 
 mod inlines;
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use weavon_ast::walk::{query_blocks, walk_inlines_mut};
 use weavon_ast::{Attr, Block, Format, Inline, ListAttributes, Pandoc};
-use weavon_core::shared::show_char as quoted_character;
+use weavon_core::shared::{
+    IdentifierSet, auto_identifier, show_char as quoted_character, stringify,
+};
 use weavon_core::{
     Context, Error, Extensions, FormatId, Reader, ReaderOptions, Result, Sources, Writer,
 };
@@ -54,11 +58,41 @@ fn read(sources: &Sources, options: &ReaderOptions, context: &mut Context) -> Re
         frames: vec![Frame::new(Region::Document)],
         limit: context.limits.max_nesting_depth,
         extensions: options.extensions,
+        heading_ids: context.compat_mode().is_native().then(IdentifierSet::new),
     };
+    let mut blocks = parser.parse()?;
+    resolve_section_links(&mut blocks, context.compat_mode().is_native());
     Ok(Pandoc {
-        blocks: parser.parse()?,
+        blocks,
         ..Pandoc::default()
     })
+}
+
+fn resolve_section_links(blocks: &mut Vec<Block>, native: bool) {
+    let mut ids = BTreeMap::new();
+    if native {
+        query_blocks(blocks, |block| {
+            if let Block::Header(header) = block {
+                ids.entry(stringify(&header.2))
+                    .or_insert_with(|| header.1.id.clone());
+            }
+        });
+    }
+    walk_inlines_mut(blocks, |inline| {
+        if let Inline::Link(link) = inline
+            && link.2.url.starts_with('#')
+            && let Some(index) = link
+                .0
+                .attributes
+                .iter()
+                .position(|(key, _)| key == "section")
+        {
+            let (_, section) = link.0.attributes.remove(index);
+            if let Some(id) = ids.get(&section) {
+                link.2.url = format!("#{id}").into();
+            }
+        }
+    });
 }
 
 fn class(name: &str) -> Attr {
@@ -171,6 +205,7 @@ struct Parser<'a> {
     frames: Vec<Frame<'a>>,
     limit: usize,
     extensions: Extensions,
+    heading_ids: Option<IdentifierSet>,
 }
 
 impl<'a> Parser<'a> {
@@ -307,7 +342,14 @@ impl<'a> Parser<'a> {
                 {
                     parts.insert(0, Inline::Space);
                 }
-                self.block(Block::header(level, Attr::default(), parts));
+                let mut attr = Attr::default();
+                if let Some(ids) = &mut self.heading_ids {
+                    let id = auto_identifier(&parts, self.extensions);
+                    if !id.is_empty() {
+                        attr.id = ids.unique(&id);
+                    }
+                }
+                self.block(Block::header(level, attr, parts));
             }
             "over" => {
                 self.end_command_line()?;
@@ -616,6 +658,68 @@ mod tests {
             &ReaderOptions::default(),
             &mut context,
         )
+    }
+
+    #[test]
+    fn native_heading_ids_match_section_links() -> Result<()> {
+        let input = Sources::from_text(
+            "=pod\n\nL<gauge instructions|/Using the C<dial>>\n\n=head1 Using the C<dial>\n\n=head1 Using the C<dial>\n",
+        );
+        let mut context = Context::pure();
+        context.set_compat_mode(weavon_core::CompatMode::Native);
+        let doc = read(&input, &ReaderOptions::default(), &mut context)?;
+        let [
+            Block::Para(inlines),
+            Block::Header(first),
+            Block::Header(second),
+        ] = doc.blocks.as_slice()
+        else {
+            panic!("Expected a link followed by two headings");
+        };
+        assert!(matches!(inlines.as_slice(), [Inline::Link(link)]
+            if link.2.url == "#using-the-dial"));
+        assert_eq!(first.1.id, "using-the-dial");
+        assert_eq!(second.1.id, "using-the-dial-1");
+        Ok(())
+    }
+
+    #[test]
+    fn section_links_find_the_heading_with_the_same_text() -> Result<()> {
+        let input = Sources::from_text(
+            "=pod\n\nL</Setup?> and L<text|/\"Setup!\">\n\n=head1 Setup!\n\n=head1 Setup?\n",
+        );
+        let links = |doc: &Pandoc| -> Vec<(String, usize)> {
+            let Some(Block::Para(inlines)) = doc.blocks.first() else {
+                panic!("Missing the paragraph with the links");
+            };
+            inlines
+                .iter()
+                .filter_map(|inline| match inline {
+                    Inline::Link(link) => Some((link.2.url.to_string(), link.0.attributes.len())),
+                    _ => None,
+                })
+                .collect()
+        };
+        let mut context = Context::pure();
+        context.set_compat_mode(weavon_core::CompatMode::Native);
+        let doc = read(&input, &ReaderOptions::default(), &mut context)?;
+        let [_, Block::Header(first), Block::Header(second)] = doc.blocks.as_slice() else {
+            panic!("Expected a paragraph followed by two headings");
+        };
+        assert_eq!(
+            (first.1.id.as_str(), second.1.id.as_str()),
+            ("setup", "setup-1")
+        );
+        assert_eq!(
+            links(&doc),
+            [("#setup-1".to_owned(), 0), ("#setup".to_owned(), 0)]
+        );
+        let doc = read(&input, &ReaderOptions::default(), &mut Context::pure())?;
+        assert_eq!(
+            links(&doc),
+            [("#setup".to_owned(), 0), ("#setup".to_owned(), 0)]
+        );
+        Ok(())
     }
 
     #[test]
