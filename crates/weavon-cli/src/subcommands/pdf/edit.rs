@@ -5,12 +5,14 @@ use std::path::{Path, PathBuf};
 
 use weavon::{Error, Result, byte_source::SliceSource, shared::sha256_hex};
 use weavon_cos::{
-    CosDoc, CosLimits, InfoKey, PageRange, Rect, Rotation, Turn, crop_pages, extract_pages,
-    merge_documents, repair_document, rotate_pages, set_info,
+    CosDoc, CosLimits, FillOptions, FillValue, InfoKey, OptimizeOptions, PageRange, Placement,
+    Rect, Rotation, Stamp, StampContent, StandardFont, TextStamp, Turn, crop_pages, extract_pages,
+    fill_form, merge_documents, optimize_pdf, repair_document, rotate_pages, set_info, stamp_pages,
 };
 
 use super::MAX_BYTES;
 use super::flags::{Flags, usage};
+use super::forms::{self, Setting};
 
 pub(super) enum Edit<'a> {
     Rotate(PageRange, Rotation),
@@ -20,6 +22,9 @@ pub(super) enum Edit<'a> {
     Reorder(PageRange),
     Merge,
     Repair,
+    Fill { values: Vec<Setting>, flatten: bool },
+    Stamp(PageRange, Stamp),
+    Optimize,
 }
 
 enum Destination<'a> {
@@ -47,6 +52,24 @@ pub(super) fn invalid() -> Error {
 fn allowed(command: &str) -> &'static [&'static str] {
     match command {
         "rotate" | "crop" => &["--output", "--expect-sha256", "--in-place", "--pages"],
+        "fill" => &[
+            "--output",
+            "--expect-sha256",
+            "--in-place",
+            "--set",
+            "--data",
+            "--flatten",
+        ],
+        "stamp" => &[
+            "--output",
+            "--expect-sha256",
+            "--in-place",
+            "--text",
+            "--pages",
+            "--position",
+            "--opacity",
+            "--size",
+        ],
         _ => &["--output", "--expect-sha256", "--in-place"],
     }
 }
@@ -71,7 +94,6 @@ fn parse(args: &[String]) -> Result<Job<'_>> {
         Some(list) => list.parse().map_err(pdf)?,
         None => PageRange::all(),
     };
-    let number = |v: &str| v.parse::<f64>().map_err(|_| usage());
     let op = match (command.as_str(), &files[1..]) {
         ("rotate", [degrees]) => {
             let rotation = degrees
@@ -104,6 +126,12 @@ fn parse(args: &[String]) -> Result<Job<'_>> {
         ("reorder", [list]) => Edit::Reorder(list.parse().map_err(pdf)?),
         ("merge", [_, ..]) => Edit::Merge,
         ("repair", []) => Edit::Repair,
+        ("fill", []) => Edit::Fill {
+            values: forms::settings(&flags)?,
+            flatten: flags.on("--flatten"),
+        },
+        ("stamp", []) => Edit::Stamp(pages, stamp(&flags)?),
+        ("optimize", []) => Edit::Optimize,
         _ => return Err(usage()),
     };
     let files = match op {
@@ -118,12 +146,45 @@ fn parse(args: &[String]) -> Result<Job<'_>> {
     })
 }
 
-fn read(path: &Path, limit: usize) -> Result<Vec<u8>> {
+fn number(text: &str) -> Result<f64> {
+    text.parse().map_err(|_| usage())
+}
+
+fn stamp(flags: &Flags<'_>) -> Result<Stamp> {
+    let text = flags.one("--text").ok_or_else(usage)?;
+    let placement = match flags.one("--position").unwrap_or("center") {
+        "center" => Placement::Center,
+        "diagonal" => Placement::Diagonal,
+        "header" => Placement::Header,
+        "footer" => Placement::Footer,
+        place => {
+            let (x, y) = place.split_once(',').ok_or_else(usage)?;
+            Placement::At {
+                x: number(x)?,
+                y: number(y)?,
+            }
+        }
+    };
+    let size = match flags.one("--size") {
+        Some(size) => number(size)?,
+        None if matches!(placement, Placement::Center | Placement::Diagonal) => 48.0,
+        None => 12.0,
+    };
+    let content = TextStamp::new(text, StandardFont::Helvetica, size);
+    let mut stamp = Stamp::new(StampContent::Text(content));
+    stamp.placement = placement;
+    if let Some(opacity) = flags.one("--opacity") {
+        stamp.opacity = number(opacity)?;
+    }
+    Ok(stamp)
+}
+
+pub(super) fn read(path: &Path, limit: usize) -> Result<Vec<u8>> {
     weavon::read_regular_nofollow_file(path, Some(limit))
         .map_err(|err| weavon::error::io_error(&path.to_string_lossy(), "readFile", &err))
 }
 
-fn limits(repair: bool) -> CosLimits {
+pub(super) fn limits(repair: bool) -> CosLimits {
     CosLimits {
         max_repair_len: if repair { MAX_BYTES as u64 } else { 0 },
         max_output_len: MAX_BYTES as u64,
@@ -152,27 +213,8 @@ pub(super) fn run(args: &[String]) -> Result<i32> {
         .map(|s| CosDoc::open(s, limits(matches!(job.op, Edit::Repair))))
         .collect::<std::result::Result<Vec<_>, _>>()
         .map_err(pdf)?;
-    let doc = &docs[0];
     let mut bytes = Vec::new();
-    match &job.op {
-        Edit::Rotate(range, rotation) => rotate_pages(doc, range, Turn::To(*rotation), &mut bytes),
-        Edit::Crop(range, rect) => crop_pages(doc, range, *rect, &mut bytes),
-        Edit::Info(key, text) => set_info(doc, &[(*key, Some(text))], &mut bytes),
-        Edit::Extract(range) | Edit::Reorder(range) => {
-            if matches!(job.op, Edit::Reorder(_)) {
-                let count = doc.pages().map_err(pdf)?.len();
-                if range.resolve(count).map_err(pdf)?.len() != count {
-                    return Err(Error::Option("List each page once for reorder.".into()));
-                }
-            }
-            extract_pages(doc, range, &mut bytes)
-        }
-        Edit::Merge => {
-            merge_documents(&docs.iter().collect::<Vec<_>>(), &limits(false), &mut bytes)
-        }
-        Edit::Repair => repair_document(doc, &mut bytes),
-    }
-    .map_err(pdf)?;
+    write(&job.op, &docs, &mut bytes)?;
     let input = Path::new(job.files[0]);
     let dest = match &job.dest {
         Destination::Copy(path) => path.as_path(),
@@ -217,6 +259,43 @@ pub(super) fn run(args: &[String]) -> Result<i32> {
         }
     }
     Ok(0)
+}
+
+/// Writes the edited file to `out`. A failure writes no file.
+fn write(op: &Edit<'_>, docs: &[CosDoc<'_>], out: &mut Vec<u8>) -> Result<()> {
+    let doc = &docs[0];
+    match op {
+        Edit::Rotate(range, rotation) => rotate_pages(doc, range, Turn::To(*rotation), out),
+        Edit::Crop(range, rect) => crop_pages(doc, range, *rect, out),
+        Edit::Info(key, text) => set_info(doc, &[(*key, Some(text))], out),
+        Edit::Extract(range) | Edit::Reorder(range) => {
+            if matches!(*op, Edit::Reorder(_)) {
+                let count = doc.pages().map_err(pdf)?.len();
+                if range.resolve(count).map_err(pdf)?.len() != count {
+                    return Err(Error::Option("List each page once for reorder.".into()));
+                }
+            }
+            extract_pages(doc, range, out)
+        }
+        Edit::Merge => merge_documents(&docs.iter().collect::<Vec<_>>(), &limits(false), out),
+        Edit::Repair => repair_document(doc, out),
+        Edit::Fill { values, flatten } => {
+            let values = forms::resolve(doc, values)?;
+            let named: Vec<(&str, FillValue)> = values
+                .iter()
+                .map(|(name, value)| (name.as_str(), value.clone()))
+                .collect();
+            let options = if *flatten {
+                FillOptions::flatten()
+            } else {
+                FillOptions::default()
+            };
+            fill_form(doc, &named, &options, out)
+        }
+        Edit::Stamp(range, stamp) => stamp_pages(doc, range, stamp, out),
+        Edit::Optimize => optimize_pdf(doc, &OptimizeOptions::default(), out).map(|_| ()),
+    }
+    .map_err(pdf)
 }
 
 #[cfg(unix)]

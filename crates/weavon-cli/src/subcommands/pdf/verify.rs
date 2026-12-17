@@ -1,7 +1,8 @@
 use weavon::{Result, byte_source::SliceSource};
-use weavon_cos::{CosDoc, Indirect, Object, Page, Rect};
+use weavon_cos::{CosDoc, Indirect, Object, Page, PageRange, Rect, StreamRef};
 
 use super::edit::{Edit, invalid, pdf};
+use super::forms;
 
 pub(super) fn verify(
     op: &Edit<'_>,
@@ -15,31 +16,12 @@ pub(super) fn verify(
     if pages.is_empty() {
         return Err(invalid());
     }
-    if matches!(
-        op,
-        Edit::Extract(_) | Edit::Reorder(_) | Edit::Merge | Edit::Repair
-    ) {
-        let mut written = pages.iter();
-        for (doc, source) in docs.iter().zip(sources) {
-            let input = doc.pages().map_err(pdf)?;
-            let order = match op {
-                Edit::Extract(range) | Edit::Reorder(range) => {
-                    range.resolve(input.len()).map_err(pdf)?
-                }
-                _ => (0..input.len()).collect(),
-            };
-            for i in order {
-                let page = written.next().ok_or_else(invalid)?;
-                if streams(doc, &input[i], &source.0)? != streams(output, page, saved)? {
-                    return Err(invalid());
-                }
-            }
+    match op {
+        Edit::Extract(_) | Edit::Reorder(_) | Edit::Merge | Edit::Repair => {
+            return copied(op, docs, output, &pages, sources, saved);
         }
-        return if written.next().is_none() {
-            Ok(())
-        } else {
-            Err(invalid())
-        };
+        Edit::Optimize => return optimized(doc, output, &sources[0].0, saved),
+        _ => {}
     }
     let before = doc.pages().map_err(pdf)?;
     let count = before.len();
@@ -86,24 +68,131 @@ pub(super) fn verify(
                 return Err(invalid());
             }
         }
+        Edit::Fill { values, flatten } => forms::confirm(doc, output, values, *flatten)?,
+        Edit::Stamp(range, _) => stamped(doc, output, range, &sources[0].0, saved)?,
         _ => {}
     }
     Ok(())
 }
 
+/// Checks that the pages of the output have the content of the source
+/// pages, in the order of the edit.
+fn copied(
+    op: &Edit<'_>,
+    docs: &[CosDoc<'_>],
+    output: &CosDoc<'_>,
+    pages: &[Page],
+    sources: &[SliceSource<Vec<u8>>],
+    saved: &[u8],
+) -> Result<()> {
+    let mut written = pages.iter();
+    for (doc, source) in docs.iter().zip(sources) {
+        let input = doc.pages().map_err(pdf)?;
+        let order = match op {
+            Edit::Extract(range) | Edit::Reorder(range) => {
+                range.resolve(input.len()).map_err(pdf)?
+            }
+            _ => (0..input.len()).collect(),
+        };
+        for i in order {
+            let page = written.next().ok_or_else(invalid)?;
+            if streams(doc, &input[i], &source.0)? != streams(output, page, saved)? {
+                return Err(invalid());
+            }
+        }
+    }
+    if written.next().is_some() {
+        return Err(invalid());
+    }
+    Ok(())
+}
+
+/// Checks that each stamped page keeps its content streams as one run in a
+/// longer list, that each other page keeps its streams, and that the
+/// catalog keeps its structure tree.
+fn stamped(
+    doc: &CosDoc<'_>,
+    output: &CosDoc<'_>,
+    range: &PageRange,
+    source: &[u8],
+    saved: &[u8],
+) -> Result<()> {
+    let before = doc.pages().map_err(pdf)?;
+    let after = output.pages().map_err(pdf)?;
+    let selected = range.resolve(before.len()).map_err(pdf)?;
+    for (i, (old, new)) in before.iter().zip(&after).enumerate() {
+        let old = streams(doc, old, source)?;
+        let new = streams(output, new, saved)?;
+        let kept = if selected.contains(&i) {
+            new.len() > old.len() && (old.is_empty() || new.windows(old.len()).any(|w| w == old))
+        } else {
+            new == old
+        };
+        if !kept {
+            return Err(invalid());
+        }
+    }
+    let tree = |doc: &CosDoc<'_>| -> Result<Option<Object>> {
+        let catalog = doc
+            .get_object(doc.root().ok_or_else(invalid)?)
+            .map_err(pdf)?;
+        Ok(catalog
+            .dict()
+            .and_then(|dict| dict.get(b"StructTreeRoot"))
+            .cloned())
+    };
+    if tree(doc)? != tree(output)? {
+        return Err(invalid());
+    }
+    Ok(())
+}
+
+/// Checks that each page of the output has as many content streams as its
+/// source page, each with equal data or equal decoded data.
+fn optimized(doc: &CosDoc<'_>, output: &CosDoc<'_>, source: &[u8], saved: &[u8]) -> Result<()> {
+    let before = doc.pages().map_err(pdf)?;
+    let after = output.pages().map_err(pdf)?;
+    if before.len() != after.len() {
+        return Err(invalid());
+    }
+    for (old, new) in before.iter().zip(&after) {
+        let old = contents(doc, old)?;
+        let new = contents(output, new)?;
+        if old.len() != new.len() {
+            return Err(invalid());
+        }
+        for (a, b) in old.iter().zip(&new) {
+            if raw(source, a)? != raw(saved, b)?
+                && doc.decode_stream(a).map_err(pdf)? != output.decode_stream(b).map_err(pdf)?
+            {
+                return Err(invalid());
+            }
+        }
+    }
+    Ok(())
+}
+
 fn streams<'a>(doc: &CosDoc<'_>, page: &Page, bytes: &'a [u8]) -> Result<Vec<&'a [u8]>> {
+    contents(doc, page)?
+        .iter()
+        .map(|stream| raw(bytes, stream))
+        .collect()
+}
+
+fn raw<'a>(bytes: &'a [u8], stream: &StreamRef) -> Result<&'a [u8]> {
+    let start = usize::try_from(stream.data_offset).map_err(pdf)?;
+    let len = usize::try_from(stream.data_len).map_err(pdf)?;
+    bytes
+        .get(start..start.saturating_add(len))
+        .ok_or_else(invalid)
+}
+
+fn contents(doc: &CosDoc<'_>, page: &Page) -> Result<Vec<StreamRef>> {
     let Some(contents) = page.get(b"Contents") else {
         return Ok(Vec::new());
     };
-    let data = |stream: weavon_cos::StreamRef| {
-        let start = usize::try_from(stream.data_offset).map_err(pdf)?;
-        let len = usize::try_from(stream.data_len).map_err(pdf)?;
-        bytes
-            .get(start..start.saturating_add(len))
-            .ok_or_else(invalid)
-    };
     match doc.resolve(contents).map_err(pdf)? {
-        Indirect::Stream(stream) => Ok(vec![data(stream)?]),
+        Indirect::Stream(stream) => Ok(vec![stream]),
         Indirect::Object(Object::Null) => Ok(Vec::new()),
         Indirect::Object(Object::Array(items)) => {
             let mut streams = Vec::new();
@@ -111,7 +200,7 @@ fn streams<'a>(doc: &CosDoc<'_>, page: &Page, bytes: &'a [u8]) -> Result<Vec<&'a
                 let Indirect::Stream(stream) = doc.resolve(&item).map_err(pdf)? else {
                     return Err(invalid());
                 };
-                streams.push(data(stream)?);
+                streams.push(stream);
             }
             Ok(streams)
         }

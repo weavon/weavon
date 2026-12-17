@@ -6,6 +6,8 @@ mod edit;
 #[cfg(feature = "pdf-edit")]
 mod flags;
 #[cfg(feature = "pdf-edit")]
+mod forms;
+#[cfg(feature = "pdf-edit")]
 mod verify;
 
 #[cfg(not(feature = "pdf-edit"))]
@@ -26,17 +28,27 @@ pub(super) const USAGE: &str = "Usage: weavon pdf info FILE [--expect-sha256 HAS
        weavon pdf reorder FILE LIST
        weavon pdf merge FILE FILE...
        weavon pdf repair FILE
+       weavon pdf forms FILE [--format text|json]
+       weavon pdf fill FILE [--set NAME=VALUE]... [--data FILE] [--flatten]
+       weavon pdf stamp FILE --text TEXT [--pages LIST] [--position PLACE]
+                        [--opacity N] [--size N]
+       weavon pdf optimize FILE
 
 Use page numbers and ranges such as 3,1-2. Rotation sets the clockwise angle.
 KEY is Title, Author, Subject, Keywords, Creator or Producer.
+PLACE is center, diagonal, header, footer or X,Y.
+The --data file holds a JSON object of field names and values.
+Each edit checks its result before it writes the file.
 Edits of input.pdf create input.edited.pdf. Use -o OUT to select a new file.
 To replace the first input, use --in-place --expect-sha256 HASH.
 The undo copy is input.HASH.undo. Each job accepts up to 256 MiB.\n";
 
 pub(super) fn run(args: &[String]) -> Result<i32> {
     #[cfg(feature = "pdf-edit")]
-    if args.first().is_some_and(|op| op != "info") {
-        return edit::run(args);
+    match args.first().map(String::as_str) {
+        None | Some("info") => {}
+        Some("forms") => return forms::list(&args[1..]),
+        Some(_) => return edit::run(args),
     }
     let [op, file, rest @ ..] = args else {
         return Err(Error::Option(USAGE.into()));
