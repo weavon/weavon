@@ -13,7 +13,7 @@ first.
 | [Citations](CITATIONS.md) | Built-in citation data, style and locale selection, and optional upstream CSL files |
 | [HTTP and CGI server](SERVER.md) | `weavon server` and `pandoc-server` routes, limits, and production panic profiles |
 | [Integrations](INTEGRATIONS.md) | How to use Weavon with GitHub Actions, Homebrew, Scoop, Docker, pre-commit, editors, Quarto, Python, and Node.js |
-| [Recipes](recipes/README.md) | Tested ways to do one job with `weavon`: a hot folder, device profiles, code tangle, an RSS digest, a finance workbook, writing tools, and clipboard and calendar tools |
+| [Recipes](recipes/README.md) | Tested ways to do one job with `weavon`: a hot folder, device profiles, code tangle, an RSS digest, a finance workbook, writing tools, clipboard and calendar tools, printed sheets, and redacted disclosures |
 | [Changelog](../CHANGELOG.md) | Changes by release |
 | [Security policy](../SECURITY.md) | Vulnerability reporting, response times, and security boundaries |
 | [Governance](../GOVERNANCE.md) | Roles, decisions, and maintainer rules |
