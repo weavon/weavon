@@ -20,7 +20,6 @@ import hygiene_rust  # noqa: E402
 
 
 def make_clean_repo(base: Path) -> Path:
-    """Create a minimal synthetic repository where all 7 hygiene checks pass."""
     (base / "docs").mkdir(parents=True)
     (base / "crates/weavon-demo/src").mkdir(parents=True)
     (base / "third_party/licences").mkdir(parents=True)

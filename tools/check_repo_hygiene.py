@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Repository hygiene checks for outdated versions, old names, local paths, docs, notices, issues, and crate READMEs.
+"""Repository hygiene checks and the counts of the cleanup rules.
 
-The same script counts the 13 cleanup rules (`--count`) and ratchets each count.
+`--only` names each check. The same script counts each cleanup rule (`--count`) and ratchets each count.
 """
 
 from __future__ import annotations
@@ -172,7 +172,6 @@ KNOWN_ROOT_FILES = {
     "Cargo.toml",
     "LICENSE-APACHE",
     "LICENSE-MIT",
-    "PROGRESS.md",
     "README.md",
     "SECURITY.md",
     "THIRD_PARTY_NOTICES.md",
@@ -456,9 +455,6 @@ def check_doc_paths(root: Path) -> list[str]:
                     continue
                 if in_fence:
                     continue
-            # Allow documented removal notes that explicitly name `PROGRESS.md` as removed.
-            if "`PROGRESS.md`" in line and ("removed" in line.lower() or "replaces" in line.lower()):
-                continue
 
             for match in BACKTICK_RE.finditer(line):
                 tok = match.group(1).strip()
