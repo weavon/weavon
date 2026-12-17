@@ -204,6 +204,60 @@ fn only_a_usable_title_keeps_the_fallback_away() {
             "[Untitled]",
         ),
         (
+            "a field of a paragraph with a space",
+            r#"{"pagetitle":{"t":"MetaBlocks","c":[{"t":"Para","c":[{"t":"Space"}]}]}}"#.into(),
+            Vec::new(),
+            "[<p> </p>]",
+        ),
+        (
+            "a raw LaTeX field",
+            format!(
+                r#"{{"pagetitle":{}}}"#,
+                inlines(r#"{"t":"RawInline","c":["latex","x"]}"#)
+            ),
+            Vec::new(),
+            "[Untitled]",
+        ),
+        (
+            "a raw LaTeX block field",
+            r#"{"pagetitle":{"t":"MetaBlocks","c":[{"t":"RawBlock","c":["latex","x"]}]}}"#.into(),
+            Vec::new(),
+            "[Untitled]",
+        ),
+        (
+            "a raw HTML space field",
+            format!(
+                r#"{{"pagetitle":{}}}"#,
+                inlines(r#"{"t":"RawInline","c":["html"," "]}"#)
+            ),
+            Vec::new(),
+            "[ ]",
+        ),
+        (
+            "a no-break space string field",
+            r#"{"pagetitle":{"t":"MetaString","c":"\u00a0"}}"#.into(),
+            Vec::new(),
+            "[\u{a0}]",
+        ),
+        (
+            "an empty variable over a text field",
+            format!(r#"{{"pagetitle":{}}}"#, inlines(r#"{"t":"Str","c":"M"}"#)),
+            vec![("pagetitle", Val::text(""))],
+            "[Untitled]",
+        ),
+        (
+            "a text variable over a space field",
+            format!(r#"{{"pagetitle":{}}}"#, inlines(space)),
+            vec![("pagetitle", Val::text("V"))],
+            "[V]",
+        ),
+        (
+            "a list variable over a text field",
+            format!(r#"{{"pagetitle":{}}}"#, inlines(r#"{"t":"Str","c":"M"}"#)),
+            vec![("pagetitle", Val::List(vec![Val::text("a"), Val::text("b")]))],
+            "[Untitled]",
+        ),
+        (
             "a text title",
             format!(r#"{{"title":{}}}"#, inlines(r#"{"t":"Str","c":"a&<b"}"#)),
             Vec::new(),
