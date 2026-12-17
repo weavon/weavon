@@ -136,6 +136,43 @@ fn i_html_18_note_then_span() {
 }
 
 #[test]
+fn i_html_32_text_warnings_come_before_heading_warnings() {
+    let options = WriterOptions::default();
+    let doc = r###"{"pandoc-api-version": [1, 23, 1, 2], "meta": {}, "blocks": [{"t": "Header", "c": [1, ["", [], [["k", "v"], ["k", "w"]]], [{"t": "Span", "c": [["", [], [["r", "1"], ["r", "2"]]], [{"t": "Str", "c": "x"}]]}]]}]}"###;
+    let expected = "<h1 data-k=\"v\"><span data-r=\"1\">x</span></h1>\n";
+    let warnings: &[&str] = &[
+        "[WARNING] Ignoring duplicate attribute r=\"2\".\n",
+        "[WARNING] Ignoring duplicate attribute k=\"w\".\n",
+    ];
+    check(doc, &options, Version::Html5, expected, warnings);
+}
+
+#[test]
+fn i_html_32_text_warnings_come_before_heading_warnings_html4() {
+    let options = WriterOptions::default();
+    let doc = r###"{"pandoc-api-version": [1, 23, 1, 2], "meta": {}, "blocks": [{"t": "Header", "c": [1, ["", [], [["k", "v"], ["k", "w"]]], [{"t": "Span", "c": [["", [], [["r", "1"], ["r", "2"]]], [{"t": "Str", "c": "x"}]]}]]}]}"###;
+    let expected = "<h1><span r=\"1\">x</span></h1>\n";
+    let warnings: &[&str] = &["[WARNING] Ignoring duplicate attribute r=\"2\".\n"];
+    check(doc, &options, Version::Html4, expected, warnings);
+}
+
+#[test]
+fn i_html_32_text_warnings_come_before_section_warnings() {
+    let mut options = WriterOptions::default();
+    options.section_divs = true;
+    options.number_sections = true;
+    let doc = r###"{"pandoc-api-version": [1, 23, 1, 2], "meta": {}, "blocks": [{"t": "Header", "c": [2, ["h", [], [["k", "v"], ["k", "w"]]], [{"t": "Span", "c": [["", [], [["r", "1"], ["r", "2"]]], [{"t": "Str", "c": "x"}]]}]]}, {"t": "Para", "c": [{"t": "Span", "c": [["", [], [["p", "1"], ["p", "2"]]], [{"t": "Str", "c": "x"}]]}]}]}"###;
+    let expected = "<section id=\"h\" class=\"level2\" data-number=\"1\" data-k=\"v\">\n<h2 data-number=\"1\" data-k=\"v\"><span\nclass=\"header-section-number\">1</span> <span data-r=\"1\">x</span></h2>\n<p><span data-p=\"1\">x</span></p>\n</section>\n";
+    let warnings: &[&str] = &[
+        "[WARNING] Ignoring duplicate attribute r=\"2\".\n",
+        "[WARNING] Ignoring duplicate attribute k=\"w\".\n",
+        "[WARNING] Ignoring duplicate attribute p=\"2\".\n",
+        "[WARNING] Ignoring duplicate attribute k=\"w\".\n",
+    ];
+    check(doc, &options, Version::Html5, expected, warnings);
+}
+
+#[test]
 fn i_html_24_figure_in_a_definition_list() {
     let options = WriterOptions::default();
     let doc = r###"{"pandoc-api-version": [1, 23, 1, 2], "meta": {}, "blocks": [{"t": "DefinitionList", "c": [[[{"t": "Str", "c": "t"}], [[{"t": "Figure", "c": [["", [], [["role", "1"], ["role", "2"]]], [null, []], [{"t": "Plain", "c": [{"t": "Str", "c": "x"}]}]]}]]]]}]}"###;
