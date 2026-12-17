@@ -132,9 +132,7 @@ impl<'d> Layout<'d, '_> {
                 }
                 self.start_page_group(self.s.sheet.para.page.as_ref());
                 let style = self.para_style(size, source);
-                if let (Some(format), Some(label)) = (&mut source, self.s.source.label(block)) {
-                    format.first_line = self.label_indent(format, label, &style)?;
-                }
+                self.label_indent(source.as_mut(), block, &style)?;
                 let align = source.map_or(self.s.text_align, |f| f.align);
                 self.drawn_para_format = source;
                 let span_dir = if self.effective_dir().is_none()

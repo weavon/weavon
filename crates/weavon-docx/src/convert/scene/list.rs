@@ -25,15 +25,15 @@ impl Level {
     #[inline(never)]
     fn read(&mut self, ns: &DocxNs, lvl: ElemRef<'_>) {
         for child in lvl.elements().filter(|c| ns.in_w(*c)) {
-            let val = ns.w_attr_val(child).unwrap_or_default().trim();
+            let val = ns.w_attr_val(child);
             match child.local() {
-                "start" => self.start = val.parse().unwrap_or(0),
-                "numFmt" => self.format = number_format(val),
-                "lvlText" => self.pattern = val.to_owned(),
+                "start" => self.start = decimal(val).unwrap_or(0),
+                "numFmt" => self.format = number_format(val.unwrap_or_default()),
+                "lvlText" => self.pattern = val.unwrap_or_default().to_owned(),
                 "suff" => {
                     self.suffix = match val {
-                        "space" => LabelSuffix::Space,
-                        "nothing" => LabelSuffix::Nothing,
+                        Some("space") => LabelSuffix::Space,
+                        Some("nothing") => LabelSuffix::Nothing,
                         _ => LabelSuffix::Tab,
                     };
                 }
@@ -77,7 +77,7 @@ pub(super) struct Lists {
     pub(super) defs: Vec<Def>,
     pub(super) nums: Vec<Num>,
     /// The index in `nums` of each `w:numId`.
-    index: HashMap<u32, usize>,
+    index: HashMap<u32, u32>,
 }
 
 impl Lists {
@@ -101,7 +101,7 @@ impl Lists {
         lists
     }
 
-    fn read_def(&mut self, ns: &DocxNs, def: ElemRef<'_>, defs: &mut HashMap<u32, usize>) {
+    fn read_def(&mut self, ns: &DocxNs, def: ElemRef<'_>, defs: &mut HashMap<u32, u32>) {
         let Some(id) = decimal(ns.w_attr(def, "abstractNumId")) else {
             return;
         };
@@ -119,7 +119,7 @@ impl Lists {
         self.defs.push(Def { levels, counts });
     }
 
-    fn read_num(&mut self, ns: &DocxNs, num: ElemRef<'_>, defs: &HashMap<u32, usize>) {
+    fn read_num(&mut self, ns: &DocxNs, num: ElemRef<'_>, defs: &HashMap<u32, u32>) {
         let def = ns
             .w_child(num, "abstractNumId")
             .and_then(|el| find(defs, decimal(ns.w_attr_val(el))?));
@@ -207,14 +207,16 @@ fn ilvl(ns: &DocxNs, el: ElemRef<'_>) -> Option<usize> {
 
 /// The index of the list `id` in `map`.
 #[inline(never)]
-fn find(map: &HashMap<u32, usize>, id: u32) -> Option<usize> {
-    map.get(&id).copied()
+fn find(map: &HashMap<u32, u32>, id: u32) -> Option<usize> {
+    usize::try_from(*map.get(&id)?).ok()
 }
 
 /// Records `at` as the index of the list `id` in `map`.
 #[inline(never)]
-fn add(map: &mut HashMap<u32, usize>, id: u32, at: usize) {
-    map.insert(id, at);
+fn add(map: &mut HashMap<u32, u32>, id: u32, at: usize) {
+    if let Ok(at) = u32::try_from(at) {
+        map.insert(id, at);
+    }
 }
 
 #[inline(never)]

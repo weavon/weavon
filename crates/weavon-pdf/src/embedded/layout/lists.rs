@@ -282,26 +282,30 @@ impl<'d> Layout<'d, '_> {
         Ok(())
     }
 
-    /// The indent of the first line of a Word list paragraph after its
-    /// label, from the indent of the paragraph. A tab after the label goes
-    /// to the indent when the label ends before it, else to the next default
-    /// tab stop.
+    /// Moves the first line of the Word list paragraph `block` with the
+    /// format `format` after its label. A tab after the label goes to the
+    /// indent when the label ends before it, else to the next default tab
+    /// stop.
     #[inline(never)]
     pub(super) fn label_indent(
         &mut self,
-        format: &BlockFormat,
-        label: &Label,
+        format: Option<&mut BlockFormat>,
+        block: &Block,
         style: &RunStyle,
-    ) -> Result<f64> {
+    ) -> Result<()> {
+        let (Some(format), Some(label)) = (format, self.s.source.label(block)) else {
+            return Ok(());
+        };
         let id = self.ts.intern(style)?;
         let end = format.first_line + self.ts.measure(&label.text, id);
         let tab = self.s.source.tab;
-        Ok(match label.suffix {
+        format.first_line = match label.suffix {
             LabelSuffix::Space => end + self.ts.measure(" ", id),
             LabelSuffix::Nothing => end,
             _ if end < 0.0 => 0.0,
             _ => (((format.start + end) / tab).floor() + 1.0) * tab - format.start,
-        })
+        };
+        Ok(())
     }
 
     pub(super) fn task_first_block(
