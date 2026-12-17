@@ -264,7 +264,8 @@ fn invalid(kids: &str, limits: CosLimits) -> CosError {
     pdf.object(
         9,
         &format!("<</Type /StructElem /S /Document /P 8 0 R /K {kids}>>"),
-    );
+    )
+    .object(30, "11 0 R");
     pdf.xref_table("/Root 1 0 R");
     let source = SliceSource(pdf.bytes);
     let doc = CosDoc::open(&source, no_repair()).unwrap();
@@ -279,6 +280,19 @@ fn invalid_structure_stops_before_output() {
     assert!(matches!(
         invalid("[9 0 R]", no_repair()),
         CosError::Cycle(_)
+    ));
+    assert!(matches!(
+        invalid("[30 0 R 11 0 R]", no_repair()),
+        CosError::Cycle(_)
+    ));
+    let keys = (0..60).map(|i| format!("/X{i} {i}")).collect::<Vec<_>>();
+    let tight = CosLimits {
+        max_entries: 40,
+        ..no_repair()
+    };
+    assert!(matches!(
+        invalid(&format!("[10 0 R <</S /P {}>>]", keys.join(" ")), tight),
+        CosError::Limit(Limit::Entries)
     ));
     assert!(matches!(
         invalid("<</Type /MCR /MCID 0 /Pg 99 0 R>>", no_repair()),
