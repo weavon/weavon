@@ -17,9 +17,14 @@ from pathlib import Path
 import corpus
 import office_edit_corpus
 import ooxml as o
+import pdf_edit_corpus
+import pdf_reference as reference
+import pdf_syntax as ps
 
 OFFICE = office_edit_corpus.GATE
+PDF = pdf_edit_corpus.GATE
 OFFICE_CASES = corpus.build_cases(OFFICE)
+PDF_CASES = corpus.build_cases(PDF)
 
 
 def first(cases: list[corpus.Case], op: str, where=lambda case: True) -> corpus.Case:
@@ -157,6 +162,133 @@ class OfficeGateTest(unittest.TestCase):
             self.assertEqual(code, 1)
             self.assertIn("office-0001 (docx.replace_text): no output", output)
             self.assertIn("inputs/office-0002.docx: the input file changed or is missing", output)
+
+
+class PdfGateTest(unittest.TestCase):
+    def test_the_gate_has_the_case_counts_of_the_plan(self) -> None:
+        self.assertEqual(len(PDF_CASES), 500)
+        self.assertEqual(set(Counter(case.op for case in PDF_CASES).values()), {50})
+        self.assertEqual(len({case.tags["producer"] for case in PDF_CASES}), 10)
+
+    def test_the_generator_matches_the_frozen_lock(self) -> None:
+        self.assertEqual(corpus.check_lock(PDF, PDF_CASES), [])
+
+    def test_the_reference_edit_passes_each_case(self) -> None:
+        report = corpus.run_report(PDF, PDF_CASES, corpus.reference_output(PDF))
+        self.assertEqual((report["passed"], report["failures"]), (500, []))
+
+    def test_an_unedited_output_fails_each_case(self) -> None:
+        report = corpus.run_report(PDF, PDF_CASES, lambda case: case.inputs[0])
+        self.assertEqual(report["passed"], 0)
+
+    def test_a_planted_edit_outside_the_address_fails(self) -> None:
+        case = first(PDF_CASES, "rotate")
+        document = ps.parse_pdf(case.inputs[0])
+        root = document.trailer["Root"].num
+        output = ps.append_update(reference.rotate(case.inputs, case.params), {root: {**document.objects[root], "PageMode": ps.Name("UseNone")}})
+        self.assertIn(f"objects [{root}] changed outside the address", " ".join(faults_of(PDF, case, output)))
+
+    def test_a_rewrite_in_place_of_an_incremental_update_fails(self) -> None:
+        case = first(PDF_CASES, "crop")
+        document = ps.parse_pdf(reference.crop(case.inputs, case.params))
+        output = ps.Writer().write(document.objects, reference.roots(document))
+        self.assertTrue(any("is not a byte prefix of the output" in fault for fault in faults_of(PDF, case, output)))
+
+    def test_a_dropped_structure_tree_fails(self) -> None:
+        case = first(PDF_CASES, "extract", lambda c: c.expect["struct_elements"] is not None)
+        document = ps.parse_pdf(reference.extract(case.inputs, case.params))
+        root = document.trailer["Root"].num
+        document.objects[root] = {k: v for k, v in document.objects[root].items() if k != "StructTreeRoot"}
+        output = ps.Writer().write(document.objects, reference.roots(document))
+        self.assertIn("the structure tree (/StructTreeRoot) is missing", faults_of(PDF, case, output))
+
+    def test_an_optimized_file_must_be_smaller(self) -> None:
+        case = first(PDF_CASES, "optimize")
+        self.assertTrue(any("not fewer than" in fault for fault in faults_of(PDF, case, case.inputs[0])))
+
+
+class RedactionTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.case = first(PDF_CASES, "redact", lambda c: c.tags["producer"] == "p03")
+        self.terms = self.case.params["terms"]
+        self.clean = reference.redact(self.case.inputs, self.case.params)
+
+    def rewrite(self, change) -> bytes:
+        document = ps.parse_pdf(self.clean)
+        change(document)
+        return ps.Writer().write(document.objects, reference.roots(document))
+
+    def test_a_clean_redaction_has_no_recoverable_term(self) -> None:
+        self.assertEqual(pdf_edit_corpus.verify_redaction(self.clean, self.terms), [])
+        self.assertEqual(faults_of(PDF, self.case, self.clean), [])
+
+    def test_the_input_holds_each_term(self) -> None:
+        faults = pdf_edit_corpus.verify_redaction(self.case.inputs[0], self.terms)
+        self.assertEqual({term for term in self.terms if any(repr(term) in fault for fault in faults)}, set(self.terms))
+
+    def test_a_planted_term_in_the_document_information_fails(self) -> None:
+        def leak(document: ps.Document) -> None:
+            info = document.trailer["Info"].num
+            document.objects[info] = {**document.objects[info], "Subject": f"About {self.terms[0]}".encode()}
+
+        faults = faults_of(PDF, self.case, self.rewrite(leak))
+        self.assertTrue(any(repr(self.terms[0]) in fault for fault in faults), faults)
+
+    def test_a_planted_term_split_across_kerned_pieces_fails(self) -> None:
+        term = self.terms[0].encode()
+
+        def leak(document: ps.Document) -> None:
+            page = document.get(ps.page_refs(document)[0])
+            stream = document.objects[page["Contents"].num]
+            extra = b"\nBT /F1 11 Tf 72 90 Td [(" + term[:3] + b") -12 (" + term[3:] + b")] TJ ET"
+            document.objects[page["Contents"].num] = ps.Stream(stream.dict, stream.data + extra)
+
+        output = self.rewrite(leak)
+        self.assertNotIn(term.lower(), output.lower())
+        self.assertIn(f"{self.terms[0]!r} is in the text of page 1", pdf_edit_corpus.verify_redaction(output, self.terms))
+
+    def test_an_incremental_redaction_keeps_the_term_in_the_old_revision(self) -> None:
+        def incremental(case: corpus.Case) -> bytes:
+            original = ps.parse_pdf(case.inputs[0])
+            redacted = ps.parse_pdf(reference.redact(case.inputs, case.params))
+            changed = {n: v for n, v in redacted.objects.items() if ps.serialize(v) != ps.serialize(original.objects.get(n))}
+            return ps.append_update(case.inputs[0], changed)
+
+        outputs = [(case, incremental(case)) for case in PDF_CASES if case.op == "redact"]
+        kerned = [(case, output) for case, output in outputs if not any(term.encode() in output for term in case.params["terms"])]
+        self.assertNotEqual(kerned, [])
+        for case, output in outputs:
+            latest = ps.parse_pdf(output)
+            shown = "".join(ps.page_text(latest, latest.get(ref)) for ref in ps.page_refs(latest))
+            with self.subTest(case=case.id):
+                self.assertFalse(any(term in shown for term in case.params["terms"]))
+                self.assertNotEqual(pdf_edit_corpus.verify_redaction(output, case.params["terms"]), [])
+
+    def test_a_font_with_no_unicode_map_makes_the_check_inconclusive(self) -> None:
+        def type0(document: ps.Document) -> None:
+            page = document.get(ps.page_refs(document)[0])
+            font = page["Resources"]["Font"]["F1"].num
+            document.objects[font] = {"Type": ps.Name("Font"), "Subtype": ps.Name("Type0"), "BaseFont": ps.Name("Hidden"), "Encoding": ps.Name("Identity-H")}
+
+        faults = pdf_edit_corpus.verify_redaction(self.rewrite(type0), self.terms)
+        self.assertTrue(any(fault.startswith("inconclusive: page 1") for fault in faults), faults)
+
+    def test_a_stream_that_does_not_decode_makes_the_check_inconclusive(self) -> None:
+        def lzw(document: ps.Document) -> None:
+            page = document.get(ps.page_refs(document)[0])
+            stream = document.objects[page["Contents"].num]
+            document.objects[page["Contents"].num] = ps.Stream({**stream.dict, "Filter": ps.Name("LZWDecode")}, stream.data)
+
+        faults = pdf_edit_corpus.verify_redaction(self.rewrite(lzw), self.terms)
+        self.assertTrue(any("inconclusive" in fault and "LZWDecode" in fault for fault in faults), faults)
+
+    def test_the_command_reports_a_leak(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            clean, leaked = Path(folder) / "clean.pdf", Path(folder) / "leaked.pdf"
+            clean.write_bytes(self.clean)
+            leaked.write_bytes(self.case.inputs[0])
+            self.assertEqual(quiet(pdf_edit_corpus.redaction_command, [str(clean), *self.terms])[0], 0)
+            self.assertEqual(quiet(pdf_edit_corpus.redaction_command, [str(leaked), *self.terms])[0], 1)
 
 
 if __name__ == "__main__":
