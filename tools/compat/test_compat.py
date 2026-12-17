@@ -1,8 +1,14 @@
 from __future__ import annotations
 
+import base64
+import concurrent.futures
+import contextlib
+import dataclasses
+import http.client
 import io
 import json
 import shutil
+import socket
 import stat
 import sys
 import tempfile
@@ -15,9 +21,15 @@ sys.path.insert(0, str(HERE))
 
 import backend  # noqa: E402
 import core  # noqa: E402
+import docling_serve  # noqa: E402
 import fixtures  # noqa: E402
+import gotenberg  # noqa: E402
+import tika  # noqa: E402
+import unstructured  # noqa: E402
 from backend import BackendUnavailable, ConversionFailed, Kind  # noqa: E402
-from core import HttpError, Upload  # noqa: E402
+from core import Client, HttpError, Response, Upload  # noqa: E402
+
+SERVICES = (gotenberg.SERVICE, tika.SERVICE, docling_serve.SERVICE, unstructured.SERVICE)
 
 DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 ODT = "application/vnd.oasis.opendocument.text"
@@ -186,6 +198,237 @@ class CliBackendTests(unittest.TestCase):
             slow.read(Upload("files", "a.md", "", b"x"), backend.BY_MIME["text/markdown"])
         with self.assertRaises(BackendUnavailable):
             backend.CliBackend(str(self.folder / "missing")).version()
+
+
+
+class BrokenBackend:
+    def version(self) -> str:
+        return "broken"
+
+    def convert(self, sources, source, to) -> bytes:
+        return b"not a document"
+
+    def read(self, upload, source) -> backend.Document:
+        return backend.Document(source.mime, "sha256:0", {}, ())
+
+
+class DownBackend(BrokenBackend):
+    def version(self) -> str:
+        raise BackendUnavailable("weavon did not finish in time")
+
+    convert = read = lambda self, *args: DownBackend.version(self)
+
+
+class Recorder(backend.MockBackend):
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, list[Upload], str]] = []
+
+    def convert(self, sources, source, to) -> bytes:
+        self.calls.append(("convert", list(sources), to))
+        return super().convert(sources, source, to)
+
+    def read(self, upload, source) -> backend.Document:
+        self.calls.append(("read", [upload], "document"))
+        return super().read(upload, source)
+
+
+def answers_200_to_everything(service: core.Service) -> core.Service:
+    ok = lambda *_: Response.json({})  # noqa: E731
+    return dataclasses.replace(service, routes={key: ok for key in service.routes}, error=ok, finish=lambda _, r: r)
+
+
+class ContractTests(unittest.TestCase):
+    def test_each_suite_passes_against_its_shim(self):
+        for service in SERVICES:
+            with self.subTest(service.name), core.running(service, backend.MockBackend()) as server:
+                result = core.run_suite(service, server.url)
+                self.assertEqual(result.failed, ())
+                self.assertEqual(len(result.passed), len(service.contract))
+
+    def test_each_check_fails_against_a_server_that_answers_200_to_everything(self):
+        for service in SERVICES:
+            fake = answers_200_to_everything(service)
+            with self.subTest(service.name), core.running(fake, backend.MockBackend()) as server:
+                self.assertEqual(core.run_suite(service, server.url).passed, ())
+
+    def test_a_backend_with_wrong_content_fails_the_content_checks(self):
+        content = {
+            "gotenberg": {"libreoffice-docx-to-pdf", "libreoffice-odt-to-pdf", "libreoffice-rtf-to-pdf",
+                          "libreoffice-md-to-pdf", "libreoffice-merge-to-one-pdf", "chromium-html-with-asset",
+                          "chromium-markdown", "pdfengines-merge", "output-filename-header", "untrusted-content-headers",
+                          "broken-docx-400"},
+            "tika": {"markdown-to-text", "markdown-to-html", "markdown-to-markdown", "no-accept-means-text",
+                     "docx-to-text", "odt-to-text", "pdf-to-text", "type-from-content-disposition", "meta-json",
+                     "rmeta-text", "rmeta-json", "untrusted-content-headers", "broken-docx-422"},
+            "docling": {"file-markdown-by-default", "file-all-formats", "file-docx-to-md", "file-odt-to-html",
+                        "file-pdf-to-text", "source-base64-file", "source-legacy-file-sources",
+                        "broken-docx-is-a-failure-result"},
+            "unstructured": {"element-types", "element-fields-and-provenance", "element-ids-stable",
+                             "coordinates-when-present", "no-coordinates-by-default", "chunking-by-title",
+                             "chunking-basic", "docx-elements", "odt-elements", "pdf-elements",
+                             "many-files-give-many-lists", "untrusted-content-headers", "broken-docx-422"},
+        }
+        for service in SERVICES:
+            with self.subTest(service.name), core.running(service, BrokenBackend()) as server:
+                failed = {name for name, _ in core.run_suite(service, server.url).failed}
+                self.assertEqual(failed, content[service.name])
+
+    def test_a_dropped_trace_header_fails_only_the_trace_checks(self):
+        service = dataclasses.replace(gotenberg.SERVICE, finish=lambda _, response: response)
+        with core.running(service, backend.MockBackend()) as server:
+            failed = {name for name, _ in core.run_suite(service, server.url).failed}
+        self.assertEqual(failed, {"trace-header-echoed", "trace-header-generated"})
+
+
+class ServiceTests(unittest.TestCase):
+    def serve(self, service: core.Service, engine=None, limit: int = core.MAX_BODY) -> Client:
+        server = self.enterContext(core.running(service, engine or backend.MockBackend(), limit=limit))
+        return Client(server.url)
+
+    def test_an_unavailable_backend_is_503(self):
+        requests = [
+            (gotenberg.SERVICE, lambda c: c.request("GET", "/health")),
+            (tika.SERVICE, lambda c: c.request("PUT", "/tika", b"# A\n", {"Content-Type": "text/markdown"})),
+            (docling_serve.SERVICE, lambda c: c.multipart(docling_serve.FILE, [("files", "a.md", "text/markdown", b"# A\n")])),
+            (unstructured.SERVICE, lambda c: c.multipart(unstructured.GENERAL, [("files", "a.md", "text/markdown", b"# A\n")])),
+        ]
+        for service, send in requests:
+            with self.subTest(service.name):
+                reply = send(self.serve(service, DownBackend()))
+                self.assertEqual(reply.status, 503)
+                self.assertIn("did not finish", reply.text())
+
+    def test_unstructured_coordinates_are_the_block_boxes(self):
+        client = self.serve(unstructured.SERVICE)
+        reply = client.multipart(unstructured.GENERAL, [("files", "a.md", "text/markdown", fixtures.MARKDOWN.encode())],
+                                 [("coordinates", "true")])
+        first = reply.json()[0]["metadata"]
+        self.assertEqual(first["page_number"], 1)
+        self.assertEqual(first["coordinates"], {"points": [[72.0, 72.0], [72.0, 88.0], [540.0, 88.0], [540.0, 72.0]],
+                                                "system": "PixelSpace", "layout_width": 612.0, "layout_height": 792.0})
+        self.assertTrue(all("coordinates" in item["metadata"] for item in reply.json()))
+
+    def test_docling_page_range_keeps_the_json_items_of_those_pages(self):
+        text = "\n\n".join(f"paragraph {n}" for n in range(40)).encode()
+        client = self.serve(docling_serve.SERVICE)
+        reply = client.multipart(docling_serve.FILE, [("files", "long.md", "text/markdown", text)],
+                                 [("to_formats", "json"), ("to_formats", "md"), ("page_range", "2"), ("page_range", "2")])
+        document = reply.json()["document"]
+        tree = document["json_content"]
+        self.assertEqual([item["text"] for item in tree["texts"]], [f"paragraph {n}" for n in range(30, 40)])
+        self.assertEqual(list(tree["pages"]), ["2"])
+        self.assertEqual(tree["texts"][0]["prov"][0]["page_no"], 2)
+        self.assertIn("paragraph 0", document["md_content"])
+
+    def test_gotenberg_gives_weavon_one_page_with_assets_and_markdown_inside(self):
+        recorder = Recorder()
+        client = self.serve(gotenberg.SERVICE, recorder)
+        page = fixtures.HTML.encode()
+        client.multipart(gotenberg.HTML_PAGE, [("files", "index.html", "text/html", page),
+                                               ("files", "dot.png", "image/png", fixtures.PNG)])
+        (_, [html], to), = recorder.calls
+        self.assertEqual((html.name, to), ("index.html", "pdf"))
+        self.assertIn(f'src="data:image/png;base64,{base64.b64encode(fixtures.PNG).decode()}"', html.data.decode())
+        recorder.calls.clear()
+        client.multipart(gotenberg.MARKDOWN_PAGE, [("files", "index.html", "text/html", fixtures.MARKDOWN_PAGE.encode()),
+                                                   ("files", "body.md", "text/markdown", fixtures.MARKDOWN.encode())])
+        self.assertEqual([(call, [u.name for u in uploads], to) for call, uploads, to in recorder.calls],
+                         [("convert", ["body.md"], "html"), ("convert", ["index.html"], "pdf")])
+        final = recorder.calls[1][1][0].data.decode()
+        self.assertIn(f"<p>{fixtures.PARAGRAPH}</p>", final)
+        self.assertNotIn("toHTML", final)
+
+    def test_gotenberg_merges_pdfs_in_name_order(self):
+        client = self.serve(gotenberg.SERVICE)
+        reply = client.multipart(gotenberg.MERGE, [("files", "b.pdf", "application/pdf", fixtures.pdf(("second",))),
+                                                   ("files", "a.pdf", "application/pdf", fixtures.pdf(("first",)))])
+        self.assertLess(reply.body.index(b"(first) Tj"), reply.body.index(b"(second) Tj"))
+
+    def test_tika_answers_with_the_type_of_the_highest_q_value(self):
+        client = self.serve(tika.SERVICE)
+        cases = [
+            ("text/html;q=0.5, text/markdown", 200, "text/markdown"),
+            ("text/html, text/plain", 200, "text/html"),
+            ("text/*;q=0.2, text/plain;q=0.9", 200, "text/plain"),
+            ("text/html;q=0, */*", 200, "text/plain"),
+            ("*/*;q=0", 406, None),
+            ("text/plain;q=0, text/html;q=0, text/markdown;q=0, */*", 406, None),
+            ("text/plain;q=2", 400, None),
+        ]
+        for accept, status, answer in cases:
+            with self.subTest(accept):
+                reply = client.request("PUT", "/tika", b"# A\n", {"Content-Type": "text/markdown", "Accept": accept})
+                self.assertEqual(reply.status, status, reply.text())
+                if answer:
+                    self.assertEqual(reply.header("content-type").split(";")[0], answer)
+
+    def test_docling_url_sources_never_reach_the_backend(self):
+        recorder = Recorder()
+        client = self.serve(docling_serve.SERVICE, recorder)
+        for url in ("http://127.0.0.1:1/", "https://169.254.169.254/latest", "file:///etc/passwd", "gopher://x"):
+            with self.subTest(url):
+                body = json.dumps({"sources": [{"kind": "http", "url": url}]}).encode()
+                reply = client.request("POST", docling_serve.SOURCE, body, {"Content-Type": "application/json"})
+                self.assertIn(reply.status, (400, 403))
+        self.assertEqual(recorder.calls, [])
+
+    def test_upload_names_with_folders_stay_in_the_work_folder(self):
+        folder = Path(tempfile.mkdtemp(prefix="compat-test-"))
+        self.addCleanup(shutil.rmtree, folder)
+        client = self.serve(gotenberg.SERVICE, backend.CliBackend(stub_program(folder, WRITE_OUTPUT)))
+        reply = client.multipart(gotenberg.OFFICE, [("files", "../../escape.md", "text/markdown", b"# A\n")])
+        self.assertEqual(reply.status, 200)
+        (call,) = calls(folder)
+        self.assertEqual(call["files"], ["escape.md"])
+        self.assertIn("./escape.md", call["args"])
+        work = Path(call["cwd"])
+        self.assertEqual(work.name, "in")
+        self.assertTrue(work.parent.name.startswith("weavon-compat-"))
+        self.assertFalse((work.parent.parent / "escape.md").exists())
+
+    def test_body_limit_counts_real_bytes_and_chunks(self):
+        client = self.serve(tika.SERVICE, limit=1024)
+        cases = [(b"x" * 1025, False, 413), ([b"x" * 512] * 4, True, 413), ([b"chunked words"] * 2, True, 200)]
+        for body, chunked, status in cases:
+            with self.subTest(chunked=chunked, status=status):
+                connection = http.client.HTTPConnection(client.host, client.port, timeout=10)
+                self.addCleanup(connection.close)
+                headers = {"Content-Type": "text/plain", **({"Transfer-Encoding": "chunked"} if chunked else {})}
+                connection.request("PUT", "/tika", body=body, headers=headers, encode_chunked=chunked)
+                response = connection.getresponse()
+                text = response.read()
+                self.assertEqual(response.status, status)
+                if status == 200:
+                    self.assertIn(b"chunked words", text)
+
+    def test_a_body_left_unread_is_never_read_as_a_request(self):
+        client = self.serve(tika.SERVICE)
+        hidden = b"GET /tika HTTP/1.1\r\nHost: x\r\n\r\n"
+        answers = b""
+        with socket.create_connection((client.host, client.port), timeout=2) as raw:
+            raw.sendall(b"POST /tika HTTP/1.1\r\nHost: x\r\nContent-Length: %d\r\n\r\n%s" % (len(hidden), hidden))
+            with contextlib.suppress(TimeoutError):
+                while chunk := raw.recv(1 << 16):
+                    answers += chunk
+        self.assertEqual(answers.count(b"HTTP/1.1 "), 1, answers)
+        self.assertTrue(answers.startswith(b"HTTP/1.1 405 "), answers)
+        self.assertIn(b"\r\nConnection: close\r\n", answers)
+
+    def test_concurrent_requests_keep_their_own_results(self):
+        tika_client = self.serve(tika.SERVICE)
+        elements_client = self.serve(unstructured.SERVICE)
+
+        def tika_text(n: int) -> bool:
+            reply = tika_client.request("PUT", "/tika", f"paragraph {n}".encode(), {"Content-Type": "text/plain"})
+            return reply.text().strip() == f"paragraph {n}"
+
+        def elements(n: int) -> bool:
+            reply = elements_client.multipart(unstructured.GENERAL, [("files", f"{n}.md", "text/markdown", f"# Title {n}".encode())])
+            return reply.json()[0]["text"] == f"Title {n}" and reply.json()[0]["metadata"]["filename"] == f"{n}.md"
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=16) as pool:
+            results = list(pool.map(tika_text, range(32))) + list(pool.map(elements, range(32)))
+        self.assertEqual(results, [True] * 64)
 
 
 if __name__ == "__main__":
