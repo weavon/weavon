@@ -301,6 +301,13 @@ fn serve_request<'a>(
             || shared.ready(),
             shared.cors(&request),
         )
+        .or_else(|| {
+            shared.ui.as_ref()?.route(
+                &request,
+                shared.limits.max_response_bytes,
+                shared.cors(&request),
+            )
+        })
     {
         respond(response.status);
         return send_reply(
