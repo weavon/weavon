@@ -20,7 +20,8 @@ impl fmt::Display for Version {
 
 impl Version {
     /// Reads the PDF version from the header at the start of a file.
-    /// The line of the header ends after the version (ISO 32000-1, 7.5.2).
+    /// Returns `None` when a byte other than CR or LF follows the version
+    /// (ISO 32000-1, 7.5.2).
     /// The version in the catalog can be higher than the header version.
     #[inline]
     pub fn from_header(bytes: &[u8]) -> Option<Self> {

@@ -221,12 +221,13 @@ impl<'s> CosDoc<'s> {
     /// [`CosError::Limit`] after [`CosLimits::max_ref_depth`] references,
     /// and the errors of [`CosDoc::get_object`].
     pub fn resolve(&self, object: &Object) -> Result<Indirect> {
-        Ok(self.locate(object)?.1)
+        Ok(self.resolve_with_holder(object)?.1)
     }
 
-    /// Follows `object` like [`CosDoc::resolve`], and also returns the last
-    /// reference of the chain, which names the value.
-    pub(crate) fn locate(&self, object: &Object) -> Result<(Option<ObjRef>, Indirect)> {
+    pub(crate) fn resolve_with_holder(
+        &self,
+        object: &Object,
+    ) -> Result<(Option<ObjRef>, Indirect)> {
         self.resolve_in(object, &mut Vec::new())
     }
 

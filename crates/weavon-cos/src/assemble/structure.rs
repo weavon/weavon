@@ -41,14 +41,14 @@ fn invalid() -> CosError {
 }
 
 fn resolve(source: Source<'_, '_>, value: Object) -> Result<Object> {
-    Ok(locate(source, value)?.1)
+    Ok(resolve_with_holder(source, value)?.1)
 }
 
-fn locate(source: Source<'_, '_>, value: Object) -> Result<(Option<ObjRef>, Object)> {
+fn resolve_with_holder(source: Source<'_, '_>, value: Object) -> Result<(Option<ObjRef>, Object)> {
     if !matches!(value, Object::Ref(_)) {
         return Ok((None, value));
     }
-    match source.doc.locate(&value)? {
+    match source.doc.resolve_with_holder(&value)? {
         (r, Indirect::Object(value)) => Ok((r, value)),
         (_, Indirect::Stream(_)) => Err(invalid()),
     }
@@ -404,11 +404,11 @@ impl Tree {
                 dict.remove(b"Pg");
             }
             let value = dict.remove(b"K").unwrap_or(Object::Null);
-            let (single, value) = locate(source, value)?;
+            let (holder, value) = resolve_with_holder(source, value)?;
             let (single, kids) = match value {
                 Object::Array(kids) => (None, kids),
-                Object::Null if single.is_none() => (None, Vec::new()),
-                kid => (single, vec![kid]),
+                Object::Null if holder.is_none() => (None, Vec::new()),
+                kid => (holder, vec![kid]),
             };
             self.charge(kids.len(), limits)?;
             if kids.is_empty() && selected != Some(false) {
@@ -416,8 +416,8 @@ impl Tree {
             }
             for value in kids {
                 limits.check()?;
-                let (from, item) = locate(source, value)?;
-                let from = single.or(from);
+                let (holder, item) = resolve_with_holder(source, value)?;
+                let from = single.or(holder);
                 let (owner, mcid) = match &item {
                     Object::Int(id) => {
                         let page = page.ok_or_else(invalid)?;
