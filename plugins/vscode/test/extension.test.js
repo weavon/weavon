@@ -99,7 +99,6 @@ function tempDir() {
   return fs.mkdtempSync(path.join(os.tmpdir(), "weavon-vscode-"));
 }
 
-// Each row of the test vector table of docs/adr/0002-locators.md, with \uXXXX written out.
 function adrVectors() {
   const adr = fs.readFileSync(path.join(REPO, "docs/adr/0002-locators.md"), "utf8");
   const table = adr.slice(adr.indexOf("### Test vectors"), adr.indexOf("## Reasons"));
@@ -294,9 +293,9 @@ test("diagnose ignores out-of-order completions and completions after document c
 
   // Newer run finishes first, older run finishes second.
   resolveSecond();
-  assert.equal(await secondRun, true);
+  await secondRun;
   resolveFirst();
-  assert.equal(await firstRun, false);
+  await firstRun;
 
   const afterRace = collection.get(doc.uri);
   assert.equal(afterRace.length, 1);
@@ -322,7 +321,7 @@ test("diagnose ignores out-of-order completions and completions after document c
   extension.markDocumentClosed(doc);
   collection.delete(doc.uri);
   resolveAfterClose();
-  assert.equal(await closeRun, false);
+  await closeRun;
   assert.equal(collection.get(doc.uri), undefined);
 });
 
@@ -379,8 +378,8 @@ test("diagnose runs weavon check --checks injection and keeps its findings apart
     return { code: 0, stdout: JSON.stringify(args[0] === "check" ? [finding] : []), stderr: "" };
   };
   const saved = document("/docs/a.md", "# A\n");
-  assert.equal(await extension.diagnose(extension.CHECKS.lint, saved, lint, runner), true);
-  assert.equal(await extension.diagnose(extension.CHECKS.injection, saved, injection, runner), true);
+  await extension.diagnose(extension.CHECKS.lint, saved, lint, runner);
+  await extension.diagnose(extension.CHECKS.injection, saved, injection, runner);
   assert.deepEqual(calls[1].args, ["check", "--checks", "injection", "--format", "json", "--fail-on", "never", "/docs/a.md"]);
   assert.deepEqual(lint.get(saved.uri), []);
   assert.deepEqual(injection.get(saved.uri).map((d) => d.code), ["W_SHIELD_INJECTION"]);
@@ -424,15 +423,15 @@ test("parseAddress takes a SHA-256 after the address", () => {
   assert.throws(() => extension.parseAddress("notes.md#b3 abc123"), /Not a valid part/);
 });
 
-test("openAddress opens a text file in the editor and a PDF outside it", async () => {
+test("openAddressedFile opens a text file in the editor and a PDF outside it", async () => {
   const dir = tempDir();
   try {
     fs.writeFileSync(path.join(dir, "a#1.md"), "# A\n");
     fs.writeFileSync(path.join(dir, "report.pdf"), "%PDF-1.7\n");
     clearShown();
     const runner = async () => assert.fail("no revision was asked for");
-    await extension.openAddress(path.join(dir, "a%231.md#b1"), dir, runner);
-    await extension.openAddress("report.pdf#page=2&zoom=50", dir, runner);
+    await extension.openAddressedFile(path.join(dir, "a%231.md#b1"), dir, runner);
+    await extension.openAddressedFile("report.pdf#page=2&zoom=50", dir, runner);
     assert.deepEqual(shown.text, [path.join(dir, "a#1.md")]);
     assert.deepEqual(shown.external, [path.join(dir, "report.pdf")]);
   } finally {
@@ -440,7 +439,7 @@ test("openAddress opens a text file in the editor and a PDF outside it", async (
   }
 });
 
-test("openAddress refuses a stale address and names both SHA-256 values", async () => {
+test("openAddressedFile refuses a stale address and names both SHA-256 values", async () => {
   const dir = tempDir();
   try {
     fs.writeFileSync(path.join(dir, "notes.md"), "# A\n");
@@ -452,7 +451,7 @@ test("openAddress refuses a stale address and names both SHA-256 values", async 
       return { code: 0, stdout: mcpRevision(current), stderr: "" };
     };
     clearShown();
-    await assert.rejects(extension.openAddress(`notes.md#b2 ${expected}`, dir, runner), (error) => {
+    await assert.rejects(extension.openAddressedFile(`notes.md#b2 ${expected}`, dir, runner), (error) => {
       assert.match(error.message, /E_ADDRESS_STALE/);
       assert.ok(error.message.includes(expected) && error.message.includes(current), error.message);
       return true;
@@ -462,14 +461,14 @@ test("openAddress refuses a stale address and names both SHA-256 values", async 
     const requests = calls[0].options.input.trim().split("\n").map((line) => JSON.parse(line));
     assert.deepEqual(requests.at(-1).params, { name: "inspect", arguments: { path: "notes.md" } });
 
-    await extension.openAddress(`notes.md#b2 ${current}`, dir, runner);
+    await extension.openAddressedFile(`notes.md#b2 ${current}`, dir, runner);
     assert.deepEqual(shown.text, [path.join(dir, "notes.md")]);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
 
-test("openAddress refuses a missing file, an invalid part and a failed revision", async () => {
+test("openAddressedFile refuses a missing file, an invalid part and a failed revision", async () => {
   const dir = tempDir();
   try {
     fs.writeFileSync(path.join(dir, "notes.md"), "# A\n");
@@ -478,10 +477,10 @@ test("openAddress refuses a missing file, an invalid part and a failed revision"
       stdout: JSON.stringify({ jsonrpc: "2.0", id: 2, result: { content: [{ type: "text", text: "the file is too large" }], isError: true } }),
       stderr: "",
     });
-    await assert.rejects(extension.openAddress("missing.md#b1", dir, failing), /cannot find .*missing\.md/);
-    await assert.rejects(extension.openAddress("notes.md#p1", dir, failing), /no fixed pages/);
-    await assert.rejects(extension.openAddress(`notes.md#b1 ${"c".repeat(64)}`, dir, failing), /the file is too large/);
-    await assert.rejects(extension.openAddress("notes.md#b1", undefined, failing), /Open a folder/);
+    await assert.rejects(extension.openAddressedFile("missing.md#b1", dir, failing), /cannot find .*missing\.md/);
+    await assert.rejects(extension.openAddressedFile("notes.md#p1", dir, failing), /no fixed pages/);
+    await assert.rejects(extension.openAddressedFile(`notes.md#b1 ${"c".repeat(64)}`, dir, failing), /the file is too large/);
+    await assert.rejects(extension.openAddressedFile("notes.md#b1", undefined, failing), /Open a folder/);
     const report = { schema: "weavon.diagnostics", diagnostics: [{ code: "E_UTF8_DECODING", severity: "error", message: "UTF-8 decoding error in notes.md at byte offset 0." }] };
     const diagnosed = async () => ({
       code: 0,
@@ -489,7 +488,7 @@ test("openAddress refuses a missing file, an invalid part and a failed revision"
       stderr: "",
     });
     await assert.rejects(
-      extension.openAddress(`notes.md#b1 ${"c".repeat(64)}`, dir, diagnosed),
+      extension.openAddressedFile(`notes.md#b1 ${"c".repeat(64)}`, dir, diagnosed),
       { message: "E_UTF8_DECODING: UTF-8 decoding error in notes.md at byte offset 0." },
     );
   } finally {
@@ -512,7 +511,6 @@ test("buildProject runs weavon build in the folder and shows its summary", async
   await assert.rejects(extension.buildProject("/work/empty", failing), /the batch has no input files/);
 });
 
-// Makes node the weavon program. It runs `-e` code, or the file `build` of its folder, until a test stops it.
 function sleeper() {
   const saved = process.env.WEAVON_BIN;
   const dir = tempDir();
@@ -605,7 +603,7 @@ test("the injection check of the real program fills the diagnostics", { skip }, 
     fs.writeFileSync(path.join(dir, "blob.dat"), Buffer.from([0, 1, 2, 3, 0xff, 0xfe, 0, 0, 7]));
     const collection = memoryCollection();
     const doc = document(file, fs.readFileSync(file, "utf8"));
-    assert.equal(await extension.diagnose(extension.CHECKS.injection, doc, collection), true);
+    await extension.diagnose(extension.CHECKS.injection, doc, collection);
     const found = collection.get(doc.uri).map((d) => [d.code, d.severity, d.range.start.line, d.range.start.character]);
     assert.deepEqual(found.sort(), [
       ["W_SHIELD_HIDDEN_CHANNEL", stub.DiagnosticSeverity.Error, 4, 3],
@@ -637,19 +635,19 @@ test("buildProject builds each target of weavon.yaml with the real program", { s
   }
 });
 
-test("openAddress checks the revision with the real weavon mcp", { skip }, async () => {
+test("openAddressedFile checks the revision with the real weavon mcp", { skip }, async () => {
   const dir = tempDir();
   try {
     const bytes = "# A\n\nText.\n";
     fs.writeFileSync(path.join(dir, "notes.md"), bytes);
     const sha = require("node:crypto").createHash("sha256").update(bytes).digest("hex");
     clearShown();
-    await extension.openAddress(`notes.md#b2 ${sha}`, dir);
+    await extension.openAddressedFile(`notes.md#b2 ${sha}`, dir);
     assert.deepEqual(shown.text, [path.join(dir, "notes.md")]);
     fs.appendFileSync(path.join(dir, "notes.md"), "More.\n");
-    await assert.rejects(extension.openAddress(`notes.md#b2 ${sha}`, dir), /E_ADDRESS_STALE/);
+    await assert.rejects(extension.openAddressedFile(`notes.md#b2 ${sha}`, dir), /E_ADDRESS_STALE/);
     fs.writeFileSync(path.join(dir, "data.md"), Buffer.from([0xca, 0xfe, 0xba, 0xbe]));
-    await assert.rejects(extension.openAddress(`data.md#b1 ${sha}`, dir), /^Error: E_UTF8_DECODING: /);
+    await assert.rejects(extension.openAddressedFile(`data.md#b1 ${sha}`, dir), /^Error: E_UTF8_DECODING: /);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

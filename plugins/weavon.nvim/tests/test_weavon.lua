@@ -1,7 +1,3 @@
--- Tests of weavon.nvim with a small stand-in for the Neovim API. They check the
--- argument lists that the commands give to weavon, how the plugin reads each
--- result, and the locators of docs/adr/0002-locators.md.
---
 --   luajit plugins/weavon.nvim/tests/test_weavon.lua   (from the repository root)
 local root = arg[0]:match("^(.*)/tests/[^/]+$") or "."
 package.path = root .. "/lua/?.lua;" .. root .. "/lua/?/init.lua;" .. package.path
@@ -10,9 +6,7 @@ local buffer = { name = "/docs/notes.md", filetype = "markdown", modified = fals
 
 local diagnostic_sets, quickfix, ex_commands, opened, encoded, decode_opts = {}, {}, {}, {}, {}, {}
 local user_commands, files = {}, {}
--- When it is set, the stand-in for vim.cmd fails with this error.
 local ex_error
--- The stand-in for vim.json.decode reads only the texts in this table.
 local decoded = { ["[]"] = {} }
 
 local function list_extend(dst, src)
@@ -80,7 +74,6 @@ _G.vim = {
 local weavon = require("weavon")
 local locator = require("weavon.locator")
 local calls, replies = {}, {}
--- A test queues the result of the next run with reply().
 weavon.run = function(args, opts, on_exit)
   table.insert(calls, { args = args, opts = opts })
   local result = table.remove(replies, 1)
@@ -96,8 +89,6 @@ local function check(name, ok)
   print((ok and "ok " or "not ok ") .. name)
   if not ok then failures = failures + 1 end
 end
--- Runs a group of checks, so that an error in one group shows as a failure and the next groups still run.
--- A group starts with no queued result and with a vim.cmd that works.
 local function group(name, run)
   for i = #replies, 1, -1 do replies[i] = nil end
   ex_error = nil
@@ -218,7 +209,6 @@ group("build", function()
     and _G.last_level == 4)
 end)
 
--- Reads the test vectors of docs/adr/0002-locators.md. A cell writes a control character as \uXXXX.
 local function adr_vectors()
   local file = assert(io.open(root .. "/../../docs/adr/0002-locators.md"))
   local section = file:read("*a"):match("### Test vectors(.-)## Reasons")
@@ -267,27 +257,27 @@ group("locator.parse", function()
   check("locator.parse reads a short digest as part of the part", not short_ok and short:find("Not a valid part", 1, true) == 1)
 end)
 
-group("open", function()
+group("open_addressed_file", function()
   files["/work/a#1.md"], files["/work/report.pdf"], files["/work/folder.md"] = "file", "file", "directory"
-  weavon.open("a%231.md#b1")
-  check("open edits a text file", last(ex_commands) == "edit /work/a\\#1.md")
-  weavon.open("report.pdf#page=2&zoom=50")
-  check("open gives a PDF to the program of the system", last(opened) == "/work/report.pdf")
+  weavon.open_addressed_file("a%231.md#b1")
+  check("open_addressed_file edits a text file", last(ex_commands) == "edit /work/a\\#1.md")
+  weavon.open_addressed_file("report.pdf#page=2&zoom=50")
+  check("open_addressed_file gives a PDF to the program of the system", last(opened) == "/work/report.pdf")
   local edits = #ex_commands
-  weavon.open("missing.md#b1")
-  check("open says when the file is missing", _G.last_notice == "Weavon cannot find /work/missing.md." and _G.last_level == 4)
-  weavon.open("folder.md")
-  check("open refuses a folder", _G.last_notice == "Weavon cannot find /work/folder.md.")
-  weavon.open("report.pdf#b1")
-  check("open shows why a locator is not valid", _G.last_notice == "This format has fixed pages. Use `pN/bM`." and _G.last_level == 4)
-  check("open edits no file after an error", #ex_commands == edits)
+  weavon.open_addressed_file("missing.md#b1")
+  check("open_addressed_file says when the file is missing", _G.last_notice == "Weavon cannot find /work/missing.md." and _G.last_level == 4)
+  weavon.open_addressed_file("folder.md")
+  check("open_addressed_file refuses a folder", _G.last_notice == "Weavon cannot find /work/folder.md.")
+  weavon.open_addressed_file("report.pdf#b1")
+  check("open_addressed_file shows why a locator is not valid", _G.last_notice == "This format has fixed pages. Use `pN/bM`." and _G.last_level == 4)
+  check("open_addressed_file edits no file after an error", #ex_commands == edits)
   ex_error = "Vim:E37: No write since last change (add ! to override)"
-  weavon.open("a%231.md#b1")
+  weavon.open_addressed_file("a%231.md#b1")
   ex_error = nil
-  check("open shows the error of :edit", _G.last_notice == "Vim:E37: No write since last change (add ! to override)" and _G.last_level == 4)
+  check("open_addressed_file shows the error of :edit", _G.last_notice == "Vim:E37: No write since last change (add ! to override)" and _G.last_level == 4)
 end)
 
-group("open with a revision", function()
+group("open_addressed_file with a revision", function()
   files["/work/notes.md"] = "file"
   local digest, other = ("ab"):rep(32), ("cd"):rep(32)
   local function inspected(sha256)
@@ -300,30 +290,30 @@ group("open with a revision", function()
     result = { isError = true, content = { { type = "text", text = "E_UNSUPPORTED: weavon cannot inspect this file." } } } }
   local first = #encoded + 1
   reply({ stdout = "INIT\nCURRENT\n" })
-  weavon.open("notes.md#b2 " .. digest)
+  weavon.open_addressed_file("notes.md#b2 " .. digest)
   local mcp = last(calls)
-  check("open asks weavon mcp for the revision", same(mcp.args, { "mcp", "--root", "/work" }) and mcp.opts.cwd == "/work")
+  check("open_addressed_file asks weavon mcp for the revision", same(mcp.args, { "mcp", "--root", "/work" }) and mcp.opts.cwd == "/work")
   local inspect = encoded[first + 2]
-  check("open sends initialize, initialized and inspect", encoded[first].method == "initialize"
+  check("open_addressed_file sends initialize, initialized and inspect", encoded[first].method == "initialize"
     and encoded[first + 1].method == "notifications/initialized" and inspect.params.name == "inspect"
     and inspect.params.arguments.path == "notes.md")
-  check("open sends one request on each line", mcp.opts.stdin == ("JSON%d\nJSON%d\nJSON%d\n"):format(first, first + 1, first + 2))
-  check("open edits the file of a current address", last(ex_commands) == "edit /work/notes.md")
+  check("open_addressed_file sends one request on each line", mcp.opts.stdin == ("JSON%d\nJSON%d\nJSON%d\n"):format(first, first + 1, first + 2))
+  check("open_addressed_file edits the file of a current address", last(ex_commands) == "edit /work/notes.md")
   local edits = #ex_commands
   reply({ stdout = "INIT\nCHANGED\n" })
-  weavon.open("notes.md#b2 " .. digest)
-  check("open refuses a stale address", _G.last_notice == ("E_ADDRESS_STALE: notes.md changed after the address was made. "
+  weavon.open_addressed_file("notes.md#b2 " .. digest)
+  check("open_addressed_file refuses a stale address", _G.last_notice == ("E_ADDRESS_STALE: notes.md changed after the address was made. "
     .. "The address is for SHA-256 %s, and the file has %s."):format(digest, other) and #ex_commands == edits)
   reply({ stdout = "INIT\nREFUSED\n" })
-  weavon.open("notes.md#b2 " .. digest)
-  check("open shows the error of weavon mcp", _G.last_notice == "E_UNSUPPORTED: weavon cannot inspect this file."
+  weavon.open_addressed_file("notes.md#b2 " .. digest)
+  check("open_addressed_file shows the error of weavon mcp", _G.last_notice == "E_UNSUPPORTED: weavon cannot inspect this file."
     and #ex_commands == edits)
   decoded.DIAGNOSTICS = { schema = "weavon.diagnostics", diagnostics = {
     { code = "E_UTF8_DECODING", severity = "error", message = "UTF-8 decoding error in notes.md at byte offset 0." } } }
   decoded.UNREADABLE = { jsonrpc = "2.0", id = 2, result = { isError = true, content = { { type = "text", text = "DIAGNOSTICS" } } } }
   reply({ stdout = "INIT\nUNREADABLE\n" })
-  weavon.open("notes.md#b2 " .. digest)
-  check("open shows the code and the message of a diagnostic of weavon mcp",
+  weavon.open_addressed_file("notes.md#b2 " .. digest)
+  check("open_addressed_file shows the code and the message of a diagnostic of weavon mcp",
     _G.last_notice == "E_UTF8_DECODING: UTF-8 decoding error in notes.md at byte offset 0." and #ex_commands == edits)
 end)
 

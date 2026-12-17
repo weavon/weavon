@@ -38,7 +38,6 @@ M.output_extensions = {
 }
 
 local standalone = { html = true, latex = true }
--- Each check that shows its findings as diagnostics. Each check has its own namespace.
 local checks = {
   lint = {
     args = { "lint", "--diagnostics=json", "--fail-on", "never" },
@@ -57,7 +56,6 @@ local checks = {
 }
 -- weavon prints null for a missing value, and vim.NIL would stand for it in Lua.
 local json_nil = { luanil = { object = true, array = true } }
--- Neovim cannot show these files as text, so they open in the program of the system.
 local binary_extensions = { pdf = true, docx = true, pptx = true, xlsx = true, odt = true, ods = true, epub = true }
 local group = vim.api.nvim_create_augroup("weavon", { clear = true })
 
@@ -133,9 +131,7 @@ function M.to_diagnostics(findings)
   return items
 end
 
---- Runs the check `name` ("lint" or "injection") on buffer `buf` and shows the findings as diagnostics.
---- `open` also opens the quickfix list.
-function M.check(name, buf, open)
+function M.check(name, buf, open_quickfix)
   local check = checks[name]
   buf = (buf == nil or buf == 0) and vim.api.nvim_get_current_buf() or buf
   local src = M.source(buf)
@@ -157,7 +153,7 @@ function M.check(name, buf, open)
     end
     local items = M.to_diagnostics(findings)
     vim.diagnostic.set(check.namespace, buf, items)
-    if open then
+    if open_quickfix then
       if #items == 0 then
         notify(check.clean)
       else
@@ -167,7 +163,6 @@ function M.check(name, buf, open)
   end)
 end
 
---- Runs weavon build with the optional list `args` in the current folder and shows the last line that it prints.
 function M.build(args)
   M.run(vim.list_extend({ "build" }, args or {}), { cwd = vim.fn.getcwd() }, function(result)
     if result.code ~= 0 then
@@ -178,14 +173,12 @@ function M.build(args)
   end)
 end
 
--- weavon mcp gives an error as text, or as a weavon.diagnostics report in JSON.
 local function mcp_error(text)
   local ok, report = pcall(vim.json.decode, text, json_nil)
   local first = ok and type(report) == "table" and type(report.diagnostics) == "table" and report.diagnostics[1]
   return first and ("%s: %s"):format(first.code, first.message) or text
 end
 
---- Calls `on_revision` with the revision of `file` that weavon mcp reads, with source_sha256 and analysis_id.
 local function revision(file, on_revision)
   local root = vim.fs.dirname(file)
   local requests = {
@@ -234,10 +227,7 @@ local function show(file)
   end
 end
 
---- Opens the file of `text`, an address as `PATH#PART [SHA256]`. A relative path is in the current folder.
---- With a SHA-256, the file must be the revision that the address was made for, by rule 8 of
---- docs/adr/0012-revisions-and-anchors.md. The file opens at its start.
-function M.open(text)
+function M.open_addressed_file(text)
   local ok, address = pcall(locator.parse, text)
   if not ok then
     return notify(address, vim.log.levels.ERROR)
@@ -386,7 +376,7 @@ function M.create_commands()
     M.build(opts.fargs)
   end, { nargs = "*", complete = "file", desc = "Build the project of weavon.yaml in the current folder" })
   command("WeavonOpen", function(opts)
-    M.open(opts.args)
+    M.open_addressed_file(opts.args)
   end, { nargs = "+", complete = "file", desc = "Open the file of a Weavon address, as PATH#PART [SHA256]" })
   command("WeavonFmt", function()
     M.fmt(0)

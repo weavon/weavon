@@ -1,6 +1,3 @@
--- The locators of docs/adr/0002-locators.md. A locator is PATH#PART, and the
--- family of a format decides which parts it has. Each error is a string with no
--- Lua position, so a caller can show it as it is.
 local M = {}
 
 local families = { pdf = "fixed", pptx = "fixed", xlsx = "spreadsheet", ods = "spreadsheet" }
@@ -158,14 +155,11 @@ local function parse_part(part)
   fail(unknown_form)
 end
 
---- Returns the lower-case extension of `path`, or nil.
 function M.extension(path)
   local ext = path:match("[^/]*$"):match("^.+%.([^.]+)$")
   return ext and ext:lower()
 end
 
---- Reads `ADDRESS [SHA256]`. An ADDRESS with no `#` is a plain path that is not decoded.
---- Returns { path, part, sha256 }, where part is nil or { kind, text } and sha256 is nil or lower case.
 function M.parse(text)
   local trimmed = text:match("^ *(.-) *$")
   local locator, sha256 = trimmed:match("^(.*[^ ]) +(" .. ("%x"):rep(64) .. ")$")

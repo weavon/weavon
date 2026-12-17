@@ -41,15 +41,10 @@ const DIFF_FORMATS = Object.freeze([
   { label: "CriticMarkup", to: "criticmarkup", ext: "md" },
 ]);
 
-// VS Code cannot show these files as text, so they open in the program of the system.
 const BINARY_EXTENSIONS = new Set(["pdf", "docx", "pptx", "xlsx", "odt", "ods", "epub"]);
 const MAX_OUTPUT_BYTES = 256 * 1024 * 1024;
 const running = new Set();
 
-/**
- * Runs weavon with `args`. It resolves with the exit code, also when the code is not 0.
- * A cancel of `token` and `deactivate` stop the program, and the promise rejects with a CancellationError.
- */
 function runWeavon(args, { cwd, input, token } = {}) {
   const program = vscode.workspace.getConfiguration("weavon").get("binaryPath") || "weavon";
   return new Promise((resolve, reject) => {
@@ -98,7 +93,6 @@ function sourceOf(document) {
   return { args: [document.uri.fsPath], input: undefined, cwd: path.dirname(document.uri.fsPath) };
 }
 
-/** The workspace folder of the active document, else the first workspace folder. */
 function workspaceFolder() {
   const uri = vscode.window.activeTextEditor?.document.uri;
   return ((uri && vscode.workspace.getWorkspaceFolder(uri)) ?? vscode.workspace.workspaceFolders?.[0])?.uri.fsPath;
@@ -137,7 +131,6 @@ function toDiagnostics(findings) {
   });
 }
 
-// Each check that shows its findings in the Problems panel. Each check has its own collection.
 const CHECKS = Object.freeze({
   lint: {
     args: ["lint", "--diagnostics=json", "--fail-on", "never"],
@@ -171,7 +164,6 @@ function markDocumentClosed(document) {
   for (const check of generations.keys()) nextGeneration(check, key);
 }
 
-/** Runs `check` on `document` and puts its findings in `collection`. It returns false for a result that is out of date. */
 async function diagnose(check, document, collection, runner = runWeavon) {
   const key = docKey(document);
   closedUris.delete(key);
@@ -186,11 +178,10 @@ async function diagnose(check, document, collection, runner = runWeavon) {
     generations.get(check).get(key) !== generation ||
     (version !== undefined && document.version !== version)
   ) {
-    return false;
+    return;
   }
   if (result.code !== 0) throw failure(result);
   collection.set(document.uri, toDiagnostics(JSON.parse(result.stdout || "[]")));
-  return true;
 }
 
 /** Returns the formatted text of a Markdown document, or the error of weavon fmt. */
@@ -264,7 +255,6 @@ async function openFile(uri, ext) {
   else await vscode.window.showTextDocument(uri);
 }
 
-/** Runs weavon build in `folder` and shows the last line that it prints. */
 async function buildProject(folder, runner = runWeavon) {
   const result = await vscode.window.withProgress(
     { location: vscode.ProgressLocation.Notification, title: "Weavon is building the project", cancellable: true },
@@ -275,7 +265,6 @@ async function buildProject(folder, runner = runWeavon) {
   vscode.window.showInformationMessage(summary || "Weavon built the project.");
 }
 
-// A locator of docs/adr/0002-locators.md is PATH#PART. The family of a format decides which parts it has.
 const FAMILIES = Object.freeze({ pdf: "fixed", pptx: "fixed", xlsx: "spreadsheet", ods: "spreadsheet" });
 const NO_PAGES = Object.freeze({
   flow: "This format has no fixed pages. Use `bM` or `hNUMBER`.",
@@ -372,10 +361,6 @@ function parsePart(part) {
   throw new Error(UNKNOWN_FORM);
 }
 
-/**
- * Reads `ADDRESS [SHA256]`. An ADDRESS with no `#` is a plain path that is not decoded.
- * It returns the decoded path, the part or null, and the SHA-256 or undefined.
- */
 function parseAddress(text) {
   const trimmed = text.replace(/^ +| +$/g, "");
   const bound = trimmed.match(/^(.*[^ ]) +([0-9a-fA-F]{64})$/s);
@@ -398,18 +383,14 @@ function extensionOf(file) {
   return path.extname(file).slice(1).toLowerCase();
 }
 
-/** `weavon mcp` gives an error as text, or as a weavon.diagnostics report in JSON. */
 function mcpError(text) {
   try {
     const first = JSON.parse(text).diagnostics?.[0];
     if (first) return `${first.code}: ${first.message}`;
-  } catch {
-    // The text is not JSON, so it is the error.
-  }
+  } catch {}
   return text;
 }
 
-/** Returns the revision of `file` that `weavon mcp` reads, with `source_sha256` and `analysis_id`. */
 async function revisionOf(file, runner = runWeavon) {
   const root = path.dirname(file);
   const requests = [
@@ -438,11 +419,7 @@ async function revisionOf(file, runner = runWeavon) {
   return reply.result.structuredContent.revision;
 }
 
-/**
- * Opens the file of an address. A relative path is in `base`. With a SHA-256, the file must be the
- * revision that the address was made for, by rule 8 of docs/adr/0012-revisions-and-anchors.md.
- */
-async function openAddress(text, base, runner = runWeavon) {
+async function openAddressedFile(text, base, runner = runWeavon) {
   const address = parseAddress(text);
   if (!path.isAbsolute(address.path) && !base) throw new Error("Open a folder first, or give the full path of the file.");
   const file = path.resolve(base ?? "", address.path);
@@ -530,7 +507,7 @@ function activate(context) {
         if (!text) return;
         const document = vscode.window.activeTextEditor?.document;
         const folder = document && !document.isUntitled ? path.dirname(document.uri.fsPath) : undefined;
-        await openAddress(text, workspaceFolder() ?? folder);
+        await openAddressedFile(text, workspaceFolder() ?? folder);
       }),
     ),
     vscode.commands.registerCommand(
@@ -620,7 +597,7 @@ module.exports = {
   diagnose,
   buildProject,
   parseAddress,
-  openAddress,
+  openAddressedFile,
   formatEdits,
   markDocumentClosed,
   OUTPUT_FORMATS,
