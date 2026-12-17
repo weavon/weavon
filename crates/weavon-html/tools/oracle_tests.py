@@ -211,6 +211,9 @@ Math = lambda kind, tex: {"t": "Math", "c": [{"t": kind}, tex]}
 Cite = lambda key, *x: {"t": "Cite", "c": [[{"citationId": key, "citationPrefix": [], "citationSuffix": [], "citationMode": {"t": "NormalCitation"}, "citationNoteNum": 0, "citationHash": 0}], list(x)]}
 W = ["w", ["c"], [["wrapper", "1"], ["data-k", "v"]]]
 COL = ["", ["column"], [["wrapper", "1"]]]
+SW = ["", ["section"], [["wrapper", "1"]]]
+CELL = ["", ["cell"], [["wrapper", "1"]]]
+BQ = lambda *b: F("BlockQuote", *b)
 ISSUES = [
     ("i_html_07_a_deep_heading_gets_a_long_number", [H(1, "", [S("a")]), H(200, "", [S("b")]), H(1, "", [S("c")]), H(150, "", [S("d")])], {"number_sections": True}, "html"),
     ("i_html_07_a_deep_heading_counts_from_the_offsets", [H(300, "", [S("a")]), H(2, "", [S("b")])], {"number_sections": True, "number_offset": [2, 0, -1]}, "html4"),
@@ -243,6 +246,12 @@ ISSUES = [
     ("i_html_31_section_notes_take_the_wrapper_attributes", [Div(COL, H(1, "", [S("h"), note("n")]), Pa(S("p")))], {"refloc": "section"}, "html"),
     ("i_html_31_notes_of_a_nested_section_take_the_wrapper_attributes", [Div(["", ["cell"], [["wrapper", "1"]]], H(1, "", [S("h"), note("n")]), H(2, "", [S("s")]), Pa(S("p"), note("o")))], {"refloc": "block"}, "html"),
     ("i_html_31_a_section_wrapper_keeps_its_notes_to_the_end", [Div(["", ["section"], [["wrapper", "1"]]], Pa(S("p"), note("n"))), Pa(S("a"))], {"refloc": "block"}, "html"),
+    ("i_html_31_a_section_wrapper_writes_its_block_at_its_own_level", [Div(SW, BQ(Pa(S("p"), note("n")), Pa(S("q"), note("m")))), Pa(S("a"))], {"refloc": "block"}, "html"),
+    ("i_html_31_the_outer_wrapper_sets_the_level", [Div(SW, Div(CELL, BQ(Pa(S("p"), note("n"))))), Div(CELL, Div(SW, BQ(Pa(S("q"), note("m"))))), Pa(S("a"))], {"refloc": "block"}, "html"),
+    ("i_html_31_a_cell_wrapper_writes_its_block_at_its_own_level", [Div(CELL, BQ(Div(["", ["section"], []], Pa(S("p"), note("n"))), Pa(S("q")))), Pa(S("a"))], {"refloc": "block", "section_divs": True}, "html"),
+    ("i_html_31_notes_in_items_and_cells_of_a_section_wrapper", [Div(SW, F("BulletList", [PL(S("p"), note("n"))], [PL(S("q"))])), Div(SW, F("DefinitionList", [[S("t")], [[PL(S("d"), note("m"))]]])), Div(SW, Table([Spec()], [], [Body([Row(Cell([PL(S("c"), note("o"))]))])])), Pa(S("a"))], {"refloc": "block"}, "html"),
+    ("i_html_31_a_note_in_a_note_of_a_section_wrapper_html4", [Div(SW, Pa(S("p"), Note(Pa(S("x"), note("y")), Pa(S("z"))))), Pa(S("a"))], {"refloc": "block"}, "html4"),
+    ("i_html_31_notes_after_the_heading_of_a_section_div_in_a_section_wrapper", [Div(SW, BQ(Div(["d", ["section"], []], H(1, "", [S("h"), note("n")]), Pa(S("p"), note("o"))))), Pa(S("a"))], {"refloc": "block"}, "html"),
     ("i_html_33_notes_after_the_section_of_a_cell_wrapper", [Div(["", ["cell"], [["wrapper", "1"]]], H(1, "", [Note(PL())]))], {"refloc": "block", "section_divs": True}, "html"),
     ("i_html_32_text_warnings_come_before_heading_warnings", [H(1, "", [Span(DUP("r"), *X)], kv=[["k", "v"], ["k", "w"]])], {}, "html"),
     ("i_html_32_text_warnings_come_before_heading_warnings_html4", [H(1, "", [Span(DUP("r"), *X)], kv=[["k", "v"], ["k", "w"]])], {}, "html4"),
