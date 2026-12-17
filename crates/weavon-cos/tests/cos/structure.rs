@@ -18,7 +18,7 @@ fn tagged(lang: &str, role: &str, class: &str) -> Pdf {
         .object(8, &format!("<</Type /StructTreeRoot /K 9 0 R /ParentTree 13 0 R /ParentTreeNextKey 10 /IDTree <</Names [(a) 10 0 R (b) 11 0 R]>> /RoleMap <</Para /{role}>> /ClassMap <</Style <</O /Layout /TextAlign /{class}>>>>>>"))
         .object(9, "<</Type /StructElem /S /Document /P 8 0 R /K [10 0 R 11 0 R]>>")
         .object(10, "<</Type /StructElem /P 9 0 R /S /Link /Pg 3 0 R /ID (a) /K [0 <</Type /OBJR /Obj 12 0 R>>]>>")
-        .object(11, "<</Type /StructElem /P 9 0 R /S /Para /C [/Style 1] /ID (b) /K <</Type /MCR /Pg 4 0 R /MCID 1>>>>")
+        .object(11, "<</Type /StructElem /P 9 0 R /S /Para /C [/Style 1] /A <</O /Table /Headers [(a)]>> /ID (b) /K <</Type /MCR /Pg 4 0 R /MCID 1>>>>")
         .object(12, "<</Type /Annot /Subtype /Link /P 3 0 R /Rect [20 100 60 112] /StructParent 9 /Contents (First link)>>")
         .object(13, "<</Kids [14 0 R]>>")
         .object(14, "<</Limits [3 9] /Nums [3 [null 11 0 R] 8 [10 0 R] 9 10 0 R]>>");
@@ -86,10 +86,26 @@ fn check_tags(bytes: &[u8], order: &[&str]) {
         root.get_int(b"ParentTreeNextKey"),
         Some((nums.len() / 2) as i64)
     );
+    if let Some(tags) = poppler::run("pdfinfo", &["-struct", "-"], bytes) {
+        assert_eq!(tags.lines().filter(|line| *line == "Document").count(), 1);
+    }
+    assert_eq!(children(&root).len(), 1);
+    let document_ref = &children(&root)[0];
+    let document = dict(&doc, document_ref);
+    assert!(document.has_name(b"S", b"Document"));
+    assert_eq!(document.get(b"P"), Some(root_ref));
+    let (sections, parent_ref) = if order.len() > 2 {
+        (children(&document), document_ref)
+    } else {
+        (children(&root), root_ref)
+    };
     let mut reading = Vec::new();
-    for (index, section) in children(&root).iter().enumerate() {
+    for (index, section) in sections.iter().enumerate() {
         let node = dict(&doc, section);
-        assert_eq!(node.get(b"P"), Some(root_ref));
+        assert_eq!(node.get(b"P"), Some(parent_ref));
+        if order.len() > 2 {
+            assert!(node.has_name(b"S", b"Part"));
+        }
         if index == 1 {
             assert_eq!(node.get(b"Lang").unwrap().as_string().unwrap().bytes, b"fr");
         }
@@ -116,8 +132,18 @@ fn check_tags(bytes: &[u8], order: &[&str]) {
                 );
                 (r, 0, "First")
             } else {
+                let attrs = dict(&doc, tag.get(b"A").unwrap());
+                if order == ["Second"] {
+                    assert!(attrs.get(b"Headers").is_none());
+                } else {
+                    let first = dict(&doc, &children(&node)[0]);
+                    assert_eq!(
+                        attrs.get(b"Headers").unwrap().as_array().unwrap().first(),
+                        first.get(b"ID")
+                    );
+                }
                 let role = tag.get_name(b"S").unwrap();
-                assert!(roles.has_name(role.as_bytes(), [b"P".as_slice(), b"H1"][index]));
+                assert!(roles.has_name(role.as_bytes(), [b"TD".as_slice(), b"TH"][index]));
                 let class = tag.get(b"C").unwrap().as_array().unwrap()[0]
                     .as_name()
                     .unwrap();
@@ -158,7 +184,7 @@ fn check_tags(bytes: &[u8], order: &[&str]) {
 
 #[test]
 fn extraction_keeps_logical_order_and_only_selected_content() {
-    let mut pdf = tagged("en", "P", "Start");
+    let mut pdf = tagged("en", "TD", "Start");
     pdf.xref_table("/Root 1 0 R");
     let source = SliceSource(pdf.bytes);
     let doc = CosDoc::open(&source, no_repair()).unwrap();
@@ -179,8 +205,8 @@ fn extraction_keeps_logical_order_and_only_selected_content() {
 
 #[test]
 fn merge_separates_parent_keys_roles_classes_languages_and_ids() {
-    let mut a = tagged("en", "P", "Start");
-    let mut b = tagged("fr", "H1", "End");
+    let mut a = tagged("en", "TD", "Start");
+    let mut b = tagged("fr", "TH", "End");
     a.xref_table("/Root 1 0 R");
     b.xref_table("/Root 1 0 R");
     let a = SliceSource(a.bytes);
@@ -195,7 +221,7 @@ fn merge_separates_parent_keys_roles_classes_languages_and_ids() {
 }
 
 fn invalid(kids: &str, limits: CosLimits) -> CosError {
-    let mut pdf = tagged("en", "P", "Start");
+    let mut pdf = tagged("en", "TD", "Start");
     pdf.object(
         9,
         &format!("<</Type /StructElem /S /Document /P 8 0 R /K {kids}>>"),
@@ -227,6 +253,11 @@ fn invalid_structure_stops_before_output() {
         invalid("<</Type /MCR /MCID 2147483647 /Pg 3 0 R>>", no_repair()),
         CosError::Limit(Limit::Entries)
     ));
+    let expired = CosLimits {
+        deadline: Some(std::time::Instant::now()),
+        ..no_repair()
+    };
+    assert!(matches!(invalid("[10 0 R]", expired), CosError::Timeout));
     let shallow = CosLimits {
         max_depth: 2,
         ..no_repair()
@@ -239,7 +270,7 @@ fn invalid_structure_stops_before_output() {
 
 #[test]
 fn a_deep_structure_and_a_cancelled_read_stop_before_output() {
-    let mut pdf = tagged("en", "P", "Start");
+    let mut pdf = tagged("en", "TD", "Start");
     pdf.object(9, "<</S /Document /K 20 0 R>>");
     for i in 20..320 {
         pdf.object(i, &format!("<</S /Div /K {} 0 R>>", i + 1));
@@ -256,7 +287,7 @@ fn a_deep_structure_and_a_cancelled_read_stop_before_output() {
     assert!(out.is_empty());
 
     let token = weavon_core::CancelToken::new();
-    let mut pdf = tagged("en", "P", "Start");
+    let mut pdf = tagged("en", "TD", "Start");
     pdf.bytes.resize(8192, b' ');
     let offset = pdf.len();
     pdf.object(9, "<</S /Document /K [10 0 R 11 0 R]>>");
@@ -277,7 +308,7 @@ fn a_deep_structure_and_a_cancelled_read_stop_before_output() {
 
 #[test]
 fn a_shared_element_keeps_the_content_of_the_selected_page() {
-    let mut pdf = tagged("en", "P", "Start");
+    let mut pdf = tagged("en", "TD", "Start");
     pdf.object(9, "<</S /Document /K 10 0 R>>").object(
         10,
         "<</S /P /Pg 3 0 R /K [0 <</Type /MCR /Pg 4 0 R /MCID 1>>]>>",
@@ -297,4 +328,37 @@ fn a_shared_element_keeps_the_content_of_the_selected_page() {
     assert_eq!(children(&tag).len(), 1);
     let remaining = dict(&doc, &children(&tag)[0]);
     assert_eq!(remaining.get_ref(b"Pg"), Some(doc.pages().unwrap()[0].r));
+}
+
+#[test]
+fn the_parent_tree_indexes_marked_content_in_a_form_stream() {
+    let mut pdf = tagged("en", "TD", "Start");
+    pdf.object(4, "<</Type /Page /Parent 2 0 R /Contents 6 0 R /Resources <</XObject <</F 15 0 R>>>>>>")
+        .stream(6, "", b"/F Do")
+        .object(11, "<</Type /StructElem /P 9 0 R /S /P /ID (b) /K <</Type /MCR /Pg 4 0 R /Stm 15 0 R /MCID 1>>>>")
+        .stream(15, "/Type /XObject /Subtype /Form /BBox [0 0 200 200] /StructParents 3", b"/P <</MCID 1>> BDC 1 1 10 10 re f EMC");
+    pdf.xref_table("/Root 1 0 R");
+    let source = SliceSource(pdf.bytes);
+    let doc = CosDoc::open(&source, no_repair()).unwrap();
+    let mut out = Vec::new();
+    extract_pages(&doc, &"2".parse().unwrap(), &mut out).unwrap();
+    let source = SliceSource(out);
+    let doc = CosDoc::open(&source, no_repair()).unwrap();
+    let page = &doc.pages().unwrap()[0];
+    assert!(page.get(b"StructParents").is_none());
+    let resources = dict(&doc, page.get(b"Resources").unwrap());
+    let forms = dict(&doc, resources.get(b"XObject").unwrap());
+    let stream = forms.get(b"F").unwrap();
+    let catalog = dict(&doc, &Object::Ref(doc.root().unwrap()));
+    let root = dict(&doc, catalog.get(b"StructTreeRoot").unwrap());
+    let parents = dict(&doc, root.get(b"ParentTree").unwrap());
+    let nums = parents.get(b"Nums").unwrap().as_array().unwrap();
+    assert_eq!(nums.len(), 2);
+    assert_eq!(dict(&doc, stream).get(b"StructParents"), Some(&nums[0]));
+    let owners = nums[1].as_array().unwrap();
+    assert_eq!(owners[0], Object::Null);
+    let owner = dict(&doc, &owners[1]);
+    let mcr = dict(&doc, &children(&owner)[0]);
+    assert_eq!(mcr.get(b"Stm"), Some(stream));
+    assert_eq!(mcr.get_ref(b"Pg"), Some(page.r));
 }

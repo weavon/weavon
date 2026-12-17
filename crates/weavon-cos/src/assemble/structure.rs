@@ -9,6 +9,7 @@ use crate::rewrite::{Copier, Source};
 
 #[derive(Default)]
 struct Tree {
+    document: Option<ObjRef>,
     kids: Vec<Object>,
     parents: Vec<Object>,
     ids: BTreeMap<Vec<u8>, ObjRef>,
@@ -97,6 +98,9 @@ pub(super) fn assemble<'a, 's>(
             None => {
                 let to = copier.reserve()?;
                 root = Some(to);
+                if sources.len() > 1 {
+                    tree.document = Some(copier.reserve()?);
+                }
                 to
             }
         };
@@ -138,31 +142,57 @@ impl Tree {
         lang: Option<&Object>,
         limits: &CosLimits,
     ) -> Result<()> {
-        let roles = merge_map(
-            copier,
-            source,
-            dict.remove(b"RoleMap"),
-            &mut self.roles,
-            limits,
-        )?;
-        let classes = merge_map(
-            copier,
-            source,
-            dict.remove(b"ClassMap"),
-            &mut self.classes,
-            limits,
-        )?;
-        let nodes = self.read(copier, source, dict, limits)?;
+        let roles = dict.remove(b"RoleMap");
+        let classes = dict.remove(b"ClassMap");
+        let mut nodes = self.read(copier, source, dict, limits)?;
+        let mut ids = BTreeMap::new();
         let mut refs = vec![None; nodes.len()];
-        refs[0] = Some(to);
-        for (i, node) in nodes.iter().enumerate().skip(1) {
+        if nodes[0].kids.len() > 1 && self.document.is_none() {
+            self.document = Some(copier.reserve()?);
+        }
+        refs[0] = Some(self.document.unwrap_or(to));
+        for (i, node) in nodes.iter_mut().enumerate().skip(1) {
+            limits.check()?;
             if node.keep {
                 refs[i] = Some(copier.reserve()?);
             }
             if let Some(from) = node.from {
                 copier.redirect(source, from, refs[i].map_or(Object::Null, Object::Ref));
             }
+            if let Some(id) = node.dict.remove(b"ID") {
+                let Object::String(mut id) = resolve(source, id)? else {
+                    return Err(invalid());
+                };
+                let Some(target) = refs[i] else {
+                    ids.insert(id.bytes, None);
+                    continue;
+                };
+                if self.ids.contains_key(&id.bytes) {
+                    let mut n = self.ids.len();
+                    let old = id.bytes;
+                    loop {
+                        limits.check()?;
+                        id.bytes = format!("id-{n}").into_bytes();
+                        if !self.ids.contains_key(&id.bytes) {
+                            break;
+                        }
+                        n += 1;
+                    }
+                    ids.insert(old, Some(id.clone()));
+                }
+                self.ids.insert(id.bytes.clone(), target);
+                node.dict.insert("ID", Object::String(id));
+            }
         }
+        let roles = merge_map(copier, source, roles, &mut self.roles, None, limits)?;
+        let classes = merge_map(
+            copier,
+            source,
+            classes,
+            &mut self.classes,
+            Some(&ids),
+            limits,
+        )?;
         for (i, node) in nodes.into_iter().enumerate() {
             limits.check()?;
             let Some(target) = refs[i] else { continue };
@@ -193,6 +223,9 @@ impl Tree {
             }
             let mut elem = node.dict;
             elem.remove(b"P");
+            if self.document.is_some() && node.parent == 0 && elem.has_name(b"S", b"Document") {
+                elem.insert("S", Object::Name("Part".into()));
+            }
             if source.index != 0
                 && node.parent == 0
                 && elem.get(b"Lang").is_none()
@@ -202,23 +235,10 @@ impl Tree {
             }
             rename(source, &mut elem, "S", &roles)?;
             rename(source, &mut elem, "C", &classes)?;
-            if let Some(id) = elem.remove(b"ID") {
-                let Object::String(mut id) = resolve(source, id)? else {
-                    return Err(invalid());
-                };
-                if self.ids.contains_key(&id.bytes) {
-                    let mut n = self.ids.len();
-                    loop {
-                        limits.check()?;
-                        id.bytes = format!("id-{n}").into_bytes();
-                        if !self.ids.contains_key(&id.bytes) {
-                            break;
-                        }
-                        n += 1;
-                    }
-                }
-                self.ids.insert(id.bytes.clone(), target);
-                elem.insert("ID", Object::String(id));
+            if !ids.is_empty()
+                && let Some(value) = elem.remove(b"A")
+            {
+                elem.insert("A", attributes(source, value, &ids, limits)?);
             }
             let mut elem = copier.remap_dict(source, &elem)?;
             elem.insert("P", Object::Ref(refs[node.parent].ok_or_else(invalid)?));
@@ -233,7 +253,17 @@ impl Tree {
     fn write(self, copier: &mut Copier<'_, '_>, root: ObjRef, limits: &CosLimits) -> Result<()> {
         let mut dict = Dict::new();
         dict.insert("Type", Object::Name("StructTreeRoot".into()));
-        dict.insert("K", Object::Array(self.kids));
+        if let Some(document) = self.document {
+            let mut elem = Dict::new();
+            elem.insert("Type", Object::Name("StructElem".into()));
+            elem.insert("S", Object::Name("Document".into()));
+            elem.insert("P", Object::Ref(root));
+            elem.insert("K", Object::Array(self.kids));
+            copier.put(document, &Object::Dict(elem))?;
+            dict.insert("K", Object::Ref(document));
+        } else {
+            dict.insert("K", Object::Array(self.kids));
+        }
         let mut nums = Vec::new();
         dict.insert("ParentTreeNextKey", Object::Int(self.parents.len() as i64));
         for (i, value) in self.parents.into_iter().enumerate() {
@@ -449,11 +479,56 @@ fn page_of(dict: &Dict, default: Option<ObjRef>) -> Result<Option<ObjRef>> {
     }
 }
 
+type IdChanges = BTreeMap<Vec<u8>, Option<PdfString>>;
+
+fn attributes(
+    source: Source<'_, '_>,
+    value: Object,
+    ids: &IdChanges,
+    limits: &CosLimits,
+) -> Result<Object> {
+    let mut value = resolve(source, value)?;
+    let entries = match &mut value {
+        Object::Array(items) => items.as_mut_slice(),
+        single => std::slice::from_mut(single),
+    };
+    for entry in entries {
+        limits.check()?;
+        if let Object::Ref(_) = entry {
+            *entry = resolve(source, entry.clone())?;
+        }
+        let Object::Dict(dict) = entry else { continue };
+        let Some(headers) = dict.remove(b"Headers") else {
+            continue;
+        };
+        let Object::Array(headers) = resolve(source, headers)? else {
+            return Err(invalid());
+        };
+        let mut kept = Vec::new();
+        for header in headers {
+            limits.check()?;
+            let Object::String(id) = resolve(source, header)? else {
+                return Err(invalid());
+            };
+            match ids.get(&id.bytes) {
+                Some(Some(new)) => kept.push(Object::String(new.clone())),
+                None => kept.push(Object::String(id)),
+                Some(None) => {}
+            }
+        }
+        if !kept.is_empty() {
+            dict.insert("Headers", Object::Array(kept));
+        }
+    }
+    Ok(value)
+}
+
 fn merge_map<'a, 's>(
     copier: &mut Copier<'a, 's>,
     source: Source<'a, 's>,
     value: Option<Object>,
     map: &mut BTreeMap<Name, Object>,
+    ids: Option<&IdChanges>,
     limits: &CosLimits,
 ) -> Result<BTreeMap<Name, Name>> {
     let mut changes = BTreeMap::new();
@@ -466,7 +541,11 @@ fn merge_map<'a, 's>(
     let mut next = map.len();
     for (key, value) in dict.iter() {
         limits.check()?;
-        let value = copier.remap(source, value)?;
+        let value = if let Some(changes) = ids.filter(|changes| !changes.is_empty()) {
+            copier.remap(source, &attributes(source, value.clone(), changes, limits)?)?
+        } else {
+            copier.remap(source, value)?
+        };
         let mut name = key.clone();
         if let Some(old) = map.get(key) {
             if *old == value {
