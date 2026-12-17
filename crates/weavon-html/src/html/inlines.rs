@@ -59,7 +59,7 @@ impl Html<'_> {
         self.inline_element(name, &[], |w| w.inlines(inlines, depth))
     }
 
-    fn inline(&mut self, inline: &Inline, depth: usize) -> Result<()> {
+    pub(super) fn inline(&mut self, inline: &Inline, depth: usize) -> Result<()> {
         let depth = self.enter(depth)?;
         match inline {
             Inline::Str(text) => self.text(text),
@@ -83,8 +83,10 @@ impl Html<'_> {
                         QuoteType::SingleQuote => ("\u{2018}", "\u{2019}"),
                         QuoteType::DoubleQuote => ("\u{201C}", "\u{201D}"),
                     };
+                    // A quote has no element, so its top-level elements take the attributes.
+                    let trailing = std::mem::take(&mut self.trailing);
                     self.text(open);
-                    self.inlines(content, depth)?;
+                    self.inlines_with(content, depth, &trailing)?;
                     self.text(close);
                 }
             }
@@ -162,7 +164,11 @@ impl Html<'_> {
                 WrapOption::WrapPreserve => self.out.newline(),
             },
             Inline::LineBreak => {
-                self.out.text_sized("<br />", 6);
+                if self.trailing.is_empty() {
+                    self.out.text_sized("<br />", 6);
+                } else {
+                    self.void("br", &[]);
+                }
                 self.out.cr();
             }
             Inline::Math(kind, tex) => self.math(*kind, tex, depth)?,
@@ -394,6 +400,7 @@ impl Html<'_> {
             escaped.extend(
                 attrs
                     .into_iter()
+                    .chain(std::mem::take(&mut self.trailing))
                     .map(|(key, value)| (key, escape_attribute(&value, false))),
             );
             tag_start_escaped(&mut self.out, "a", &escaped);
@@ -521,8 +528,25 @@ impl Html<'_> {
         let script = format!(
             "\n<!--\n{definitions}e=n+a+h;\n\
              {javascript_object}.{javascript_method}('<a h'+'ref'+'=\"ma'+'ilto'+':'+e+'\" clas'+'s=\"em' + 'ail{class_suffix}\"{attributes}>{body}<\\/'+'a'+'>');\n\
-             // -->\n</script><noscript>{fallback}</noscript>",
+             // -->\n</script>",
         );
+        let trailing = std::mem::take(&mut self.trailing);
+        if !trailing.is_empty() {
+            // The script and the `noscript` element are top-level elements of
+            // a wrapper div, so both take its attributes.
+            let mut attrs = vec![("type".to_owned(), "text/javascript".to_owned())];
+            attrs.extend(trailing.iter().cloned());
+            self.open("script", &attrs);
+            // Pandoc gives the script text the width of its last line,
+            // `</script>`, and the `noscript` start tag follows with no space.
+            self.out.text_sized("", "</script><noscript".len());
+            self.out.text(&script);
+            self.open("noscript", &trailing);
+            self.out.text(&fallback);
+            self.close("noscript");
+            return Ok(());
+        }
+        let script = format!("{script}<noscript>{fallback}</noscript>");
         let attribute = "type=\"text/javascript\">";
         let continuation = script.lines().next_back().map_or(0, str::len);
         let wrap = self.options.wrap_text == WrapOption::WrapAuto

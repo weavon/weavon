@@ -420,6 +420,10 @@ pub(crate) struct Html<'a> {
     /// `true` inside a div with the class `csl-entry`: Pandoc writes each
     /// paragraph in it, also in a note, as plain text.
     plain_paragraphs: bool,
+    /// The attributes of a wrapper div that the next start tag takes after
+    /// its own. Pandoc adds them to each top-level element of the plain
+    /// content of the div.
+    trailing: Attrs,
     /// `true` when lists get the class `incremental`: with `--incremental`,
     /// or inside a div with the class `incremental`. A div with the class
     /// `nonincremental` and not `incremental` turns it off.
@@ -513,6 +517,7 @@ impl<'a> Html<'a> {
             note_groups: 0,
             block_level: 0,
             plain_paragraphs: false,
+            trailing: Attrs::new(),
             incremental: options.incremental,
             in_link: false,
             in_cite: false,
@@ -681,9 +686,11 @@ impl Html<'_> {
     pub(crate) fn record(&mut self, write: impl FnOnce(&mut Self) -> Result<()>) -> Result<Tape> {
         #[cfg(test)]
         RECORD_CALLS.with(|c| c.set(c.get() + 1));
+        let trailing = std::mem::take(&mut self.trailing);
         self.out.begin();
         let result = write(self);
         let tape = self.out.end();
+        self.trailing = trailing;
         result.map(|()| tape)
     }
 
@@ -696,9 +703,11 @@ impl Html<'_> {
     ) -> Result<Tape> {
         #[cfg(test)]
         RECORD_CALLS.with(|c| c.set(c.get() + 1));
+        let trailing = std::mem::take(&mut self.trailing);
         self.out.begin_with_capacity(events, text);
         let result = write(self);
         let tape = self.out.end();
+        self.trailing = trailing;
         result.map(|()| tape)
     }
 
@@ -737,27 +746,74 @@ impl Html<'_> {
 
     /// Writes the start tag of an element with no attributes.
     pub(crate) fn open_empty(&mut self, name: &str) {
-        weavon_html_core::write_open_empty(&mut self.out, name);
+        if self.trailing.is_empty() {
+            weavon_html_core::write_open_empty(&mut self.out, name);
+        } else {
+            self.tag_owned(name, &[], "\">");
+        }
     }
 
     /// Writes the start tag of an element with borrowed `(key, value)` pairs.
     pub(crate) fn open_str(&mut self, name: &str, attrs: &[(&str, &str)]) {
-        weavon_html_core::write_tag_attrs_str(&mut self.out, name, attrs, "\">");
+        self.tag_str(name, attrs, "\">");
     }
 
     /// Writes the start tag of an element: `<name attr="value">`.
     pub(crate) fn open(&mut self, name: &str, attrs: &[(String, String)]) {
-        weavon_html_core::write_tag_attrs_owned(&mut self.out, name, attrs, "\">");
+        self.tag_owned(name, attrs, "\">");
     }
 
     /// Writes an empty element with borrowed `(key, value)` pairs: `<name attr="value" />`.
     pub(crate) fn void_str(&mut self, name: &str, attrs: &[(&str, &str)]) {
-        weavon_html_core::write_tag_attrs_str(&mut self.out, name, attrs, "\" />");
+        self.tag_str(name, attrs, "\" />");
     }
 
     /// Writes an empty element: `<name attr="value" />`.
     pub(crate) fn void(&mut self, name: &str, attrs: &[(String, String)]) {
-        weavon_html_core::write_tag_attrs_owned(&mut self.out, name, attrs, "\" />");
+        self.tag_owned(name, attrs, "\" />");
+    }
+
+    /// Writes a start or void tag. The tag takes the waiting wrapper attributes.
+    fn tag_owned(&mut self, name: &str, attrs: &[(String, String)], suffix: &str) {
+        if self.trailing.is_empty() {
+            weavon_html_core::write_tag_attrs_owned(&mut self.out, name, attrs, suffix);
+        } else {
+            let mut all = attrs.to_vec();
+            all.append(&mut self.trailing);
+            weavon_html_core::write_tag_attrs_owned(&mut self.out, name, &all, suffix);
+        }
+    }
+
+    fn tag_str(&mut self, name: &str, attrs: &[(&str, &str)], suffix: &str) {
+        if self.trailing.is_empty() {
+            weavon_html_core::write_tag_attrs_str(&mut self.out, name, attrs, suffix);
+        } else {
+            let attrs: Attrs = attrs
+                .iter()
+                .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
+                .collect();
+            self.tag_owned(name, &attrs, suffix);
+        }
+    }
+
+    /// Writes inline content whose top-level elements take `attrs` after their
+    /// own attributes, as Pandoc writes the plain content of a wrapper div.
+    pub(crate) fn inlines_with(
+        &mut self,
+        inlines: &[Inline],
+        depth: usize,
+        attrs: &Attrs,
+    ) -> Result<()> {
+        if attrs.is_empty() {
+            return self.inlines(inlines, depth);
+        }
+        for inline in inlines {
+            self.trailing.clone_from(attrs);
+            let result = self.inline(inline, depth);
+            self.trailing.clear();
+            result?;
+        }
+        Ok(())
     }
 
     fn tag_start(&mut self, name: &str, attrs: &[(String, String)]) {

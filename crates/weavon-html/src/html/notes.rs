@@ -355,6 +355,7 @@ impl Html<'_> {
             && !self.revealjs()
             && !self.obfuscating
             && self.options.identifier_prefix.is_empty()
+            && self.trailing.is_empty()
         {
             weavon_html_core::write_note_ref_html5_fast(&mut self.out, number);
             return;

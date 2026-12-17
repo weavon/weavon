@@ -235,8 +235,10 @@ impl Html<'_> {
     /// Writes a block; `block_with` keeps the level count.
     fn render_block(&mut self, block: &Block, depth: usize, extra: Attrs) -> Result<()> {
         match block {
-            Block::Plain(inlines) => self.inlines(inlines, depth)?,
-            Block::Para(inlines) if self.plain_paragraphs => self.inlines(inlines, depth)?,
+            Block::Plain(inlines) => self.inlines_with(inlines, depth, &extra)?,
+            Block::Para(inlines) if self.plain_paragraphs => {
+                self.inlines_with(inlines, depth, &extra)?
+            }
             Block::Para(inlines) => {
                 if extra.is_empty() {
                     self.out.text_sized("<p>", 3);
