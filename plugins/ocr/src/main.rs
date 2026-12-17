@@ -19,9 +19,9 @@ Usage:
   weavon-ocr pack-check FILE.wvpk --root-key HEX --index FILE --index-sig FILE
   weavon-ocr self-test
 
-PAGE is a one-page PDF file, a PNG image or a binary PNM image. The program
-writes the page as Pandoc JSON. WEAVON_OCR_PAGE picks the page of a PDF file
-with more than one page.
+PAGE is a one-page PDF file, a PNG image, a JPEG image or a binary PNM image.
+The program writes the page as Pandoc JSON. WEAVON_OCR_PAGE picks the page of
+a PDF file with more than one page.
 
 Exit codes: 0 success, 2 usage, 3 input, 4 limit, 5 pack, 6 backend.";
 

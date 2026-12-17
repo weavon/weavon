@@ -1,7 +1,7 @@
 //! The offline OCR program of the Weavon OCR pack.
 //!
 //! `weavon extract --ocr` starts the program once for each scanned page. The
-//! program reads a one-page PDF file (or a PNG or PNM image) on standard
+//! program reads a one-page PDF file (or a PNG, JPEG or PNM image) on standard
 //! input and writes the page as Pandoc JSON on standard output. The run has
 //! these steps:
 //!

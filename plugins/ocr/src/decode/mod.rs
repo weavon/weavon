@@ -1,6 +1,7 @@
 //! Reads the page image from the bytes of standard input: a PDF file, a PNG
-//! image, or a binary PNM image (`P4`, `P5`, `P6`).
+//! image, a JPEG image, or a binary PNM image (`P4`, `P5`, `P6`).
 
+mod jpeg;
 mod pdf;
 mod png;
 mod pnm;
@@ -12,6 +13,10 @@ use crate::image::Gray;
 
 /// The largest page image, in pixels, that a run decodes.
 pub const MAX_PIXELS: usize = 100_000_000;
+
+/// The most bytes that one image decoder holds at a time, and the most bytes
+/// that a PDF filter gives to the next filter of its chain.
+pub const MAX_DECODE_BYTES: usize = 1 << 30;
 
 /// Returns the gray image of the page. `page` is the 1-based page number to
 /// read from a PDF file with more than one page.
@@ -26,11 +31,14 @@ pub fn decode(bytes: &[u8], page: usize) -> Result<Gray> {
         pdf::page_image(bytes, page)
     } else if bytes.starts_with(png::SIGNATURE) {
         png::decode(bytes)
+    } else if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        jpeg::image(bytes)
     } else if matches!(bytes, [b'P', b'4' | b'5' | b'6', ..]) {
         pnm::decode(bytes)
     } else {
         Err(Failure::Input(
-            "The input is not a PDF file, a PNG image or a binary PNM image.".to_owned(),
+            "The input is not a PDF file, a PNG image, a JPEG image or a binary PNM image."
+                .to_owned(),
         ))
     }
 }

@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use super::{Colour, Raster, check_size, inflate, unfilter};
+use super::{Colour, MAX_DECODE_BYTES, Raster, check_size, inflate, jpeg, unfilter};
 use crate::error::{Failure, Result};
 use crate::image::Gray;
 
@@ -500,10 +500,21 @@ impl Document {
         let mut bytes = data.to_vec();
         for (index, filter) in filters.iter().enumerate() {
             let parameters = parameters.get(index).copied().flatten();
+            let limit = if index + 1 == filters.len() {
+                limit
+            } else {
+                MAX_DECODE_BYTES
+            };
             bytes = match filter.as_slice() {
                 b"FlateDecode" | b"Fl" => {
                     let inflated = inflate(&bytes, 0, limit)?;
                     self.unpredict(inflated, parameters)?
+                }
+                b"DCTDecode" | b"DCT" => {
+                    let color_transform = parameters
+                        .and_then(|parameters| self.integer(get(parameters, &[b"ColorTransform"])))
+                        .map(|code| code != 0);
+                    jpeg::samples(&bytes, color_transform, limit)?
                 }
                 b"ASCIIHexDecode" | b"AHx" => {
                     hex_decode(&bytes).ok_or_else(|| malformed("A hex stream has a bad digit."))?
