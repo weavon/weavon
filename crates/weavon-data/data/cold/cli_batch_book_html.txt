@@ -34,17 +34,31 @@ pre{background:var(--side);border:1px solid var(--line);border-radius:6px;paddin
 .callout{border-inline-start:4px solid var(--accent);background:var(--side);padding:.75rem 1rem;margin:1rem 0;border-radius:4px}
 .callout-title{font-weight:700;margin:0 0 .35rem}
 a{color:var(--accent)}
-@media(max-width:800px){body{grid-template-columns:1fr}aside.sidebar{position:static;height:auto;border-inline-end:none;border-bottom:1px solid var(--line)}}
+#book-sidebar>summary{font-weight:600;cursor:pointer;margin:0 0 .75rem}
+@media not all and (max-width:800px){#book-sidebar>summary{display:none}}
+@media(max-width:800px){body{grid-template-columns:minmax(0,1fr)}aside.sidebar{height:auto;max-height:100vh;z-index:1;padding:.6rem 1rem;border-inline-end:none;border-bottom:1px solid var(--line)}#book-sidebar:not([open])>summary{margin:0}main.content{padding:1.25rem 1rem 3rem}main.content [id]{scroll-margin-top:3.5rem}}
 $custom-css$
 </style>
 </head>
 <body>
 <aside class="sidebar">
+<details id="book-sidebar" open>
+  <summary>$toc-title$</summary>
   <p class="book-title">$title$</p>
 $if(author)$  <p class="book-author">$author$</p>$endif$
 $if(search)$  <input id="book-search" type="search" placeholder="Search..." aria-label="Search book">
   <div id="search-results" hidden></div>$endif$
 $if(toc)$  <nav id="book-toc" aria-label="Table of contents">$toc$</nav>$endif$
+</details>
+<script>
+(function(){
+  var d=document.getElementById('book-sidebar'),m=window.matchMedia('(max-width:800px)');
+  function sync(){d.open=!m.matches;}
+  sync();
+  if(m.addEventListener)m.addEventListener('change',sync);else if(m.addListener)m.addListener(sync);
+  d.addEventListener('click',function(e){if(m.matches&&e.target.closest('a[href^="#"]'))d.open=false;});
+})();
+</script>
 </aside>
 <main class="content">
 $body$
