@@ -133,13 +133,11 @@ impl Html<'_> {
             // Pandoc computes the attributes of the wrapper after its block,
             // so their warnings come after those of the block.
             let (attrs, later) = self.warn_later(|w| w.wrapper_attrs(attr, extra));
-            // The block takes the level of the wrapper and adds none of its
-            // own, so the outer wrapper decides where the block notes go.
             let written = if sections {
                 self.enter(depth).and_then(|depth| {
                     let spans = self.section_spans(content);
                     match self.section_unit(content, &spans, 0) {
-                        Some((unit, _)) => self.write_unit(unit, depth, &attrs),
+                        Some(unit) => self.unit_at_level(unit, depth, &attrs),
                         None => Ok(()),
                     }
                 })
@@ -147,7 +145,7 @@ impl Html<'_> {
                 match content {
                     [child] if self.block_present(child) => self
                         .enter(depth)
-                        .and_then(|depth| self.render_block(child, depth, attrs)),
+                        .and_then(|depth| self.block_at_level(child, depth, attrs)),
                     [child] => {
                         self.report_skipped_block(child);
                         Ok(())

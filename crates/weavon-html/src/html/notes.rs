@@ -207,9 +207,6 @@ impl Html<'_> {
         self.flush_notes(ReferenceLocation::EndOfSection, extra)
     }
 
-    /// Writes the pending block notes after a block of a list of blocks.
-    /// Pandoc writes them after each block at level 0 that is not a
-    /// section, and after a section at level 1.
     pub(super) fn flush_after_block(
         &mut self,
         is_section: bool,
@@ -221,13 +218,8 @@ impl Html<'_> {
         Ok(())
     }
 
-    /// Writes the inlines of the one `Plain` block of a list item or a
-    /// table cell, with the level and the notes of that block.
-    pub(crate) fn plain_block(&mut self, inlines: &[Inline], depth: usize) -> Result<()> {
-        self.block_level += 1;
-        let written = self.inlines(inlines, depth);
-        self.block_level -= 1;
-        written?;
+    pub(crate) fn lone_plain(&mut self, inlines: &[Inline], depth: usize) -> Result<()> {
+        self.with_level(true, |w| w.inlines(inlines, depth))?;
         self.flush_after_block(false, &[])
     }
 

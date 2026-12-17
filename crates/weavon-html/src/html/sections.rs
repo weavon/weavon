@@ -178,7 +178,7 @@ impl Html<'_> {
             if index.is_multiple_of(128) {
                 self.check_deadline()?;
             }
-            let Some((unit, next)) = self.section_unit(blocks, spans, index) else {
+            let Some(unit) = self.section_unit(blocks, spans, index) else {
                 index += 1;
                 continue;
             };
@@ -189,25 +189,20 @@ impl Html<'_> {
             }
             first = false;
             let is_section = unit.is_section();
-            let step = usize::from(!is_section);
-            self.block_level += step;
-            let written = self.write_unit(unit, depth, extra);
-            self.block_level -= step;
-            written?;
+            let next = index + unit.block_count();
+            self.with_level(!is_section, |w| w.unit_at_level(unit, depth, extra))?;
             self.flush_after_block(is_section, extra)?;
             index = next;
         }
         Ok(())
     }
 
-    /// Returns the unit at `index` and the index after it, or `None` for a
-    /// block that gives no HTML.
     pub(super) fn section_unit<'a, B: Borrow<Block>>(
         &mut self,
         blocks: &'a [B],
         spans: &'a [usize],
         index: usize,
-    ) -> Option<(Unit<'a, B>, usize)> {
+    ) -> Option<Unit<'a, B>> {
         let block = blocks.get(index).map(Borrow::borrow)?;
         let unit = match block {
             Block::Header(b) => {
@@ -221,13 +216,17 @@ impl Html<'_> {
                     rest: blocks.get(index + 1..next).unwrap_or_default(),
                     rest_spans: spans.get(index + 1..next),
                 };
-                return Some((Unit::Heading(section), next));
+                Unit::Heading(section)
             }
             Block::Div(b) => {
                 let (attr, content) = &**b;
                 match div_part(self, attr, content) {
                     DivPart::Block if self.hide_slide_notes(attr) => return None,
-                    part => Unit::Div(attr, content, part),
+                    part => Unit::Div {
+                        attr,
+                        content,
+                        part,
+                    },
                 }
             }
             other if self.block_present(other) => Unit::Block(other),
@@ -236,11 +235,10 @@ impl Html<'_> {
                 return None;
             }
         };
-        Some((unit, index + 1))
+        Some(unit)
     }
 
-    /// Writes a unit at the current level.
-    pub(super) fn write_unit<B: Borrow<Block>>(
+    pub(super) fn unit_at_level<B: Borrow<Block>>(
         &mut self,
         unit: Unit<'_, B>,
         depth: usize,
@@ -248,10 +246,15 @@ impl Html<'_> {
     ) -> Result<()> {
         match unit {
             Unit::Heading(section) => self.header_section(&section, depth, extra),
-            Unit::Div(attr, content, DivPart::Block) => {
-                self.div(attr, content, depth, true, extra.to_vec())
-            }
-            Unit::Div(_, _, DivPart::Heading(heading)) => {
+            Unit::Div {
+                attr,
+                content,
+                part: DivPart::Block,
+            } => self.div(attr, content, depth, true, extra.to_vec()),
+            Unit::Div {
+                part: DivPart::Heading(heading),
+                ..
+            } => {
                 let section = LooseSection {
                     level: heading.level,
                     heading: &heading.attr,
@@ -261,12 +264,13 @@ impl Html<'_> {
                 };
                 self.header_section(&section, depth, extra)
             }
-            Unit::Div(_, _, DivPart::Section(own, heading)) => {
-                self.div_section(&own, &heading, depth, extra)
-            }
+            Unit::Div {
+                part: DivPart::Section(own, heading),
+                ..
+            } => self.div_section(&own, &heading, depth, extra),
             Unit::Block(block) => {
                 let depth = self.enter(depth)?;
-                self.render_block(block, depth, extra.to_vec())
+                self.block_at_level(block, depth, extra.to_vec())
             }
         }
     }
@@ -735,23 +739,33 @@ pub(super) struct LeadingHeading<'a> {
     rest: &'a [Block],
 }
 
-/// A unit of the section path.
 pub(super) enum Unit<'a, B> {
-    /// A heading with the blocks of its section.
     Heading(LooseSection<'a, B>),
-    /// A div with the part that it plays on the section path.
-    Div(&'a Attr, &'a [Block], DivPart<'a>),
-    /// A block that is not a heading and not a div.
+    Div {
+        attr: &'a Attr,
+        content: &'a [Block],
+        part: DivPart<'a>,
+    },
     Block(&'a Block),
 }
 
 impl<B> Unit<'_, B> {
-    /// Returns `true` for a section: it adds no level for its content.
     fn is_section(&self) -> bool {
         match self {
-            Unit::Div(attr, _, DivPart::Block) => attr.has_class("section"),
-            Unit::Heading(_) | Unit::Div(..) => true,
+            Unit::Div {
+                attr,
+                part: DivPart::Block,
+                ..
+            } => attr.has_class("section"),
+            Unit::Heading(_) | Unit::Div { .. } => true,
             Unit::Block(_) => false,
+        }
+    }
+
+    fn block_count(&self) -> usize {
+        match self {
+            Unit::Heading(section) => 1 + section.rest.len(),
+            Unit::Div { .. } | Unit::Block(_) => 1,
         }
     }
 }

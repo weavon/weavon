@@ -655,7 +655,7 @@ impl Html<'_> {
                 .text_sized_space(if is_th { "<th" } else { "<td" }, 3);
             self.out.text_sized(frag, frag.len());
         }
-        self.plain_block(inlines, cell_depth)?;
+        self.lone_plain(inlines, cell_depth)?;
         self.out.text_sized(close_tag, 5);
         Ok(())
     }
@@ -751,7 +751,7 @@ impl Html<'_> {
                 && self.slides.is_none()
             {
                 let cell_depth = self.enter(depth)?;
-                self.plain_block(inlines, cell_depth)?;
+                self.lone_plain(inlines, cell_depth)?;
             } else {
                 self.blocks(content, depth)?;
             }

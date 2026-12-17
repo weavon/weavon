@@ -219,20 +219,32 @@ impl Html<'_> {
 
     /// Writes a block of a list of blocks. `extra` are attributes after the
     /// own attributes of its outer element; a block without an element drops
-    /// them. The block adds one level for its content, but a div with the
-    /// class `section` adds none.
+    /// them.
     pub(super) fn block_with(&mut self, block: &Block, depth: usize, extra: Attrs) -> Result<()> {
         let depth = self.enter(depth)?;
-        let step = usize::from(!is_section_div(block));
-        self.block_level += step;
-        let result = self.render_block(block, depth, extra);
-        self.block_level -= step;
-        result
+        self.with_level(!is_section_div(block), |w| {
+            w.block_at_level(block, depth, extra)
+        })
     }
 
-    /// Writes a block at the current level. The block of a wrapper div
-    /// adds no level of its own.
-    pub(super) fn render_block(&mut self, block: &Block, depth: usize, extra: Attrs) -> Result<()> {
+    pub(super) fn with_level(
+        &mut self,
+        adds_level: bool,
+        write: impl FnOnce(&mut Self) -> Result<()>,
+    ) -> Result<()> {
+        let step = usize::from(adds_level);
+        self.block_level += step;
+        let written = write(self);
+        self.block_level -= step;
+        written
+    }
+
+    pub(super) fn block_at_level(
+        &mut self,
+        block: &Block,
+        depth: usize,
+        extra: Attrs,
+    ) -> Result<()> {
         match block {
             Block::Plain(inlines) => self.inlines_with(inlines, depth, &extra)?,
             Block::Para(inlines) if self.plain_paragraphs => {
@@ -264,7 +276,7 @@ impl Html<'_> {
                         blocks.as_slice()
                 {
                     self.push_incremental(!self.incremental);
-                    let result = self.render_block(list, depth, extra);
+                    let result = self.block_at_level(list, depth, extra);
                     self.pop_incremental();
                     return result;
                 }
@@ -370,8 +382,6 @@ impl Html<'_> {
         } else {
             vec![("class".to_owned(), "float".to_owned())]
         };
-        // Unlike a div, Pandoc computes the attributes of a figure before
-        // its content, so their warnings come first.
         attrs.extend(self.attrs(attr));
         attrs.extend(extra);
         let name = if self.html5() { "figure" } else { "div" };
@@ -409,7 +419,6 @@ impl Html<'_> {
     }
 }
 
-/// Returns `true` for a div with the class `section`.
 fn is_section_div(block: &Block) -> bool {
     matches!(block, Block::Div(b) if b.0.has_class("section"))
 }
