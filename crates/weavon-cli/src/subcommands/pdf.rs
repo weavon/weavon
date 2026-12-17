@@ -30,7 +30,7 @@ pub(super) const USAGE: &str = "Usage: weavon pdf info FILE [--expect-sha256 HAS
        weavon pdf reorder FILE LIST
        weavon pdf merge FILE FILE...
        weavon pdf repair FILE
-       weavon pdf forms FILE [--format text|json]
+       weavon pdf forms FILE [--format human|json]
        weavon pdf fill FILE [--set NAME=VALUE]... [--data FILE] [--flatten]
        weavon pdf stamp FILE --text TEXT [--pages LIST] [--position PLACE]
                         [--opacity N] [--size N]

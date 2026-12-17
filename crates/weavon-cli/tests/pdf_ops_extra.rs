@@ -338,6 +338,11 @@ fn forms_lists_each_field_as_text_and_as_json() {
         "The file has no form fields.\n"
     );
     work.fails(&["pdf", "forms", "form.pdf", "--format", "xml"]);
+    work.fails(&["pdf", "forms", "form.pdf", "--format", "sarif"]);
+    assert_eq!(
+        work.ok(&["pdf", "forms", "form.pdf", "--format", "human"]),
+        work.ok(&["pdf", "forms", "form.pdf"])
+    );
     work.fails(&["pdf", "forms", "form.pdf", "-o", "out.pdf"]);
 }
 

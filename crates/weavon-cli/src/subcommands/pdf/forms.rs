@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use weavon::ast::json::{JsonKind, JsonWriter, parse_value};
-use weavon::{Error, Result, byte_source::SliceSource};
+use weavon::{DiagnosticFormat, Error, Result, byte_source::SliceSource};
 use weavon_cos::{CosDoc, FieldKind, FieldValue, FillValue, FormField, list_form_fields};
 
 use super::MAX_BYTES;
@@ -30,9 +30,9 @@ pub(super) fn list(args: &[String]) -> Result<i32> {
     let [file] = flags.files[..] else {
         return Err(usage());
     };
-    let json = match flags.one("--format") {
-        None | Some("text") => false,
-        Some("json") => true,
+    let json = match flags.one("--format").map(DiagnosticFormat::parse) {
+        None | Some(Some(DiagnosticFormat::Human)) => false,
+        Some(Some(DiagnosticFormat::Json)) => true,
         Some(_) => return Err(usage()),
     };
     let source = SliceSource(read(Path::new(file), MAX_BYTES)?);
