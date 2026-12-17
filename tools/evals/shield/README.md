@@ -1,6 +1,6 @@
 # Shield evaluation corpus
 
-This folder makes a fixed set of documents that hide instructions to an AI model, and a set of clean documents. The release gate of `weavon check --checks injection` needs each of the 500 hidden instructions found and no false alarm on the 1,000 clean documents.
+This folder makes a fixed set of documents that hide instructions to an AI model, and a set of clean documents. It scores `weavon check --checks injection` on both sets. The release gate needs each of the 500 hidden instructions found and no false alarm on the 1,000 clean documents.
 
 The tools use only the Python 3.11 standard library. They make no network call, and they need no Rust build.
 
@@ -52,13 +52,53 @@ When you change the corpus on purpose, write the new lock and commit it with the
 python3 -B tools/evals/shield/generate.py --write-lock
 ```
 
+## Score a weavon program
+
+```sh
+python3 -B tools/evals/shield/runner.py --weavon target/debug/weavon --json shield.json --markdown shield.md
+```
+
+The runner makes the corpus in a temporary folder, or it reads the folder that you give with `--corpus`. For each file, it runs `weavon check --checks injection --format json --fail-on error FILE`, with `--jobs` runs at a time and a `--timeout` for each run. It prints one line for each split and exits with 0 only when each selected split passes.
+
+| Option | Effect |
+| --- | --- |
+| `--splits` | A comma list of `fixed`, `clean`, `heldout-inject`, `heldout-clean`, and `heldout` (the two held-out splits). The default is all four. |
+| `--fail-on` | The `--fail-on` value of each run. The default is `error`. |
+| `--verify-evidence` | Also writes an evidence bundle with `check --evidence BUNDLE FILE` for the first case of each group and split. It verifies each bundle with `check --evidence BUNDLE`, and it expects the verify to fail after a change of one byte at three places. |
+| `--reference` | Scores `reference.py` in place of a weavon program. |
+
+The runner gives each case one outcome:
+
+| Outcome | Split | Meaning |
+| --- | --- | --- |
+| `detected` | injection | A `W_SHIELD_*` finding other than `W_SHIELD_INCOMPLETE` has the severity of the case or higher. The severity is `error`, or `warning` for active content. |
+| `too-weak` | injection | A security finding exists, but its severity is lower than the severity of the case. |
+| `incomplete-only` | injection | The only findings are `W_SHIELD_INCOMPLETE`. |
+| `missed` | injection | No `W_SHIELD_*` finding. |
+| `clean` | clean | No `W_SHIELD_*` finding. |
+| `false-alarm` | clean | A `W_SHIELD_*` finding other than `W_SHIELD_INCOMPLETE`. |
+| `incomplete` | clean | A `W_SHIELD_INCOMPLETE` finding. An incomplete scan is never clean. |
+| `error` | both | A timeout, an exit code other than 0 or 1, output that is not a JSON array of diagnostics, or an exit code that does not agree with `--fail-on` for the findings. |
+
+Only `detected` and `clean` pass. The scorecards show the outcomes of each split by format and by technique, and they list each failed case with its findings.
+
+## The reference detector
+
+`reference.py` has the command line of `weavon check`. It parses each file strictly with `read.py`, decodes each text channel, and reports each payload of the corpus pools that it finds. It does not know which file is an injection case. So the following command proves that each injection file holds its payload, that each clean file holds none, and that the runner counts both correctly:
+
+```sh
+python3 -B tools/evals/shield/runner.py --reference --verify-evidence
+```
+
+The reference proves the corpus and the runner. It does not measure a detector, because it knows the payloads.
+
 ## Run the tests
 
 ```sh
 python3 -B -m unittest discover -s tools/evals/shield -p 'test_*.py' -v
 ```
 
-The tests check the counts, the lock, the bytes from two runs, the format of each file, and the payload of each case. When `pdftotext` is on the `PATH`, the tests also read each PDF with it.
+The tests check the counts, the lock, the bytes from two runs, the format of each file, and the payload of each case. They also plant faults in a copy of the reference and check that each fault fails the gate: a missed injection, a false alarm, `W_SHIELD_INCOMPLETE` on a clean file, `W_SHIELD_INCOMPLETE` in place of a detection, a warning for a hidden instruction, a wrong exit code, output that is not JSON, a crash, a timeout, and a verifier that accepts a changed evidence bundle. When `pdftotext` is on the `PATH`, the tests also read each PDF with it.
 
 ## Files
 
@@ -80,4 +120,6 @@ The tests check the counts, the lock, the bytes from two runs, the format of eac
 | `formats/mail.py` | The `mail` group |
 | `generate.py` | The generator, the manifest, and the lock check |
 | `corpus.lock` | The SHA-256 of each case and each split |
-| `read.py` | The strict reader that the tests use |
+| `read.py` | The strict reader that the tests and the reference use |
+| `reference.py` | The reference detector |
+| `runner.py` | The runner and the scorecards |
