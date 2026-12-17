@@ -119,9 +119,8 @@ impl Vault {
         let mut folded_chars = BTreeSet::new();
         let mut files = Vec::new();
         let mut documents = Vec::new();
-        for (number, info) in index.documents().enumerate() {
+        for (number, info) in (0u32..).zip(index.documents()) {
             interrupt.check()?;
-            let number = u32::try_from(number).unwrap_or(u32::MAX);
             let text = info.text();
             let parts = std::iter::once(text.title.as_str())
                 .chain(text.blocks.iter().map(|block| block.text.as_str()));
