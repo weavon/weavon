@@ -41,8 +41,8 @@ mod theme;
 
 use std::collections::HashMap;
 
-use weavon_ast::source::for_each_node;
-use weavon_ast::walk::walk_blocks_mut;
+use weavon_ast::source::{NodeRef, for_each_node};
+use weavon_ast::walk::{query_blocks, walk_blocks_mut};
 use weavon_ast::{Attr, Block, Format, Inline, Pandoc, Target};
 use weavon_core::shared::sha256_hex;
 use weavon_core::{ByteSpan, Context, Diagnostic, FileId, FormatId, MediaItem, Result};
@@ -520,9 +520,13 @@ pub fn expand_diagrams_with_cache(
                     )
                     .with_help("the code block stays as it is");
                     let span = own_span.or_else(|| {
-                        let (span, after) = find_span_from(source?, text, *cursor)?;
-                        *cursor = after;
-                        Some(span)
+                        let source = source?;
+                        find_span_from(source, text, *cursor)
+                            .map(|(span, after)| {
+                                *cursor = after;
+                                span
+                            })
+                            .or_else(|| find_span(source, text))
                     });
                     if let Some(span) = span {
                         diagnostic = diagnostic.with_span(span);
@@ -554,22 +558,46 @@ pub fn expand_diagrams_with_cache(
     }
 }
 
-/// The exact source span of each code block of the document, in document
-/// order.
+/// The exact source span of each code block of the document, in the order
+/// of [`walk_blocks_mut`].
 ///
 /// The span table of the reader has an entry only when the pipeline tracks
 /// source spans. A block without an entry gives `None`, and the caller
-/// searches the source text instead.
+/// searches the source text instead. An empty table gives an empty list.
 fn code_block_spans(doc: &Pandoc, context: &Context) -> Vec<Option<ByteSpan>> {
+    let table = context.span_table();
+    if table.is_empty() {
+        return Vec::new();
+    }
+    // A node path names no short caption and no citation, but the walk
+    // visits their code blocks before the other children of the node.
+    let untracked = |inlines: &Vec<Inline>, spans: &mut Vec<Option<ByteSpan>>| {
+        query_blocks(inlines, |block| {
+            if matches!(block, Block::CodeBlock(_)) {
+                spans.push(None);
+            }
+        });
+    };
     let mut spans = Vec::new();
     for_each_node(&doc.blocks, &mut |path, node| {
-        if matches!(node.as_block(), Some(Block::CodeBlock(_))) {
-            spans.push(
-                context
-                    .span_table()
+        match node {
+            NodeRef::Block(Block::CodeBlock(_)) => spans.push(
+                table
                     .get_or_ancestor(path)
                     .and_then(|span| context.source_map().map_reader_span(span)),
-            );
+            ),
+            NodeRef::Caption(caption) => {
+                if let Some(short) = &caption.short {
+                    untracked(short, &mut spans);
+                }
+            }
+            NodeRef::Inline(Inline::Cite(cite)) => {
+                for citation in &cite.0 {
+                    untracked(&citation.prefix, &mut spans);
+                    untracked(&citation.suffix, &mut spans);
+                }
+            }
+            _ => {}
         }
         true
     });
