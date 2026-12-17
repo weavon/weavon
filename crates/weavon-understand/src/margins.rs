@@ -4,7 +4,7 @@ use weavon_pages::DocumentSummary;
 
 use crate::UnderstandOptions;
 use crate::runs::TextRun;
-use crate::segments::{SEGMENT_GAP_EM, TextLine, split_at_gaps};
+use crate::segments::{SEGMENT_GAP_EM, TextLine, needs_space, split_at_gaps};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Band {
@@ -72,10 +72,14 @@ pub(crate) fn split<'p>(
 }
 
 fn joined(runs: &[TextRun<'_>]) -> String {
-    runs.iter()
-        .map(|run| run.text)
-        .collect::<Vec<_>>()
-        .join(" ")
+    let mut text = String::new();
+    for (index, run) in runs.iter().enumerate() {
+        if index > 0 && needs_space(&runs[index - 1], run) {
+            text.push(' ');
+        }
+        text.push_str(run.text);
+    }
+    text
 }
 
 fn beside_body(piece: &[TextRun<'_>], body: &[TextRun<'_>]) -> bool {
