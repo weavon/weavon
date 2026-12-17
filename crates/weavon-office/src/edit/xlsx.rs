@@ -13,6 +13,7 @@ use super::types::{
 use crate::xlsx::read_without_tables;
 
 mod book;
+mod cell_text;
 pub(crate) mod chart;
 mod rows;
 mod sheet;
@@ -160,10 +161,20 @@ fn apply(bytes: &[u8], edit: &XlsxEdit, options: &EditOptions) -> EditResult<Edi
                 check_cells(output, limits, &[written])
             });
         }
-        XlsxEdit::ReplaceText { .. } => {
-            return Err(super::types::unsupported(
-                "A text replace in a cell is not available",
-            ));
+        XlsxEdit::ReplaceText {
+            target,
+            find,
+            replace,
+            all,
+        } => {
+            let (sheet, area) = resolve(&session, &book, target)?;
+            let sheet = sheet.clone();
+            let located = session.locator(area.part(&sheet.name)?)?;
+            let written = cell_text::apply(&mut session, &book, &sheet, area, find, replace, *all)
+                .map_err(|error| error.at(located))?;
+            return session.finish(read_without_tables, bytes, |output, limits| {
+                check_cells(output, limits, &[written])
+            });
         }
         XlsxEdit::InsertRows { sheet, at, count } => (
             sheet,
@@ -385,12 +396,18 @@ fn table_headers(parts: &mut Parts<'_>, path: &str) -> EditResult<Vec<Area>> {
 
 fn check_cells(output: &[u8], limits: &weavon_core::Limits, written: &[Written]) -> EditResult<()> {
     let mut parts = Parts::open(output, limits)?;
+    let mut strings = None;
     for sheet in written {
         let part = parts.xml(&sheet.path)?;
         let tree = part.tree();
         let grid = Grid::read(&tree)?;
         for change in &sheet.cells {
-            if show(&tree, grid.cell(change.cell), &[])? != change.after {
+            let node = grid.cell(change.cell);
+            if strings.is_none() && node.is_some_and(|node| tree.attr(node, "t") == Some("s")) {
+                let book = Book::open(&mut parts)?;
+                strings = Some(book.strings(&mut parts)?);
+            }
+            if show(&tree, node, strings.as_deref().unwrap_or_default())? != change.after {
                 return Err(verify_failed(format!(
                     "The cell {} of {} does not show the written value",
                     change.cell, sheet.path

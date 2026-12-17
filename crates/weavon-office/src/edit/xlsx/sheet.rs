@@ -331,6 +331,13 @@ pub(super) fn formula_text(formula: &str) -> EditResult<&str> {
     Ok(formula)
 }
 
+/// Tells whether the text of a `t` element needs `xml:space="preserve"` to
+/// keep its spaces and line breaks.
+pub(super) fn preserve(text: &str) -> bool {
+    let edge = |ch: char| matches!(ch, ' ' | '\t' | '\n' | '\r');
+    text.starts_with(edge) || text.ends_with(edge) || text.contains('\n')
+}
+
 pub(super) fn check_cell_text(text: &str) -> EditResult<()> {
     markup::check_text(text)?;
     if text.chars().count() > MAX_TEXT_CHARS {
@@ -351,9 +358,7 @@ fn content(
         CellValue::Empty => (None, String::new()),
         CellValue::Text(text) => {
             check_cell_text(text)?;
-            let edge = |ch: char| matches!(ch, ' ' | '\t' | '\n' | '\r');
-            let preserve = text.starts_with(edge) || text.ends_with(edge) || text.contains('\n');
-            let space = if preserve {
+            let space = if preserve(text) {
                 r#" xml:space="preserve""#
             } else {
                 ""

@@ -130,7 +130,21 @@ fn run(op: &Op, params: &Value, input: &Path) -> Result<Vec<u8>, Failure> {
                 "the engine has no {kind:?} chart of the cells of a sheet"
             ));
         }
-        Op::PptxInsertSlide | Op::XlsxReplace => {
+        Op::XlsxReplace => {
+            let cell = param(params, "cell")?;
+            let target = cells(param(params, "sheet")?, cell, cell)?;
+            edit_xlsx(
+                &bytes,
+                &XlsxEdit::ReplaceText {
+                    target,
+                    find: param(params, "old")?.to_owned(),
+                    replace: param(params, "new")?.to_owned(),
+                    all: false,
+                },
+                &options,
+            )
+        }
+        Op::PptxInsertSlide => {
             return Err("the engine has no operation for this case".to_owned());
         }
     };
