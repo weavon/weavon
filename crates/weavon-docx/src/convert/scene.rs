@@ -1,12 +1,16 @@
+mod list;
 mod props;
 mod table;
 
 use weavon_scene::tree::{PandocCell, Slot, TreePath};
 use weavon_scene::{
-    Attach, BreakKind, DocSettings, Family, FieldKind, FontFace, HeaderSet, Length, NonEmpty,
-    ParaId, ParaPiece, Paragraph, Run, RunFormat, RunFormatId, RunKind, SceneBuilder, SceneDoc,
-    SceneError, Section, SectionKind, StoryId, TableId, TrackChanges as SourceChanges,
+    Attach, BreakKind, DocSettings, Family, FieldKind, FontFace, HeaderSet, Length, LevelDef,
+    ListDef, ListId, ListInstance, ListLevel, ListMark, ListRef, NonEmpty, ParaId, ParaPiece,
+    Paragraph, Run, RunFormat, RunFormatId, RunKind, SceneBuilder, SceneDoc, SceneError, Section,
+    SectionKind, StoryId, TableId, TrackChanges as SourceChanges,
 };
+
+use self::list::Lists;
 
 use self::props::{
     HeaderKind, ParaProps, RunProps, SectionProps, StyleTable, ThemeFonts, on, twips,
@@ -36,6 +40,9 @@ pub(super) struct SceneFill {
     b: SceneBuilder,
     styles: StyleTable,
     theme: ThemeFonts,
+    lists: Lists,
+    /// The scene list of each `w:numId`, or `None` when the builder refused it.
+    list_ids: HashMap<String, Option<ListId>>,
     items: Vec<Option<SourceItem>>,
     keeps_inserted_runs: bool,
     keeps_deleted_runs: bool,
@@ -64,6 +71,7 @@ impl SceneFill {
         };
         let styles = StyleTable::read(part("/styles").as_ref());
         let theme = ThemeFonts::read(part("/theme").as_ref());
+        let lists = Lists::read(part("/numbering").as_ref());
         let settings = part("/settings");
         let mut fill = Self {
             b: SceneBuilder::new(
@@ -73,6 +81,8 @@ impl SceneFill {
             ),
             styles,
             theme,
+            lists,
+            list_ids: HashMap::new(),
             items: Vec::new(),
             keeps_inserted_runs: track_changes != TrackChanges::RejectChanges,
             keeps_deleted_runs: track_changes != TrackChanges::AcceptChanges,
@@ -295,11 +305,16 @@ impl SceneFill {
             .and_then(|style| style.attr_w(ns.w_uri, "val"));
         let style = self.styles.para_style(pstyle).map(str::to_owned);
         let (style_para, style_run) = style.map(|id| self.styles.resolve(&id)).unwrap_or_default();
+        let direct = ppr.map(|ppr| ParaProps::read(ns, ppr)).unwrap_or_default();
         let mut para_props = self.styles.para.clone();
         para_props.over(&style_para);
-        if let Some(ppr) = ppr {
-            para_props.over(&ParaProps::read(ns, ppr));
+        let list = para_props
+            .list(&direct)
+            .and_then(|(num, level)| self.list_mark(&num, level));
+        if let Some((level, _)) = &list {
+            para_props.over(level);
         }
+        para_props.over(&direct);
         let mut base = self.styles.run.clone();
         base.over(&style_run);
         let mut mark = base.clone();
@@ -318,6 +333,7 @@ impl SceneFill {
         let count = u32::try_from(runs.len()).ok()?;
         let mut para = Paragraph::new(format, mark);
         para.runs = runs;
+        para.list = list.map(|(_, mark)| mark);
         match self.b.para(story, para) {
             Ok(para) => Some(SourcePara { para, runs: count }),
             Err(_) => {
@@ -325,6 +341,53 @@ impl SceneFill {
                 None
             }
         }
+    }
+
+    /// Counts the next paragraph of the list `num` at `level`. Returns the
+    /// properties of the level and the label of the paragraph.
+    fn list_mark(&mut self, num: &str, level: u8) -> Option<(ParaProps, ListMark)> {
+        let list = self.list_id(num)?;
+        let at = ListLevel::new(level)?;
+        let props = self
+            .lists
+            .levels(num)?
+            .0
+            .get(usize::from(level))?
+            .para
+            .clone();
+        let text = self.lists.label(num, usize::from(level), &self.theme)?;
+        Some((props, ListMark::new(ListRef::new(list, at), text.into())))
+    }
+
+    /// The scene list of `num`. The first call adds its definition.
+    fn list_id(&mut self, num: &str) -> Option<ListId> {
+        if let Some(id) = self.list_ids.get(num) {
+            return *id;
+        }
+        let (levels, starts) = self.lists.levels(num)?;
+        let levels = levels.to_vec();
+        let mut defs = Vec::with_capacity(levels.len());
+        for level in levels {
+            let para = self.b.para_format(level.para.format());
+            let (Ok(para), Some(run)) = (para, self.run_format(&level.run)) else {
+                self.failed = true;
+                return None;
+            };
+            let mut def = LevelDef::new(level.pattern.into(), run, para);
+            (def.start, def.number_format) = (level.start, level.format);
+            (def.suffix, def.legal) = (level.suffix, level.legal);
+            defs.push(def);
+        }
+        let levels = defs.try_into().ok()?;
+        let id = self.b.list_def(ListDef::new(levels)).and_then(|def| {
+            let mut list = ListInstance::new(def);
+            list.start_overrides = starts;
+            self.b.list(list)
+        });
+        self.failed |= id.is_err();
+        let id = id.ok();
+        self.list_ids.insert(num.to_owned(), id);
+        id
     }
 
     fn format(&mut self, props: &RunProps) -> std::result::Result<RunFormat, SceneError> {

@@ -68,7 +68,7 @@ use super::pdf::{
     push_rect, push_u64, text_string,
 };
 use super::presets::PdfFallbackMode;
-use super::source::{BlockFormat, Edge, SourceLayout};
+use super::source::{BlockFormat, Edge, Label, SourceLayout};
 use super::tags::{Mark, StructTree, Tagger};
 use super::{DocInfo, MAX_EMBEDDED_MAX_PAGES};
 

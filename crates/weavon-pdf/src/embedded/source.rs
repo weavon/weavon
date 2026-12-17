@@ -5,8 +5,9 @@ use weavon_ast::{Block, Pandoc, Table};
 use weavon_scene::tree::{NodeRef, PandocCell, TreeNode, table_shape};
 use weavon_scene::{
     Align as SourceAlign, Attach, Border, BreakKind, ColorRef, Columns, Content, FieldKind,
-    HeaderSet, Indent, Length, LineSpacing, NodeIx, ParaFormat, Paragraph, PtabAlign, Run, RunKind,
-    SceneDoc, SectionId, SectionKind, SectionStart, SignedLength, Space, StoryId, WordSection,
+    HeaderSet, Indent, LabelSuffix, Length, LineSpacing, NodeIx, ParaFormat, Paragraph, PtabAlign,
+    Run, RunKind, SceneDoc, SectionId, SectionKind, SectionStart, SignedLength, Space, StoryId,
+    WordSection,
 };
 
 use weavon_core::Context;
@@ -52,6 +53,9 @@ fn line_factor(font: Option<&str>) -> f64 {
 
 /// The largest font size of Word, 1,638 points.
 const MAX_SIZE: f64 = 1638.0;
+
+/// The distance between the default tab stops of Word, 720 twips.
+const WORD_TAB: f64 = 36.0;
 
 /// The space of HTML auto spacing (`w:beforeAutospacing` and
 /// `w:afterAutospacing`), 14 points.
@@ -308,6 +312,13 @@ enum Source {
     Table(SourceTable),
 }
 
+/// The label of a Word list paragraph and what follows it.
+#[derive(Debug)]
+pub(super) struct Label {
+    pub(super) text: String,
+    pub(super) suffix: LabelSuffix,
+}
+
 /// The Word source of a tree block and what comes before it in Word.
 #[derive(Debug)]
 struct Entry {
@@ -316,11 +327,14 @@ struct Entry {
     lead: f64,
     break_before: bool,
     source: Source,
+    label: Option<Label>,
 }
 
 #[derive(Debug, Default)]
 pub(super) struct SourceLayout {
     pub(super) page: Option<FirstSectionPage>,
+    /// The distance between the default tab stops, in points.
+    pub(super) tab: f64,
     first_para: Option<BlockFormat>,
     entries: HashMap<usize, Entry>,
     /// The page margin boxes with the text of the Word header and footer.
@@ -365,6 +379,7 @@ impl SourceLayout {
             if walk.enter(scene, placed.at.sections.first) {
                 (lead, break_before) = (0.0, true);
             }
+            let mut label = None;
             let source = match (block, source) {
                 (Block::Table(tree), Some(source)) => {
                     SourceTable::new(scene, source, tree).map(Source::Table)
@@ -373,7 +388,9 @@ impl SourceLayout {
                     .and_then(|source| scene.node(source).attach.as_ref())
                     .and_then(|attach| scene.attach_paras(attach).next())
                     .map(|para| {
-                        let (format, page) = block_format(scene, scene.para(para));
+                        let para = scene.para(para);
+                        label = list_label(scene, para);
+                        let (format, page) = block_format(scene, para);
                         break_before |= page;
                         if first_para.is_none() && matches!(block, Block::Para(_) | Block::Plain(_))
                         {
@@ -387,12 +404,16 @@ impl SourceLayout {
                     lead,
                     break_before,
                     source,
+                    label,
                 };
                 entries.insert(key(block), entry);
             }
         }
         Self {
             page: page(scene),
+            tab: Some(points(scene.settings().default_tab))
+                .filter(|tab| *tab > 0.0)
+                .unwrap_or(WORD_TAB),
             first_para,
             entries,
             running: running(scene),
@@ -411,6 +432,10 @@ impl SourceLayout {
             Source::Table(table) => Some(table),
             Source::Block(_) => None,
         }
+    }
+
+    pub(super) fn label(&self, block: &Block) -> Option<&Label> {
+        self.entries.get(&key(block))?.label.as_ref()
     }
 
     /// The height of the empty Word paragraphs before `block`, in points.
@@ -499,14 +524,16 @@ fn blank(scene: &SceneDoc, para: &Paragraph) -> Option<Blank> {
     ))
 }
 
-/// The node is at the top level, or only in block quotes and divs. The
-/// reader makes a block quote of an indented Word paragraph.
+/// The node is at the top level, or only in block quotes, divs and lists.
+/// The reader makes a block quote of an indented Word paragraph.
 fn in_flow(nodes: &[TreeNode<'_>], node: &TreeNode<'_>) -> bool {
     let mut parent = node.parent;
     while let Some(up) = parent.and_then(|at| nodes.get(at as usize)) {
         if !matches!(
             up.node,
-            NodeRef::Block(Block::BlockQuote(_) | Block::Div(_))
+            NodeRef::Block(
+                Block::BlockQuote(_) | Block::Div(_) | Block::BulletList(_) | Block::OrderedList(_)
+            )
         ) {
             return false;
         }
@@ -531,6 +558,16 @@ fn body_items(scene: &SceneDoc, source: NodeIx) -> Option<(usize, usize)> {
     let first = place(paras.next()?)?;
     let last = paras.last().map_or(Some(first), place)?;
     Some((first, last))
+}
+
+fn list_label(scene: &SceneDoc, para: &Paragraph) -> Option<Label> {
+    let mark = para.list.as_ref()?;
+    let def = scene.list_def(scene.list(mark.list.list).def);
+    let level = def.levels.get(usize::from(mark.list.level.get()))?;
+    Some(Label {
+        text: mark.text.to_string(),
+        suffix: level.suffix,
+    })
 }
 
 fn key(block: &Block) -> usize {

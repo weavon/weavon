@@ -32,6 +32,9 @@ pub(super) struct ParaProps {
     outline_level: Option<Option<OutlineLevel>>,
     borders: Sides,
     shading: Option<Option<Shading>>,
+    /// The `w:numId` and the `w:ilvl` of `w:numPr`.
+    num: Option<String>,
+    level: Option<u8>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -107,9 +110,18 @@ impl ParaProps {
             page_break_before,
             widow_control,
             outline_level,
-            shading
+            shading,
+            num,
+            level
         );
         table::over_sides(&mut self.borders, &top.borders);
+    }
+
+    /// The list and the level of a paragraph with these properties under
+    /// its direct properties `direct`.
+    pub(super) fn list(&self, direct: &Self) -> Option<(String, u8)> {
+        let num = direct.num.as_ref().or(self.num.as_ref())?;
+        Some((num.clone(), direct.level.or(self.level).unwrap_or(0)))
     }
 
     pub(super) fn format(&self) -> ParaFormat {
@@ -168,6 +180,11 @@ impl ParaProps {
                 }
                 "jc" => p.align = w("val").map(align),
                 "pBdr" => p.borders = table::sides(ns, child),
+                "numPr" => {
+                    let val = |name| ns.w_attr_val(ns.w_child(child, name)?);
+                    p.num = val("numId").map(|num| num.trim().to_owned());
+                    p.level = val("ilvl").and_then(|level| level.trim().parse().ok());
+                }
                 "shd" => p.shading = Some(table::shading(ns, child)),
                 "contextualSpacing" => p.contextual_spacing = Some(on(ns, child)),
                 "bidi" => p.rtl = Some(on(ns, child)),

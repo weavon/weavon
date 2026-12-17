@@ -1,3 +1,5 @@
+use weavon_scene::LabelSuffix;
+
 use super::*;
 
 pub(super) fn indent(x: f64, w: f64, by: f64) -> (f64, f64) {
@@ -120,12 +122,18 @@ impl<'d> Layout<'d, '_> {
             })
             .fold(0.0, f64::max);
         let gutter = (widest + 8.0).max(18.0);
-        let stacked_marker = w - gutter < MIN_LIST_BODY_WIDTH;
+        // A Word list item draws at its own indent, which counts from the
+        // margin, so the list adds no gutter.
+        let word = items
+            .iter()
+            .filter_map(|item| item.first())
+            .any(|first| self.s.source.block(first).is_some());
+        let stacked_marker = !word && w - gutter < MIN_LIST_BODY_WIDTH;
         let list_dir = self
             .effective_dir()
             .unwrap_or_else(|| list_blocks_direction(items));
         let rtl_list = list_dir == Direction::Rtl;
-        let (cx, cw) = if stacked_marker {
+        let (cx, cw) = if stacked_marker || word {
             (x, w)
         } else if rtl_list {
             (x, w - gutter)
@@ -135,7 +143,9 @@ impl<'d> Layout<'d, '_> {
         let tight = items
             .iter()
             .all(|item| !matches!(item.first(), Some(Block::Para(_))));
-        let item_gap = if tight {
+        let item_gap = if word {
+            0.0
+        } else if tight {
             self.s.font_size * 0.25
         } else {
             self.para_gap()
@@ -203,6 +213,25 @@ impl<'d> Layout<'d, '_> {
                 });
                 self.place_marker()?;
                 self.y -= self.body_lh();
+            } else if let ListBody::Blocks([first, ..]) = body
+                && let Some(format) = self.s.source.block(first).copied()
+            {
+                let style = self.para_style(format.size, Some(format));
+                let kind = match (self.s.source.label(first), marker) {
+                    (Some(label), MarkerKind::Text(_)) => MarkerKind::Text(label.text.clone()),
+                    (_, marker) => marker,
+                };
+                let (_, _, text_x, _) = format.frame(x, w);
+                self.marker = Some(Marker {
+                    kind,
+                    style: self.ts.intern(&style)?,
+                    pos: MarkerPos::LeftAligned {
+                        x: text_x + format.first_line,
+                        max_w: w,
+                    },
+                    elem: lbl_elem,
+                    dir: list_dir,
+                });
             } else {
                 self.marker = Some(Marker {
                     kind: marker,
@@ -252,9 +281,32 @@ impl<'d> Layout<'d, '_> {
         }
         self.tags.end();
         self.list_depth -= 1;
-        let gap = self.para_gap();
-        self.gap(gap);
+        if !word {
+            let gap = self.para_gap();
+            self.gap(gap);
+        }
         Ok(())
+    }
+
+    /// The indent of the first line of a Word list paragraph after its
+    /// label, from the indent of the paragraph. A tab after the label goes
+    /// to the indent when the label ends before it, else to the next default
+    /// tab stop.
+    pub(super) fn label_indent(
+        &mut self,
+        format: &BlockFormat,
+        label: &Label,
+        style: &RunStyle,
+    ) -> Result<f64> {
+        let id = self.ts.intern(style)?;
+        let end = format.first_line + self.ts.measure(&label.text, id);
+        let tab = self.s.source.tab;
+        Ok(match label.suffix {
+            LabelSuffix::Space => end + self.ts.measure(" ", id),
+            LabelSuffix::Nothing => end,
+            _ if end < 0.0 => 0.0,
+            _ => (((format.start + end) / tab).floor() + 1.0) * tab - format.start,
+        })
     }
 
     pub(super) fn task_first_block(
