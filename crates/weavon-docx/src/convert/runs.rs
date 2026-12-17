@@ -319,7 +319,11 @@ impl<'a, 'b> Converter<'a, 'b> {
             .and_then(|cb| cb.elements().find(|&c| ns.is_w14(c, "checked")))
             .and_then(|ch| ch.attr_local("val"));
         if let Some(val) = checkbox {
-            let sym = if val == "1" { "\u{2612}" } else { "\u{2610}" };
+            let sym = if matches!(val, "1" | "true") {
+                "\u{2612}"
+            } else {
+                "\u{2610}"
+            };
             let t_start = self.run_text_buf.len();
             self.run_text_buf.push_str(sym);
             let t_end = self.run_text_buf.len();
@@ -488,6 +492,11 @@ impl<'a, 'b> Converter<'a, 'b> {
                 }
             }
             KnownTag::Tab => {
+                push_run_atom(&mut self.run_atoms, out, props, RunAtom::Tab);
+            }
+            KnownTag::Other
+                if child.local() == "ptab" && self.context.compat_mode().is_native() =>
+            {
                 push_run_atom(&mut self.run_atoms, out, props, RunAtom::Tab);
             }
             KnownTag::Br | KnownTag::Cr => {

@@ -494,6 +494,7 @@ fn recorded_spans_give_lines_and_columns_after_multibyte_text() {
     assert_eq!((range.end.line, range.end.col), (3, 7));
 }
 
+#[cfg(feature = "format-html")]
 #[test]
 fn w002_help_is_format_aware_for_html_and_w003_flags_generic_link_text() {
     let html = "<p><img src=\"pic.png\"></p>\n";
@@ -603,4 +604,31 @@ See @sec:intro, @tbl:metrics, @eq:energy, [ordering](#memory-ordering), and @sec
     let (resolved, _) = lint(ch1, &opts);
     assert_eq!(codes(&resolved), ["W008"]);
     assert!(resolved[0].message.contains("@sec:nonexistent"));
+}
+
+#[test]
+fn findings_on_one_long_line_get_the_columns_of_their_characters() {
+    const IMAGES: u32 = 29_500;
+    let (lead, image) = ("é ", "![](ü.png)");
+    let part = format!("{lead}{image} ");
+    let text = part.repeat(IMAGES as usize);
+    let mut context = native(&[]);
+    context.set_track_source_spans(true);
+    let doc = read(&text, &mut context);
+    let diagnostics = lint_document(&doc, Some(&text), &LintOptions::default(), &mut context);
+    assert_eq!(diagnostics.len(), IMAGES as usize);
+    let sources = context.source_map();
+    let columns = |diagnostic: &Diagnostic| {
+        let range = sources.lookup_range(diagnostic.primary.unwrap()).unwrap();
+        (range.start, range.end)
+    };
+    let forward: Vec<_> = diagnostics.iter().map(columns).collect();
+    let backward: Vec<_> = diagnostics.iter().rev().map(columns).collect();
+    assert!(forward.iter().eq(backward.iter().rev()));
+    let chars = |text: &str| u32::try_from(text.chars().count()).unwrap();
+    let at = |col| weavon_core::LineCol { line: 1, col };
+    for (index, columns) in (0..).zip(forward) {
+        let col = chars(&part) * index + chars(lead) + 1;
+        assert_eq!(columns, (at(col), at(col + chars(image))), "image {index}");
+    }
 }

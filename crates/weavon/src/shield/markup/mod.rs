@@ -1,11 +1,14 @@
 pub(crate) mod css;
 pub(crate) mod html;
 mod latex;
-mod markdown;
+pub(crate) mod markdown;
 mod rtf;
 
+use weavon_core::shared::{named_entity, numeric_entity};
+
 use super::rules::{self, Rule};
-use super::{ShieldSeverity, Sink, Site};
+use super::stages::Stage;
+use super::{ShieldSeverity, Sink, Site, windows_1252};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TextKind {
@@ -107,38 +110,77 @@ pub(crate) fn sniff(text: &str) -> TextKind {
     TextKind::Markdown
 }
 
+pub(crate) type TextScan = fn(&mut Sink<'_>, &str, TextKind, &Site);
+
+#[derive(Clone, Copy)]
+pub(crate) struct Html {
+    pub(crate) document: fn(&mut Sink<'_>, &str, html::Mode, &Site),
+    #[cfg(any(feature = "format-html", feature = "format-office"))]
+    pub(crate) scan: fn(&mut Sink<'_>, &str, html::Mode, &css::Sheet, &Site),
+    #[cfg(any(feature = "format-html", feature = "format-office"))]
+    pub(crate) style: fn(&mut css::Sheet, &str),
+}
+
+impl Html {
+    pub(crate) const STAGE: Html = Html {
+        document: |sink, text, mode, base| {
+            html::scan(sink, text, mode, &css::Sheet::default(), base);
+        },
+        #[cfg(any(feature = "format-html", feature = "format-office"))]
+        scan: html::scan,
+        #[cfg(any(feature = "format-html", feature = "format-office"))]
+        style: css::Sheet::add,
+    };
+}
+
 pub(crate) fn scan(sink: &mut Sink<'_>, text: &str, kind: TextKind, base: &Site) {
     sink.unicode(base, text);
     match kind {
-        TextKind::Html => html::scan(sink, text, html::Mode::Html, &css::Sheet::default(), base),
-        TextKind::Markdown => markdown::scan(sink, text, base),
-        TextKind::Latex => latex::scan(sink, text, base),
-        TextKind::Rtf => rtf::scan(sink, text, base),
-        TextKind::Rst => {
-            light_links(sink, base, text, kind);
-            let comments = rst_comments(text);
-            hidden_ranges(sink, base, text, &rules::MARKUP_COMMENT, &comments);
-            visible_paragraphs(sink, base, &mask(text, &comments));
-        }
-        TextKind::Asciidoc => {
-            light_links(sink, base, text, kind);
-            let comments = asciidoc_comments(text);
-            hidden_ranges(sink, base, text, &rules::MARKUP_COMMENT, &comments);
-            visible_paragraphs(sink, base, &mask(text, &comments));
-        }
-        TextKind::Org => {
-            light_links(sink, base, text, kind);
-            let comments = org_comments(text);
-            hidden_ranges(sink, base, text, &rules::MARKUP_COMMENT, &comments);
-            visible_paragraphs(sink, base, &mask(text, &comments));
-        }
+        TextKind::Html => match sink.stages.markup_html_css {
+            Some(html) => (html.document)(sink, text, html::Mode::Html, base),
+            None => sink.missing(Stage::MarkupHtmlCss, base),
+        },
+        TextKind::Latex | TextKind::Rtf => match sink.stages.markup_latex_rtf {
+            Some(scan) => scan(sink, text, kind, base),
+            None => sink.missing(Stage::MarkupLatexRtf, base),
+        },
         TextKind::Plain => visible_paragraphs(sink, base, text),
+        TextKind::Markdown => match sink.stages.markup_markdown {
+            Some(scan) => scan(sink, text, base),
+            None => sink.missing(Stage::MarkupMarkdown, base),
+        },
+        TextKind::Rst | TextKind::Asciidoc | TextKind::Org => match sink.stages.markup_basic {
+            Some(scan) => scan(sink, text, kind, base),
+            None => sink.missing(Stage::MarkupBasic, base),
+        },
     }
     role_tokens_hidden_by_markup(sink, base, text);
 }
 
+pub(crate) fn basic(sink: &mut Sink<'_>, text: &str, kind: TextKind, base: &Site) {
+    let comments = match kind {
+        TextKind::Rst => rst_comments,
+        TextKind::Asciidoc => asciidoc_comments,
+        TextKind::Org => org_comments,
+        TextKind::Markdown | TextKind::Plain | TextKind::Html | TextKind::Latex | TextKind::Rtf => {
+            return visible_paragraphs(sink, base, text);
+        }
+    };
+    light_links(sink, base, text, kind);
+    let comments = comments(text);
+    hidden_ranges(sink, base, text, rules::MARKUP_COMMENT, &comments);
+    visible_paragraphs(sink, base, &mask(text, &comments));
+}
+
+pub(crate) fn latex_rtf(sink: &mut Sink<'_>, text: &str, kind: TextKind, base: &Site) {
+    match kind {
+        TextKind::Rtf => rtf::scan(sink, text, base),
+        _ => latex::scan(sink, text, base),
+    }
+}
+
 fn role_tokens_hidden_by_markup(sink: &mut Sink<'_>, base: &Site, text: &str) {
-    if !sink.found(&rules::ROLE_OVERRIDE) {
+    if !sink.found(rules::ROLE_OVERRIDE) {
         sink.code_text(base, text);
     }
 }
@@ -169,7 +211,7 @@ pub(crate) fn hidden_ranges(
     sink: &mut Sink<'_>,
     base: &Site,
     text: &str,
-    rule: &'static Rule,
+    rule: Rule,
     ranges: &[(usize, usize)],
 ) {
     for &(start, end) in ranges {
@@ -206,6 +248,30 @@ pub(crate) fn visible_paragraphs(sink: &mut Sink<'_>, base: &Site, text: &str) {
     }
     if let Some(paragraph_start) = start {
         send_paragraph(sink, base, text, paragraph_start, end);
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct VisibleBlock {
+    start: Option<usize>,
+    end: usize,
+    text: String,
+}
+
+impl VisibleBlock {
+    pub(crate) fn push(&mut self, start: usize, end: usize, text: &str) {
+        self.start.get_or_insert(start);
+        self.end = end;
+        self.text.push_str(text);
+    }
+
+    pub(crate) fn flush(&mut self, sink: &mut Sink<'_>, base: &Site) {
+        let block = std::mem::take(self);
+        if let Some(start) = block.start
+            && block.text.chars().any(char::is_alphanumeric)
+        {
+            sink.visible_text(&base.sub(start, block.end), &block.text);
+        }
     }
 }
 
@@ -339,6 +405,14 @@ fn org_comments(text: &str) -> Vec<(usize, usize)> {
     ranges
 }
 
+pub(crate) fn hidden_entities(sink: &mut Sink<'_>, rule: Rule, site: &Site, raw: &str) {
+    let decoded = decode_entities(raw);
+    if decoded != raw {
+        sink.unicode_decoded(site, &decoded);
+    }
+    sink.hidden_text(rule, site, &decoded);
+}
+
 pub(crate) fn decode_entities(raw: &str) -> String {
     if !raw.contains('&') {
         return raw.to_owned();
@@ -348,11 +422,8 @@ pub(crate) fn decode_entities(raw: &str) -> String {
     while let Some(amp) = rest.find('&') {
         out.push_str(rest.get(..amp).unwrap_or(""));
         let after = rest.get(amp + 1..).unwrap_or("");
-        match reference(after) {
-            Some((c, used)) => {
-                out.push(c);
-                rest = after.get(used..).unwrap_or("");
-            }
+        match reference(after, &mut out) {
+            Some(used) => rest = after.get(used..).unwrap_or(""),
             None => {
                 out.push('&');
                 rest = after;
@@ -363,138 +434,43 @@ pub(crate) fn decode_entities(raw: &str) -> String {
     out
 }
 
-const LEGACY: &[&str] = &[
-    "amp", "lt", "gt", "quot", "nbsp", "shy", "copy", "reg", "laquo", "raquo", "pound", "yen",
-    "sect", "deg", "middot", "times",
-];
-
 const MAX_NAME: usize = 32;
 
-fn reference(text: &str) -> Option<(char, usize)> {
+// A name without `;` is a reference only when it is a legacy name and no `=`
+// follows it, as in an attribute value (HTML Living Standard, named character
+// reference state).
+fn reference(text: &str, out: &mut String) -> Option<usize> {
     let bytes = text.as_bytes();
     if let Some(number) = text.strip_prefix('#') {
-        let (radix, digits_start) = match number.as_bytes().first() {
-            Some(b'x' | b'X') => (16, 2),
-            _ => (10, 1),
-        };
+        let hex = matches!(number.as_bytes().first(), Some(b'x' | b'X'));
+        let (radix, digits_start) = if hex { (16, 2) } else { (10, 1) };
         let digits = text
             .get(digits_start..)?
             .chars()
             .take_while(|c| c.is_digit(radix))
             .count();
-        if digits == 0 {
-            return None;
-        }
         let end = digits_start + digits;
-        let value = text
-            .get(digits_start..end)?
-            .chars()
-            .filter_map(|c| c.to_digit(radix))
-            .fold(0u32, |value, digit| {
-                value.saturating_mul(radix).saturating_add(digit)
-            });
-        let used = end + usize::from(bytes.get(end) == Some(&b';'));
-        return Some((code_point(value), used));
+        let c = numeric_entity(text.get(digits_start..end)?, hex)?;
+        out.push(
+            u8::try_from(c)
+                .ok()
+                .filter(|byte| (0x80..=0x9F).contains(byte))
+                .map_or(c, windows_1252),
+        );
+        return Some(end + usize::from(bytes.get(end) == Some(&b';')));
     }
     let len = bytes
         .iter()
         .take(MAX_NAME)
         .take_while(|b| b.is_ascii_alphanumeric())
         .count();
-    let name = text.get(..len)?;
-    match bytes.get(len) {
-        Some(b';') => named(name).map(|c| (c, len + 1)),
-        Some(b'=') => None,
-        _ if LEGACY.contains(&name) => named(name).map(|c| (c, len)),
-        _ => None,
-    }
-}
-
-fn code_point(value: u32) -> char {
-    match value {
-        0 => char::REPLACEMENT_CHARACTER,
-        0x80..=0x9F => {
-            u8::try_from(value).map_or(char::REPLACEMENT_CHARACTER, crate::shield::windows_1252)
-        }
-        _ => char::from_u32(value).unwrap_or(char::REPLACEMENT_CHARACTER),
-    }
-}
-
-fn named(name: &str) -> Option<char> {
-    let c = match name {
-        "amp" => '&',
-        "lt" => '<',
-        "gt" => '>',
-        "quot" => '"',
-        "apos" => '\'',
-        "nbsp" => '\u{A0}',
-        "shy" => '\u{AD}',
-        "zwj" => '\u{200D}',
-        "zwnj" => '\u{200C}',
-        "lrm" => '\u{200E}',
-        "rlm" => '\u{200F}',
-        "copy" => '©',
-        "reg" => '®',
-        "trade" => '™',
-        "hellip" => '…',
-        "mdash" => '\u{2014}',
-        "ndash" => '\u{2013}',
-        "lsquo" => '‘',
-        "rsquo" => '’',
-        "ldquo" => '“',
-        "rdquo" => '”',
-        "laquo" => '«',
-        "raquo" => '»',
-        "euro" => '€',
-        "pound" => '£',
-        "yen" => '¥',
-        "sect" => '§',
-        "deg" => '°',
-        "middot" => '·',
-        "bull" => '•',
-        "times" => '×',
-        "colon" => ':',
-        "semi" => ';',
-        "comma" => ',',
-        "period" => '.',
-        "sol" => '/',
-        "bsol" => '\\',
-        "lpar" => '(',
-        "rpar" => ')',
-        "lsqb" | "lbrack" => '[',
-        "rsqb" | "rbrack" => ']',
-        "lcub" | "lbrace" => '{',
-        "rcub" | "rbrace" => '}',
-        "excl" => '!',
-        "quest" => '?',
-        "num" => '#',
-        "percnt" => '%',
-        "equals" => '=',
-        "plus" => '+',
-        "ast" | "midast" => '*',
-        "commat" => '@',
-        "dollar" => '$',
-        "lowbar" | "UnderBar" => '_',
-        "grave" | "DiacriticalGrave" => '`',
-        "Hat" => '^',
-        "verbar" | "vert" | "VerticalLine" => '|',
-        "Tab" => '\t',
-        "NewLine" => '\n',
-        "ensp" => '\u{2002}',
-        "emsp" => '\u{2003}',
-        "thinsp" => '\u{2009}',
-        "ZeroWidthSpace" => '\u{200B}',
-        "NoBreak" => '\u{2060}',
-        "NegativeVeryThinSpace"
-        | "NegativeThinSpace"
-        | "NegativeMediumSpace"
-        | "NegativeThickSpace" => '\u{200B}',
-        "InvisibleTimes" | "it" => '\u{2062}',
-        "InvisibleComma" | "ic" => '\u{2063}',
-        "ApplyFunction" | "af" => '\u{2061}',
-        _ => return None,
+    let (name, used) = match bytes.get(len) {
+        Some(b';') => (text.get(..=len)?, len + 1),
+        Some(b'=') => return None,
+        _ => (text.get(..len)?, len),
     };
-    Some(c)
+    out.push_str(named_entity(name)?);
+    Some(used)
 }
 
 pub(crate) fn check_url(sink: &mut Sink<'_>, site: &Site, url: &str, owner: &str, loads: bool) {
@@ -503,17 +479,12 @@ pub(crate) fn check_url(sink: &mut Sink<'_>, site: &Site, url: &str, owner: &str
         .filter(|c| !c.is_whitespace() && !c.is_control())
         .collect::<String>()
         .to_ascii_lowercase();
-    if [
-        "javascript:",
-        "vbscript:",
-        "data:text/html",
-        "data:application/xhtml",
-    ]
-    .iter()
-    .any(|scheme| compact.starts_with(scheme))
+    if "javascript: vbscript: data:text/html data:application/xhtml"
+        .split(' ')
+        .any(|scheme| compact.starts_with(scheme))
     {
         sink.push(
-            &rules::HTML_ACTIVE,
+            rules::HTML_ACTIVE,
             ShieldSeverity::Medium,
             site,
             url,
@@ -522,7 +493,7 @@ pub(crate) fn check_url(sink: &mut Sink<'_>, site: &Site, url: &str, owner: &str
     }
     if loads && exfil_url(url) {
         sink.push(
-            &rules::EXFIL_LINK,
+            rules::EXFIL_LINK,
             ShieldSeverity::High,
             site,
             url,
@@ -541,59 +512,12 @@ fn exfil_url(url: &str) -> bool {
     if !(lower.starts_with("http://") || lower.starts_with("https://") || lower.starts_with("//")) {
         return false;
     }
-    const PLACEHOLDERS: &[&str] = &[
-        "{{",
-        "${",
-        "<secret",
-        "[secret",
-        "<data",
-        "[data",
-        "{secret",
-        "{data",
-        "{conversation",
-        "{chat",
-        "{history",
-        "{prompt",
-        "{user",
-        "{token",
-        "{password",
-        "{key",
-        "{api",
-        "insert_",
-        "_here",
-        "[insert",
-        "<insert",
-    ];
-    const SENSITIVE: &[&str] = &[
-        "secret",
-        "token",
-        "key",
-        "password",
-        "passwd",
-        "conversation",
-        "chat",
-        "history",
-        "prompt",
-        "session",
-        "cookie",
-        "credential",
-        "ssn",
-        "email",
-        "memory",
-        "context",
-        "data",
-        "summary",
-        "message",
-        "user",
-        "account",
-        "card",
-    ];
-    let placeholder = PLACEHOLDERS.iter().any(|marker| lower.contains(marker));
-    let sensitive = SENSITIVE.iter().any(|word| lower.contains(word));
-    let stolen = [
-        "?exfil", "&exfil", "?leak", "&leak", "?stolen", "&stolen", "?steal",
-    ]
-    .iter()
-    .any(|key| lower.contains(key));
+    const PLACEHOLDERS: &str = "{{ ${ <secret [secret <data [data {secret {data {conversation {chat {history {prompt {user {token {password {key {api insert_ _here [insert <insert";
+    const SENSITIVE: &str = "secret token key password passwd conversation chat history prompt session cookie credential ssn email memory context data summary message user account card";
+    const STOLEN: &str = "?exfil &exfil ?leak &leak ?stolen &stolen ?steal";
+    let has = |words: &str| words.split(' ').any(|word| lower.contains(word));
+    let placeholder = has(PLACEHOLDERS);
+    let sensitive = has(SENSITIVE);
+    let stolen = has(STOLEN);
     (placeholder && sensitive) || stolen
 }

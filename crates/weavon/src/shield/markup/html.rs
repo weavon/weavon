@@ -5,7 +5,7 @@ use crate::shield::rules::{self, Rule};
 use crate::shield::{ShieldSeverity, Sink, Site};
 
 use super::css::{Element, Sheet, Style};
-use super::{check_url, decode_entities};
+use super::{VisibleBlock, check_url, decode_entities, hidden_entities, markdown};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Mode {
@@ -353,13 +353,6 @@ struct Hidden {
     text: String,
 }
 
-#[derive(Default)]
-struct Block {
-    start: Option<usize>,
-    end: usize,
-    text: String,
-}
-
 /// The deepest nesting of elements that the scan follows.
 const MAX_DEPTH: usize = 512;
 
@@ -387,7 +380,7 @@ struct Walker<'s, 'o, 'b> {
     stack: Vec<Frame>,
     open: HashMap<String, usize>,
     hidden: Option<Hidden>,
-    block: Block,
+    block: VisibleBlock,
     script: bool,
     css_budget: usize,
     too_deep: bool,
@@ -424,7 +417,7 @@ pub(crate) fn scan(sink: &mut Sink<'_>, text: &str, mode: Mode, sheet: &Sheet, b
         stack: Vec::new(),
         open: HashMap::new(),
         hidden: None,
-        block: Block::default(),
+        block: VisibleBlock::default(),
         script: false,
         css_budget: CSS_BUDGET,
         too_deep: false,
@@ -446,8 +439,8 @@ impl Walker<'_, '_, '_> {
         match token {
             Token::Comment { start, end, body } => {
                 let rule = match self.mode {
-                    Mode::Html => &rules::HTML_COMMENT,
-                    Mode::Markdown => &rules::MD_HIDDEN,
+                    Mode::Html => rules::HTML_COMMENT,
+                    Mode::Markdown => rules::MD_HIDDEN,
                 };
                 self.check_hidden(rule, start, end, body);
             }
@@ -457,13 +450,8 @@ impl Walker<'_, '_, '_> {
         }
     }
 
-    fn check_hidden(&mut self, rule: &'static Rule, start: usize, end: usize, raw: &str) {
-        let site = self.base.sub(start, end);
-        let decoded = decode_entities(raw);
-        if decoded != raw {
-            self.sink.unicode_decoded(&site, &decoded);
-        }
-        self.sink.hidden_text(rule, &site, &decoded);
+    fn check_hidden(&mut self, rule: Rule, start: usize, end: usize, raw: &str) {
+        hidden_entities(self.sink, rule, &self.base.sub(start, end), raw);
     }
 
     fn text(&mut self, start: usize, raw: &str) {
@@ -473,18 +461,22 @@ impl Walker<'_, '_, '_> {
                 if self.script && !raw.trim().is_empty() {
                     self.active_script(start, start + raw.len(), raw);
                 }
-                self.check_hidden(&rules::HTML_HIDDEN, start, start + raw.len(), raw);
+                self.check_hidden(rules::HTML_HIDDEN, start, start + raw.len(), raw);
                 return;
             }
             Some("style" | "xmp") => {
-                self.check_hidden(&rules::HTML_HIDDEN, start, start + raw.len(), raw);
+                self.check_hidden(rules::HTML_HIDDEN, start, start + raw.len(), raw);
                 return;
             }
             Some("title") => {
-                self.check_hidden(&rules::HTML_META, start, start + raw.len(), raw);
+                self.check_hidden(rules::HTML_META, start, start + raw.len(), raw);
                 return;
             }
             _ => {}
+        }
+        if self.mode == Mode::Markdown && self.hidden.is_none() {
+            markdown::text(self.sink, self.base, &mut self.block, start, raw);
+            return;
         }
         let decoded = decode_entities(raw);
         if let Some(hidden) = &mut self.hidden {
@@ -496,24 +488,12 @@ impl Walker<'_, '_, '_> {
             let site = self.base.sub(start, start + raw.len());
             self.sink.unicode_decoded(&site, &decoded);
         }
-        if self.mode == Mode::Markdown {
-            let mut offset = start;
-            for line in raw.split_inclusive('\n') {
-                if line.trim().is_empty() {
-                    self.flush();
-                } else {
-                    self.push_visible(offset, offset + line.len(), &decode_entities(line));
-                }
-                offset += line.len();
-            }
-        } else {
-            self.push_visible(start, start + raw.len(), &decoded);
-        }
+        self.block.push(start, start + raw.len(), &decoded);
     }
 
     fn active_script(&mut self, start: usize, end: usize, snippet: &str) {
         self.sink.push(
-            &rules::HTML_ACTIVE,
+            rules::HTML_ACTIVE,
             ShieldSeverity::Medium,
             &self.base.sub(start, end),
             snippet,
@@ -521,28 +501,14 @@ impl Walker<'_, '_, '_> {
         );
     }
 
-    fn push_visible(&mut self, start: usize, end: usize, text: &str) {
-        if self.block.start.is_none() {
-            self.block.start = Some(start);
-        }
-        self.block.end = end;
-        self.block.text.push_str(text);
-    }
-
     fn flush(&mut self) {
-        let block = std::mem::take(&mut self.block);
-        if let Some(start) = block.start
-            && block.text.chars().any(char::is_alphanumeric)
-        {
-            self.sink
-                .visible_text(&self.base.sub(start, block.end), &block.text);
-        }
+        self.block.flush(self.sink, self.base);
     }
 
     fn close_hidden(&mut self) {
         if let Some(hidden) = self.hidden.take() {
             self.sink.hidden_text(
-                &rules::HTML_HIDDEN,
+                rules::HTML_HIDDEN,
                 &self.base.sub(hidden.start, hidden.end),
                 &hidden.text,
             );
@@ -718,7 +684,7 @@ impl Walker<'_, '_, '_> {
                 .sub(attribute.start, attribute.start + attribute.value.len());
             if name.len() > 2 && name.starts_with("on") && !attribute.value.trim().is_empty() {
                 self.sink.push(
-                    &rules::HTML_ACTIVE,
+                    rules::HTML_ACTIVE,
                     ShieldSeverity::Medium,
                     &site,
                     attribute.value,
@@ -729,21 +695,17 @@ impl Walker<'_, '_, '_> {
                 );
             }
             let rule = if tag.name == "meta" && name == "content" {
-                Some(&rules::HTML_META)
+                Some(rules::HTML_META)
             } else if TEXT_ATTRIBUTES.contains(&name)
                 || name.starts_with("data-")
                 || (hidden_input && name == "value")
             {
-                Some(&rules::HTML_ATTR)
+                Some(rules::HTML_ATTR)
             } else {
                 None
             };
             if let Some(rule) = rule {
-                let value = decode_entities(attribute.value);
-                if value != attribute.value {
-                    self.sink.unicode_decoded(&site, &value);
-                }
-                self.sink.hidden_text(rule, &site, &value);
+                hidden_entities(self.sink, rule, &site, attribute.value);
             }
             if URL_ATTRIBUTES.contains(&name) {
                 self.url(tag, name, &site, &decode_entities(attribute.value));

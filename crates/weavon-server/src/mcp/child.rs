@@ -223,8 +223,14 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let program = dir.join("weavon");
         let exe = std::env::current_exe().unwrap();
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let sh = std::env::split_paths(&path)
+            .map(|folder| folder.join("sh"))
+            .find(|sh| sh.is_file() && !sh.to_string_lossy().contains(char::is_whitespace))
+            .unwrap();
         let script = format!(
-            "#!/bin/sh\nexec '{}' {} {}\n",
+            "#!{}\nexec '{}' {} {}\n",
+            sh.display(),
             exe.display(),
             worker::WORKER_ARGUMENT,
             worker::SECRET_CHILD

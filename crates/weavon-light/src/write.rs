@@ -137,8 +137,9 @@ pub(crate) fn write(
     }
     let body_is_empty = body.is_empty();
     vars.insert("body", Val::text(body));
-    let mut text = template
-        .render_limited(&vars, budget, budget)
+    let mut text = state
+        .context
+        .render_template_limited(template, &vars, None, budget, budget)?
         .ok_or_else(output_limit)?;
     if format == Format::Vimdoc
         && weavon_data::default_template("vimdoc").is_some_and(|source| source == template.source())

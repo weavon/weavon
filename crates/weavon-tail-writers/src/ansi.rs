@@ -97,9 +97,11 @@ pub(super) fn write(
         scope.insert("body", Val::Simple(body));
         let output_limit =
             usize::try_from(render.context.limits.max_output_size).unwrap_or(usize::MAX);
-        template
-            .render_doc_limited(&scope, limit.min(output_limit), render.context.deadline())
-            .ok_or_else(super::output_limit_error)?
+        let output = template.render_doc_until(&scope, limit.min(output_limit), || {
+            render.context.check_deadline().is_err()
+        });
+        render.context.check_deadline()?;
+        output.ok_or_else(super::output_limit_error)?
     } else {
         body
     };
@@ -119,14 +121,15 @@ pub(super) fn write(
         output
     };
     let output_limit = usize::try_from(render.context.limits.max_output_size).unwrap_or(usize::MAX);
-    (output
-        .render_ansi_limited_until(
-            super::columns(options),
-            output_limit,
-            render.context.deadline(),
-        )
-        .ok_or_else(super::output_limit_error))
-    .map_err(Into::into)
+    let output = output.render_ansi_limited_with_stop(
+        super::columns(options),
+        output_limit,
+        render.context.layout_stop(),
+    );
+    render.context.check_deadline()?;
+    output
+        .ok_or_else(super::output_limit_error)
+        .map_err(Into::into)
 }
 
 fn ends_with_line_break(mut blocks: &[Block]) -> bool {

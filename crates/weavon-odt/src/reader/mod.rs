@@ -118,7 +118,8 @@ pub(crate) fn read_fodt(
             ),
         )));
     }
-    if doc.root.child(OFFICE, "styles").is_none()
+    if !context.compat_mode().is_native()
+        && doc.root.child(OFFICE, "styles").is_none()
         && doc.root.child(OFFICE, "automatic-styles").is_none()
     {
         return Err(crate::BoxError::from(crate::parse_err(
@@ -190,6 +191,58 @@ mod tests {
                 message: "1:7 (6)-1:11 (10): Unexpected close tag a".into(),
             })
         );
+    }
+
+    #[test]
+    fn native_hyperlinks_follow_bookmark_anchors() -> Result<()> {
+        let body = r##"
+            <text:p><text:a xlink:href="#budget">Budget</text:a>
+            <text:a xlink:href="#project%20plan">Plan</text:a>
+            <text:a xlink:href="#appendix">Appendix</text:a>
+            <text:a xlink:href="other.odt#budget">Other budget</text:a></text:p>
+            <text:p><text:bookmark text:name="budget"/>Budget figures.</text:p>
+            <text:p><text:bookmark-start text:name="project plan"/>Plan details.<text:bookmark-end text:name="project plan"/></text:p>
+            <text:p><text:reference-mark text:name="appendix"/>Appendix.</text:p>
+        "##;
+        let mut context = Context::pure();
+        for (mode, expected) in [
+            (
+                weavon_core::CompatMode::Native,
+                ["#anchor", "#anchor-1", "#appendix", "other.odt#budget"],
+            ),
+            (
+                weavon_core::CompatMode::Pandoc3_14,
+                [
+                    "#budget",
+                    "#project%20plan",
+                    "#appendix",
+                    "other.odt#budget",
+                ],
+            ),
+        ] {
+            context.set_compat_mode(mode);
+            let doc = flat("", body, &mut context)?;
+            let [
+                Block::Para(links),
+                Block::Para(point),
+                Block::Para(range),
+                ..,
+            ] = doc.blocks.as_slice()
+            else {
+                panic!("expected links and bookmark paragraphs");
+            };
+            let targets: Vec<_> = links
+                .iter()
+                .filter_map(|inline| match inline {
+                    Inline::Link(link) => Some(link.2.url.as_str()),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(targets, expected);
+            assert!(matches!(&point[0], Inline::Span(span) if span.0.id == "anchor"));
+            assert!(matches!(&range[0], Inline::Span(span) if span.0.id == "anchor-1"));
+        }
+        Ok(())
     }
 
     #[test]
@@ -294,6 +347,25 @@ mod tests {
     }
 
     #[test]
+    fn ruby_keeps_the_base_word_separate_from_its_reading() -> Result<()> {
+        let body = "<text:p><text:ruby><text:ruby-base>東京</text:ruby-base>\
+                    <text:ruby-text>とうきょう</text:ruby-text></text:ruby>駅</text:p>";
+        let mut context = Context::pure();
+        for (mode, expected) in [
+            (weavon_core::CompatMode::Pandoc3_14, "東京駅"),
+            (weavon_core::CompatMode::Native, "東京(とうきょう)駅"),
+        ] {
+            context.set_compat_mode(mode);
+            let doc = flat("", body, &mut context)?;
+            let [Block::Para(inlines)] = doc.blocks.as_slice() else {
+                return Err(Error::App("Expected a paragraph.".into()).into());
+            };
+            assert_eq!(weavon_core::shared::stringify(inlines), expected);
+        }
+        Ok(())
+    }
+
+    #[test]
     fn paragraph_styles_keep_hidden_text_and_inherit_quote_and_code() -> Result<()> {
         let styles = r#"
 <style:style style:name="Hidden" style:family="paragraph"><style:text-properties text:display="none"/></style:style>
@@ -348,6 +420,48 @@ mod tests {
         let cells = &single.bodies[0].body[0].cells;
         assert_eq!(cells.len(), 1);
         assert_eq!(cells[0].row_span, 1);
+        Ok(())
+    }
+
+    #[test]
+    fn native_image_descriptions_are_independent_of_captions() -> Result<()> {
+        use weavon_core::{CompatMode, shared::stringify};
+
+        let frame = format!(
+            r#"<draw:frame xmlns:svg="{}"><draw:image xlink:href="chart.png"/><svg:title>Sales chart</svg:title><svg:desc>Revenue rose &amp; costs fell.</svg:desc></draw:frame>"#,
+            crate::ns::SVG,
+        );
+        let undescribed = r#"<draw:frame><draw:image xlink:href="chart.png"/></draw:frame>"#;
+        for (mode, plain_alt, described_alt) in [
+            (
+                CompatMode::Native,
+                "Revenue rose & costs fell.",
+                "Revenue rose & costs fell.",
+            ),
+            (CompatMode::Pandoc3_14, "", "Caption text"),
+        ] {
+            let body = format!(
+                "<text:p>{frame}</text:p><text:p><draw:frame><draw:text-box><text:p>{frame}Caption text</text:p></draw:text-box></draw:frame></text:p><text:p><draw:frame><draw:text-box><text:p>{undescribed}Caption text</text:p></draw:text-box></draw:frame></text:p>"
+            );
+            let doc = flat("", &body, &mut Context::pure().with_compat(mode))?;
+            let [
+                Block::Para(plain),
+                Block::Figure(described),
+                Block::Figure(control),
+            ] = doc.blocks.as_slice()
+            else {
+                return Err(Error::App("Expected an image and two figures.".into()).into());
+            };
+            assert!(matches!(plain.as_slice(), [Inline::Image(image)]
+                if stringify(&image.1) == plain_alt && image.2.title == "sales-chart"));
+            for (figure, alt) in [(described, described_alt), (control, "Caption text")] {
+                assert!(matches!(figure.1.long.as_slice(), [Block::Plain(caption)]
+                    if stringify(caption) == "Caption text"));
+                assert!(matches!(figure.2.as_slice(), [Block::Plain(inlines)]
+                    if matches!(inlines.as_slice(), [Inline::Image(image)]
+                        if stringify(&image.1) == alt)));
+            }
+        }
         Ok(())
     }
 
@@ -447,6 +561,39 @@ mod tests {
     }
 
     #[test]
+    fn native_list_headers_do_not_count_and_items_can_restart_numbering() -> Result<()> {
+        let styles = r#"<text:list-style style:name="Steps"><text:list-level-style-number text:level="1" style:num-format="1" style:num-suffix="."/></text:list-style>"#;
+        let body = r#"
+          <text:list text:style-name="Steps" xml:id="steps">
+            <text:list-header><text:p>Setup</text:p></text:list-header>
+            <text:list-item><text:p>Check</text:p></text:list-item>
+            <text:list-item text:start-value="5"><text:p>Resume</text:p></text:list-item>
+            <text:list-item><text:p>Record</text:p></text:list-item>
+          </text:list>
+          <text:p>Next page</text:p>
+          <text:list text:style-name="Steps" text:continue-list="steps">
+            <text:list-item><text:p>Finish</text:p></text:list-item>
+          </text:list>"#;
+        let mut context = Context::pure().with_compat(weavon_core::CompatMode::Native);
+        let doc = flat(styles, body, &mut context)?;
+        let [
+            Block::Para(header),
+            Block::OrderedList(first),
+            Block::OrderedList(restart),
+            Block::Para(_),
+            Block::OrderedList(continued),
+        ] = doc.blocks.as_slice()
+        else {
+            panic!("expected unnumbered header and three numbered lists");
+        };
+        assert_eq!(header, &[Inline::Str("Setup".into())]);
+        assert_eq!((first.0.start, first.1.len()), (1, 1));
+        assert_eq!((restart.0.start, restart.1.len()), (5, 2));
+        assert_eq!((continued.0.start, continued.1.len()), (7, 1));
+        Ok(())
+    }
+
+    #[test]
     fn code_keeps_the_plain_text_of_its_inlines() -> Result<()> {
         let styles = r#"<style:style style:name="Preformatted_20_Text" style:family="paragraph"/><style:style style:name="Source_20_Text" style:family="text"/>"#;
         let body = r#"<text:p text:style-name="Preformatted_20_Text">a<text:tab/>b<text:line-break/>c  <text:s text:c="2"/>d</text:p><text:p>e <text:span text:style-name="Source_20_Text">f<text:line-break/>g</text:span></text:p>"#;
@@ -458,6 +605,30 @@ mod tests {
                 Block::code_block(Default::default(), "a b c  d".into()),
                 Block::Para(vec![Inline::Str("e".into()), Inline::Space, code("f g")]),
             ]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn native_flat_odt_accepts_a_document_without_styles() -> Result<()> {
+        let input = Sources::from_text(
+            r#"<office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"
+                    xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"
+                    office:mimetype="application/vnd.oasis.opendocument.text" office:version="1.3">
+               <office:body><office:text><text:p>Checked.</text:p></office:text></office:body>
+               </office:document>"#,
+        );
+        let options = ReaderOptions::default();
+        let mut context = Context::pure();
+        assert!(
+            matches!(read_fodt(&input, &options, &mut context).map_err(Error::from),
+            Err(Error::Parse(message)) if message == "Could not read styles")
+        );
+        context.set_compat_mode(weavon_core::CompatMode::Native);
+        let doc = read_fodt(&input, &options, &mut context)?;
+        assert_eq!(
+            doc.blocks,
+            [Block::Para(vec![Inline::Str("Checked.".into())])]
         );
         Ok(())
     }

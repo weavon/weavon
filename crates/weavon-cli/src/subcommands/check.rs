@@ -1,51 +1,123 @@
-//! `weavon check`: check a document for missing glyphs, font issues, and PDF compliance.
+//! The rules of this command are in ADR 0001 rule 17 (docs/adr/0001-commands.md).
 
+use weavon::audit::{LossReport, LossSeverity};
 use weavon::lint::render_lint_sarif;
+use weavon::shield::{
+    ScanStages, ShieldFinding, ShieldInput, ShieldOptions, ShieldSeverity, scan_with_stages,
+};
 use weavon::{
-    CompatMode, Diagnostic, DiagnosticFormat, Error, FormatId, Result, Severity, SourceMap,
-    Verbosity, WEAVON_VERSION, render_human, render_json,
+    ByteSpan, CompatMode, Diagnostic, DiagnosticFormat, Error, FileId, FormatId, Result, Severity,
+    SourceMap, Verbosity, WEAVON_VERSION, render_human, render_json,
 };
 
 use super::args::{Arg, Args};
 use super::document::{is_stdin, native_context, read_bytes, write_output};
+use super::lint::{self, Lint};
 use crate::convert::RunHooks;
 use crate::settings::{Settings, VarValue};
 
-const KNOWN: &str = "from to format diagnostics fail-on sandbox data-dir variable metadata help";
+const KNOWN: &str =
+    "from to checks format diagnostics fail-on sandbox data-dir variable metadata help";
 
-pub(super) const USAGE: &str = "\
-weavon check - check a document for missing glyphs, font issues, and PDF compliance
+const LINT: u8 = 1;
+const AUDIT: u8 = 2;
+const FONTS: u8 = 4;
+const PDF: u8 = 8;
+const INJECTION: u8 = 16;
+const CHECKS: [(&str, u8); 5] = [
+    ("lint", LINT),
+    ("audit", AUDIT),
+    ("fonts", FONTS),
+    ("pdf", PDF),
+    ("injection", INJECTION),
+];
 
-Usage:
-  weavon check [OPTIONS] [FILE]
+const ERROR: u8 = 1;
+const WARNING: u8 = 2;
+const NOTE: u8 = 4;
+const DROPPED: u8 = 8;
+const DEGRADED: u8 = 16;
+const FLATTENED: u8 = 32;
 
-Options:
-  -f, --from FORMAT          Input format (inferred from extension if omitted)
-  -t, --to FORMAT            Target format to check against (default: pdf)
-  --format FMT               Output format: human, json, or sarif (default: human)
-  --diagnostics FMT          Alias for --format
-  --fail-on LEVEL            Exit non-zero on: error, warning, or never (default: warning)
-  --sandbox                  Disable system fonts, network, and outside file access
-  --data-dir DIR             User data directory for font packs
-  -V, --variable KEY=VALUE   Set a template variable (for example mainfont=...)
-  -M, --metadata KEY=VALUE   Set a document metadata field
-  -h, --help                 Show this help message
-";
+const FAIL_ON: [(&str, u8); 6] = [
+    ("error", ERROR),
+    ("warning", ERROR | WARNING),
+    ("dropped", DROPPED),
+    ("degraded", DROPPED | DEGRADED),
+    ("any", u8::MAX),
+    ("never", 0),
+];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum FailOn {
-    Error,
-    Warning,
-    Never,
-}
+pub(super) struct FailOn(u8);
 
 impl FailOn {
-    fn fails(self, diagnostic: &Diagnostic) -> bool {
-        match self {
-            FailOn::Error => diagnostic.severity == Severity::Error,
-            FailOn::Warning => matches!(diagnostic.severity, Severity::Error | Severity::Warning),
-            FailOn::Never => false,
+    pub(super) const ERROR: FailOn = FailOn(ERROR);
+    pub(super) const WARNING: FailOn = FailOn(ERROR | WARNING);
+    pub(super) const DROPPED: FailOn = FailOn(DROPPED);
+
+    pub(super) fn parse(command: &str, value: &str) -> Result<FailOn> {
+        let never_alone = value == "never" || value.split(',').all(|item| item != "never");
+        bits(&FAIL_ON, value)
+            .filter(|_| never_alone)
+            .map(FailOn)
+            .ok_or_else(|| {
+                crate::opt_err_fmt(format_args!(
+                    "weavon {command}: unknown --fail-on value '{value}'. Give a comma list of error, warning, dropped, degraded and any, or never alone."
+                ))
+            })
+    }
+
+    fn fails(self, report: &Report) -> bool {
+        let diagnostics = report
+            .diagnostics
+            .iter()
+            .flat_map(|(diagnostics, _)| diagnostics)
+            .map(|diagnostic| match diagnostic.severity {
+                Severity::Error => ERROR,
+                Severity::Warning => WARNING,
+                Severity::Info | Severity::Hint => NOTE,
+            });
+        let events = report
+            .loss
+            .iter()
+            .flat_map(|loss| &loss.events)
+            .map(|event| match event.severity {
+                LossSeverity::Dropped => DROPPED,
+                LossSeverity::Degraded => DEGRADED,
+                LossSeverity::Flattened => FLATTENED,
+            });
+        diagnostics.chain(events).any(|kind| self.0 & kind != 0)
+    }
+}
+
+pub(super) struct Report {
+    pub(super) diagnostics: Option<(Vec<Diagnostic>, SourceMap)>,
+    pub(super) loss: Option<LossReport>,
+}
+
+impl Report {
+    pub(super) fn write(&self, format: DiagnosticFormat, fail_on: FailOn) -> Result<i32> {
+        let mut text = match &self.diagnostics {
+            Some((diagnostics, sources)) => match format {
+                DiagnosticFormat::Human => render_human(
+                    diagnostics,
+                    sources,
+                    crate::terminal::stdout_surface().styled(),
+                ),
+                DiagnosticFormat::Json => render_json(diagnostics, sources),
+                DiagnosticFormat::Sarif => render_lint_sarif(diagnostics, sources, WEAVON_VERSION),
+            },
+            None => String::new(),
+        };
+        if let Some(loss) = &self.loss {
+            if format == DiagnosticFormat::Human && !text.is_empty() {
+                text.push('\n');
+            }
+            text.push_str(&loss.render(format, false, WEAVON_VERSION));
         }
+        write_output(None, text.as_bytes())?;
+        Ok(i32::from(fail_on.fails(self)))
     }
 }
 
@@ -53,18 +125,37 @@ fn option_error(text: String) -> Error {
     Error::Option(text.into())
 }
 
+fn bits(table: &[(&str, u8)], value: &str) -> Option<u8> {
+    value.split(',').try_fold(0, |bits, item| {
+        table
+            .iter()
+            .find(|(name, _)| *name == item)
+            .map(|(_, more)| bits | more)
+    })
+}
+
+fn parse_checks(value: &str) -> Result<u8> {
+    bits(&CHECKS, value).ok_or_else(|| {
+        option_error(format!(
+            "weavon check: unknown --checks value '{value}'. Give a comma list of lint, audit, fonts, pdf and injection."
+        ))
+    })
+}
+
 #[inline(never)]
 pub(super) fn run(arguments: &[String]) -> Result<i32> {
     let mut args = Args::new("check", KNOWN, arguments);
     let mut settings = Settings::default();
     let mut format = DiagnosticFormat::Human;
-    let mut fail_on = FailOn::Warning;
+    let mut fail_on = FailOn::ERROR;
+    let mut checks = None;
     let mut input = None;
     while let Some(arg) = args.next_arg() {
         match arg {
             Arg::Option(name, value) => match name.as_str() {
                 "-f" | "--from" => settings.from = Some(args.value(&name, value)?),
                 "-t" | "--to" => settings.to = Some(args.value(&name, value)?),
+                "--checks" => checks = Some(parse_checks(&args.value(&name, value)?)?),
                 "--format" | "--diagnostics" => {
                     let value = args.value(&name, value)?;
                     format = DiagnosticFormat::parse(&value).ok_or_else(|| {
@@ -73,19 +164,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
                         ))
                     })?;
                 }
-                "--fail-on" => {
-                    let value = args.value(&name, value)?;
-                    fail_on = match value.as_str() {
-                        "error" => FailOn::Error,
-                        "warning" => FailOn::Warning,
-                        "never" => FailOn::Never,
-                        _ => {
-                            return Err(option_error(format!(
-                                "weavon check: unknown --fail-on value '{value}'. The values are error, warning and never."
-                            )));
-                        }
-                    };
-                }
+                "--fail-on" => fail_on = FailOn::parse("check", &args.value(&name, value)?)?,
                 "--sandbox" => {
                     args.flag(&name, value)?;
                     settings.sandbox = true;
@@ -125,40 +204,120 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     }
 
     let input = input.unwrap_or_else(|| "-".to_owned());
-    let is_pdf_input = !is_stdin(Some(&input))
+    let stdin = is_stdin(Some(&input));
+    let pdf_input = !stdin
         && input
             .rsplit_once('.')
             .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("pdf"));
+    let checks = checks.unwrap_or(if pdf_input { PDF } else { FONTS });
+    let to_pdf = *settings.to.get_or_insert_with(|| "pdf".to_owned()) == FormatId::Pdf;
+    let converts = checks & (AUDIT | FONTS) != 0 || checks & PDF != 0 && !pdf_input;
+    if checks & PDF != 0 && !pdf_input && !to_pdf {
+        return Err(option_error(
+            "weavon check: --checks pdf needs a PDF input or --to pdf.".to_owned(),
+        ));
+    }
+    let readers = [checks & LINT != 0, converts, checks & INJECTION != 0];
+    if stdin && readers.into_iter().filter(|reads| *reads).count() > 1 {
+        return Err(option_error(
+            "weavon check: these checks read standard input more than one time. Give the document as FILE.".to_owned(),
+        ));
+    }
 
-    let findings = if is_pdf_input {
-        check_existing_pdf(&input)?
+    let (mut diagnostics, mut sources) = if checks & LINT != 0 {
+        lint::findings(Lint::of_check(
+            settings.from.clone(),
+            input.clone(),
+            settings.sandbox,
+        ))?
     } else {
-        check_document(settings, input)?
+        (Vec::new(), SourceMap::new())
     };
-
-    let sources = SourceMap::new();
-    let text = match format {
-        DiagnosticFormat::Human => render_human(
-            &findings,
-            &sources,
-            crate::terminal::stdout_surface().styled(),
-        ),
-        DiagnosticFormat::Json => render_json(&findings, &sources),
-        DiagnosticFormat::Sarif => render_lint_sarif(&findings, &sources, WEAVON_VERSION),
+    if checks & AUDIT != 0 {
+        settings.native.loss_report = Some(format);
+    }
+    let conversion = if converts {
+        convert(settings, input.clone())?
+    } else {
+        Conversion::default()
     };
-    write_output(None, text.as_bytes())?;
-    Ok(i32::from(findings.iter().any(|d| fail_on.fails(d))))
+    if checks & FONTS != 0 {
+        diagnostics.extend(conversion.diagnostics.into_iter().map(|mut diagnostic| {
+            diagnostic.primary = None;
+            diagnostic
+        }));
+    }
+    if checks & PDF != 0 {
+        let bytes = match conversion.output {
+            Some(bytes) if !pdf_input => bytes,
+            _ => read_bytes(Some(&input), &mut native_context())?,
+        };
+        diagnostics.extend(pdf_findings(&bytes));
+    }
+    if checks & INJECTION != 0 {
+        let bytes = read_bytes(Some(&input), &mut native_context())?;
+        let (shield, name) = if stdin {
+            (ShieldInput::new(&bytes), "<stdin>")
+        } else {
+            (
+                ShieldInput::new(&bytes).with_source_name(&input),
+                input.as_str(),
+            )
+        };
+        let file = sources.add_file(name, String::from_utf8_lossy(&bytes));
+        let stages = ScanStages::NONE
+            .with_unicode()
+            .with_intent()
+            .with_intent_encoded()
+            .with_intent_multilingual()
+            .with_markup_markdown();
+        let report = scan_with_stages(&shield, &ShieldOptions::default(), &stages);
+        diagnostics.extend(
+            report
+                .findings()
+                .iter()
+                .map(|finding| shield_diagnostic(finding, file)),
+        );
+    }
+    Report {
+        diagnostics: (checks & !AUDIT != 0).then_some((diagnostics, sources)),
+        loss: conversion.loss,
+    }
+    .write(format, fail_on)
 }
 
-fn check_existing_pdf(path: &str) -> Result<Vec<Diagnostic>> {
-    let mut context = native_context();
-    let bytes = read_bytes(Some(path), &mut context)?;
+fn shield_diagnostic(finding: &ShieldFinding, file: FileId) -> Diagnostic {
+    let mut diagnostic = if finding.is_incomplete() {
+        Diagnostic::error(finding.code, finding.message.clone())
+    } else {
+        let severity = match finding.severity {
+            ShieldSeverity::High => Severity::Error,
+            ShieldSeverity::Medium => Severity::Warning,
+            ShieldSeverity::Low => Severity::Info,
+        };
+        let message = format!(
+            "{} The rule {} found {}.",
+            finding.message, finding.rule_id, finding.snippet
+        );
+        Diagnostic::new(finding.code, severity, message).with_help(finding.fix.clone())
+    };
+    diagnostic.primary = finding.byte_span.and_then(|(start, end)| {
+        Some(ByteSpan::new(
+            file,
+            u32::try_from(start).ok()?,
+            u32::try_from(end).ok()?,
+        ))
+    });
+    diagnostic
+}
+
+fn pdf_findings(bytes: &[u8]) -> Vec<Diagnostic> {
     let mut findings = Vec::new();
     for standard in [
         weavon_pdf::ComplianceStandard::PdfA2u,
         weavon_pdf::ComplianceStandard::PdfUa1,
     ] {
-        let report = weavon_pdf::check_pdf_compliance(&bytes, standard);
+        let report = weavon_pdf::check_pdf_compliance(bytes, standard);
         for check in report.checks {
             if !check.passed {
                 findings.push(Diagnostic::warning(
@@ -168,35 +327,78 @@ fn check_existing_pdf(path: &str) -> Result<Vec<Diagnostic>> {
             }
         }
     }
-    Ok(findings)
+    findings
 }
 
-fn check_document(mut settings: Settings, input: String) -> Result<Vec<Diagnostic>> {
-    let to = settings.to.clone().unwrap_or_else(|| "pdf".to_owned());
-    settings.to = Some(to.clone());
+#[derive(Default)]
+pub(super) struct Conversion {
+    diagnostics: Vec<Diagnostic>,
+    output: Option<Vec<u8>>,
+    pub(super) loss: Option<LossReport>,
+}
+
+pub(super) fn convert(mut settings: Settings, input: String) -> Result<Conversion> {
     settings.native.mode = CompatMode::Native;
     settings.output_file = Some("-".to_owned());
-    // Capture diagnostics silently during conversion so `weavon check` renders
-    // them cleanly once on stdout in the requested format.
     settings.verbosity = Verbosity::Error;
-    if to == FormatId::Pdf {
+    if settings.to.as_ref().is_some_and(|to| *to == FormatId::Pdf) {
         settings.pdf_engine = Some(weavon_pdf::EMBEDDED_ENGINE.to_owned());
     }
+    let wants_loss = settings.native.loss_report.is_some();
     let thread = std::thread::Builder::new()
         .stack_size(crate::CONVERSION_STACK_BYTES)
-        .spawn(move || -> Result<Vec<Diagnostic>> {
+        .spawn(move || -> Result<Conversion> {
             let mut output = None;
             let mut diagnostics = Vec::new();
+            let mut loss = None;
             let hooks = RunHooks {
                 output: Some(&mut output),
                 diagnostics: Some(&mut diagnostics),
+                loss_report: wants_loss.then_some(&mut loss),
                 ..RunHooks::default()
             };
             crate::convert::run_with(settings, vec![input], hooks)?;
-            Ok(diagnostics)
+            Ok(Conversion {
+                diagnostics,
+                output,
+                loss: wants_loss.then(|| loss.unwrap_or_default()),
+            })
         })
         .map_err(|error| Error::ShouldNeverHappen(format!("The check thread: {error}").into()))?;
     thread
         .join()
         .unwrap_or_else(|_| Err(Error::ShouldNeverHappen("The check thread stopped.".into())))
+}
+
+#[cfg(test)]
+mod tests {
+    use weavon::shield::scan;
+
+    use super::*;
+
+    #[test]
+    fn a_rule_finding_keeps_its_rule_snippet_fix_and_place() {
+        let text = "Hi \u{E0072}\u{E0075}\u{E006E} there.\n";
+        let report = scan(
+            &ShieldInput::new(text.as_bytes()).with_format(FormatId::Plain),
+            &ShieldOptions::default(),
+        );
+        let finding = report
+            .findings()
+            .iter()
+            .find(|finding| finding.rule_id == "SHIELD-UNI-TAG")
+            .expect("a tag finding");
+        let diagnostic = shield_diagnostic(finding, FileId(3));
+        assert_eq!(diagnostic.code, "W_SHIELD_HIDDEN_CHANNEL");
+        assert_eq!(diagnostic.severity, Severity::Error);
+        assert!(
+            diagnostic
+                .message
+                .ends_with(" The rule SHIELD-UNI-TAG found decoded tag text \"run\"."),
+            "{}",
+            diagnostic.message
+        );
+        assert_eq!(diagnostic.help.as_deref(), Some(finding.fix.as_str()));
+        assert_eq!(diagnostic.primary, Some(ByteSpan::new(FileId(3), 3, 15)));
+    }
 }

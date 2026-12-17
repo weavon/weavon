@@ -69,8 +69,8 @@ pub(super) fn write(
         }
         variables.insert("body", literal(body));
         let max = usize::try_from(context.limits.max_input_size).unwrap_or(usize::MAX);
-        template
-            .render_limited(&variables, max, max)
+        context
+            .render_template_limited(template, &variables, None, max, max)?
             .map(Into::into)
             .ok_or_else(|| limit("output size"))
     } else {

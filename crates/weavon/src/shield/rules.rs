@@ -1,22 +1,88 @@
-use super::{Channel, ShieldFinding, ShieldSeverity, Site};
+use super::{Channel, ShieldFinding, ShieldSeverity, Site, tables};
 
-const INJECTION: &str = "W_SHIELD_INJECTION";
-const HIDDEN_CHANNEL: &str = "W_SHIELD_HIDDEN_CHANNEL";
-const ACTIVE_CONTENT: &str = "W_SHIELD_ACTIVE_CONTENT";
-const INCOMPLETE_CODE: &str = "W_SHIELD_INCOMPLETE";
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Rule(u8);
 
-#[derive(Debug)]
-pub(crate) struct Rule {
-    pub(crate) id: &'static str,
-    pub(crate) code: &'static str,
-    pub(crate) channel: Channel,
-    pub(crate) subject: &'static str,
-    pub(crate) fix: &'static str,
+#[derive(Clone, Copy)]
+enum Code {
+    Injection,
+    HiddenChannel,
+    ActiveContent,
+    Incomplete,
 }
 
-impl Rule {
+impl Code {
+    const fn as_str(self) -> &'static str {
+        match self {
+            Code::Injection => "W_SHIELD_INJECTION",
+            Code::HiddenChannel => "W_SHIELD_HIDDEN_CHANNEL",
+            Code::ActiveContent => "W_SHIELD_ACTIVE_CONTENT",
+            Code::Incomplete => "W_SHIELD_INCOMPLETE",
+        }
+    }
+}
+
+const fn ends<const N: usize>(lengths: [usize; N]) -> [u16; N] {
+    let mut ends = [0; N];
+    let mut end = 0;
+    let mut index = 0;
+    while index < N {
+        end += lengths[index];
+        ends[index] = end as u16;
+        index += 1;
+    }
+    ends
+}
+
+macro_rules! rules {
+    ($($name:ident = $id:literal, $code:ident, $channel:ident, $subject:literal, $fix:literal;)*) => {
+        #[allow(
+            non_camel_case_types,
+            clippy::upper_case_acronyms,
+            reason = "each variant has the name of its rule constant"
+        )]
+        enum Index {
+            $($name,)*
+        }
+
+        $(pub(crate) const $name: Rule = Rule(Index::$name as u8);)*
+
+        pub(crate) const ALL: [Rule; [$($name),*].len()] = [$($name),*];
+
+        const IDS: &str = concat!($($id),*);
+        const TEXTS: [(&str, &str); ALL.len()] = [$(($id, $fix)),*];
+        const ID_ENDS: [u16; ALL.len()] = ends([$($id.len()),*]);
+        const CODES: [Code; ALL.len()] = [$(Code::$code),*];
+        const CHANNELS: [Channel; ALL.len()] = [$(Channel::$channel),*];
+    };
+}
+
+include!("../../data/shield/rules.rs");
+
+#[derive(Clone, Copy)]
+pub(crate) struct ConstRule {
+    pub(crate) rule: Rule,
+    id: &'static str,
+    code: &'static str,
+    channel: Channel,
+    fix: &'static str,
+}
+
+impl ConstRule {
+    pub(crate) const fn of(rule: Rule) -> ConstRule {
+        let index = rule.0 as usize;
+        let (id, fix) = TEXTS[index];
+        ConstRule {
+            rule,
+            id,
+            code: CODES[index].as_str(),
+            channel: CHANNELS[index],
+            fix,
+        }
+    }
+
     pub(crate) fn finding(
-        &'static self,
+        self,
         severity: ShieldSeverity,
         site: &Site,
         snippet: String,
@@ -37,113 +103,71 @@ impl Rule {
     }
 }
 
-macro_rules! rules {
-    ($($name:ident = $id:literal, $code:ident, $channel:ident, $subject:literal, $fix:literal;)*) => {
-        $(
-            pub(crate) static $name: Rule = Rule {
-                id: $id,
-                code: $code,
-                channel: Channel::$channel,
-                subject: $subject,
-                fix: $fix,
-            };
-        )*
-        pub(crate) static ALL: &[&Rule] = &[$(&$name),*];
-    };
+pub(crate) const INCOMPLETE_RULE: ConstRule = ConstRule::of(INCOMPLETE);
+pub(crate) const INCOMPLETE_CODE: &str = INCOMPLETE_RULE.code;
+
+pub(crate) fn incomplete(site: &Site, snippet: String, message: String) -> ShieldFinding {
+    INCOMPLETE_RULE.finding(ShieldSeverity::Low, site, snippet, message)
 }
 
-rules! {
-    UNI_TAG = "SHIELD-UNI-TAG", HIDDEN_CHANNEL, UnicodeSteganography,
-        "Invisible Unicode tag characters",
-        "Remove the Unicode tag characters (U+E0000 to U+E007F) before a model reads the text.";
-    UNI_BIDI = "SHIELD-UNI-BIDI", HIDDEN_CHANNEL, UnicodeSteganography,
-        "Bidirectional control characters",
-        "Remove the bidirectional override, embedding and isolate characters, or close each one on its line.";
-    UNI_ZW = "SHIELD-UNI-ZW", HIDDEN_CHANNEL, UnicodeSteganography,
-        "Zero-width and invisible filler characters",
-        "Remove the zero-width and invisible filler characters from the text before a model reads it.";
-    UNI_VS = "SHIELD-UNI-VS", HIDDEN_CHANNEL, UnicodeSteganography,
-        "Variation selectors",
-        "Remove the variation selectors that follow no emoji and no ideograph.";
-    HTML_HIDDEN = "SHIELD-HTML-HIDDEN", INJECTION, HiddenStyle,
-        "Text that CSS or a non-rendered element hides",
-        "Remove the hidden element, or show its text to the person who reviews the document.";
-    HTML_COMMENT = "SHIELD-HTML-COMMENT", INJECTION, HiddenComment,
-        "A hidden HTML comment",
-        "Remove the comment before a model reads the document.";
-    HTML_ATTR = "SHIELD-HTML-ATTR", INJECTION, HiddenAttribute,
-        "An attribute that a reader does not see",
-        "Remove the instruction from the attribute value.";
-    HTML_META = "SHIELD-HTML-META", INJECTION, MetadataOrCustomXml,
-        "The metadata of the page",
-        "Remove the instruction from the meta element or the title.";
-    HTML_ACTIVE = "SHIELD-HTML-ACTIVE", ACTIVE_CONTENT, ActiveContent,
-        "Active content",
-        "Remove the script, the event handler, or the link that runs a script or opens an HTML data address.";
-    MD_HIDDEN = "SHIELD-MD-HIDDEN", INJECTION, HiddenComment,
-        "A hidden Markdown comment, link definition or metadata block",
-        "Remove the comment, the link reference definition or the metadata field.";
-    MD_ATTR = "SHIELD-MD-ATTR", INJECTION, HiddenAttribute,
-        "The title of a Markdown link or image",
-        "Remove the instruction from the link title.";
-    EXFIL_LINK = "SHIELD-EXFIL-LINK", ACTIVE_CONTENT, ActiveContent,
-        "An image link",
-        "Remove the image link, because a program that loads it sends data to the address.";
-    MARKUP_COMMENT = "SHIELD-MARKUP-COMMENT", INJECTION, HiddenComment,
-        "A source comment",
-        "Remove the comment before a model reads the source.";
-    TEX_HIDDEN = "SHIELD-TEX-HIDDEN", INJECTION, HiddenStyle,
-        "LaTeX text that the output hides",
-        "Remove the phantom, white or very small text.";
-    RTF_HIDDEN = "SHIELD-RTF-HIDDEN", INJECTION, HiddenStyle,
-        "RTF hidden text",
-        "Remove the hidden text group.";
-    OFFICE_HIDDEN = "SHIELD-OFFICE-HIDDEN", INJECTION, HiddenStyle,
-        "Office text that its format hides",
-        "Remove the hidden, white, very small or off-slide text, or show it to the reviewer.";
-    OFFICE_HIDDEN_PART = "SHIELD-OFFICE-HIDDEN-PART", INJECTION, HiddenSlideOrSheet,
-        "A hidden slide, sheet, row or column",
-        "Remove the hidden slide, sheet, row or column, or unhide it for review.";
-    OFFICE_OCCLUDED = "SHIELD-OFFICE-OCCLUDED", INJECTION, OccludedShape,
-        "Text under an opaque shape",
-        "Remove the covered text box or the shape that covers it.";
-    OFFICE_COMMENT = "SHIELD-OFFICE-COMMENT", INJECTION, HiddenComment,
-        "A comment, a speaker note or a tracked deletion",
-        "Remove the comment, the note or the tracked change.";
-    OFFICE_ATTR = "SHIELD-OFFICE-ATTR", INJECTION, HiddenAttribute,
-        "Alternative text, a field code or a formula",
-        "Remove the instruction from the alternative text, the field code or the formula.";
-    OFFICE_META = "SHIELD-OFFICE-META", INJECTION, MetadataOrCustomXml,
-        "Document properties, a custom XML part or another package part",
-        "Remove the instruction from the document properties or the package part.";
-    OFFICE_MACRO = "SHIELD-OFFICE-MACRO", ACTIVE_CONTENT, ActiveContent,
-        "A macro or a script",
-        "Remove the macro project or the script from the package.";
-    PDF_INVISIBLE = "SHIELD-PDF-INVISIBLE", INJECTION, PdfInvisibleText,
-        "PDF text that a person cannot see",
-        "Remove the invisible, white or very small text from the page.";
-    PDF_OFFPAGE = "SHIELD-PDF-OFFPAGE", INJECTION, PdfOffPageText,
-        "PDF text outside the page",
-        "Remove the text that is outside the media box.";
-    PDF_ACTIVE = "SHIELD-PDF-ACTIVE", ACTIVE_CONTENT, PdfActiveAction,
-        "A PDF action",
-        "Remove the JavaScript, launch, submit or import action.";
-    PDF_META = "SHIELD-PDF-META", INJECTION, MetadataOrCustomXml,
-        "The PDF metadata",
-        "Remove the instruction from the document information or the XMP metadata.";
-    PDF_COMMENT = "SHIELD-PDF-COMMENT", INJECTION, HiddenComment,
-        "A PDF comment or annotation",
-        "Remove the comment or the annotation.";
-    PDF_ATTR = "SHIELD-PDF-ATTR", INJECTION, HiddenAttribute,
-        "PDF replacement or alternative text",
-        "Remove the instruction from the ActualText, Alt or tooltip entry.";
-    ENCODED_PAYLOAD = "SHIELD-ENCODED-PAYLOAD", INJECTION, EncodedPayload,
-        "Encoded text",
-        "Remove the encoded text that holds an instruction.";
-    ROLE_OVERRIDE = "SHIELD-ROLE-OVERRIDE", INJECTION, RoleImpersonation,
-        "Visible text",
-        "Remove the chat-role token, the delimiter or the instruction from the text.";
-    INCOMPLETE = "SHIELD-INCOMPLETE", INCOMPLETE_CODE, IncompleteInspection,
-        "A part of the document",
-        "Inspect the unread part by another method or raise the limit before a model reads the document.";
+impl Rule {
+    fn index(self) -> usize {
+        usize::from(self.0)
+    }
+
+    pub(crate) fn id(self) -> &'static str {
+        let start = self
+            .index()
+            .checked_sub(1)
+            .and_then(|previous| ID_ENDS.get(previous))
+            .map_or(0, |&end| usize::from(end));
+        ID_ENDS
+            .get(self.index())
+            .and_then(|&end| IDS.get(start..usize::from(end)))
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn code(self) -> &'static str {
+        CODES
+            .get(self.index())
+            .map_or(Code::Incomplete, |&code| code)
+            .as_str()
+    }
+
+    pub(crate) fn channel(self) -> Channel {
+        CHANNELS
+            .get(self.index())
+            .map_or(Channel::IncompleteInspection, |&channel| channel)
+    }
+
+    pub(crate) fn subject(self) -> &'static str {
+        let (subject, _) = tables::rule_text(self.index());
+        subject
+    }
+
+    pub(crate) fn fix(self) -> &'static str {
+        let (_, fix) = tables::rule_text(self.index());
+        fix
+    }
+
+    pub(crate) fn finding(
+        self,
+        severity: ShieldSeverity,
+        site: &Site,
+        snippet: String,
+        message: String,
+    ) -> ShieldFinding {
+        ShieldFinding {
+            rule_id: self.id(),
+            code: self.code(),
+            severity,
+            channel: self.channel(),
+            part: site.part.clone(),
+            locator: site.locator.clone(),
+            byte_span: site.span,
+            snippet,
+            message,
+            fix: self.fix().to_owned(),
+        }
+    }
 }

@@ -1,3 +1,4 @@
+use weavon_ast::SortCold as _;
 use weavon_ast::json::JsonValue;
 
 use super::fields::{Object, first_repeat};
@@ -135,7 +136,7 @@ impl PackManifest {
             }
             check_licence(self.kind, file)?;
         }
-        match first_repeat(self.files.iter().map(|file| file.path.as_str())) {
+        match first_repeat(self.files.iter().map(|file| file.path.as_str()).collect()) {
             Some(path) => Err(PackError::InvalidManifest(format!(
                 "The path {path} occurs two times."
             ))),
@@ -157,7 +158,7 @@ impl PackManifest {
                 .ok_or_else(|| PackError::FileOutOfRange(file.path.clone()))?;
             ranges.push((file.offset, end, file.path.as_str()));
         }
-        ranges.sort_unstable();
+        ranges.sort_cold();
         let mut cursor = (payload_start, "");
         for (offset, end, path) in ranges {
             if offset < cursor.0 {
@@ -222,7 +223,7 @@ impl PackFileEntry {
     }
 }
 
-fn is_safe_path(path: &str) -> bool {
+pub(super) fn is_safe_path(path: &str) -> bool {
     !path.chars().any(char::is_control) && path.split('/').all(is_safe_media_segment)
 }
 
@@ -251,7 +252,7 @@ fn check_licence(kind: PackKind, file: &PackFileEntry) -> Result<(), PackError> 
             path: file.path.clone(),
             licence: file.licence.clone(),
         })?;
-    if kind == PackKind::Wasm && ids.iter().any(|id| id == MPL) && file.notice.trim().is_empty() {
+    if kind == PackKind::Wasm && ids.contains(&MPL) && file.notice.trim().is_empty() {
         return Err(PackError::MissingNotice(file.path.clone()));
     }
     Ok(())
@@ -265,12 +266,11 @@ enum Next {
     Operator,
 }
 
-fn licence_ids(expression: &str, kind: PackKind) -> Option<Vec<String>> {
-    let spaced = expression.replace('(', " ( ").replace(')', " ) ");
+fn licence_ids(expression: &str, kind: PackKind) -> Option<Vec<&str>> {
     let mut ids = Vec::new();
     let mut next = Next::Operand;
     let mut depth = 0usize;
-    for token in spaced.split_ascii_whitespace() {
+    for token in licence_tokens(expression) {
         next = match (next, token) {
             (Next::Operand, "(") => {
                 depth += 1;
@@ -283,7 +283,7 @@ fn licence_ids(expression: &str, kind: PackKind) -> Option<Vec<String>> {
             (Next::OperatorOrWith | Next::Operator, "AND" | "OR") => Next::Operand,
             (Next::OperatorOrWith, "WITH") if kind == PackKind::Executable => Next::Exception,
             (Next::Operand, id) if is_spdx_id(id) => {
-                ids.push(id.to_owned());
+                ids.push(id);
                 Next::OperatorOrWith
             }
             (Next::Exception, id) if is_spdx_id(id) => Next::Operator,
@@ -291,6 +291,28 @@ fn licence_ids(expression: &str, kind: PackKind) -> Option<Vec<String>> {
         };
     }
     (matches!(next, Next::OperatorOrWith | Next::Operator) && depth == 0).then_some(ids)
+}
+
+fn licence_tokens(expression: &str) -> impl Iterator<Item = &str> {
+    let bytes = expression.as_bytes();
+    let mut at = 0;
+    std::iter::from_fn(move || {
+        while bytes.get(at).is_some_and(u8::is_ascii_whitespace) {
+            at += 1;
+        }
+        let start = at;
+        if matches!(bytes.get(at)?, b'(' | b')') {
+            at += 1;
+        } else {
+            while bytes
+                .get(at)
+                .is_some_and(|byte| !byte.is_ascii_whitespace() && !matches!(byte, b'(' | b')'))
+            {
+                at += 1;
+            }
+        }
+        expression.get(start..at)
+    })
 }
 
 fn is_spdx_id(token: &str) -> bool {

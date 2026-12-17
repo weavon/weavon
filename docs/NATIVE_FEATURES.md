@@ -614,6 +614,43 @@ Weavon refuses an output with such a name before it reads the input. It refuses 
 
 When the conversion and the rule are ready, Weavon writes each output and the dependency file to a temporary file. Then it writes the media files of `--extract-media` and gives each temporary file its name. The dependency file gets its name last. When the run fails, Weavon does not write the dependency file. Compat mode refuses `--depfile` as an unknown option.
 
+## Untrusted-document envelope with `--envelope`
+
+An AI model that reads a converted document can take text in the document as an instruction. Give `--envelope` to `weavon`, `weavon extract`, or `weavon chunk` to put the text output between two boundary lines. Your prompt can then tell the model that the text between the lines is data, not instructions.
+
+```sh
+weavon report.md -t markdown --envelope
+weavon extract page.html --main-content --envelope
+weavon chunk notes.md --envelope -o chunks.jsonl
+```
+
+The output of the first command has this form:
+
+```text
+<<<WEAVON_UNTRUSTED_DOCUMENT_5116d110ed1db435 source="report.md" sha256="75669758c70da60d3d0bd7ee3b23cc866fbdcbee217f49b3512cbe46bc0efb65" verdict="incomplete" complete=false findings=0>>>
+# Title
+
+Some *text*.
+<<<END_WEAVON_UNTRUSTED_DOCUMENT_5116d110ed1db435>>>
+```
+
+- The boundary token is 16 lowercase hexadecimal digits from the random number generator of the operating system on each platform. When the operating system gives no random bytes, the command stops with exit code 1 and writes no output. Each run gets a new token, so a document cannot contain the close line of its own envelope. When the content contains the token, Weavon uses a different token.
+- `source` is the input as you give it on the command line. With standard input or more than one input, the open line has no `source`. Weavon escapes each quote, `<`, `>`, control character, and invisible character in the name.
+- `sha256` is the SHA-256 digest of the input bytes that Weavon read. With more than one input, it is the digest of the inputs one after the other. With a URL, it is the digest of the response body.
+- `verdict="incomplete"`, `complete=false`, and `findings=0` tell that no scan read the document. The envelope marks the text as untrusted. It does not find or remove hidden instructions.
+- The content between the lines is the normal output of the command, byte for byte. A line end follows the content when the content does not end with one, and a line end follows the close line. The open line and the close line always end with LF (`\n`), also when the content has CRLF line ends.
+
+The envelope is the same for each output format. With `weavon extract --format json`, `weavon extract --format chunks`, and `weavon chunk`, the JSON or JSON Lines output is between the lines. Remove the first line and the last line to get the normal output.
+
+With more than one `-o`, each output gets its own envelope and token. Weavon refuses `--envelope` with exit code 6 (`E_OPTION`), before it reads the input, in these cases:
+
+- the output formats `pdf`, `docx`, `odt`, `epub`, `pptx`, `xlsx`, and `chunkedhtml`, which are not text
+- an output file with the `.pdf` extension, also with `-t html`
+- `--output-dir`
+- `--pdf-check` of a PDF file with no `-o` and no `-t`, because the check report is not a conversion of the input
+
+A custom Lua writer with `ByteStringWriter` gives binary output, so `--envelope` with such a writer gives exit code 6 too. Weavon refuses the writer when it loads the script, before the conversion starts and before it writes an output file, a media file, or a log file. With `--depfile`, each output gets its envelope and the dependency file does not. Compat mode does not know `--envelope`, so `--compat=pandoc --envelope` gives the unknown option error of Pandoc.
+
 ## Native workflow subcommands
 
 ### `weavon merge`
@@ -731,6 +768,76 @@ weavon diff old.md new.md -t html -s -o diff.html
 ```
 
 Output formats (`-t` or inferred from `-o`) are `criticmarkup` (default), `html`, `markdown`, `docx`, `json`, and `pdf`. Additional options are `-f`, `--from-old`, `--from-new`, `--author`, `--date`, `--no-word-level`, `--stats`, `-s` (`--standalone`), and `-o`.
+
+### `weavon extract --ocr`
+
+The PDF reader does no optical character recognition (OCR). A page with images and no text is a scanned page. `weavon extract --ocr CMD` runs the program `CMD` for each scanned page and uses the output of the program as the content of the page.
+
+```sh
+weavon extract scan.pdf --ocr ./ocr-tesseract.sh --ocr-max-pages 50 --timeout 600 -o scan.md
+```
+
+Weavon starts `CMD` one time for each scanned page:
+
+- The standard input is a PDF file with only that page. The page keeps its media box, crop box, rotation, resources, and content streams.
+- `WEAVON_OCR_PAGE` is the number of the page in the input file. The first page is 1. `WEAVON_OCR_WIDTH_PT` and `WEAVON_OCR_HEIGHT_PT` give the size of the media box in points, and `WEAVON_OCR_IMAGE_COUNT` gives the number of images on the page.
+- The program writes the text of the page to the standard output, at most 1 MiB, and exits with code 0.
+
+Weavon reads the output as Pandoc JSON when it starts with `{`, as HTML when it starts with `<`, and as Markdown in all other cases. Output that is not Pandoc JSON also reads as Markdown. The headings, tables, and lists of the output stay headings, tables, and lists. Plain text reads as Markdown, so the plain text of Tesseract gives one paragraph for each block of lines. A form feed is a line end.
+
+When the program fails, exits with a code that is not 0, or writes no text, Weavon prints a warning and the page gives the warning `W_PDF_SCANNED_PAGE_NEEDS_OCR`. The other pages do not change. `--ocr-max-pages N` runs `CMD` on the first N scanned pages only, and each scanned page after them gives `W_PDF_SCANNED_PAGE_NEEDS_OCR`. `--timeout` is the time limit of the full command with each OCR run, and its default is 30 seconds.
+
+This adapter makes an image of the page with `pdftoppm` of Poppler and reads the image with Tesseract:
+
+```sh
+#!/bin/sh
+# ocr-tesseract.sh: writes the text of the one-page PDF file on standard input.
+set -eu
+dir=$(mktemp -d)
+trap 'rm -rf "$dir"' EXIT
+cat > "$dir/page.pdf"
+pdftoppm -r 300 -png -singlefile "$dir/page.pdf" "$dir/page"
+tesseract "$dir/page.png" stdout
+```
+
+This adapter sends the image of the page to a vision language model through an OpenAI-compatible chat completions API and writes the Markdown answer. Set `OCR_URL` to the address of the chat completions endpoint, for example `http://localhost:8000/v1/chat/completions`. Set `OCR_MODEL` to the name of the model, and `OCR_API_KEY` when the API needs a key. On Windows, give `--ocr "python ocr-vlm.py"`.
+
+```python
+#!/usr/bin/env python3
+"""ocr-vlm.py: writes the one-page PDF file on standard input as Markdown."""
+import base64
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import urllib.request
+
+with tempfile.TemporaryDirectory() as folder:
+    pdf = os.path.join(folder, "page.pdf")
+    with open(pdf, "wb") as file:
+        file.write(sys.stdin.buffer.read())
+    subprocess.run(["pdftoppm", "-r", "150", "-png", "-singlefile", pdf, os.path.join(folder, "page")], check=True)
+    with open(os.path.join(folder, "page.png"), "rb") as file:
+        image = base64.b64encode(file.read()).decode()
+prompt = "Write the text of this page as Markdown. Use # for headings and pipe tables for tables. Write only the Markdown."
+body = {
+    "model": os.environ["OCR_MODEL"],
+    "messages": [{"role": "user", "content": [
+        {"type": "text", "text": prompt},
+        {"type": "image_url", "image_url": {"url": "data:image/png;base64," + image}},
+    ]}],
+}
+headers = {"Content-Type": "application/json"}
+if "OCR_API_KEY" in os.environ:
+    headers["Authorization"] = "Bearer " + os.environ["OCR_API_KEY"]
+request = urllib.request.Request(os.environ["OCR_URL"], json.dumps(body).encode(), headers)
+with urllib.request.urlopen(request, timeout=120) as response:
+    text = json.load(response)["choices"][0]["message"]["content"].strip()
+if text.startswith("```"):
+    text = text.split("\n", 1)[-1].rsplit("```", 1)[0]
+print(text)
+```
 
 ### `weavon fmt`
 

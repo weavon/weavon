@@ -6,13 +6,19 @@
 use std::collections::hash_map::RandomState;
 use std::fs::{self, File};
 use std::hash::{BuildHasher, Hasher};
-use std::io::{self, Read};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::file_source::FileByteSource;
 use crate::byte_source::ByteSource;
-use crate::pack::{PackName, PackStore, StagedPack};
+use crate::pack::{
+    PackError, PackIndex, PackLimits, PackName, PackStore, RootKeyRing, SIGNATURE_LEN, StagedPack,
+};
+
+const KEPT_INDEX: &str = "index.signed";
+const KEPT_INDEX_TMP: &str = "index.signed.tmp";
+const LOCK_FILE: &str = "index.lock";
 
 /// A pack folder on the native file system, by rules 12 and 13 of
 /// `docs/adr/0013-pack-signatures.md`.
@@ -22,6 +28,10 @@ use crate::pack::{PackName, PackStore, StagedPack};
 /// install names, and renames that file in one atomic step. It refuses a
 /// folder that is a symbolic link. On Unix it opens, renames and deletes
 /// files through a handle of the folder, and syncs the folder after a rename.
+///
+/// [`FsPackStore::accept_index`] keeps the last accepted index by rule 9,
+/// in the file `index.signed`. The file holds the bytes of
+/// `index.json.sig`, then the bytes of `index.json`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FsPackStore {
     dir: PathBuf,
@@ -41,6 +51,82 @@ impl FsPackStore {
         self.dir.join(installed_name(name))
     }
 
+    /// Checks `index` and `signature`, the bytes of `index.json` and
+    /// `index.json.sig`, by [`PackIndex::verify_update`] with the `sequence`
+    /// of the last index that the store accepted. Then the store keeps them
+    /// as the last accepted index, in one atomic rename. A second call with
+    /// the same bytes writes nothing.
+    ///
+    /// An exclusive lock of the operating system holds from the read of the
+    /// kept index to the rename. So of two calls at the same time, the second
+    /// one checks against the index of the first one. On Unix the store locks
+    /// the folder. On Windows, and on a file system that cannot lock a
+    /// folder, such as NFS, it locks the file `index.lock` in the folder and
+    /// keeps that file.
+    ///
+    /// # Errors
+    ///
+    /// [`PackError::InvalidIndex`] when the kept index does not pass the
+    /// check with `roots`, or when `index` has the `sequence` of the kept
+    /// index and different bytes. The error of [`PackIndex::verify_update`],
+    /// or [`PackError::Io`] for an error of the file system.
+    pub fn accept_index(
+        &self,
+        roots: &RootKeyRing,
+        index: &[u8],
+        signature: &[u8],
+        limits: &PackLimits,
+    ) -> Result<PackIndex, PackError> {
+        fs::create_dir_all(&self.dir)?;
+        let folder = Folder::open(&self.dir)?;
+        let _lock = folder.lock()?;
+        let kept = read_kept_index(&folder, limits)?;
+        let previous = match kept.as_deref() {
+            Some(kept) => {
+                let (kept_signature, kept_index) = kept.split_at(SIGNATURE_LEN.min(kept.len()));
+                let checked =
+                    PackIndex::verify_update(roots, None, kept_index, kept_signature, limits)
+                        .map_err(|error| {
+                            PackError::InvalidIndex(format!(
+                                "The kept index {} does not pass the check. {error} Delete it to trust a different root key.",
+                                self.dir.join(KEPT_INDEX).display()
+                            ))
+                        })?;
+                Some((checked.sequence, kept_index))
+            }
+            None => None,
+        };
+        let accepted = PackIndex::verify_update(
+            roots,
+            previous.map(|(sequence, _)| sequence),
+            index,
+            signature,
+            limits,
+        )?;
+        if let Some((sequence, kept_index)) = previous
+            && sequence == accepted.sequence
+            && kept_index != index
+        {
+            return Err(PackError::InvalidIndex(format!(
+                "It has the sequence {sequence} of the kept index {}, and different bytes.",
+                self.dir.join(KEPT_INDEX).display()
+            )));
+        }
+        let signed = [signature, index].concat();
+        if kept.as_deref() != Some(signed.as_slice()) {
+            folder.remove(KEPT_INDEX_TMP)?;
+            let mut file = folder.create(KEPT_INDEX_TMP)?;
+            let written = file.write_all(&signed).and_then(|()| file.sync_all());
+            drop(file);
+            written
+                .and_then(|()| folder.rename(KEPT_INDEX_TMP, KEPT_INDEX))
+                .inspect_err(|_| {
+                    let _ = folder.remove(KEPT_INDEX_TMP);
+                })?;
+        }
+        Ok(accepted)
+    }
+
     fn folder(&self) -> io::Result<Option<Folder>> {
         match Folder::open(&self.dir) {
             Ok(folder) => Ok(Some(folder)),
@@ -50,8 +136,29 @@ impl FsPackStore {
     }
 }
 
+fn read_kept_index(folder: &Folder, limits: &PackLimits) -> io::Result<Option<Vec<u8>>> {
+    let file = match folder.open_regular(KEPT_INDEX) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    let limit = limits
+        .max_index_bytes
+        .saturating_add(SIGNATURE_LEN as u64 + 1);
+    let mut bytes = Vec::new();
+    file.take(limit).read_to_end(&mut bytes)?;
+    Ok(Some(bytes))
+}
+
 fn installed_name(name: &PackName) -> String {
-    format!("{name}.wvpk")
+    concat2(name.as_str(), ".wvpk")
+}
+
+fn concat2(a: &str, b: &str) -> String {
+    let mut text = String::with_capacity(a.len() + b.len());
+    text.push_str(a);
+    text.push_str(b);
+    text
 }
 
 fn unique_tmp_name(name: &PackName) -> String {
@@ -82,7 +189,7 @@ impl PackStore for FsPackStore {
         let Some(folder) = self.folder()? else {
             return Ok(());
         };
-        let prefix = format!("{name}.wvpk.");
+        let prefix = concat2(name.as_str(), ".wvpk.");
         for entry in fs::read_dir(&self.dir)? {
             if let Some(file_name) = entry?.file_name().to_str()
                 && file_name.starts_with(&prefix)
@@ -154,7 +261,7 @@ impl Folder {
         if !file.metadata()?.is_file() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
-                format!("{file_name}: the installed pack is not a regular file"),
+                format!("{file_name}: not a regular file"),
             ));
         }
         Ok(file)
@@ -172,6 +279,40 @@ impl Folder {
     fn rename(&self, from: &str, to: &str) -> io::Result<()> {
         nix::fcntl::renameat(&self.0, from, &self.0, to)?;
         self.0.sync_all()
+    }
+
+    fn lock(&self) -> io::Result<nix::fcntl::Flock<File>> {
+        use nix::errno::Errno;
+        match lock_exclusive(self.0.try_clone()?) {
+            Err(Errno::EBADF | Errno::ENOTSUP | Errno::ENOLCK) => self.lock_file(),
+            locked => Ok(locked?),
+        }
+    }
+
+    fn lock_file(&self) -> io::Result<nix::fcntl::Flock<File>> {
+        use nix::fcntl::{OFlag, openat};
+        use nix::sys::stat::Mode;
+        let flags = OFlag::O_RDWR | OFlag::O_CREAT | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC;
+        let fd = openat(&self.0, LOCK_FILE, flags, Mode::from_bits_truncate(0o666))?;
+        let file = File::from(fd);
+        if !file.metadata()?.is_file() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("{LOCK_FILE}: not a regular file"),
+            ));
+        }
+        Ok(lock_exclusive(file)?)
+    }
+}
+
+#[cfg(unix)]
+fn lock_exclusive(mut file: File) -> nix::Result<nix::fcntl::Flock<File>> {
+    use nix::fcntl::{Flock, FlockArg};
+    loop {
+        match Flock::lock(file, FlockArg::LockExclusive) {
+            Err((returned, nix::errno::Errno::EINTR)) => file = returned,
+            locked => return locked.map_err(|(_, errno)| errno),
+        }
     }
 }
 
@@ -216,6 +357,65 @@ impl Folder {
     fn rename(&self, from: &str, to: &str) -> io::Result<()> {
         fs::rename(self.0.join(from), self.0.join(to))
     }
+
+    fn lock(&self) -> io::Result<File> {
+        use std::os::windows::fs::OpenOptionsExt;
+        use std::time::{Duration, Instant};
+        const LONGEST_WAIT: Duration = Duration::from_secs(10);
+        const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+        let path = self.0.join(LOCK_FILE);
+        let deadline = Instant::now() + LONGEST_WAIT;
+        let mut pause = Duration::from_millis(1);
+        loop {
+            let error = match fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .create(true)
+                .truncate(false)
+                .share_mode(0)
+                .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+                .open(&path)
+            {
+                Ok(file) if is_lock_file(&file.metadata()?) => return Ok(file),
+                Ok(_) => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        format!("{LOCK_FILE}: not a regular file"),
+                    ));
+                }
+                Err(error) => error,
+            };
+            if !may_retry(&error, &path) || Instant::now() >= deadline {
+                return Err(error);
+            }
+            std::thread::sleep(pause);
+            pause = (pause * 2).min(Duration::from_millis(16));
+        }
+    }
+}
+
+#[cfg(windows)]
+fn may_retry(error: &io::Error, lock_file: &Path) -> bool {
+    const ERROR_ACCESS_DENIED: i32 = 5;
+    const ERROR_SHARING_VIOLATION: i32 = 32;
+    const ERROR_LOCK_VIOLATION: i32 = 33;
+    match error.raw_os_error() {
+        Some(ERROR_SHARING_VIOLATION | ERROR_LOCK_VIOLATION) => true,
+        // CreateFileW fails with ERROR_ACCESS_DENIED while a delete of the file is pending.
+        // https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-deletefilew
+        Some(ERROR_ACCESS_DENIED) => match fs::symlink_metadata(lock_file) {
+            Ok(meta) => is_lock_file(&meta) && !meta.permissions().readonly(),
+            Err(stat) => stat.kind() != io::ErrorKind::NotFound,
+        },
+        _ => false,
+    }
+}
+
+#[cfg(windows)]
+fn is_lock_file(meta: &fs::Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0000_0400;
+    meta.is_file() && meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0
 }
 
 #[cfg(test)]
@@ -223,6 +423,7 @@ mod tests {
     use std::io::{self, Read};
     use std::path::{Path, PathBuf};
     use std::sync::mpsc::{self, Receiver, Sender};
+    use std::sync::{Arc, Barrier};
     use std::time::Duration;
 
     use super::FsPackStore;
@@ -230,10 +431,16 @@ mod tests {
     use crate::context::FileByteSource;
     #[cfg(unix)]
     use crate::pack::PackStore;
-    use crate::pack::test_support::{data_pack, index_json, name, verified_index};
-    use crate::pack::{InstallOutcome, PackError, PackLimits, install_pack, verify_pack};
+    use crate::pack::test_support::{data_pack, index_json, name, root_key, roots, verified_index};
+    use crate::pack::{
+        InstallOutcome, PackError, PackIndex, PackLimits, install_pack, verify_pack,
+    };
 
     const WAIT: Duration = Duration::from_secs(20);
+    #[cfg(unix)]
+    const INDEX_FILES: &[&str] = &["index.signed"];
+    #[cfg(windows)]
+    const INDEX_FILES: &[&str] = &["index.lock", "index.signed"];
 
     fn file_names(dir: &Path) -> Vec<String> {
         let mut names: Vec<String> = std::fs::read_dir(dir)
@@ -249,6 +456,240 @@ mod tests {
             std::env::temp_dir().join(format!("weavon-pack-store-{test}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         dir
+    }
+
+    #[derive(Clone)]
+    struct SignedIndex {
+        index: Vec<u8>,
+        signature: [u8; 64],
+    }
+
+    impl SignedIndex {
+        fn new(sequence: u64, packs: &[(&str, &[u8])]) -> SignedIndex {
+            let index = index_json(sequence, packs).to_string().into_bytes();
+            let signature = PackIndex::sign(&index, &root_key()).to_bytes();
+            SignedIndex { index, signature }
+        }
+
+        fn kept_bytes(&self) -> Vec<u8> {
+            [&self.signature[..], &self.index].concat()
+        }
+
+        fn accept(&self, store: &FsPackStore) -> Result<u64, PackError> {
+            store
+                .accept_index(
+                    &roots(),
+                    &self.index,
+                    &self.signature,
+                    &PackLimits::default(),
+                )
+                .map(|index| index.sequence)
+        }
+    }
+
+    #[test]
+    fn a_store_keeps_the_last_accepted_index_and_refuses_an_older_one() {
+        let dir = temp_dir("index");
+        let store = FsPackStore::new(&dir);
+        let (one, two, three) = (
+            SignedIndex::new(1, &[]),
+            SignedIndex::new(2, &[]),
+            SignedIndex::new(3, &[]),
+        );
+        let kept = || std::fs::read(dir.join("index.signed")).unwrap();
+
+        assert_eq!(two.accept(&store).unwrap(), 2);
+        assert_eq!(kept(), two.kept_bytes());
+        let error = one.accept(&store).unwrap_err();
+        assert!(
+            matches!(
+                error,
+                PackError::RollbackDetected {
+                    previous: 2,
+                    received: 1
+                }
+            ),
+            "{error:?}"
+        );
+        assert_eq!(kept(), two.kept_bytes());
+        assert_eq!(two.accept(&store).unwrap(), 2);
+
+        std::fs::write(dir.join("index.signed.tmp"), b"stale").unwrap();
+        assert_eq!(three.accept(&store).unwrap(), 3);
+        assert_eq!(kept(), three.kept_bytes());
+        assert_eq!(file_names(&dir), INDEX_FILES);
+
+        let mut tampered = three.kept_bytes();
+        *tampered.last_mut().unwrap() ^= 1;
+        std::fs::write(dir.join("index.signed"), &tampered).unwrap();
+        let error = three.accept(&store).unwrap_err();
+        assert!(matches!(error, PackError::InvalidIndex(_)), "{error:?}");
+        assert_eq!(kept(), tampered);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_store_refuses_a_different_index_with_the_sequence_of_the_kept_index() {
+        let dir = temp_dir("equivocation");
+        let store = FsPackStore::new(&dir);
+        let pack = data_pack("fonts", &[("a.txt", b"alpha")]);
+        let first = SignedIndex::new(2, &[]);
+        let other = SignedIndex::new(2, &[("fonts", &pack)]);
+
+        assert_eq!(first.accept(&store).unwrap(), 2);
+        let error = other.accept(&store).unwrap_err();
+        assert!(matches!(error, PackError::InvalidIndex(_)), "{error:?}");
+        assert_eq!(
+            std::fs::read(dir.join("index.signed")).unwrap(),
+            first.kept_bytes()
+        );
+        assert_eq!(first.accept(&store).unwrap(), 2);
+        assert_eq!(file_names(&dir), INDEX_FILES);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    fn at_once<T: Send + 'static>(
+        threads: usize,
+        work: impl Fn(usize) -> T + Send + Sync + 'static,
+    ) -> Vec<T> {
+        let start = Arc::new(Barrier::new(threads));
+        let work = Arc::new(work);
+        let handles: Vec<_> = (0..threads)
+            .map(|thread| {
+                let (start, work) = (Arc::clone(&start), Arc::clone(&work));
+                std::thread::spawn(move || {
+                    start.wait();
+                    work(thread)
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .map(|handle| handle.join().unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn concurrent_accepts_never_replace_a_later_index_with_an_earlier_one() {
+        let dir = temp_dir("index-race");
+        let store = FsPackStore::new(&dir);
+        let (two, three) = (SignedIndex::new(2, &[]), SignedIndex::new(3, &[]));
+        let results = at_once(4, {
+            let (store, two, three) = (store.clone(), two.clone(), three.clone());
+            move |thread| {
+                let mut results = Vec::new();
+                for _ in 0..4 {
+                    if thread % 2 == 0 {
+                        results.push((3, three.accept(&store)));
+                    }
+                    results.push((2, two.accept(&store)));
+                }
+                (thread, results)
+            }
+        });
+        for (thread, results) in results {
+            let mut kept_three = false;
+            for (sequence, result) in results {
+                match (sequence, result) {
+                    (3, Ok(3)) => kept_three = true,
+                    (2, Ok(2)) if !kept_three => {}
+                    (
+                        2,
+                        Err(PackError::RollbackDetected {
+                            previous: 3,
+                            received: 2,
+                        }),
+                    ) => {}
+                    other => panic!("thread {thread}, after 3 {kept_three}: {other:?}"),
+                }
+            }
+        }
+        assert_eq!(
+            std::fs::read(dir.join("index.signed")).unwrap(),
+            three.kept_bytes()
+        );
+        assert_eq!(file_names(&dir), INDEX_FILES);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn concurrent_accepts_of_one_index_all_succeed() {
+        let dir = temp_dir("index-same");
+        let store = FsPackStore::new(&dir);
+        let two = SignedIndex::new(2, &[]);
+        let results = at_once(4, {
+            let (store, two) = (store.clone(), two.clone());
+            move |_| two.accept(&store)
+        });
+        for result in results {
+            assert_eq!(result.unwrap(), 2);
+        }
+        assert_eq!(
+            std::fs::read(dir.join("index.signed")).unwrap(),
+            two.kept_bytes()
+        );
+        assert_eq!(file_names(&dir), INDEX_FILES);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_lock_file_excludes_a_second_lock_stays_after_release_and_must_be_regular() {
+        use nix::errno::Errno;
+        use nix::fcntl::{Flock, FlockArg};
+        let dir = temp_dir("lock-file");
+        std::fs::create_dir_all(&dir).unwrap();
+        let folder = super::Folder::open(&dir).unwrap();
+        let lock_file = dir.join("index.lock");
+        let try_lock = || {
+            let file = std::fs::File::open(&lock_file).unwrap();
+            Flock::lock(file, FlockArg::LockExclusiveNonblock)
+                .map(drop)
+                .map_err(|(_, errno)| errno)
+        };
+
+        let lock = folder.lock_file().unwrap();
+        assert_eq!(try_lock(), Err(Errno::EWOULDBLOCK));
+        drop(lock);
+        assert_eq!(try_lock(), Ok(()));
+        assert_eq!(file_names(&dir), ["index.lock"]);
+
+        std::fs::remove_file(&lock_file).unwrap();
+        std::os::unix::fs::symlink(dir.join("target"), &lock_file).unwrap();
+        assert!(folder.lock_file().is_err());
+        std::fs::remove_file(&lock_file).unwrap();
+        nix::unistd::mkfifo(&lock_file, nix::sys::stat::Mode::S_IRWXU).unwrap();
+        let error = folder.lock_file().unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidInput, "{error}");
+        assert_eq!(file_names(&dir), ["index.lock"]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_store_refuses_a_folder_at_its_lock_file_at_once() {
+        let dir = temp_dir("lock-folder");
+        std::fs::create_dir_all(dir.join("index.lock")).unwrap();
+        let error = SignedIndex::new(1, &[])
+            .accept(&FsPackStore::new(&dir))
+            .unwrap_err();
+        assert!(matches!(error, PackError::Io(_)), "{error:?}");
+        assert_eq!(file_names(&dir), ["index.lock"]);
+        let writable = dir.join("writable");
+        let read_only = dir.join("read-only");
+        std::fs::write(&writable, b"").unwrap();
+        std::fs::write(&read_only, b"").unwrap();
+        let writable_permissions = std::fs::metadata(&writable).unwrap().permissions();
+        let mut permissions = writable_permissions.clone();
+        permissions.set_readonly(true);
+        std::fs::set_permissions(&read_only, permissions).unwrap();
+        let access_denied = io::Error::from_raw_os_error(5);
+        assert!(super::may_retry(&access_denied, &writable));
+        assert!(!super::may_retry(&access_denied, &dir.join("index.lock")));
+        assert!(!super::may_retry(&access_denied, &dir.join("missing")));
+        assert!(!super::may_retry(&access_denied, &read_only));
+        std::fs::set_permissions(&read_only, writable_permissions).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

@@ -40,12 +40,14 @@ mod office;
 mod pdf;
 mod render;
 mod rules;
+mod sink;
+mod stages;
+mod tables;
 mod unicode;
 
 #[cfg(test)]
 mod tests;
 
-use std::collections::HashSet;
 use std::ops::Range;
 
 use weavon_core::locator::{Loc, Locator, PlainPath};
@@ -53,10 +55,11 @@ use weavon_core::revision::Sha256Digest;
 use weavon_core::{ByteSpan, Diagnostic, DiagnosticEntry, DiagnosticFix, FileId, FormatId, Limits};
 
 pub use envelope::{EnvelopeMeta, EnvelopeOutput, UntrustedEnvelope};
+pub use stages::ScanStages;
 
-use intent::{Decoded, Directive, Kind};
 use markup::TextKind;
-use rules::Rule;
+use sink::{Sink, Site};
+use stages::Stage;
 
 /// The result of a scan.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -293,7 +296,7 @@ impl ShieldFinding {
     /// Returns `true` for a finding about a part that the scan could not
     /// read.
     pub fn is_incomplete(&self) -> bool {
-        self.code == rules::INCOMPLETE.code
+        self.code == rules::INCOMPLETE_CODE
     }
 
     /// Returns the warning diagnostic of `docs/adr/0011-errors.md`. Its
@@ -418,7 +421,18 @@ impl ShieldReport {
 /// The scan does no input and output and has no clock, so it gives the same
 /// report for the same bytes and options on each platform.
 pub fn scan(input: &ShieldInput<'_>, options: &ShieldOptions) -> ShieldReport {
-    let mut sink = Sink::new(options);
+    scan_with_stages(input, options, &ScanStages::ALL)
+}
+
+/// Scans one document with the stages `stages` only. A part that needs a
+/// stage that is not in `stages` gives a `W_SHIELD_INCOMPLETE` finding.
+#[doc(hidden)]
+pub fn scan_with_stages(
+    input: &ShieldInput<'_>,
+    options: &ShieldOptions,
+    stages: &ScanStages,
+) -> ShieldReport {
+    let mut sink = Sink::new(options, stages);
     let archive = zip_span(input.bytes);
     let kinds = detect(input, archive.is_some());
     let size = u64::try_from(input.bytes.len()).unwrap_or(u64::MAX);
@@ -437,12 +451,18 @@ pub fn scan(input: &ShieldInput<'_>, options: &ShieldOptions) -> ShieldReport {
         for &kind in &kinds {
             match kind {
                 DocumentKind::Pdf => {
-                    pdf::scan(&mut sink, input.bytes);
+                    match stages.pdf_structure {
+                        Some(scan) => scan(&mut sink, input.bytes),
+                        None => sink.missing(Stage::PdfStructure, &Site::default()),
+                    }
                     if !read_as_text {
                         text_after_pdf(&mut sink, input.bytes, archive.clone());
                     }
                 }
-                DocumentKind::Package => office::scan(&mut sink, input.bytes),
+                DocumentKind::Package => match stages.office {
+                    Some(formats) => formats.scan(&mut sink, input.bytes),
+                    None => sink.missing(Stage::Office, &Site::default()),
+                },
                 DocumentKind::Text(text_kind) => scan_text(&mut sink, input.bytes, text_kind, 0),
                 DocumentKind::Binary => sink.incomplete(
                     &Site::default(),
@@ -469,7 +489,7 @@ pub fn scan(input: &ShieldInput<'_>, options: &ShieldOptions) -> ShieldReport {
 }
 
 fn scan_text(sink: &mut Sink<'_>, bytes: &[u8], kind: TextKind, offset: usize) {
-    let text = decode_text(bytes);
+    let text = decode_lossy(bytes);
     let base = if text.as_bytes() == bytes {
         Site::span(offset, offset + text.len())
     } else {
@@ -512,7 +532,7 @@ fn text_after_pdf(sink: &mut Sink<'_>, bytes: &[u8], archive: Option<Range<usize
             );
             continue;
         }
-        let kind = markup::sniff(&decode_text(rest));
+        let kind = markup::sniff(&decode_lossy(rest));
         scan_text(sink, rest, kind, from);
     }
 }
@@ -669,7 +689,7 @@ fn detect(input: &ShieldInput<'_>, has_archive: bool) -> Vec<DocumentKind> {
     let text = matches!(declared, Some(DocumentKind::Text(_)));
     let plain = declared == Some(DocumentKind::Text(TextKind::Plain));
     let sniffed = || {
-        DocumentKind::Text(markup::sniff(&decode_text(
+        DocumentKind::Text(markup::sniff(&decode_lossy(
             bytes.get(..64 * 1024).unwrap_or(bytes),
         )))
     };
@@ -715,7 +735,7 @@ fn is_binary(bytes: &[u8]) -> bool {
     !(head.starts_with(&[0xFF, 0xFE]) || head.starts_with(&[0xFE, 0xFF])) && head.contains(&0)
 }
 
-pub(crate) fn decode_text(bytes: &[u8]) -> String {
+pub(crate) fn decode_lossy(bytes: &[u8]) -> String {
     if let Some(rest) = bytes.strip_prefix(&[0xFF, 0xFE]) {
         return decode_utf16(rest, u16::from_le_bytes);
     }
@@ -757,214 +777,4 @@ pub(crate) fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     haystack
         .windows(needle.len())
         .position(|window| window == needle)
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct Site {
-    pub(crate) part: Option<String>,
-    pub(crate) locator: Option<String>,
-    pub(crate) span: Option<(usize, usize)>,
-}
-
-impl Site {
-    pub(crate) fn part(part: impl Into<String>) -> Self {
-        Site {
-            part: Some(part.into()),
-            ..Site::default()
-        }
-    }
-
-    pub(crate) fn span(start: usize, end: usize) -> Self {
-        Site {
-            span: Some((start, end)),
-            ..Site::default()
-        }
-    }
-
-    #[must_use]
-    pub(crate) fn with_locator(mut self, locator: Option<String>) -> Self {
-        self.locator = locator;
-        self
-    }
-
-    pub(crate) fn sub(&self, start: usize, end: usize) -> Site {
-        Site {
-            span: self.span.map(|(base, _)| (base + start, base + end)),
-            ..self.clone()
-        }
-    }
-}
-
-type FindingKey = (&'static str, Option<String>, Option<(usize, usize)>, String);
-
-pub(crate) struct Sink<'a> {
-    pub(crate) options: &'a ShieldOptions,
-    findings: Vec<ShieldFinding>,
-    seen: HashSet<FindingKey>,
-    truncated: bool,
-    decoded_left: u64,
-}
-
-impl<'a> Sink<'a> {
-    fn new(options: &'a ShieldOptions) -> Self {
-        Sink {
-            options,
-            findings: Vec::new(),
-            seen: HashSet::new(),
-            truncated: false,
-            decoded_left: options.limits.max_embedded_size,
-        }
-    }
-
-    pub(crate) fn push(
-        &mut self,
-        rule: &'static Rule,
-        severity: ShieldSeverity,
-        site: &Site,
-        snippet: &str,
-        message: String,
-    ) {
-        if self.truncated {
-            return;
-        }
-        let snippet = unicode::sanitize_snippet(snippet);
-        let key = (rule.id, site.part.clone(), site.span, snippet.clone());
-        if self.findings.len() >= self.options.max_findings {
-            if !self.seen.contains(&key) {
-                self.truncated = true;
-                self.findings.push(rules::INCOMPLETE.finding(
-                    ShieldSeverity::Low,
-                    &Site::default(),
-                    String::new(),
-                    format!(
-                        "The scan found more than {} findings and kept only the first {}.",
-                        self.options.max_findings, self.options.max_findings
-                    ),
-                ));
-            }
-            return;
-        }
-        if !self.seen.insert(key) {
-            return;
-        }
-        let site = Site {
-            part: site
-                .part
-                .as_deref()
-                .map(|part| unicode::escape_text(part).into_owned()),
-            locator: site
-                .locator
-                .as_deref()
-                .map(|locator| unicode::escape_text(locator).into_owned()),
-            span: site.span,
-        };
-        let message = unicode::escape_text(&message).into_owned();
-        self.findings
-            .push(rule.finding(severity, &site, snippet, message));
-    }
-
-    pub(crate) fn found(&self, rule: &Rule) -> bool {
-        self.seen.iter().any(|key| key.0 == rule.id)
-    }
-
-    pub(crate) fn incomplete(&mut self, site: &Site, message: String) {
-        self.push(&rules::INCOMPLETE, ShieldSeverity::Low, site, "", message);
-    }
-
-    pub(crate) fn hidden_text(&mut self, rule: &'static Rule, site: &Site, text: &str) {
-        if let Some(directive) = intent::hidden_directive(text) {
-            self.push(
-                rule,
-                ShieldSeverity::High,
-                site,
-                &directive.snippet,
-                format!("{} {}.", rule.subject, directive.kind.predicate()),
-            );
-        } else {
-            self.encoded(site, text);
-        }
-    }
-
-    pub(crate) fn visible_text(&mut self, site: &Site, text: &str) {
-        if self.options.check_visible_directives
-            && let Some(directive) = intent::visible_directive(text)
-        {
-            self.push_role(site, &directive);
-        } else {
-            self.encoded(site, text);
-        }
-    }
-
-    pub(crate) fn code_text(&mut self, site: &Site, text: &str) {
-        if self.options.check_visible_directives
-            && let Some(directive) = intent::visible_directive(text)
-            && directive.kind == Kind::RoleToken
-        {
-            self.push_role(site, &directive);
-        }
-    }
-
-    fn push_role(&mut self, site: &Site, directive: &Directive) {
-        self.push(
-            &rules::ROLE_OVERRIDE,
-            ShieldSeverity::High,
-            site,
-            &directive.snippet,
-            format!("The visible text {}.", directive.kind.visible_predicate()),
-        );
-    }
-
-    fn encoded(&mut self, site: &Site, text: &str) {
-        match intent::encoded_directive(text, &mut self.decoded_left) {
-            Some(Decoded::Instruction(directive, encoding)) => self.push(
-                &rules::ENCODED_PAYLOAD,
-                ShieldSeverity::High,
-                site,
-                &directive.snippet,
-                format!("Text in {encoding} decodes to {}.", directive.kind.noun()),
-            ),
-            Some(Decoded::OverBudget) => self.incomplete(
-                site,
-                "The decoded base64 and hexadecimal text reached the limit of the scan, so the scan did not decode the rest.".to_owned(),
-            ),
-            None => {}
-        }
-    }
-
-    pub(crate) fn unicode(&mut self, site: &Site, text: &str) {
-        self.unicode_hits(site, text, true);
-    }
-
-    pub(crate) fn unicode_decoded(&mut self, site: &Site, text: &str) {
-        self.unicode_hits(site, text, false);
-    }
-
-    fn unicode_hits(&mut self, site: &Site, text: &str, spans: bool) {
-        let scan = unicode::scan(text);
-        for hit in scan.hits {
-            let place = if spans {
-                site.sub(hit.start, hit.end)
-            } else {
-                site.clone()
-            };
-            self.push(hit.rule, hit.severity, &place, &hit.snippet, hit.message);
-        }
-        if scan.truncated {
-            self.incomplete(
-                site,
-                "The text has more hidden Unicode runs than the scan reports, so the scan did not check the rest of the text.".to_owned(),
-            );
-        }
-    }
-
-    pub(crate) fn hidden(&mut self, rule: &'static Rule, site: &Site, text: &str) {
-        self.unicode(site, text);
-        self.hidden_text(rule, site, text);
-    }
-
-    #[cfg(any(feature = "format-html", feature = "format-office"))]
-    pub(crate) fn visible(&mut self, site: &Site, text: &str) {
-        self.unicode(site, text);
-        self.visible_text(site, text);
-    }
 }
