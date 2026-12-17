@@ -8,6 +8,8 @@ mod flags;
 #[cfg(feature = "pdf-edit")]
 mod forms;
 #[cfg(feature = "pdf-edit")]
+mod redact;
+#[cfg(feature = "pdf-edit")]
 mod verify;
 
 #[cfg(not(feature = "pdf-edit"))]
@@ -33,6 +35,8 @@ pub(super) const USAGE: &str = "Usage: weavon pdf info FILE [--expect-sha256 HAS
        weavon pdf stamp FILE --text TEXT [--pages LIST] [--position PLACE]
                         [--opacity N] [--size N]
        weavon pdf optimize FILE
+       weavon pdf redact FILE [--term TEXT]... [--rect PAGE:LEFT,BOTTOM,RIGHT,TOP]...
+       weavon pdf verify-redaction FILE --term TEXT...
 
 Use page numbers and ranges such as 3,1-2. Rotation sets the clockwise angle.
 KEY is Title, Author, Subject, Keywords, Creator or Producer.
@@ -48,6 +52,7 @@ pub(super) fn run(args: &[String]) -> Result<i32> {
     match args.first().map(String::as_str) {
         None | Some("info") => {}
         Some("forms") => return forms::list(&args[1..]),
+        Some("verify-redaction") => return redact::check(&args[1..]),
         Some(_) => return edit::run(args),
     }
     let [op, file, rest @ ..] = args else {

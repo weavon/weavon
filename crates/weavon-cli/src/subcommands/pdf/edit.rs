@@ -6,13 +6,15 @@ use std::path::{Path, PathBuf};
 use weavon::{Error, Result, byte_source::SliceSource, shared::sha256_hex};
 use weavon_cos::{
     CosDoc, CosLimits, FillOptions, FillValue, InfoKey, OptimizeOptions, PageRange, Placement,
-    Rect, Rotation, Stamp, StampContent, StandardFont, TextStamp, Turn, crop_pages, extract_pages,
-    fill_form, merge_documents, optimize_pdf, repair_document, rotate_pages, set_info, stamp_pages,
+    Rect, RedactOptions, RedactTarget, Rotation, Stamp, StampContent, StandardFont, TextStamp,
+    Turn, crop_pages, extract_pages, fill_form, merge_documents, optimize_pdf, redact_pdf,
+    repair_document, rotate_pages, set_info, stamp_pages,
 };
 
 use super::MAX_BYTES;
 use super::flags::{Flags, usage};
 use super::forms::{self, Setting};
+use super::redact;
 
 pub(super) enum Edit<'a> {
     Rotate(PageRange, Rotation),
@@ -22,9 +24,16 @@ pub(super) enum Edit<'a> {
     Reorder(PageRange),
     Merge,
     Repair,
-    Fill { values: Vec<Setting>, flatten: bool },
+    Fill {
+        values: Vec<Setting>,
+        flatten: bool,
+    },
     Stamp(PageRange, Stamp),
     Optimize,
+    Redact {
+        targets: Vec<RedactTarget>,
+        terms: Vec<&'a str>,
+    },
 }
 
 enum Destination<'a> {
@@ -69,6 +78,13 @@ fn allowed(command: &str) -> &'static [&'static str] {
             "--position",
             "--opacity",
             "--size",
+        ],
+        "redact" => &[
+            "--output",
+            "--expect-sha256",
+            "--in-place",
+            "--term",
+            "--rect",
         ],
         _ => &["--output", "--expect-sha256", "--in-place"],
     }
@@ -132,6 +148,10 @@ fn parse(args: &[String]) -> Result<Job<'_>> {
         },
         ("stamp", []) => Edit::Stamp(pages, stamp(&flags)?),
         ("optimize", []) => Edit::Optimize,
+        ("redact", []) => {
+            let (targets, terms) = redact::targets(&flags)?;
+            Edit::Redact { targets, terms }
+        }
         _ => return Err(usage()),
     };
     let files = match op {
@@ -256,6 +276,10 @@ pub(super) fn run(args: &[String]) -> Result<i32> {
             }
             fs::rename(&staged.0, input).map_err(pdf)?;
             sync_parent(input)?;
+            if matches!(job.op, Edit::Redact { .. }) {
+                let note = format!("The undo copy {} keeps the removed text.\n", undo.display());
+                let _ = crate::stderr::text(&note);
+            }
         }
     }
     Ok(0)
@@ -277,7 +301,9 @@ fn write(op: &Edit<'_>, docs: &[CosDoc<'_>], out: &mut Vec<u8>) -> Result<()> {
             }
             extract_pages(doc, range, out)
         }
-        Edit::Merge => merge_documents(&docs.iter().collect::<Vec<_>>(), &limits(false), out),
+        Edit::Merge => {
+            merge_documents(&docs.iter().collect::<Vec<_>>(), &limits(false), out)
+        }
         Edit::Repair => repair_document(doc, out),
         Edit::Fill { values, flatten } => {
             let values = forms::resolve(doc, values)?;
@@ -294,6 +320,19 @@ fn write(op: &Edit<'_>, docs: &[CosDoc<'_>], out: &mut Vec<u8>) -> Result<()> {
         }
         Edit::Stamp(range, stamp) => stamp_pages(doc, range, stamp, out),
         Edit::Optimize => optimize_pdf(doc, &OptimizeOptions::default(), out).map(|_| ()),
+        Edit::Redact { targets, .. } => {
+            let stats = redact_pdf(doc, targets, &RedactOptions::default(), out).map_err(pdf)?;
+            if stats.unchecked != 0 {
+                let streams = match stats.unchecked {
+                    1 => "1 stream".to_owned(),
+                    n => format!("{n} streams"),
+                };
+                return Err(pdf(format!(
+                    "The redaction could not read {streams}, so a term can remain in the file. Nothing was written."
+                )));
+            }
+            Ok(())
+        }
     }
     .map_err(pdf)
 }

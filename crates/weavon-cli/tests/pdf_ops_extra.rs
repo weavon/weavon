@@ -1,4 +1,4 @@
-//! Tests of the PDF form, stamp and optimize commands.
+//! Tests of the PDF form, stamp, optimize and redaction commands.
 
 #![cfg(feature = "pdf-edit")]
 #![allow(clippy::unwrap_used, reason = "a fixture error must stop the test")]
@@ -411,6 +411,11 @@ fn fill_sets_values_that_survive_a_reopen_and_refuses_an_unknown_field() {
         work.ok(&["pdf", "forms", "flat.pdf"]),
         "The file has no form fields.\n"
     );
+    let shown = work.fails(&["pdf", "verify-redaction", "flat.pdf", "--term", "Ada"]);
+    assert!(
+        shown.contains("Term 1 remains in the text of page 1."),
+        "{shown}"
+    );
 }
 
 #[test]
@@ -564,4 +569,157 @@ fn optimize_keeps_the_page_count_and_the_content() {
         assert_eq!(decoded_contents(&before, a), decoded_contents(&after, b));
     }
     assert_eq!(after.revisions().len(), 1);
+}
+
+#[test]
+fn redact_removes_a_term_and_verify_redaction_proves_it() {
+    let work = Work::tagged("redact");
+    let input = work.read("input.pdf");
+    let error = work.fails(&["pdf", "verify-redaction", "input.pdf", "--term", "zebra42"]);
+    assert!(
+        error.contains("Term 1 remains in the text of page 1."),
+        "{error}"
+    );
+    assert!(!error.to_lowercase().contains("zebra42"), "{error}");
+    work.ok(&[
+        "pdf",
+        "redact",
+        "input.pdf",
+        "--term",
+        "ZEBRA42",
+        "-o",
+        "clean.pdf",
+    ]);
+    assert_eq!(work.read("input.pdf"), input);
+    let report = work.ok(&["pdf", "verify-redaction", "clean.pdf", "--term", "Zebra42"]);
+    assert_eq!(report.lines().count(), 1);
+    let error = work.fails(&[
+        "pdf",
+        "verify-redaction",
+        "clean.pdf",
+        "--term",
+        "Zebra42",
+        "--term",
+        "today",
+    ]);
+    assert!(
+        error.contains("Term 2 remains in the text of page 1."),
+        "{error}"
+    );
+    assert!(!error.contains("Term 1"), "{error}");
+    work.fails(&["pdf", "verify-redaction", "clean.pdf"]);
+    work.fails(&["pdf", "redact", "input.pdf", "-o", "out.pdf"]);
+    work.fails(&[
+        "pdf",
+        "redact",
+        "input.pdf",
+        "--rect",
+        "1:0,0",
+        "-o",
+        "out.pdf",
+    ]);
+    work.fails(&[
+        "pdf",
+        "redact",
+        "input.pdf",
+        "--rect",
+        "2:0,0,612,792",
+        "-o",
+        "out.pdf",
+    ]);
+    work.untouched("input.pdf", &input);
+}
+
+#[test]
+fn redact_by_region_and_in_place_keeps_an_undo_copy() {
+    let work = Work::new("region");
+    let input = text_pdf("Hello Zebra42 world", None);
+    work.write("input.pdf", &input);
+    work.fails(&["pdf", "verify-redaction", "input.pdf", "--term", "Hello"]);
+    work.ok(&[
+        "pdf",
+        "redact",
+        "input.pdf",
+        "--rect",
+        "1:0,600,612,792",
+        "-o",
+        "region.pdf",
+    ]);
+    work.ok(&[
+        "pdf",
+        "verify-redaction",
+        "region.pdf",
+        "--term",
+        "Hello",
+        "--term",
+        "Zebra42",
+    ]);
+    let hash = sha256_hex(&input);
+    let result = work.run(&[
+        "pdf",
+        "redact",
+        "input.pdf",
+        "--term",
+        "Zebra42",
+        "--in-place",
+        "--expect-sha256",
+        &hash,
+    ]);
+    assert!(result.status.success());
+    let note = String::from_utf8(result.stderr).unwrap();
+    let undo = format!("input.{hash}.undo");
+    assert!(note.contains(&undo), "{note}");
+    assert_eq!(work.read(&undo), input);
+    work.ok(&["pdf", "verify-redaction", "input.pdf", "--term", "Zebra42"]);
+    work.fails(&["pdf", "verify-redaction", "input.pdf", "--term", "Hello"]);
+}
+
+#[test]
+fn a_redaction_that_cannot_read_a_stream_is_refused() {
+    let work = Work::new("unchecked");
+    let hidden = text_pdf(
+        "Hello world",
+        Some(("/Filter /FooDecode", b"Zebra42 inside")),
+    );
+    let plain = text_pdf("Hello world", Some(("", b"Zebra42 inside")));
+    work.write("hidden.pdf", &hidden);
+    work.write("plain.pdf", &plain);
+    let error = work.fails(&[
+        "pdf",
+        "redact",
+        "hidden.pdf",
+        "--term",
+        "Zebra42",
+        "-o",
+        "out.pdf",
+    ]);
+    assert!(error.contains("could not read 1 stream"), "{error}");
+    work.untouched("hidden.pdf", &hidden);
+    work.ok(&[
+        "pdf",
+        "redact",
+        "plain.pdf",
+        "--term",
+        "Zebra42",
+        "-o",
+        "out.pdf",
+    ]);
+    work.ok(&["pdf", "verify-redaction", "out.pdf", "--term", "Zebra42"]);
+
+    let error = work.fails(&["pdf", "verify-redaction", "hidden.pdf", "--term", "Hello"]);
+    assert!(
+        error.contains("Object 6 0 could not be checked."),
+        "{error}"
+    );
+    work.write(
+        "unread.pdf",
+        &text_pdf("Hello world", Some(("/Filter /FooDecode", b"x"))),
+    );
+    let error = work.fails(&["pdf", "verify-redaction", "unread.pdf", "--term", "Zebra42"]);
+    assert!(
+        error.contains("Object 6 0 could not be checked."),
+        "{error}"
+    );
+    work.write("read.pdf", &text_pdf("Hello world", Some(("", b"x"))));
+    work.ok(&["pdf", "verify-redaction", "read.pdf", "--term", "Zebra42"]);
 }

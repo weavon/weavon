@@ -2,7 +2,7 @@ use weavon::{Result, byte_source::SliceSource};
 use weavon_cos::{CosDoc, Indirect, Object, Page, PageRange, Rect, StreamRef};
 
 use super::edit::{Edit, invalid, pdf};
-use super::forms;
+use super::{forms, redact};
 
 pub(super) fn verify(
     op: &Edit<'_>,
@@ -21,6 +21,17 @@ pub(super) fn verify(
             return copied(op, docs, output, &pages, sources, saved);
         }
         Edit::Optimize => return optimized(doc, output, &sources[0].0, saved),
+        Edit::Redact { terms, .. } => {
+            if pages.len() != doc.pages().map_err(pdf)?.len() {
+                return Err(invalid());
+            }
+            if let Some(lines) = redact::findings(&SliceSource(saved), terms)? {
+                return Err(pdf(format!(
+                    "The redacted PDF did not pass verification. Nothing was written.\n{lines}"
+                )));
+            }
+            return Ok(());
+        }
         _ => {}
     }
     let before = doc.pages().map_err(pdf)?;
