@@ -771,6 +771,24 @@ mod tests {
     }
 
     #[test]
+    fn literal_strings_read_each_end_of_line_as_a_line_feed() {
+        let pdf = table_pdf(&[
+            Some("<< /Type /Catalog /Pages 2 0 R >>".into()),
+            Some("<< /Type /Pages /Kids [3 0 R] /Count 1 >>".into()),
+            Some(
+                "<< /Type /Page /MediaBox [0 0 50 40] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>"
+                    .into(),
+            ),
+            Some("<< /Type /Font /Note (a\r\nb\rc\\\r\nd) /Hex <4142 4> >>".into()),
+            Some(stream("", "BT /F1 12 Tf ET")),
+        ]);
+        let page = import_first_page(&pdf, 100, 1 << 20).unwrap();
+        let font = page.serialize(&page.objects[0].value, &[42]);
+        assert!(font.contains("/Note <610A620A6364>"), "{font}");
+        assert!(font.contains("/Hex <414240>"), "{font}");
+    }
+
+    #[test]
     fn reads_predicted_cross_reference_streams() {
         let page = import_first_page(&object_stream_pdf_with(true), 100, 1 << 20).unwrap();
         assert_eq!(page.content, b"BT /F1 12 Tf 10 10 Td (Hi) Tj ET\n");
