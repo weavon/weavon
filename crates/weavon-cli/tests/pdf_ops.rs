@@ -250,6 +250,49 @@ fn edits_preserve_bytes_and_require_a_current_revision_to_replace() {
 
 #[cfg(feature = "pdf-edit")]
 #[test]
+fn an_in_place_edit_stops_while_another_edit_holds_the_lock() {
+    let work = Work::new("lock");
+    let bytes = work.read("input.pdf");
+    let hash = sha256_hex(&bytes);
+    let args = [
+        "pdf",
+        "set-info",
+        "input.pdf",
+        "Title",
+        "Locked",
+        "--in-place",
+        "--expect-sha256",
+        &hash,
+    ];
+    let lock = work.0.join(".input.pdf.weavon.lock");
+    let undo = work.0.join(format!("input.{hash}.undo"));
+    work.write(".input.pdf.weavon.lock", b"held");
+    let error = work.fails(&args);
+    assert!(error.contains(".input.pdf.weavon.lock"), "{error}");
+    assert_eq!(work.read("input.pdf"), bytes);
+    assert_eq!(work.read(".input.pdf.weavon.lock"), b"held");
+    assert!(!undo.exists());
+    fs::remove_file(&lock).unwrap();
+    fs::create_dir(&undo).unwrap();
+    work.fails(&args);
+    assert!(!lock.exists());
+    assert_eq!(work.read("input.pdf"), bytes);
+    fs::remove_dir(&undo).unwrap();
+    work.ok(&args);
+    assert!(!lock.exists());
+    assert_eq!(fs::read(&undo).unwrap(), bytes);
+    assert!(work.read("input.pdf").starts_with(&bytes));
+    assert!(
+        !fs::read_dir(&work.0).unwrap().any(|e| e
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .ends_with(".tmp"))
+    );
+}
+
+#[cfg(feature = "pdf-edit")]
+#[test]
 fn page_operations_keep_tags_and_follow_the_requested_order() {
     let work = Work::new("pages");
     work.ok(&["pdf", "rotate", "input.pdf", "180", "-o", "other.pdf"]);
