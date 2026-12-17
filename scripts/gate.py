@@ -1348,7 +1348,6 @@ TEST_FOLDERS_RUN_ELSEWHERE = ("tools", "tools/measure")
 
 
 def tool_test_folders(root: Path) -> list[Path]:
-    """`discover` reads each package folder below its start, so a package below a start folder is not a start."""
     folders: set[Path] = set()
     for base in [root / "tools", *root.glob("crates/*/tools")]:
         for parent, names, files in os.walk(base):

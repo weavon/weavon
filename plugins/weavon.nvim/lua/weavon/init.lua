@@ -54,7 +54,6 @@ local checks = {
     clean = "Weavon found no prompt injection.",
   },
 }
--- weavon prints null for a missing value, and vim.NIL would stand for it in Lua.
 local json_nil = { luanil = { object = true, array = true } }
 local binary_extensions = { pdf = true, docx = true, pptx = true, xlsx = true, odt = true, ods = true, epub = true }
 local group = vim.api.nvim_create_augroup("weavon", { clear = true })
