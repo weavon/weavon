@@ -11,18 +11,21 @@ MAP is the linker map of the same build. The tool reads the maps of ld64 and
 ld64.lld (-Wl,-map,MAP), and of GNU ld and ld.lld (-Wl,-Map=MAP). With MAP,
 the report also gives the bytes of the code section for each crate. The crate
 of a symbol is the crate in its mangled name. In a v0 name, it is the first
-crate that is not core, alloc or std, so a generic function counts for the
-crate of its type arguments. A symbol with no crate in its name gets the
-library of its object file. other is code with neither. unattributed is the alignment padding between symbols, and bytes
-that have no symbol in the map. When the code size in the map is not the code
-size of the executable, the map is of a different build and the tool stops.
+crate that is not core, alloc or std. So `core::ptr::drop_in_place::<T>`
+counts for the crate of `T`, and a generic function of another crate counts
+for that crate. A symbol with no crate in its name gets the
+library of its object file. other is code with neither. unattributed is the
+alignment padding between symbols, and bytes that have no symbol in the map.
+When the code size in the map is not the code size of the executable, the map
+is of a different build and the tool stops.
 
-With an ld64 map of an arm64 Mach-O program, the report also gives the crates
-of each code, constant and data section, and the largest symbols. Fat LTO puts
-the code of all crates in one object file, so an anonymous constant or a
-function of the machine outliner has no crate in its name or its object file.
-It gets the crate of most of the symbols that refer to it: the code that
-branches to it or computes its address, and the pointers of the chained fixups.
+With an ld64 map, the report also gives the crates of each code, constant
+and data section, and the largest symbols. Fat LTO puts the code of all
+crates in one object file, so an anonymous constant or a function of the
+machine outliner has no crate in its name or its object file. In an arm64
+program, it gets the crate of most of the symbols that refer to it. These
+are the code that branches to it or computes its address, and the pointers
+of the chained fixups.
 
 The tool reads the file headers itself, so it measures each release target
 on any host. Exit code 2 is an input that the tool cannot read, or a map that
@@ -700,10 +703,13 @@ def render_sections(linker_map: dict) -> list[str]:
     for section in sections.values():
         totals.update(section["crates"])
         totals["unattributed"] += section["unattributed"]
-    lines = [f"{'crate (' + linker_map['format'] + ' map)':<36}" + "".join(f"{name.split(',')[1]:>14}" for name in sections) + f"{'total':>14}"]
+    short = Counter(name.split(",")[1] for name in sections)
+    headers = [name if short[name.split(",")[1]] > 1 else name.split(",")[1] for name in sections]
+    widths = [max(14, len(header) + 2) for header in headers]
+    lines = [f"{'crate (' + linker_map['format'] + ' map)':<36}" + "".join(f"{h:>{w}}" for h, w in zip(headers, widths)) + f"{'total':>14}"]
     for crate, total in sorted(totals.items(), key=lambda item: (-item[1], item[0])):
         cells = (s["unattributed"] if crate == "unattributed" else s["crates"].get(crate, 0) for s in sections.values())
-        lines.append(f"{crate:<36}" + "".join(f"{cell:>14,}" for cell in cells) + f"{total:>14,}")
+        lines.append(f"{crate:<36}" + "".join(f"{cell:>{w},}" for cell, w in zip(cells, widths)) + f"{total:>14,}")
     lines += ["", f"{'bytes':>10}  {'section':<22}{'crate':<28}symbol"]
     lines += [f"{s['bytes']:>10,}  {s['section']:<22}{s['crate']:<28}{s['symbol']}" + (f" (via {s['via']})" if s["via"] else "")
               for s in linker_map["symbols"]]

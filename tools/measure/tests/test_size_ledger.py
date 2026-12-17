@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(ROOT / "tools/measure"), str(ROOT / "scripts")]
 import release_checksums
 import size_ledger
-from test_size_breakdown import CODE, ELF, LD64_MAP, MACHO, macho
+from test_size_breakdown import CODE, ELF, FAT_LTO_MAP, LD64_MAP, MACHO, fat_lto_program, macho
 
 TOOL = ROOT / "tools/measure/size_ledger.py"
 TARGET = "x86_64-unknown-linux-gnu"
@@ -201,7 +201,7 @@ class LinkerMap(unittest.TestCase):
             binary = str(c.write("head/weavon", MACHO))
             result = c.run(binary, "--map", str(c.write("weavon.map", LD64_MAP.encode())), "--json")
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual(json.loads(result.stdout)["top_crates"], {"weavon_core": 400, "core": 300, "mlua_sys": 200})
+            self.assertEqual(json.loads(result.stdout)["map"]["crates"], {"weavon_core": 400, "core": 300, "mlua_sys": 200})
             missing = c.run(binary, "--map", str(c.root / "absent.map"))
             self.assertEqual(missing.returncode, 2)
             self.assertIn("absent.map", missing.stderr)
@@ -212,6 +212,55 @@ class LinkerMap(unittest.TestCase):
             result = c.run(str(c.write("head/weavon", MACHO)), "--map", str(c.write("weavon.map", other.encode())))
             self.assertEqual(result.returncode, 2)
             self.assertIn("The map is of a different build", result.stderr)
+
+
+FAKE_CARGO = """#!/bin/sh
+printf '%s\\n' "$@" > "$FAKE_CARGO_ARGS"
+for arg; do last=$arg; done
+cp "$FAKE_MAP" "${last#link-arg=-Wl,-map,}"
+mkdir -p "$CARGO_TARGET_DIR/aarch64-apple-darwin/dist"
+cp "$FAKE_PROGRAM" "$CARGO_TARGET_DIR/aarch64-apple-darwin/dist/weavon"
+"""
+
+
+class Attribute(unittest.TestCase):
+    def attribute(self, c: Checkout, *args: str) -> subprocess.CompletedProcess:
+        tools = c.root / "tools"
+        tools.mkdir()
+        (tools / "cargo").write_text(FAKE_CARGO, encoding="utf-8")
+        (tools / "cargo").chmod(0o755)
+        env = {
+            **os.environ,
+            "PATH": f"{tools}{os.pathsep}{os.environ['PATH']}",
+            "CARGO_TARGET_DIR": str(c.root / "cargo-target"),
+            "FAKE_CARGO_ARGS": str(c.root / "cargo-args"),
+            "FAKE_PROGRAM": str(c.write("program", fat_lto_program())),
+            "FAKE_MAP": str(c.write("program.map", FAT_LTO_MAP.encode())),
+        }
+        argv = [sys.executable, "-B", str(TOOL), "--root", str(c.root), "--attribute", str(c.root / "out"), *args]
+        return subprocess.run(argv, capture_output=True, text=True, env=env)
+
+    def test_the_dist_build_writes_a_map_and_each_section_gets_its_crates(self):
+        limits = {"budget": {"default": 40000, "next": 50000}, "goal": 30000, "reference": 20000}
+        with Checkout(raw=budgets(targets={"aarch64-apple-darwin": limits})) as c:
+            result = self.attribute(c, "--target", "aarch64-apple-darwin", "--features", "next", "--json")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            out = c.root / "out"
+            self.assertEqual((c.root / "cargo-args").read_text().splitlines(), [
+                "rustc", "--locked", "--profile", "dist", "--target", "aarch64-apple-darwin", "-p", "weavon-cli",
+                "--bin", "weavon", "--features", "next", "--", "-C", f"link-arg=-Wl,-map,{out / 'weavon.map'}",
+            ])
+            self.assertEqual((out / "weavon").read_bytes(), fat_lto_program())
+            self.assertEqual((out / "weavon.map").read_text(), FAT_LTO_MAP)
+            sections = json.loads(result.stdout)["map"]["sections"]
+            self.assertEqual(sections["__TEXT,__const"]["crates"], {"weavon_core": 32, "other": 16, "weavon_pdf": 16})
+
+    def test_a_windows_target_is_an_error_before_the_build(self):
+        with Checkout() as c:
+            result = self.attribute(c, "--target", WINDOWS)
+            self.assertEqual(result.returncode, 2)
+            self.assertIn(f"no linker map of {WINDOWS}", result.stderr)
+            self.assertFalse((c.root / "cargo-args").exists())
 
 
 class Growth(unittest.TestCase):

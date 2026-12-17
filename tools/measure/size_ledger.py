@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
 """Binary size ledger and size limits of the Weavon dist build.
 
-Measures the size of the dist program file, which is the size of the release
-asset, and the bytes of each section from the headers of the Mach-O, ELF or PE
-file. With --map, it gives the code bytes of each crate (see size_breakdown.py).
+Measures the size of the dist program file, and the bytes of each section
+from the headers of the Mach-O, ELF or PE file. With --map or --attribute,
+it gives the bytes of each crate (see size_breakdown.py).
 `spec/size-budgets.json` holds the limits of each target.
 
     size_ledger.py BINARY                                  measure only
     size_ledger.py BINARY --target T [--features next] [--base-binary BASE]
                                                            check the limits of T, and the growth over BASE
+    size_ledger.py --attribute DIR [--target T] [--features next]
+                                                           build the program and its linker map into DIR, and measure it
     size_ledger.py --probe STEP [--target T]               build with and without a code generation step
     size_ledger.py --probe NAME --measurements DIR [--probes FILE] [--write]
                                                            bytes that a change adds on each target
@@ -26,6 +28,7 @@ import argparse
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tomllib
@@ -318,6 +321,23 @@ def probe(step: str, target: str | None, as_json: bool) -> int:
     return 0 if saved > 0 else 1
 
 
+def attribute(root: Path, folder: Path, target: str | None, features: str) -> tuple[Path, Path] | None:
+    triple = target or dist_build.host_triple() or ""
+    if "-windows-" in triple:
+        print(f"error: size_breakdown.py reads no linker map of {triple}", file=sys.stderr)
+        return None
+    folder.mkdir(parents=True, exist_ok=True)
+    env = {**os.environ, **dist_build.build_env(root, triple, os.environ)}
+    linker_map = folder.absolute() / "weavon.map"
+    command = dist_build.cargo_command(triple, features, linker_map)
+    if subprocess.run(command, cwd=root, env=env).returncode != 0:
+        print("error: the dist build with a linker map failed", file=sys.stderr)
+        return None
+    binary = folder / "weavon"
+    shutil.copy2(repo_paths.cargo_target_dir(root=root) / triple / "dist" / "weavon", binary)
+    return binary, linker_map
+
+
 def run_probe(args: argparse.Namespace, files: list[ProbeFile], budgets: Budgets) -> int:
     name = args.probe
     owner = next((f for f in files if name in f.raw["probes"]), None)
@@ -385,13 +405,16 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--write", action="store_true", help="Record the numbers of --probe in the file that holds the probe")
     parser.add_argument("--check", action="store_true", help="List the probes with no number and the path to each goal")
     parser.add_argument("--map", type=Path, help="Linker map of the binary, in a format that size_breakdown.py reads")
+    parser.add_argument("--attribute", type=Path, metavar="DIR", help="Build the dist program with its linker map into DIR")
     parser.add_argument("--json", action="store_true", help="Emit JSON output")
     parser.add_argument("--tsv", type=Path, help="Write per-crate TSV ledger when --map is given")
     args = parser.parse_args(argv)
 
-    modes = sum((args.binary is not None, args.probe is not None, args.check))
+    modes = sum((args.binary is not None, args.attribute is not None, args.probe is not None, args.check))
     if modes != 1:
-        parser.error("give one of BINARY, --probe NAME or --check")
+        parser.error("give one of BINARY, --attribute DIR, --probe NAME or --check")
+    if args.attribute is not None and args.map is not None:
+        parser.error("--attribute writes its own map, so give no --map")
     if args.probe and args.measurements is None:
         if args.probe not in {step.name for step in dist_build.SIZE_STEPS} or args.write or args.probes:
             parser.error("--probe needs --measurements DIR")
@@ -422,6 +445,11 @@ def main(argv: list[str] | None = None) -> int:
     if args.target is not None and args.target not in budgets.targets:
         print(f"error: {BUDGETS.as_posix()} has no limits for {args.target}", file=sys.stderr)
         return 2
+    if args.attribute is not None:
+        built = attribute(args.root, args.attribute, args.target, args.features)
+        if built is None:
+            return 2
+        args.binary, args.map = built
     for binary in (args.binary, args.base_binary):
         if binary is not None and not binary.is_file():
             print(f"error: binary not found: {binary}", file=sys.stderr)
@@ -430,7 +458,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         data = args.binary.read_bytes()
         map_text = args.map.read_text(encoding="utf-8", errors="replace") if args.map else None
-        crates = size_breakdown.build_report(args.binary.name, data, map_text)["map"]["crates"] if map_text is not None else {}
+        attribution = size_breakdown.build_report(args.binary.name, data, map_text)["map"] if map_text is not None else {}
     except (OSError, size_breakdown.BreakdownError) as error:
         print(f"error: {args.binary}: {error}", file=sys.stderr)
         return 2
@@ -439,6 +467,7 @@ def main(argv: list[str] | None = None) -> int:
     except size_breakdown.BreakdownError:
         sections = {}
     stripped_bytes = len(data)
+    crates = attribution.get("crates", {})
 
     if args.tsv and crates:
         lines = ["crate\tbytes"] + [f"{k}\t{v}" for k, v in crates.items()]
@@ -455,7 +484,7 @@ def main(argv: list[str] | None = None) -> int:
         "stripped_mb": round(stripped_bytes / 1_000_000, 3),
         "stripped_mib": round(stripped_bytes / (1024 * 1024), 3),
         "sections": sections,
-        "top_crates": dict(list(crates.items())[:30]),
+        "map": attribution,
         "limits": [{"ok": v.ok, "text": v.text} for v in verdicts],
     }
 
@@ -470,7 +499,9 @@ def main(argv: list[str] | None = None) -> int:
         for key in ("__TEXT,__text", "__TEXT,__const", "__TEXT,__cstring", "__DATA_CONST,__const", "__DATA,__data"):
             if key in sections:
                 print(f"  {key:22s} {sections[key]:>10,} B")
-        if crates:
+        if "sections" in attribution:
+            print("", *size_breakdown.render_sections(attribution), sep="\n")
+        elif crates:
             print("\nTop crates from linker map:")
             for k, v in list(crates.items())[:20]:
                 print(f"  {k:28s} {v:>10,} B")

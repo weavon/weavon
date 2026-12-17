@@ -79,10 +79,19 @@ def build_env(root: Path, target: str, environ: Mapping[str, str], without: str 
     return env
 
 
-def cargo_command(target: str | None) -> list[str]:
-    """The dist build of the weavon program; without `target`, for the host into target/dist."""
+def cargo_command(target: str | None, features: str = "default", link_map: Path | None = None) -> list[str]:
+    """The dist build of the weavon program; without `target`, for the host into target/dist.
+
+    `cargo rustc` gives the linker map flag to the link of the weavon program
+    only, so cargo does not rebuild the other crates.
+    """
     selected = ["--target", target] if target else []
-    return ["cargo", "build", "--locked", "--profile", "dist", *selected, "-p", "weavon-cli", "--bin", "weavon"]
+    chosen = [] if features == "default" else ["--features", features]
+    build = ["--locked", "--profile", "dist", *selected, "-p", "weavon-cli", "--bin", "weavon", *chosen]
+    if link_map is None:
+        return ["cargo", "build", *build]
+    flag = f"-Wl,-map,{link_map}" if "-apple-" in (target or host_triple() or "") else f"-Wl,-Map={link_map}"
+    return ["cargo", "rustc", *build, "--", "-C", f"link-arg={flag}"]
 
 
 def main() -> int:
