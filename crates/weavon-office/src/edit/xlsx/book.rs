@@ -204,7 +204,6 @@ impl Book {
         Ok(false)
     }
 
-    /// Returns the path of the shared string part when the package has it.
     pub(super) fn strings_path(&self, parts: &Parts<'_>) -> Option<String> {
         self.rels
             .first("sharedStrings")

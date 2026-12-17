@@ -123,32 +123,25 @@ pub(crate) fn place(spec: &ChartSpec, sheet: &str, at: Cell) -> Result<Placed, C
             "The data table has {rows} rows of {cols} cells, so it does not fit on the sheet at {at}"
         )));
     };
-    let categorical = spec.kind.is_categorical();
-    Ok(placed(spec, sheet, at, Cell { col, row }, |idx| {
-        if categorical {
-            (0, idx + 1)
-        } else {
-            (2 * idx, 2 * idx + 1)
-        }
-    }))
+    let layout = if spec.kind.is_categorical() {
+        Layout::SharedFirstColumn
+    } else {
+        Layout::ColumnPairs
+    };
+    Ok(placed(spec, sheet, at, Cell { col, row }, layout))
 }
 
-/// Places a chart on the table from `from` to `to`, whose first column holds
-/// the categories, or the x values of each series of a scatter chart, and
-/// whose next columns each hold one series under its name.
 pub(crate) fn place_columns(spec: &ChartSpec, sheet: &str, from: Cell, to: Cell) -> Placed {
-    placed(spec, sheet, from, to, |idx| (0, idx + 1))
+    placed(spec, sheet, from, to, Layout::SharedFirstColumn)
 }
 
-/// `columns` gives the offsets from the first column of the table to the
-/// category or x column and to the value column of each series.
-fn placed(
-    spec: &ChartSpec,
-    sheet: &str,
-    from: Cell,
-    to: Cell,
-    columns: impl Fn(usize) -> (usize, usize),
-) -> Placed {
+#[derive(Clone, Copy)]
+enum Layout {
+    SharedFirstColumn,
+    ColumnPairs,
+}
+
+fn placed(spec: &ChartSpec, sheet: &str, from: Cell, to: Cell, layout: Layout) -> Placed {
     let (c0, r0) = (usize::from(from.col.get()), from.row.get() as usize);
     let letters = |offset: usize| {
         u16::try_from(c0 + offset)
@@ -165,7 +158,10 @@ fn placed(
         .iter()
         .enumerate()
         .map(|(idx, series)| {
-            let (first, value) = columns(idx);
+            let (first, value) = match layout {
+                Layout::SharedFirstColumn => (0, idx + 1),
+                Layout::ColumnPairs => (2 * idx, 2 * idx + 1),
+            };
             let (first, value) = (letters(first), letters(value));
             let count = if categorical {
                 spec.categories.len()

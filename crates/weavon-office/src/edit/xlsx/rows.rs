@@ -240,12 +240,10 @@ pub(super) fn apply(
     })
 }
 
-/// Returns the splices that move the references of the cell formulas of a
-/// sheet for a row insert, and the text of each formula after the edit.
 fn formula_moves(
     tree: &Tree<'_>,
     sheet: &str,
-    home: bool,
+    on_edited_sheet: bool,
     edit: RowEdit,
 ) -> EditResult<(Vec<Splice>, Vec<String>)> {
     let mut splices = Vec::new();
@@ -256,13 +254,13 @@ fn formula_moves(
             .el(node)
             .map(|el| el.text().to_string())
             .unwrap_or_default();
-        let moved = formula::shift(&text, sheet, home, edit)?;
-        if matches!(kind, "shared" | "dataTable") && (home || moved.is_some()) {
+        let moved = formula::shift(&text, sheet, on_edited_sheet, edit)?;
+        if matches!(kind, "shared" | "dataTable") && (on_edited_sheet || moved.is_some()) {
             return Err(unsupported(format!(
                 "The sheet has a {kind} formula, and a row edit does not rewrite it"
             )));
         }
-        if home
+        if on_edited_sheet
             && kind == "array"
             && let Some(old) = tree.attr(node, "ref").and_then(Area::parse)
         {

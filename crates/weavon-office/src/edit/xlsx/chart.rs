@@ -3,7 +3,7 @@ use weavon_core::Limits;
 use weavon_core::locator::{Cell, SheetName};
 
 use super::book::SheetRef;
-use super::sheet::{Grid, Shown, cell_at, result};
+use super::sheet::{Grid, Shown, cached_value, cell_at};
 use super::{Area, Book, CellTarget, check_cells, resolve, set_cells};
 use crate::charts::xml::{self, Placed};
 use crate::charts::{ChartSeries, ChartSpec};
@@ -183,8 +183,6 @@ fn embed_range(
     })
 }
 
-/// Reads the categories and the series of a chart of `template` from the
-/// cells of `area`.
 fn read_range(
     parts: &mut Parts<'_>,
     book: &Book,
@@ -217,7 +215,7 @@ fn read_range(
     let strings = book.strings(parts)?;
     let shown = |col: u16, row: u32| -> EditResult<(Cell, Shown)> {
         let at = cell_at(col, row).ok_or_else(|| parse_error("A cell is off the sheet"))?;
-        Ok((at, result(&tree, grid.cell(at), &strings)?))
+        Ok((at, cached_value(&tree, grid.cell(at), &strings)?))
     };
     let number = |col: u16, row: u32| -> EditResult<f64> {
         match shown(col, row)? {
@@ -256,8 +254,6 @@ fn read_range(
     Ok(spec)
 }
 
-/// Adds the chart part and its drawing to the sheet, and returns the paths
-/// of the drawing and of the chart.
 fn add_chart(
     parts: &mut Parts<'_>,
     sheet: &SheetRef,

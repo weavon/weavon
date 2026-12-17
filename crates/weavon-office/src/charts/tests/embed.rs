@@ -558,8 +558,6 @@ fn a_chart_far_from_the_first_cell_of_a_sheet_verifies() {
 
 const MAIN: &str = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
 
-/// A workbook whose sheet `Data` holds a table in `A1:C4`: shared and inline
-/// strings, numbers, and a formula with a cached value in `C4`.
 fn table_workbook(x_column: [&str; 4]) -> Vec<u8> {
     let first = |row: usize| match x_column[row].parse::<f64>() {
         Ok(_) => format!(r#"<c r="A{}"><v>{}</v></c>"#, row + 1, x_column[row]),

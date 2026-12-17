@@ -10,11 +10,8 @@ use crate::edit::types::{EditResult, invalid_value, unsupported};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
-    /// A string literal, an error literal or a bracketed part, which hold
-    /// no reference that a row edit moves.
-    Opaque,
-    /// A sheet name in single quotes.
-    Quoted,
+    NoReference,
+    QuotedSheet,
     Word,
     Punct(char),
 }
@@ -24,14 +21,12 @@ struct Token {
     range: Range<usize>,
 }
 
-/// The sheet that the reference after a prefix names.
 enum Target {
-    Home,
+    OwnSheet,
     Sheet(String),
     Elsewhere,
 }
 
-/// One end of a range: a cell, a whole row, or a whole column.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum End {
     Cell { row: u32, digits: usize },
@@ -39,14 +34,10 @@ enum End {
     Col,
 }
 
-/// Returns `formula` with each reference to a row at or after the insert
-/// moved down, or `None` when no reference moves. A reference without a
-/// sheet name names the sheet of the formula, and `home` tells whether that
-/// is the sheet `sheet` whose rows move.
 pub(super) fn shift(
     formula: &str,
     sheet: &str,
-    home: bool,
+    on_edited_sheet: bool,
     edit: RowEdit,
 ) -> EditResult<Option<String>> {
     let tokens = tokens(formula);
@@ -56,9 +47,12 @@ pub(super) fn shift(
     let mut at = 0;
     while at < tokens.len() {
         let (target, first) = match (kind(at), kind(at + 1), kind(at + 2), kind(at + 3)) {
-            (Some(Kind::Opaque), Some(Kind::Word | Kind::Quoted), Some(Kind::Punct('!')), _) => {
-                (Target::Elsewhere, at + 3)
-            }
+            (
+                Some(Kind::NoReference),
+                Some(Kind::Word | Kind::QuotedSheet),
+                Some(Kind::Punct('!')),
+                _,
+            ) => (Target::Elsewhere, at + 3),
             (
                 Some(Kind::Word),
                 Some(Kind::Punct(':')),
@@ -67,7 +61,7 @@ pub(super) fn shift(
             ) => {
                 return Err(span_refused(formula));
             }
-            (Some(Kind::Word | Kind::Quoted), Some(Kind::Punct('!')), _, _) => {
+            (Some(Kind::Word | Kind::QuotedSheet), Some(Kind::Punct('!')), _, _) => {
                 let name = sheet_name(text(&tokens[at]));
                 if name.contains(':') {
                     return Err(span_refused(formula));
@@ -79,10 +73,10 @@ pub(super) fn shift(
                 };
                 (target, at + 2)
             }
-            _ => (Target::Home, at),
+            _ => (Target::OwnSheet, at),
         };
         let applies = match &target {
-            Target::Home => home,
+            Target::OwnSheet => on_edited_sheet,
             Target::Sheet(name) => name.to_lowercase() == sheet.to_lowercase(),
             Target::Elsewhere => false,
         };
@@ -119,8 +113,6 @@ fn span_refused(formula: &str) -> crate::edit::types::EditError {
     ))
 }
 
-/// Returns the token and the end of each end of the reference that starts
-/// at token `at`: one cell, or two ends of one kind around a `:`.
 fn reference(tokens: &[Token], at: usize, formula: &str) -> Option<Vec<(usize, End)>> {
     let word = |at: usize| {
         tokens
@@ -143,7 +135,6 @@ fn reference(tokens: &[Token], at: usize, formula: &str) -> Option<Vec<(usize, E
     matches!(first, End::Cell { .. }).then(|| vec![(at, first)])
 }
 
-/// Reads `$?COLUMN$?ROW`, `$?ROW` or `$?COLUMN`.
 fn end(word: &str) -> Option<End> {
     let body = word.strip_prefix('$').unwrap_or(word);
     let letters = body.bytes().take_while(u8::is_ascii_alphabetic).count();
@@ -229,9 +220,9 @@ fn tokens(formula: &str) -> Vec<Token> {
                     }
                 }
                 if ch == '"' {
-                    Kind::Opaque
+                    Kind::NoReference
                 } else {
-                    Kind::Quoted
+                    Kind::QuotedSheet
                 }
             }
             '[' => {
@@ -245,7 +236,7 @@ fn tokens(formula: &str) -> Vec<Token> {
                         _ => {}
                     }
                 }
-                Kind::Opaque
+                Kind::NoReference
             }
             '#' => {
                 while chars
@@ -253,7 +244,7 @@ fn tokens(formula: &str) -> Vec<Token> {
                     .is_some()
                 {}
                 let _ = chars.next_if(|&(_, inner)| matches!(inner, '!' | '?'));
-                Kind::Opaque
+                Kind::NoReference
             }
             _ if is_word(ch) => {
                 while chars.next_if(|&(_, inner)| is_word(inner)).is_some() {}

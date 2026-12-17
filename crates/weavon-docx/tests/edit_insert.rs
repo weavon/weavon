@@ -36,7 +36,6 @@ fn document(bytes: &[u8]) -> String {
     String::from_utf8(data).unwrap()
 }
 
-/// The text and the `w14:paraId` of each paragraph of the main part.
 fn paragraphs(bytes: &[u8]) -> Vec<(String, Option<u32>)> {
     index_docx(bytes, SOURCE, ArchiveLimits::default())
         .unwrap()
@@ -54,8 +53,6 @@ fn texts(bytes: &[u8]) -> Vec<String> {
         .collect()
 }
 
-/// Checks that the paragraphs that the source does not have each have a
-/// `w14:paraId` that no other paragraph has.
 fn assert_fresh_ids(source: &[u8], output: &[u8], new: usize) {
     let old: BTreeSet<u32> = paragraphs(source).into_iter().filter_map(|p| p.1).collect();
     let ids: Vec<u32> = paragraphs(output).into_iter().filter_map(|p| p.1).collect();

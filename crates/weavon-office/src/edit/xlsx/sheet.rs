@@ -278,12 +278,10 @@ pub(super) fn show(tree: &Tree<'_>, node: Option<usize>, strings: &[String]) -> 
         let text = tree.el(formula).map(|el| el.text().to_string());
         return Ok(Shown::Formula(text.unwrap_or_default()));
     }
-    result(tree, node, strings)
+    cached_value(tree, node, strings)
 }
 
-/// Returns the value that a cell shows, which for a formula is the cached
-/// result of the formula.
-pub(super) fn result(
+pub(super) fn cached_value(
     tree: &Tree<'_>,
     node: Option<usize>,
     strings: &[String],
@@ -341,9 +339,7 @@ pub(super) fn formula_text(formula: &str) -> EditResult<&str> {
     Ok(formula)
 }
 
-/// Tells whether the text of a `t` element needs `xml:space="preserve"` to
-/// keep its spaces and line breaks.
-pub(super) fn preserve(text: &str) -> bool {
+pub(super) fn needs_preserve(text: &str) -> bool {
     let edge = |ch: char| matches!(ch, ' ' | '\t' | '\n' | '\r');
     text.starts_with(edge) || text.ends_with(edge) || text.contains('\n')
 }
@@ -368,7 +364,7 @@ fn content(
         CellValue::Empty => (None, String::new()),
         CellValue::Text(text) => {
             check_cell_text(text)?;
-            let space = if preserve(text) {
+            let space = if needs_preserve(text) {
                 r#" xml:space="preserve""#
             } else {
                 ""

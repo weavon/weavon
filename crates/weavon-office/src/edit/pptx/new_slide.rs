@@ -1,6 +1,3 @@
-//! The XML of a new slide with a title and body lines, ECMA-376 Part 1,
-//! 19.3.1.38 `sld`.
-
 use std::fmt::Write as _;
 
 use crate::edit::markup;
@@ -11,28 +8,30 @@ const MAIN: &str = "http://schemas.openxmlformats.org/presentationml/2006/main";
 const DRAWING: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
 const RELATIONSHIPS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 
-/// The placeholder types that hold a title.
 const TITLES: &[&str] = &["title", "ctrTitle"];
-/// The placeholder types that hold body text. A placeholder with no type
-/// has the type `obj`.
+/// A placeholder with no type has the type `obj`.
 const BODIES: &[&str] = &["body", "subTitle", "obj"];
 
-/// A shape of a new slide that holds one text.
 struct TextShape<'a> {
     id: u32,
     name: &'a str,
-    /// The `p:ph` element of the layout placeholder, or `None` for a text box.
-    placeholder: Option<String>,
-    /// The text box frame as x, y, width and height in EMU.
-    frame: [u64; 4],
-    /// The run properties of a text box.
-    props: &'a str,
+    frame: Frame<'a>,
     paragraphs: Vec<&'a str>,
 }
 
-/// Returns the XML of a slide whose title and body lines go into the title
-/// and body placeholders of `layout`, or into text boxes on a slide of
-/// `size` when the layout has no such placeholder.
+enum Frame<'a> {
+    Placeholder(String),
+    TextBox(TextBox<'a>),
+}
+
+struct TextBox<'a> {
+    x: u64,
+    y: u64,
+    width: u64,
+    height: u64,
+    run_props: &'a str,
+}
+
 pub(super) fn slide_xml(
     layout: &Tree<'_>,
     (cx, cy): (u64, u64),
@@ -48,18 +47,32 @@ pub(super) fn slide_xml(
     let mut shapes = vec![TextShape {
         id: 2,
         name: "Title 1",
-        placeholder: placeholder(layout, TITLES),
-        frame: [cx / 12, cy / 18, cx / 12 * 10, cy / 9 * 2],
-        props: r#"<a:rPr sz="3200" b="1"/>"#,
+        frame: placeholder(layout, TITLES).map_or(
+            Frame::TextBox(TextBox {
+                x: cx / 12,
+                y: cy / 18,
+                width: cx / 12 * 10,
+                height: cy / 9 * 2,
+                run_props: r#"<a:rPr sz="3200" b="1"/>"#,
+            }),
+            Frame::Placeholder,
+        ),
         paragraphs: vec![title],
     }];
     if !body.is_empty() {
         shapes.push(TextShape {
             id: 3,
             name: "Body 2",
-            placeholder: placeholder(layout, BODIES),
-            frame: [cx / 12, cy / 18 * 5, cx / 12 * 10, cy / 18 * 11],
-            props: r#"<a:rPr sz="2000"/>"#,
+            frame: placeholder(layout, BODIES).map_or(
+                Frame::TextBox(TextBox {
+                    x: cx / 12,
+                    y: cy / 18 * 5,
+                    width: cx / 12 * 10,
+                    height: cy / 18 * 11,
+                    run_props: r#"<a:rPr sz="2000"/>"#,
+                }),
+                Frame::Placeholder,
+            ),
             paragraphs: body.iter().map(String::as_str).collect(),
         });
     }
@@ -73,8 +86,6 @@ pub(super) fn slide_xml(
     Ok(out)
 }
 
-/// Returns a `p:ph` element like the first text placeholder of the layout
-/// whose type is one of `kinds`.
 fn placeholder(layout: &Tree<'_>, kinds: &[&str]) -> Option<String> {
     layout
         .find(Vocab::Presentation, "ph")
@@ -99,21 +110,26 @@ fn placeholder(layout: &Tree<'_>, kinds: &[&str]) -> Option<String> {
 fn shape(out: &mut String, text_shape: &TextShape<'_>) {
     let TextShape { id, name, .. } = text_shape;
     let _ = write!(out, r#"<p:sp><p:nvSpPr><p:cNvPr id="{id}" name="{name}"/>"#);
-    let props = match &text_shape.placeholder {
-        Some(ph) => {
+    let props = match &text_shape.frame {
+        Frame::Placeholder(ph) => {
             let _ = write!(
                 out,
                 r#"<p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr>{ph}</p:nvPr></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/>"#
             );
             ""
         }
-        None => {
-            let [x, y, width, height] = text_shape.frame;
+        Frame::TextBox(TextBox {
+            x,
+            y,
+            width,
+            height,
+            run_props,
+        }) => {
             let _ = write!(
                 out,
                 r#"<p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="{x}" y="{y}"/><a:ext cx="{width}" cy="{height}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/></p:spPr><p:txBody><a:bodyPr wrap="square"><a:normAutofit/></a:bodyPr>"#
             );
-            text_shape.props
+            run_props
         }
     };
     out.push_str("<a:lstStyle/>");

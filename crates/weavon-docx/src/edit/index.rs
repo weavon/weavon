@@ -131,7 +131,6 @@ impl DocxIndex {
     }
 }
 
-/// The `w14:paraId` values that no paragraph of the package has yet.
 pub(super) struct FreshParaIds {
     used: BTreeSet<u32>,
     next: u32,

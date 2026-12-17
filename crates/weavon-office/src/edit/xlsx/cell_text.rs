@@ -1,6 +1,3 @@
-//! A text replace in the string items of SpreadsheetML cells, `si` and `is`
-//! of ECMA-376 Part 1, 18.4.
-
 use std::collections::BTreeMap;
 use std::ops::Range;
 
@@ -9,7 +6,7 @@ use weavon_core::locator::Cell;
 use weavon_core::revision::EditChange;
 
 use super::book::{Book, SheetRef};
-use super::sheet::{Area, Grid, Locks, Shown, cell_at, check_cell_text, item_text, preserve};
+use super::sheet::{Area, Grid, Locks, Shown, cell_at, check_cell_text, item_text, needs_preserve};
 use super::{CellChange, Written, table_headers};
 use crate::edit::markup;
 use crate::edit::session::{Session, text_digest};
@@ -18,12 +15,9 @@ use crate::edit::types::{
     EditError, EditErrorKind, EditResult, invalid_value, not_found, parse_error, unsupported,
 };
 
-/// The string item of a text cell.
 enum Item {
-    /// The index of a shared string.
-    Shared(usize),
-    /// The node of an inline `is` item.
-    Inline(usize),
+    Shared { index: usize },
+    Inline { node: usize },
 }
 
 struct Found {
@@ -77,17 +71,17 @@ pub(super) fn apply(
         table_headers(&mut session.parts, &sheet.path)?,
     );
     let mut splices = Vec::new();
-    let mut shared: BTreeMap<usize, usize> = BTreeMap::new();
+    let mut new_index: BTreeMap<usize, usize> = BTreeMap::new();
     let mut cells = Vec::with_capacity(found.len());
     for cell in &found {
         locks.check(cell.cell)?;
         let after = cell.before.replace(find, replace);
         check_cell_text(&after)?;
         match cell.item {
-            Item::Inline(item) => splices.extend(cut(&tree, item, find, replace)?),
-            Item::Shared(index) => {
-                let next = strings.len() + shared.len();
-                let index = *shared.entry(index).or_insert(next);
+            Item::Inline { node } => splices.extend(cut(&tree, node, find, replace)?),
+            Item::Shared { index } => {
+                let next = strings.len() + new_index.len();
+                let index = *new_index.entry(index).or_insert(next);
                 let value = tree
                     .child(cell.node, Vocab::Spreadsheet, "v")
                     .and_then(|value| tree.inner(value))
@@ -110,8 +104,8 @@ pub(super) fn apply(
             after: Shown::Text(after),
         });
     }
-    if let Some(path) = strings_path.filter(|_| !shared.is_empty()) {
-        add_strings(session, &path, &shared, find, replace)?;
+    if let Some(path) = strings_path.filter(|_| !new_index.is_empty()) {
+        add_strings(session, &path, &new_index, find, replace)?;
     }
     let bytes = markup::apply(&part.bytes, splices)?;
     session.parts.replace(&part, bytes)?;
@@ -150,7 +144,7 @@ fn find_cells(
                     let Some(item) = tree.child(node, Vocab::Spreadsheet, "is") else {
                         continue;
                     };
-                    (Item::Inline(item), item_text(tree, item))
+                    (Item::Inline { node: item }, item_text(tree, item))
                 }
                 Some("s") => {
                     let index = tree
@@ -165,7 +159,7 @@ fn find_cells(
                             row.number
                         )));
                     };
-                    (Item::Shared(index), text.clone())
+                    (Item::Shared { index }, text.clone())
                 }
                 _ => continue,
             };
@@ -185,12 +179,10 @@ fn find_cells(
     Ok(found)
 }
 
-/// Appends a changed copy of each shared string of `shared`, a map from the
-/// old index to the new index, in the order of the new indexes.
 fn add_strings(
     session: &mut Session<'_>,
     path: &str,
-    shared: &BTreeMap<usize, usize>,
+    new_index: &BTreeMap<usize, usize>,
     find: &str,
     replace: &str,
 ) -> EditResult<()> {
@@ -200,7 +192,7 @@ fn add_strings(
         .children(0)
         .filter(|&item| tree.is(item, Vocab::Spreadsheet, "si"))
         .collect();
-    let mut order: Vec<(usize, usize)> = shared.iter().map(|(&old, &new)| (new, old)).collect();
+    let mut order: Vec<(usize, usize)> = new_index.iter().map(|(&old, &new)| (new, old)).collect();
     order.sort_unstable();
     let mut added = Vec::new();
     for (_, old) in order {
@@ -212,7 +204,7 @@ fn add_strings(
     }
     let mut edits = vec![markup::append_child(&tree, 0, &added)];
     if tree.attr(0, "uniqueCount").is_some() {
-        let unique = items.len() + shared.len();
+        let unique = items.len() + new_index.len();
         edits.push(markup::set_attr(
             &tree,
             0,
@@ -224,10 +216,6 @@ fn add_strings(
     session.parts.replace(&part, bytes)
 }
 
-/// Returns the splices that replace each match of `find` in the string item
-/// `item`. The new text goes into the piece of text where a match starts,
-/// the rest of the match leaves the other pieces, and a run that has no
-/// text after the edit goes away.
 fn cut(tree: &Tree<'_>, item: usize, find: &str, replace: &str) -> EditResult<Vec<Splice>> {
     if tree.child(item, Vocab::Spreadsheet, "rPh").is_some() {
         return Err(unsupported(
@@ -277,7 +265,7 @@ fn cut(tree: &Tree<'_>, item: usize, find: &str, replace: &str) -> EditResult<Ve
         match (run, tree.inner(text)) {
             (Some(run), _) if new.is_empty() => splices.push(markup::remove(tree, run)),
             (_, Some(inner)) => {
-                if preserve(&new) {
+                if needs_preserve(&new) {
                     splices.push(markup::set_attr(tree, text, "xml:space", "preserve"));
                 }
                 splices.push(Splice {

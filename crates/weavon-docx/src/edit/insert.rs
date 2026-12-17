@@ -255,7 +255,7 @@ fn table_row<'p>(
         )));
     }
     let mut xml = String::new();
-    source.push_without_ids(source.open_tag(like), &mut xml);
+    source.push_without_ids(source.unclosed_start_tag(like), &mut xml);
     let elements = source.elements(like.content.clone())?;
     let kept = [source.qname(like, "tblPrEx"), source.qname(like, "trPr")];
     for element in elements
@@ -265,7 +265,7 @@ fn table_row<'p>(
         source.copy_without(element, &elements, &ROW_DROPS, &mut xml);
     }
     for (number, (&(cell_at, cell), text)) in like_cells.iter().zip(cells).enumerate() {
-        xml.push_str(source.get(source.open_tag(cell)));
+        xml.push_str(source.get(source.unclosed_start_tag(cell)));
         xml.push('>');
         let elements = source.elements(cell.content.clone())?;
         let tc_pr = source.qname(cell, "tcPr");
@@ -348,7 +348,6 @@ impl<'p> Source<'p> {
         self.text.get(range).unwrap_or_default()
     }
 
-    /// The name `local` with the prefix of the name of `node`.
     fn qname(&self, node: &Node, local: &str) -> String {
         match self.get(node.name.clone()).rsplit_once(':') {
             Some((prefix, _)) => format!("{prefix}:{local}"),
@@ -356,8 +355,7 @@ impl<'p> Source<'p> {
         }
     }
 
-    /// The start tag of `node` without its `>` or `/>`.
-    fn open_tag(&self, node: &Node) -> Range<usize> {
+    fn unclosed_start_tag(&self, node: &Node) -> Range<usize> {
         let tag = self.get(node.range.start..node.content.start);
         let open = tag
             .strip_suffix("/>")
@@ -492,7 +490,7 @@ impl<'p> Source<'p> {
         para_ids: &mut FreshParaIds,
         out: &mut String,
     ) -> Result<(), DocxEditError> {
-        let open = self.open_tag(like);
+        let open = self.unclosed_start_tag(like);
         match &like.para_id_value {
             Some(value) => {
                 out.push_str(self.get(open.start..value.start));

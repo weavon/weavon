@@ -4,8 +4,7 @@
 //! Usage: `office_eval_driver CORPUS OUTPUTS`. CORPUS is the folder that
 //! `tools/evals/office_edit_corpus.py generate` writes. The program prints
 //! one line for each refused case and a last line with the counts. Check
-//! the outputs with `office_edit_corpus.py verify CORPUS OUTPUTS`. The DOCX
-//! cases go through the example `docx_eval_driver` of `weavon-docx`.
+//! the outputs with `office_edit_corpus.py verify CORPUS OUTPUTS`.
 
 use std::io::Write as _;
 use std::num::NonZeroU32;

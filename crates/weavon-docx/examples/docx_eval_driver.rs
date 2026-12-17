@@ -4,9 +4,7 @@
 //! Usage: `docx_eval_driver CORPUS OUTPUTS`. CORPUS is the folder that
 //! `tools/evals/office_edit_corpus.py generate` writes. The program prints
 //! one line for each refused case and a last line with the counts. Check
-//! the outputs with `office_edit_corpus.py verify CORPUS OUTPUTS`. The PPTX
-//! and XLSX cases go through the example `office_eval_driver` of
-//! `weavon-office`.
+//! the outputs with `office_edit_corpus.py verify CORPUS OUTPUTS`.
 
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -23,7 +21,6 @@ use weavon_docx::edit::{
 
 type Failure = String;
 
-/// The nesting depth of `cases.json`.
 const MAX_DEPTH: usize = 16;
 
 struct Case<'t> {
@@ -133,8 +130,6 @@ impl<'t> Case<'t> {
             .ok_or_else(|| format!("the parameter {key} is not a list of texts"))
     }
 
-    /// The paraId of the parameter `key` and the SHA-256 of the text of its
-    /// paragraph.
     fn para_id(
         &self,
         bytes: &[u8],

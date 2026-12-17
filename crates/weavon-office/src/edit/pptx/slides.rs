@@ -139,16 +139,13 @@ pub(super) fn duplicate(
     list_slide(session, deck, &slide, new_path, to, &text)
 }
 
-/// Adds a new slide part to the presentation as slide `to`. The new slide
-/// takes the relationship type and the folder of the slide `like`, and
-/// `text` is the text of the new slide for the receipt.
 fn list_slide(
     session: &mut Session<'_>,
     deck: &Deck,
     like: &SlideRef,
     path: String,
     to: PageNo,
-    text: &str,
+    receipt_text: &str,
 ) -> EditResult<NewOrder> {
     let count = deck.slides.len();
     let at = position(to);
@@ -207,15 +204,13 @@ fn list_slide(
     let locator = session.locator(Part::Page { page: to })?;
     session.changes.push(EditChange::Inserted {
         locator,
-        after: text_digest(text),
+        after: text_digest(receipt_text),
     });
     let moves = (at..count).map(|from| SlideMove { from, to: from + 1 });
     record_moves(session, deck, moves)?;
     Ok(NewOrder { paths })
 }
 
-/// Adds a new slide with `title` and the lines of `body` as slide `to`,
-/// on the layout of the slide before it, or of the first slide.
 pub(super) fn insert(
     session: &mut Session<'_>,
     deck: &Deck,
