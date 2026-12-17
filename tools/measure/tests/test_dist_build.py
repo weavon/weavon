@@ -106,7 +106,8 @@ class PublishedBuildFlags(unittest.TestCase):
             stub(bin_dir, "codesign", f'printf "%s\\n" "$*" >> "{codesign_posix}"\n')
             work_measure = folder / "work/tools/measure"
             work_measure.mkdir(parents=True)
-            shutil.copy2(ROOT / "tools/measure/dist_build.py", work_measure / "dist_build.py")
+            for tool in ("dist_build.py", "sign_arm64.sh"):
+                shutil.copy2(ROOT / "tools/measure" / tool, work_measure / tool)
             path_val = f"{to_bash_path(bin_dir)}:/usr/bin:/bin"
             env = {
                 "PATH": path_val,
@@ -141,14 +142,14 @@ class PublishedBuildFlags(unittest.TestCase):
                     measured = dist_build.build_env(ROOT, target, {}).get("MACOSX_DEPLOYMENT_TARGET", "")
                     self.assertEqual(self.published(run, target)[1], measured)
 
-    def test_only_the_apple_silicon_release_is_resigned_with_16_kib_pages(self) -> None:
+    def test_only_the_apple_silicon_program_is_resigned_with_16_kib_pages(self) -> None:
         program = "target/aarch64-apple-darwin/dist/weavon"
         resign = f"--force --sign - --timestamp=none --pagesize 16384 {program}\n--verify --strict {program}\n"
         for rel in BUILD_STEPS:
             run, targets = build_step(rel)
             for target in targets:
                 with self.subTest(workflow=rel, target=target):
-                    expected = resign if rel == ".github/workflows/release.yml" and target == "aarch64-apple-darwin" else ""
+                    expected = resign if target == "aarch64-apple-darwin" else ""
                     self.assertEqual(self.published(run, target)[2], expected)
 
     def test_the_x86_64_linux_release_turns_on_the_machine_outliner(self) -> None:

@@ -88,10 +88,15 @@ def cargo_command(target: str | None, features: str = "default", link_map: Path 
     selected = ["--target", target] if target else []
     chosen = [] if features == "default" else ["--features", features]
     build = ["--locked", "--profile", "dist", *selected, "-p", "weavon-cli", "--bin", "weavon", *chosen]
-    if link_map is None:
-        return ["cargo", "build", *build]
-    flag = f"-Wl,-map,{link_map}" if "-apple-" in (target or host_triple() or "") else f"-Wl,-Map={link_map}"
-    return ["cargo", "rustc", *build, "--", "-C", f"link-arg={flag}"]
+    triple = target or host_triple() or ""
+    command = ["cargo", "build", *build]
+    if link_map is not None:
+        flag = f"-Wl,-map,{link_map}" if "-apple-" in triple else f"-Wl,-Map={link_map}"
+        command = ["cargo", "rustc", *build, "--", "-C", f"link-arg={flag}"]
+    if triple == "aarch64-apple-darwin":
+        program = Path(target or "") / "dist" / "weavon"
+        return ["bash", str(Path(__file__).with_name("sign_arm64.sh")), str(program), *command]
+    return command
 
 
 def main() -> int:
