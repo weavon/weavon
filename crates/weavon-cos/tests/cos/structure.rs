@@ -86,9 +86,12 @@ fn check_tags(bytes: &[u8], order: &[&str]) {
         dict(&doc, catalog.get(b"MarkInfo").unwrap()).get(b"Marked"),
         Some(&Object::Bool(true))
     );
+    let merged = order.len() > 2;
     assert_eq!(
-        catalog.get(b"Lang").unwrap().as_string().unwrap().bytes,
-        b"en"
+        catalog
+            .get(b"Lang")
+            .map(|lang| lang.as_string().unwrap().bytes.as_slice()),
+        (!merged).then_some(b"en".as_slice())
     );
     let roles = dict(&doc, root.get(b"RoleMap").unwrap());
     let classes = dict(&doc, root.get(b"ClassMap").unwrap());
@@ -129,7 +132,7 @@ fn check_tags(bytes: &[u8], order: &[&str]) {
     let document = dict(&doc, document_ref);
     assert!(document.has_name(b"S", b"Document"));
     assert_eq!(document.get(b"P"), Some(root_ref));
-    let (sections, parent_ref) = if order.len() > 2 {
+    let (sections, parent_ref) = if merged {
         (children(&document), document_ref)
     } else {
         (children(&root), root_ref)
@@ -138,11 +141,12 @@ fn check_tags(bytes: &[u8], order: &[&str]) {
     for (index, section) in sections.iter().enumerate() {
         let node = dict(&doc, section);
         assert_eq!(node.get(b"P"), Some(parent_ref));
-        if order.len() > 2 {
+        if merged {
             assert!(node.has_name(b"S", b"Part"));
-        }
-        if index == 1 {
-            assert_eq!(node.get(b"Lang").unwrap().as_string().unwrap().bytes, b"fr");
+            assert_eq!(
+                node.get(b"Lang").unwrap().as_string().unwrap().bytes,
+                [b"en".as_slice(), b"fr"][index]
+            );
         }
         for elem in children(&node) {
             let tag = dict(&doc, elem);
@@ -494,4 +498,36 @@ fn a_merge_is_marked_only_when_each_source_is_marked() {
         let info = dict(&doc, catalog(&doc).get(b"MarkInfo").unwrap());
         assert_eq!(info.get(b"Marked"), Some(&Object::Bool(marked)), "{info:?}");
     }
+}
+
+#[test]
+fn a_merge_keeps_the_language_of_each_source() {
+    let mut a = tagged("en", "TD", "Start");
+    a.object(
+        1,
+        "<</Type /Catalog /Pages 2 0 R /MarkInfo <</Marked true>> /StructTreeRoot 8 0 R>>",
+    );
+    let source = SliceSource(merge([a, tagged("fr", "TH", "End")]));
+    let doc = CosDoc::open(&source, no_repair()).unwrap();
+    assert!(catalog(&doc).get(b"Lang").is_none());
+    let parts = parts(&doc);
+    assert!(parts[0].get(b"Lang").is_none());
+    assert_eq!(
+        parts[1].get(b"Lang").unwrap().as_string().unwrap().bytes,
+        b"fr"
+    );
+    let source = SliceSource(merge([
+        tagged("en", "TD", "Start"),
+        tagged("en", "TH", "End"),
+    ]));
+    let doc = CosDoc::open(&source, no_repair()).unwrap();
+    assert_eq!(
+        catalog(&doc)
+            .get(b"Lang")
+            .unwrap()
+            .as_string()
+            .unwrap()
+            .bytes,
+        b"en"
+    );
 }
