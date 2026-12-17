@@ -33,7 +33,7 @@ pub(super) struct ParaProps {
     borders: Sides,
     shading: Option<Option<Shading>>,
     /// The `w:numId` and the `w:ilvl` of `w:numPr`.
-    num: Option<String>,
+    num: Option<u32>,
     level: Option<u8>,
 }
 
@@ -119,9 +119,10 @@ impl ParaProps {
 
     /// The list and the level of a paragraph with these properties under
     /// its direct properties `direct`.
-    pub(super) fn list(&self, direct: &Self) -> Option<(String, u8)> {
-        let num = direct.num.as_ref().or(self.num.as_ref())?;
-        Some((num.clone(), direct.level.or(self.level).unwrap_or(0)))
+    #[inline(never)]
+    pub(super) fn list(&self, direct: &Self) -> Option<(u32, u8)> {
+        let num = direct.num.or(self.num)?;
+        Some((num, direct.level.or(self.level).unwrap_or(0)))
     }
 
     pub(super) fn format(&self) -> ParaFormat {
@@ -181,9 +182,9 @@ impl ParaProps {
                 "jc" => p.align = w("val").map(align),
                 "pBdr" => p.borders = table::sides(ns, child),
                 "numPr" => {
-                    let val = |name| ns.w_attr_val(ns.w_child(child, name)?);
-                    p.num = val("numId").map(|num| num.trim().to_owned());
-                    p.level = val("ilvl").and_then(|level| level.trim().parse().ok());
+                    let val = |name| decimal(ns.w_attr_val(ns.w_child(child, name)?));
+                    p.num = val("numId");
+                    p.level = val("ilvl").and_then(|level| level.try_into().ok());
                 }
                 "shd" => p.shading = Some(table::shading(ns, child)),
                 "contextualSpacing" => p.contextual_spacing = Some(on(ns, child)),
@@ -587,6 +588,12 @@ fn columns(ns: &DocxNs, cols: ElemRef<'_>) -> ColumnLayout {
         }
     };
     layout
+}
+
+/// The number in a decimal attribute value (`ST_DecimalNumber`).
+#[inline(never)]
+pub(super) fn decimal(value: Option<&str>) -> Option<u32> {
+    value?.trim().parse().ok()
 }
 
 pub(super) fn on(ns: &DocxNs, el: ElemRef<'_>) -> bool {

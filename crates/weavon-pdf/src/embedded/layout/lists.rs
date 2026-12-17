@@ -156,7 +156,7 @@ impl<'d> Layout<'d, '_> {
             self.ctx.check_deadline()?;
             let list_item = self.tags.begin("LI");
             let lbl_elem = self.tags.create("Lbl", list_item);
-            if stacked_marker {
+            let (kind, style, pos) = if stacked_marker {
                 let (body_h, body_break) = match &body {
                     ListBody::Blocks(blocks) => match blocks.first() {
                         Some(first) => self.block_initial_fit_height(first, cw, 0.0, depth + 1)?,
@@ -197,22 +197,15 @@ impl<'d> Layout<'d, '_> {
                 } else {
                     self.ensure(self.body_lh() + body_h + 0.05)?;
                 }
-                self.marker = Some(Marker {
-                    kind: marker,
-                    style: id,
-                    pos: if rtl_list {
-                        MarkerPos::RightAligned {
-                            right: x + w,
-                            min_x: x,
-                        }
-                    } else {
-                        MarkerPos::LeftAligned { x, max_w: w }
-                    },
-                    elem: lbl_elem,
-                    dir: list_dir,
-                });
-                self.place_marker()?;
-                self.y -= self.body_lh();
+                let pos = if rtl_list {
+                    MarkerPos::RightAligned {
+                        right: x + w,
+                        min_x: x,
+                    }
+                } else {
+                    MarkerPos::LeftAligned { x, max_w: w }
+                };
+                (marker, id, pos)
             } else if let ListBody::Blocks([first, ..]) = body
                 && let Some(format) = self.s.source.block(first).copied()
             {
@@ -222,34 +215,35 @@ impl<'d> Layout<'d, '_> {
                     (_, marker) => marker,
                 };
                 let (_, _, text_x, _) = format.frame(x, w);
-                self.marker = Some(Marker {
-                    kind,
-                    style: self.ts.intern(&style)?,
-                    pos: MarkerPos::LeftAligned {
-                        x: text_x + format.first_line,
-                        max_w: w,
-                    },
-                    elem: lbl_elem,
-                    dir: list_dir,
-                });
+                let pos = MarkerPos::LeftAligned {
+                    x: text_x + format.first_line,
+                    max_w: w,
+                };
+                (kind, self.ts.intern(&style)?, pos)
             } else {
-                self.marker = Some(Marker {
-                    kind: marker,
-                    style: id,
-                    pos: if rtl_list {
-                        MarkerPos::LeftAligned {
-                            x: x + cw + 6.0,
-                            max_w: (gutter - 6.0).max(1.0),
-                        }
-                    } else {
-                        MarkerPos::RightAligned {
-                            right: cx - 6.0,
-                            min_x: x,
-                        }
-                    },
-                    elem: lbl_elem,
-                    dir: list_dir,
-                });
+                let pos = if rtl_list {
+                    MarkerPos::LeftAligned {
+                        x: x + cw + 6.0,
+                        max_w: (gutter - 6.0).max(1.0),
+                    }
+                } else {
+                    MarkerPos::RightAligned {
+                        right: cx - 6.0,
+                        min_x: x,
+                    }
+                };
+                (marker, id, pos)
+            };
+            self.marker = Some(Marker {
+                kind,
+                style,
+                pos,
+                elem: lbl_elem,
+                dir: list_dir,
+            });
+            if stacked_marker {
+                self.place_marker()?;
+                self.y -= self.body_lh();
             }
             self.tagged("LBody", |layout| match body {
                 ListBody::Blocks(blocks) => layout.blocks(blocks, cx, cw, depth + 1),
@@ -292,6 +286,7 @@ impl<'d> Layout<'d, '_> {
     /// label, from the indent of the paragraph. A tab after the label goes
     /// to the indent when the label ends before it, else to the next default
     /// tab stop.
+    #[inline(never)]
     pub(super) fn label_indent(
         &mut self,
         format: &BlockFormat,

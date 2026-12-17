@@ -495,24 +495,14 @@ impl<'d> Layout<'d, '_> {
 
     /// Starts the fill and the borders of a Word paragraph whose text is
     /// `w` wide at `x`, and draws its top line.
+    #[inline(never)]
     pub(super) fn open_box(&mut self, format: &BlockFormat, x: f64, w: f64, lh: f64) -> Result<()> {
         let [top, end, _, start] = format.edges;
         self.flush_gap();
         self.ensure(space(top) + line(top) + 2.0 * lh)?;
         let (bx, bw) = (x - space(start), w + space(start) + space(end));
-        let rect = [
-            self.shift_x(bx) - line(start),
-            self.y - line(top) / 2.0,
-            bw + line(start) + line(end),
-            0.0,
-        ];
-        stroke_edges(
-            self.fg(Mark::Artifact),
-            &[top, None, None, None],
-            rect,
-            true,
-            false,
-        );
+        let lx = self.shift_x(bx) - line(start);
+        self.rule(top, lx, bw + line(start) + line(end));
         self.y -= line(top);
         let kind = FrameKind::Word {
             fill: format.fill,
@@ -525,28 +515,31 @@ impl<'d> Layout<'d, '_> {
 
     /// Ends the box that [`Self::open_box`] started, and draws its bottom
     /// line.
+    #[inline(never)]
     pub(super) fn close_box(&mut self, format: &BlockFormat) {
         let [_, end, bottom, start] = format.edges;
         let gap = std::mem::take(&mut self.pending_gap);
         self.y -= space(bottom);
         if let Some(frame) = self.frames.pop() {
             self.draw_frame(frame, frame.top, self.y);
-            let rect = [
-                frame.x - line(start),
-                self.y - line(bottom) / 2.0,
-                frame.w + line(start) + line(end),
-                0.0,
-            ];
-            stroke_edges(
-                self.fg(Mark::Artifact),
-                &[None, None, bottom, None],
-                rect,
-                false,
-                true,
-            );
+            let w = frame.w + line(start) + line(end);
+            self.rule(bottom, frame.x - line(start), w);
         }
         self.y -= line(bottom);
         self.gap(gap);
+    }
+
+    /// Draws the line `edge` from `x` with the length `w`, with its centre
+    /// half its width below the current position.
+    fn rule(&mut self, edge: Option<Edge>, x: f64, w: f64) {
+        let rect = [x, self.y - line(edge) / 2.0, w, 0.0];
+        stroke_edges(
+            self.fg(Mark::Artifact),
+            &[edge, None, None, None],
+            rect,
+            true,
+            false,
+        );
     }
 
     /// Draws detached enclosing frames once on every page or newspaper column

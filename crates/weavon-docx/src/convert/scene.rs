@@ -41,8 +41,6 @@ pub(super) struct SceneFill {
     styles: StyleTable,
     theme: ThemeFonts,
     lists: Lists,
-    /// The scene list of each `w:numId`, or `None` when the builder refused it.
-    list_ids: HashMap<String, Option<ListId>>,
     items: Vec<Option<SourceItem>>,
     keeps_inserted_runs: bool,
     keeps_deleted_runs: bool,
@@ -82,7 +80,6 @@ impl SceneFill {
             styles,
             theme,
             lists,
-            list_ids: HashMap::new(),
             items: Vec::new(),
             keeps_inserted_runs: track_changes != TrackChanges::RejectChanges,
             keeps_deleted_runs: track_changes != TrackChanges::AcceptChanges,
@@ -310,10 +307,7 @@ impl SceneFill {
         para_props.over(&style_para);
         let list = para_props
             .list(&direct)
-            .and_then(|(num, level)| self.list_mark(&num, level));
-        if let Some((level, _)) = &list {
-            para_props.over(level);
-        }
+            .and_then(|(num, level)| self.list_mark(num, level, &mut para_props));
         para_props.over(&direct);
         let mut base = self.styles.run.clone();
         base.over(&style_run);
@@ -333,7 +327,7 @@ impl SceneFill {
         let count = u32::try_from(runs.len()).ok()?;
         let mut para = Paragraph::new(format, mark);
         para.runs = runs;
-        para.list = list.map(|(_, mark)| mark);
+        para.list = list;
         match self.b.para(story, para) {
             Ok(para) => Some(SourcePara { para, runs: count }),
             Err(_) => {
@@ -343,50 +337,52 @@ impl SceneFill {
         }
     }
 
-    /// Counts the next paragraph of the list `num` at `level`. Returns the
-    /// properties of the level and the label of the paragraph.
-    fn list_mark(&mut self, num: &str, level: u8) -> Option<(ParaProps, ListMark)> {
+    /// Counts the next paragraph of the list `num` at `level`, gives `props`
+    /// the properties of the level, and returns the label of the paragraph.
+    #[inline(never)]
+    fn list_mark(&mut self, num: u32, level: u8, props: &mut ParaProps) -> Option<ListMark> {
+        let num = self.lists.num(num)?;
         let list = self.list_id(num)?;
         let at = ListLevel::new(level)?;
-        let props = self
-            .lists
-            .levels(num)?
-            .0
-            .get(usize::from(level))?
-            .para
-            .clone();
         let text = self.lists.label(num, usize::from(level), &self.theme)?;
-        Some((props, ListMark::new(ListRef::new(list, at), text.into())))
+        let def = self.lists.defs.get(self.lists.nums.get(num)?.def)?;
+        props.over(&def.levels.get(usize::from(level))?.para);
+        Some(ListMark::new(ListRef::new(list, at), text.into()))
     }
 
-    /// The scene list of `num`. The first call adds its definition.
-    fn list_id(&mut self, num: &str) -> Option<ListId> {
-        if let Some(id) = self.list_ids.get(num) {
-            return *id;
+    /// The scene list of the list `num`. The first call adds its definition.
+    #[inline(never)]
+    fn list_id(&mut self, num: usize) -> Option<ListId> {
+        let entry = self.lists.nums.get(num)?;
+        if let Some(id) = entry.list {
+            return id;
         }
-        let (levels, starts) = self.lists.levels(num)?;
-        let levels = levels.to_vec();
+        let (def, starts) = (entry.def, entry.starts);
+        let levels = std::mem::take(&mut self.lists.defs.get_mut(def)?.levels);
         let mut defs = Vec::with_capacity(levels.len());
-        for level in levels {
+        for level in &levels {
             let para = self.b.para_format(level.para.format());
             let (Ok(para), Some(run)) = (para, self.run_format(&level.run)) else {
-                self.failed = true;
-                return None;
+                break;
             };
-            let mut def = LevelDef::new(level.pattern.into(), run, para);
-            (def.start, def.number_format) = (level.start, level.format);
-            (def.suffix, def.legal) = (level.suffix, level.legal);
+            let mut def = LevelDef::new(level.pattern.as_str().into(), run, para);
+            (def.start, def.number_format) = (level.start, level.format.clone());
+            def.suffix = level.suffix;
             defs.push(def);
         }
-        let levels = defs.try_into().ok()?;
-        let id = self.b.list_def(ListDef::new(levels)).and_then(|def| {
+        if let Some(def) = self.lists.defs.get_mut(def) {
+            def.levels = levels;
+        }
+        let id = defs.try_into().ok().and_then(|levels| {
+            let def = self.b.list_def(ListDef::new(levels)).ok()?;
             let mut list = ListInstance::new(def);
             list.start_overrides = starts;
-            self.b.list(list)
+            self.b.list(list).ok()
         });
-        self.failed |= id.is_err();
-        let id = id.ok();
-        self.list_ids.insert(num.to_owned(), id);
+        self.failed |= id.is_none();
+        if let Some(entry) = self.lists.nums.get_mut(num) {
+            entry.list = Some(id);
+        }
         id
     }
 

@@ -475,6 +475,7 @@ impl SourceLayout {
         }
     }
 
+    #[inline(never)]
     pub(super) fn label(&self, block: &Block) -> Option<&Label> {
         self.entries.get(&key(block))?.label.as_ref()
     }
@@ -601,6 +602,7 @@ fn body_items(scene: &SceneDoc, source: NodeIx) -> Option<(usize, usize)> {
     Some((first, last))
 }
 
+#[inline(never)]
 fn list_label(scene: &SceneDoc, para: &Paragraph) -> Option<Label> {
     let mark = para.list.as_ref()?;
     let def = scene.list_def(scene.list(mark.list.list).def);
@@ -831,7 +833,7 @@ fn block_format(scene: &SceneDoc, para: &Paragraph) -> (BlockFormat, bool) {
         break_after,
         keep_next: p.keep_next,
         fill: p.shading.and_then(|shading| rgb(shading.fill)),
-        edges: [b.top, b.end, b.bottom, b.start].map(edge),
+        edges: [edge(b.top), edge(b.end), edge(b.bottom), edge(b.start)],
     };
     (format, p.page_break_before || break_before)
 }
