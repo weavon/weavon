@@ -53,17 +53,35 @@ mod tests {
 
     #[test]
     fn the_header_version_has_two_numbers_and_fits_the_search_window() {
+        for (bytes, minor) in [
+            (b"%PDF-1.7\r\n".as_slice(), 7),
+            (b"%PDF-1.7\n", 7),
+            (b"%PDF-1.4\r%\xE2\xE3\xCF\xD3", 4),
+            (b"%PDF-1.0", 0),
+        ] {
+            assert_eq!(
+                Version::from_header(bytes),
+                Some(Version { major: 1, minor })
+            );
+        }
         assert_eq!(
-            Version::from_header(b"%PDF-1.7\r\n"),
-            Some(Version { major: 1, minor: 7 })
+            Version::from_header(b"%PDF-2.0"),
+            Some(Version { major: 2, minor: 0 })
         );
         for bytes in [
             b"%PDF-x.7".as_slice(),
             b"%PDF-1x.7",
             b"%PDF-1.",
             b"%PDF-256.0",
+            b"%PDF-1.7junk",
+            b"%PDF-1.7junk\n",
+            b"%PDF-1.7 \n",
         ] {
-            assert!(Version::from_header(bytes).is_none());
+            assert!(
+                Version::from_header(bytes).is_none(),
+                "{}",
+                bytes.escape_ascii()
+            );
         }
         let mut bytes = vec![b' '; HEADER_SEARCH_LEN];
         bytes.extend_from_slice(b"%PDF-2.0");
