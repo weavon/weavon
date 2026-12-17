@@ -316,20 +316,11 @@ impl<'a, 'c> Parser<'a, 'c> {
         if !self.branches.is_empty() {
             index_map.push(expanded.len());
             let at = |i: usize| index_map.get(i).copied().unwrap_or(expanded.len());
-            self.branches = std::mem::take(&mut self.branches)
-                .into_iter()
-                .map(|(start, b)| {
-                    let parent = b.parent.map(at);
-                    (
-                        at(start),
-                        crate::parse::Branch {
-                            end: at(b.end),
-                            parent,
-                            ..b
-                        },
-                    )
-                })
-                .collect();
+            for (start, mut branch) in std::mem::take(&mut self.branches) {
+                branch.parent = branch.parent.map(at);
+                branch.end = at(branch.end);
+                self.branches.insert(at(start), branch);
+            }
         }
         self.tokens = expanded;
         self.position = new_pos;
@@ -483,6 +474,16 @@ impl<'a, 'c> Parser<'a, 'c> {
         self.environments.end_groups(level);
         self.flags.end_groups(level);
         self.toggles.end_groups(level);
+        result
+    }
+
+    /// Runs a rule at the start of a group as if it came before the group,
+    /// so that its local definitions stay after the group ends.
+    pub fn before_group<T>(&mut self, run: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+        let level = self.group_level;
+        self.group_level = level.saturating_sub(1);
+        let result = run(self);
+        self.group_level = level;
         result
     }
 
