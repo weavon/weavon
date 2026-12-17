@@ -142,7 +142,8 @@ pub(crate) fn compute_layout(
     let nesting = Nesting::new(groups, sizes.len());
     let group_boxes = group_boxes(groups, &group_order, &nesting, &node_center, sizes);
 
-    let edge_middle = route::edge_middle(&ranks.chains, &reversed, &grid);
+    let mut edge_middle = route::edge_middle(&ranks.chains, &reversed, &grid);
+    collapsed.place_edges(&item_centers, &mut edge_middle);
 
     let mut overall: Option<(f64, f64, f64, f64)> = None;
     for (&(x, y), &(w, h)) in node_center.iter().zip(sizes) {

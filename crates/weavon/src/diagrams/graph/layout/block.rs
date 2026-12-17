@@ -11,12 +11,13 @@ use crate::diagrams::svg::LINE_HEIGHT;
 use super::super::{Direction, Endpoint, Group, Limits, one_line};
 use super::{BoxLayout, GROUP_PAD, compute_layout};
 
-/// The result of laying out one group: the size of its box and the offset of
-/// each member from the center of the box.
+/// The result of laying out one group: the size of its box, and the offset
+/// of each member and of each bend point inside it from the center of the box.
 struct Laid {
     group: usize,
     size: (f64, f64),
     member_offset: Vec<(usize, (f64, f64))>,
+    edge_offset: Vec<(usize, Vec<(f64, f64)>)>,
 }
 
 /// A group that an edge names, with its members inside.
@@ -27,6 +28,9 @@ pub(super) struct Block {
     pub(super) item: usize,
     /// The offset of each member from the center of the block box.
     pub(super) member_offset: Vec<(usize, (f64, f64))>,
+    /// The offset of each bend point of each edge inside the block from the
+    /// center of the block box.
+    pub(super) edge_offset: Vec<(usize, Vec<(f64, f64)>)>,
 }
 
 /// The outer problem of a layout, with the named groups as single items.
@@ -58,6 +62,22 @@ impl Collapsed {
             }
         }
         centers
+    }
+
+    /// Puts the bend points of each edge inside a block around the center of
+    /// the block item.
+    pub(super) fn place_edges(&self, items: &[(f64, f64)], edge_middle: &mut [Vec<(f64, f64)>]) {
+        for block in &self.blocks {
+            let center = items.get(block.item).copied().unwrap_or((0.0, 0.0));
+            for (edge, offsets) in &block.edge_offset {
+                if let Some(middle) = edge_middle.get_mut(*edge) {
+                    *middle = offsets
+                        .iter()
+                        .map(|offset| (center.0 + offset.0, center.1 + offset.1))
+                        .collect();
+                }
+            }
+        }
     }
 
     /// Returns the groups with the items of the outer layout as members. A
@@ -146,6 +166,7 @@ pub(super) fn collapse(
             group: laid.group,
             item,
             member_offset: laid.member_offset,
+            edge_offset: laid.edge_offset,
         });
     }
     let block_item = |group: usize| -> Option<usize> {
@@ -278,7 +299,8 @@ fn layout_members(
         }
     }
     let mut local_edges: Vec<(Endpoint, Endpoint)> = Vec::new();
-    for &(from, to) in edges {
+    let mut local_edge_of: Vec<usize> = Vec::new();
+    for (index, &(from, to)) in edges.iter().enumerate() {
         let map = |end: Endpoint| -> Option<Endpoint> {
             match end {
                 Endpoint::Node(node) => local_of.get(node).copied().flatten().map(Endpoint::Node),
@@ -289,6 +311,7 @@ fn layout_members(
         };
         if let (Some(from), Some(to)) = (map(from), map(to)) {
             local_edges.push((from, to));
+            local_edge_of.push(index);
         }
     }
     let inner: BoxLayout = compute_layout(
@@ -315,15 +338,22 @@ fn layout_members(
     );
     let left = -size.0 / 2.0 + GROUP_PAD;
     let top = -size.1 / 2.0 + GROUP_PAD + title_band;
+    let offset = |(x, y): (f64, f64)| (left + (x - min_x), top + (y - min_y));
     let member_offset = members
         .iter()
         .zip(&inner.node_center)
-        .map(|(&member, &(x, y))| (member, (left + (x - min_x), top + (y - min_y))))
+        .map(|(&member, &center)| (member, offset(center)))
+        .collect();
+    let edge_offset = local_edge_of
+        .into_iter()
+        .zip(inner.edge_middle)
+        .map(|(edge, middle)| (edge, middle.into_iter().map(offset).collect()))
         .collect();
     Ok(Laid {
         group,
         size,
         member_offset,
+        edge_offset,
     })
 }
 
