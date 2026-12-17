@@ -205,6 +205,8 @@ pub(super) struct SourceTable {
     pub(super) borders: bool,
     /// A cell has a fill, so the table draws the fills of its cells.
     pub(super) fills: bool,
+    pub(super) pad_x: f64,
+    pub(super) pad_y: f64,
 }
 
 impl SourceTable {
@@ -247,11 +249,14 @@ impl SourceTable {
             }
             cells.push(line);
         }
+        let margins = table.format().cell_margins;
         Some(Self {
             grid: table.grid().iter().map(|width| points(*width)).collect(),
             cells,
             borders,
             fills,
+            pad_x: points(margins.start),
+            pad_y: points(margins.top),
         })
     }
 
