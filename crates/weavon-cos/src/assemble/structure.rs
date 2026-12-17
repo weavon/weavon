@@ -211,6 +211,7 @@ impl Tree {
             to,
             lang,
         } = part;
+        let mut seen = BTreeSet::new();
         let mut ids = BTreeMap::new();
         let mut refs = vec![None; nodes.len()];
         if nodes[0].kids.len() > 1 && self.document.is_none() {
@@ -314,9 +315,10 @@ impl Tree {
             {
                 elem.insert("A", attributes(source, value, &ids, limits)?);
             }
+            let ns = elem.get_ref(b"NS");
             let mut elem = copier.remap_dict(source, &elem)?;
-            if let Some(&Object::Ref(ns)) = elem.get(b"NS") {
-                self.namespaces.insert(ns);
+            if let Some(ns) = ns {
+                self.add_namespaces(copier, source, ns, &mut seen, limits)?;
             }
             elem.insert("P", Object::Ref(refs[node.parent].ok_or_else(invalid)?));
             if !kids.is_empty() {
@@ -372,6 +374,44 @@ impl Tree {
             }
         }
         copier.put(root, &Object::Dict(dict))?;
+        Ok(())
+    }
+
+    fn add_namespaces<'a, 's>(
+        &mut self,
+        copier: &mut Copier<'a, 's>,
+        source: Source<'a, 's>,
+        ns: ObjRef,
+        seen: &mut BTreeSet<ObjRef>,
+        limits: &CosLimits,
+    ) -> Result<()> {
+        let mut stack = vec![ns];
+        while let Some(r) = stack.pop() {
+            limits.check()?;
+            if !seen.insert(r) {
+                continue;
+            }
+            let Indirect::Object(Object::Dict(dict)) = source.doc.get_object(r)? else {
+                continue;
+            };
+            if let Object::Ref(to) = copier.remap(source, &Object::Ref(r))? {
+                self.namespaces.insert(to);
+            }
+            let Some(map) = dict.get(b"RoleMapNS") else {
+                continue;
+            };
+            let Indirect::Object(Object::Dict(map)) = source.doc.resolve(map)? else {
+                continue;
+            };
+            for (_, target) in map.iter() {
+                limits.check()?;
+                if let Indirect::Object(Object::Array(target)) = source.doc.resolve(target)?
+                    && let Some(&Object::Ref(next)) = target.get(1)
+                {
+                    stack.push(next);
+                }
+            }
+        }
         Ok(())
     }
 
