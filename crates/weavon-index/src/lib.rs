@@ -15,6 +15,10 @@
 //! - [`Schema::extract`] finds the fields of a JSON Schema in the text of a
 //!   document. Each value has its locator, a missing required field or a
 //!   disagreement is reported, and no value is made up.
+//! - [`CitationGraph::build`] links the documents that cite each other by
+//!   DOI, arXiv identifier or title, with the `[N]` and author and year
+//!   citations of each edge, and links each `Section 4.2` to its heading.
+//!   It writes JSON and Graphviz DOT.
 //! - [`read_within`] gives the text of a document inside a token budget,
 //!   with a locator for each part that it leaves out.
 //! - [`IndexStore`] keeps the index in a folder. Writers take an exclusive
@@ -36,6 +40,7 @@
 mod analyze;
 mod budget;
 mod builder;
+mod citations;
 mod codec;
 mod document;
 mod entity;
@@ -52,6 +57,10 @@ mod store;
 
 pub use budget::{BudgetedRead, ByteCounter, Omission, OmissionKind, TokenCounter, read_within};
 pub use builder::{IndexBuilder, UpdateStats};
+pub use citations::{
+    Citation, CitationGraph, CitationMatch, CrossReference, GraphDocument, Place, Unresolved,
+    UnresolvedKind,
+};
 pub use document::{
     BlockKind, BlockLocator, Corpus, CorpusEntry, DocPath, DocumentText, FileStamp, SourceDocument,
     TextBlock,
