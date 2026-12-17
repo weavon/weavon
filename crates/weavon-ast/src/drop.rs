@@ -39,8 +39,7 @@ mod sealed {
         fn detach(&mut self, work: &mut Work);
     }
 
-    /// The work list of `drop_deep`: the lists that it still frees, last
-    /// first, and the metadata values with nested containers.
+    /// The work list of `drop_deep`.
     #[derive(Default)]
     pub struct Work {
         pub(super) lists: Vec<super::List>,
@@ -50,8 +49,6 @@ mod sealed {
 
 use sealed::{Detach, Work};
 
-/// A list of nodes with at least one nested container. `drop_deep` takes
-/// its nodes one at a time, so it frees the tree in document order.
 enum List {
     Blocks(std::vec::IntoIter<Block>),
     Inlines(std::vec::IntoIter<Inline>),

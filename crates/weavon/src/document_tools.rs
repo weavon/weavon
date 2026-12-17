@@ -25,7 +25,7 @@ use weavon_core::{
 use crate::WEAVON_VERSION;
 use crate::formats;
 use crate::pipeline::read_bytes;
-use crate::rag::estimate_tokens_with_check;
+use crate::rag::{CHECK_INTERVAL, estimate_tokens_with_check};
 use crate::shield::{EnvelopeMeta, UntrustedEnvelope};
 
 /// The source name of an input that has no name.
@@ -304,7 +304,7 @@ impl AddressedDocument {
         let Capped {
             text,
             truncated,
-            tokens: estimate,
+            estimate,
         } = cap_tokens(&text, tokens, &mut || cx.check_deadline())?;
         let text = if envelope {
             let mut meta = EnvelopeMeta::unscanned(&[]);
@@ -462,8 +462,6 @@ pub fn upper_token_estimate(text: &str) -> usize {
     tokens
 }
 
-/// Returns [`upper_token_estimate`], and calls `check` after each 65,536
-/// characters and grapheme clusters. Stops with the error of `check`.
 fn upper_token_estimate_with_check<E>(
     text: &str,
     check: &mut dyn FnMut() -> Result<(), E>,
@@ -471,7 +469,7 @@ fn upper_token_estimate_with_check<E>(
     let mut words_and_marks = 0;
     let mut in_word = false;
     for (index, c) in text.chars().enumerate() {
-        if index.is_multiple_of(65_536) {
+        if index.is_multiple_of(CHECK_INTERVAL) {
             check()?;
         }
         let word = c.is_ascii_alphanumeric();
@@ -494,24 +492,21 @@ fn upper_token_estimate_with_check<E>(
 struct Capped<'t> {
     text: &'t str,
     truncated: bool,
-    /// The [`upper_token_estimate`] of `text`.
-    tokens: usize,
+    estimate: usize,
 }
 
-/// Cuts `text` to at most `cap` tokens. Stops with the error of `check`,
-/// which it calls after each 65,536 characters that it reads.
 fn cap_tokens<'t, E>(
     text: &'t str,
     cap: usize,
     check: &mut dyn FnMut() -> Result<(), E>,
 ) -> Result<Capped<'t>, E> {
     if text.len().div_ceil(4) <= cap {
-        let tokens = upper_token_estimate_with_check(text, check)?;
-        if tokens <= cap {
+        let estimate = upper_token_estimate_with_check(text, check)?;
+        if estimate <= cap {
             return Ok(Capped {
                 text,
                 truncated: false,
-                tokens,
+                estimate,
             });
         }
     }
@@ -543,7 +538,7 @@ fn cap_tokens<'t, E>(
     Ok(Capped {
         text,
         truncated: true,
-        tokens: upper_token_estimate_with_check(text, check)?,
+        estimate: upper_token_estimate_with_check(text, check)?,
     })
 }
 
@@ -561,7 +556,7 @@ mod tests {
         let cut = |text| Capped {
             text,
             truncated: true,
-            tokens: upper_token_estimate(text),
+            estimate: upper_token_estimate(text),
         };
         let texts = [
             String::new(),
@@ -579,10 +574,10 @@ mod tests {
                 let Capped {
                     text: start,
                     truncated,
-                    tokens,
+                    estimate,
                 } = capped(text, cap);
                 assert!(text.starts_with(start), "{cap}");
-                assert_eq!(tokens, upper_token_estimate(start), "{cap}");
+                assert_eq!(estimate, upper_token_estimate(start), "{cap}");
                 assert_eq!(truncated, upper_token_estimate(text) > cap, "{cap}");
                 if truncated {
                     assert!(upper_token_estimate(start) <= cap, "{cap}: {start}");

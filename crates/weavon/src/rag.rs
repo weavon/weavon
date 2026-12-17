@@ -13,7 +13,7 @@ mod tokens;
 
 pub use clean::{clean_ast_for_llm, resolve_relative_urls, resolve_url};
 pub use tokens::estimate_tokens;
-pub(crate) use tokens::estimate_tokens_with_check;
+pub(crate) use tokens::{CHECK_INTERVAL, estimate_tokens_with_check};
 
 use std::collections::BTreeMap;
 

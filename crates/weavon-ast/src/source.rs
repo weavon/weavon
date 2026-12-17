@@ -58,10 +58,8 @@ use crate::{Block, Caption, Cell, Inline};
 
 pub use recorder::{RecorderMark, SpanRecorder};
 
-/// The number of nodes or records between two calls of a check.
-const POLL_EVERY: u32 = 256;
+const CHECK_INTERVAL: u32 = 256;
 
-/// Calls the check of a budget after each [`POLL_EVERY`] nodes or records.
 struct Poll<'c> {
     budget: Budget<'c>,
     count: u32,
@@ -75,11 +73,9 @@ impl<'c> Poll<'c> {
         }
     }
 
-    /// Counts one node or record. Returns `false` when the check stopped
-    /// the work.
-    fn tick(&mut self) -> bool {
+    fn keep_going(&mut self) -> bool {
         self.count += 1;
-        if self.count < POLL_EVERY {
+        if self.count < CHECK_INTERVAL {
             return !self.budget.stopped();
         }
         self.count = 0;

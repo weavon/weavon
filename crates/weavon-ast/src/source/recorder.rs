@@ -147,9 +147,8 @@ impl SpanRecorder {
             .unwrap_or_default()
     }
 
-    /// Matches the records like [`SpanRecorder::finish`], and calls `check`
-    /// after each 256 records. Returns `None` when `check` returns `false`.
-    /// A caller can give a check that reads a cancel token or a deadline.
+    /// Matches the records like [`SpanRecorder::finish`] and calls `check`
+    /// while it works. Returns `None` when `check` returns `false`.
     pub fn finish_with_check(
         self,
         blocks: &[Block],
@@ -323,7 +322,7 @@ fn align(
     let records = flatten_records(records, &|kind| node_parts.has(kind));
     let mut cursor = 0;
     for record in records {
-        if !poll.tick() {
+        if !poll.keep_going() {
             return;
         }
         // Inline records are sparse (a reader can record only links and

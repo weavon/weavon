@@ -382,20 +382,17 @@ pub fn read_bytes(
     Ok(ReadDocument { document, text })
 }
 
-/// Copies `blocks`, and stops when the cancel token or the deadline of
-/// `context` stops it.
+const CHECK_INTERVAL: usize = 256;
+
 fn copy_blocks(blocks: &[Block], context: &Context) -> Result<Vec<Block>> {
     let mut copy = Vec::with_capacity(blocks.len());
-    for part in blocks.chunks(256) {
+    for part in blocks.chunks(CHECK_INTERVAL) {
         context.check_deadline()?;
         copy.extend_from_slice(part);
     }
     Ok(copy)
 }
 
-/// Moves the source spans of `context` from the blocks `old` to the changed
-/// blocks `new`, and stops when the cancel token or the deadline of
-/// `context` stops it.
 fn follow_spans(old: &[Block], new: &[Block], context: &mut Context) -> Result<()> {
     let mut spans = std::mem::take(context.span_table_mut());
     let mut stop = Ok(());

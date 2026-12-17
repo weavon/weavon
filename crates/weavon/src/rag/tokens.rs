@@ -497,15 +497,15 @@ pub fn estimate_tokens(text: &str) -> usize {
     tokens
 }
 
-/// Returns [`estimate_tokens`], and calls `check` after each 65,536 grapheme
-/// clusters. Stops with the error of `check`.
+pub(crate) const CHECK_INTERVAL: usize = 1 << 16;
+
 pub(crate) fn estimate_tokens_with_check<E>(
     text: &str,
     check: &mut dyn FnMut() -> Result<(), E>,
 ) -> Result<usize, E> {
     let mut counter = TokenCounter::default();
     for (index, cluster) in grapheme_clusters(text).enumerate() {
-        if index.is_multiple_of(65_536) {
+        if index.is_multiple_of(CHECK_INTERVAL) {
             check()?;
         }
         counter.push(cluster);

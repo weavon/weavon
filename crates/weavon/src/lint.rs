@@ -423,14 +423,13 @@ pub fn lint_document(
     findings
 }
 
-/// Checks a document like [`lint_document`], and stops when the cancel token
-/// of `context` is cancelled or its deadline passes. The function checks
-/// them at the start and after each 256 nodes of the document.
+/// Checks a document like [`lint_document`], but stops when the cancel
+/// token of `context` is cancelled or its deadline passes.
 ///
 /// # Errors
 ///
-/// [`weavon_core::Error::Cancelled`] or [`weavon_core::Error::Timeout`],
-/// as [`Context::check_deadline`] gives them.
+/// Returns [`weavon_core::Error::Cancelled`] after a cancel, or
+/// [`weavon_core::Error::Timeout`] after the deadline.
 pub fn try_lint_document(
     doc: &Pandoc,
     raw_source: Option<&str>,
@@ -497,6 +496,8 @@ fn lint<E>(
     Ok(lint.out)
 }
 
+const CHECK_INTERVAL: u32 = 256;
+
 /// The parts of a document that the rules check, in document order. Each
 /// part has the source span of its node, when the reader recorded it.
 #[derive(Default)]
@@ -516,9 +517,7 @@ struct Facts {
     literals: Vec<ByteSpan>,
 }
 
-/// Collects the facts of a document with the recorded node spans. Calls
-/// `check` after each 256 nodes, and skips the other nodes when it returns
-/// `false`.
+/// Collects the facts of a document with the recorded node spans.
 fn collect(
     blocks: &[Block],
     spans: &SpanTable,
@@ -537,7 +536,7 @@ fn collect(
     };
     for_each_node(blocks, &mut |path, node| {
         nodes = nodes.wrapping_add(1);
-        stopped = stopped || (nodes.is_multiple_of(256) && !check());
+        stopped = stopped || (nodes.is_multiple_of(CHECK_INTERVAL) && !check());
         if stopped {
             return false;
         }

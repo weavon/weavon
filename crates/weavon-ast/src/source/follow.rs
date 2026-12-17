@@ -31,10 +31,9 @@ impl SourceMap {
         self.follow_with_check(old, new, &mut || true);
     }
 
-    /// Moves the entries like [`SourceMap::follow`], and calls `check` after
-    /// each 256 nodes or entries. When `check` returns `false`, the function
-    /// stops, removes each entry and returns `false`. A caller can give a
-    /// check that reads a cancel token or a deadline.
+    /// Moves the entries like [`SourceMap::follow`] and calls `check` while
+    /// it works. When `check` returns `false`, the function stops, removes
+    /// each entry and returns `false`.
     pub fn follow_with_check(
         &mut self,
         old: &[Block],
@@ -90,7 +89,7 @@ impl Mover<'_> {
         let (mut i, mut j) = (0, 0);
         let mut edits = edits.into_iter().peekable();
         while let Some(edit) = edits.next() {
-            if !self.poll.tick() {
+            if !self.poll.keep_going() {
                 return;
             }
             if edit == Edit::Same {
@@ -140,7 +139,7 @@ impl Mover<'_> {
             .range(from.clone()..)
             .take_while(|(path, _)| from.is_prefix_of(path));
         for (path, entry) in entries {
-            if !self.poll.tick() {
+            if !self.poll.keep_going() {
                 return;
             }
             let tail = &path.indices()[depth..];
@@ -158,7 +157,7 @@ fn keys(nodes: &[NodeRef<'_>], poll: &mut Poll<'_>) -> Option<Vec<u64>> {
     nodes
         .iter()
         .map(|&node| {
-            if !poll.tick() {
+            if !poll.keep_going() {
                 return None;
             }
             let mut hasher = KeyHasher::new(NoteBodies::Hash);
