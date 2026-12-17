@@ -361,3 +361,32 @@ fn the_message_comes_after_the_messages_of_the_body() {
         .collect();
     assert_eq!(kinds, ["BlockNotRendered", "NoTitleElement"]);
 }
+
+#[test]
+fn only_native_html_uses_the_heading_as_the_page_title() {
+    use weavon_core::CompatMode;
+
+    let doc = weavon_ast::json::from_json(
+        r#"{"pandoc-api-version":[1,23,1,2],"meta":{},"blocks":[{"t":"Header","c":[1,["hi",[],[]],[{"t":"Str","c":"Hi"}]]}]}"#,
+    )
+    .unwrap();
+    let mut options = WriterOptions::default();
+    options.template = Some(
+        Template::compile("probe", "<title>$pagetitle$</title>", 64, &mut |_: &str| {
+            Err("no partials")
+        })
+        .unwrap(),
+    );
+    let writer = weavon_html::writer("html").unwrap();
+    for (mode, expected) in [
+        (CompatMode::Native, "<title>Hi</title>"),
+        (CompatMode::Pandoc3_14, "<title>Untitled</title>"),
+    ] {
+        options.native_features = mode.is_native();
+        let mut context = Context::pure().with_compat(mode);
+        let Output::Text(text) = writer.write(&doc, &options, &mut context).unwrap() else {
+            panic!("the HTML writer gives text");
+        };
+        assert_eq!(text.as_str(), expected);
+    }
+}

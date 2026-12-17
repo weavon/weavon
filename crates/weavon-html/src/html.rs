@@ -112,7 +112,7 @@ pub(crate) fn write_with_slides(
     let out = std::mem::replace(&mut writer.out, Sink::recorder());
     let mut out = match (&options.template, template_context.as_mut()) {
         (Some(template), Some(fields)) => {
-            writer.add_writer_fields(fields, &doc.meta, context)?;
+            writer.add_writer_fields(fields, doc, context)?;
             writer.add_slide_fields(fields, context)?;
             if writer.wrote_highlighting
                 && let Some(style) = &options.highlight_style

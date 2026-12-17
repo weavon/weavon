@@ -12,7 +12,7 @@ mod page_title;
 use std::cell::RefCell;
 use weavon_ast::SortCold as _;
 
-use weavon_ast::{Attr, Block, Citation, Inline, Meta, MetaValue, Target};
+use weavon_ast::{Attr, Block, Citation, Inline, Meta, MetaValue, Pandoc, Target};
 use weavon_core::shared::meta_context::{meta_to_context, normalize_date};
 use weavon_core::shared::{stringify, stringify_blocks, stringify_meta};
 use weavon_core::{
@@ -61,9 +61,10 @@ impl Html<'_> {
     pub(crate) fn add_writer_fields(
         &mut self,
         context: &mut TemplateContext,
-        meta: &Meta,
+        doc: &Pandoc,
         core: &mut Context,
     ) -> Result<()> {
+        let meta = &doc.meta;
         let kept_title = context.get("pagetitle").map(page_title::is_kept);
         let mut fields: Vec<(&str, Val)> = Vec::new();
         if self.options.table_of_contents
@@ -157,10 +158,14 @@ impl Html<'_> {
             && !kept_title
             && let Some(title) = page_title::fallback(template.source(), &self.options.variables)
         {
-            self.warnings
-                .borrow_mut()
-                .push(LogMessage::NoTitleElement(title.as_str().into()));
-            context.insert("pagetitle", Val::text(title));
+            if self.native && self.slides.is_none() {
+                context.insert("pagetitle", text(page_title::native(&doc.blocks)));
+            } else {
+                self.warnings
+                    .borrow_mut()
+                    .push(LogMessage::NoTitleElement(title.as_str().into()));
+                context.insert("pagetitle", Val::text(title));
+            }
         }
         Ok(())
     }

@@ -1,4 +1,27 @@
+use weavon_ast::Block;
+use weavon_core::shared::stringify;
 use weavon_templates::{Context as TemplateContext, Val};
+
+pub(super) fn native(blocks: &[Block]) -> String {
+    let mut title = None;
+    for block in blocks {
+        weavon_ast::walk::query_blocks(block, |block| {
+            if title.is_none()
+                && let Block::Header(header) = block
+                && (1..=6).contains(&header.0)
+            {
+                let heading = stringify(&header.2);
+                if !heading.trim().is_empty() {
+                    title = Some(heading.trim().to_owned());
+                }
+            }
+        });
+        if let Some(title) = title {
+            return title;
+        }
+    }
+    "Document".to_owned()
+}
 
 /// Returns `true` for a `pagetitle` value that Pandoc keeps. Pandoc keeps
 /// text whose HTML is not empty, also when the HTML is only white space.
