@@ -3,6 +3,7 @@ from __future__ import annotations
 import functools
 import io
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -106,18 +107,25 @@ for _group in GROUPS:
     setattr(CorpusTest, f"test_group_{_group.name.replace('-', '_')}_parses_and_carries_only_its_payload", _group_test(_group.name))
 
 
-@unittest.skipUnless(shutil.which("pdftotext"), "pdftotext is not on the PATH")
-class PdftotextTest(unittest.TestCase):
-    def test_pdftotext_reads_each_pdf_without_an_error(self) -> None:
+class PdfTest(unittest.TestCase):
+    def test_each_pdf_is_well_formed_and_pdftotext_reads_its_text(self) -> None:
+        pdftotext = shutil.which("pdftotext")
+        if os.environ.get("CI"):
+            self.assertIsNotNone(pdftotext, "CI is set and pdftotext is not on the PATH")
         with tempfile.TemporaryDirectory() as folder:
             for case in corpus():
                 if case.format != "pdf":
                     continue
-                path = Path(folder) / "case.pdf"
-                path.write_bytes(case.data)
-                done = subprocess.run(["pdftotext", str(path), "-"], capture_output=True, timeout=60)
                 with self.subTest(case=case.path):
+                    read.check_xref(case.data)
+                    read.pdf_streams(case.data)
+                    if not pdftotext:
+                        continue
+                    path = Path(folder) / "case.pdf"
+                    path.write_bytes(case.data)
+                    done = subprocess.run([pdftotext, str(path), "-"], capture_output=True, timeout=60)
                     self.assertEqual((done.returncode, done.stderr.decode(errors="replace")), (0, ""))
+                    self.assertTrue(done.stdout.strip())
 
 
 FAKE = """
