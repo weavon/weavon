@@ -47,8 +47,8 @@ const SCHEMA_VERSION: u64 = 1;
 ///   `running_footer`. A heading also has `level`.
 /// - `confidence`: the score of a recognition model. It is `null`, because
 ///   the blocks come from the text and the geometry of the page alone.
-/// - `furniture`: `true` for a running header, a running footer or a page
-///   number.
+/// - `furniture`: `true` for a running header or a running footer. A page
+///   number in a margin band is one of them.
 /// - `block`: the block in Pandoc JSON.
 /// - `table`: only for a table, its [`TableReport`] as `columns` (boxes),
 ///   `rows`, `header_rows`, `columns_in_order`, `sums` and `continues`.
