@@ -19,6 +19,8 @@
 //!   DOI, arXiv identifier or title, with the `[N]` and author and year
 //!   citations of each edge, and links each `Section 4.2` to its heading.
 //!   It writes JSON and Graphviz DOT.
+//! - [`Vault::build`] writes the files of an offline search page of the
+//!   corpus, with a sharded inverted index and a page for each document.
 //! - [`read_within`] gives the text of a document inside a token budget,
 //!   with a locator for each part that it leaves out.
 //! - [`IndexStore`] keeps the index in a folder. Writers take an exclusive
@@ -54,6 +56,7 @@ mod schema;
 mod search;
 mod segment;
 mod store;
+mod vault;
 
 pub use budget::{BudgetedRead, ByteCounter, Omission, OmissionKind, TokenCounter, read_within};
 pub use builder::{IndexBuilder, UpdateStats};
@@ -74,3 +77,4 @@ pub use schema::{Conflict, Evidence, Extraction, FieldValue, Schema};
 pub use search::{Bm25Params, Query, QueryMode, SearchHit};
 pub use segment::{BigramSegmenter, CjkSegmenter, DictCjkSegmenter, SegmentMode, SegmenterId};
 pub use store::IndexStore;
+pub use vault::{Vault, VaultFile, VaultOptions};
