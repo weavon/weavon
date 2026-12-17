@@ -362,10 +362,10 @@ class RepoHygieneTests(unittest.TestCase):
     def test_only_the_expected_broken_link_in_the_parity_input_passes(self) -> None:
         root = make_clean_repo(self.tmp)
         fixture = "crates/weavon-c/tests/parity/notes.md"
-        write(root, fixture, "[summary](#sumary) [other](#missing)\n")
+        write(root, fixture, "[summary](#sumary) and [other](#other)\n")
         write(root, "docs/GUIDE.md", "[summary](#sumary)\n")
         self.assertEqual(hygiene.run_checks(root, only=["doc-anchors"])["doc-anchors"], [
-            f"{fixture}:1: link '#missing' names no heading in {fixture}",
+            f"{fixture}:1: link '#other' names no heading in {fixture}",
             "docs/GUIDE.md:1: link '#sumary' names no heading in docs/GUIDE.md",
         ])
 
