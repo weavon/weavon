@@ -12,6 +12,11 @@
 //!   amounts and cross-references by their normalized key or a key prefix.
 //! - [`IndexBuilder::sync`] and [`CorpusIndex::update`] read again only the
 //!   documents whose stamp or content changed, and return [`UpdateStats`].
+//! - [`Schema::extract`] finds the fields of a JSON Schema in the text of a
+//!   document. Each value has its locator, a missing required field or a
+//!   disagreement is reported, and no value is made up.
+//! - [`read_within`] gives the text of a document inside a token budget,
+//!   with a locator for each part that it leaves out.
 //! - [`IndexStore`] keeps the index in a folder. Writers take an exclusive
 //!   lock and replace the file in one atomic rename, so a reader never sees
 //!   a partial index.
@@ -40,6 +45,7 @@ mod fold;
 mod fold_table;
 mod index;
 mod limits;
+mod schema;
 mod search;
 mod segment;
 mod store;
@@ -55,6 +61,7 @@ pub use error::IndexError;
 pub use fold::fold;
 pub use index::{CorpusIndex, DocumentInfo, EntityHit, KeyMatch};
 pub use limits::{IndexConfig, IndexLimits, Interrupt};
+pub use schema::{Conflict, Evidence, Extraction, FieldValue, Schema};
 pub use search::{Bm25Params, Query, QueryMode, SearchHit};
 pub use segment::{BigramSegmenter, CjkSegmenter, DictCjkSegmenter, SegmentMode, SegmenterId};
 pub use store::IndexStore;
