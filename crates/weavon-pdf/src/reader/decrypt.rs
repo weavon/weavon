@@ -82,6 +82,7 @@ pub(crate) struct Decryptor {
     streams: Method,
     embedded_files: Method,
     crypt_filters: Rc<Dict>,
+    aes256: bool,
     encrypt_metadata: bool,
     encrypt_object: Option<u32>,
 }
@@ -106,8 +107,10 @@ fn object_error(id: u32, what: &str) -> BoxError {
     parse_error(format!("object {id} has {what}"))
 }
 
-/// Returns the cipher of the crypt filter `name` of `/CF`.
-fn method(crypt_filters: &Dict, name: &str) -> Result<Method> {
+/// Returns the cipher of the crypt filter `name` of `/CF`. `/AESV3` takes
+/// the AES-256 key of `/V 5`, and `/V2` and `/AESV2` take the key of an
+/// earlier `/V` (ISO 32000-2, Tables 20 and 25).
+fn method(crypt_filters: &Dict, name: &str, aes256: bool) -> Result<Method> {
     if name == "Identity" {
         return Ok(Method::Identity);
     }
@@ -115,16 +118,17 @@ fn method(crypt_filters: &Dict, name: &str) -> Result<Method> {
         .get(name)
         .and_then(Object::as_dict)
         .ok_or_else(not_valid)?;
-    match filter
+    let cfm = filter
         .get("CFM")
         .and_then(Object::as_name)
-        .unwrap_or("None")
-    {
-        "None" => Ok(Method::Identity),
-        "V2" => Ok(Method::Rc4),
-        "AESV2" => Ok(Method::Aes),
-        "AESV3" => Ok(Method::Aes256),
-        other => Err(unsupported("the crypt filter method /", &other)),
+        .unwrap_or("None");
+    match (cfm, aes256) {
+        ("None", _) => Ok(Method::Identity),
+        ("V2", false) => Ok(Method::Rc4),
+        ("AESV2", false) => Ok(Method::Aes),
+        ("AESV3", true) => Ok(Method::Aes256),
+        ("V2" | "AESV2" | "AESV3", _) => Err(not_valid()),
+        (other, _) => Err(unsupported("the crypt filter method /", &other)),
     }
 }
 
@@ -164,11 +168,12 @@ impl Decryptor {
             .and_then(Object::shared_dict)
             .cloned()
             .unwrap_or_default();
+        let aes256 = version == 5;
         let (strings, streams, embedded_files) = match version {
             1 | 2 => (Method::Rc4, Method::Rc4, Method::Rc4),
             4 | 5 => {
                 let named = |key, default| match dict.get(key).and_then(Object::as_name) {
-                    Some(name) => method(&crypt_filters, name),
+                    Some(name) => method(&crypt_filters, name, aes256),
                     None => Ok(default),
                 };
                 let streams = named("StmF", Method::Identity)?;
@@ -257,6 +262,7 @@ impl Decryptor {
             streams,
             embedded_files,
             crypt_filters,
+            aes256,
             encrypt_metadata,
             encrypt_object,
         })
@@ -292,7 +298,7 @@ impl Decryptor {
         let method = match (kind, crypt) {
             (Some("XRef"), _) => return Ok(None),
             (Some("Metadata"), _) if !self.encrypt_metadata => return Ok(None),
-            (_, Some(name)) => method(&self.crypt_filters, name)?,
+            (_, Some(name)) => method(&self.crypt_filters, name, self.aes256)?,
             (Some("EmbeddedFile"), None) => self.embedded_files,
             _ => self.streams,
         };
