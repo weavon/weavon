@@ -26,24 +26,17 @@ const TITLE_FONT: f64 = 16.0;
 /// title, in pixels.
 const TITLE_GAP: f64 = 12.0;
 
-/// The extra paint attributes of one shape.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Paint<'a> {
-    /// The stroke color, or the default of the shape.
     pub(crate) stroke: Option<&'a str>,
-    /// The stroke width in pixels.
     pub(crate) stroke_width: Option<&'a str>,
-    /// The dash array.
     pub(crate) dasharray: Option<&'a str>,
-    /// The opacity of the shape.
     pub(crate) opacity: Option<&'a str>,
 }
 
 impl Paint<'_> {
-    /// Appends the stroke and the optional attributes. `stroke` is the
-    /// color when the paint gives none.
-    fn push(&self, out: &mut String, stroke: &str) {
-        push_attr_str(out, "stroke", self.stroke.unwrap_or(stroke));
+    fn push(&self, out: &mut String, default_stroke: &str) {
+        push_attr_str(out, "stroke", self.stroke.unwrap_or(default_stroke));
         if let Some(width) = self.stroke_width {
             push_attr_str(out, "stroke-width", width);
         }
@@ -56,7 +49,6 @@ impl Paint<'_> {
     }
 }
 
-/// The extra paint attributes of one text.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct TextPaint<'a> {
     pub(crate) fill: Option<&'a str>,
@@ -336,7 +328,6 @@ impl Svg {
         );
     }
 
-    /// Adds a rectangle with a paint.
     #[allow(
         clippy::too_many_arguments,
         reason = "each rectangle attribute is a separate argument"
@@ -386,34 +377,9 @@ impl Svg {
     /// Adds an ellipse with center `(cx, cy)`.
     #[inline(never)]
     pub(crate) fn ellipse(&mut self, cx: f64, cy: f64, rx: f64, ry: f64, fill: &str) {
-        self.ellipse_styled(cx, cy, rx, ry, fill, self.theme.ink);
+        self.ellipse_painted(cx, cy, rx, ry, fill, Paint::default());
     }
 
-    /// Adds an ellipse with a custom stroke color.
-    #[inline(never)]
-    pub(crate) fn ellipse_styled(
-        &mut self,
-        cx: f64,
-        cy: f64,
-        rx: f64,
-        ry: f64,
-        fill: &str,
-        stroke: &str,
-    ) {
-        self.ellipse_painted(
-            cx,
-            cy,
-            rx,
-            ry,
-            fill,
-            Paint {
-                stroke: Some(stroke),
-                ..Paint::default()
-            },
-        );
-    }
-
-    /// Adds an ellipse with a paint.
     #[inline(never)]
     pub(crate) fn ellipse_painted(
         &mut self,
@@ -453,7 +419,6 @@ impl Svg {
         );
     }
 
-    /// Adds a closed polygon with a paint.
     #[inline(never)]
     pub(crate) fn polygon_painted(&mut self, points: &[(f64, f64)], fill: &str, paint: Paint<'_>) {
         for &(x, y) in points {
@@ -493,31 +458,9 @@ impl Svg {
         start: Option<Marker>,
         end: Option<Marker>,
     ) {
-        self.polyline_styled(points, self.theme.ink, stroke, start, end);
+        self.polyline_painted(points, Paint::default(), stroke, start, end);
     }
 
-    /// Adds an open polyline of the color `color`.
-    pub(crate) fn polyline_styled(
-        &mut self,
-        points: &[(f64, f64)],
-        color: &str,
-        stroke: Stroke,
-        start: Option<Marker>,
-        end: Option<Marker>,
-    ) {
-        self.polyline_painted(
-            points,
-            Paint {
-                stroke: Some(color),
-                ..Paint::default()
-            },
-            stroke,
-            start,
-            end,
-        );
-    }
-
-    /// Adds an open polyline with a paint.
     pub(crate) fn polyline_painted(
         &mut self,
         points: &[(f64, f64)],
@@ -617,7 +560,6 @@ impl Svg {
         );
     }
 
-    /// Adds text with a paint.
     pub(crate) fn text_painted(
         &mut self,
         x: f64,

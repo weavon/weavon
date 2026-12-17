@@ -78,7 +78,6 @@ pub(crate) fn parse_flowchart(
     if !open_groups.is_empty() {
         return Err(ParseError::plain("a 'subgraph' has no 'end'"));
     }
-    graph.resolve_styles();
     Ok(graph)
 }
 

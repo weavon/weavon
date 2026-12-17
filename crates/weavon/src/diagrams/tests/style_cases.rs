@@ -24,7 +24,6 @@ fn style_statements_color_the_nodes_and_edges() {
         assert!(svg.contains(expected), "{expected}: {svg}");
     }
 
-    // A value outside the allow list is not written.
     let svg = render(
         "mermaid",
         "flowchart LR\n  a --> b\n  style a fill:url(javascript:alert(1))\n",
@@ -107,7 +106,6 @@ fn a_node_keeps_at_most_32_distinct_classes() {
     for index in 0..40 {
         source.push_str(&format!("  class a c{index}\n"));
     }
-    // Repeated classes take one place, and the last assignment wins.
     for _ in 0..40 {
         source.push_str("  class b c1\n");
     }

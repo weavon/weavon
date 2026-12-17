@@ -1,5 +1,3 @@
-//! Estimated text widths and label lines of the diagram SVG.
-
 use super::{FONT_SIZE, LINE_HEIGHT};
 
 /// The advance widths of printable ASCII at 14 px sans-serif, measured in a

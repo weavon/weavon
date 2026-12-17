@@ -173,7 +173,6 @@ pub(crate) struct Graph {
     /// The default shape of a new node.
     pub(crate) default_shape: Shape,
     pub(crate) accessible_name: Option<String>,
-    /// The user-written styles of the nodes and the edges.
     pub(crate) styles: StyleMap,
 }
 
@@ -190,11 +189,6 @@ impl Graph {
             accessible_name: None,
             styles: StyleMap::default(),
         }
-    }
-
-    /// Resolves the node names of the style statements to node indices.
-    pub(crate) fn resolve_styles(&mut self) {
-        self.styles.resolve(&self.ids, self.nodes.len());
     }
 
     /// Returns the node with the identifier, and makes it when it is new.
@@ -406,22 +400,15 @@ pub(crate) fn render(
         }
     }
     // Nodes.
-    for (index, ((node, &(x, y)), &(width, height))) in graph
+    let node_styles = graph.styles.resolve(&graph.ids, graph.nodes.len());
+    for (((node, &(x, y)), &(width, height)), style) in graph
         .nodes
         .iter()
         .zip(&layout.node_center)
         .zip(&sizes)
-        .enumerate()
+        .zip(&node_styles)
     {
-        draw_node(
-            &mut svg,
-            node,
-            graph.styles.node(index),
-            x,
-            y,
-            width,
-            height,
-        );
+        draw_node(&mut svg, node, style, x, y, width, height);
     }
     // Edge labels go last, so a line does not cross them.
     let boxes = node_boxes(&layout.node_center, &sizes);
