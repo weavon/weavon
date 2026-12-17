@@ -1344,21 +1344,18 @@ def check_generated_files(ctx: GateContext) -> Result:
 
 
 SKIPPED_TEST_FOLDERS = {"__pycache__", "node_modules"}
+TEST_FOLDERS_RUN_ELSEWHERE = ("tools", "tools/measure")
 
 
 def tool_test_folders(root: Path) -> list[Path]:
-    """Each folder below tools/ and crates/*/tools/ where `unittest discover` starts, so each test file runs one time.
-
-    tools/ and tools/measure are left out, because other steps run their test files.
-    `discover` also reads each package folder below its start, so a package below a start folder is not a start.
-    """
+    """`discover` reads each package folder below its start, so a package below a start folder is not a start."""
     folders: set[Path] = set()
     for base in [root / "tools", *root.glob("crates/*/tools")]:
         for parent, names, files in os.walk(base):
             names[:] = [name for name in names if not name.startswith(".") and name not in SKIPPED_TEST_FOLDERS]
             if any(name.startswith("test_") and name.endswith(".py") for name in files):
                 folders.add(Path(parent))
-    folders -= {root / "tools", root / "tools/measure"}
+    folders -= {root / name for name in TEST_FOLDERS_RUN_ELSEWHERE}
 
     def read_from_a_parent(folder: Path) -> bool:
         while (folder / "__init__.py").is_file():
