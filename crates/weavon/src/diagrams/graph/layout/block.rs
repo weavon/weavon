@@ -113,14 +113,7 @@ pub(super) fn collapse(
     let mut laid_out: Vec<Laid> = Vec::new();
     for &group in &roots {
         laid_out.push(layout_members(
-            direction,
-            sizes,
-            edges,
-            groups,
-            group,
-            has_labels,
-            limits,
-            &mut Vec::new(),
+            direction, sizes, edges, groups, group, has_labels, limits,
         )?);
     }
     let mut block_of: Vec<Option<usize>> = vec![None; sizes.len()];
@@ -240,10 +233,6 @@ fn outermost(targets: &[usize], groups: &[Group]) -> Vec<usize> {
 
 /// Lays out the members of one group and returns the size of its box and
 /// the offset of each member from the box center.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "the recursive layout passes the parsed graph, its settings and the block state"
-)]
 fn layout_members(
     direction: Direction,
     sizes: &[(f64, f64)],
@@ -252,7 +241,6 @@ fn layout_members(
     group: usize,
     has_labels: bool,
     limits: Limits,
-    blocked: &mut Vec<usize>,
 ) -> crate::StrResult<Laid> {
     let members = groups
         .get(group)
@@ -272,7 +260,7 @@ fn layout_members(
     let mut local_groups: Vec<Group> = Vec::new();
     let mut group_of: Vec<Option<usize>> = vec![None; groups.len()];
     for (index, inner) in groups.iter().enumerate() {
-        if index == group || inner.members.is_empty() || blocked.contains(&index) {
+        if index == group || inner.members.is_empty() {
             continue;
         }
         let mapped: Option<Vec<usize>> = inner
@@ -289,7 +277,6 @@ fn layout_members(
             });
         }
     }
-    blocked.push(group);
     let mut local_edges: Vec<(Endpoint, Endpoint)> = Vec::new();
     for &(from, to) in edges {
         let map = |end: Endpoint| -> Option<Endpoint> {
@@ -312,7 +299,6 @@ fn layout_members(
         has_labels,
         limits,
     )?;
-    blocked.pop();
 
     let (min_x, min_y, max_x, max_y) = inner.bounds;
     let (inner_w, inner_h) = ((max_x - min_x).max(0.0), (max_y - min_y).max(0.0));
