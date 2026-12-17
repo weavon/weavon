@@ -108,7 +108,7 @@ pub(crate) fn write_with_slides(
     }
     // The notes that no section has taken go at the end of the document. A
     // section that does not write its notes drops them (`flush_leaf_section_notes`).
-    writer.end_notes(ReferenceLocation::EndOfDocument, "")?;
+    writer.end_notes(ReferenceLocation::EndOfDocument, &[])?;
     let out = std::mem::replace(&mut writer.out, Sink::recorder());
     let mut out = match (&options.template, template_context.as_mut()) {
         (Some(template), Some(fields)) => {
@@ -282,7 +282,7 @@ fn render_fragment(
     writer.out = output_sink(width, context);
     writer.out.reserve(blocks.len().saturating_mul(64));
     writer.section_blocks(blocks, 0)?;
-    writer.end_notes(ReferenceLocation::EndOfDocument, "")?;
+    writer.end_notes(ReferenceLocation::EndOfDocument, &[])?;
     let out = std::mem::replace(&mut writer.out, Sink::recorder());
     let mut out = finish_output(out, width, context)?;
     out.truncate(out.trim_end_matches('\n').len());

@@ -166,11 +166,11 @@ impl Html<'_> {
         self.out.newline();
         self.header(level, header, Attrs::new(), number.as_ref(), inlines, depth)?;
         if self.block_level == 0 {
-            self.flush_notes(ReferenceLocation::EndOfBlock, "")?;
+            self.flush_notes(ReferenceLocation::EndOfBlock, &[])?;
         }
         self.stream_section_children(rest, |w| w.section_children(rest, None, depth, &[]))?;
         self.toc_open.pop();
-        self.flush_leaf_section_notes(rest)?;
+        self.flush_leaf_section_notes(rest, &[])?;
         self.out.newline();
         self.close(name);
         self.report_later(later);

@@ -123,7 +123,9 @@ impl Html<'_> {
         // Pandoc writes a wrapper div with one block as that block, with the
         // attributes of the div after its own. On the section path, one
         // section that holds all blocks is one block; the attributes go to
-        // each unit of the section that has no element.
+        // each unit of the section that has no element, and to each notes
+        // section inside the block. The block is one level deeper, unless the
+        // div has the class `section`, and no notes come right after it.
         let one_section = || {
             sections
                 && matches!(content.first(), Some(Block::Header(..)))
@@ -131,17 +133,26 @@ impl Html<'_> {
         };
         if wrapper_value(attr) == Some("1") && (content.len() == 1 || one_section()) {
             let attrs = self.wrapper_attrs(attr, extra);
-            if sections {
-                return self.section_units(content, None, depth, "\n", &attrs);
-            }
-            return match content {
-                [child] if self.block_present(child) => self.block_with(child, depth, attrs),
-                [child] => {
-                    self.report_skipped_block(child);
-                    Ok(())
+            let outer = self.block_level;
+            self.block_level += usize::from(!attr.has_class("section"));
+            let result = if sections {
+                self.enter(depth).and_then(|depth| {
+                    let spans = self.section_spans(content);
+                    self.section_unit(content, &spans, 0, depth, None, &attrs)
+                        .map(drop)
+                })
+            } else {
+                match content {
+                    [child] if self.block_present(child) => self.block_with(child, depth, attrs),
+                    [child] => {
+                        self.report_skipped_block(child);
+                        Ok(())
+                    }
+                    _ => Ok(()),
                 }
-                _ => Ok(()),
             };
+            self.block_level = outer;
+            return result;
         }
         let outer = self.block_level;
         let notes = self.slides.is_some() && attr.has_class("notes");

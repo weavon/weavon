@@ -47,7 +47,7 @@ impl Html<'_> {
             self.block_with(block, depth, extra.to_vec())?;
             // Outside the section path too, a section div writes the pending notes after it.
             if self.block_level == 1 && matches!(block, Block::Div(b) if b.0.has_class("section")) {
-                self.flush_notes(ReferenceLocation::EndOfBlock, "")?;
+                self.flush_notes(ReferenceLocation::EndOfBlock, &[])?;
             }
         }
         Ok(())

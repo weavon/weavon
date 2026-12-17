@@ -174,70 +174,90 @@ impl Html<'_> {
         };
         let mut first = true;
         let mut index = 0usize;
-        while let Some(block) = blocks.get(index).map(Borrow::borrow) {
+        while index < blocks.len() {
             if index.is_multiple_of(128) {
                 self.check_deadline()?;
             }
-            let mut next = index + 1;
-            let part = match block {
-                Block::Header(..) => None,
-                Block::Div(b) => {
-                    let (attr, content) = &**b;
-                    match div_part(self, attr, content) {
-                        DivPart::Block if self.hide_slide_notes(attr) => {
-                            index = next;
-                            continue;
-                        }
-                        part => Some(part),
-                    }
-                }
-                other if self.block_present(other) => None,
-                other => {
-                    self.report_skipped_block(other);
-                    index = next;
-                    continue;
-                }
+            let before = (!first).then_some(separator);
+            let Some((next, section)) =
+                self.section_unit(blocks, spans, index, depth, before, extra)?
+            else {
+                index += 1;
+                continue;
             };
-            if !first {
-                if separator == "\n" {
-                    self.out.newline();
-                } else {
-                    self.out.text(separator);
-                }
-            }
             first = false;
-            let section = match (block, part) {
-                (Block::Header(b), _) => {
-                    let (level, attr, inlines) = &**b;
-                    let span = spans.get(index).copied().unwrap_or_default();
-                    next = (index + span).clamp(index + 1, blocks.len());
-                    let section = LooseSection {
-                        level: *level,
-                        heading: attr,
-                        inlines,
-                        rest: blocks.get(index + 1..next).unwrap_or_default(),
-                        rest_spans: spans.get(index + 1..next),
-                    };
-                    self.header_section(&section, depth, extra)?;
-                    true
-                }
-                (Block::Div(b), Some(part)) => {
-                    let (attr, content) = &**b;
-                    self.div_unit(attr, content, part, depth, extra)?
-                }
-                (other, _) => {
-                    self.block_with(other, depth, extra.to_vec())?;
-                    false
-                }
-            };
             // Pandoc writes the pending block notes after each block at level 0
-            // and after a section at level 1.
-            if self.block_level == 0 || (self.block_level == 1 && section) {
-                self.flush_notes(ReferenceLocation::EndOfBlock, "")?;
+            // that is not a section, and after a section at level 1. The notes
+            // section takes the attributes of a wrapper div around the units.
+            if (self.block_level == 0 && !section) || (self.block_level == 1 && section) {
+                self.flush_notes(ReferenceLocation::EndOfBlock, extra)?;
             }
             index = next;
         }
         Ok(())
+    }
+
+    /// Writes `separator` and the unit of the section path that starts at
+    /// `index`. Returns the index after the unit and `true` when the unit is
+    /// a section, or `None` for a block that gives no HTML.
+    pub(super) fn section_unit<B: Borrow<Block>>(
+        &mut self,
+        blocks: &[B],
+        spans: &[usize],
+        index: usize,
+        depth: usize,
+        separator: Option<&str>,
+        extra: &[(String, String)],
+    ) -> Result<Option<(usize, bool)>> {
+        let Some(block) = blocks.get(index).map(Borrow::borrow) else {
+            return Ok(None);
+        };
+        let part = match block {
+            Block::Header(..) => None,
+            Block::Div(b) => {
+                let (attr, content) = &**b;
+                match div_part(self, attr, content) {
+                    DivPart::Block if self.hide_slide_notes(attr) => return Ok(None),
+                    part => Some(part),
+                }
+            }
+            other if self.block_present(other) => None,
+            other => {
+                self.report_skipped_block(other);
+                return Ok(None);
+            }
+        };
+        match separator {
+            Some("\n") => self.out.newline(),
+            Some(separator) => self.out.text(separator),
+            None => {}
+        }
+        let mut next = index + 1;
+        let section = match (block, part) {
+            (Block::Header(b), _) => {
+                let (level, attr, inlines) = &**b;
+                let span = spans.get(index).copied().unwrap_or_default();
+                next = (index + span).clamp(index + 1, blocks.len());
+                let section = LooseSection {
+                    level: *level,
+                    heading: attr,
+                    inlines,
+                    rest: blocks.get(index + 1..next).unwrap_or_default(),
+                    rest_spans: spans.get(index + 1..next),
+                };
+                self.header_section(&section, depth, extra)?;
+                true
+            }
+            (Block::Div(b), Some(part)) => {
+                let (attr, content) = &**b;
+                self.div_unit(attr, content, part, depth, extra)?
+            }
+            (other, _) => {
+                self.block_with(other, depth, extra.to_vec())?;
+                false
+            }
+        };
+        Ok(Some((next, section)))
     }
 
     /// Writes a div of the section path. Returns `true` when the div is a section.
@@ -312,14 +332,12 @@ impl Html<'_> {
             }
             self.inlines(inlines, depth)?;
             self.close(tag);
-            if self.block_level == 0 {
-                self.flush_notes(ReferenceLocation::EndOfBlock, &attr.id)?;
-            }
+            self.flush_heading_notes(&attr.id, &[])?;
             self.stream_section_children(children_blocks, |w| {
                 w.section_children(children_blocks, rest_spans, depth, extra)
             })?;
             self.toc_open.pop();
-            return self.flush_leaf_section_notes(children_blocks);
+            return self.flush_leaf_section_notes(children_blocks, &[]);
         }
         // Pandoc moves the keys `role` and `epub:type` from a heading to its
         // section, and then writes the section element also without
@@ -371,13 +389,13 @@ impl Html<'_> {
                 depth,
             )?;
             if self.block_level == 0 {
-                self.flush_notes(ReferenceLocation::EndOfBlock, "")?;
+                self.flush_notes(ReferenceLocation::EndOfBlock, &[])?;
             }
             self.stream_section_children(children_blocks, |w| {
                 w.section_children(children_blocks, rest_spans, depth, &[])
             })?;
             self.toc_open.pop();
-            self.flush_leaf_section_notes(children_blocks)?;
+            self.flush_leaf_section_notes(children_blocks, &[])?;
             self.out.newline();
             self.close(name);
             self.report_later(later);
@@ -393,14 +411,12 @@ impl Html<'_> {
             inlines,
             depth,
         )?;
-        if self.block_level == 0 {
-            self.flush_notes(ReferenceLocation::EndOfBlock, &attr.id)?;
-        }
+        self.flush_heading_notes(&attr.id, extra)?;
         self.stream_section_children(children_blocks, |w| {
             w.section_children(children_blocks, rest_spans, depth, extra)
         })?;
         self.toc_open.pop();
-        self.flush_leaf_section_notes(children_blocks)
+        self.flush_leaf_section_notes(children_blocks, extra)
     }
 
     pub(super) fn has_section_blocks<B: Borrow<Block>>(&self, blocks: &[B]) -> bool {
@@ -655,9 +671,9 @@ impl Html<'_> {
                 } else {
                     self.lines(rest, depth, "\n", &inner_extra)?;
                 }
-                self.flush_loose_section_notes(rest)?;
+                self.flush_loose_section_notes(rest, &inner_extra)?;
             } else if rest.is_empty() {
-                self.flush_loose_section_notes(rest)?;
+                self.flush_loose_section_notes(rest, &inner_extra)?;
             } else {
                 let inner = self.record(|w| {
                     if w.slides.is_some() && rest.iter().any(slides::is_pause) {
@@ -665,7 +681,7 @@ impl Html<'_> {
                     } else {
                         w.lines(rest, depth, "\n", &inner_extra)?;
                     }
-                    w.flush_loose_section_notes(rest)
+                    w.flush_loose_section_notes(rest, &inner_extra)
                 })?;
                 self.out.recycle(inner);
             }
@@ -677,7 +693,7 @@ impl Html<'_> {
             } else {
                 w.lines(rest, depth, "\n", &inner_extra)?;
             }
-            w.flush_loose_section_notes(rest)
+            w.flush_loose_section_notes(rest, &inner_extra)
         })?;
         self.out.newline();
         self.close(name);

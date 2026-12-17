@@ -93,7 +93,7 @@ impl Html<'_> {
             )?;
         }
         if self.block_level == 0 {
-            self.flush_notes(ReferenceLocation::EndOfBlock, "")?;
+            self.flush_notes(ReferenceLocation::EndOfBlock, &[])?;
         }
         let children = self.record(|w| {
             w.section_content(
@@ -110,7 +110,7 @@ impl Html<'_> {
         } else {
             self.then_section_children(children, blocks);
         }
-        self.flush_leaf_section_notes(section.rest)?;
+        self.flush_leaf_section_notes(section.rest, &[])?;
         self.out.newline();
         self.close(name);
         if title {
