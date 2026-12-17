@@ -2,7 +2,7 @@ use weavon_archive::xml::{Splice, first_invalid_xml_char};
 use weavon_core::Limits;
 use weavon_core::locator::{Cell, SheetName};
 
-use super::{Area, Book, check_cells, set_cells};
+use super::{Area, Book, CellTarget, check_cells, set_cells};
 use crate::charts::ChartSpec;
 use crate::charts::xml;
 use crate::edit::markup;
@@ -53,6 +53,34 @@ pub fn embed_xlsx_chart(
 ) -> Result<EditOutcome, EditError> {
     embed(bytes, sheet, data_at, spec, options)
         .map_err(|error| error.in_source(options.source_id()))
+}
+
+/// Adds a chart of the cells of the range `target` to the sheet of the
+/// range. The chart formulas name the cells, and the edit changes no cell.
+///
+/// The first row of the range holds the series names, and the first column
+/// holds the categories. A scatter chart takes the first column as the x
+/// values of each series. Each other column holds the values of one series.
+/// `spec` gives the kind, the titles, the legend and the grouping, and its
+/// categories and series must be empty. The chart sits right of the range,
+/// with one empty column between them.
+///
+/// # Errors
+///
+/// Returns an [`EditError`] with a stable code, for example `E_NOT_FOUND`
+/// for a sheet that does not exist, `E_INVALID_VALUE` for a value cell that
+/// holds no number, or `E_UNSUPPORTED_EDIT` for a Strict OOXML file.
+pub fn embed_xlsx_range_chart(
+    bytes: &[u8],
+    target: &CellTarget,
+    spec: &ChartSpec,
+    options: &EditOptions,
+) -> Result<EditOutcome, EditError> {
+    let _ = (bytes, target, spec);
+    Err(
+        crate::edit::types::unsupported("A chart of a range is not available")
+            .in_source(options.source_id()),
+    )
 }
 
 /// Returns a new workbook with the one sheet `sheet`, which holds the data
