@@ -52,6 +52,16 @@ matrix["write_matrix"]("zip", {
           local entries=a.entries:filter(function(e) return not e.path:match('/%._[^/]+$') end)
           return #entries,entries[1].path:sub(-1),entries[2].path:sub(-2),entries[2]:contents()
         end)"""),
+        ("zip recursive ._ name", """return with_files(function(dir)
+          write(dir..'/a.txt','A')
+          write(dir..'/._a.txt','B')
+          local names={}
+          for _,e in ipairs(Z.zip({dir},{recursive=true}).entries) do
+            names[#names+1]=e.path:match('[^/]*$')..'='..e:contents()
+          end
+          table.sort(names)
+          return #names,table.concat(names,' ')
+        end)"""),
         ("zip directory only", """return with_files(function(dir)
           write(dir..'/f','fixture')
           local a=Z.zip{dir}
