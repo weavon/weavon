@@ -1343,17 +1343,38 @@ def check_generated_files(ctx: GateContext) -> Result:
     return failed("; ".join(reasons)) if reasons else PASSED
 
 
+SKIPPED_TEST_FOLDERS = {"__pycache__", "node_modules"}
+
+
+def tool_test_folders(root: Path) -> list[Path]:
+    """Each folder below tools/ and crates/*/tools/ where `unittest discover` starts, so each test file runs one time.
+
+    tools/ and tools/measure are left out, because other steps run their test files.
+    `discover` also reads each package folder below its start, so a package below a start folder is not a start.
+    """
+    folders: set[Path] = set()
+    for base in [root / "tools", *root.glob("crates/*/tools")]:
+        for parent, names, files in os.walk(base):
+            names[:] = [name for name in names if not name.startswith(".") and name not in SKIPPED_TEST_FOLDERS]
+            if any(name.startswith("test_") and name.endswith(".py") for name in files):
+                folders.add(Path(parent))
+    folders -= {root / "tools", root / "tools/measure"}
+
+    def read_from_a_parent(folder: Path) -> bool:
+        while (folder / "__init__.py").is_file():
+            folder = folder.parent
+            if folder in folders:
+                return True
+        return False
+
+    return sorted(folder for folder in folders if not read_from_a_parent(folder))
+
+
 def check_tool_tests(ctx: GateContext) -> Result:
     folders: list[Path] = []
     if (ctx.root / "scripts/test_gate.py").is_file():
         folders.append(ctx.root / "scripts")
-    tool_dirs = sorted(
-        {p.parent for p in ctx.root.glob("tools/*/test_*.py") if p.parent.name != "measure"}
-        | {p.parent for p in ctx.root.glob("tools/*/tests/test_*.py")}
-        | {p.parent for p in ctx.root.glob("crates/*/tools/test_*.py")}
-        | {p.parent for p in ctx.root.glob("crates/*/tools/tests/test_*.py")}
-    )
-    folders.extend(tool_dirs)
+    folders.extend(tool_test_folders(ctx.root))
     failures: list[str] = []
     for folder in folders:
         code, _ = run_cmd(
