@@ -12,6 +12,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+use weavon::ast::SortCold as _;
 use weavon::config::{ExtendedConfig, FormatValue, ProjectFile, ScriptKind};
 use weavon::shared::sha256_hex;
 use weavon::{Host, StartRefusal};
@@ -530,25 +531,22 @@ pub fn check(
             );
         }
     }
-    let files = record
-        .lua
-        .iter()
-        .map(|entry| (entry.path.clone(), entry.sha256.clone()))
-        .collect();
-    let programs = record
-        .scripts
-        .iter()
-        .map(|entry| (entry.path.clone(), entry.sha256.clone()))
-        .collect();
     let identity = weavon::shared::sha256(record.to_text().as_bytes());
+    let digests = |entries: Vec<Entry>| {
+        let mut by_path = BTreeMap::new();
+        for entry in entries {
+            by_path.insert(entry.path, entry.sha256);
+        }
+        by_path
+    };
     Ok(Arc::new(TrustedScripts {
         lua,
         named,
         project,
-        programs,
+        programs: digests(record.scripts),
         guard: LuaGuard {
             roots,
-            files,
+            files: digests(record.lua),
             identity,
         },
     }))
@@ -704,7 +702,7 @@ fn lua_files(roots: &[String], host: &mut dyn Host) -> LuaFiles {
         let Ok(mut names) = host.list_directory(&folder) else {
             continue;
         };
-        names.sort_by(|a, b| a.as_str().cmp(b.as_str()));
+        names.sort_cold_by(|a, b| a.as_str().cmp(b.as_str()));
         for name in names.iter().rev() {
             let name = name.as_str();
             if name == ".git" {
@@ -741,7 +739,7 @@ fn lua_files(roots: &[String], host: &mut dyn Host) -> LuaFiles {
             }
         }
     }
-    out.sort_by(|a, b| a.path.cmp(&b.path));
+    out.sort_cold_by(|a, b| a.path.cmp(&b.path));
     LuaFiles {
         files: out,
         stopped,
