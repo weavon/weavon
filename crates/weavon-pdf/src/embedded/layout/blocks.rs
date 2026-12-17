@@ -43,6 +43,11 @@ impl<'d> Layout<'d, '_> {
                     bw = cw;
                 }
             }
+            let lead = self.s.source.lead(block);
+            if lead > 0.0 {
+                self.flush_gap();
+                self.y = (self.y - lead).max(self.content_bottom());
+            }
             let keep_inside = br_inside == Some(BreakInside::Avoid);
             let keep_with_next = br_after == Some(BreakAfter::Avoid) && idx + 1 < blocks.len();
             if keep_inside || keep_with_next {

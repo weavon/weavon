@@ -2,10 +2,10 @@ use std::sync::Arc;
 
 use weavon_scene::tree::{PandocCell, TreePath};
 use weavon_scene::{
-    self as scene, Align, Attach, Border, Color, ColorRef, DocSettings, Family, FieldKind,
-    FontFace, Indent, Length, NonEmpty, Orientation, PageMargins, PageSetup, PageSize, ParaFormat,
-    ParaPiece, Paragraph, PositiveLength, Run, RunFormat, RunKind, SceneBuilder, SceneDoc, Section,
-    SectionKind, Shading, SignedLength, Space, WordSection,
+    self as scene, Align, Attach, Border, BreakKind, Color, ColorRef, DocSettings, Family,
+    FieldKind, FontFace, Indent, Length, NonEmpty, Orientation, PageMargins, PageSetup, PageSize,
+    ParaFormat, ParaPiece, Paragraph, PositiveLength, Run, RunFormat, RunKind, SceneBuilder,
+    SceneDoc, Section, SectionKind, Shading, SignedLength, Space, WordSection,
 };
 
 use super::*;
@@ -262,6 +262,23 @@ impl Source {
             path: Some(path),
         }
     }
+
+    /// A paragraph that the reader leaves out of the tree.
+    fn blank(runs: Vec<RunKind>) -> Self {
+        Self {
+            runs,
+            format: ParaFormat::default(),
+            font: None,
+            path: None,
+        }
+    }
+
+    fn after(mut self, twips: u32) -> Self {
+        self.format.space_after = Space::Abs {
+            length: Length::twips(twips),
+        };
+        self
+    }
 }
 
 /// A Word scene with the body paragraphs `sources` in 11 pt text, on a
@@ -320,4 +337,42 @@ fn a_word_paragraph_takes_the_line_height_of_its_font() {
         (other - 11.0 * 1.15).abs() < 0.02,
         "Times New Roman: {other}"
     );
+}
+
+#[test]
+fn empty_word_paragraphs_keep_their_height() {
+    let reader_doc = doc(&[], vec![para("Above"), para("Below")]);
+    let gap = |blanks: usize| {
+        let mut sources = vec![Source::text("Above", TreePath::top(0)).after(160)];
+        sources.extend((0..blanks).map(|_| Source::blank(Vec::new()).after(160)));
+        sources.push(Source::text("Below", TreePath::top(1)).after(160));
+        let pdf = render_word(&reader_doc, Some(flow_scene(&reader_doc, sources)));
+        let ys = text_positions(&pdf);
+        ys[0] - ys[1]
+    };
+    let line = 11.0 * 1.15 + 8.0;
+    assert!((gap(0) - line).abs() < 0.02, "one line: {}", gap(0));
+    assert!(
+        (gap(2) - 3.0 * line).abs() < 0.02,
+        "two empty lines: {}",
+        gap(2)
+    );
+}
+
+#[test]
+fn a_word_paragraph_with_only_a_page_break_starts_a_page() {
+    let reader_doc = doc(&[], vec![para("Before"), para("After")]);
+    let page = RunKind::Break {
+        kind: BreakKind::Page,
+    };
+    let sources = vec![
+        Source::text("Before", TreePath::top(0)),
+        Source::blank(vec![page]),
+        Source::text("After", TreePath::top(1)),
+    ];
+    let pdf = render_word(&reader_doc, Some(flow_scene(&reader_doc, sources)));
+    check_structure(&pdf);
+    let pages = content_streams(&pdf);
+    assert_eq!(pages.len(), 2, "the break starts a second page");
+    assert!(pages[0].contains("(Before) Tj") && pages[1].contains("(After) Tj"));
 }
