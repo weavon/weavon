@@ -5,9 +5,9 @@ use std::path::{Path, PathBuf};
 
 use weavon::{Error, Result, byte_source::SliceSource, shared::sha256_hex};
 use weavon_cos::{
-    CosDoc, CosLimits, FillOptions, FillValue, InfoKey, OptimizeOptions, PageRange, Placement,
-    Rect, RedactOptions, RedactTarget, Rotation, Stamp, StampContent, StandardFont, TextStamp,
-    Turn, crop_pages, extract_pages, fill_form, merge_documents, optimize_pdf, redact_pdf,
+    CosDoc, CosLimits, FillOptions, InfoKey, OptimizeOptions, PageRange, Placement, Rect,
+    RedactOptions, RedactTarget, Rotation, Stamp, StampContent, StandardFont, TextStamp, Turn,
+    crop_pages, extract_pages, fill_form, merge_documents, optimize_pdf, redact_pdf,
     repair_document, rotate_pages, set_info, stamp_pages,
 };
 
@@ -307,16 +307,12 @@ fn write(op: &Edit<'_>, docs: &[CosDoc<'_>], out: &mut Vec<u8>) -> Result<()> {
         Edit::Repair => repair_document(doc, out),
         Edit::Fill { values, flatten } => {
             let values = forms::resolve(doc, values)?;
-            let named: Vec<(&str, FillValue)> = values
-                .iter()
-                .map(|(name, value)| (name.as_str(), value.clone()))
-                .collect();
             let options = if *flatten {
                 FillOptions::flatten()
             } else {
                 FillOptions::default()
             };
-            fill_form(doc, &named, &options, out)
+            fill_form(doc, &values, &options, out)
         }
         Edit::Stamp(range, stamp) => stamp_pages(doc, range, stamp, out),
         Edit::Optimize => optimize_pdf(doc, &OptimizeOptions::default(), out).map(|_| ()),

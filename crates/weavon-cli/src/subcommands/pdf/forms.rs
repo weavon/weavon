@@ -227,7 +227,10 @@ fn data(file: &str) -> Result<Vec<Setting>> {
 
 /// Gives each setting the value that its field takes, by the kind of the
 /// field.
-pub(super) fn resolve(doc: &CosDoc<'_>, settings: &[Setting]) -> Result<Vec<(String, FillValue)>> {
+pub(super) fn resolve<'s>(
+    doc: &CosDoc<'_>,
+    settings: &'s [Setting],
+) -> Result<Vec<(&'s str, FillValue)>> {
     let fields = list_form_fields(doc).map_err(pdf)?;
     settings
         .iter()
@@ -263,7 +266,7 @@ pub(super) fn resolve(doc: &CosDoc<'_>, settings: &[Setting]) -> Result<Vec<(Str
                     )));
                 }
             };
-            Ok((name.clone(), value))
+            Ok((name.as_str(), value))
         })
         .collect()
 }
