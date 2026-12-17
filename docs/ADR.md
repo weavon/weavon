@@ -112,6 +112,8 @@ They were written afterwards from the merge records of that time (now in the Git
 - **Decision.** `weavon_core::shared` holds generated tables: the entity
   table of `commonmark` 0.3.1, the emoji tables of `emojis` 0.1.5, and
   tables from the Unicode Character Database 15.1.0, 16.0.0 and 18.0.0.
+  `weavon-index` holds the NFKC_Casefold table of 18.0.0 for search, the
+  version of the NFC tables that it applies after the mapping.
 - **Why.** The oracle uses different Unicode versions for different rules
   (15.1 for letter classes, 18.0 for normalization). A Rust crate has one
   Unicode version, so its results differ for new characters.
@@ -1698,3 +1700,26 @@ and the [local licence](../third_party/licences/typst-codex.txt).
   each release archive.
 - **Consequences.** A platform that `getrandom` does not support cannot
   build `weavon-cli`.
+
+## ADR 45: `NativeHost::random_bytes` comes from `getrandom` (2026-12-16)
+
+- **Context.** `weavon-server` makes the session ids of its MCP transport
+  from `NativeHost::random_bytes`. On Windows, and on Unix when
+  `/dev/urandom` does not open, the method used the hash seed of the
+  standard library, which is not a random number generator for secrets.
+- **Decision.** `NativeHost::random_bytes` fills its bytes with
+  `getrandom::fill` of `getrandom` 0.4.3, the version of ADR 44. When
+  `getrandom::fill` gives an error, the method panics, because
+  `Host::random_bytes` has no error result. `weavon-core` depends on
+  `getrandom` only on Unix and Windows. On `wasm32-unknown-unknown`,
+  `getrandom` needs a JavaScript host, which a plugin module does not
+  have, so there and on each other target the method panics for a
+  request of one or more bytes. No WebAssembly build of Weavon calls the
+  method. The `Host` trait does not change.
+- **Why.** ADR 44 already ships `getrandom` in each release binary. A
+  fallible method on `Host` would change a public trait. Weak bytes in
+  place of an error would let a client guess a session id.
+- **Licence.** MIT OR Apache-2.0, used under MIT, as in ADR 44. No code is
+  copied.
+- **Consequences.** `NativeHost::random_bytes` gives random bytes only on
+  Unix and Windows.

@@ -12,7 +12,7 @@ enum Code {
 }
 
 impl Code {
-    fn as_str(self) -> &'static str {
+    const fn as_str(self) -> &'static str {
         match self {
             Code::Injection => "W_SHIELD_INJECTION",
             Code::HiddenChannel => "W_SHIELD_HIDDEN_CHANNEL",
@@ -50,6 +50,7 @@ macro_rules! rules {
         pub(crate) const ALL: [Rule; [$($name),*].len()] = [$($name),*];
 
         const IDS: &str = concat!($($id),*);
+        const TEXTS: [(&str, &str); ALL.len()] = [$(($id, $fix)),*];
         const ID_ENDS: [u16; ALL.len()] = ends([$($id.len()),*]);
         const CODES: [Code; ALL.len()] = [$(Code::$code),*];
         const CHANNELS: [Channel; ALL.len()] = [$(Channel::$channel),*];
@@ -57,6 +58,57 @@ macro_rules! rules {
 }
 
 include!("../../data/shield/rules.rs");
+
+#[derive(Clone, Copy)]
+pub(crate) struct ConstRule {
+    pub(crate) rule: Rule,
+    id: &'static str,
+    code: &'static str,
+    channel: Channel,
+    fix: &'static str,
+}
+
+impl ConstRule {
+    pub(crate) const fn of(rule: Rule) -> ConstRule {
+        let index = rule.0 as usize;
+        let (id, fix) = TEXTS[index];
+        ConstRule {
+            rule,
+            id,
+            code: CODES[index].as_str(),
+            channel: CHANNELS[index],
+            fix,
+        }
+    }
+
+    pub(crate) fn finding(
+        self,
+        severity: ShieldSeverity,
+        site: &Site,
+        snippet: String,
+        message: String,
+    ) -> ShieldFinding {
+        ShieldFinding {
+            rule_id: self.id,
+            code: self.code,
+            severity,
+            channel: self.channel,
+            part: site.part.clone(),
+            locator: site.locator.clone(),
+            byte_span: site.span,
+            snippet,
+            message,
+            fix: self.fix.to_owned(),
+        }
+    }
+}
+
+pub(crate) const INCOMPLETE_RULE: ConstRule = ConstRule::of(INCOMPLETE);
+pub(crate) const INCOMPLETE_CODE: &str = INCOMPLETE_RULE.code;
+
+pub(crate) fn incomplete(site: &Site, snippet: String, message: String) -> ShieldFinding {
+    INCOMPLETE_RULE.finding(ShieldSeverity::Low, site, snippet, message)
+}
 
 impl Rule {
     fn index(self) -> usize {

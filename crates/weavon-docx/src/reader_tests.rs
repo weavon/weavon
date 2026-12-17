@@ -117,6 +117,24 @@ const BORDER: &str =
     r#"<w:pBdr><w:bottom w:val="single" w:sz="6" w:space="1" w:color="auto"/></w:pBdr>"#;
 
 #[test]
+fn checkbox_accepts_boolean_and_numeric_states() {
+    for (state, symbol) in [("1", "☒"), ("true", "☒"), ("0", "☐"), ("false", "☐")] {
+        let body = format!(
+            r#"<w:p><w:sdt xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml"
+               mc:Ignorable="w14">
+               <w:sdtPr><w14:checkbox><w14:checked w14:val="{state}"/></w14:checkbox></w:sdtPr>
+               <w:sdtContent><w:r><w:t>{symbol}</w:t></w:r></w:sdtContent>
+               </w:sdt></w:p>"#
+        );
+        assert_eq!(
+            read(&body, &Parts::default()),
+            vec![para(symbol)],
+            "{state}"
+        );
+    }
+}
+
+#[test]
 fn goback_bookmark_preserves_character_style_run_boundary() {
     let body = r#"<w:p>
   <w:r><w:rPr><w:rStyle w:val="Italic"/></w:rPr><w:t xml:space="preserve">One </w:t></w:r>
@@ -1439,6 +1457,27 @@ fn read_in_mode(body: &str, mode: weavon_core::CompatMode) -> Pandoc {
 
 fn heading(id: &str, inlines: Vec<Inline>) -> Block {
     Block::header(1, Attr::new(id, vec![], vec![]), inlines)
+}
+
+#[test]
+fn native_positional_tabs_keep_words_separate() {
+    let bytes = docx(
+        r#"<w:p><w:r><w:t>Employee</w:t><w:ptab w:alignment="right" w:relativeTo="margin" w:leader="none"/><w:t>42</w:t></w:r></w:p>
+           <w:p><w:r><w:t>Department</w:t><w:tab/><w:t>Support</w:t></w:r></w:p>"#,
+        &Parts::default(),
+    );
+    let mut context = Context::pure();
+    context.set_compat_mode(weavon_core::CompatMode::Native);
+    let native =
+        crate::oracle_dump::read_docx(&bytes, &ReaderOptions::default(), &mut context).unwrap();
+    assert_eq!(
+        native.blocks,
+        [para("Employee 42"), para("Department Support")]
+    );
+    assert_eq!(
+        read_with(&bytes, &ReaderOptions::default()),
+        [para("Employee42"), para("Department Support")]
+    );
 }
 
 /// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> keeps the edge spaces of a heading and keeps an empty

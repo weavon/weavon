@@ -8,7 +8,7 @@ Weavon converts a document in three steps, as Pandoc does.
 
 ## Workspace crates
 
-The <!-- fact:crates -->65<!-- /fact --> workspace members are in [`Cargo.toml`](../Cargo.toml). Each crate link opens its manifest and dependency list. [`adr/0006-crates.md`](adr/0006-crates.md) gives the layer of each crate and the dependencies that each layer permits, and `tools/adr/check_crates.py` checks them. All crates except `weavon-harness` are published on crates.io (<!-- fact:crates_published_of -->64 of 65<!-- /fact -->).
+The <!-- fact:crates -->68<!-- /fact --> workspace members are in [`Cargo.toml`](../Cargo.toml). Each crate link opens its manifest and dependency list. [`adr/0006-crates.md`](adr/0006-crates.md) gives the layer of each crate and the dependencies that each layer permits, and `tools/adr/check_crates.py` checks them. All crates except `weavon-harness` are published on crates.io (<!-- fact:crates_published_of -->67 of 68<!-- /fact -->).
 
 ### Core and library
 
@@ -23,6 +23,7 @@ The <!-- fact:crates -->65<!-- /fact --> workspace members are in [`Cargo.toml`]
 | [`weavon`](../crates/weavon/Cargo.toml) | Public library, registry of document formats, Cargo format features, and batch cache. |
 | [`weavon-scene`](../crates/weavon-scene/Cargo.toml) | Format-neutral layout model of a source document and its link to the document tree. |
 | [`weavon-pages`](../crates/weavon-pages/Cargo.toml) | Positioned pages, page boxes, the binary page form, and a page list with a memory budget. |
+| [`weavon-understand`](../crates/weavon-understand/Cargo.toml) | Reading order, headings, lists, tables, and figures of positioned pages, as a document tree with the page and the box of each block. |
 | [`weavon-align`](../crates/weavon-align/Cargo.toml) | Link of a filtered document tree to the layout model of its source document. |
 | [`weavon-templates`](../crates/weavon-templates/Cargo.toml) | Template parser and renderer, with pipes and partials. |
 
@@ -65,9 +66,11 @@ The <!-- fact:crates -->65<!-- /fact --> workspace members are in [`Cargo.toml`]
 | [`weavon-archive`](../crates/weavon-archive/Cargo.toml) | Bounded ZIP, XML, media, and office package helpers. |
 | [`weavon-c`](../crates/weavon-c/Cargo.toml) | C ABI (`cdylib` and `staticlib`) for sandboxed in-memory conversion, diff, chunks, and lint, with the header `include/weavon.h`. |
 | [`weavon-citeproc`](../crates/weavon-citeproc/Cargo.toml) | Citation Style Language (CSL) processing and CSL JSON reader and writer. |
+| [`weavon-cos`](../crates/weavon-cos/Cargo.toml) | PDF objects read at random offsets with limits, cross-reference tables and streams, stream filters, and the append-only incremental writer. |
 | [`weavon-embed`](../crates/weavon-embed/Cargo.toml) | HTML resource embedding. |
 | [`weavon-font`](../crates/weavon-font/Cargo.toml) | Pure-Rust TrueType and OpenType font parser, subsetter, bidirectional layout, line breaking, and shaping. |
 | [`weavon-highlight`](../crates/weavon-highlight/Cargo.toml) | Syntax highlighting engine with original Rust definitions and permissively licensed KDE definitions. |
+| [`weavon-index`](../crates/weavon-index/Cargo.toml) | Persistent BM25 search index and contract entity table of a document corpus, with incremental updates and CJK word segmentation. |
 | [`weavon-lua`](../crates/weavon-lua/Cargo.toml) | Lua 5.4 and LPeg, Lua filters, and custom readers and writers. |
 | [`weavon-math`](../crates/weavon-math/Cargo.toml) | Math conversion, including TeX math to MathML, convert-time SVG (`--math-svg`), and document inlines. |
 | [`weavon-pdf`](../crates/weavon-pdf/Cargo.toml) | PDF conversion through external engines, and the embedded AST-direct PDF 1.7 engine of ADR 31 (`--pdf-engine=embedded`). |
@@ -413,7 +416,8 @@ The opt-in Cargo feature `reader-pdf` adds `weavon_pdf::read_pdf` and
    `reader/layout.rs` gives the blocks of each page that the tree does not
    cover.
 4. A page with images and no text goes to the `PdfPageFallback` hook. With
-   no hook, it gives `W_PDF_SCANNED_PAGE_NEEDS_OCR`.
+   no hook, it gives `W_PDF_SCANNED_PAGE_NEEDS_OCR`. `reader/page_copy.rs`
+   copies one page to a PDF file of its own, for example for an OCR program.
 
 The reader treats each file as hostile. A parsed object shares its data
 through `Rc`, so the object cache and the inherited page attributes copy

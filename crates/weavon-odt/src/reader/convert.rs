@@ -250,8 +250,8 @@ impl<'a, 'b> Converter<'a, 'b> {
                 inlines,
             )));
         } else if is_el(el, TEXT, "list") {
-            let block = self.convert_list(el, None, 1, depth + 1)?;
-            out.push(RawBlock::Block(block));
+            let blocks = self.convert_list(el, None, 1, depth + 1)?;
+            out.extend(blocks.into_iter().map(RawBlock::Block));
         } else if is_el(el, TABLE, "table") {
             let table = self.convert_table(el, depth + 1)?;
             out.push(RawBlock::Block(Block::Table(Box::new(table))));
@@ -427,7 +427,8 @@ impl<'a, 'b> Converter<'a, 'b> {
             full_alt.clone()
         };
 
-        let image = Inline::image(img_attr, full_alt, img_target);
+        let alt = self.image_description(inner_frame).unwrap_or(full_alt);
+        let image = Inline::image(img_attr, alt, img_target);
         Ok(Some(Block::figure(
             Attr::default(),
             Caption {

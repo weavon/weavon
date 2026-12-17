@@ -256,12 +256,46 @@ fn incomplete_diagnostic_has_no_fix_and_each_rule_has_a_subject_and_a_one_senten
     let entries = report.to_diagnostic_entries();
     assert!(!entries.is_empty());
     assert!(entries.iter().all(|entry| entry.fix().is_none()));
+    let unread = &report.findings()[0];
+    let rule = rules::INCOMPLETE;
+    assert_eq!(
+        (
+            unread.rule_id,
+            unread.code,
+            unread.channel,
+            unread.fix.as_str()
+        ),
+        (rule.id(), rule.code(), rule.channel(), rule.fix())
+    );
     for rule in rules::ALL {
         assert!(rule.id().starts_with("SHIELD-"), "{rule:?}");
         assert!(!rule.subject().is_empty(), "{}", rule.id());
         assert!(rule.fix().ends_with('.'), "{}: {}", rule.id(), rule.fix());
         let sentences = rule.fix().split(". ").count();
         assert_eq!(sentences, 1, "{}: {}", rule.id(), rule.fix());
+    }
+}
+
+#[test]
+fn a_const_rule_gives_the_finding_of_its_rule() {
+    let site = Site::span(3, 9).with_locator(Some("p#1".to_owned()));
+    for rule in rules::ALL {
+        assert_eq!(
+            rules::ConstRule::of(rule).finding(
+                ShieldSeverity::Medium,
+                &site,
+                "s".to_owned(),
+                "m".to_owned()
+            ),
+            rule.finding(
+                ShieldSeverity::Medium,
+                &site,
+                "s".to_owned(),
+                "m".to_owned()
+            ),
+            "{}",
+            rule.id()
+        );
     }
 }
 

@@ -3,8 +3,9 @@
 #![forbid(unsafe_code)]
 #![allow(clippy::unwrap_used, reason = "test fixtures")]
 
+mod child_stdin;
+
 use std::fs;
-use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
@@ -122,12 +123,7 @@ fn a_docx_on_standard_input_produces_a_pdf() {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(&docx(1, &[]))
-        .unwrap();
+    child_stdin::write(child.stdin.take().unwrap(), docx(1, &[]).as_slice());
     let output = child.wait_with_output().unwrap();
     assert!(output.status.success(), "{output:?}");
     assert!(
@@ -202,6 +198,38 @@ fn names_each_font() {
         diagnostics(&output, "W_PAGE_COUNT_DRIFT").is_empty(),
         "{stderr}"
     );
+}
+
+#[test]
+fn check_names_each_font() {
+    let dir = TempDir::new("check");
+    fs::write(dir.0.join("in.docx"), docx(1, &RUN_FONTS)).unwrap();
+    let check = |fail_on: &[&str]| {
+        Command::new(WEAVON)
+            .current_dir(&dir.0)
+            .args(["check", "--format", "json", "--data-dir", "data", "in.docx"])
+            .args(fail_on)
+            .output()
+            .unwrap()
+    };
+    let output = check(&["--fail-on", "warning"]);
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let findings: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let messages: Vec<&str> = findings
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|finding| finding["code"] == "W_FONT_SUBSTITUTED")
+        .map(|finding| finding["message"].as_str().unwrap())
+        .collect();
+    assert_eq!(messages.len(), 12, "{findings}");
+    for font in std::iter::once("Calibri").chain(RUN_FONTS) {
+        let message = format!("The PDF uses Arimo in place of the font {font}.");
+        assert!(messages.contains(&message.as_str()), "{font}: {messages:?}");
+    }
+    let default = check(&[]);
+    assert_eq!(default.status.code(), Some(0), "{default:?}");
+    assert_eq!(default.stdout, output.stdout);
 }
 
 #[test]
