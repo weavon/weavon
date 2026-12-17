@@ -52,6 +52,7 @@ pub(crate) struct PageFacts<'a> {
     pub(crate) summary: Option<&'a DocumentSummary>,
     pub(crate) lexicon: &'a Lexicon,
     pub(crate) max_list_depth: usize,
+    pub(crate) check_table_sums: bool,
     pub(crate) context: &'a Context,
 }
 
@@ -114,7 +115,7 @@ pub(crate) fn blocks(flow: Vec<Element<'_>>, facts: &PageFacts<'_>) -> Result<Ve
             Element::Table(table) => {
                 drafts.extend(text_blocks(std::mem::take(&mut run), facts)?);
                 let bbox = table.bbox;
-                let (block, report) = table.into_block(facts.lexicon)?;
+                let (block, report) = table.into_block(facts.lexicon, facts.check_table_sums)?;
                 drafts.push(Draft {
                     table: Some(report),
                     ..Draft::new(block, BlockKind::Table, bbox)

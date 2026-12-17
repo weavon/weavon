@@ -69,6 +69,7 @@ mod lists;
 mod margins;
 mod runs;
 mod segments;
+mod sums;
 mod tables;
 #[cfg(test)]
 mod tests;
@@ -84,6 +85,8 @@ use crate::layout::Element;
 use crate::margins::{Band, MarginLine};
 use crate::runs::TextRun;
 use crate::tables::CellBudget;
+
+pub use crate::sums::{Amount, SumAxis, SumCheck};
 
 const FALLBACK_BODY_SIZE: f32 = 10.0;
 const SEGMENTATION_VERSION: &str = "understand-1";
@@ -104,17 +107,23 @@ pub struct UnderstandOptions {
     /// The bottom part of the page where a running footer is, as for
     /// [`Self::header_band_ratio`].
     pub footer_band_ratio: f32,
+    /// Whether the analysis checks the totals of each table whose columns
+    /// are in order, into [`TableReport::sums`]. A total is a cell of a
+    /// row whose label starts with a word such as `Total` or `合计`, or a
+    /// cell of a column whose header is such a word.
+    pub check_table_sums: bool,
 }
 
 impl Default for UnderstandOptions {
-    /// No running text in the output, and the bands of
-    /// [`SummaryLimits::default`].
+    /// No running text in the output, the bands of
+    /// [`SummaryLimits::default`], and no check of table sums.
     fn default() -> Self {
         let limits = SummaryLimits::default();
         Self {
             keep_headers_footers: false,
             header_band_ratio: limits.header_band_ratio,
             footer_band_ratio: limits.footer_band_ratio,
+            check_table_sums: false,
         }
     }
 }
@@ -213,6 +222,10 @@ pub struct TableReport {
     /// reaches past the left edge of the text of an earlier column, so the
     /// order of the cells does not follow the page.
     pub columns_in_order: bool,
+    /// The check of each total cell, when
+    /// [`UnderstandOptions::check_table_sums`] is set and the columns are
+    /// in order.
+    pub sums: Vec<SumCheck>,
 }
 
 /// The blocks of one page, in reading order.
@@ -328,6 +341,7 @@ fn analyse_page(
         max_list_depth: MAX_LIST_DEPTH
             .min(context.limits.max_nesting_depth / 2)
             .max(1),
+        check_table_sums: options.check_table_sums,
         context,
     };
     let mut drafts = flow_drafts(elements, &facts, budget)?;
@@ -392,6 +406,7 @@ fn analysis_id(
     let numbers = [
         summary.map_or(0, DocumentSummary::fingerprint),
         u64::from(options.keep_headers_footers),
+        u64::from(options.check_table_sums),
         u64::from(margins::band_ratio(options.header_band_ratio).to_bits()),
         u64::from(margins::band_ratio(options.footer_band_ratio).to_bits()),
         context.limits.max_table_cells as u64,

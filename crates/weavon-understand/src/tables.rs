@@ -10,6 +10,7 @@ use crate::layout::{Element, Strip};
 use crate::lists::is_bare_marker;
 use crate::runs::{TextRun, too_large, union, union_all};
 use crate::segments::{TextLine, cluster_lines};
+use crate::sums::sum_checks;
 
 const THIN: f32 = 2.0;
 const ALIGN: f32 = 1.5;
@@ -62,9 +63,19 @@ impl CellBudget {
 }
 
 impl TableModel<'_> {
-    pub(crate) fn into_block(self, lexicon: &Lexicon) -> Result<(Block, TableReport)> {
+    pub(crate) fn into_block(
+        self,
+        lexicon: &Lexicon,
+        check_sums: bool,
+    ) -> Result<(Block, TableReport)> {
         let columns = self.frames.len();
         let header = header_rows(&self.rows, columns);
+        let columns_in_order = columns_in_order(&self.rows);
+        let sums = if check_sums && columns_in_order {
+            sum_checks(&text_grid(&self.rows, columns), header)
+        } else {
+            Vec::new()
+        };
         let report = TableReport {
             columns: self
                 .frames
@@ -75,7 +86,8 @@ impl TableModel<'_> {
                 .collect::<Result<_>>()?,
             rows: self.rows.len(),
             header_rows: header,
-            columns_in_order: columns_in_order(&self.rows),
+            columns_in_order,
+            sums,
         };
         let body_start = if header < self.rows.len() { header } else { 0 };
         let col_specs = column_alignments(&self.rows[body_start..], columns)
@@ -118,6 +130,20 @@ fn columns_in_order(rows: &[Vec<TableCell<'_>>]) -> bool {
             })
             .is_sorted_by(|left, right| left < right)
     })
+}
+
+fn text_grid(rows: &[Vec<TableCell<'_>>], columns: usize) -> Vec<Vec<String>> {
+    rows.iter()
+        .map(|row| {
+            let mut texts = vec![String::new(); columns];
+            for cell in row {
+                if let Some(slot) = texts.get_mut(cell.column) {
+                    *slot = cell_text(cell);
+                }
+            }
+            texts
+        })
+        .collect()
 }
 
 fn table_row(cells: Vec<TableCell<'_>>, columns: usize, lexicon: &Lexicon) -> Row {
