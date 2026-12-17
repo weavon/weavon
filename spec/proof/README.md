@@ -1,6 +1,6 @@
 # Proof receipts
 
-Each JSON file in this folder is the receipt of one check on weavon.org/proof. The proof page reads `spec/proof/GATE.json` for each gate. A gate without a file shows "Pending". [`site/data/proof.schema.json`](../../site/data/proof.schema.json) is the schema of a receipt.
+Each JSON file in this folder is the receipt of one check on weavon.org/proof. For each gate, the proof page reads `spec/proof/<gate>.json`. A gate without a file shows "Pending". [`site/data/proof.schema.json`](../../site/data/proof.schema.json) is the schema of a receipt.
 
 ## Receipt fields
 
