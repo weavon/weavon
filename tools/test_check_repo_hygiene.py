@@ -273,6 +273,26 @@ class RepoHygieneTests(unittest.TestCase):
         self.assertTrue(any("docs/GUIDE.md:3:" in f and "missing.rs" in f for f in findings), findings)
         self.assertTrue(any("crates/weavon-demo/src/lib.rs:1:" in f and "gone.rs" in f for f in findings), findings)
 
+    def test_each_tracked_markdown_file_names_paths_that_exist(self) -> None:
+        root = make_clean_repo(self.tmp)
+        write(root, "assets/logo.svg", "<svg/>\n")
+        write(root, "tools/demo/README.md", "Run `tools/demo/gone.py` with `assets/logo.svg` and `assets/gone.svg`.\n")
+        self.assertEqual(hygiene.check_doc_paths(root), [
+            "tools/demo/README.md:1: referenced repository path 'tools/demo/gone.py' does not exist",
+            "tools/demo/README.md:1: referenced repository path 'assets/gone.svg' does not exist",
+        ])
+
+    def test_placeholders_protocol_names_and_cargo_output_are_not_paths(self) -> None:
+        root = make_clean_repo(self.tmp)
+        write(root, "plugins/packs/Cargo.toml", "[workspace]\n")
+        write(root, "tools/demo/run.py", "x\n")
+        write(root, "plugins/packs/README.md", "Build `plugins/packs/target/wasm32-unknown-unknown/release/x.wasm`.\n"
+              "Call `tools/list` and `tools/call`. Add `tools/demo/test_suite_NAME.py`.\n"
+              "Read `crates/weavon-demo/src/target/gone.rs`.\n")
+        self.assertEqual(hygiene.check_doc_paths(root), [
+            "plugins/packs/README.md:3: referenced repository path 'crates/weavon-demo/src/target/gone.rs' does not exist",
+        ])
+
     def test_planted_stale_notice_fails(self) -> None:
         root = make_clean_repo(self.tmp)
         (root / "third_party/licences/stale.txt").write_text("MIT\n", encoding="utf-8")

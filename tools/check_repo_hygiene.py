@@ -149,23 +149,6 @@ def is_pandoc_313_reference(lines: list[str], idx: int) -> bool:
         not OTHER_TOOL_VERSION_RE.search(line[: match.start()]) for match in PANDOC_313_RE.finditer(line)
     )
 
-REPO_TOP_DIRS = {
-    "crates",
-    "docs",
-    "tools",
-    "scripts",
-    "spec",
-    "conformance",
-    "bindings",
-    "plugins",
-    "packaging",
-    "benchmarks",
-    "site",
-    "third_party",
-    ".github",
-    ".claude",
-}
-
 KNOWN_ROOT_FILES = {
     "AGENTS.md",
     "CHANGELOG.md",
@@ -222,6 +205,8 @@ PLACEHOLDER_SEGMENTS = {
     "PATH",
     "ID",
 }
+
+MCP_METHOD_NAMES = {"tools/call", "tools/list"}
 
 BACKTICK_RE = re.compile(r"`([^`\n]+)`")
 MD_LINK_RE = re.compile(r"!?\[[^\]]*\]\(([^)\s]+)(?:\s+[\"'][^\"']*[\"'])?\)")
@@ -384,15 +369,15 @@ def check_local_paths(root: Path) -> list[str]:
 
 def _is_placeholder_segment(seg: str) -> bool:
     stem = seg.split(".", 1)[0]
-    if seg in PLACEHOLDER_SEGMENTS or stem in PLACEHOLDER_SEGMENTS:
+    if seg in PLACEHOLDER_SEGMENTS or any(part in PLACEHOLDER_SEGMENTS for part in re.split(r"[_-]", stem)):
         return True
     if seg.isupper() and len(seg) >= 2 and seg not in ALLOWED_UPPER_SEGMENTS and stem not in ALLOWED_UPPER_SEGMENTS:
         return True
     return False
 
 
-def _looks_like_repo_path(tok: str, *, in_crate_rs: bool) -> bool:
-    if not tok or any(
+def _looks_like_repo_path(tok: str, *, in_crate_rs: bool, top_dirs: set[str]) -> bool:
+    if not tok or tok in MCP_METHOD_NAMES or any(
         ch in tok
         for ch in (" ", "\t", "*", "?", "{", "}", "<", ">", "$", ":", "|", '"', "'", "(", ")", "[", "]", "=", ",", ";", "\\")
     ):
@@ -408,7 +393,7 @@ def _looks_like_repo_path(tok: str, *, in_crate_rs: bool) -> bool:
     parts = [p for p in tok.strip("/").split("/") if p]
     if not parts or any(_is_placeholder_segment(p) for p in parts):
         return False
-    if parts[0] in REPO_TOP_DIRS:
+    if parts[0] in top_dirs:
         return True
     if in_crate_rs and parts[0] in {"tests", "tools"}:
         return True
@@ -417,31 +402,28 @@ def _looks_like_repo_path(tok: str, *, in_crate_rs: bool) -> bool:
     return False
 
 
-def check_doc_paths(root: Path) -> list[str]:
-    """Check 4: each backticked repository path in README.md, docs/, crate *.md, and //! comments exists."""
-    findings: list[str] = []
-    candidates: list[Path] = []
-    readme = root / "README.md"
-    if readme.is_file():
-        candidates.append(readme)
-    docs_dir = root / "docs"
-    if docs_dir.is_dir():
-        candidates.extend(sorted(docs_dir.rglob("*.md")))
-    crates_dir = root / "crates"
-    if crates_dir.is_dir():
-        candidates.extend(sorted(crates_dir.glob("*/*.md")))
-        for rs_path in sorted(crates_dir.rglob("*.rs")):
-            rel_parts = rs_path.relative_to(crates_dir).parts
-            if any(part in {"fuzz", "target"} for part in rel_parts):
-                continue
-            candidates.append(rs_path)
+def _is_cargo_output(root: Path, tok: str) -> bool:
+    parts = tok.strip("/").split("/")
+    return any(part == "target" and (root.joinpath(*parts[:index]) / "Cargo.toml").is_file() for index, part in enumerate(parts))
 
-    for path in candidates:
+
+def check_doc_paths(root: Path) -> list[str]:
+    findings: list[str] = []
+    tracked = list_tracked_files(root)
+    top_dirs = {rel.split("/", 1)[0] for rel in tracked if "/" in rel}
+    candidates = [
+        rel
+        for rel in tracked
+        if rel.endswith(".md")
+        or (rel.startswith("crates/") and rel.endswith(".rs") and not {"fuzz", "target"} & set(rel.split("/")))
+    ]
+
+    for rel_str in candidates:
+        path = root / rel_str
         lines = read_text_lines(path)
         if lines is None:
             continue
-        rel = path.relative_to(root)
-        rel_str = rel.as_posix()
+        rel = Path(rel_str)
         is_rs = path.suffix == ".rs"
         crate_dir = root / rel.parts[0] / rel.parts[1] if len(rel.parts) >= 2 and rel.parts[0] == "crates" else None
         in_fence = False
@@ -459,13 +441,11 @@ def check_doc_paths(root: Path) -> list[str]:
 
             for match in BACKTICK_RE.finditer(line):
                 tok = match.group(1).strip()
-                if not _looks_like_repo_path(tok, in_crate_rs=is_rs):
+                if not _looks_like_repo_path(tok, in_crate_rs=is_rs, top_dirs=top_dirs):
                     continue
-                if (root / tok).exists():
+                if (root / tok).exists() or (path.parent / tok).exists() or _is_cargo_output(root, tok):
                     continue
-                if crate_dir is not None and ((crate_dir / tok).exists() or (path.parent / tok).exists()):
-                    continue
-                if rel.parts[0] == "docs" and (path.parent / tok).exists():
+                if crate_dir is not None and (crate_dir / tok).exists():
                     continue
                 findings.append(f"{rel_str}:{lineno}: referenced repository path '{tok}' does not exist")
     return findings
