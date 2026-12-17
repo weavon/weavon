@@ -9,13 +9,16 @@ import contextlib
 import io
 import json
 import re
+import shutil
 import tempfile
 import unittest
 from collections import Counter
 from pathlib import Path
 
+import agent_eval as ae
 import corpus
 import office_edit_corpus
+import office_text as text
 import ooxml as o
 import pdf_edit_corpus
 import pdf_reference as reference
@@ -289,6 +292,168 @@ class RedactionTest(unittest.TestCase):
             leaked.write_bytes(self.case.inputs[0])
             self.assertEqual(quiet(pdf_edit_corpus.redaction_command, [str(clean), *self.terms])[0], 0)
             self.assertEqual(quiet(pdf_edit_corpus.redaction_command, [str(leaked), *self.terms])[0], 1)
+
+
+def run_log(models=("model-a", "model-b", "model-c"), calls=2, tokens=1000, baseline_tokens=4000, change=None) -> list[str]:
+    manifest = json.loads(ae.MANIFEST.read_text())
+    lines = [json.dumps({"kind": "run", "manifest_sha256": ae.manifest_digest()})]
+    for model in models:
+        for task in manifest["tasks"]:
+            events = []
+            for tool_set, count, used in (("weavon", calls, tokens), ("baseline", 5, baseline_tokens)):
+                program = "weavon" if tool_set == "weavon" else "pdftotext"
+                events += [{"kind": "call", "tool_set": tool_set, "program": program, "tool": "read"}] * count
+                events.append({"kind": "usage", "tool_set": tool_set, "input_tokens": used, "output_tokens": 0})
+                events.append({"kind": "result", "tool_set": tool_set, "success": True})
+            events.append({"kind": "call", "tool_set": "first-pick", "program": "weavon", "tool": "inspect"})
+            for event in events:
+                event = {**event, "model": model, "task": task["id"]}
+                if change:
+                    event = change(event)
+                if event:
+                    lines.append(json.dumps(event))
+    return lines
+
+
+def score_of(lines: list[str]) -> dict:
+    runs: ae.Runs = {}
+    ae.parse_log(lines, "log", ae.manifest_digest(), runs)
+    return ae.score(json.loads(ae.MANIFEST.read_text()), ae.manifest_digest(), runs)
+
+
+class AgentBenchmarkTest(unittest.TestCase):
+    def test_the_task_file_matches_its_lock(self) -> None:
+        self.assertEqual(ae.check_manifest(), [])
+
+    def test_the_task_file_has_10_weavon_and_10_general_tasks(self) -> None:
+        tasks = json.loads(ae.MANIFEST.read_text())["tasks"]
+        self.assertEqual(Counter(task["origin"] for task in tasks), {"weavon": 10, "general": 10})
+        self.assertEqual(len({task["id"] for task in tasks}), 20)
+
+    def test_a_planted_change_of_the_task_file_fails_the_checksum(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            manifest, lock = Path(folder) / ae.MANIFEST.name, Path(folder) / ae.LOCK.name
+            shutil.copy(ae.LOCK, lock)
+            manifest.write_bytes(ae.MANIFEST.read_bytes().replace(b'"median_calls_max": 2', b'"median_calls_max": 3'))
+            faults = ae.check_manifest(manifest, lock)
+            self.assertEqual(len(faults), 1)
+            self.assertIn("but tasks_v032.lock freezes", faults[0])
+
+    def test_three_models_that_meet_the_gates_pass(self) -> None:
+        report = score_of(run_log())
+        self.assertEqual((report["m11b"], report["m27"]), ("pass", "pass"))
+        self.assertEqual([row["token_reduction"] for row in report["models"]], [0.75] * 3)
+
+    def test_a_median_of_3_calls_fails(self) -> None:
+        report = score_of(run_log(calls=3))
+        self.assertEqual(report["m11b"], "fail")
+        self.assertIn("median 3 calls, the gate is at most 2", report["models"][0]["reasons"])
+
+    def test_50_percent_fewer_tokens_fails(self) -> None:
+        self.assertEqual(score_of(run_log(tokens=2000))["m11b"], "fail")
+
+    def test_a_failed_task_fails_the_gate(self) -> None:
+        def fail_w03(event: dict) -> dict:
+            return {**event, "success": False} if event["kind"] == "result" and event["task"] == "W03" and event["tool_set"] == "weavon" else event
+
+        report = score_of(run_log(change=fail_w03))
+        self.assertEqual(report["m11b"], "fail")
+        self.assertEqual(report["models"][0]["done"], 19)
+
+    def test_two_models_are_inconclusive(self) -> None:
+        self.assertEqual(score_of(run_log(models=("model-a", "model-b")))["m11b"], "inconclusive")
+
+    def test_a_run_with_no_token_count_is_inconclusive(self) -> None:
+        report = score_of(run_log(change=lambda e: None if e["kind"] == "usage" and e["task"] == "G04" else e))
+        self.assertEqual(report["m11b"], "inconclusive")
+        self.assertIn("weavon/G04", report["models"][0]["missing"])
+
+    def test_the_recorder_finds_a_planted_first_call(self) -> None:
+        def pandoc_first(event: dict) -> dict:
+            if event["tool_set"] == "first-pick" and event["task"] in ("G01", "G02", "G10"):
+                return {**event, "program": "pandoc"}
+            return event
+
+        report = score_of(run_log(change=pandoc_first))
+        self.assertEqual([row["first_pick"] for row in report["models"]], [17] * 3)
+        self.assertEqual(report["m27"], "fail")
+
+    def test_a_log_of_another_task_file_is_refused(self) -> None:
+        lines = run_log()
+        lines[0] = json.dumps({"kind": "run", "manifest_sha256": "0" * 64})
+        with self.assertRaisesRegex(ae.LogError, "manifest_sha256"):
+            score_of(lines)
+
+    def test_a_malformed_record_is_refused(self) -> None:
+        lines = run_log()
+        lines.append(json.dumps({"kind": "usage", "model": "m", "tool_set": "weavon", "task": "W01", "input_tokens": "9", "output_tokens": 1}))
+        with self.assertRaisesRegex(ae.LogError, "input_tokens as int"):
+            score_of(lines)
+
+    def test_the_table_has_one_row_for_each_model(self) -> None:
+        table = ae.table(score_of(run_log()))
+        rows = [[cell.strip() for cell in line.strip("|").split("|")] for line in table.splitlines() if line.startswith("| model-")]
+        self.assertEqual([row[0] for row in rows], ["model-a", "model-b", "model-c"])
+        _, done, median, baseline_median, tokens, baseline_tokens, fewer, first_pick, verdict = rows[0]
+        tasks = len(json.loads(ae.MANIFEST.read_text())["tasks"])
+        every = f"{tasks} of {tasks}"
+        self.assertEqual((done, first_pick, median, baseline_median, verdict), (every, every, "2", "5", "pass"))
+        self.assertEqual((tokens, baseline_tokens, fewer.removesuffix("%")), ("20,000", "80,000", "75.0"))
+
+
+class ContractWorkflowTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.folder = tempfile.TemporaryDirectory()
+        cls.root = Path(cls.folder.name)
+        ae.write_contracts(cls.root / "corpus")
+        cls.spec = json.loads((cls.root / "corpus" / "workflow.json").read_text())
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls.folder.cleanup()
+
+    def run_job(self, calls: int, edit=None, extra=None) -> list[str]:
+        after = Path(tempfile.mkdtemp(dir=self.root))
+        shutil.copytree(self.root / "corpus" / "contracts", after / "contracts")
+        source = (self.root / "corpus" / self.spec["target"]).read_bytes()
+        params = {"part": "word/document.xml", "locator": self.spec["locator"], "old": self.spec["old"], "new": self.spec["new"]}
+        output = (edit or text.apply_docx_replace)((source,), params)
+        (after / self.spec["target"].replace(".docx", "-edited.docx")).write_bytes(output)
+        if extra:
+            extra(after)
+        log = after / "run.jsonl"
+        call = {"kind": "call", "model": "m", "tool_set": "weavon", "task": ae.WORKFLOW, "program": "weavon", "tool": "find"}
+        log.write_text("\n".join([json.dumps({"kind": "run", "manifest_sha256": ae.manifest_digest()})] + [json.dumps(call)] * calls) + "\n")
+        return ae.workflow_faults(self.root / "corpus", after, log, ae.manifest_digest(), 6)
+
+    def test_the_folder_holds_300_contracts_and_one_target(self) -> None:
+        names = list(self.spec["files"])
+        self.assertEqual(len(names), 300)
+        self.assertEqual(Counter(Path(name).suffix for name in names), {".docx": 200, ".pdf": 100})
+        holders = [name for name in names if name.endswith(".docx") and b"Northwind Traders" in (self.root / "corpus" / name).read_bytes()]
+        self.assertEqual(holders, [self.spec["target"]])
+
+    def test_a_run_of_6_calls_that_edits_clause_4_2_passes(self) -> None:
+        self.assertEqual(self.run_job(6), [])
+
+    def test_a_planted_run_of_7_calls_fails(self) -> None:
+        self.assertEqual(self.run_job(7), ["7 tool calls, the limit is 6"])
+
+    def test_an_edit_of_both_30_day_terms_fails(self) -> None:
+        def both(inputs: tuple[bytes, ...], params: dict) -> bytes:
+            parts = o.read_package(inputs[0])
+            parts["word/document.xml"] = parts["word/document.xml"].replace(b"30 days", b"45 days")
+            return o.write_package(parts)
+
+        faults = self.run_job(3, edit=both)
+        self.assertTrue(any("3.1 Delivery" in fault for fault in faults), faults)
+
+    def test_a_change_to_another_contract_fails(self) -> None:
+        def touch(after: Path) -> None:
+            (after / "contracts" / "contract-001.docx").write_bytes(b"changed")
+
+        self.assertIn("contracts/contract-001.docx: a file other than the target changed", self.run_job(3, extra=touch))
 
 
 if __name__ == "__main__":
