@@ -1,10 +1,10 @@
 use super::*;
 
-/// Two identical code blocks that no renderer can draw.
-const DUPLICATES: &str = "```mermaid\nmindmap\n root\n```\n\n```mermaid\nmindmap\n root\n```\n";
+const UNDRAWABLE_DUPLICATES: &str =
+    "```mermaid\nmindmap\n root\n```\n\n```mermaid\nmindmap\n root\n```\n";
 
 /// Reads Markdown with the source map of its text, so a diagnostic span
-/// resolves. With `track_spans` the reader also fills the span table.
+/// resolves.
 fn markdown(text: &str, context: &mut Context, track_spans: bool) -> Pandoc {
     context.set_track_source_spans(track_spans);
     let sources = weavon_core::Sources::from_text(text);
@@ -34,8 +34,7 @@ fn edited_spans(text: &str, edit: impl FnOnce(&mut Block)) -> Vec<ByteSpan> {
     warning_spans(&context)
 }
 
-/// A note with a code block. The span table has no path to a note in a
-/// short caption or in a citation.
+/// Returns a note with a code block.
 fn note() -> Inline {
     Inline::Note(vec![Block::code_block(Attr::default(), "x".into())])
 }
@@ -43,12 +42,11 @@ fn note() -> Inline {
 #[test]
 fn a_warning_points_at_its_own_duplicate_code_block() {
     let mut context = Context::pure();
-    let mut doc = markdown(DUPLICATES, &mut context, true);
+    let mut doc = markdown(UNDRAWABLE_DUPLICATES, &mut context, true);
     expand_diagrams(&mut doc, &DiagramOptions::default(), &mut context).unwrap();
     let spans = warning_spans(&context);
     assert_eq!(spans.len(), 2, "{:?}", context.diagnostics());
-    // The span table gives the whole second code block, fences included.
-    let second = DUPLICATES.rfind("```mermaid").unwrap();
+    let second = UNDRAWABLE_DUPLICATES.rfind("```mermaid").unwrap();
     assert!(spans[0].start < second as u32, "{spans:?}");
     assert_eq!(spans[1].start as usize, second, "{spans:?}");
     assert_eq!(spans[1].file, FileId(0));
@@ -57,13 +55,11 @@ fn a_warning_points_at_its_own_duplicate_code_block() {
 #[test]
 fn the_text_search_advances_past_each_duplicate() {
     let mut context = Context::pure();
-    let mut doc = markdown(DUPLICATES, &mut context, false);
+    let mut doc = markdown(UNDRAWABLE_DUPLICATES, &mut context, false);
     expand_diagrams(&mut doc, &DiagramOptions::default(), &mut context).unwrap();
     let spans = warning_spans(&context);
     assert_eq!(spans.len(), 2, "{:?}", context.diagnostics());
-    // Without a span table the search finds the first line of each block,
-    // and the second one starts after the first.
-    let second = DUPLICATES.rfind("mindmap").unwrap();
+    let second = UNDRAWABLE_DUPLICATES.rfind("mindmap").unwrap();
     assert!(spans[0].start < spans[1].start, "{spans:?}");
     assert_eq!(spans[1].start as usize, second, "{spans:?}");
 }
@@ -121,7 +117,6 @@ fn a_moved_block_still_gets_its_warning_span() {
     let text = "```mermaid\nmindmap\n root\n```\n\n```pikchr\nbox \"x\"\n```\n";
     let mut context = Context::pure();
     let mut doc = markdown(text, &mut context, false);
-    // A filter puts the second block first.
     doc.blocks.swap(0, 1);
     expand_diagrams(&mut doc, &DiagramOptions::default(), &mut context).unwrap();
     let starts: Vec<usize> = warning_spans(&context)

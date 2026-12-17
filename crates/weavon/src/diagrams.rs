@@ -446,10 +446,8 @@ pub fn expand_diagrams_with_cache(
         .source_map()
         .file_content(FileId(0))
         .map(str::to_owned);
-    // The exact span of each code block, in document order, and the offset
-    // where the text search continues when the span table has none.
     let mut code_spans = code_block_spans(doc, context).into_iter();
-    let mut cursor = 0usize;
+    let mut search_from = 0usize;
     let mut stats = DiagramStats::default();
     let mut failure = None;
     #[inline(never)]
@@ -463,7 +461,7 @@ pub fn expand_diagrams_with_cache(
         persistent: Option<&crate::cache::PersistentCache>,
         cache: &mut Cache<'_>,
         source: Option<&str>,
-        cursor: &mut usize,
+        search_from: &mut usize,
         code_spans: &mut std::vec::IntoIter<Option<ByteSpan>>,
         stats: &mut DiagramStats,
         failure: &mut Option<weavon_core::Error>,
@@ -521,9 +519,9 @@ pub fn expand_diagrams_with_cache(
                     .with_help("the code block stays as it is");
                     let span = own_span.or_else(|| {
                         let source = source?;
-                        find_span_from(source, text, *cursor)
+                        find_span_from(source, text, *search_from)
                             .map(|(span, after)| {
-                                *cursor = after;
+                                *search_from = after;
                                 span
                             })
                             .or_else(|| find_span(source, text))
@@ -545,7 +543,7 @@ pub fn expand_diagrams_with_cache(
             persistent,
             &mut cache,
             source.as_deref(),
-            &mut cursor,
+            &mut search_from,
             &mut code_spans,
             &mut stats,
             &mut failure,
@@ -558,20 +556,14 @@ pub fn expand_diagrams_with_cache(
     }
 }
 
-/// The exact source span of each code block of the document, in the order
-/// of [`walk_blocks_mut`].
-///
-/// The span table of the reader has an entry only when the pipeline tracks
-/// source spans. A block without an entry gives `None`, and the caller
-/// searches the source text instead. An empty table gives an empty list.
+/// Returns the exact source span of each code block, in the order of
+/// [`walk_blocks_mut`].
 fn code_block_spans(doc: &Pandoc, context: &Context) -> Vec<Option<ByteSpan>> {
     let table = context.span_table();
     if table.is_empty() {
         return Vec::new();
     }
-    // A node path names no short caption and no citation, but the walk
-    // visits their code blocks before the other children of the node.
-    let untracked = |inlines: &Vec<Inline>, spans: &mut Vec<Option<ByteSpan>>| {
+    let push_pathless_code_blocks = |inlines: &Vec<Inline>, spans: &mut Vec<Option<ByteSpan>>| {
         query_blocks(inlines, |block| {
             if matches!(block, Block::CodeBlock(_)) {
                 spans.push(None);
@@ -588,13 +580,13 @@ fn code_block_spans(doc: &Pandoc, context: &Context) -> Vec<Option<ByteSpan>> {
             ),
             NodeRef::Caption(caption) => {
                 if let Some(short) = &caption.short {
-                    untracked(short, &mut spans);
+                    push_pathless_code_blocks(short, &mut spans);
                 }
             }
             NodeRef::Inline(Inline::Cite(cite)) => {
                 for citation in &cite.0 {
-                    untracked(&citation.prefix, &mut spans);
-                    untracked(&citation.suffix, &mut spans);
+                    push_pathless_code_blocks(&citation.prefix, &mut spans);
+                    push_pathless_code_blocks(&citation.suffix, &mut spans);
                 }
             }
             _ => {}
@@ -604,13 +596,13 @@ fn code_block_spans(doc: &Pandoc, context: &Context) -> Vec<Option<ByteSpan>> {
     spans
 }
 
-/// Returns the span of the first occurrence of `text` in the source.
+/// Returns the span of the first non-blank line of `text` in the source.
 pub(crate) fn find_span(source: &str, text: &str) -> Option<ByteSpan> {
     find_span_from(source, text, 0).map(|(span, _)| span)
 }
 
-/// Returns the span of the first occurrence of `text` at or after `from`,
-/// and the offset after it.
+/// Returns the span of the first non-blank line of `text` at or after
+/// `from`, and the offset after that span.
 fn find_span_from(source: &str, text: &str, from: usize) -> Option<(ByteSpan, usize)> {
     let needle = text.lines().find(|line| !line.trim().is_empty())?;
     let start = from + source.get(from..)?.find(needle)?;
