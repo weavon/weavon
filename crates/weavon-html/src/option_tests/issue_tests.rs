@@ -157,6 +157,112 @@ fn i_html_18_note_then_span() {
 }
 
 #[test]
+fn i_html_29_wrapper_attributes_on_formatting() {
+    let options = WriterOptions::default();
+    let doc = r###"{"pandoc-api-version": [1, 23, 1, 2], "meta": {}, "blocks": [{"t": "Div", "c": [["w", ["c"], [["wrapper", "1"], ["data-k", "v"]]], [{"t": "Plain", "c": [{"t": "Emph", "c": [{"t": "Str", "c": "e"}]}, {"t": "Space"}, {"t": "Strong", "c": [{"t": "Str", "c": "s"}]}, {"t": "Underline", "c": [{"t": "Str", "c": "u"}]}, {"t": "Strikeout", "c": [{"t": "Str", "c": "d"}]}, {"t": "SoftBreak"}, {"t": "Superscript", "c": [{"t": "Str", "c": "p"}]}, {"t": "Subscript", "c": [{"t": "Str", "c": "b"}]}, {"t": "SmallCaps", "c": [{"t": "Str", "c": "c"}]}, {"t": "Str", "c": "t"}, {"t": "LineBreak"}, {"t": "RawInline", "c": ["html", "<b>"]}]}]]}]}"###;
+    let expected = "<em id=\"w\" class=\"c\" data-k=\"v\">e</em> <strong id=\"w\" class=\"c\"\ndata-k=\"v\">s</strong><u id=\"w\" class=\"c\" data-k=\"v\">u</u><del id=\"w\"\nclass=\"c\" data-k=\"v\">d</del> <sup id=\"w\" class=\"c\"\ndata-k=\"v\">p</sup><sub id=\"w\" class=\"c\" data-k=\"v\">b</sub><span\nclass=\"smallcaps\" id=\"w\" class=\"c\" data-k=\"v\">c</span>t<br id=\"w\"\nclass=\"c\" data-k=\"v\" />\n<b>\n";
+    let warnings: &[&str] = &[];
+    check(doc, &options, Version::Html5, expected, warnings);
+}
+
+#[test]
+fn i_html_29_wrapper_attributes_on_code_and_math() {
+    let options = WriterOptions::default();
+    let doc = r###"{"pandoc-api-version": [1, 23, 1, 2], "meta": {}, "blocks": [{"t": "Div", "c": [["w", ["c"], [["wrapper", "1"], ["data-k", "v"]]], [{"t": "Plain", "c": [{"t": "Code", "c": [["", ["x"], [["k", "1"], ["k", "2"]]], "c"]}, {"t": "Code", "c": [["", ["variable"], []], "v"]}, {"t": "Code", "c": [["", ["python"], []], "a = 1"]}, {"t": "Math", "c": [{"t": "InlineMath"}, "x"]}, {"t": "Math", "c": [{"t": "DisplayMath"}, "y"]}]}]]}]}"###;
+    let expected = "<code class=\"x\" data-k=\"1\" id=\"w\" class=\"c\" data-k=\"v\">c</code><var\nid=\"w\" class=\"c\" data-k=\"v\">v</var><code class=\"sourceCode python\"\nid=\"w\" class=\"c\"\ndata-k=\"v\">a <span class=\"op\">=</span> <span class=\"dv\">1</span></code><math display=\"inline\" xmlns=\"http://www.w3.org/1998/Math/MathML\"><semantics><mi>x</mi><annotation encoding=\"application/x-tex\">x</annotation></semantics></math><math display=\"block\" xmlns=\"http://www.w3.org/1998/Math/MathML\"><semantics><mi>y</mi><annotation encoding=\"application/x-tex\">y</annotation></semantics></math>\n";
+    let warnings: &[&str] = &["[WARNING] Ignoring duplicate attribute k=\"2\".\n"];
+    check(doc, &options, Version::Html5, expected, warnings);
+}
+
+#[test]
+fn i_html_29_wrapper_attributes_on_links_notes_and_media() {
+    let options = WriterOptions::default();
+    let doc = r###"{"pandoc-api-version": [1, 23, 1, 2], "meta": {}, "blocks": [{"t": "Div", "c": [["w", ["c"], [["wrapper", "1"], ["data-k", "v"]]], [{"t": "Plain", "c": [{"t": "Link", "c": [["", [], [["k", "1"]]], [{"t": "Str", "c": "l"}], ["u", ""]]}, {"t": "Image", "c": [["", [], []], [{"t": "Str", "c": "i"}], ["i.png", ""]]}, {"t": "Image", "c": [["", [], [["k", "1"]]], [{"t": "Str", "c": "v"}], ["v.mp4", ""]]}, {"t": "Note", "c": [{"t": "Para", "c": [{"t": "Emph", "c": [{"t": "Str", "c": "n"}]}]}]}]}]]}]}"###;
+    let expected = "<a href=\"u\" data-k=\"1\" id=\"w\" class=\"c\" data-k=\"v\">l</a><img src=\"i.png\"\nalt=\"i\" id=\"w\" class=\"c\" data-k=\"v\" /><video src=\"v.mp4\" data-k=\"1\"\ncontrols=\"\" id=\"w\" class=\"c\" data-k=\"v\"><a href=\"v.mp4\">v</a></video><a\nhref=\"#fn1\" class=\"footnote-ref\" id=\"fnref1\" role=\"doc-noteref\" id=\"w\"\nclass=\"c\" data-k=\"v\"><sup>1</sup></a>\n<section id=\"footnotes\" class=\"footnotes footnotes-end-of-document\"\nrole=\"doc-endnotes\">\n<hr />\n<ol>\n<li id=\"fn1\"><p><em>n</em><a href=\"#fnref1\" class=\"footnote-back\"\nrole=\"doc-backlink\">↩\u{fe0e}</a></p></li>\n</ol>\n</section>\n";
+    let warnings: &[&str] = &[];
+    check(doc, &options, Version::Html5, expected, warnings);
+}
+
+#[test]
+fn i_html_29_wrapper_attributes_on_spans_and_quotes() {
+    let options = WriterOptions::default();
+    let doc = r###"{"pandoc-api-version": [1, 23, 1, 2], "meta": {}, "blocks": [{"t": "Div", "c": [["w", ["c"], [["wrapper", "1"], ["data-k", "v"]]], [{"t": "Plain", "c": [{"t": "Span", "c": [["", ["mark"], []], [{"t": "Str", "c": "m"}]]}, {"t": "Span", "c": [["", ["csl-no-emph"], []], [{"t": "Str", "c": "y"}]]}, {"t": "Span", "c": [["s", [], [["k", "1"]]], [{"t": "Str", "c": "z"}]]}, {"t": "Cite", "c": [[{"citationId": "k", "citationPrefix": [], "citationSuffix": [], "citationMode": {"t": "NormalCitation"}, "citationNoteNum": 0, "citationHash": 0}], [{"t": "Str", "c": "c"}]]}, {"t": "Quoted", "c": [{"t": "DoubleQuote"}, [{"t": "Emph", "c": [{"t": "Str", "c": "q"}]}, {"t": "Str", "c": "x"}, {"t": "Quoted", "c": [{"t": "SingleQuote"}, [{"t": "Strong", "c": [{"t": "Str", "c": "r"}]}]]}]]}]}]]}]}"###;
+    let expected = "<mark id=\"w\" class=\"c\" data-k=\"v\">m</mark><span\nstyle=\"font-style:normal;\" id=\"w\" class=\"c\" data-k=\"v\">y</span><span\nid=\"s\" data-k=\"1\" id=\"w\" class=\"c\" data-k=\"v\">z</span><span\nclass=\"citation\" data-cites=\"k\" id=\"w\" class=\"c\" data-k=\"v\">c</span>“<em\nid=\"w\" class=\"c\" data-k=\"v\">q</em>x‘<strong id=\"w\" class=\"c\"\ndata-k=\"v\">r</strong>’”\n";
+    let warnings: &[&str] = &[];
+    check(doc, &options, Version::Html5, expected, warnings);
+}
+
+#[test]
+fn i_html_29_wrapper_attributes_on_q_tags_and_references() {
+    let mut options = WriterOptions::default();
+    options.html_q_tags = true;
+    options.email_obfuscation = ObfuscationMethod::ReferenceObfuscation;
+    let doc = r###"{"pandoc-api-version": [1, 23, 1, 2], "meta": {}, "blocks": [{"t": "Div", "c": [["w", ["c"], [["wrapper", "1"], ["data-k", "v"]]], [{"t": "Plain", "c": [{"t": "Quoted", "c": [{"t": "DoubleQuote"}, [{"t": "Emph", "c": [{"t": "Str", "c": "q"}]}]]}, {"t": "Link", "c": [["", ["k"], []], [{"t": "Str", "c": "me@x.org"}], ["mailto:me@x.org", ""]]}]}]]}]}"###;
+    let expected = "<q id=\"w\" class=\"c\" data-k=\"v\"><em>q</em></q><a\nhref=\"&#x6d;&#x61;&#x69;&#108;&#116;&#x6f;&#58;&#x6d;&#x65;&#64;&#120;&#46;&#x6f;&#114;&#x67;\"\nclass=\"email k\" id=\"w\" class=\"c\"\ndata-k=\"v\">&#x6d;&#x65;&#64;&#120;&#46;&#x6f;&#114;&#x67;</a>\n";
+    let warnings: &[&str] = &[];
+    check(doc, &options, Version::Html5, expected, warnings);
+}
+
+#[test]
+fn i_html_29_wrapper_attributes_on_mathjax() {
+    let mut options = WriterOptions::default();
+    options.html_math_method = HtmlMathMethod::MathJax(weavon_ast::Text::default());
+    let doc = r###"{"pandoc-api-version": [1, 23, 1, 2], "meta": {}, "blocks": [{"t": "Div", "c": [["w", ["c"], [["wrapper", "1"], ["data-k", "v"]]], [{"t": "Plain", "c": [{"t": "Math", "c": [{"t": "InlineMath"}, "x"]}]}]]}]}"###;
+    let expected = "<span class=\"math inline\" id=\"w\" class=\"c\" data-k=\"v\">\\(x\\)</span>\n";
+    let warnings: &[&str] = &[];
+    check(doc, &options, Version::Html5, expected, warnings);
+}
+
+#[test]
+fn i_html_29_wrapper_attributes_on_katex() {
+    let mut options = WriterOptions::default();
+    options.html_math_method = HtmlMathMethod::KaTex(weavon_ast::Text::default());
+    let doc = r###"{"pandoc-api-version": [1, 23, 1, 2], "meta": {}, "blocks": [{"t": "Div", "c": [["w", ["c"], [["wrapper", "1"], ["data-k", "v"]]], [{"t": "Plain", "c": [{"t": "Math", "c": [{"t": "DisplayMath"}, "x"]}]}]]}]}"###;
+    let expected = "<span class=\"math display\" id=\"w\" class=\"c\" data-k=\"v\">x</span>\n";
+    let warnings: &[&str] = &[];
+    check(doc, &options, Version::Html5, expected, warnings);
+}
+
+#[test]
+fn i_html_29_wrapper_attributes_on_webtex() {
+    let mut options = WriterOptions::default();
+    options.html_math_method =
+        HtmlMathMethod::WebTex("https://latex.codecogs.com/png.latex?".into());
+    let doc = r###"{"pandoc-api-version": [1, 23, 1, 2], "meta": {}, "blocks": [{"t": "Div", "c": [["w", ["c"], [["wrapper", "1"], ["data-k", "v"]]], [{"t": "Plain", "c": [{"t": "Math", "c": [{"t": "InlineMath"}, "x"]}]}]]}]}"###;
+    let expected = "<img style=\"vertical-align:middle\"\nsrc=\"https://latex.codecogs.com/png.latex?%5Ctextstyle%20x\" alt=\"x\"\ntitle=\"x\" class=\"math inline\" id=\"w\" class=\"c\" data-k=\"v\" />\n";
+    let warnings: &[&str] = &[];
+    check(doc, &options, Version::Html5, expected, warnings);
+}
+
+#[test]
+fn i_html_29_wrapper_attributes_on_gladtex() {
+    let mut options = WriterOptions::default();
+    options.html_math_method = HtmlMathMethod::GladTex;
+    let doc = r###"{"pandoc-api-version": [1, 23, 1, 2], "meta": {}, "blocks": [{"t": "Div", "c": [["w", ["c"], [["wrapper", "1"], ["data-k", "v"]]], [{"t": "Plain", "c": [{"t": "Math", "c": [{"t": "InlineMath"}, "x"]}]}]]}]}"###;
+    let expected = "<eq env=\"math\" id=\"w\" class=\"c\" data-k=\"v\">x</eq>\n";
+    let warnings: &[&str] = &[];
+    check(doc, &options, Version::Html5, expected, warnings);
+}
+
+#[test]
+fn i_html_29_wrapper_attributes_on_formatting_html4() {
+    let options = WriterOptions::default();
+    let doc = r###"{"pandoc-api-version": [1, 23, 1, 2], "meta": {}, "blocks": [{"t": "Div", "c": [["w", ["c"], [["wrapper", "1"], ["data-k", "v"]]], [{"t": "Plain", "c": [{"t": "Emph", "c": [{"t": "Str", "c": "e"}]}, {"t": "Span", "c": [["", [], [["k", "1"]]], [{"t": "Str", "c": "s"}]]}, {"t": "LineBreak"}]}]]}]}"###;
+    let expected = "<em id=\"w\" class=\"c\" data-k=\"v\">e</em><span k=\"1\" id=\"w\" class=\"c\"\ndata-k=\"v\">s</span><br id=\"w\" class=\"c\" data-k=\"v\" />\n";
+    let warnings: &[&str] = &[];
+    check(doc, &options, Version::Html4, expected, warnings);
+}
+
+#[test]
+fn i_html_29_wrapper_attributes_on_a_csl_entry_paragraph() {
+    let options = WriterOptions::default();
+    let doc = r###"{"pandoc-api-version": [1, 23, 1, 2], "meta": {}, "blocks": [{"t": "Div", "c": [["", ["csl-entry"], []], [{"t": "Div", "c": [["w", ["c"], [["wrapper", "1"], ["data-k", "v"]]], [{"t": "Para", "c": [{"t": "Emph", "c": [{"t": "Str", "c": "e"}]}, {"t": "Str", "c": "t"}]}]]}]]}]}"###;
+    let expected = "<div class=\"csl-entry\" role=\"listitem\">\n<em id=\"w\" class=\"c\" data-k=\"v\">e</em>t\n</div>\n";
+    let warnings: &[&str] = &[];
+    check(doc, &options, Version::Html5, expected, warnings);
+}
+
+#[test]
 fn i_html_32_text_warnings_come_before_heading_warnings() {
     let options = WriterOptions::default();
     let doc = r###"{"pandoc-api-version": [1, 23, 1, 2], "meta": {}, "blocks": [{"t": "Header", "c": [1, ["", [], [["k", "v"], ["k", "w"]]], [{"t": "Span", "c": [["", [], [["r", "1"], ["r", "2"]]], [{"t": "Str", "c": "x"}]]}]]}]}"###;

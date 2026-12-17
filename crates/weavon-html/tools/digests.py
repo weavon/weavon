@@ -60,6 +60,10 @@ EMAIL_CASES = {
         [["k", "1"], ["k", "v\\w\r'>"], ["", "e"], ["a\nb'", "x"]]
     )]}],
     "number identifier": [{"t": "Para", "c": [email_link([s("m")], "m@x.org", ["c"], "1a", [["k", "1"]])]}],
+    # I-HTML-29: the script and the `noscript` element take the attributes of a wrapper div.
+    "in a wrapper div": [{"t": "Div", "c": [["w", ["c"], [["wrapper", "1"], ["data-k", "v"]]], [
+        {"t": "Plain", "c": [email_link([s("m")], "m@x.org"), email_link([s("x")], "x@y.z", ["e"])]}
+    ]]}],
 }
 
 

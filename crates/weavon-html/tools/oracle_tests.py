@@ -202,6 +202,10 @@ REVIEW = [
 Note = lambda *b: {"t": "Note", "c": list(b)}
 Code = lambda attr, text: {"t": "Code", "c": [attr, text]}
 DUP = lambda key: ["", [], [[key, "1"], [key, "2"]]]
+F = lambda kind, *content: {"t": kind, "c": list(content)}
+Math = lambda kind, tex: {"t": "Math", "c": [{"t": kind}, tex]}
+Cite = lambda key, *x: {"t": "Cite", "c": [[{"citationId": key, "citationPrefix": [], "citationSuffix": [], "citationMode": {"t": "NormalCitation"}, "citationNoteNum": 0, "citationHash": 0}], list(x)]}
+W = ["w", ["c"], [["wrapper", "1"], ["data-k", "v"]]]
 # Tests for the rows of `docs/ISSUES.md`. The name gives the row.
 ISSUES = [
     ("i_html_07_a_deep_heading_gets_a_long_number", [H(1, "", [S("a")]), H(200, "", [S("b")]), H(1, "", [S("c")]), H(150, "", [S("d")])], {"number_sections": True}, "html"),
@@ -219,6 +223,17 @@ ISSUES = [
     ("i_html_18_span_in_a_link_then_span", [Pa(Link(DUP("a"), [Span(DUP("b"), *X)], "u"), Span(DUP("c"), *X))], {}, "html"),
     ("i_html_18_image_then_span", [Pa(Img(DUP("a"), X), Span(DUP("b"), *X))], {}, "html"),
     ("i_html_18_note_then_span", [Pa(Note(Pa(Span(DUP("a"), *X))), Span(DUP("b"), *X))], {}, "html"),
+    ("i_html_29_wrapper_attributes_on_formatting", [Div(W, PL(F("Emph", S("e")), SP, F("Strong", S("s")), F("Underline", S("u")), F("Strikeout", S("d")), {"t": "SoftBreak"}, F("Superscript", S("p")), F("Subscript", S("b")), F("SmallCaps", S("c")), S("t"), {"t": "LineBreak"}, {"t": "RawInline", "c": ["html", "<b>"]}))], {}, "html"),
+    ("i_html_29_wrapper_attributes_on_code_and_math", [Div(W, PL(Code(["", ["x"], [["k", "1"], ["k", "2"]]], "c"), Code(["", ["variable"], []], "v"), Code(["", ["python"], []], "a = 1"), Math("InlineMath", "x"), Math("DisplayMath", "y")))], {}, "html"),
+    ("i_html_29_wrapper_attributes_on_links_notes_and_media", [Div(W, PL(Link(["", [], [["k", "1"]]], [S("l")], "u"), Img(A, [S("i")]), Img(["", [], [["k", "1"]]], [S("v")], "v.mp4"), Note(Pa(F("Emph", S("n"))))))], {}, "html"),
+    ("i_html_29_wrapper_attributes_on_spans_and_quotes", [Div(W, PL(Span(["", ["mark"], []], S("m")), Span(["", ["csl-no-emph"], []], S("y")), Span(["s", [], [["k", "1"]]], S("z")), Cite("k", S("c")), F("Quoted", {"t": "DoubleQuote"}, [F("Emph", S("q")), S("x"), F("Quoted", {"t": "SingleQuote"}, [F("Strong", S("r"))])])))], {}, "html"),
+    ("i_html_29_wrapper_attributes_on_q_tags_and_references", [Div(W, PL(F("Quoted", {"t": "DoubleQuote"}, [F("Emph", S("q"))]), Link(["", ["k"], []], [S("me@x.org")], "mailto:me@x.org")))], {"q_tags": True, "email": "references"}, "html"),
+    ("i_html_29_wrapper_attributes_on_mathjax", [Div(W, PL(Math("InlineMath", "x")))], {"math": "mathjax"}, "html"),
+    ("i_html_29_wrapper_attributes_on_katex", [Div(W, PL(Math("DisplayMath", "x")))], {"math": "katex"}, "html"),
+    ("i_html_29_wrapper_attributes_on_webtex", [Div(W, PL(Math("InlineMath", "x")))], {"math": "webtex"}, "html"),
+    ("i_html_29_wrapper_attributes_on_gladtex", [Div(W, PL(Math("InlineMath", "x")))], {"math": "gladtex"}, "html"),
+    ("i_html_29_wrapper_attributes_on_formatting_html4", [Div(W, PL(F("Emph", S("e")), Span(["", [], [["k", "1"]]], S("s")), {"t": "LineBreak"}))], {}, "html4"),
+    ("i_html_29_wrapper_attributes_on_a_csl_entry_paragraph", [Div(["", ["csl-entry"], []], Div(W, Pa(F("Emph", S("e")), S("t"))))], {}, "html"),
     ("i_html_32_text_warnings_come_before_heading_warnings", [H(1, "", [Span(DUP("r"), *X)], kv=[["k", "v"], ["k", "w"]])], {}, "html"),
     ("i_html_32_text_warnings_come_before_heading_warnings_html4", [H(1, "", [Span(DUP("r"), *X)], kv=[["k", "v"], ["k", "w"]])], {}, "html4"),
     ("i_html_32_text_warnings_come_before_section_warnings", [H(2, "h", [Span(DUP("r"), *X)], kv=[["k", "v"], ["k", "w"]]), Pa(Span(DUP("p"), *X))], {"section_divs": True, "number_sections": True}, "html"),
