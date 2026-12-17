@@ -361,10 +361,10 @@ class WorkflowAuditTests(GateTestCase):
             root = Path(tmp)
             self._seed_workflows(root)
             ci = root / ".github/workflows/ci.yml"
-            ci.write_text(ci.read_text(encoding="utf-8").replace("Install LuaJIT and Vim for the editor plugin tests", "Install LuaJIT"), encoding="utf-8")
+            ci.write_text(ci.read_text(encoding="utf-8").replace("Install LuaJIT, Vim and Poppler for the editor and PDF tests", "Install LuaJIT"), encoding="utf-8")
             stale = gate.workflow_audit.stale_non_check_steps(root)
             self.assertEqual(len(stale), 1, stale)
-            self.assertIn("'Install LuaJIT and Vim for the editor plugin tests': NON_CHECK_STEPS names a step that does not exist", stale[0])
+            self.assertIn("'Install LuaJIT, Vim and Poppler for the editor and PDF tests': NON_CHECK_STEPS names a step that does not exist", stale[0])
             self.assertFails(gate.check_workflow_gate_audit(gate.GateContext(root=root, profile="ci")))
 
     def test_each_non_check_step_has_a_reason(self) -> None:
@@ -2331,6 +2331,51 @@ class RepositoryPlantedFaultTests(GateTestCase):
             reason = self.assertFails(gate.check_tool_tests(gate.GateContext(root=root, profile="ci", log_path=root / "log")))
         self.assertIn("crates/demo/tools", reason)
         self.assertIn("crates/other/tools/tests", reason)
+
+    @planted_fault("tool-tests")
+    def test_planted_fault_failing_nested_tool_test(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="weavon-tools-") as tmp:
+            root = Path(tmp)
+            for rel in ("tools/evals/shield", "crates/demo/tools/deep/er"):
+                (root / rel).mkdir(parents=True)
+                (root / rel / "test_nested.py").write_text(
+                    "import unittest\nclass T(unittest.TestCase):\n    def test_planted(self):\n        self.fail('planted')\n",
+                    encoding="utf-8",
+                )
+            reason = self.assertFails(gate.check_tool_tests(gate.GateContext(root=root, profile="ci", log_path=root / "log")))
+        self.assertIn("tools/evals/shield", reason)
+        self.assertIn("crates/demo/tools/deep/er", reason)
+
+    def test_each_tool_test_runs_one_time(self) -> None:
+        counting = (
+            "import pathlib, unittest\n"
+            "class T(unittest.TestCase):\n"
+            "    def test_count(self):\n"
+            "        with open(pathlib.Path(__file__).resolve().parents[{up}] / 'runs.log', 'a') as log:\n"
+            "            log.write(__file__ + '\\n')\n"
+        )
+        with tempfile.TemporaryDirectory(prefix="weavon-tools-") as tmp:
+            root = Path(tmp)
+            tests = {"tools/bench/test_top.py": 2, "tools/bench/omnidoc/test_package.py": 3, "tools/bench/ocr/test_plain.py": 3}
+            (root / "tools/bench/omnidoc").mkdir(parents=True)
+            (root / "tools/bench/ocr").mkdir()
+            (root / "tools/bench/omnidoc/__init__.py").write_text("", encoding="utf-8")
+            for rel, up in tests.items():
+                (root / rel).write_text(counting.format(up=up), encoding="utf-8")
+            self.assertPasses(gate.check_tool_tests(gate.GateContext(root=root, profile="ci", log_path=root / "log")))
+            runs = sorted(Path(line).resolve().relative_to(root.resolve()).as_posix() for line in (root / "runs.log").read_text(encoding="utf-8").splitlines())
+        self.assertEqual(runs, sorted(tests))
+
+    def test_tool_tests_skip_caches_and_hidden_folders(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="weavon-tools-") as tmp:
+            root = Path(tmp)
+            for rel in ("tools/demo/__pycache__", "tools/.venv/lib", "tools/demo/node_modules/pkg", "tools/measure"):
+                (root / rel).mkdir(parents=True, exist_ok=True)
+                (root / rel / "test_skipped.py").write_text(
+                    "import unittest\nclass T(unittest.TestCase):\n    def test_planted(self):\n        self.fail('planted')\n",
+                    encoding="utf-8",
+                )
+            self.assertPasses(gate.check_tool_tests(gate.GateContext(root=root, profile="ci", log_path=root / "log")))
 
 
 @unittest.skipIf(os.name == "nt", "the probe is for POSIX temporary folders")
