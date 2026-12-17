@@ -94,6 +94,8 @@ first.
 
 | Path | Purpose |
 | --- | --- |
+| [`docker/`](../docker/sandbox/README.md) | Agent sandbox and GitHub Actions runner Dockerfiles |
+| [`devcontainer-feature/`](../devcontainer-feature/weavon/README.md) | Install Weavon in a Linux development container |
 | [`packaging/mcp/`](../packaging/mcp/README.md) | MCP Registry and Docker MCP Catalog manifests |
 | [`skills/`](../skills/weavon/SKILL.md) | How an agent uses the CLI and MCP tools |
 | [`packaging/homebrew/weavon.rb`](../packaging/homebrew/weavon.rb) | Homebrew formula for the `weavon/homebrew-tap` repository, with macOS and Linux archives for Arm and Intel |
