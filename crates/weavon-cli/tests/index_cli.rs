@@ -64,7 +64,7 @@ fn compat_mode_reads_each_command_word_as_an_input_file() {
     let work = Work::new();
     for word in ["index", "grep", "read"] {
         work.put(word, format!("The {word} file."));
-        let output = work.run(&["--compat=pandoc-3.14", word]);
+        let output = work.run(&["--compat=pandoc-3.14", "--eol=lf", word]);
         assert_eq!(
             String::from_utf8(output.stdout).unwrap(),
             format!("<p>The {word} file.</p>\n")
@@ -405,13 +405,13 @@ mod with_index {
         let mut broken = Vec::new();
         for (name, bytes) in vault.iter().filter(|(name, _)| name.ends_with(".html")) {
             let text = String::from_utf8_lossy(bytes);
-            let base = Path::new(name).parent().unwrap();
+            let base = name.rsplit_once('/').map_or("", |(dir, _)| dir);
             for attribute in ["href=\"", "src=\""] {
                 for rest in text.split(attribute).skip(1) {
                     let link = rest.split_once('"').unwrap().0;
-                    let target = base.join(link.split('#').next().unwrap());
+                    let target = link.split('#').next().unwrap();
                     let mut parts: Vec<&str> = Vec::new();
-                    for part in target.to_str().unwrap().split('/') {
+                    for part in base.split('/').chain(target.split('/')) {
                         match part {
                             ".." => {
                                 parts.pop();
