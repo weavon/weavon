@@ -35,7 +35,8 @@
 //! a document of any length one page at a time. [`understand_pages`] reads
 //! an iterator of pages and assembles one [`Pandoc`] document. Both check
 //! the cancel token and the deadline of the [`Context`] at each page and in
-//! each heavy loop.
+//! each heavy loop. [`NdjsonWriter`] writes each analysed page as records
+//! with the source of each block on the page, one record at a time.
 //!
 //! ```
 //! use weavon_ast::{Block, Inline};
@@ -67,6 +68,7 @@ mod inlines;
 mod layout;
 mod lists;
 mod margins;
+mod ndjson;
 mod runs;
 mod segments;
 mod sums;
@@ -86,6 +88,7 @@ use crate::margins::{Band, MarginLine};
 use crate::runs::TextRun;
 use crate::tables::CellBudget;
 
+pub use crate::ndjson::NdjsonWriter;
 pub use crate::sums::{Amount, SumAxis, SumCheck};
 
 const FALLBACK_BODY_SIZE: f32 = 10.0;
