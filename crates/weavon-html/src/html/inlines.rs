@@ -468,17 +468,30 @@ impl Html<'_> {
     ) -> Result<()> {
         let (local, domain) = address.split_once('@').unwrap_or((address, ""));
         let address_text = format!("{local} at {}", domain.replace('.', " dot "));
-        let attrs = self.attrs(attr);
-        let mut attributes = String::new();
-        let mut class_suffix = String::new();
-        for (key, value) in attrs {
-            let value = escape_attribute(&value, false);
-            if key == "class" {
-                class_suffix = format!(" {value}");
-            } else {
-                attributes.push_str(&format!(" {key}=\"{value}\""));
-            }
-        }
+        // Pandoc writes the attributes in the script as they are. A name gets
+        // no `data-` prefix, a duplicate key stays, and a class gets no escape.
+        let class_suffix: String = attr
+            .classes
+            .iter()
+            .map(|class| format!(" {class}"))
+            .collect();
+        let id = (!attr.id.is_empty()).then(|| self.prefixed(&attr.id));
+        let pairs = attr
+            .attributes
+            .iter()
+            .map(|(key, value)| (key.as_str(), value.as_str()));
+        let attributes: String = id
+            .iter()
+            .map(|id| ("id", id.as_str()))
+            .chain(pairs)
+            .map(|(key, value)| {
+                let value = escape_attribute(value, false)
+                    .replace('\\', "&#92;")
+                    .replace('\n', "&#10;")
+                    .replace('\r', "&#13;");
+                format!(" {key}=\"{value}\"")
+            })
+            .collect();
         let js_escape = |text: &str| {
             text.replace('\\', "\\\\")
                 .replace('\'', "\\'")
@@ -507,10 +520,8 @@ impl Html<'_> {
         let javascript_method = "write";
         let script = format!(
             "\n<!--\n{definitions}e=n+a+h;\n\
-             {javascript_object}.{javascript_method}('<a h'+'ref'+'=\"ma'+'ilto'+':'+e+'\" clas'+'s=\"em' + 'ail{}\"{}>{body}<\\/'+'a'+'>');\n\
+             {javascript_object}.{javascript_method}('<a h'+'ref'+'=\"ma'+'ilto'+':'+e+'\" clas'+'s=\"em' + 'ail{class_suffix}\"{attributes}>{body}<\\/'+'a'+'>');\n\
              // -->\n</script><noscript>{fallback}</noscript>",
-            js_escape(&class_suffix),
-            js_escape(&attributes),
         );
         let attribute = "type=\"text/javascript\">";
         let continuation = script.lines().next_back().map_or(0, str::len);
