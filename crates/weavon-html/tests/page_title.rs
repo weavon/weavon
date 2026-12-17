@@ -15,8 +15,8 @@ use weavon_templates::{Template, Val};
 
 const PROBE: &str = "[$pagetitle$]";
 
-/// Writes a document of one paragraph, or of `blocks`, with the metadata
-/// `meta` (JSON) and returns the output and the log.
+/// Writes a document of one paragraph with the metadata `meta` (JSON) and
+/// returns the output and the log.
 fn write(
     format: &str,
     template: Option<&str>,
