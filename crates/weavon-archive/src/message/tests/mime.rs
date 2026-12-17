@@ -4,7 +4,8 @@ use weavon_core::byte_source::{ByteSource, SliceSource};
 
 use super::{crlf, parse, parse_bytes};
 use crate::message::{
-    Disposition, Message, MessageError, MessageLimits, MessageWarning, Part, TransferEncoding,
+    AttachmentBodies, Disposition, Message, MessageError, MessageLimits, MessageWarning, Part,
+    TransferEncoding,
 };
 
 fn encoded(encoding: &str, body: &str) -> Message {
@@ -179,6 +180,159 @@ fn multipart_mixed_gives_a_base64_attachment() {
     assert_eq!(pdf.transfer_encoding, TransferEncoding::Base64);
     assert_eq!(pdf.body, b"%PDF-1.4\n");
     assert_eq!(message.text_body().unwrap().text(), "See the file.");
+}
+
+#[test]
+fn skipped_attachment_bodies_keep_their_names_types_lengths_and_warnings() {
+    let text = crlf(
+        "Content-Type: multipart/mixed; boundary=mix\n\n--mix\nContent-Transfer-Encoding: quoted-printable\n\nSee the =\nfiles.\n\
+         --mix\nContent-Type: application/pdf\nContent-Disposition: attachment; filename=\"report.pdf\"\nContent-Transfer-Encoding: base64\n\nJVBERi0x\nLjQK!\n\
+         --mix\nContent-Type: text/csv; name=\"a.csv\"\nContent-Transfer-Encoding: quoted-printable\n\nq,t=\n\nQ3,12=3D\n\
+         --mix\nContent-Type: image/png\nContent-Disposition: inline; filename=\"logo.png\"\nContent-Transfer-Encoding: base64\n\niVBORw==\n\
+         --mix\nContent-Type: message/rfc822\nContent-Disposition: attachment\n\nSubject: Inner\n\nhello\n\
+         --mix--\n",
+    );
+    let limits = MessageLimits::default();
+    let kept = Message::parse(text.as_bytes(), limits).unwrap();
+    let skipped = Message::parse_with(text.as_bytes(), limits, AttachmentBodies::Skip).unwrap();
+    let from_source = Message::parse_source_with(
+        &SliceSource(text.as_bytes()),
+        limits,
+        AttachmentBodies::Skip,
+    )
+    .unwrap();
+    assert_eq!(from_source, skipped);
+    assert_eq!(skipped.warnings(), kept.warnings());
+    assert_eq!(
+        skipped.warnings(),
+        [MessageWarning::MalformedBase64 { path: "1.2".into() }]
+    );
+    let lengths: Vec<(&str, usize, usize)> = skipped
+        .parts()
+        .iter()
+        .map(|part| (part.path.as_str(), part.body.len(), part.body_len))
+        .collect();
+    assert_eq!(
+        lengths,
+        [
+            ("1", 0, 0),
+            ("1.1", 14, 14),
+            ("1.2", 0, 9),
+            ("1.3", 0, 11),
+            ("1.4", 4, 4),
+            ("1.5", 23, 23),
+        ]
+    );
+    for (skipped, kept) in skipped.parts().iter().zip(kept.parts()) {
+        assert_eq!(skipped.body_len, kept.body.len(), "{}", kept.path);
+        let mut without_body = kept.clone();
+        without_body.body = skipped.body.clone();
+        assert_eq!(*skipped, without_body);
+    }
+    assert_eq!(kept.parts()[2].body, b"%PDF-1.4\n");
+    assert_eq!(skipped.text_body().unwrap().text(), "See the files.");
+    let inner = skipped.parts()[5].nested_message.as_deref().unwrap();
+    assert_eq!(inner.subject(), Some("Inner"));
+}
+
+#[test]
+fn a_skipped_base64_attachment_has_the_length_and_warnings_of_the_decoded_one() {
+    let mut bodies = vec![String::new()];
+    let mut last = bodies.clone();
+    for _ in 0..7 {
+        last = last
+            .iter()
+            .flat_map(|body| ['A', '=', ' ', '!'].map(|c| format!("{body}{c}")))
+            .collect();
+        bodies.extend_from_slice(&last);
+    }
+    for body in bodies {
+        let text = format!(
+            "Content-Disposition: attachment\r\nContent-Transfer-Encoding: base64\r\n\r\n{body}"
+        );
+        let parse = |bodies| {
+            Message::parse_with(text.as_bytes(), MessageLimits::default(), bodies).unwrap()
+        };
+        let (kept, skipped) = (parse(AttachmentBodies::Keep), parse(AttachmentBodies::Skip));
+        assert_eq!(skipped.root().body_len, kept.root().body.len(), "{body:?}");
+        assert_eq!(skipped.warnings(), kept.warnings(), "{body:?}");
+    }
+}
+
+#[test]
+fn a_long_skipped_base64_attachment_has_the_length_and_warnings_of_the_decoded_one() {
+    let line =
+        b"QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVphYmNkZWZnaGlqa2xtbm9wcXJzdHV2d3h5ejAxMjM0NTY3ODkrLw";
+    let mut bodies = Vec::new();
+    for at in 0..line.len() {
+        for byte in 0..=u8::MAX {
+            let mut body = line.to_vec();
+            body[at] = byte;
+            bodies.push(body);
+        }
+    }
+    let groups: [&[u8]; 5] = [b"QUJDREVG", b"QQ==", b"QUI=", b"=", b"\r\n"];
+    let mut last = vec![Vec::new()];
+    for _ in 0..5 {
+        last = last
+            .iter()
+            .flat_map(|body| groups.map(|group| [body.as_slice(), group].concat()))
+            .collect();
+        bodies.extend_from_slice(&last);
+    }
+    for body in bodies {
+        let text = [
+            b"Content-Disposition: attachment\r\nContent-Transfer-Encoding: base64\r\n\r\n"
+                .as_slice(),
+            &body,
+        ]
+        .concat();
+        let parse = |bodies| Message::parse_with(&text, MessageLimits::default(), bodies).unwrap();
+        let (kept, skipped) = (parse(AttachmentBodies::Keep), parse(AttachmentBodies::Skip));
+        let body = String::from_utf8_lossy(&body);
+        assert_eq!(skipped.root().body_len, kept.root().body.len(), "{body:?}");
+        assert_eq!(skipped.warnings(), kept.warnings(), "{body:?}");
+    }
+}
+
+#[test]
+fn a_delimiter_after_a_body_of_any_length_and_bytes_ends_the_part() {
+    for len in 0..=17 {
+        for byte in [0x00, b'\t', b'\n', 0x0B, b'\r', b'-', 0x80, 0x8A, u8::MAX] {
+            let body = vec![byte; len];
+            let text = [
+                b"Content-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\n\r\n".as_slice(),
+                &body,
+                b"\r\n--b\r\n\r\nend\r\n--b--\r\n",
+            ]
+            .concat();
+            let message = parse_bytes(&text);
+            assert_eq!(message.parts()[1].body, body, "{len} x {byte:#04x}");
+            assert_eq!(message.parts()[2].body, b"end", "{len} x {byte:#04x}");
+        }
+    }
+}
+
+#[test]
+fn a_skipped_attachment_counts_toward_the_limits() {
+    let text = crlf(
+        "Content-Type: multipart/mixed; boundary=mix\n\n--mix\n\nhi\n\
+         --mix\nContent-Disposition: attachment; filename=\"a.bin\"\nContent-Transfer-Encoding: base64\n\nAAAAAAAA\n\
+         --mix--\n",
+    );
+    let limits = MessageLimits {
+        max_part_bytes: 5,
+        ..MessageLimits::default()
+    };
+    for bodies in [AttachmentBodies::Keep, AttachmentBodies::Skip] {
+        assert_eq!(
+            Message::parse_with(text.as_bytes(), limits, bodies),
+            Err(MessageError::PartTooLarge {
+                path: "1.2".into(),
+                limit: 5
+            })
+        );
+    }
 }
 
 #[test]

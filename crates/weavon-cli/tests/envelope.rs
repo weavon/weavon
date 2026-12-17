@@ -7,8 +7,9 @@
     reason = "a failed program start or file read stops the test"
 )]
 
+mod child_stdin;
+
 use std::fs;
-use std::io::Write as _;
 use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -66,7 +67,7 @@ impl Work {
             .stderr(Stdio::piped())
             .spawn()
             .unwrap();
-        child.stdin.take().unwrap().write_all(stdin).unwrap();
+        child_stdin::write(child.stdin.take().unwrap(), stdin);
         child.wait_with_output().unwrap()
     }
 
@@ -406,7 +407,7 @@ fn help_names_envelope_and_the_moved_help_texts_stay() {
         assert!(work.stdout(args).contains("--envelope"), "{args:?}");
     }
     let check = work.stdout(&["check", "--help"]);
-    assert!(check.starts_with("weavon check - check a document for missing glyphs"));
+    assert!(check.starts_with("weavon check - check a document for lint rules"));
     assert!(check.ends_with("  -h, --help                 Show this help message\n"));
     let trust = work.stdout(&["trust", "--help"]);
     assert!(trust.starts_with("Usage: weavon trust [FILE]\n"));
