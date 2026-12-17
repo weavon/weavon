@@ -651,6 +651,45 @@ mod tests {
     }
 
     #[test]
+    fn section_links_find_the_heading_with_the_same_text() -> Result<()> {
+        let input = Sources::from_text(
+            "=pod\n\nL</Setup?> and L<text|/\"Setup!\">\n\n=head1 Setup!\n\n=head1 Setup?\n",
+        );
+        let links = |doc: &Pandoc| -> Vec<(String, usize)> {
+            let Some(Block::Para(inlines)) = doc.blocks.first() else {
+                panic!("Missing the paragraph with the links");
+            };
+            inlines
+                .iter()
+                .filter_map(|inline| match inline {
+                    Inline::Link(link) => Some((link.2.url.to_string(), link.0.attributes.len())),
+                    _ => None,
+                })
+                .collect()
+        };
+        let mut context = Context::pure();
+        context.set_compat_mode(weavon_core::CompatMode::Native);
+        let doc = read(&input, &ReaderOptions::default(), &mut context)?;
+        let [_, Block::Header(first), Block::Header(second)] = doc.blocks.as_slice() else {
+            panic!("Expected a paragraph followed by two headings");
+        };
+        assert_eq!(
+            (first.1.id.as_str(), second.1.id.as_str()),
+            ("setup", "setup-1")
+        );
+        assert_eq!(
+            links(&doc),
+            [("#setup-1".to_owned(), 0), ("#setup".to_owned(), 0)]
+        );
+        let doc = read(&input, &ReaderOptions::default(), &mut Context::pure())?;
+        assert_eq!(
+            links(&doc),
+            [("#setup".to_owned(), 0), ("#setup".to_owned(), 0)]
+        );
+        Ok(())
+    }
+
+    #[test]
     fn keeps_nested_codes_and_literal_angles() {
         let doc = pod("=pod\n\nB<< I<word> and <x> >>", 2).unwrap();
         assert_eq!(
