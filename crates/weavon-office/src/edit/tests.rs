@@ -6,6 +6,7 @@ use weavon_core::locator::{BlockNo, Locator, PageNo, Part};
 use super::{EditOptions, EditOutcome};
 
 mod diagnostics;
+mod formulas;
 mod pptx;
 mod sheets;
 mod slides;

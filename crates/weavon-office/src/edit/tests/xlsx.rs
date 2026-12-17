@@ -77,7 +77,7 @@ pub(super) fn insert(sheet: &str, at: u32, count: u32) -> XlsxEdit {
     }
 }
 
-fn delete(sheet: &str, at: u32, count: u32) -> XlsxEdit {
+pub(super) fn delete(sheet: &str, at: u32, count: u32) -> XlsxEdit {
     let (at, count) = rows(at, count);
     XlsxEdit::DeleteRows {
         sheet: sheet.to_owned(),
