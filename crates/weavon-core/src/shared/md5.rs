@@ -2,7 +2,6 @@
 //! PDF identifier, and the PDF reader for the keys of the RC4 and AES-128
 //! encryption of ISO 32000-1, 7.6.3.
 
-/// The shift amounts of the four steps that repeat in each round.
 const SHIFTS: [[u8; 4]; 4] = [
     [7, 12, 17, 22],
     [5, 9, 14, 20],

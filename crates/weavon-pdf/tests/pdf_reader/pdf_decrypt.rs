@@ -196,6 +196,32 @@ fn pdf_decrypt_keeps_the_contents_of_a_signature_clear() {
 }
 
 #[test]
+fn pdf_decrypt_reads_strings_in_a_stream_dictionary() {
+    let source = fixture("owner-only-rc4-128.pdf");
+    let object_6_title = between(&source, "/Title <", ">");
+    let encrypt = between(&source, "<< /Filter /Standard", "\nendobj");
+    let id = between(&source, "/ID [", "] >>");
+    let pdf = classic_pdf(
+        &[
+            b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+            b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+            b"<< /Type /Page /Parent 2 0 R /Contents 6 0 R >>".to_vec(),
+            encrypt.into_bytes(),
+            b"null".to_vec(),
+            stream(&format!("/Names [<< {object_6_title}> >>]"), b""),
+        ],
+        &format!("/Root 1 0 R /Encrypt 4 0 R {id}]"),
+    );
+    let copy = copy_pdf_page(&pdf, 1, &Context::pure()).expect("copy the page");
+    let text = String::from_utf8_lossy(&copy);
+    let title = b"Owner only"
+        .iter()
+        .map(|b| format!("{b:02X}"))
+        .collect::<String>();
+    assert!(text.contains(&format!("/Title <{title}>")), "{text}");
+}
+
+#[test]
 fn pdf_decrypt_refuses_stream_data_over_the_limit_before_it_decrypts_it() {
     let pdf = owner_only_aes(
         "/Contents 4 0 R",

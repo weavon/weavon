@@ -51,12 +51,8 @@ impl Rc4 {
     }
 }
 
-/// A decryption in parts. Each call to `apply` continues where the last
-/// call stopped.
 pub(super) enum Decryption {
     Rc4(Rc4),
-    /// AES-128 in CBC mode, with the last cipher block. Each part is whole
-    /// blocks.
     Aes(Aes, [u8; 16]),
 }
 
@@ -128,27 +124,25 @@ pub(super) struct Aes {
 
 impl Aes {
     pub(super) fn new(key: &[u8; 16]) -> Self {
-        let mut words = [[0u8; 4]; 44];
-        for (word, bytes) in words.iter_mut().zip(key.as_chunks::<4>().0) {
-            *word = *bytes;
-        }
+        let mut round_keys = [[0u8; 16]; 11];
+        let mut previous = *key;
+        round_keys[0] = previous;
         let mut round_constant = 1u8;
-        for index in 4..44 {
-            let mut word = words[index - 1];
-            if index % 4 == 0 {
-                word.rotate_left(1);
-                word = word.map(|byte| SBOX[usize::from(byte)]);
-                word[0] ^= round_constant;
-                round_constant = xtime(round_constant);
+        for round in &mut round_keys[1..] {
+            let mut word = [previous[13], previous[14], previous[15], previous[12]];
+            for byte in &mut word {
+                *byte = SBOX[usize::from(*byte)];
             }
-            for (byte, earlier) in word.iter_mut().zip(words[index - 4]) {
-                *byte ^= earlier;
+            word[0] ^= round_constant;
+            round_constant = xtime(round_constant);
+            for column in previous.as_chunks_mut::<4>().0 {
+                for i in 0..4 {
+                    column[i] ^= word[i];
+                }
+                word = *column;
             }
-            words[index] = word;
+            *round = previous;
         }
-        let round_keys = std::array::from_fn(|round| {
-            std::array::from_fn(|byte| words[4 * round + byte / 4][byte % 4])
-        });
         let mut inverse_sbox = [0u8; 256];
         for (index, &byte) in SBOX.iter().enumerate() {
             inverse_sbox[usize::from(byte)] = index as u8;

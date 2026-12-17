@@ -12,7 +12,7 @@ use weavon_core::{Context, Password};
 
 use self::crypto::{Aes, Decryption, Rc4};
 use super::encoding::pdf_doc;
-use super::parser::{Dict, Object, Stream, parse_error};
+use super::parser::{Dict, Object, parse_error};
 use crate::{BoxError, PdfResult as Result};
 
 /// The padding of a password of revisions 2 to 4 (ISO 32000-1, 7.6.3.3,
@@ -38,6 +38,7 @@ pub(crate) enum Cipher {
 
 /// The bytes that a cipher decrypts between two checks of the deadline.
 const CHUNK: usize = 1 << 16;
+const _: () = assert!(CHUNK.is_multiple_of(16));
 
 impl Cipher {
     /// Returns `None` for AES data with a length or a padding that is not
@@ -217,17 +218,17 @@ impl Decryptor {
     /// dictionary stays as it is.
     pub(crate) fn object(
         &self,
-        object: Object,
+        object: &mut Object,
         id: u32,
         generation: u16,
         context: &Context,
-    ) -> Result<Object> {
-        match self.cipher(self.strings, id, generation) {
-            Some(cipher) if Some(id) != self.encrypt_object => {
-                decrypt_strings(&object, &cipher, id, context)
-            }
-            _ => Ok(object),
+    ) -> Result<()> {
+        if self.encrypt_object != Some(id)
+            && let Some(cipher) = self.cipher(self.strings, id, generation)
+        {
+            decrypt_strings(object, &cipher, id, context)?;
         }
+        Ok(())
     }
 
     /// Returns the cipher of the data of stream `id` from its `/Type` and
@@ -260,7 +261,6 @@ impl Decryptor {
         };
         let id = &id.to_le_bytes()[..3];
         let hash = md5_parts(&[&self.key, id, &generation.to_le_bytes(), salt]);
-        // Version 4 uses the full hash as the AES-128 key.
         Some(match method {
             Method::Aes => Cipher::Aes(hash),
             _ => Cipher::Rc4(hash[..(self.key.len() + 5).min(16)].to_vec()),
@@ -268,43 +268,34 @@ impl Decryptor {
     }
 }
 
-fn decrypt_strings(object: &Object, cipher: &Cipher, id: u32, context: &Context) -> Result<Object> {
-    Ok(match object {
-        Object::Str(bytes) => match cipher.decrypt(bytes, context)? {
-            Some(plain) => Object::Str(plain.into()),
-            None => return Err(object_error(id, "an encrypted string that is not valid")),
-        },
-        Object::Array(items) => {
-            let mut out = Vec::with_capacity(items.len());
-            for item in items.iter() {
-                out.push(decrypt_strings(item, cipher, id, context)?);
-            }
-            Object::Array(out.into())
+fn decrypt_strings(object: &mut Object, cipher: &Cipher, id: u32, context: &Context) -> Result<()> {
+    let shared = || object_error(id, "shared data before decryption");
+    match object {
+        Object::Str(bytes) => {
+            let plain = cipher
+                .decrypt(bytes, context)?
+                .ok_or_else(|| object_error(id, "an encrypted string that is not valid"))?;
+            *bytes = plain.into();
         }
-        Object::Dict(dict) => Object::Dict(Rc::new(dict_strings(dict, cipher, id, context)?)),
-        Object::Stream(stream) => Object::Stream(Rc::new(Stream {
-            dict: Rc::new(dict_strings(&stream.dict, cipher, id, context)?),
-            data: stream.data.clone(),
-            crypt: stream.crypt,
-        })),
-        other => other.clone(),
-    })
-}
-
-/// Decrypts the strings of a dictionary. The `/Contents` of a signature
-/// dictionary is not encrypted (ISO 32000-2, 7.6.2).
-fn dict_strings(dict: &Dict, cipher: &Cipher, id: u32, context: &Context) -> Result<Dict> {
-    let signature = dict.get("ByteRange").is_some()
-        || dict.get("Type").and_then(Object::as_name) == Some("Sig");
-    let mut out = Dict::new();
-    for (key, value) in dict {
-        let value = match key.as_str() {
-            "Contents" if signature => value.clone(),
-            _ => decrypt_strings(value, cipher, id, context)?,
-        };
-        out.insert(key.clone(), value);
+        Object::Array(items) => {
+            for item in Rc::get_mut(items).ok_or_else(shared)? {
+                decrypt_strings(item, cipher, id, context)?;
+            }
+        }
+        Object::Dict(dict) => {
+            let dict = Rc::get_mut(dict).ok_or_else(shared)?;
+            // ISO 32000-2, 7.6.2 excludes the signature value from encryption.
+            let signature = dict.contains_key("ByteRange")
+                || dict.get("Type").and_then(Object::as_name) == Some("Sig");
+            for (key, value) in dict.iter_mut() {
+                if !signature || key != "Contents" {
+                    decrypt_strings(value, cipher, id, context)?;
+                }
+            }
+        }
+        _ => {}
     }
-    Ok(out)
+    Ok(())
 }
 
 /// The values of the dictionary of revisions 2 to 4.

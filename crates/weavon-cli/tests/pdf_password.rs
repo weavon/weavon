@@ -65,6 +65,13 @@ fn password_opens_a_file_with_a_user_password() {
 }
 
 #[test]
+fn password_preserves_crlf_line_endings() {
+    let run = convert("rc4-128.pdf", &["--password=user128", "--eol=crlf"], &[]);
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    assert_eq!(run.stdout, "Weavon reads the RC4 128 bit text.\r\n");
+}
+
+#[test]
 fn password_env_reads_the_password_from_a_variable() {
     let env = [("WEAVON_TEST_PASSWORD", "user128")];
     let run = convert(

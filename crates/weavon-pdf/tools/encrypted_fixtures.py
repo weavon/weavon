@@ -177,11 +177,10 @@ def content(lines):
     return out + b" ET"
 
 
-def encrypt_dict(handler, version, length, permissions, method=None, encrypt_metadata=True, bits=None):
-    """Override /Length to test the fixed key lengths of revision 2 and version 4."""
+def encrypt_dict(handler, version, length, permissions, method=None, encrypt_metadata=True, stated_length_bits=None):
     out = b"<< /Filter /Standard /V %d /R %d /P %d" % (version, handler.revision, permissions)
     if version == 2 or version == 4:
-        out += b" /Length %d" % (bits or length * 8)
+        out += b" /Length %d" % (stated_length_bits or length * 8)
     if method:
         out += b" /CF << /StdCF << /CFM /" + method + b" /AuthEvent /DocOpen /Length 16 >> >>"
         out += b" /StmF /StdCF /StrF /StdCF"
@@ -194,7 +193,7 @@ def encrypt_dict(handler, version, length, permissions, method=None, encrypt_met
 FONT = b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>"
 
 
-def with_xref_table(handler, version, length, permissions, method, title, lines, rng, bits=None):
+def with_xref_table(handler, version, length, permissions, method, title, lines, rng, stated_length_bits=None):
     aes = method == b"AESV2"
     pdf = Builder(handler, aes, rng)
     pdf.dict(1, b"<< /Type /Catalog /Pages 2 0 R >>")
@@ -207,7 +206,7 @@ def with_xref_table(handler, version, length, permissions, method, title, lines,
     pdf.dict(4, FONT)
     pdf.stream(5, b"", content(lines))
     pdf.dict(6, b"<< /Title " + pdf.string(6, title.encode()) + b" /Producer " + pdf.string(6, b"Weavon fixture") + b" >>")
-    pdf.dict(7, encrypt_dict(handler, version, length, permissions, method, bits=bits))
+    pdf.dict(7, encrypt_dict(handler, version, length, permissions, method, stated_length_bits=stated_length_bits))
     ids = hexstring(FILE_ID) + hexstring(FILE_ID)
     return pdf.write(b"/Root 1 0 R /Info 6 0 R /Encrypt 7 0 R /ID [" + ids + b"]")
 
@@ -444,10 +443,10 @@ def build():
     files[name] = with_xref_table(handler, 2, 16, ALL, None, "PDFDoc password", lines(name), rng(name))
     name = "rc4-r2-length-128.pdf"
     handler = Legacy(2, 5, b"user-r2", b"owner-r2", ALL)
-    files[name] = with_xref_table(handler, 2, 5, ALL, None, "RC4 R2", lines(name), rng(name), bits=128)
+    files[name] = with_xref_table(handler, 2, 5, ALL, None, "RC4 R2", lines(name), rng(name), stated_length_bits=128)
     name = "aes-128-length-40.pdf"
     handler = Legacy(4, 16, b"aes-v4", b"owner-v4", ALL)
-    files[name] = with_xref_table(handler, 4, 16, ALL, b"AESV2", "AES V4", lines(name), rng(name), bits=40)
+    files[name] = with_xref_table(handler, 4, 16, ALL, b"AESV2", "AES V4", lines(name), rng(name), stated_length_bits=40)
     name = "aes-128.pdf"
     handler = Legacy(4, 16, b"aes128", b"owner-aes128", ALL, encrypt_metadata=False)
     files[name] = with_object_stream(handler, ALL, "AES 128", rng(name))

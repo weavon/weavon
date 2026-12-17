@@ -51,6 +51,10 @@ impl Dict {
         self.0.iter().map(|(k, v)| (k, v))
     }
 
+    pub(super) fn iter_mut(&mut self) -> impl Iterator<Item = (&str, &mut Object)> {
+        self.0.iter_mut().map(|(key, value)| (key.as_str(), value))
+    }
+
     pub(crate) fn values(&self) -> impl Iterator<Item = &Object> {
         self.0.iter().map(|(_, v)| v)
     }

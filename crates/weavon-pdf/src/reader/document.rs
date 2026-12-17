@@ -376,14 +376,6 @@ impl<'a> Document<'a> {
     }
 
     fn parse_indirect_at(&mut self, offset: usize, expect: Option<u32>) -> Result<Object> {
-        let (object, generation) = self.parse_plain_at(offset, expect)?;
-        match (&self.crypt, expect) {
-            (Some(crypt), Some(id)) => crypt.object(object, id, generation, self.context),
-            _ => Ok(object),
-        }
-    }
-
-    fn parse_plain_at(&mut self, offset: usize, expect: Option<u32>) -> Result<(Object, u16)> {
         if offset >= self.bytes.len() {
             return Err(parse_error("an object offset is outside the file"));
         }
@@ -414,9 +406,16 @@ impl<'a> Document<'a> {
             _ => (Err(parse_error("an object header is not valid")), 0),
         };
         self.charge_lexed(offset, parser.lexer.pos)?;
-        let object = object?;
+        let mut object = object?;
+        let crypt = match (&self.crypt, expect) {
+            (Some(crypt), Some(id)) => {
+                crypt.object(&mut object, id, generation, self.context)?;
+                Some((id, generation))
+            }
+            _ => None,
+        };
         let Object::Dict(dict) = object else {
-            return Ok((object, generation));
+            return Ok(object);
         };
         let mut position = parser.lexer.pos;
         while bytes
@@ -429,7 +428,7 @@ impl<'a> Document<'a> {
             .get(position..)
             .is_some_and(|s| s.starts_with(b"stream"))
         {
-            return Ok((Object::Dict(dict), generation));
+            return Ok(Object::Dict(dict));
         }
         position += 6;
         if bytes.get(position) == Some(&b'\r') {
@@ -478,14 +477,11 @@ impl<'a> Document<'a> {
                 end
             }
         };
-        let stream = Stream {
+        Ok(Object::Stream(Rc::new(Stream {
             dict,
             data: start..end,
-            crypt: expect
-                .filter(|_| self.crypt.is_some())
-                .map(|id| (id, generation)),
-        };
-        Ok((Object::Stream(Rc::new(stream)), generation))
+            crypt,
+        })))
     }
 
     fn object_stream(&mut self, id: u32) -> Result<Rc<ObjectStream>> {
