@@ -15,7 +15,7 @@ fn tagged(lang: &str, role: &str, class: &str) -> Pdf {
         .stream(5, "", b"/P <</MCID 0>> BDC BT /F 12 Tf 20 100 Td (First) Tj ET EMC")
         .stream(6, "", b"/P <</MCID 1>> BDC BT /F 12 Tf 20 100 Td (Second) Tj ET EMC")
         .object(7, "<</Type /Font /Subtype /Type1 /BaseFont /Helvetica>>")
-        .object(8, &format!("<</Type /StructTreeRoot /K 9 0 R /ParentTree 13 0 R /ParentTreeNextKey 10 /IDTree <</Names [(a) 10 0 R (b) 11 0 R]>> /RoleMap <</Para /{role}>> /ClassMap <</Style <</O /Layout /TextAlign /{class}>>>>>>"))
+        .object(8, &root(&format!("/Para /{role}"), class))
         .object(9, "<</Type /StructElem /S /Document /P 8 0 R /K [10 0 R 11 0 R]>>")
         .object(10, "<</Type /StructElem /P 9 0 R /S /Link /Pg 3 0 R /ID (a) /K [0 <</Type /OBJR /Obj 12 0 R>>]>>")
         .object(11, "<</Type /StructElem /P 9 0 R /S /Para /C [/Style 1] /A <</O /Table /Headers [(a)]>> /ID (b) /K <</Type /MCR /Pg 4 0 R /MCID 1>>>>")
@@ -23,6 +23,41 @@ fn tagged(lang: &str, role: &str, class: &str) -> Pdf {
         .object(13, "<</Kids [14 0 R]>>")
         .object(14, "<</Limits [3 9] /Nums [3 [null 11 0 R] 8 [10 0 R] 9 10 0 R]>>");
     pdf
+}
+
+fn root(roles: &str, class: &str) -> String {
+    format!(
+        "<</Type /StructTreeRoot /K 9 0 R /ParentTree 13 0 R /ParentTreeNextKey 10 /IDTree <</Names [(a) 10 0 R (b) 11 0 R]>> /RoleMap <<{roles}>> /ClassMap <</Style <</O /Layout /TextAlign /{class}>>>>>>"
+    )
+}
+
+fn merge(pdfs: [Pdf; 2]) -> Vec<u8> {
+    let sources = pdfs.map(|mut pdf| {
+        pdf.xref_table("/Root 1 0 R");
+        SliceSource(pdf.bytes)
+    });
+    let docs = sources
+        .each_ref()
+        .map(|source| CosDoc::open(source, no_repair()).unwrap());
+    let mut out = Vec::new();
+    merge_documents(&docs.each_ref(), &no_repair(), &mut out).unwrap();
+    out
+}
+
+fn catalog(doc: &CosDoc<'_>) -> Dict {
+    dict(doc, &Object::Ref(doc.root().unwrap()))
+}
+
+fn struct_root(doc: &CosDoc<'_>) -> Dict {
+    dict(doc, catalog(doc).get(b"StructTreeRoot").unwrap())
+}
+
+fn parts(doc: &CosDoc<'_>) -> Vec<Dict> {
+    let document = dict(doc, &children(&struct_root(doc))[0]);
+    children(&document)
+        .iter()
+        .map(|part| dict(doc, part))
+        .collect()
 }
 
 fn dict(doc: &CosDoc<'_>, value: &Object) -> Dict {
@@ -361,4 +396,30 @@ fn the_parent_tree_indexes_marked_content_in_a_form_stream() {
     let mcr = dict(&doc, &children(&owner)[0]);
     assert_eq!(mcr.get(b"Stm"), Some(stream));
     assert_eq!(mcr.get_ref(b"Pg"), Some(page.r));
+}
+
+#[test]
+fn a_later_role_map_keeps_the_roles_of_an_earlier_source() {
+    let mut a = tagged("en", "TD", "Start");
+    a.object(8, &root("/Para /Link", "Start"));
+    let mut b = tagged("fr", "TH", "End");
+    b.object(8, &root("/Para /Link /Link /Span", "End"));
+    let out = merge([a, b]);
+    let source = SliceSource(out);
+    let doc = CosDoc::open(&source, no_repair()).unwrap();
+    let roles = dict(&doc, struct_root(&doc).get(b"RoleMap").unwrap());
+    assert!(roles.get(b"Link").is_none());
+    let tags = |part: &Dict| {
+        children(part)
+            .iter()
+            .map(|tag| dict(&doc, tag).get_name(b"S").unwrap().clone())
+            .collect::<Vec<_>>()
+    };
+    let parts = parts(&doc);
+    let first = tags(&parts[0]);
+    let second = tags(&parts[1]);
+    assert_eq!(first[0].as_bytes(), b"Link");
+    assert!(roles.has_name(first[1].as_bytes(), b"Link"));
+    assert!(roles.has_name(second[0].as_bytes(), b"Span"));
+    assert_eq!(roles.get_name(second[1].as_bytes()), Some(&second[0]));
 }
