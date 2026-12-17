@@ -793,8 +793,11 @@ impl Html<'_> {
             }
         }
         let cell_attr = Attr::new(attr.id.clone(), attr.classes.clone(), pairs);
-        attrs.extend(self.attrs(&cell_attr));
+        // Pandoc computes the attributes of a cell after its content.
+        let (cell_attrs, later) = self.warn_later(|w| w.attrs(&cell_attr));
+        attrs.extend(cell_attrs);
         self.inline_element(name, &attrs, |w| w.blocks(content, depth))?;
+        self.report_later(later);
         Ok(())
     }
 }
