@@ -2065,7 +2065,7 @@
       "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
     },
     {
-      "path": "crates/weavon-latex/src/md5.rs",
+      "path": "crates/weavon-core/src/shared/md5.rs",
       "text": "/// The bytes after the last full block of 64 bytes.",
       "class": "not-a-fact",
       "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
@@ -5211,18 +5211,6 @@
     {
       "path": "tools/measure/metrics.toml",
       "text": "total = \"sum of fmt.write.F: pivot trees for each of the 76 writers other than pdf\"",
-      "class": "not-a-fact",
-      "reason": "site or measurement test assertion or fixture"
-    },
-    {
-      "path": "tools/measure/size_ledger.py",
-      "text": "\"\"\"Measures stripped size (and 16 KiB codesign on macOS) on a temp copy.\"\"\"",
-      "class": "not-a-fact",
-      "reason": "site or measurement test assertion or fixture"
-    },
-    {
-      "path": "tools/measure/size_ledger.py",
-      "text": "Measures the exact stripped binary size (with Apple Silicon 16 KiB ad-hoc",
       "class": "not-a-fact",
       "reason": "site or measurement test assertion or fixture"
     },

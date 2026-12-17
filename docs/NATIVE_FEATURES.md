@@ -394,6 +394,16 @@ weavon --print-config --profile pdf
 
 The `compat` key is rejected in `weavon.yaml` because Weavon chooses native or compatibility mode before reading configuration files. Use `--compat` or `WEAVON_COMPAT` instead.
 
+### A book from Markdown, CSV, and image files
+
+Give the chapters on the command line or in `chapters`, and give the outputs with `--target`. Weavon reads each chapter one time with the reader of its extension. Each target then writes from its own copy of the book.
+
+```sh
+weavon build --target pdf,docx,html,epub report.md sales.csv chart.svg
+```
+
+A chapter with the extension `.svg`, `.png`, `.jpg`, `.jpeg`, or `.gif` becomes one paragraph with the image, as `![chart](chart.svg)` does in a Markdown chapter. The text of the image is the file name without its extension. When `from` sets the reader of the chapters, that reader also reads an image chapter.
+
 ### Filters in a book with `targets`
 
 A book with `targets` runs `filters` and `lua-filters` once for each target, on its own copy of the assembled chapters. The filters run after the citations and the diagrams, and before the writer. `FORMAT` in a Lua filter, and the first argument of a JSON filter, is the format of the target, for example `html` or `epub`. A `pdf` target gives `latex`, as `weavon doc.md -o doc.pdf` does.
@@ -562,6 +572,27 @@ Weavon refuses these lists of outputs before it reads the input:
 
 On macOS and Windows, Weavon treats two names that differ only in case as one file. In native mode, Weavon also refuses a `--log` file that is an output file. Compat mode keeps the rule of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->. The last `-o` is the output.
 
+## The parts of the input for each output with `--map`
+
+Give `--map TRACK` before an `-o` to keep only that track of the input in that output. Give `--map=-TRACK` to remove the track. These are the tracks:
+
+- `body`: the content outside the speaker notes.
+- `notes`: the speaker notes, which are the `notes` divs. The PowerPoint reader makes them.
+- `comments`: the `comment-start` and `comment-end` spans. The Word reader makes them with `--track-changes=all`.
+- `images`: the images, and each figure with an image.
+- `lang:TAG`: the content in the language TAG. The `lang` attribute of a div or a span, or the `lang` metadata, gives the language. `lang:en` also takes `en-GB`. Text with no language is not in a language track.
+
+```sh
+weavon deck.pptx --map body -o public.html --map notes -o speaker.md
+weavon report.docx --track-changes=all --map=-comments -o clean.pdf
+```
+
+Each `--map` applies to the next `-o`. With one output, each `--map` applies to that output, also after the `-o`. The steps apply in order. For each part of the input, the last step that names a track of that part decides. When the first step removes a track, the other parts stay. For example, `--map body --map=-images` keeps the body without its images. A paragraph, a div, or another container stays when a part of its content stays. When no part of a list item stays, Weavon removes the item. A table keeps each row and each cell, and a cell with no part that stays is empty. The metadata stays in each output.
+
+Weavon applies the map after the read, the `x_include` files, and the diagrams, and before the filters. Outputs with different maps share one read of the input.
+
+Weavon refuses an unknown track, and a `--map` after the last of more than one `-o`, before it reads the input. When a `--map` keeps a track that the input does not have, Weavon stops with `--map TRACK found nothing in the input.` and writes no output. Compat mode refuses `--map` as an unknown option.
+
 ## A Make rule of the files that a run read with `--depfile`
 
 Give `--depfile=FILE` to write a Make rule to `FILE`. The output files are the targets of the rule. Each file that the run read is a prerequisite. GNU Make, Ninja, and other build tools can then convert the document again when one of these files changes.
@@ -650,6 +681,19 @@ With more than one `-o`, each output gets its own envelope and token. Weavon ref
 - `--pdf-check` of a PDF file with no `-o` and no `-t`, because the check report is not a conversion of the input
 
 A custom Lua writer with `ByteStringWriter` gives binary output, so `--envelope` with such a writer gives exit code 6 too. Weavon refuses the writer when it loads the script, before the conversion starts and before it writes an output file, a media file, or a log file. With `--depfile`, each output gets its envelope and the dependency file does not. Compat mode does not know `--envelope`, so `--compat=pandoc --envelope` gives the unknown option error of Pandoc.
+
+## Encrypted PDF input with `--password`
+
+The PDF reader opens a file that the standard security handler encrypts. Revisions 2, 3, and 4 use RC4-40, RC4-128, or AES-128, and revisions 5 and 6 use AES-256. A file with only an owner password opens with no option. For a file with a user password, give the user password or the owner password.
+
+For revisions 5 and 6, the reader uses the UTF-8 password up to byte 127. When the password does not open the file, the reader tries it again after SASLprep (RFC 4013). SASLprep removes some invisible characters, changes the other space characters to the ASCII space, and applies the Unicode normalization NFKC. For example, the password `ﬁle` with the ligature `ﬁ` then opens a file with the password `file`. The reader refuses a file of revision 5 or 6 when its `/Perms` value does not agree with its encryption dictionary, with exit code 64.
+
+```sh
+weavon report.pdf -t markdown --password "$PDF_PASSWORD"
+weavon report.pdf -t markdown --password-env PDF_PASSWORD
+```
+
+`--password-env VAR` reads the password from the environment variable `VAR`, so the password is not in the process list. Weavon refuses the two options together. A missing or wrong password stops the conversion with exit code 64, and the message does not show the password. `--compat=pandoc` does not know the options.
 
 ## Native workflow subcommands
 
