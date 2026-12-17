@@ -739,3 +739,97 @@ fn a_word_list_draws_its_labels_at_the_indents_of_word() {
         "a space after the label: {spaced:?}"
     );
 }
+
+/// Adds a Word table for the tree table at `path`. Each row of `rows` gives
+/// the vertical alignment of its cells, and each grid column is 90 pt wide.
+/// The cell margins `margins` are in twips, at the top, the end, the bottom
+/// and the start.
+fn add_cell_table(
+    b: &mut SceneBuilder,
+    path: TreePath,
+    rows: &[&[scene::CellAlign]],
+    margins: [u32; 4],
+) {
+    let body = b.body();
+    let mut cells = Vec::new();
+    for (row, aligns) in (0..).zip(rows) {
+        for (col, align) in (0..).zip(*aligns) {
+            let mut cell = scene::Cell::new(row, col);
+            cell.format.vertical_align = *align;
+            cells.push((PandocCell::new(row, col), cell));
+        }
+    }
+    let grid = vec![Length::twips(1800); rows[0].len()];
+    let mut format = scene::TableFormat::default();
+    let insets = &mut format.cell_margins;
+    [insets.top, insets.end, insets.bottom, insets.start] = margins.map(Length::twips);
+    let (tree, cells): (Vec<_>, Vec<_>) = cells.into_iter().unzip();
+    let rows = vec![scene::Row::default(); rows.len()];
+    let table = scene::Table::new(grid, rows, cells, format).unwrap();
+    let (table, _) = b.table(body, table).unwrap();
+    b.attach(path.clone(), Attach::Table { table }).unwrap();
+    for (word, cell) in (0..).zip(tree) {
+        b.attach_cell(path.clone(), cell, word).unwrap();
+    }
+}
+
+#[test]
+fn a_word_cell_keeps_its_four_margins() {
+    let mut table = table_of(
+        vec![vec![para("A1")], vec![para("B1")]],
+        vec![vec![vec![para("A2")], vec![para("B2")]]],
+    );
+    if let Block::Table(table) = &mut table {
+        table.col_specs[1].align = Alignment::AlignRight;
+    }
+    let reader_doc = doc(&[], vec![table]);
+    let render = |margins| {
+        let mut b = SceneBuilder::new(Family::Docx, DocSettings::default(), 1 << 24);
+        let top = [scene::CellAlign::Top; 2];
+        add_cell_table(&mut b, TreePath::top(0), &[&top, &top], margins);
+        let pdf = render_word(&reader_doc, Some(end_scene(b, &reader_doc)));
+        check_structure(&pdf);
+        let page = content_streams(&pdf).swap_remove(0);
+        ["A1", "B1", "A2"].map(|text| origin_of(&page, text))
+    };
+    let [a1, b1, a2] = render([40, 400, 200, 108]);
+    let [plain_a1, plain_b1, plain_a2] = render([0; 4]);
+    assert_eq!(a1.0, 77.4, "a start margin of 5.4 pt");
+    let row = |first: (f64, f64), second: (f64, f64)| first.1 - second.1;
+    assert_near(
+        [
+            plain_b1.0 - b1.0,
+            plain_a1.1 - a1.1,
+            row(a1, a2) - row(plain_a1, plain_a2),
+        ],
+        [20.0, 2.0, 12.0],
+    );
+}
+
+#[test]
+fn a_word_cell_puts_its_lines_in_the_centre_or_at_the_bottom() {
+    let lines = Block::Para(vec![
+        Inline::Str("L1".into()),
+        Inline::LineBreak,
+        Inline::Str("L2".into()),
+        Inline::LineBreak,
+        Inline::Str("L3".into()),
+    ]);
+    let table = table_of(
+        vec![vec![para("H1")], vec![para("H2")], vec![para("H3")]],
+        vec![vec![vec![lines], vec![para("Mid")], vec![para("Low")]]],
+    );
+    let reader_doc = doc(&[], vec![table]);
+    let mut b = SceneBuilder::new(Family::Docx, DocSettings::default(), 1 << 24);
+    let body = {
+        use scene::CellAlign::{Bottom, Center, Top};
+        [Top, Center, Bottom]
+    };
+    let head = [scene::CellAlign::Top; 3];
+    add_cell_table(&mut b, TreePath::top(0), &[&head, &body], [0; 4]);
+    let pdf = render_word(&reader_doc, Some(end_scene(b, &reader_doc)));
+    check_structure(&pdf);
+    let page = &content_streams(&pdf)[0];
+    let y = |text| origin_of(page, text).1;
+    assert_near([y("Mid"), y("Low")], [y("L2"), y("L3")]);
+}
