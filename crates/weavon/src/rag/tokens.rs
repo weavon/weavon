@@ -1,5 +1,7 @@
 //! Estimates the token count of a text from its grapheme clusters.
 
+use std::convert::Infallible;
+
 /// Returns `true` if `ch` extends the preceding grapheme cluster (UAX #29
 /// `Extend` / `SpacingMark`), including combining marks for Latin, Cyrillic,
 /// Hebrew, Arabic, Indic scripts, Thai, Lao, Tibetan, Myanmar, Khmer, Kana,
@@ -491,9 +493,22 @@ impl TokenCounter {
 /// are counted per grapheme cluster at ~1.25 tokens per unit so chunk budgets
 /// match real tokenizers. An empty text gives 0.
 pub fn estimate_tokens(text: &str) -> usize {
+    let Ok(tokens) = estimate_tokens_with_check(text, &mut || Ok::<_, Infallible>(()));
+    tokens
+}
+
+/// Returns [`estimate_tokens`], and calls `check` after each 65,536 grapheme
+/// clusters. Stops with the error of `check`.
+pub(crate) fn estimate_tokens_with_check<E>(
+    text: &str,
+    check: &mut dyn FnMut() -> Result<(), E>,
+) -> Result<usize, E> {
     let mut counter = TokenCounter::default();
-    for cluster in grapheme_clusters(text) {
+    for (index, cluster) in grapheme_clusters(text).enumerate() {
+        if index.is_multiple_of(65_536) {
+            check()?;
+        }
         counter.push(cluster);
     }
-    counter.tokens()
+    Ok(counter.tokens())
 }
