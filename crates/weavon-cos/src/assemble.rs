@@ -1,3 +1,5 @@
+mod structure;
+
 use std::collections::BTreeSet;
 use std::io::Write;
 
@@ -18,8 +20,8 @@ use crate::xref::Version;
 /// the list. Use it to split a file, to change the order of its pages, or
 /// to delete pages.
 ///
-/// The new file holds only the objects that the selected pages reach, and
-/// the document information dictionary. Each page keeps the `/Resources`,
+/// The new file keeps the selected pages, their structure elements in
+/// reading order and the document information dictionary. Each page keeps the `/Resources`,
 /// `/MediaBox`, `/CropBox` and `/Rotate` that it inherits. A reference to
 /// a page that the list does not select becomes `null`. The destination of
 /// each link, `GoTo` action and outline item becomes an explicit
@@ -53,7 +55,8 @@ pub fn extract_pages(doc: &CosDoc<'_>, pages: &PageRange, out: &mut dyn Write) -
 ///
 /// The objects of each source get new numbers, so two sources can use the
 /// same object numbers. The top-level outline items of the sources follow
-/// one another in the outline of the new file, and so do the form fields
+/// one another in the outline of the new file. Structure elements keep
+/// their reading order within each source. Each source contributes its fields
 /// in its `/AcroForm` and the layers in its `/OCProperties`. The document
 /// information dictionary is that of the first source. `limits` applies to
 /// the new file and to the sum of the work for all sources, and the limits
@@ -159,6 +162,10 @@ fn assemble(
     if kids.is_empty() {
         return Err(CosError::Pages(PageRangeError::Empty));
     }
+    let mut catalog_dict = Dict::new();
+    catalog_dict.insert("Type", Object::Name(Name::from("Catalog")));
+    catalog_dict.insert("Pages", Object::Ref(pages_root));
+    structure::assemble(&mut copier, &sources, &mut catalog_dict, limits)?;
     let outline = match outlines {
         Outlines::Merge => Outline::plan(&mut copier, &sources, limits)?,
         Outlines::Drop => None,
@@ -166,6 +173,7 @@ fn assemble(
     for &(source, page, to) in &kids {
         let mut dict = page.materialized();
         dict.remove(b"Parent");
+        copier.set_parent_key(source, page.r, &mut dict);
         let mut dict = copier.remap_dict(source, &dict)?;
         dict.insert("Parent", Object::Ref(pages_root));
         copier.put(to, &Object::Dict(dict))?;
@@ -186,9 +194,6 @@ fn assemble(
     };
     let form = acro_form(&mut copier, &sources)?;
     let layers = optional_content(&mut copier, &sources, limits)?;
-    let mut catalog_dict = Dict::new();
-    catalog_dict.insert("Type", Object::Name(Name::from("Catalog")));
-    catalog_dict.insert("Pages", Object::Ref(pages_root));
     if let Some(outline) = outline {
         catalog_dict.insert("Outlines", Object::Ref(outline));
     }

@@ -1,0 +1,518 @@
+//! Logical structure and its reverse indexes (ISO 32000-1, 14.7).
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use crate::error::{CosError, Result};
+use crate::limits::{CosLimits, Limit};
+use crate::object::{Dict, Indirect, Name, ObjRef, Object, PdfString};
+use crate::rewrite::{Copier, Source};
+
+#[derive(Default)]
+struct Tree {
+    kids: Vec<Object>,
+    parents: Vec<Object>,
+    ids: BTreeMap<Vec<u8>, ObjRef>,
+    roles: BTreeMap<Name, Object>,
+    classes: BTreeMap<Name, Object>,
+    entries: usize,
+}
+
+struct Element {
+    from: Option<ObjRef>,
+    parent: usize,
+    depth: usize,
+    dict: Dict,
+    kids: Vec<Kid>,
+    keep: bool,
+}
+
+enum Kid {
+    Element(usize),
+    Content {
+        item: Object,
+        owner: ObjRef,
+        mcid: Option<usize>,
+    },
+}
+
+fn invalid() -> CosError {
+    CosError::malformed(0, "invalid PDF structure tree")
+}
+
+fn resolve(source: Source<'_, '_>, value: Object) -> Result<Object> {
+    if !matches!(value, Object::Ref(_)) {
+        return Ok(value);
+    }
+    match source.doc.resolve(&value)? {
+        Indirect::Object(value) => Ok(value),
+        Indirect::Stream(_) => Err(invalid()),
+    }
+}
+
+pub(super) fn assemble<'a, 's>(
+    copier: &mut Copier<'a, 's>,
+    sources: &[Source<'a, 's>],
+    catalog: &mut Dict,
+    limits: &CosLimits,
+) -> Result<()> {
+    let mut tree = Tree::default();
+    let mut root = None;
+    let mut mark = Dict::new();
+    let mut all_marked = true;
+    for &source in sources {
+        limits.check()?;
+        let mut input = source.doc.catalog()?;
+        let lang = input
+            .remove(b"Lang")
+            .map(|v| resolve(source, v))
+            .transpose()?;
+        if lang
+            .as_ref()
+            .is_some_and(|value| value.as_string().is_none())
+        {
+            return Err(invalid());
+        }
+        if catalog.get(b"Lang").is_none()
+            && let Some(value) = &lang
+        {
+            catalog.insert("Lang", value.clone());
+        }
+        if let Some(value) = input.remove(b"MarkInfo") {
+            let Object::Dict(info) = resolve(source, value)? else {
+                return Err(invalid());
+            };
+            let info = copier.remap_dict(source, &info)?;
+            for (key, value) in info.iter() {
+                if mark.get(key.as_bytes()).is_none() || value.as_bool() == Some(true) {
+                    mark.insert(key.clone(), value.clone());
+                }
+            }
+        }
+        let Some(value) = input.remove(b"StructTreeRoot") else {
+            all_marked = false;
+            continue;
+        };
+        let to = match root {
+            Some(to) => to,
+            None => {
+                let to = copier.reserve()?;
+                root = Some(to);
+                to
+            }
+        };
+        if let Object::Ref(r) = value {
+            copier.redirect(source, r, Object::Ref(to));
+        }
+        let Object::Dict(dict) = resolve(source, value)? else {
+            return Err(invalid());
+        };
+        if source.index == 0 {
+            for key in ["Metadata", "ViewerPreferences", "OutputIntents"] {
+                if let Some(value) = input.get(key.as_bytes()) {
+                    catalog.insert(key, copier.remap(source, value)?);
+                }
+            }
+        }
+        tree.append(copier, source, dict, to, lang.as_ref(), limits)?;
+    }
+    if !mark.is_empty() {
+        if !all_marked && root.is_some() {
+            mark.insert("Marked", Object::Bool(false));
+        }
+        catalog.insert("MarkInfo", Object::Dict(mark));
+    }
+    if let Some(root) = root {
+        tree.write(copier, root, limits)?;
+        catalog.insert("StructTreeRoot", Object::Ref(root));
+    }
+    Ok(())
+}
+
+impl Tree {
+    fn append<'a, 's>(
+        &mut self,
+        copier: &mut Copier<'a, 's>,
+        source: Source<'a, 's>,
+        mut dict: Dict,
+        to: ObjRef,
+        lang: Option<&Object>,
+        limits: &CosLimits,
+    ) -> Result<()> {
+        let roles = merge_map(
+            copier,
+            source,
+            dict.remove(b"RoleMap"),
+            &mut self.roles,
+            limits,
+        )?;
+        let classes = merge_map(
+            copier,
+            source,
+            dict.remove(b"ClassMap"),
+            &mut self.classes,
+            limits,
+        )?;
+        let nodes = self.read(copier, source, dict, limits)?;
+        let mut refs = vec![None; nodes.len()];
+        refs[0] = Some(to);
+        for (i, node) in nodes.iter().enumerate().skip(1) {
+            if node.keep {
+                refs[i] = Some(copier.reserve()?);
+            }
+            if let Some(from) = node.from {
+                copier.redirect(source, from, refs[i].map_or(Object::Null, Object::Ref));
+            }
+        }
+        for (i, node) in nodes.into_iter().enumerate() {
+            limits.check()?;
+            let Some(target) = refs[i] else { continue };
+            let mut kids = Vec::new();
+            for kid in node.kids {
+                limits.check()?;
+                match kid {
+                    Kid::Element(index) => {
+                        if let Some(child) = refs[index] {
+                            kids.push(Object::Ref(child));
+                        }
+                    }
+                    Kid::Content { item, owner, mcid } => {
+                        let name = if mcid.is_some() {
+                            "StructParents"
+                        } else {
+                            "StructParent"
+                        };
+                        let key = copier.parent_key(source, owner, name)?;
+                        self.bind(key as usize, mcid, target, limits)?;
+                        kids.push(copier.remap(source, &item)?);
+                    }
+                }
+            }
+            if i == 0 {
+                self.kids.extend(kids);
+                continue;
+            }
+            let mut elem = node.dict;
+            elem.remove(b"P");
+            if source.index != 0
+                && node.parent == 0
+                && elem.get(b"Lang").is_none()
+                && let Some(lang) = lang
+            {
+                elem.insert("Lang", lang.clone());
+            }
+            rename(source, &mut elem, "S", &roles)?;
+            rename(source, &mut elem, "C", &classes)?;
+            if let Some(id) = elem.remove(b"ID") {
+                let Object::String(mut id) = resolve(source, id)? else {
+                    return Err(invalid());
+                };
+                if self.ids.contains_key(&id.bytes) {
+                    let mut n = self.ids.len();
+                    loop {
+                        limits.check()?;
+                        id.bytes = format!("id-{n}").into_bytes();
+                        if !self.ids.contains_key(&id.bytes) {
+                            break;
+                        }
+                        n += 1;
+                    }
+                }
+                self.ids.insert(id.bytes.clone(), target);
+                elem.insert("ID", Object::String(id));
+            }
+            let mut elem = copier.remap_dict(source, &elem)?;
+            elem.insert("P", Object::Ref(refs[node.parent].ok_or_else(invalid)?));
+            if !kids.is_empty() {
+                elem.insert("K", Object::Array(kids));
+            }
+            copier.put(target, &Object::Dict(elem))?;
+        }
+        Ok(())
+    }
+
+    fn write(self, copier: &mut Copier<'_, '_>, root: ObjRef, limits: &CosLimits) -> Result<()> {
+        let mut dict = Dict::new();
+        dict.insert("Type", Object::Name("StructTreeRoot".into()));
+        dict.insert("K", Object::Array(self.kids));
+        let mut nums = Vec::new();
+        dict.insert("ParentTreeNextKey", Object::Int(self.parents.len() as i64));
+        for (i, value) in self.parents.into_iter().enumerate() {
+            limits.check()?;
+            nums.extend([Object::Int(i as i64), value]);
+        }
+        let mut parents = Dict::new();
+        parents.insert("Nums", Object::Array(nums));
+        let parent_ref = copier.reserve()?;
+        copier.put(parent_ref, &Object::Dict(parents))?;
+        dict.insert("ParentTree", Object::Ref(parent_ref));
+        if !self.ids.is_empty() {
+            let mut names = Vec::new();
+            for (id, target) in self.ids {
+                limits.check()?;
+                names.extend([Object::String(PdfString::literal(id)), Object::Ref(target)]);
+            }
+            let mut ids = Dict::new();
+            ids.insert("Names", Object::Array(names));
+            dict.insert("IDTree", Object::Dict(ids));
+        }
+        for (key, map) in [("RoleMap", self.roles), ("ClassMap", self.classes)] {
+            if !map.is_empty() {
+                dict.insert(key, Object::Dict(map.into_iter().collect()));
+            }
+        }
+        copier.put(root, &Object::Dict(dict))?;
+        Ok(())
+    }
+
+    fn charge(&mut self, count: usize, limits: &CosLimits) -> Result<()> {
+        self.entries = self.entries.saturating_add(count);
+        if self.entries > limits.max_entries {
+            return Err(CosError::Limit(Limit::Entries));
+        }
+        Ok(())
+    }
+
+    fn bind(
+        &mut self,
+        key: usize,
+        mcid: Option<usize>,
+        target: ObjRef,
+        limits: &CosLimits,
+    ) -> Result<()> {
+        if key == self.parents.len() {
+            self.charge(2, limits)?;
+            self.parents.push(Object::Null);
+        }
+        let Some(mcid) = mcid else {
+            if self.parents[key] != Object::Null {
+                return Err(invalid());
+            }
+            self.parents[key] = Object::Ref(target);
+            return Ok(());
+        };
+        let size = mcid.checked_add(1).ok_or(CosError::Limit(Limit::Entries))?;
+        let len = self.parents[key].as_array().map_or(0, <[_]>::len);
+        self.charge(size.saturating_sub(len), limits)?;
+        if self.parents[key] == Object::Null {
+            self.parents[key] = Object::Array(Vec::new());
+        }
+        let Object::Array(items) = &mut self.parents[key] else {
+            return Err(invalid());
+        };
+        if size > items.len() {
+            items.resize(size, Object::Null);
+        }
+        if items[mcid] != Object::Null {
+            return Err(invalid());
+        }
+        items[mcid] = Object::Ref(target);
+        Ok(())
+    }
+
+    fn read<'a, 's>(
+        &mut self,
+        copier: &Copier<'a, 's>,
+        source: Source<'a, 's>,
+        root: Dict,
+        limits: &CosLimits,
+    ) -> Result<Vec<Element>> {
+        let mut nodes = vec![Element {
+            from: None,
+            parent: 0,
+            depth: 0,
+            dict: root,
+            kids: Vec::new(),
+            keep: true,
+        }];
+        // Parents precede their children. A reverse pass can then prune
+        // empty branches without recursion or a second read of the file.
+        let mut seen = BTreeSet::new();
+        let mut at = 0;
+        while at < nodes.len() {
+            limits.check()?;
+            let depth = nodes[at].depth + 1;
+            if depth > limits.max_depth.min(source.doc.limits().max_depth) {
+                return Err(CosError::Limit(Limit::Depth));
+            }
+            let dict = &mut nodes[at].dict;
+            let page = page_of(dict, None)?;
+            let selected = page.map(|p| copier.selected(source, p)).transpose()?;
+            if selected == Some(false) {
+                dict.remove(b"Pg");
+            }
+            let value = dict.remove(b"K").unwrap_or(Object::Null);
+            let single = value.as_reference();
+            let (single, kids) = match resolve(source, value)? {
+                Object::Array(kids) => (None, kids),
+                Object::Null if single.is_none() => (None, Vec::new()),
+                kid => (single, vec![kid]),
+            };
+            self.charge(kids.len(), limits)?;
+            if kids.is_empty() && selected != Some(false) {
+                nodes[at].keep = true;
+            }
+            for value in kids {
+                limits.check()?;
+                let from = single.or_else(|| value.as_reference());
+                let item = resolve(source, value)?;
+                let (owner, mcid) = match &item {
+                    Object::Int(id) => {
+                        let page = page.ok_or_else(invalid)?;
+                        if selected != Some(true) {
+                            continue;
+                        }
+                        (page, Some(*id))
+                    }
+                    Object::Dict(d)
+                        if d.has_name(b"Type", b"MCR") || d.has_name(b"Type", b"OBJR") =>
+                    {
+                        let page = page_of(d, page)?.ok_or_else(invalid)?;
+                        if !copier.selected(source, page)? {
+                            continue;
+                        }
+                        if d.has_name(b"Type", b"OBJR") {
+                            let obj = d.get_ref(b"Obj").ok_or_else(invalid)?;
+                            if copier.omitted(source, obj) {
+                                continue;
+                            }
+                            if source.doc.get_object(obj)?.dict().is_none() {
+                                return Err(invalid());
+                            }
+                            (obj, None)
+                        } else {
+                            let owner = match d.get(b"Stm") {
+                                Some(Object::Ref(stream))
+                                    if source.doc.get_object(*stream)?.as_stream().is_some() =>
+                                {
+                                    *stream
+                                }
+                                Some(_) => return Err(invalid()),
+                                None => page,
+                            };
+                            (owner, Some(d.get_int(b"MCID").ok_or_else(invalid)?))
+                        }
+                    }
+                    Object::Dict(d) if d.get(b"S").is_some() => {
+                        if let Some(r) = from
+                            && !seen.insert(r)
+                        {
+                            return Err(CosError::Cycle(r));
+                        }
+                        if nodes.len() >= limits.max_objects as usize {
+                            return Err(CosError::Limit(Limit::Objects));
+                        }
+                        let index = nodes.len();
+                        nodes[at].kids.push(Kid::Element(index));
+                        let Object::Dict(dict) = item else {
+                            return Err(invalid());
+                        };
+                        nodes.push(Element {
+                            from,
+                            parent: at,
+                            depth,
+                            dict,
+                            kids: Vec::new(),
+                            keep: false,
+                        });
+                        continue;
+                    }
+                    _ => return Err(invalid()),
+                };
+                if at == 0 {
+                    return Err(invalid());
+                }
+                let mcid = mcid
+                    .map(usize::try_from)
+                    .transpose()
+                    .map_err(|_| invalid())?;
+                nodes[at].kids.push(Kid::Content { item, owner, mcid });
+                nodes[at].keep = true;
+            }
+            at += 1;
+        }
+        for i in (1..nodes.len()).rev() {
+            limits.check()?;
+            if nodes[i].keep {
+                let parent = nodes[i].parent;
+                nodes[parent].keep = true;
+            }
+        }
+        Ok(nodes)
+    }
+}
+
+fn page_of(dict: &Dict, default: Option<ObjRef>) -> Result<Option<ObjRef>> {
+    match dict.get(b"Pg") {
+        Some(Object::Ref(r)) => Ok(Some(*r)),
+        None => Ok(default),
+        _ => Err(invalid()),
+    }
+}
+
+fn merge_map<'a, 's>(
+    copier: &mut Copier<'a, 's>,
+    source: Source<'a, 's>,
+    value: Option<Object>,
+    map: &mut BTreeMap<Name, Object>,
+    limits: &CosLimits,
+) -> Result<BTreeMap<Name, Name>> {
+    let mut changes = BTreeMap::new();
+    let Some(value) = value else {
+        return Ok(changes);
+    };
+    let Object::Dict(dict) = resolve(source, value)? else {
+        return Err(invalid());
+    };
+    let mut next = map.len();
+    for (key, value) in dict.iter() {
+        limits.check()?;
+        let value = copier.remap(source, value)?;
+        let mut name = key.clone();
+        if let Some(old) = map.get(key) {
+            if *old == value {
+                continue;
+            }
+            loop {
+                limits.check()?;
+                name = Name::new(format!("Tag{next}"));
+                next += 1;
+                if !map.contains_key(&name) && dict.get(name.as_bytes()).is_none() {
+                    break;
+                }
+            }
+            changes.insert(key.clone(), name.clone());
+        }
+        if map.len() >= limits.max_entries {
+            return Err(CosError::Limit(Limit::Entries));
+        }
+        map.insert(name, value);
+    }
+    Ok(changes)
+}
+
+fn rename(
+    source: Source<'_, '_>,
+    dict: &mut Dict,
+    key: &str,
+    changes: &BTreeMap<Name, Name>,
+) -> Result<()> {
+    if changes.is_empty() {
+        return Ok(());
+    }
+    if let Some(value) = dict.remove(key.as_bytes()) {
+        let mut value = resolve(source, value)?;
+        let items = match &mut value {
+            Object::Array(items) => items.as_mut_slice(),
+            single => std::slice::from_mut(single),
+        };
+        for item in items {
+            if let Object::Name(name) = item
+                && let Some(new) = changes.get(name)
+            {
+                *name = new.clone();
+            }
+        }
+        dict.insert(key, value);
+    }
+    Ok(())
+}

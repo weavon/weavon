@@ -61,7 +61,9 @@ fn check_tags(bytes: &[u8], order: &[&str]) {
     let nums = parents.get(b"Nums").unwrap().as_array().unwrap();
     let parent = |key| {
         &nums
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .find(|pair| pair[0] == Object::Int(key))
             .unwrap()[1]
     };
@@ -70,7 +72,9 @@ fn check_tags(bytes: &[u8], order: &[&str]) {
     assert_eq!(names.len(), 2 * order.len());
     assert!(
         names
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .map(|pair| &pair[0].as_string().unwrap().bytes)
             .is_sorted()
     );
@@ -94,7 +98,9 @@ fn check_tags(bytes: &[u8], order: &[&str]) {
             assert_eq!(tag.get(b"P"), Some(section));
             assert!(
                 names
-                    .chunks_exact(2)
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
                     .any(|pair| Some(&pair[0]) == tag.get(b"ID") && &pair[1] == elem)
             );
             let (page, mcid, text) = if tag.has_name(b"S", b"Link") {
@@ -229,4 +235,66 @@ fn invalid_structure_stops_before_output() {
         invalid("[10 0 R]", shallow),
         CosError::Limit(Limit::Depth)
     ));
+}
+
+#[test]
+fn a_deep_structure_and_a_cancelled_read_stop_before_output() {
+    let mut pdf = tagged("en", "P", "Start");
+    pdf.object(9, "<</S /Document /K 20 0 R>>");
+    for i in 20..320 {
+        pdf.object(i, &format!("<</S /Div /K {} 0 R>>", i + 1));
+    }
+    pdf.object(320, "<</S /P /Pg 3 0 R /K 0>>");
+    pdf.xref_table("/Root 1 0 R");
+    let source = SliceSource(pdf.bytes);
+    let doc = CosDoc::open(&source, no_repair()).unwrap();
+    let mut out = Vec::new();
+    assert!(matches!(
+        extract_pages(&doc, &"1".parse().unwrap(), &mut out),
+        Err(CosError::Limit(Limit::Depth))
+    ));
+    assert!(out.is_empty());
+
+    let token = weavon_core::CancelToken::new();
+    let mut pdf = tagged("en", "P", "Start");
+    pdf.bytes.resize(8192, b' ');
+    let offset = pdf.len();
+    pdf.object(9, "<</S /Document /K [10 0 R 11 0 R]>>");
+    pdf.bytes.resize(16384, b' ');
+    pdf.xref_table("/Root 1 0 R");
+    let source = crate::common::Tripwire::new(SliceSource(pdf.bytes), token.clone(), offset, 1);
+    let doc = CosDoc::open(&source, no_repair()).unwrap();
+    let limits = CosLimits {
+        cancel: Some(token),
+        ..no_repair()
+    };
+    assert!(matches!(
+        merge_documents(&[&doc], &limits, &mut out),
+        Err(CosError::Cancelled)
+    ));
+    assert!(out.is_empty());
+}
+
+#[test]
+fn a_shared_element_keeps_the_content_of_the_selected_page() {
+    let mut pdf = tagged("en", "P", "Start");
+    pdf.object(9, "<</S /Document /K 10 0 R>>").object(
+        10,
+        "<</S /P /Pg 3 0 R /K [0 <</Type /MCR /Pg 4 0 R /MCID 1>>]>>",
+    );
+    pdf.xref_table("/Root 1 0 R");
+    let source = SliceSource(pdf.bytes);
+    let doc = CosDoc::open(&source, no_repair()).unwrap();
+    let mut out = Vec::new();
+    extract_pages(&doc, &"2".parse().unwrap(), &mut out).unwrap();
+    let source = SliceSource(out);
+    let doc = CosDoc::open(&source, no_repair()).unwrap();
+    let catalog = dict(&doc, &Object::Ref(doc.root().unwrap()));
+    let root = dict(&doc, catalog.get(b"StructTreeRoot").unwrap());
+    let section = dict(&doc, &children(&root)[0]);
+    let tag = dict(&doc, &children(&section)[0]);
+    assert!(tag.get(b"Pg").is_none());
+    assert_eq!(children(&tag).len(), 1);
+    let remaining = dict(&doc, &children(&tag)[0]);
+    assert_eq!(remaining.get_ref(b"Pg"), Some(doc.pages().unwrap()[0].r));
 }
