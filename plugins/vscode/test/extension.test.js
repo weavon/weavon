@@ -512,7 +512,7 @@ test("buildProject runs weavon build in the folder and shows its summary", async
   await assert.rejects(extension.buildProject("/work/empty", failing), /the batch has no input files/);
 });
 
-// Makes node the weavon program. It runs `-e` code, or the file `build` of its folder, for one minute.
+// Makes node the weavon program. It runs `-e` code, or the file `build` of its folder, until a test stops it.
 function sleeper() {
   const saved = process.env.WEAVON_BIN;
   const dir = tempDir();

@@ -1,6 +1,8 @@
 # Weavon for VS Code
 
-This extension brings Weavon into the editor. You can convert the open document to more than 10 formats, export a PDF with no TeX installed, see lint findings as squiggles in the Problems panel, find text that tells an AI model what to do, format Markdown, write a redline of two versions of a document, build a project, and open a Weavon address.
+This extension brings Weavon into the editor. You can convert the open document to more than 10 formats, export a PDF with no TeX installed, see lint findings as squiggles in the Problems panel, format Markdown, and write a redline of two versions of a document.
+
+You can also find text that tells an AI model what to do, build a project, and open a Weavon address.
 
 The extension runs the `weavon` program that you already have. It has no npm dependencies, and it passes each file name to `weavon` as one argument with no shell in between, so a file name can never run as a command.
 

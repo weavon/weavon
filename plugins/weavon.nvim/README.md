@@ -1,6 +1,8 @@
 # weavon.nvim
 
-This plugin brings Weavon into Neovim. You can convert the buffer to more than 10 formats, write a PDF with no TeX installed, see lint findings as native diagnostics, find text that tells an AI model what to do, format Markdown, write a redline of two versions of a document, build a project, and open a Weavon address.
+This plugin brings Weavon into Neovim. You can convert the buffer to more than 10 formats, write a PDF with no TeX installed, see lint findings as native diagnostics, format Markdown, and write a redline of two versions of a document.
+
+You can also find text that tells an AI model what to do, build a project, and open a Weavon address.
 
 The plugin needs Neovim 0.10 or later and the `weavon` program on the PATH. It has no Lua dependencies. Each command passes file names to `weavon` as separate arguments with `vim.system`, so a file name with spaces or quotes always works.
 
