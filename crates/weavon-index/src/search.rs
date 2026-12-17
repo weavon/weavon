@@ -404,6 +404,9 @@ fn make_hit<'a>(
     let mut best: Option<(usize, usize, Vec<Range<usize>>)> = None;
     for (position, block) in index.doc_blocks(hit.doc).iter().enumerate() {
         let text = block.text.get(&tables.text);
+        if !may_hold_a_term(text, terms) {
+            continue;
+        }
         let (found, ranges) = matches(index, text, terms);
         if found > best.as_ref().map_or(0, |best| best.1) {
             best = Some((position, found, ranges));
@@ -457,6 +460,19 @@ fn matches(index: &CorpusIndex, raw: &str, terms: &[&str]) -> (usize, Vec<Range<
         }
     }
     (seen.iter().filter(|&&seen| seen).count(), merged)
+}
+
+/// An ASCII text folds to its lowercase form and gives ASCII tokens only,
+/// so it holds a term only when its lowercase form holds the term.
+fn may_hold_a_term(text: &str, terms: &[&str]) -> bool {
+    !text.is_ascii()
+        || terms.iter().any(|term| {
+            term.is_ascii()
+                && text
+                    .as_bytes()
+                    .windows(term.len())
+                    .any(|window| window.eq_ignore_ascii_case(term.as_bytes()))
+        })
 }
 
 fn snippet(text: &str, ranges: &[Range<usize>]) -> (String, Vec<Range<usize>>) {
