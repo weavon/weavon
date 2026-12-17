@@ -19,6 +19,7 @@ import json as _json
 from typing import TYPE_CHECKING as _TYPE_CHECKING
 
 if _TYPE_CHECKING:
+    from ctypes import CDLL
     from typing import Any, Callable, Dict, List, Optional, Sequence, Union
 
 from . import ast, compat
@@ -133,7 +134,22 @@ def backend() -> str:
     return "native" if _native_mod is not None else "ctypes"
 
 
-CancelToken: Any = _native_mod.CancelToken if _native_mod is not None else _CtypesCancelToken
+if _native_mod is not None:
+    class _NativeCancelToken(_native_mod.CancelToken):
+        """Cancel native operations and document calls that use the C library."""
+
+        def __init__(self) -> None:
+            self._ctypes = _CtypesCancelToken()
+
+        def cancel(self) -> None:
+            super().cancel()
+            self._ctypes.cancel()
+
+        def _c_handle(self, lib: CDLL) -> Optional[int]:
+            return self._ctypes._c_handle(lib)
+
+
+CancelToken = _CtypesCancelToken if _TYPE_CHECKING or _native_mod is None else _NativeCancelToken
 
 
 def _check_not_cancelled(cancel_token: Any) -> None:
