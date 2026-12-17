@@ -55,9 +55,10 @@ const SCHEMA_VERSION: u64 = 1;
 ///   `continues` is the locator of the table that the table continues, or
 ///   `null`. A table continues a table when it is the first block of its
 ///   page that is not furniture, the other table is the last such block of
-///   the page before in the source, and each column overlaps the column of
-///   the same place in the other table more than any other column. The
-///   rows of each part keep the `original_page` of their own record.
+///   the page before in the source, both tables have their columns in
+///   order, and each column overlaps the column of the same place in the
+///   other table more than any other column. The rows of each part keep
+///   the `original_page` of their own record.
 ///
 /// ```
 /// use weavon_core::{Context, PureHost};
