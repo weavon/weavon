@@ -157,6 +157,45 @@ fn i_html_18_note_then_span() {
 }
 
 #[test]
+fn i_html_18_figure_warnings_come_before_the_content_warnings() {
+    let options = WriterOptions::default();
+    let doc = r###"{"pandoc-api-version": [1, 23, 1, 2], "meta": {}, "blocks": [{"t": "Figure", "c": [["", [], [["style", "1"], ["style", "2"]]], [null, [{"t": "Plain", "c": [{"t": "Span", "c": [["", [], [["lang", "1"], ["lang", "2"]]], [{"t": "Str", "c": "c"}]]}]}]], [{"t": "CodeBlock", "c": [["", [], [["title", "1"], ["title", "2"]]], "x"]}]]}]}"###;
+    let expected = "<figure style=\"1\">\n<pre title=\"1\"><code>x</code></pre>\n<figcaption><span lang=\"1\">c</span></figcaption>\n</figure>\n";
+    let warnings: &[&str] = &[
+        "[WARNING] Ignoring duplicate attribute style=\"2\".\n",
+        "[WARNING] Ignoring duplicate attribute title=\"2\".\n",
+        "[WARNING] Ignoring duplicate attribute lang=\"2\".\n",
+    ];
+    check(doc, &options, Version::Html5, expected, warnings);
+}
+
+#[test]
+fn i_html_18_wrapper_warnings_come_after_the_block_warnings() {
+    let options = WriterOptions::default();
+    let doc = r###"{"pandoc-api-version": [1, 23, 1, 2], "meta": {}, "blocks": [{"t": "Div", "c": [["", ["k"], [["wrapper", "1"], ["data-z", "1"], ["data-z", "2"]]], [{"t": "BlockQuote", "c": [{"t": "Para", "c": [{"t": "Span", "c": [["", [], [["title", "1"], ["title", "2"]]], [{"t": "Str", "c": "s"}]]}]}]}]]}]}"###;
+    let expected =
+        "<blockquote class=\"k\" data-z=\"1\">\n<p><span title=\"1\">s</span></p>\n</blockquote>\n";
+    let warnings: &[&str] = &[
+        "[WARNING] Ignoring duplicate attribute title=\"2\".\n",
+        "[WARNING] Ignoring duplicate attribute data-z=\"2\".\n",
+    ];
+    check(doc, &options, Version::Html4, expected, warnings);
+}
+
+#[test]
+fn i_html_18_warnings_of_nested_wrappers_come_from_the_inside_out() {
+    let options = WriterOptions::default();
+    let doc = r###"{"pandoc-api-version": [1, 23, 1, 2], "meta": {}, "blocks": [{"t": "Div", "c": [["", [], [["wrapper", "1"], ["data-a", "1"], ["data-a", "2"]]], [{"t": "Div", "c": [["", [], [["wrapper", "1"], ["data-b", "1"], ["data-b", "2"]]], [{"t": "CodeBlock", "c": [["", [], [["title", "1"], ["title", "2"]]], "x"]}]]}]]}]}"###;
+    let expected = "<pre title=\"1\" data-b=\"1\" data-a=\"1\"><code>x</code></pre>\n";
+    let warnings: &[&str] = &[
+        "[WARNING] Ignoring duplicate attribute title=\"2\".\n",
+        "[WARNING] Ignoring duplicate attribute data-b=\"2\".\n",
+        "[WARNING] Ignoring duplicate attribute data-a=\"2\".\n",
+    ];
+    check(doc, &options, Version::Html5, expected, warnings);
+}
+
+#[test]
 fn i_html_29_wrapper_attributes_on_formatting() {
     let options = WriterOptions::default();
     let doc = r###"{"pandoc-api-version": [1, 23, 1, 2], "meta": {}, "blocks": [{"t": "Div", "c": [["w", ["c"], [["wrapper", "1"], ["data-k", "v"]]], [{"t": "Plain", "c": [{"t": "Emph", "c": [{"t": "Str", "c": "e"}]}, {"t": "Space"}, {"t": "Strong", "c": [{"t": "Str", "c": "s"}]}, {"t": "Underline", "c": [{"t": "Str", "c": "u"}]}, {"t": "Strikeout", "c": [{"t": "Str", "c": "d"}]}, {"t": "SoftBreak"}, {"t": "Superscript", "c": [{"t": "Str", "c": "p"}]}, {"t": "Subscript", "c": [{"t": "Str", "c": "b"}]}, {"t": "SmallCaps", "c": [{"t": "Str", "c": "c"}]}, {"t": "Str", "c": "t"}, {"t": "LineBreak"}, {"t": "RawInline", "c": ["html", "<b>"]}]}]]}]}"###;
