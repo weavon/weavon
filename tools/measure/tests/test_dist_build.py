@@ -7,6 +7,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(ROOT / "tools/measure"), str(ROOT / "scripts")]
@@ -73,13 +74,52 @@ def measured_flags(target: str) -> list[str]:
     return SIZE_FLAG.findall(dist_build.build_env(ROOT, target, {})["RUSTFLAGS"])
 
 
+class AppleLinker(unittest.TestCase):
+    def test_fold_identical_functions_only_with_a_compatible_sdk(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            ld = Path(tmp) / "ld64.lld"
+            ld.touch()
+            sdk = Path(tmp) / "MacOSX26.5.sdk"
+            sdk.mkdir()
+            bad = subprocess.CompletedProcess([], 1)
+            good = subprocess.CompletedProcess([], 0)
+            with mock.patch.object(subprocess, "run", side_effect=[bad, good]) as run:
+                flags = dist_build.apple_link_flags(ld, [sdk])
+            self.assertEqual(flags, (
+                f"-Clink-arg=-fuse-ld={ld}", "-Clink-arg=-Wl,--icf=all,-fixup_chains",
+                "-Clink-arg=-isysroot", f"-Clink-arg={sdk}",
+            ))
+            self.assertNotIn("-isysroot", run.call_args_list[0].args[0])
+            self.assertIn(str(sdk), run.call_args_list[1].args[0])
+            with mock.patch.object(subprocess, "run", return_value=good):
+                self.assertEqual(dist_build.apple_link_flags(ld, [sdk]), flags[:2])
+            with mock.patch.object(subprocess, "run", return_value=bad):
+                self.assertEqual(dist_build.apple_link_flags(ld, []), ())
+
+    def test_apple_link_flags_apply_only_to_apple_silicon(self) -> None:
+        target = "aarch64-apple-darwin"
+        with (
+            mock.patch.object(sys, "platform", "darwin"),
+            mock.patch.object(shutil, "which", return_value="/usr/bin/cc"),
+            mock.patch.object(dist_build, "host_triple", return_value=target),
+            mock.patch.object(dist_build, "bundled_linkers", return_value=Path("/rust/bin")),
+            mock.patch.object(dist_build, "apple_link_flags", return_value=("fold",)) as link,
+            mock.patch.dict(os.environ, SDKROOT="/selected/sdk"),
+        ):
+            self.assertIn("fold", dist_build.rustflags(target))
+            self.assertNotIn("fold", dist_build.rustflags(target, without="apple-silicon-icf"))
+            for other in ("x86_64-apple-darwin", "aarch64-unknown-linux-gnu", "x86_64-pc-windows-msvc"):
+                self.assertNotIn("fold", dist_build.rustflags(other))
+            link.assert_called_once_with(Path("/rust/bin/ld64.lld"), [])
+
+
 class PublishedBuildFlags(unittest.TestCase):
     """The release and benchmark builds pass the size flags of the build that CI measures."""
 
     def published_flags(self, run: str, target: str) -> list[str]:
         return self.published(run, target)[0]
 
-    def published(self, run: str, target: str) -> tuple[list[str], str]:
+    def published(self, run: str, target: str) -> tuple[list[str], str, str]:
         bash = shutil.which("bash")
         self.assertIsNotNone(bash, "bash must be available to run workflow build steps")
         assert bash is not None
@@ -93,6 +133,7 @@ class PublishedBuildFlags(unittest.TestCase):
             sysroot_posix = to_bash_path(folder / "sysroot")
             rustflags_posix = to_bash_path(folder / "rustflags")
             deployment_posix = to_bash_path(folder / "deployment")
+            codesign_posix = to_bash_path(folder / "codesign")
             python_posix = to_bash_path(Path(sys.executable))
             stub(bin_dir, "rustc", f'[ "$1" = -vV ] && echo "host: x86_64-unknown-linux-gnu" || echo "{sysroot_posix}"\n')
             stub(bin_dir, "cargo", (
@@ -102,9 +143,11 @@ class PublishedBuildFlags(unittest.TestCase):
                 'chmod +x "target/$TARGET/dist/weavon"\n'
             ))
             stub(bin_dir, "python", f'exec "{python_posix}" "$@"\n')
+            stub(bin_dir, "codesign", f'printf "%s\\n" "$*" >> "{codesign_posix}"\n')
             work_measure = folder / "work/tools/measure"
             work_measure.mkdir(parents=True)
-            shutil.copy2(ROOT / "tools/measure/dist_build.py", work_measure / "dist_build.py")
+            for tool in ("dist_build.py", "sign_arm64.sh"):
+                shutil.copy2(ROOT / "tools/measure" / tool, work_measure / tool)
             path_val = f"{to_bash_path(bin_dir)}:/usr/bin:/bin"
             env = {
                 "PATH": path_val,
@@ -120,7 +163,9 @@ class PublishedBuildFlags(unittest.TestCase):
             done = subprocess.run([bash, "-eo", "pipefail", "-c", run], cwd=folder / "work", env=env, capture_output=True, text=True)
             self.assertEqual(done.returncode, 0, done.stderr)
             flags = SIZE_FLAG.findall((folder / "rustflags").read_text(encoding="utf-8"))
-            return flags, (folder / "deployment").read_text(encoding="utf-8")
+            codesign = folder / "codesign"
+            calls = codesign.read_text(encoding="utf-8") if codesign.exists() else ""
+            return flags, (folder / "deployment").read_text(encoding="utf-8"), calls
 
     def test_each_published_target_gets_the_measured_size_flags(self) -> None:
         for rel in BUILD_STEPS:
@@ -136,6 +181,16 @@ class PublishedBuildFlags(unittest.TestCase):
                 with self.subTest(workflow=rel, target=target):
                     measured = dist_build.build_env(ROOT, target, {}).get("MACOSX_DEPLOYMENT_TARGET", "")
                     self.assertEqual(self.published(run, target)[1], measured)
+
+    def test_only_the_apple_silicon_program_is_resigned_with_16_kib_pages(self) -> None:
+        program = "target/aarch64-apple-darwin/dist/weavon"
+        resign = f"--force --sign - --timestamp=none --pagesize 16384 {program}\n--verify --strict {program}\n"
+        for rel in BUILD_STEPS:
+            run, targets = build_step(rel)
+            for target in targets:
+                with self.subTest(workflow=rel, target=target):
+                    expected = resign if target == "aarch64-apple-darwin" else ""
+                    self.assertEqual(self.published(run, target)[2], expected)
 
     def test_the_x86_64_linux_release_turns_on_the_machine_outliner(self) -> None:
         run, _ = build_step(".github/workflows/release.yml")
