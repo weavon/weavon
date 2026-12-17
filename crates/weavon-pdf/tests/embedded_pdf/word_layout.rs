@@ -2,9 +2,9 @@ use std::sync::Arc;
 
 use weavon_scene::tree::{PandocCell, TreePath};
 use weavon_scene::{
-    self as scene, Align, Attach, Border, Color, ColorRef, DocSettings, Family, FieldKind, Indent,
-    Length, NonEmpty, Orientation, PageMargins, PageSetup, PageSize, ParaFormat, ParaPiece,
-    Paragraph, PositiveLength, Run, RunFormat, RunKind, SceneBuilder, SceneDoc, Section,
+    self as scene, Align, Attach, Border, Color, ColorRef, DocSettings, Family, FieldKind,
+    FontFace, Indent, Length, NonEmpty, Orientation, PageMargins, PageSetup, PageSize, ParaFormat,
+    ParaPiece, Paragraph, PositiveLength, Run, RunFormat, RunKind, SceneBuilder, SceneDoc, Section,
     SectionKind, Shading, SignedLength, Space, WordSection,
 };
 
@@ -241,5 +241,83 @@ fn a_word_table_keeps_its_borders_fills_and_grid_widths() {
         widths,
         [90.0, 270.0],
         "the default head fill, in the widths of the grid"
+    );
+}
+
+/// A body paragraph of a test scene and the tree block that it is the
+/// source of.
+struct Source {
+    runs: Vec<RunKind>,
+    format: ParaFormat,
+    font: Option<&'static str>,
+    path: Option<TreePath>,
+}
+
+impl Source {
+    fn text(text: &str, path: TreePath) -> Self {
+        Self {
+            runs: vec![RunKind::Text { text: text.into() }],
+            format: ParaFormat::default(),
+            font: None,
+            path: Some(path),
+        }
+    }
+}
+
+/// A Word scene with the body paragraphs `sources` in 11 pt text, on a
+/// Letter page with one-inch margins.
+fn flow_scene(reader_doc: &Pandoc, sources: Vec<Source>) -> SceneDoc {
+    let mut b = SceneBuilder::new(Family::Docx, DocSettings::default(), 1 << 24);
+    let body = b.body();
+    for source in sources {
+        let mut run = RunFormat::default();
+        run.size = PositiveLength::new(Length::half_points(22)).unwrap();
+        if let Some(font) = source.font {
+            run.fonts.ascii = Some(b.font(FontFace::new(font.into())).unwrap());
+        }
+        let run = b.run_format(run).unwrap();
+        let format = b.para_format(source.format).unwrap();
+        let mut para = Paragraph::new(format, run);
+        let count = source.runs.len() as u32;
+        para.runs = source
+            .runs
+            .into_iter()
+            .map(|kind| Run::new(kind, run))
+            .collect();
+        let para = b.para(body, para).unwrap();
+        if let Some(path) = source.path {
+            let pieces = NonEmpty::one(ParaPiece::new(para, 0..count));
+            b.attach(path, Attach::Paras { pieces }).unwrap();
+        }
+    }
+    let section = Section::new(SectionKind::Word {
+        section: Box::default(),
+    });
+    b.end_section(section).unwrap();
+    b.finish(reader_doc).scene
+}
+
+#[test]
+fn a_word_paragraph_takes_the_line_height_of_its_font() {
+    let reader_doc = doc(&[], vec![para("One"), para("Two")]);
+    let pitch = |font| {
+        let sources = ["One", "Two"]
+            .into_iter()
+            .zip(0..)
+            .map(|(text, at)| Source {
+                font,
+                ..Source::text(text, TreePath::top(at))
+            })
+            .collect();
+        let pdf = render_word(&reader_doc, Some(flow_scene(&reader_doc, sources)));
+        let ys = text_positions(&pdf);
+        ys[0] - ys[1]
+    };
+    let calibri = pitch(Some("Calibri"));
+    assert!((calibri - 11.0 * 1.2207).abs() < 0.02, "Calibri: {calibri}");
+    let other = pitch(Some("Times New Roman"));
+    assert!(
+        (other - 11.0 * 1.15).abs() < 0.02,
+        "Times New Roman: {other}"
     );
 }

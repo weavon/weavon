@@ -22,10 +22,33 @@ const HALF_EMU_PER_POINT: f64 = 25_400.0;
 /// The narrowest text column that a source indent leaves, in points.
 const MIN_INDENTED_WIDTH: f64 = 36.0;
 
-/// The height of a line with single spacing, as a factor of the font size.
-/// Word takes it from the font. It is about 1.15 for Times New Roman and
-/// its metric twins, and about 1.22 for Calibri.
-pub(super) const SINGLE_LINE: f64 = 1.15;
+/// The height of a line with single spacing, as a factor of the font size,
+/// for a font with no entry in [`LINE_FACTORS`]. It is the factor of Times
+/// New Roman, Arial and their metric twins.
+const SINGLE_LINE: f64 = 1.15;
+
+/// The height of a line with single spacing of a Word font, as a factor of
+/// the font size. Word takes the height from the font metrics, as
+/// (ascent + descent + line gap) / units per em.
+const LINE_FACTORS: [(&str, f64); 10] = [
+    ("Calibri", 1.2207),
+    ("Calibri Light", 1.2207),
+    ("Carlito", 1.2207),
+    ("Cambria", 1.1724),
+    ("Caladea", 1.1724),
+    ("Segoe UI", 1.3301),
+    ("Verdana", 1.2153),
+    ("Tahoma", 1.207),
+    ("Georgia", 1.1362),
+    ("Courier New", 1.1328),
+];
+
+fn line_factor(font: Option<&str>) -> f64 {
+    LINE_FACTORS
+        .iter()
+        .find(|(name, _)| font.is_some_and(|font| font.eq_ignore_ascii_case(name)))
+        .map_or(SINGLE_LINE, |(_, factor)| *factor)
+}
 
 /// The largest font size of Word, 1,638 points.
 const MAX_SIZE: f64 = 1638.0;
@@ -87,14 +110,15 @@ pub(super) fn apply_source_page(
     if !page.has_page_field && !set("pagestyle") {
         options.page_numbers = false;
     }
+    let body = source.first_para;
     if !set("fontsize")
-        && let Some(size) = source
-            .first_para_size
+        && let Some(size) = body
+            .map(|f| f.size)
             .filter(|size| (4.0..=96.0).contains(size))
     {
         options.font_size_pt = size;
     }
-    options.line_height = SINGLE_LINE;
+    options.line_height = body.map_or(SINGLE_LINE, |f| f.single / f.size);
 }
 
 /// Gives `settings` the source layout. With `word_defaults`, text is flush
@@ -127,6 +151,8 @@ pub(super) struct BlockFormat {
     pub(super) align: Align,
     pub(super) line: LineRule,
     pub(super) size: f64,
+    /// The height of a line with single spacing, in points.
+    pub(super) single: f64,
     pub(super) color: Option<Rgb>,
     pub(super) bold: bool,
     pub(super) italic: bool,
@@ -145,10 +171,9 @@ impl BlockFormat {
     }
 
     pub(super) fn line_height(&self) -> f64 {
-        let single = self.size * SINGLE_LINE;
         match self.line {
-            LineRule::Multiple(lines) => single * lines,
-            LineRule::AtLeast(height) => single.max(height),
+            LineRule::Multiple(lines) => self.single * lines,
+            LineRule::AtLeast(height) => self.single.max(height),
             LineRule::Exact(height) => height,
         }
     }
@@ -256,7 +281,7 @@ enum Source {
 #[derive(Debug, Default)]
 pub(super) struct SourceLayout {
     pub(super) page: Option<FirstSectionPage>,
-    pub(super) first_para_size: Option<f64>,
+    first_para: Option<BlockFormat>,
     sources: HashMap<usize, Source>,
 }
 
@@ -274,7 +299,7 @@ impl SourceLayout {
         let linked = link(scene, doc, max_bytes);
         let mut sources = HashMap::new();
         let mut section = None;
-        let mut first_para_size = None;
+        let mut first_para = None;
         for (index, node) in linked.nodes().iter().enumerate() {
             let (NodeRef::Block(block), None) = (node.node, node.parent) else {
                 continue;
@@ -305,14 +330,14 @@ impl SourceLayout {
             };
             let mut format = block_format(scene, para);
             format.break_before |= starts_page;
-            if first_para_size.is_none() && matches!(block, Block::Para(_) | Block::Plain(_)) {
-                first_para_size = Some(format.size);
+            if first_para.is_none() && matches!(block, Block::Para(_) | Block::Plain(_)) {
+                first_para = Some(format);
             }
             sources.insert(address(block), Source::Block(format));
         }
         Self {
             page: page(scene),
-            first_para_size,
+            first_para,
             sources,
         }
     }
@@ -402,6 +427,11 @@ fn block_format(scene: &SceneDoc, para: &Paragraph) -> BlockFormat {
         .next()
         .unwrap_or_else(|| scene.run_format(para.mark));
     let size = points(first_text_format.size.get()).clamp(1.0, MAX_SIZE);
+    let font = first_text_format
+        .fonts
+        .ascii
+        .map(|id| &*scene.font(id).name);
+    let single = size * line_factor(font);
     let page_break = |run: &Run| {
         matches!(
             run.kind,
@@ -417,14 +447,15 @@ fn block_format(scene: &SceneDoc, para: &Paragraph) -> BlockFormat {
         .any(page_break);
     let break_after = last_text.is_some_and(|at| para.runs.iter().skip(at + 1).any(page_break));
     BlockFormat {
-        before: space(p.space_before, size),
-        after: space(p.space_after, size),
+        before: space(p.space_before, single),
+        after: space(p.space_after, single),
         start: indent(p.start, size).max(0.0),
         end: indent(p.end, size).max(0.0),
         first_line: indent(p.first_line, size).max(0.0),
         align: align(p),
         line: line(p.line),
         size,
+        single,
         color: rgb(first_text_format.color)
             .filter(|_| text_formats().all(|f| f.color == first_text_format.color)),
         bold: first_text_format.bold && text_formats().all(|f| f.bold),
@@ -443,10 +474,10 @@ fn signed_points(length: SignedLength) -> f64 {
     length.half_emu() as f64 / HALF_EMU_PER_POINT
 }
 
-fn space(space: Space, size: f64) -> f64 {
+fn space(space: Space, single: f64) -> f64 {
     match space {
         Space::Abs { length } => points(length),
-        Space::Lines { lines } => f64::from(lines.get()) / 100.0 * size * SINGLE_LINE,
+        Space::Lines { lines } => f64::from(lines.get()) / 100.0 * single,
         Space::Auto => AUTO_SPACE,
         _ => 0.0,
     }
