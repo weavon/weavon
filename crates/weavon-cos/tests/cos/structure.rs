@@ -423,3 +423,51 @@ fn a_later_role_map_keeps_the_roles_of_an_earlier_source() {
     assert!(roles.has_name(second[0].as_bytes(), b"Span"));
     assert_eq!(roles.get_name(second[1].as_bytes()), Some(&second[0]));
 }
+
+#[test]
+fn the_namespaces_list_the_namespace_of_each_kept_element() {
+    let mut pdf = tagged("en", "TD", "Start");
+    pdf.object(8, &root("/Para /TD", "Start").replace("/K 9 0 R", "/K 9 0 R /Namespaces [20 0 R 21 0 R 22 0 R]"))
+        .object(9, "<</Type /StructElem /S /Document /P 8 0 R /NS 20 0 R /K [10 0 R 11 0 R]>>")
+        .object(10, "<</Type /StructElem /P 9 0 R /S /Link /NS 20 0 R /Pg 3 0 R /ID (a) /K [0 <</Type /OBJR /Obj 12 0 R>>]>>")
+        .object(11, "<</Type /StructElem /P 9 0 R /S /Para /NS 21 0 R /C [/Style 1] /A <</O /Table /Headers [(a)]>> /ID (b) /K <</Type /MCR /Pg 4 0 R /MCID 1>>>>")
+        .object(20, "<</Type /Namespace /NS (http://iso.org/pdf2/ssn)>>")
+        .object(21, "<</Type /Namespace /NS (http://iso.org/pdf/ssn)>>")
+        .object(22, "<</Type /Namespace /NS (https://example.org/unused)>>");
+    pdf.xref_table("/Root 1 0 R");
+    let source = SliceSource(pdf.bytes);
+    let doc = CosDoc::open(&source, no_repair()).unwrap();
+    for (range, kept) in [
+        ("1", &["http://iso.org/pdf2/ssn"][..]),
+        (
+            "1,2",
+            &["http://iso.org/pdf2/ssn", "http://iso.org/pdf/ssn"],
+        ),
+    ] {
+        let mut out = Vec::new();
+        extract_pages(&doc, &range.parse().unwrap(), &mut out).unwrap();
+        let source = SliceSource(out);
+        let doc = CosDoc::open(&source, no_repair()).unwrap();
+        let root = struct_root(&doc);
+        let namespaces = root.get(b"Namespaces");
+        assert!(namespaces.is_some(), "missing /Namespaces");
+        let namespaces = namespaces.unwrap().as_array().unwrap();
+        let uris = namespaces
+            .iter()
+            .map(|ns| {
+                dict(&doc, ns)
+                    .get(b"NS")
+                    .unwrap()
+                    .as_string()
+                    .unwrap()
+                    .to_text()
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(uris, kept);
+        let document = dict(&doc, &children(&root)[0]);
+        assert!(namespaces.contains(document.get(b"NS").unwrap()));
+        for tag in children(&document) {
+            assert!(namespaces.contains(dict(&doc, tag).get(b"NS").unwrap()));
+        }
+    }
+}
