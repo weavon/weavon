@@ -41,12 +41,16 @@ fn invalid() -> CosError {
 }
 
 fn resolve(source: Source<'_, '_>, value: Object) -> Result<Object> {
+    Ok(locate(source, value)?.1)
+}
+
+fn locate(source: Source<'_, '_>, value: Object) -> Result<(Option<ObjRef>, Object)> {
     if !matches!(value, Object::Ref(_)) {
-        return Ok(value);
+        return Ok((None, value));
     }
-    match source.doc.resolve(&value)? {
-        Indirect::Object(value) => Ok(value),
-        Indirect::Stream(_) => Err(invalid()),
+    match source.doc.locate(&value)? {
+        (r, Indirect::Object(value)) => Ok((r, value)),
+        (_, Indirect::Stream(_)) => Err(invalid()),
     }
 }
 
@@ -400,8 +404,8 @@ impl Tree {
                 dict.remove(b"Pg");
             }
             let value = dict.remove(b"K").unwrap_or(Object::Null);
-            let single = value.as_reference();
-            let (single, kids) = match resolve(source, value)? {
+            let (single, value) = locate(source, value)?;
+            let (single, kids) = match value {
                 Object::Array(kids) => (None, kids),
                 Object::Null if single.is_none() => (None, Vec::new()),
                 kid => (single, vec![kid]),
@@ -412,8 +416,8 @@ impl Tree {
             }
             for value in kids {
                 limits.check()?;
-                let from = single.or_else(|| value.as_reference());
-                let item = resolve(source, value)?;
+                let (from, item) = locate(source, value)?;
+                let from = single.or(from);
                 let (owner, mcid) = match &item {
                     Object::Int(id) => {
                         let page = page.ok_or_else(invalid)?;
@@ -460,6 +464,7 @@ impl Tree {
                         if nodes.len() >= limits.max_objects as usize {
                             return Err(CosError::Limit(Limit::Objects));
                         }
+                        self.charge(d.len(), limits)?;
                         let index = nodes.len();
                         nodes[at].kids.push(Kid::Element(index));
                         let Object::Dict(dict) = item else {
