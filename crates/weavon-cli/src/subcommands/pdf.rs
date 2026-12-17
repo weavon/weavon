@@ -291,13 +291,31 @@ mod edit {
                             && read(&undo, sources[0].0.len())? == sources[0].0 => {}
                     Err(e) => return Err(pdf(e)),
                 }
+                sync_parent(&undo)?;
                 if read(input, sources[0].0.len())? != sources[0].0 {
                     return Err(pdf("The source changed before replacement."));
                 }
                 fs::rename(&staged.0, input).map_err(pdf)?;
+                sync_parent(input)?;
             }
         }
         Ok(0)
+    }
+
+    #[cfg(unix)]
+    fn sync_parent(path: &Path) -> Result<()> {
+        let dir = path
+            .parent()
+            .filter(|dir| !dir.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
+        fs::File::open(dir)
+            .and_then(|dir| dir.sync_all())
+            .map_err(pdf)
+    }
+
+    #[cfg(not(unix))]
+    fn sync_parent(_: &Path) -> Result<()> {
+        Ok(())
     }
 
     struct Staged(PathBuf);
