@@ -10,6 +10,8 @@ local buffer = { name = "/docs/notes.md", filetype = "markdown", modified = fals
 
 local diagnostic_sets, quickfix, ex_commands, opened, encoded, decode_opts = {}, {}, {}, {}, {}, {}
 local user_commands, files = {}, {}
+-- When it is set, the stand-in for vim.cmd fails with this error.
+local ex_error
 -- The stand-in for vim.json.decode reads only the texts in this table.
 local decoded = { ["[]"] = {} }
 
@@ -49,7 +51,10 @@ _G.vim = {
   empty_dict = function() return {} end,
   trim = function(text) return (text:gsub("^%s+", ""):gsub("%s+$", "")) end,
   uv = { fs_stat = function(path) return files[path] and { type = files[path] } end },
-  cmd = function(command) table.insert(ex_commands, command) end,
+  cmd = function(command)
+    if ex_error then error(ex_error, 0) end
+    table.insert(ex_commands, command)
+  end,
   ui = { open = function(path) table.insert(opened, path) return {} end },
   bo = setmetatable({}, { __index = function() return buffer end }),
   fs = {
@@ -73,6 +78,7 @@ _G.vim = {
 }
 
 local weavon = require("weavon")
+local locator = require("weavon.locator")
 local calls, replies = {}, {}
 -- A test queues the result of the next run with reply().
 weavon.run = function(args, opts, on_exit)
@@ -91,7 +97,10 @@ local function check(name, ok)
   if not ok then failures = failures + 1 end
 end
 -- Runs a group of checks, so that an error in one group shows as a failure and the next groups still run.
+-- A group starts with no queued result and with a vim.cmd that works.
 local function group(name, run)
+  for i = #replies, 1, -1 do replies[i] = nil end
+  ex_error = nil
   local ok, err = pcall(run)
   if not ok then check(name .. ": " .. tostring(err), false) end
 end
@@ -200,7 +209,7 @@ group("build", function()
     and last(calls).opts.cwd == "/work")
   check("build shows the last line that weavon prints", _G.last_notice == "Built the book into /work/book/dist")
   reply({})
-  weavon.build({})
+  weavon.build()
   check("build with no output says that the project is built", same(last(calls).args, { "build" })
     and _G.last_notice == "Weavon built the project.")
   reply({ code = 6, stderr = "weavon: the batch has no input files.\nhint: add chapters to weavon.yaml\n" })
@@ -233,28 +242,29 @@ local function adr_vectors()
   return vectors
 end
 
-group("parse_address", function()
-  assert(type(weavon.parse_address) == "function", "weavon.parse_address is missing")
+group("locator.parse", function()
+  assert(type(locator.parse) == "function", "weavon.locator.parse is missing")
   local vectors = adr_vectors()
   check("the ADR has the locator test vectors", #vectors >= 50)
   local wrong = {}
   for _, vector in ipairs(vectors) do
-    local ok, address = pcall(weavon.parse_address, vector.input)
-    local good = not ok and type(address) == "string"
+    local ok, address = pcall(locator.parse, vector.input)
+    local good = not ok and type(address) == "string" and not address:find("%.lua:%d+:")
     if vector.error == "" then
       good = ok and address.path == vector.path and (address.part and address.part.text or "") == vector.part
     end
     if not good then table.insert(wrong, vector.input) end
   end
-  check("parse_address gives the result of each ADR test vector " .. table.concat(wrong, ", "), #wrong == 0)
-  check("parse_address gives the error text with no Lua position",
-    select(2, pcall(weavon.parse_address, "report.pdf#b12")) == "This format has fixed pages. Use `pN/bM`.")
+  check("locator.parse gives the result of each ADR test vector" .. (#wrong > 0 and ": " .. table.concat(wrong, ", ") or ""),
+    #wrong == 0)
+  check("locator.parse gives the error text with no Lua position",
+    select(2, pcall(locator.parse, "report.pdf#b12")) == "This format has fixed pages. Use `pN/bM`.")
   local sha = "6C8CA125EBCF84778F03A39E971A53DF3F886ADF2A6C1759F64107F8347D51A7"
-  local ok, bound = pcall(weavon.parse_address, "book.xlsx#Sales Q1 2026/A1:Z99 " .. sha)
-  check("parse_address takes a SHA-256 after the address", ok and bound.path == "book.xlsx"
+  local ok, bound = pcall(locator.parse, "book.xlsx#Sales Q1 2026/A1:Z99 " .. sha)
+  check("locator.parse takes a SHA-256 after the address", ok and bound.path == "book.xlsx"
     and bound.part.text == "Sales Q1 2026/A1:Z99" and bound.sha256 == sha:lower())
-  local short_ok, short = pcall(weavon.parse_address, "notes.md#b3 abc123")
-  check("parse_address reads a short digest as part of the part", not short_ok and short:find("Not a valid part", 1, true) == 1)
+  local short_ok, short = pcall(locator.parse, "notes.md#b3 abc123")
+  check("locator.parse reads a short digest as part of the part", not short_ok and short:find("Not a valid part", 1, true) == 1)
 end)
 
 group("open", function()
@@ -271,6 +281,10 @@ group("open", function()
   weavon.open("report.pdf#b1")
   check("open shows why a locator is not valid", _G.last_notice == "This format has fixed pages. Use `pN/bM`." and _G.last_level == 4)
   check("open edits no file after an error", #ex_commands == edits)
+  ex_error = "Vim:E37: No write since last change (add ! to override)"
+  weavon.open("a%231.md#b1")
+  ex_error = nil
+  check("open shows the error of :edit", _G.last_notice == "Vim:E37: No write since last change (add ! to override)" and _G.last_level == 4)
 end)
 
 group("open with a revision", function()
@@ -304,6 +318,13 @@ group("open with a revision", function()
   weavon.open("notes.md#b2 " .. digest)
   check("open shows the error of weavon mcp", _G.last_notice == "E_UNSUPPORTED: weavon cannot inspect this file."
     and #ex_commands == edits)
+  decoded.DIAGNOSTICS = { schema = "weavon.diagnostics", diagnostics = {
+    { code = "E_UTF8_DECODING", severity = "error", message = "UTF-8 decoding error in notes.md at byte offset 0." } } }
+  decoded.UNREADABLE = { jsonrpc = "2.0", id = 2, result = { isError = true, content = { { type = "text", text = "DIAGNOSTICS" } } } }
+  reply({ stdout = "INIT\nUNREADABLE\n" })
+  weavon.open("notes.md#b2 " .. digest)
+  check("open shows the code and the message of a diagnostic of weavon mcp",
+    _G.last_notice == "E_UTF8_DECODING: UTF-8 decoding error in notes.md at byte offset 0." and #ex_commands == edits)
 end)
 
 group("commands", function()
