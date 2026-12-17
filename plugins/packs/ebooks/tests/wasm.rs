@@ -331,6 +331,40 @@ fn large_or_aliased_huffman_dictionaries_are_limits() {
 }
 
 #[test]
+fn nested_phrases_count_toward_the_dictionary_cap() {
+    assert_eq!(returned(&nested_huffman_book(100)), LIMIT);
+}
+
+#[test]
+fn xps_story_reference_to_a_named_canvas_orders_its_glyphs() {
+    for open in [false, true] {
+        assert_eq!(
+            convert(&zip_owned(&xps_canvas_story_files(open))),
+            XPS_STORY_OUTLINE
+        );
+    }
+}
+
+#[test]
+fn comic_with_a_package_relationships_file_that_is_not_xml_is_a_comic() {
+    let mut files = comic_files(COMIC_INFO.as_bytes());
+    files.push((
+        "_rels/.rels".to_owned(),
+        b"\xFF\xD8\xFF\xE0 thumbnail".to_vec(),
+    ));
+    assert_eq!(convert(&zip_owned(&files)), COMIC_OUTLINE);
+}
+
+#[test]
+fn unicode_path_field_that_is_not_utf8_gives_the_raw_name() {
+    let page: &[u8] = b"\xFF\xD8 page";
+    let cp437 = b"\x82.jpg";
+    let corrupt = RawEntry::stored(cp437, page).unicode_path(name_crc(cp437), b"\xC9t\xE9.jpg");
+    let outline = convert(&raw_zip(&[corrupt]));
+    assert!(outline.contains("](\u{E9}.jpg)"), "{outline}");
+}
+
+#[test]
 fn index_numbers_past_32_bits_are_malformed() {
     let position = kf8_book_with(|skeletons, _| skeletons[0].numbers[1] |= 1 << 32);
     assert_eq!(returned(&position), MALFORMED);

@@ -250,12 +250,12 @@ impl RawEntry {
         }
     }
 
-    pub(crate) fn unicode_path(mut self, name_crc: u32, name: &str) -> RawEntry {
+    pub(crate) fn unicode_path(mut self, name_crc: u32, name: &[u8]) -> RawEntry {
         put16(&mut self.extra, UNICODE_PATH);
         put16(&mut self.extra, 5 + name.len() as u16);
         self.extra.push(1);
         put32(&mut self.extra, name_crc);
-        self.extra.extend_from_slice(name.as_bytes());
+        self.extra.extend_from_slice(name);
         self
     }
 }

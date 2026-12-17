@@ -268,7 +268,31 @@ fn relationships(items: &[(&str, &str)]) -> Vec<u8> {
     xml.into_bytes()
 }
 
+const CANVAS_STORY_PAGE: &str = r#"<FixedPage xmlns="NS" Width="816" Height="1056">
+  <Canvas Name="Left">
+    <Glyphs OriginX="96" OriginY="100" FontRenderingEmSize="16" UnicodeString="Left one"/>
+    <Canvas>
+      <Glyphs OriginX="96" OriginY="120" FontRenderingEmSize="16" UnicodeString="Left two"/>
+    </Canvas>
+  </Canvas>
+  <Canvas Name="Right">
+    <Glyphs OriginX="500" OriginY="100" FontRenderingEmSize="16" UnicodeString="Right one"/>
+    <Glyphs OriginX="500" OriginY="120" FontRenderingEmSize="16" UnicodeString="Right two"/>
+  </Canvas>
+  <Glyphs OriginX="400" OriginY="1000" FontRenderingEmSize="10" UnicodeString="Page 1"/>
+</FixedPage>"#;
+
+const CANVAS_STORY_FRAGMENTS: &str = r#"<StoryFragments xmlns="NS"><StoryFragment StoryName="Main" FragmentName="F1" FragmentType="Content"><Section><Paragraph><NamedElement NameReference="Left"/></Paragraph><Paragraph><NamedElement NameReference="Right"/></Paragraph></Section></StoryFragment></StoryFragments>"#;
+
 pub(crate) fn xps_story_files(open: bool, structure: bool) -> Vec<(String, Vec<u8>)> {
+    xps_story_package(open, STORY_PAGE, structure.then_some(STORY_FRAGMENTS))
+}
+
+pub(crate) fn xps_canvas_story_files(open: bool) -> Vec<(String, Vec<u8>)> {
+    xps_story_package(open, CANVAS_STORY_PAGE, Some(CANVAS_STORY_FRAGMENTS))
+}
+
+fn xps_story_package(open: bool, page: &str, fragments: Option<&str>) -> Vec<(String, Vec<u8>)> {
     let (base, structure_namespace) = if open {
         (
             "http://schemas.openxps.org/oxps/v1.0",
@@ -298,10 +322,10 @@ pub(crate) fn xps_story_files(open: bool, structure: bool) -> Vec<(String, Vec<u
         ),
         (
             "Documents/1/Pages/1.fpage".to_owned(),
-            STORY_PAGE.replace("NS", base).into_bytes(),
+            page.replace("NS", base).into_bytes(),
         ),
     ];
-    if structure {
+    if let Some(fragments) = fragments {
         files.extend([
             (
                 "Documents/1/_rels/FixedDocument.fdoc.rels".to_owned(),
@@ -322,9 +346,7 @@ pub(crate) fn xps_story_files(open: bool, structure: bool) -> Vec<(String, Vec<u
             ),
             (
                 "Documents/1/Structure/Fragments/1.frag".to_owned(),
-                STORY_FRAGMENTS
-                    .replace("NS", structure_namespace)
-                    .into_bytes(),
+                fragments.replace("NS", structure_namespace).into_bytes(),
             ),
         ]);
     }

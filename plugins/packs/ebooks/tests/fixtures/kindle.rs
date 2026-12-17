@@ -537,6 +537,27 @@ pub(crate) fn expanding_huffman_book() -> Vec<u8> {
     huffman_book_of(&[cdic], &texts, texts.len() * 2 * 0x7FFF)
 }
 
+pub(crate) fn nested_huffman_book(levels: u16) -> Vec<u8> {
+    let code = |index: u16| (256 - index) as u8;
+    let first: u16 = 3;
+    let total = first + levels;
+    let short = 2 * total;
+    let long = short + 2 + 1;
+    let mut offsets = vec![short, short, long];
+    let mut data = [Huff::plain_phrase(1), Huff::plain_phrase(0x7FFF)].concat();
+    for index in first..total {
+        offsets.push(short + data.len() as u16);
+        let mut codes = vec![code(2), code(2)];
+        if index + 1 < total {
+            codes.push(code(index + 1));
+        }
+        data.extend_from_slice(&(codes.len() as u16).to_be_bytes());
+        data.extend_from_slice(&codes);
+    }
+    let cdic = Huff::cdic(total.into(), 9, &offsets, &data);
+    huffman_book_of(&[cdic], &[vec![code(first)]], 2 * 0x7FFF)
+}
+
 fn huffman_book_of(cdics: &[Vec<u8>], texts: &[Vec<u8>], text_length: usize) -> Vec<u8> {
     let mut header = Header::new(6);
     header.compression = Packing::Huffman.code();

@@ -636,11 +636,43 @@ fn entry_names_are_code_page_437_unless_marked_as_unicode() {
     };
     assert_eq!(page_path(utf8), "\u{E9}.jpg");
     let cp437 = b"\x82.jpg";
-    let marked = RawEntry::stored(cp437, page).unicode_path(name_crc(cp437), "\u{C9}t\u{E9}.jpg");
+    let marked =
+        RawEntry::stored(cp437, page).unicode_path(name_crc(cp437), "\u{C9}t\u{E9}.jpg".as_bytes());
     assert_eq!(page_path(marked), "\u{C9}t\u{E9}.jpg");
-    let stale =
-        RawEntry::stored(cp437, page).unicode_path(name_crc(b"other.jpg"), "\u{C9}t\u{E9}.jpg");
+    let stale = RawEntry::stored(cp437, page)
+        .unicode_path(name_crc(b"other.jpg"), "\u{C9}t\u{E9}.jpg".as_bytes());
     assert_eq!(page_path(stale), "\u{E9}.jpg");
+}
+
+#[test]
+fn unicode_path_field_that_is_not_utf8_gives_the_raw_name() {
+    let page: &[u8] = b"\xFF\xD8 page";
+    let cp437 = b"\x82.jpg";
+    let corrupt = RawEntry::stored(cp437, page).unicode_path(name_crc(cp437), b"\xC9t\xE9.jpg");
+    assert_eq!(page_path(corrupt), "\u{E9}.jpg");
+}
+
+#[test]
+fn nested_phrases_count_toward_the_dictionary_cap() {
+    assert_eq!(status(&nested_huffman_book(100)), LIMIT);
+}
+
+#[test]
+fn xps_story_reference_to_a_named_canvas_orders_its_glyphs() {
+    for open in [false, true] {
+        let files = xps_canvas_story_files(open);
+        assert_eq!(convert(&zip_owned(&files)), XPS_STORY_OUTLINE);
+    }
+}
+
+#[test]
+fn comic_with_a_package_relationships_file_that_is_not_xml_is_a_comic() {
+    let mut files = comic_files(COMIC_INFO.as_bytes());
+    files.push((
+        "_rels/.rels".to_owned(),
+        b"\xFF\xD8\xFF\xE0 thumbnail".to_vec(),
+    ));
+    assert_eq!(convert(&zip_owned(&files)), COMIC_OUTLINE);
 }
 
 #[test]
