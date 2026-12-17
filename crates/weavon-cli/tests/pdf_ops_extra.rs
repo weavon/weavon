@@ -23,7 +23,6 @@ impl Work {
         Self(dir)
     }
 
-    /// Makes `input.pdf`, a tagged PDF/UA file with one page.
     fn tagged(name: &str) -> Self {
         let work = Self::new(name);
         work.write(
@@ -82,8 +81,6 @@ impl Work {
             .replace("\r\n", "\n")
     }
 
-    /// Asserts that a refused edit left `file` unchanged and wrote no
-    /// output and no temporary file.
     fn untouched(&self, file: &str, bytes: &[u8]) {
         assert_eq!(self.read(file), bytes);
         let names: Vec<String> = fs::read_dir(&self.0)
@@ -105,9 +102,6 @@ impl Drop for Work {
     }
 }
 
-/// Writes a PDF with a classic cross-reference table. An object with data
-/// is a stream, and its text holds the entries of the stream dictionary
-/// other than `/Length`.
 fn build(objects: &[(u32, &str, Option<&[u8]>)]) -> Vec<u8> {
     let mut out = b"%PDF-1.7\n%\xE2\xE3\xCF\xD3\n".to_vec();
     let size = objects.iter().map(|o| o.0).max().unwrap() + 1;
@@ -143,9 +137,6 @@ const FONT: &str =
     "<</Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding>>";
 const BOX: &str = "/Type /XObject /Subtype /Form /BBox [0 0 20 20]";
 
-/// A form with a required text field, a check box, a combo box, a list
-/// box, a read-only text field and, with `signed`, a signed signature
-/// field.
 fn form_pdf(signed: bool) -> Vec<u8> {
     let (annots, fields) = if signed {
         (
@@ -224,8 +215,6 @@ fn form_pdf(signed: bool) -> Vec<u8> {
     build(&objects)
 }
 
-/// A page that shows `text`, with an extra stream under `/Extra` of the
-/// catalog when `extra` is given.
 fn text_pdf(text: &str, extra: Option<(&str, &[u8])>) -> Vec<u8> {
     let content = format!("BT /F1 12 Tf 72 700 Td ({text}) Tj ET");
     let catalog = match extra {

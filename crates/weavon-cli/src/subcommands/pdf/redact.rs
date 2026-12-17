@@ -8,7 +8,6 @@ use super::MAX_BYTES;
 use super::edit::{limits, pdf, read};
 use super::flags::{Flags, usage};
 
-/// Reads each `--term TEXT` and each `--rect PAGE:LEFT,BOTTOM,RIGHT,TOP`.
 pub(super) fn targets<'a>(flags: &Flags<'a>) -> Result<(Vec<RedactTarget>, Vec<&'a str>)> {
     let terms: Vec<&str> = flags.all("--term").collect();
     let mut targets: Vec<RedactTarget> = terms
@@ -44,8 +43,6 @@ fn region(text: &str) -> Option<RedactTarget> {
     })
 }
 
-/// Checks a file for each `--term` and fails unless the check is clean and
-/// complete.
 pub(super) fn check(args: &[String]) -> Result<i32> {
     let flags = Flags::parse(args, &["--term"])?;
     let [file] = flags.files[..] else {
@@ -64,19 +61,15 @@ pub(super) fn check(args: &[String]) -> Result<i32> {
     Ok(0)
 }
 
-/// Returns a line for each place that holds a term and for each object
-/// that the check cannot read, or `None` when the check is clean and
-/// complete.
 pub(super) fn findings(source: &dyn ByteSource, terms: &[&str]) -> Result<Option<String>> {
     let report = verify_redaction(source, terms, limits(false)).map_err(pdf)?;
     if report.clean && report.unchecked.is_empty() {
         return Ok(None);
     }
-    Ok(Some(lines(&report)))
+    Ok(Some(lines_by_term_number(&report)))
 }
 
-/// Names each term by its number, so a log does not repeat its text.
-fn lines(report: &RedactionReport) -> String {
+fn lines_by_term_number(report: &RedactionReport) -> String {
     let object = |r: &ObjRef| format!("{} {}", r.num, r.generation);
     let mut lines: Vec<String> = report
         .leaks

@@ -2,13 +2,10 @@ use weavon::{Error, Result};
 
 use super::USAGE;
 
-/// The flags that take no value.
 const SWITCHES: [&str; 2] = ["--in-place", "--flatten"];
 
-/// The flags that a command line can give more than once.
 const REPEATS: [&str; 3] = ["--set", "--term", "--rect"];
 
-/// The arguments of one `pdf` command, after the command name.
 pub(super) struct Flags<'a> {
     pub(super) files: Vec<&'a str>,
     given: Vec<(&'static str, Option<&'a str>)>,
@@ -19,9 +16,6 @@ pub(super) fn usage() -> Error {
 }
 
 impl<'a> Flags<'a> {
-    /// Reads `args` and accepts only the flags in `allowed`. `-o` is
-    /// `--output`. An argument that starts with `-` and reads as a number
-    /// is a positional value, and `--` ends the flags.
     pub(super) fn parse(args: &'a [String], allowed: &[&'static str]) -> Result<Self> {
         let mut args = args.iter().map(String::as_str);
         let mut flags = Flags {

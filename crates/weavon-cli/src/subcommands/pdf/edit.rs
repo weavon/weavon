@@ -56,8 +56,6 @@ pub(super) fn invalid() -> Error {
     pdf("The edited PDF did not pass verification.")
 }
 
-/// The flags of each command. Each edit takes `--output`,
-/// `--expect-sha256` and `--in-place`.
 fn allowed(command: &str) -> &'static [&'static str] {
     match command {
         "rotate" | "crop" => &["--output", "--expect-sha256", "--in-place", "--pages"],
@@ -285,7 +283,6 @@ pub(super) fn run(args: &[String]) -> Result<i32> {
     Ok(0)
 }
 
-/// Writes the edited file to `out`. A failure writes no file.
 fn write(op: &Edit<'_>, docs: &[CosDoc<'_>], out: &mut Vec<u8>) -> Result<()> {
     let doc = &docs[0];
     match op {

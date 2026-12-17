@@ -10,21 +10,17 @@ use super::flags::{Flags, usage};
 
 const MAX_DATA: usize = 16 << 20;
 
-/// One value that `fill` takes from `--set` or `--data`.
 pub(super) struct Setting {
     pub(super) name: String,
-    pub(super) value: Given,
+    pub(super) value: UntypedValue,
 }
 
-/// A value as the command line or the JSON file gives it, before the kind
-/// of the field is known.
-pub(super) enum Given {
+pub(super) enum UntypedValue {
     Text(String),
     Bool(bool),
     List(Vec<String>),
 }
 
-/// Prints the fields of a form as text or as JSON.
 pub(super) fn list(args: &[String]) -> Result<i32> {
     let flags = Flags::parse(args, &["--format"])?;
     let [file] = flags.files[..] else {
@@ -166,8 +162,6 @@ fn field_json(out: &mut JsonWriter, field: &FormField) {
     });
 }
 
-/// Reads the values of `--data FILE` and of each `--set NAME=VALUE`, in
-/// that order.
 pub(super) fn settings(flags: &Flags<'_>) -> Result<Vec<Setting>> {
     let mut settings = match flags.one("--data") {
         Some(file) => data(file)?,
@@ -180,7 +174,7 @@ pub(super) fn settings(flags: &Flags<'_>) -> Result<Vec<Setting>> {
         }
         settings.push(Setting {
             name: name.into(),
-            value: Given::Text(value.into()),
+            value: UntypedValue::Text(value.into()),
         });
     }
     if settings.is_empty() {
@@ -203,13 +197,13 @@ fn data(file: &str) -> Result<Vec<Setting>> {
     let mut settings = Vec::new();
     for (name, value) in root.entries() {
         let value = match value.kind() {
-            JsonKind::String(text) | JsonKind::Number(text) => Given::Text(text.into()),
-            JsonKind::Bool(on) => Given::Bool(on),
+            JsonKind::String(text) | JsonKind::Number(text) => UntypedValue::Text(text.into()),
+            JsonKind::Bool(on) => UntypedValue::Bool(on),
             JsonKind::Array => value
                 .items()
                 .map(|item| item.as_str().map(str::to_owned))
                 .collect::<Option<_>>()
-                .map(Given::List)
+                .map(UntypedValue::List)
                 .ok_or_else(|| refuse(&format!("gives field {name} a list that is not text.")))?,
             _ => {
                 return Err(refuse(&format!(
@@ -225,8 +219,6 @@ fn data(file: &str) -> Result<Vec<Setting>> {
     Ok(settings)
 }
 
-/// Gives each setting the value that its field takes, by the kind of the
-/// field.
 pub(super) fn resolve<'s>(
     doc: &CosDoc<'_>,
     settings: &'s [Setting],
@@ -241,14 +233,17 @@ pub(super) fn resolve<'s>(
                 .find(|field| field.name == *name)
                 .ok_or_else(|| pdf(format!("The form has no field {name}.")))?;
             let value = match (field.kind, &setting.value) {
-                (FieldKind::Text, Given::Text(text)) => FillValue::Text(text.clone()),
-                (FieldKind::Checkbox | FieldKind::Radio, Given::Bool(on)) => {
+                (FieldKind::Text, UntypedValue::Text(text)) => FillValue::Text(text.clone()),
+                (FieldKind::Checkbox | FieldKind::Radio, UntypedValue::Bool(on)) => {
                     FillValue::Checked(*on)
                 }
-                (FieldKind::Checkbox | FieldKind::Radio | FieldKind::Choice, Given::Text(text)) => {
-                    FillValue::Select(text.clone())
+                (
+                    FieldKind::Checkbox | FieldKind::Radio | FieldKind::Choice,
+                    UntypedValue::Text(text),
+                ) => FillValue::Select(text.clone()),
+                (FieldKind::Choice, UntypedValue::List(list)) => {
+                    FillValue::SelectMany(list.clone())
                 }
-                (FieldKind::Choice, Given::List(list)) => FillValue::SelectMany(list.clone()),
                 (
                     FieldKind::Text | FieldKind::Checkbox | FieldKind::Radio | FieldKind::Choice,
                     _,
@@ -258,7 +253,7 @@ pub(super) fn resolve<'s>(
                         kind_name(field.kind)
                     )));
                 }
-                (_, Given::Text(text)) => FillValue::Text(text.clone()),
+                (_, UntypedValue::Text(text)) => FillValue::Text(text.clone()),
                 (_, _) => {
                     return Err(pdf(format!(
                         "Field {name} is a {} field and takes no value.",
@@ -271,8 +266,6 @@ pub(super) fn resolve<'s>(
         .collect()
 }
 
-/// Checks that the output holds each value, or with `flatten` that no
-/// field of the settings stays.
 pub(super) fn confirm(
     source: &CosDoc<'_>,
     output: &CosDoc<'_>,
@@ -295,8 +288,6 @@ pub(super) fn confirm(
 }
 
 fn holds(field: &FormField, value: &FillValue) -> bool {
-    // A choice takes its export or its display text, and the file keeps
-    // the export. `options` holds only the exports.
     let chosen = |found: &str, given: &str| {
         found == given
             || (!field.options.iter().any(|o| o == given)

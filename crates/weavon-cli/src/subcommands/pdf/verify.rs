@@ -86,8 +86,6 @@ pub(super) fn verify(
     Ok(())
 }
 
-/// Checks that the pages of the output have the content of the source
-/// pages, in the order of the edit.
 fn copied(
     op: &Edit<'_>,
     docs: &[CosDoc<'_>],
@@ -118,9 +116,6 @@ fn copied(
     Ok(())
 }
 
-/// Checks that each stamped page keeps its content streams as one run in a
-/// longer list, that each other page keeps its streams, and that the
-/// catalog keeps its structure tree.
 fn stamped(
     doc: &CosDoc<'_>,
     output: &CosDoc<'_>,
@@ -158,8 +153,6 @@ fn stamped(
     Ok(())
 }
 
-/// Checks that each page of the output has as many content streams as its
-/// source page, each with equal data or equal decoded data.
 fn optimized(doc: &CosDoc<'_>, output: &CosDoc<'_>, source: &[u8], saved: &[u8]) -> Result<()> {
     let before = doc.pages().map_err(pdf)?;
     let after = output.pages().map_err(pdf)?;
