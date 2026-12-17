@@ -199,6 +199,28 @@ REVIEW = [
 ]
 
 
+Note = lambda *b: {"t": "Note", "c": list(b)}
+Code = lambda attr, text: {"t": "Code", "c": [attr, text]}
+DUP = lambda key: ["", [], [[key, "1"], [key, "2"]]]
+# Tests for the rows of `docs/ISSUES.md`. The name gives the row.
+ISSUES = [
+    ("i_html_12_csl_no_emph_style_in_a_link", [Pa(Link(A, [Span(["", ["csl-no-emph"], [["style", "s"]]], *X)], "u"))], {}, "html"),
+    ("i_html_12_csl_no_strong_style_in_a_mark", [Pa(Span(["", ["mark"], []], Span(["", ["csl-no-strong"], [["style", "s"]]], *X)))], {}, "html"),
+    ("i_html_12_csl_no_smallcaps_style_in_small_caps", [Pa({"t": "SmallCaps", "c": [Span(["", ["csl-no-smallcaps"], [["style", "s"]]], *X)]})], {}, "html"),
+    ("i_html_13_warnings_of_a_note_in_a_note", [Pa(Note(Pa(Note(Pa(Code(DUP("k"), "c"))))))], {}, "html"),
+    ("i_html_13_warnings_of_a_note_in_a_note_html4", [Pa(Note(Pa(Note(Pa(Code(DUP("k"), "c"))))))], {}, "html4"),
+    ("i_html_18_span_then_code", [Pa(Span(DUP("a"), *X), Code(DUP("b"), "c"))], {}, "html"),
+    ("i_html_18_span_in_a_link_then_span", [Pa(Link(DUP("a"), [Span(DUP("b"), *X)], "u"), Span(DUP("c"), *X))], {}, "html"),
+    ("i_html_18_image_then_span", [Pa(Img(DUP("a"), X), Span(DUP("b"), *X))], {}, "html"),
+    ("i_html_18_note_then_span", [Pa(Note(Pa(Span(DUP("a"), *X))), Span(DUP("b"), *X))], {}, "html"),
+    ("i_html_24_figure_in_a_definition_list", [{"t": "DefinitionList", "c": [[[S("t")], [[{"t": "Figure", "c": [DUP("role"), [None, []], [PL(*X)]]}]]]]}], {}, "html"),
+    ("i_html_24_code_in_an_image_description", [Pa(Img(A, [Code(DUP("data-x"), "c")]))], {}, "html"),
+    ("i_html_24_reduced_tree_45", [Pa(Note(Pa(Note({"t": "LineBlock", "c": [[Code(["1a", [], [["role", "50%"], ["role", "v"]]], "c")]]}))))], {"columns": 40}, "html"),
+    ("i_html_24_reduced_tree_277", [Pa(Note(Pa(Note(Pa(Code(["x y", [], [["data-x", "10"], ["data-x", "50%"]]], "c")))),
+        Table([Spec("AlignRight")], [Row(Cell([PL(Code(["i", [], [["title", "2in"], ["title", "v"]]], "a b"))], 2, 1, al="AlignLeft"), Cell([], 1, 2, al="AlignCenter"))],
+              [Body([Row()], heads=[Row()])])))], {"wrap": "preserve"}, "html"),
+]
+
 def rust_string(text):
     """A Rust string literal; invisible and format characters are escapes."""
     import unicodedata
@@ -279,7 +301,7 @@ def test(name, blocks, opts, fmt):
 
 
 def main():
-    groups = {"options": OLD, "regression": REVIEW, "wrap": wrap_tests()}
+    groups = {"options": OLD, "regression": REVIEW, "wrap": wrap_tests(), "issue": ISSUES}
     src = os.path.join(os.path.dirname(__file__), "..", "src")
     root, paths = ROOT, [os.path.join(src, "option_tests.rs")]
     for group, cases in groups.items():
