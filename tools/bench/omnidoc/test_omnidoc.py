@@ -18,7 +18,7 @@ sys.modules[_SPEC.name] = omnidoc
 _SPEC.loader.exec_module(omnidoc)
 
 
-def table_distance(a: str, b: str) -> int:
+def reference_distance(a: str, b: str) -> int:
     row = list(range(len(b) + 1))
     for i, x in enumerate(a, 1):
         previous, row[0] = row[0], i
@@ -57,7 +57,10 @@ def bullet_list(*items: str) -> dict:
 
 def pandoc_table(rows: list[list[tuple[str, int, int]]], caption: str = "") -> dict:
     def row(cells: list[tuple[str, int, int]]) -> list:
-        return [ATTR, [[ATTR, {"t": "AlignDefault"}, rs, cs, [{"t": "Plain", "c": inlines(text)}]] for text, rs, cs in cells]]
+        return [
+            ATTR,
+            [[ATTR, {"t": "AlignDefault"}, rs, cs, [{"t": "Plain", "c": inlines(text)}]] for text, rs, cs in cells],
+        ]
 
     blocks = [{"t": "Plain", "c": inlines(caption)}] if caption else []
     head = [ATTR, [row(rows[0])]]
@@ -147,7 +150,7 @@ class EditDistanceTests(unittest.TestCase):
         for _ in range(300):
             a = "".join(generator.choice(alphabet) for _ in range(generator.randrange(0, 150)))
             b = "".join(generator.choice(alphabet) for _ in range(generator.randrange(0, 150)))
-            self.assertEqual(omnidoc.edit_distance(a, b), table_distance(a, b), (a, b))
+            self.assertEqual(omnidoc.edit_distance(a, b), reference_distance(a, b), (a, b))
 
 
 class ScriptTests(unittest.TestCase):
@@ -228,7 +231,8 @@ class ScoreTests(unittest.TestCase):
         run = Run(self)
         run.page("page-1.json", english_page())
         records = english_records()
-        records[3:5] = [block_record("bullet_list", bullet_list("Revenue rose in the north.", "Costs fell in the south."))]
+        items = bullet_list("Revenue rose in the north.", "Costs fell in the south.")
+        records[3:5] = [block_record("bullet_list", items)]
         run.records("page-1", records)
         _, report, _ = run.score()
         self.assertEqual(report["overall"]["text"], {"elements": 2, "matched": 2, "extra": 0, "edit_distance": 0.0})
@@ -262,14 +266,15 @@ class ScoreTests(unittest.TestCase):
         run = Run(self)
         chinese = {
             "page_info": {"page_no": 1, "width": 1000, "height": 1400, "image_path": "page-2.jpg"},
-            "layout_dets": [detection("title", 0, text="年度报告"), detection("text_block", 1, text="北方的收入增加了。")],
+            "layout_dets": [
+                detection("title", 0, text="年度报告"),
+                detection("text_block", 1, text="北方的收入增加了。"),
+            ],
         }
         run.page("pages.json", [english_page(), chinese])
         run.records("page-1", english_records())
-        run.records(
-            "page-2",
-            [block_record("heading", header("年度报告")), block_record("paragraph", para("北方的收入减少了。"))],
-        )
+        heading = block_record("heading", header("年度报告"))
+        run.records("page-2", [heading, block_record("paragraph", para("北方的收入减少了。"))])
         _, report, _ = run.score()
         self.assertEqual(report["pages"], 2)
         self.assertEqual(report["by_script"]["EN"]["text"]["edit_distance"], 0.0)
