@@ -12,6 +12,7 @@ struct Tree {
     parents: Vec<Object>,
     ids: BTreeMap<Vec<u8>, ObjRef>,
     roles: BTreeMap<Name, Object>,
+    used_roles: BTreeSet<Name>,
     classes: BTreeMap<Name, Object>,
     entries: usize,
 }
@@ -182,12 +183,21 @@ impl Tree {
                 node.dict.insert("ID", Object::String(id));
             }
         }
-        let roles = merge_map(copier, source, roles, &mut self.roles, None, limits)?;
+        let roles = merge_map(
+            copier,
+            source,
+            roles,
+            &mut self.roles,
+            Some(&mut self.used_roles),
+            None,
+            limits,
+        )?;
         let classes = merge_map(
             copier,
             source,
             classes,
             &mut self.classes,
+            None,
             Some(&ids),
             limits,
         )?;
@@ -232,6 +242,9 @@ impl Tree {
                 elem.insert("Lang", lang.clone());
             }
             rename(source, &mut elem, "S", &roles)?;
+            if let Some(role) = elem.get_name(b"S") {
+                self.used_roles.insert(role.clone());
+            }
             rename(source, &mut elem, "C", &classes)?;
             if !ids.is_empty()
                 && let Some(value) = elem.remove(b"A")
@@ -530,6 +543,7 @@ fn merge_map<'a, 's>(
     source: Source<'a, 's>,
     value: Option<Object>,
     map: &mut BTreeMap<Name, Object>,
+    mut used: Option<&mut BTreeSet<Name>>,
     ids: Option<&IdChanges>,
     limits: &CosLimits,
 ) -> Result<BTreeMap<Name, Name>> {
@@ -540,7 +554,10 @@ fn merge_map<'a, 's>(
     let Object::Dict(dict) = resolve(source, value)? else {
         return Err(invalid());
     };
-    let mut next = map.len();
+    let taken = |name: &Name| used.as_deref().is_some_and(|used| used.contains(name));
+    let mut entries = Vec::with_capacity(dict.len());
+    let mut stale = Vec::new();
+    let mut shared: BTreeMap<Name, Vec<Name>> = BTreeMap::new();
     for (key, value) in dict.iter() {
         limits.check()?;
         let value = if let Some(changes) = ids.filter(|changes| !changes.is_empty()) {
@@ -548,20 +565,46 @@ fn merge_map<'a, 's>(
         } else {
             copier.remap(source, value)?
         };
-        let mut name = key.clone();
-        if let Some(old) = map.get(key) {
-            if *old == value {
-                continue;
-            }
-            loop {
-                limits.check()?;
-                name = Name::new(format!("Tag{next}"));
-                next += 1;
-                if !map.contains_key(&name) && dict.get(name.as_bytes()).is_none() {
-                    break;
+        match map.get(key) {
+            Some(old) if *old == value => {
+                if let Object::Name(target) = &value {
+                    shared.entry(target.clone()).or_default().push(key.clone());
                 }
             }
-            changes.insert(key.clone(), name.clone());
+            None if !taken(key) => {}
+            _ => stale.push(key.clone()),
+        }
+        entries.push((key.clone(), value));
+    }
+    let mut next = map.len();
+    while let Some(key) = stale.pop() {
+        if changes.contains_key(&key) {
+            continue;
+        }
+        let name = loop {
+            limits.check()?;
+            let name = Name::new(format!("Tag{next}"));
+            next += 1;
+            if !map.contains_key(&name) && dict.get(name.as_bytes()).is_none() && !taken(&name) {
+                break name;
+            }
+        };
+        stale.extend(shared.remove(&key).unwrap_or_default());
+        changes.insert(key, name);
+    }
+    for (key, mut value) in entries {
+        limits.check()?;
+        if let Object::Name(target) = &mut value {
+            if let Some(new) = changes.get(target) {
+                *target = new.clone();
+            }
+            if let Some(used) = used.as_deref_mut() {
+                used.insert(target.clone());
+            }
+        }
+        let name = changes.get(&key).cloned().unwrap_or(key);
+        if map.get(&name) == Some(&value) {
+            continue;
         }
         if map.len() >= limits.max_entries {
             return Err(CosError::Limit(Limit::Entries));
