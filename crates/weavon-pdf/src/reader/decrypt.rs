@@ -107,10 +107,9 @@ fn object_error(id: u32, what: &str) -> BoxError {
     parse_error(format!("object {id} has {what}"))
 }
 
-/// Returns the cipher of the crypt filter `name` of `/CF`. `/AESV3` takes
-/// the AES-256 key of `/V 5`, and `/V2` and `/AESV2` take the key of an
-/// earlier `/V` (ISO 32000-2, Tables 20 and 25).
-fn method(crypt_filters: &Dict, name: &str, aes256: bool) -> Result<Method> {
+/// `/AESV3` takes the AES-256 key of `/V 5`, and `/V2` and `/AESV2` take
+/// the key of an earlier `/V` (ISO 32000-2, Tables 20 and 25).
+fn crypt_filter_method(crypt_filters: &Dict, name: &str, aes256: bool) -> Result<Method> {
     if name == "Identity" {
         return Ok(Method::Identity);
     }
@@ -173,7 +172,7 @@ impl Decryptor {
             1 | 2 => (Method::Rc4, Method::Rc4, Method::Rc4),
             4 | 5 => {
                 let named = |key, default| match dict.get(key).and_then(Object::as_name) {
-                    Some(name) => method(&crypt_filters, name, aes256),
+                    Some(name) => crypt_filter_method(&crypt_filters, name, aes256),
                     None => Ok(default),
                 };
                 let streams = named("StmF", Method::Identity)?;
@@ -298,7 +297,7 @@ impl Decryptor {
         let method = match (kind, crypt) {
             (Some("XRef"), _) => return Ok(None),
             (Some("Metadata"), _) if !self.encrypt_metadata => return Ok(None),
-            (_, Some(name)) => method(&self.crypt_filters, name, self.aes256)?,
+            (_, Some(name)) => crypt_filter_method(&self.crypt_filters, name, self.aes256)?,
             (Some("EmbeddedFile"), None) => self.embedded_files,
             _ => self.streams,
         };
