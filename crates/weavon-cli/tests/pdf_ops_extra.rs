@@ -275,7 +275,7 @@ Options: Yes
 
 Field: size
 Type: choice
-Options: S, M, L
+Options: S, M, L (Large)
 
 Field: langs
 Type: choice
@@ -311,9 +311,12 @@ fn forms_lists_each_field_as_text_and_as_json() {
         .lookup("options")
         .unwrap()
         .items()
-        .map(|o| o.as_str().unwrap())
+        .map(|o| {
+            let value = o.lookup("value").unwrap().as_str().unwrap();
+            (value, o.lookup("label").unwrap().as_str())
+        })
         .collect();
-    assert_eq!(options, ["S", "M", "L"]);
+    assert_eq!(options, [("S", None), ("M", None), ("L", Some("Large"))]);
     assert_eq!(get(4, "readOnly"), JsonKind::Bool(true));
     assert_eq!(get(5, "signed"), JsonKind::Bool(true));
     assert!(fields[0].lookup("signed").is_none());
@@ -362,7 +365,7 @@ fn fill_sets_values_that_survive_a_reopen_and_refuses_an_unknown_field() {
         work.ok(&["pdf", "forms", "filled.pdf"]),
         "Field: name\nType: text\nValue: Ada Lovelace\nFlags: required\n\n\
          Field: agree\nType: checkbox\nValue: Yes\nOptions: Yes\n\n\
-         Field: size\nType: choice\nValue: L\nOptions: S, M, L\n\n\
+         Field: size\nType: choice\nValue: L\nOptions: S, M, L (Large)\n\n\
          Field: langs\nType: choice\nValue: en, de\nOptions: en, fr, de\n\n\
          Field: id\nType: text\nValue: 7\nFlags: read-only\n"
     );

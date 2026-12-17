@@ -73,7 +73,15 @@ fn fields_text(fields: &[FormField]) -> String {
                 block.push_str(&format!("Value: {value}\n"));
             }
             if !field.options.is_empty() {
-                block.push_str(&format!("Options: {}\n", field.options.join(", ")));
+                let options: Vec<String> = field
+                    .options
+                    .iter()
+                    .map(|option| match &option.label {
+                        Some(label) => format!("{} ({label})", option.value),
+                        None => option.value.clone(),
+                    })
+                    .collect();
+                block.push_str(&format!("Options: {}\n", options.join(", ")));
             }
             let flags: Vec<&str> = [(field.read_only, "read-only"), (field.required, "required")]
                 .into_iter()
@@ -124,7 +132,12 @@ fn field_json(out: &mut JsonWriter, field: &FormField) {
         out.field("options", |out| {
             out.array(|out| {
                 for option in &field.options {
-                    out.item_str(option);
+                    out.item(|out| {
+                        out.object(|out| {
+                            out.field_str("value", &option.value);
+                            out.field_opt_str("label", option.label.as_deref());
+                        });
+                    });
                 }
             });
         });
@@ -290,8 +303,10 @@ pub(super) fn confirm(
 fn holds(field: &FormField, value: &FillValue) -> bool {
     let chosen = |found: &str, given: &str| {
         found == given
-            || (!field.options.iter().any(|o| o == given)
-                && field.options.iter().any(|o| o == found))
+            || field
+                .options
+                .iter()
+                .any(|option| option.value == found && option.label.as_deref() == Some(given))
     };
     match (value, &field.value) {
         (FillValue::Text(text), Some(FieldValue::Text(found))) => found == text,
