@@ -5,6 +5,7 @@ use weavon_core::locator::{BlockNo, Locator, PageNo, Part};
 
 use super::{EditOptions, EditOutcome};
 
+mod cell_text;
 mod diagnostics;
 mod formulas;
 mod pptx;

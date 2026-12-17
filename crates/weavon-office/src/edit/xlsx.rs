@@ -49,6 +49,22 @@ pub enum XlsxEdit {
         /// The values, row by row.
         values: Vec<Vec<CellValue>>,
     },
+    /// Replaces `find` with `replace` in the text cells of `target`. A
+    /// match can cross the runs of a rich text, and the new text takes the
+    /// properties of the run where the match starts. With `all` false,
+    /// `find` must occur exactly once in the range. A changed shared string
+    /// becomes a new shared string of the cell, so other cells that show the
+    /// string keep their text. A formula cell keeps its formula.
+    ReplaceText {
+        /// The cells.
+        target: CellTarget,
+        /// The text to find.
+        find: String,
+        /// The new text.
+        replace: String,
+        /// Replaces each match.
+        all: bool,
+    },
     /// Inserts `count` empty rows before row `at` of the sheet `sheet`.
     InsertRows {
         /// The sheet name.
@@ -143,6 +159,11 @@ fn apply(bytes: &[u8], edit: &XlsxEdit, options: &EditOptions) -> EditResult<Edi
             return session.finish(read_without_tables, bytes, |output, limits| {
                 check_cells(output, limits, &[written])
             });
+        }
+        XlsxEdit::ReplaceText { .. } => {
+            return Err(super::types::unsupported(
+                "A text replace in a cell is not available",
+            ));
         }
         XlsxEdit::InsertRows { sheet, at, count } => (
             sheet,
