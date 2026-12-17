@@ -31,6 +31,7 @@ Spec = lambda al="AlignDefault": [{"t": al}, {"t": "ColWidthDefault"}]
 def Table(specs, head, bodies, foot=(), caption=()):
     return {"t": "Table", "c": [A, [None, list(caption)], specs, [A, list(head)], bodies, [A, list(foot)]]}
 Body = lambda rows, rh=0, heads=(): [A, rh, list(heads), rows]
+CB = lambda text: {"t": "CodeBlock", "c": [A, text]}
 
 # Each option: (Rust setup line, pandoc arguments).
 def option_code(key, value):
@@ -196,6 +197,9 @@ REVIEW = [
     ("f13_level_in_a_figure_and_lists", [H(1, "", [S("a")]), {"t": "Figure", "c": [A, [None, []], [H(2, "", [S("f")])]]}, {"t": "DefinitionList", "c": [[[S("t")], [[H0]]]]}], {"number_sections": True}, "html"),
     ("f13_level_in_a_list", [H(1, "", [S("a")]), {"t": "BulletList", "c": [[H0]]}], {"number_sections": True}, "html"),
     ("f13_numbers_count_from_the_smallest_level", [H(1, "", [S("a")]), H(0, "", [S("b")]), H(1, "", [S("c")]), {"t": "BlockQuote", "c": [H(-1, "", [S("q")])]}], {"number_sections": True}, "html"),
+    ("code_text_takes_no_width_after_a_cell_tag", [Table([Spec()], [], [Body([Row(Cell([CB("ab")], attr=["x" * 37, [], [["role", "v"]]]))])])], {}, "html"),
+    ("code_text_takes_no_width_after_a_cell_tag_on_many_lines", [Table([Spec()], [], [Body([Row(Cell([CB("ab\ncd")], attr=["x" * 39, [], [["role", "v"]]]))])])], {}, "html"),
+    ("code_text_takes_no_width_before_a_second_block_html4", [Table([Spec()], [], [Body([Row(Cell([CB("a < b\n\n c"), CB("x")], attr=["id_1a", ["smallcaps", "q1"], [["role", "v"]]], al="AlignCenter"))])])], {}, "html4"),
 ]
 
 
