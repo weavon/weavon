@@ -721,6 +721,7 @@ CHECKS = {
     "data-folder": lambda root: hygiene_paths.check_data_folder(root, list_tracked_files(root)),
     "tool-anchors": lambda root: hygiene_anchors.check_tool_anchors(root, list_tracked_files(root)),
     "repo-map": lambda root: hygiene_docs.check_repo_map(root, list_tracked_files(root)),
+    "doc-anchors": lambda root: hygiene_docs.check_doc_anchors(root, list_tracked_files(root)),
 }
 
 

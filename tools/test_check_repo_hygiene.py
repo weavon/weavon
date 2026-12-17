@@ -359,6 +359,19 @@ class RepoHygieneTests(unittest.TestCase):
               "| [`../tools/evals/README.md`](../tools/evals/README.md) | Evals |\n| `tools/changelog/join.py` | Join |\n")
         self.assertEqual(hygiene.run_checks(root, only=["repo-map"])["repo-map"], [])
 
+    def test_a_local_link_to_a_missing_heading_fails(self) -> None:
+        root = make_clean_repo(self.tmp)
+        write(root, "docs/BENCH.md", "# Bench\n\n## <!-- fact:v -->Weavon v0.3.1<!-- /fact -->\n\n## Size and `--speed`\n\n"
+              "## Size and `--speed`\n\n```\n## Not a heading\n```\n\n# Links {#top}\n")
+        write(root, "docs/GUIDE.md", "# Guide\n\nSee [a](BENCH.md#weavon-v031), [b](BENCH.md#size-and---speed-1), [c](#guide), "
+              "[d](BENCH.md#top), [e](https://example.org/BENCH.md#gone), and `[f](#gone)`.\n\n"
+              "Old: [g](BENCH.md#weavon-v030), [h](BENCH.md#not-a-heading), [i](#size-and---speed).\n")
+        self.assertEqual(hygiene.run_checks(root, only=["doc-anchors"])["doc-anchors"], [
+            "docs/GUIDE.md:5: link 'BENCH.md#weavon-v030' names no heading in docs/BENCH.md",
+            "docs/GUIDE.md:5: link 'BENCH.md#not-a-heading' names no heading in docs/BENCH.md",
+            "docs/GUIDE.md:5: link '#size-and---speed' names no heading in docs/GUIDE.md",
+        ])
+
     def test_history_marker_permits_marked_line_and_flags_unmarked_line(self) -> None:
         root = make_clean_repo(self.tmp)
         (root / "docs/GUIDE.md").write_text(
