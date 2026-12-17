@@ -21,6 +21,7 @@ if str(TOOLS_DIR) not in sys.path:
 
 import check_notices  # noqa: E402
 import hygiene_anchors  # noqa: E402
+import hygiene_docs  # noqa: E402
 import hygiene_paths  # noqa: E402
 import hygiene_weakened  # noqa: E402
 import issues_tidy  # noqa: E402
@@ -739,6 +740,7 @@ CHECKS = {
     "target-paths": lambda root: hygiene_paths.check_target_paths(root, list_tracked_files(root)),
     "data-folder": lambda root: hygiene_paths.check_data_folder(root, list_tracked_files(root)),
     "tool-anchors": lambda root: hygiene_anchors.check_tool_anchors(root, list_tracked_files(root)),
+    "repo-map": lambda root: hygiene_docs.check_repo_map(root, list_tracked_files(root)),
 }
 
 

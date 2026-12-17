@@ -49,6 +49,10 @@ def make_clean_repo(base: Path) -> Path:
         "# Guide\n\nSee `crates/weavon-demo/src/lib.rs`.\n",
         encoding="utf-8",
     )
+    (base / "AGENTS.md").write_text(
+        "| Path | Content |\n| --- | --- |\n| `crates/` | Crates |\n| `docs/` | Docs |\n| `third_party/licences/` | Licences |\n",
+        encoding="utf-8",
+    )
     (base / "docs/ISSUES.md").write_text(
         "# Issues\n\n"
         "## Open divergences\n\n"
@@ -307,6 +311,33 @@ class RepoHygieneTests(unittest.TestCase):
             any("crates/weavon-demo/README.md:3:" in f and "PROGRESS.md" in f for f in findings),
             findings,
         )
+
+    def test_a_folder_with_no_row_in_its_map_fails(self) -> None:
+        root = make_clean_repo(self.tmp)
+        for rel in ("plugins/vim/plugin.vim", "packaging/scoop/weavon.json", "tools/evals/corpus.py"):
+            write(root, rel, "x\n")
+        write(root, "AGENTS.md", "| Path | Content |\n| --- | --- |\n| `crates/` | Crates |\n| `docs/` | Docs |\n"
+              "| `third_party/licences/` | Licences |\n\nThe Vim plugin is in `plugins/vim/`.\n")
+        write(root, "docs/README.md", "| Tool | Purpose |\n| --- | --- |\n| `tools/site/` | Site |\n")
+        findings = hygiene.run_checks(root, only=["repo-map"])["repo-map"]
+        self.assertCountEqual(findings, [
+            "AGENTS.md:1: folder `packaging/` has no row",
+            "AGENTS.md:1: folder `packaging/scoop/` has no row",
+            "AGENTS.md:1: folder `plugins/` has no row",
+            "AGENTS.md:1: folder `plugins/vim/` has no row",
+            "AGENTS.md:1: folder `tools/` has no row",
+            "docs/README.md:1: folder `tools/evals/` has no row",
+        ])
+
+    def test_a_row_of_the_folder_or_of_a_path_in_it_passes(self) -> None:
+        root = make_clean_repo(self.tmp)
+        for rel in ("plugins/vim/plugin.vim", "tools/evals/corpus.py", "tools/changelog/join.py"):
+            write(root, rel, "x\n")
+        write(root, "AGENTS.md", "| Path | Content |\n| --- | --- |\n| `crates/` | Crates |\n| `docs/` | Docs |\n"
+              "| `third_party/licences/` | Licences |\n| `plugins/vim/` | Vim |\n| `tools/` | Tools |\n")
+        write(root, "docs/README.md", "| Tool | Purpose |\n| --- | --- |\n"
+              "| [`../tools/evals/README.md`](../tools/evals/README.md) | Evals |\n| `tools/changelog/join.py` | Join |\n")
+        self.assertEqual(hygiene.run_checks(root, only=["repo-map"])["repo-map"], [])
 
     def test_history_marker_permits_marked_line_and_flags_unmarked_line(self) -> None:
         root = make_clean_repo(self.tmp)
