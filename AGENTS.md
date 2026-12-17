@@ -28,6 +28,8 @@ Read [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) before you change code. [`do
 | `plugins/vim-weavon/` | The Vim plugin |
 | `plugins/ocr/` | The offline optical character recognition (OCR) program for scanned pages |
 | `plugins/packs/` | The WebAssembly plugin packs, in a Cargo workspace that the root `Cargo.toml` excludes |
+| `skills/` | The [Weavon agent skill](skills/weavon/SKILL.md) |
+| `packaging/mcp/` | MCP Registry and Docker MCP Catalog manifests |
 | `packaging/homebrew/` | The Homebrew formula of the `weavon/homebrew-tap` repository |
 | `packaging/homebrew-core/` | The Homebrew formula that builds from source, for `homebrew-core` |
 | `packaging/scoop/` | The Scoop manifest |
