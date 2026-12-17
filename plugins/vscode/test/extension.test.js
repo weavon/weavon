@@ -482,6 +482,16 @@ test("openAddress refuses a missing file, an invalid part and a failed revision"
     await assert.rejects(extension.openAddress("notes.md#p1", dir, failing), /no fixed pages/);
     await assert.rejects(extension.openAddress(`notes.md#b1 ${"c".repeat(64)}`, dir, failing), /the file is too large/);
     await assert.rejects(extension.openAddress("notes.md#b1", undefined, failing), /Open a folder/);
+    const report = { schema: "weavon.diagnostics", diagnostics: [{ code: "E_UTF8_DECODING", severity: "error", message: "UTF-8 decoding error in notes.md at byte offset 0." }] };
+    const diagnosed = async () => ({
+      code: 0,
+      stdout: JSON.stringify({ jsonrpc: "2.0", id: 2, result: { content: [{ type: "text", text: JSON.stringify(report) }], isError: true } }),
+      stderr: "",
+    });
+    await assert.rejects(
+      extension.openAddress(`notes.md#b1 ${"c".repeat(64)}`, dir, diagnosed),
+      { message: "E_UTF8_DECODING: UTF-8 decoding error in notes.md at byte offset 0." },
+    );
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -638,6 +648,8 @@ test("openAddress checks the revision with the real weavon mcp", { skip }, async
     assert.deepEqual(shown.text, [path.join(dir, "notes.md")]);
     fs.appendFileSync(path.join(dir, "notes.md"), "More.\n");
     await assert.rejects(extension.openAddress(`notes.md#b2 ${sha}`, dir), /E_ADDRESS_STALE/);
+    fs.writeFileSync(path.join(dir, "data.md"), Buffer.from([0xca, 0xfe, 0xba, 0xbe]));
+    await assert.rejects(extension.openAddress(`data.md#b1 ${sha}`, dir), /^Error: E_UTF8_DECODING: /);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

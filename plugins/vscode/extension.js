@@ -398,6 +398,17 @@ function extensionOf(file) {
   return path.extname(file).slice(1).toLowerCase();
 }
 
+/** `weavon mcp` gives an error as text, or as a weavon.diagnostics report in JSON. */
+function mcpError(text) {
+  try {
+    const first = JSON.parse(text).diagnostics?.[0];
+    if (first) return `${first.code}: ${first.message}`;
+  } catch {
+    // The text is not JSON, so it is the error.
+  }
+  return text;
+}
+
 /** Returns the revision of `file` that `weavon mcp` reads, with `source_sha256` and `analysis_id`. */
 async function revisionOf(file, runner = runWeavon) {
   const root = path.dirname(file);
@@ -421,7 +432,8 @@ async function revisionOf(file, runner = runWeavon) {
     .find((message) => message.id === 2);
   if (reply?.error) throw new Error(reply.error.message);
   if (!reply?.result || reply.result.isError) {
-    throw new Error(reply?.result?.content?.[0]?.text ?? "weavon mcp gave no revision.");
+    const text = reply?.result?.content?.[0]?.text;
+    throw new Error(text === undefined ? "weavon mcp gave no revision." : mcpError(text));
   }
   return reply.result.structuredContent.revision;
 }
