@@ -567,6 +567,9 @@ impl<'a> Document<'a> {
             parms,
             crypt,
         } = self.stream_filters(&stream.dict)?;
+        if filters.is_empty() && stream.data.len() > self.decode_budget {
+            return Err(limit_error());
+        }
         let Some(raw) = self.decrypted(stream, crypt.as_deref())? else {
             return Ok(Err("the encrypted stream data is not valid".into()));
         };
