@@ -1,6 +1,6 @@
 //! The password of revisions 5 and 6 (ISO 32000-2, 7.6.4.3.3, Algorithm
 //! 2.A). The algorithm applies SASLprep (RFC 4013) to the password and
-//! keeps at most 127 bytes of UTF-8.
+//! keeps at most `PASSWORD_LIMIT` bytes of UTF-8.
 
 use weavon_core::shared::nfc;
 
@@ -8,7 +8,7 @@ use weavon_core::shared::nfc;
 /// NFKD is not its canonical decomposition, from the Unicode Character
 /// Database 18.0.0. `tools/compat_table.py` writes the file and gives its
 /// format.
-const COMPAT: &[u8] = include_bytes!("compat.zlib");
+const COMPAT: &[u8] = include_bytes!("compat.bin");
 
 fn read_leb128(bytes: &mut &[u8]) -> u32 {
     let mut value = 0u32;
@@ -67,8 +67,8 @@ pub(super) fn map_and_normalize(given: &[u8]) -> Option<Vec<u8>> {
             | '\u{2060}'
             | '\u{fe00}'..='\u{fe0f}'
             | '\u{feff}' => {}
-            // RFC 3454, C.1.2, without U+200B, which B.1 also holds. These
-            // spaces that are not ASCII map to U+0020.
+            // RFC 3454, C.1.2, without the zero width space, which B.1 also
+            // holds. These spaces that are not ASCII map to U+0020.
             '\u{a0}'
             | '\u{1680}'
             | '\u{2000}'..='\u{200a}'
@@ -82,7 +82,7 @@ pub(super) fn map_and_normalize(given: &[u8]) -> Option<Vec<u8>> {
         }
     }
     let normal = nfc(&mapped);
-    let mut end = normal.len().min(127);
+    let mut end = normal.len().min(super::PASSWORD_LIMIT);
     while !normal.is_char_boundary(end) {
         end -= 1;
     }

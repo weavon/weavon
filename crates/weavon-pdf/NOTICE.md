@@ -433,10 +433,11 @@ licence:
         url: https://latex-project.org/lppl/
 ```
 
-## Unicode Character Database (`src/reader/decrypt/compat.zlib`)
+## Unicode Character Database (`src/reader/decrypt/compat.bin`)
 
-`weavon-pdf` embeds the compatibility decompositions of the Unicode Character
-Database 18.0.0 (`UnicodeData.txt`), for the NFKC of PDF passwords.
+`weavon-pdf` embeds the zlib-compressed compatibility decompositions of the
+Unicode Character Database 18.0.0 (`UnicodeData.txt`), for the NFKC of PDF
+passwords.
 `tools/compat_table.py` generates the file. The data keeps its own licence,
 the Unicode License v3:
 

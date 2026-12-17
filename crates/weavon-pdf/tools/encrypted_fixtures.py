@@ -49,6 +49,7 @@ PRINT = 1 << 2
 COPY = 1 << 4
 ALL = -4
 RESTRICTED = ALL & ~(PRINT | COPY)
+POPPLER_PASSWORD_LIMIT = 32
 
 
 def openssl(args, data):
@@ -131,7 +132,8 @@ class Legacy:
         return digest[: min(len(self.key) + 5, 16)]
 
 
-# RFC 3454, B.1 and C.1.2. B.1 and C.1.2 both hold U+200B, and SPACES omits it.
+# RFC 3454, B.1 and C.1.2. B.1 and C.1.2 both hold the zero width space, and
+# SPACES omits it.
 NOTHING = set("\u00ad\u034f\u1806\u180b\u180c\u180d\u200b\u200c\u200d\u2060\ufeff") | {
     chr(code) for code in range(0xFE00, 0xFE10)
 }
@@ -595,8 +597,8 @@ def check():
         encrypted = next((line for line in info.stdout.splitlines() if line.startswith("Encrypted:")), "")
         ok = f"algorithm:{algorithm})" in encrypted
         for flag, password in (("-upw", user), ("-opw", owner)):
-            if len(password) > 32:
-                print(f"skip {name} {flag}: the password has more than 32 bytes")
+            if len(password) > POPPLER_PASSWORD_LIMIT:
+                print(f"skip {name} {flag}: the password has more than {POPPLER_PASSWORD_LIMIT} bytes")
                 continue
             code, text = poppler_text(path, flag, password)
             ok = ok and code == 0 and all(words(line) in text for line in lines)

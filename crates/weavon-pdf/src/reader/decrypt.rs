@@ -17,6 +17,10 @@ use super::encoding::pdf_doc;
 use super::parser::{Dict, Object, parse_error};
 use crate::{BoxError, PdfResult as Result};
 
+/// The most bytes of UTF-8 that revisions 5 and 6 take from a password
+/// (ISO 32000-2, 7.6.4.3.3, Algorithm 2.A).
+const PASSWORD_LIMIT: usize = 127;
+
 /// The padding of a password of revisions 2 to 4 (ISO 32000-1, 7.6.3.3,
 /// Algorithm 2).
 const PADDING: [u8; 32] = [
@@ -197,7 +201,7 @@ impl Decryptor {
                 user_key,
                 context,
             };
-            let first = &given[..given.len().min(127)];
+            let first = &given[..given.len().min(PASSWORD_LIMIT)];
             let mut key = check.key(first)?;
             if key.is_none()
                 && let Some(other) =

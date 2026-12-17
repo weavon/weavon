@@ -34,7 +34,7 @@ import pathlib
 import sys
 import zlib
 
-OUT = pathlib.Path(__file__).resolve().parent.parent / "src" / "reader" / "decrypt" / "compat.zlib"
+OUT = pathlib.Path(__file__).resolve().parent.parent / "src" / "reader" / "decrypt" / "compat.bin"
 SHA256 = "0736451de439ae7baf1425136617da495e09ee5afbe6e394374db7009ea08950"
 
 
