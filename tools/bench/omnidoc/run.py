@@ -88,22 +88,13 @@ class InputError(Exception):
 
 @dataclasses.dataclass(frozen=True)
 class Element:
-    """One scored element.
-
-    `key` is the normalized content that the distance compares. `place` is
-    the place of a Weavon element in the reading order.
-    """
-
     kind: str
     key: str
     shape: tuple[int, int] | None = None
-    place: int = 0
 
 
 @dataclasses.dataclass(frozen=True)
 class Truth:
-    """The scored elements of one ground-truth page in reading order."""
-
     elements: list[Element]
     script: str
 
@@ -244,7 +235,6 @@ class Cell:
 
 
 def table_element(rows: list[list[Cell]]) -> Element:
-    """Spreads the cells of a table on a grid, with each spanned slot empty."""
     grid: list[list[str | None]] = [[] for _ in rows]
     for top, row in enumerate(rows):
         column = 0
@@ -313,7 +303,6 @@ def html_table(markup: str) -> Element:
 
 
 def inline_text(inlines: Iterable) -> str:
-    """Gives the text of Pandoc JSON inlines, with math in dollar signs."""
     parts = []
     for inline in inlines:
         kind, content = inline.get("t"), inline.get("c")
@@ -334,7 +323,6 @@ def inline_text(inlines: Iterable) -> str:
 
 
 def block_text(blocks: Iterable) -> str:
-    """Gives the text of Pandoc JSON blocks, one block after the other."""
     parts = []
     for block in blocks:
         kind, content = block.get("t"), block.get("c")
@@ -389,11 +377,7 @@ def _display_math(block: dict) -> str | None:
     return content[0]["c"][1]
 
 
-def predicted_groups(element_type: str, block: dict) -> list[list[Element]]:
-    """Turns one Weavon block record into groups of elements in reading order.
-
-    The elements of one group have no order between them.
-    """
+def predicted_places(element_type: str, block: dict) -> list[list[Element]]:
     if element_type == "heading":
         return [[Element("title", normalize_text(block_text([block])))]]
     if element_type == "table":
@@ -409,13 +393,12 @@ def predicted_groups(element_type: str, block: dict) -> list[list[Element]]:
     return [[Element("text", normalize_text(block_text([block])))]]
 
 
-def read_prediction(path: pathlib.Path) -> list[Element]:
+def read_prediction(path: pathlib.Path) -> list[list[Element]]:
     try:
         lines = path.read_text(encoding="utf-8").split("\n")
     except ValueError as error:
         raise InputError(f"{path}: {error}") from error
-    elements: list[Element] = []
-    place = 0
+    places: list[list[Element]] = []
     for number, line in enumerate(lines, 1):
         if not line.strip():
             continue
@@ -432,16 +415,14 @@ def read_prediction(path: pathlib.Path) -> list[Element]:
                 raise InputError(f"element_type is {element_type!r}")
             if record.get("furniture") is True:
                 continue
-            for group in predicted_groups(element_type, record["block"]):
-                elements.extend(dataclasses.replace(element, place=place) for element in group if element.key)
-                place += 1
+            for place in predicted_places(element_type, record["block"]):
+                places.append([element for element in place if element.key])
         except (AttributeError, IndexError, KeyError, TypeError, ValueError, InputError) as error:
             raise InputError(f"{path}:{number}: {error}") from error
-    return elements
+    return places
 
 
 def truth_elements(page: dict) -> list[Element]:
-    """Gives the scored elements of one ground-truth page in reading order."""
     ranked = []
     for index, detection in enumerate(page["layout_dets"]):
         if detection.get("ignore"):
@@ -505,13 +486,13 @@ def _pairs(truth: list[tuple[int, Element]], predicted: list[tuple[int, Element]
     return pairs
 
 
-def score_page(truth: list[Element], predicted: list[Element]) -> Tally:
-    """Scores the elements of one page against its ground truth."""
+def score_page(truth: list[Element], places: list[list[Element]]) -> Tally:
+    predicted = [(place, element) for place, elements in enumerate(places) for element in elements]
     tally = Tally(pages=1)
     paired: list[tuple[int, int]] = []
     for kind in KINDS:
         truth_of_kind = [(index, element) for index, element in enumerate(truth) if element.kind == kind]
-        predicted_of_kind = [(index, element) for index, element in enumerate(predicted) if element.kind == kind]
+        predicted_of_kind = [(index, element) for index, (_, element) in enumerate(predicted) if element.kind == kind]
         pairs = _pairs(truth_of_kind, predicted_of_kind)
         kind_tally = tally.kinds[kind]
         kind_tally.elements = len(truth_of_kind)
@@ -519,11 +500,11 @@ def score_page(truth: list[Element], predicted: list[Element]) -> Tally:
         kind_tally.extra = len(predicted_of_kind) - len(pairs)
         kind_tally.distance = sum(distance for distance, _, _ in pairs) + len(truth_of_kind) - len(pairs)
         if kind == "table":
-            kind_tally.shape_matches = sum(1 for _, t, p in pairs if truth[t].shape == predicted[p].shape)
+            kind_tally.shape_matches = sum(1 for _, t, p in pairs if truth[t].shape == predicted[p][1].shape)
         paired.extend((truth_index, predicted_index) for _, truth_index, predicted_index in pairs)
     if len(paired) >= 2:
         expected = sorted(truth_index for truth_index, _ in paired)
-        seen = [truth for truth, _ in sorted(paired, key=lambda pair: (predicted[pair[1]].place, pair[0]))]
+        seen = [index for index, _ in sorted(paired, key=lambda pair: (predicted[pair[1]][0], pair[0]))]
         tally.order_pages = 1
         tally.order_distance = normalized_distance(expected, seen)
     return tally
@@ -538,11 +519,11 @@ def score(truth_folder: pathlib.Path, prediction_folder: pathlib.Path) -> dict:
         truth = pages[name]
         path = prediction_folder / f"{name}.ndjson"
         if path.is_file():
-            predicted = read_prediction(path)
+            places = read_prediction(path)
         else:
             missing += 1
-            predicted = []
-        page = score_page(truth.elements, predicted)
+            places = []
+        page = score_page(truth.elements, places)
         overall.add(page)
         by_script[truth.script].add(page)
     return {
