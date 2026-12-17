@@ -131,53 +131,46 @@ class Legacy:
         return digest[: min(len(self.key) + 5, 16)]
 
 
-# RFC 3454, B.1 and C.1.2.
+# RFC 3454, B.1 and C.1.2. B.1 and C.1.2 both hold U+200B, and SPACES omits it.
 NOTHING = set("\u00ad\u034f\u1806\u180b\u180c\u180d\u200b\u200c\u200d\u2060\ufeff") | {
     chr(code) for code in range(0xFE00, 0xFE10)
 }
 SPACES = set("\u00a0\u1680\u202f\u205f\u3000") | {chr(code) for code in range(0x2000, 0x200B)}
 
 
-def sasl_prep(text):
+def map_and_normalize(text):
     """Returns the password bytes of revisions 5 and 6 (ISO 32000-2,
-    7.6.4.3.3): the mapping and NFKC of SASLprep (RFC 4013), then at most
-    127 bytes of UTF-8, cut on a character boundary."""
+    7.6.4.3.3, Algorithm 2.A)."""
     mapped = "".join(" " if c in SPACES else c for c in text if c not in NOTHING)
     return unicodedata.normalize("NFKC", mapped).encode()[:127].decode(errors="ignore").encode()
 
 
 def hash_2b(password, salt, data, revision):
     """Returns the hash of revision 5 (SHA-256) or of revision 6 (ISO 32000-2,
-    7.6.4.3.4, Algorithm 2.B), and True when the revision 6 loop stops on a
-    last byte equal to the round count minus 32. Only in that case does a
-    count of finished rounds give a different hash from a count that
-    starts at zero."""
+    7.6.4.3.4, Algorithm 2.B)."""
     k = hashlib.sha256(password + salt + data).digest()
     if revision == 5:
         return k, False
     rounds = 0
     while True:
         e = aes_cbc(k[:16], k[16:32], (password + k + data) * 64, pad=False)
-        k = (hashlib.sha256, hashlib.sha384, hashlib.sha512)[sum(e[:16]) % 3](e).digest()
+        k = (hashlib.sha256, hashlib.sha384, hashlib.sha512)[int.from_bytes(e[:16], "big") % 3](e).digest()
         rounds += 1
         if rounds >= 64 and e[-1] <= rounds - 32:
             return k[:32], e[-1] == rounds - 32
 
 
 class Modern:
-    """Revisions 5 and 6 (ISO 32000-2, 7.6.4.4, Algorithms 8 to 10).
+    """Revisions 5 and 6 (ISO 32000-2, 7.6.4.4, Algorithms 8 to 10)."""
 
-    `perms_metadata` is the /EncryptMetadata value that /Perms states. It
-    differs from `encrypt_metadata` only in a file that is not valid."""
-
-    def __init__(self, revision, user, owner, permissions, rng, encrypt_metadata=True, boundary=False, perms_metadata=None):
+    def __init__(self, revision, user, owner, permissions, rng, encrypt_metadata=True, last_byte_at_limit=False, perms_encrypt_metadata=None):
         self.revision = revision
         self.encrypt_metadata = encrypt_metadata
         self.key = rng.randbytes(32)
         while True:
             user_salt = rng.randbytes(8)
-            check, at_boundary = hash_2b(user, user_salt, b"", revision)
-            if at_boundary or not boundary:
+            check, at_limit = hash_2b(user, user_salt, b"", revision)
+            if at_limit or not last_byte_at_limit:
                 break
         key_salt = rng.randbytes(8)
         self.u = check + user_salt + key_salt
@@ -185,7 +178,7 @@ class Modern:
         owner_salt, owner_key_salt = rng.randbytes(8), rng.randbytes(8)
         self.o = hash_2b(owner, owner_salt, self.u, revision)[0] + owner_salt + owner_key_salt
         self.oe = aes_cbc(hash_2b(owner, owner_key_salt, self.u, revision)[0], bytes(16), self.key, pad=False)
-        metadata = encrypt_metadata if perms_metadata is None else perms_metadata
+        metadata = encrypt_metadata if perms_encrypt_metadata is None else perms_encrypt_metadata
         perms = permissions.to_bytes(4, "little", signed=True) + b"\xff" * 4 + (b"T" if metadata else b"F") + b"adb"
         self.perms = aes_ecb(self.key, perms + rng.randbytes(4))
 
@@ -508,11 +501,9 @@ FIXTURES = {
         "AES-256",
         ("The named crypt filter runs before Flate.",),
     ),
-    # The passwords as a person types them. The file holds their SASLprep form.
     "aes-256-r6-saslprep.pdf": Fixture(
         "\ufb01\u00a0U\u0308ni\u0308code", "\u00f6" * 70, ["A SASLprep password opens this file."], "AES-256"
     ),
-    # /Perms states /EncryptMetadata false, and the dictionary states true.
     "aes-256-r6-bad-perms.pdf": Fixture("perms-user", "perms-owner", ["The permissions do not match."], "AES-256"),
 }
 
@@ -553,11 +544,11 @@ def build():
     files[name], _ = crypt_filters(CRYPT_HANDLER, rng(name))
     for name, revision, title, options in [
         ("aes-256-r5.pdf", 5, "AES 256 R5", {}),
-        ("aes-256-r6.pdf", 6, "AES 256 R6", {"boundary": True}),
+        ("aes-256-r6.pdf", 6, "AES 256 R6", {"last_byte_at_limit": True}),
         ("aes-256-r6-saslprep.pdf", 6, "AES 256 SASLprep", {}),
-        ("aes-256-r6-bad-perms.pdf", 6, "Bad Perms", {"perms_metadata": False}),
+        ("aes-256-r6-bad-perms.pdf", 6, "Bad Perms", {"perms_encrypt_metadata": False}),
     ]:
-        user, owner = (sasl_prep(password) for password in FIXTURES[name][:2])
+        user, owner = (map_and_normalize(password) for password in FIXTURES[name][:2])
         seeded = rng(name)
         handler = Modern(revision, user, owner, ALL, seeded, **options)
         files[name] = with_xref_table(handler, 5, 32, ALL, b"AESV3", title, lines(name), seeded)
@@ -598,7 +589,7 @@ def check():
     for name, (user, owner, lines, algorithm, named) in FIXTURES.items():
         lines = [line for line in lines if line not in named]
         if algorithm == "AES-256":
-            user, owner = sasl_prep(user), sasl_prep(owner)
+            user, owner = map_and_normalize(user), map_and_normalize(owner)
         path = OUT / name
         info = subprocess.run(["pdfinfo", "-upw", user, str(path)], capture_output=True, text=True)
         encrypted = next((line for line in info.stdout.splitlines() if line.startswith("Encrypted:")), "")

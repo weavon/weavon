@@ -1,4 +1,4 @@
-//! SHA-512 of FIPS 180-4, the hash function of Ed25519, and SHA-384, which
+//! SHA-512 of FIPS 180-4, the hash function of Ed25519, and SHA-384. SHA-384
 //! is SHA-512 with other initial values and a shorter digest.
 
 use std::hint::black_box;

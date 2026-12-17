@@ -130,15 +130,13 @@ enum Rounds {
     Aes256 = 14,
 }
 
-/// An AES-128 or AES-256 key schedule (FIPS 197, 5.2). AES-128 uses the
-/// first 11 round keys.
+/// An AES-128 or AES-256 key schedule (FIPS 197, 5.2).
 pub(super) struct Aes {
     round_keys: [[u8; 16]; 15],
     rounds: Rounds,
 }
 
 impl Aes {
-    /// Takes a key of 32 bytes for AES-256, or of 16 bytes for AES-128.
     pub(super) fn new(key: &[u8]) -> Self {
         let rounds = if key.len() == 32 {
             Rounds::Aes256
@@ -206,8 +204,6 @@ impl Aes {
         }
     }
 
-    /// Encrypts `blocks` in CBC mode in place. `chain` is the
-    /// initialization vector.
     pub(super) fn cbc_encrypt(&self, chain: &mut [u8; 16], blocks: &mut [[u8; 16]]) {
         for block in blocks {
             add_round_key(block, chain);
@@ -274,7 +270,7 @@ mod tests {
         assert_eq!(rc4(b"Key", &secret), b"Plaintext");
     }
 
-    /// The examples of FIPS 197, Appendix C, as (key, plain text, cipher text).
+    /// The examples of FIPS 197, Appendices B and C.
     const FIPS_197: [(&str, &str, &str); 3] = [
         (
             "000102030405060708090a0b0c0d0e0f",
@@ -312,8 +308,7 @@ mod tests {
         }
     }
 
-    /// The CBC examples of NIST SP 800-38A, F.2.1 and F.2.5, with the
-    /// AES-128 and the AES-256 key.
+    /// The CBC examples of NIST SP 800-38A, F.2.1 and F.2.5.
     #[test]
     fn aes_cbc_gives_the_sp_800_38a_examples() {
         let plain: [u8; 64] = unhex(

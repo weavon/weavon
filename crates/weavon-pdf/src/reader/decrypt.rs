@@ -13,7 +13,6 @@ use weavon_core::shared::{md5_parts, sha256, sha256_parts};
 use weavon_core::{Context, Password};
 
 use self::crypto::{Aes, Decryption, Rc4};
-use self::saslprep::sasl_prep;
 use super::encoding::pdf_doc;
 use super::parser::{Dict, Object, parse_error};
 use crate::{BoxError, PdfResult as Result};
@@ -35,7 +34,6 @@ enum Method {
 }
 
 /// The cipher and the key of the strings or the stream data of one object.
-/// An AES key has 16 or 32 bytes.
 pub(crate) enum Cipher {
     Rc4(Vec<u8>),
     Aes(Vec<u8>),
@@ -151,7 +149,8 @@ impl Decryptor {
             return Err(unsupported("/R ", &revision));
         }
         let version = int("V").unwrap_or(0);
-        // ISO 32000-2, Table 21: /V 4 goes with /R 4, and /V 5 with /R 5 and 6.
+        // ISO 32000-2, Table 21. /V 4 goes with /R 4, and /V 5 goes with /R 5
+        // and 6.
         if (version == 4) != (revision == 4) || (version == 5) != (revision >= 5) {
             return Err(not_valid());
         }
@@ -201,7 +200,8 @@ impl Decryptor {
             let first = &given[..given.len().min(127)];
             let mut key = check.key(first)?;
             if key.is_none()
-                && let Some(other) = sasl_prep(given).filter(|other| other != first)
+                && let Some(other) =
+                    saslprep::map_and_normalize(given).filter(|other| other != first)
             {
                 key = check.key(&other)?;
             }
@@ -427,7 +427,6 @@ impl Md5Check<'_> {
     }
 }
 
-/// The values of the dictionary of revisions 5 and 6.
 struct ShaCheck<'a> {
     revision: i64,
     owner: &'a [u8; 48],
@@ -480,10 +479,10 @@ impl ShaCheck<'_> {
             }
             let [key, mut chain] = blocks;
             Aes::new(&key).cbc_encrypt(&mut chain, encrypted.as_chunks_mut().0);
-            // 256 % 3 is 1, so the first 16 bytes as a number and the sum of
-            // those bytes have the same remainder modulo 3.
-            let sum: u32 = encrypted.iter().take(16).map(|&byte| u32::from(byte)).sum();
-            hash = match sum % 3 {
+            let first = encrypted
+                .first_chunk()
+                .map_or(0, |&bytes| u128::from_be_bytes(bytes));
+            hash = match first % 3 {
                 0 => sha256(&encrypted).to_vec(),
                 1 => sha384(&encrypted).to_vec(),
                 _ => sha512(&encrypted).to_vec(),

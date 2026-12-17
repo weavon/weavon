@@ -1,5 +1,6 @@
 //! The password of revisions 5 and 6 (ISO 32000-2, 7.6.4.3.3, Algorithm
-//! 2.A): SASLprep (RFC 4013), then at most 127 bytes of UTF-8.
+//! 2.A). The algorithm applies SASLprep (RFC 4013) to the password and
+//! keeps at most 127 bytes of UTF-8.
 
 use weavon_core::shared::nfc;
 
@@ -9,8 +10,7 @@ use weavon_core::shared::nfc;
 /// format.
 const COMPAT: &[u8] = include_bytes!("compat.zlib");
 
-/// Reads the LEB128 number at the start of `bytes` and moves `bytes` past it.
-fn number(bytes: &mut &[u8]) -> u32 {
+fn read_leb128(bytes: &mut &[u8]) -> u32 {
     let mut value = 0u32;
     let mut shift = 0u32;
     while let Some((&byte, rest)) = bytes.split_first() {
@@ -24,15 +24,14 @@ fn number(bytes: &mut &[u8]) -> u32 {
     value
 }
 
-/// Returns the records of `COMPAT` in code point order.
-fn compatibility() -> Vec<(u32, String)> {
+fn sorted_nfkd_table() -> Vec<(u32, String)> {
     let data = weavon_data::inflate_zlib(COMPAT).unwrap_or_default();
     let mut columns = [&data[..]; 4];
-    let count = number(&mut columns[0]);
+    let count = read_leb128(&mut columns[0]);
     for at in 1..4 {
         let mut column = columns[at - 1];
         for _ in 0..count {
-            number(&mut column);
+            read_leb128(&mut column);
         }
         columns[at] = column;
     }
@@ -40,13 +39,13 @@ fn compatibility() -> Vec<(u32, String)> {
     let mut table = Vec::new();
     let (mut code, mut first) = (0u32, 0u32);
     for _ in 0..count {
-        code = code.wrapping_add(number(gaps));
-        let length = number(lengths);
-        let delta = number(deltas);
+        code = code.wrapping_add(read_leb128(gaps));
+        let length = read_leb128(lengths);
+        let delta = read_leb128(deltas);
         first = first.wrapping_add_signed((delta >> 1) as i32 ^ -((delta & 1) as i32));
         let mut nfkd = String::new();
         for at in 0..length {
-            let c = if at == 0 { first } else { number(others) };
+            let c = if at == 0 { first } else { read_leb128(others) };
             nfkd.extend(char::from_u32(c));
         }
         table.push((code, nfkd));
@@ -54,15 +53,12 @@ fn compatibility() -> Vec<(u32, String)> {
     table
 }
 
-/// Returns `given` after the mapping and the NFKC of SASLprep, cut on a
-/// character boundary to at most 127 bytes, or `None` when `given` is not
-/// UTF-8.
-pub(super) fn sasl_prep(given: &[u8]) -> Option<Vec<u8>> {
-    let table = compatibility();
+pub(super) fn map_and_normalize(given: &[u8]) -> Option<Vec<u8>> {
+    let table = sorted_nfkd_table();
     let mut mapped = String::new();
     for c in std::str::from_utf8(given).ok()?.chars() {
         match c {
-            // RFC 3454, B.1: the characters that map to nothing.
+            // RFC 3454, B.1. These characters map to nothing.
             '\u{ad}'
             | '\u{34f}'
             | '\u{1806}'
@@ -71,7 +67,8 @@ pub(super) fn sasl_prep(given: &[u8]) -> Option<Vec<u8>> {
             | '\u{2060}'
             | '\u{fe00}'..='\u{fe0f}'
             | '\u{feff}' => {}
-            // RFC 3454, C.1.2: the spaces that are not ASCII.
+            // RFC 3454, C.1.2, without U+200B, which B.1 also holds. These
+            // spaces that are not ASCII map to U+0020.
             '\u{a0}'
             | '\u{1680}'
             | '\u{2000}'..='\u{200a}'
@@ -96,14 +93,14 @@ pub(super) fn sasl_prep(given: &[u8]) -> Option<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
-    use super::sasl_prep;
+    use super::map_and_normalize;
 
     fn prep(given: &str) -> String {
-        String::from_utf8(sasl_prep(given.as_bytes()).expect("UTF-8")).expect("UTF-8")
+        String::from_utf8(map_and_normalize(given.as_bytes()).expect("UTF-8")).expect("UTF-8")
     }
 
     #[test]
-    fn sasl_prep_maps_and_normalizes_with_nfkc() {
+    fn map_and_normalize_applies_the_mapping_and_nfkc() {
         for (given, want) in [
             ("password", "password"),
             ("\u{fb01}le", "file"),
@@ -116,11 +113,11 @@ mod tests {
         ] {
             assert_eq!(prep(given), want, "{given:?}");
         }
-        assert_eq!(sasl_prep(b"\xff"), None);
+        assert_eq!(map_and_normalize(b"\xff"), None);
     }
 
     #[test]
-    fn sasl_prep_cuts_the_password_on_a_character_boundary() {
+    fn map_and_normalize_cuts_the_password_on_a_character_boundary() {
         assert_eq!(prep(&"a".repeat(130)), "a".repeat(127));
         assert_eq!(prep(&"\u{e4}".repeat(70)), "\u{e4}".repeat(63));
         assert_eq!(prep(&"\u{fb03}".repeat(50)), "ffi".repeat(42) + "f");

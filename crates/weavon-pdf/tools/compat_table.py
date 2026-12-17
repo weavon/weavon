@@ -16,12 +16,17 @@ reader replaces each such character with its NFKD and then applies NFC,
 which gives NFKC.
 
 The file is a list of LEB128 numbers in columns. The first number is the
-count of records. Then come, for each record, the code point minus the code
-point of the previous record; then for each record the number of characters
-of its NFKD; then for each record the first character minus the first
-character of the previous record, as a zigzag number; and last, the other
-characters of each NFKD. zlib compresses the numbers. `check` compares the
-numbers in the file with the numbers of the input.
+count of records. Four columns follow in this order.
+
+1. For each record, the code point minus the code point of the previous
+   record.
+2. For each record, the number of characters of its NFKD.
+3. For each record, the first character of its NFKD minus the first
+   character of the previous record, as a zigzag number.
+4. The other characters of each NFKD.
+
+zlib compresses the numbers. `check` compares the numbers in the file with
+the numbers of the input.
 """
 
 import hashlib
@@ -46,8 +51,8 @@ def read_decompositions(path):
 
 
 def full(decompositions, code, compatibility):
-    """Returns the full decomposition of `code`. The canonical one stops at
-    a compatibility mapping, which starts with a <tag>."""
+    """In UnicodeData.txt, a compatibility mapping starts with a <tag>. A
+    canonical decomposition stops at such a mapping."""
     mapping = decompositions.get(code)
     if not mapping or (mapping[0].startswith("<") and not compatibility):
         return [code]
