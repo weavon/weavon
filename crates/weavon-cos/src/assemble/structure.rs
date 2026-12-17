@@ -1,5 +1,3 @@
-//! Logical structure and its reverse indexes (ISO 32000-1, 14.7).
-
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::error::{CosError, Result};
@@ -354,8 +352,6 @@ impl Tree {
             kids: Vec::new(),
             keep: true,
         }];
-        // Parents precede their children. A reverse pass can then prune
-        // empty branches without recursion or a second read of the file.
         let mut seen = BTreeSet::new();
         let mut at = 0;
         while at < nodes.len() {
@@ -460,15 +456,21 @@ impl Tree {
             }
             at += 1;
         }
-        for i in (1..nodes.len()).rev() {
-            limits.check()?;
-            if nodes[i].keep {
-                let parent = nodes[i].parent;
-                nodes[parent].keep = true;
-            }
-        }
+        keep_ancestors(&mut nodes, limits)?;
         Ok(nodes)
     }
+}
+
+fn keep_ancestors(nodes: &mut [Element], limits: &CosLimits) -> Result<()> {
+    for i in (1..nodes.len()).rev() {
+        limits.check()?;
+        let parent = nodes[i].parent;
+        debug_assert!(parent < i);
+        if nodes[i].keep {
+            nodes[parent].keep = true;
+        }
+    }
+    Ok(())
 }
 
 fn page_of(dict: &Dict, default: Option<ObjRef>) -> Result<Option<ObjRef>> {
