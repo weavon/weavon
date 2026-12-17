@@ -263,6 +263,68 @@ fn i_html_29_wrapper_attributes_on_a_csl_entry_paragraph() {
 }
 
 #[test]
+fn i_html_31_notes_after_a_column_wrapper() {
+    let mut options = WriterOptions::default();
+    options.reference_location = ReferenceLocation::EndOfBlock;
+    let doc = r###"{"pandoc-api-version": [1, 23, 1, 2], "meta": {}, "blocks": [{"t": "Div", "c": [["", ["column"], [["wrapper", "1"]]], [{"t": "Header", "c": [1, ["", [], []], [{"t": "Str", "c": "h"}, {"t": "Note", "c": [{"t": "Para", "c": [{"t": "Str", "c": "n"}]}]}]]}, {"t": "Para", "c": [{"t": "Str", "c": "p"}]}]]}]}"###;
+    let expected = "<h1 class=\"column\">h<a href=\"#fn1\" class=\"footnote-ref\" id=\"fnref1\"\nrole=\"doc-noteref\"><sup>1</sup></a></h1>\n<p class=\"column\">p</p>\n<aside id=\"footnotes\" class=\"footnotes footnotes-end-of-block\"\nrole=\"doc-footnote\">\n<ol>\n<li id=\"fn1\"><p>n<a href=\"#fnref1\" class=\"footnote-back\"\nrole=\"doc-backlink\">↩\u{fe0e}</a></p></li>\n</ol>\n</aside>\n";
+    let warnings: &[&str] = &[];
+    check(doc, &options, Version::Html5, expected, warnings);
+}
+
+#[test]
+fn i_html_31_notes_after_a_column_wrapper_with_section_divs() {
+    let mut options = WriterOptions::default();
+    options.reference_location = ReferenceLocation::EndOfBlock;
+    options.section_divs = true;
+    let doc = r###"{"pandoc-api-version": [1, 23, 1, 2], "meta": {}, "blocks": [{"t": "Div", "c": [["", ["column"], [["wrapper", "1"]]], [{"t": "Header", "c": [1, ["", [], []], [{"t": "Str", "c": "h"}, {"t": "Note", "c": [{"t": "Para", "c": [{"t": "Str", "c": "n"}]}]}]]}, {"t": "Para", "c": [{"t": "Str", "c": "p"}]}]]}, {"t": "Para", "c": [{"t": "Str", "c": "a"}, {"t": "Note", "c": [{"t": "Para", "c": [{"t": "Str", "c": "m"}]}]}]}]}"###;
+    let expected = "<section class=\"level1\" class=\"column\">\n<h1>h<a href=\"#fn1\" class=\"footnote-ref\" id=\"fnref1\"\nrole=\"doc-noteref\"><sup>1</sup></a></h1>\n<p>p</p>\n</section>\n<aside id=\"footnotes\" class=\"footnotes footnotes-end-of-block\"\nrole=\"doc-footnote\">\n<ol>\n<li id=\"fn1\"><p>n<a href=\"#fnref1\" class=\"footnote-back\"\nrole=\"doc-backlink\">↩\u{fe0e}</a></p></li>\n</ol>\n</aside>\n<p>a<a href=\"#fn2\" class=\"footnote-ref\" id=\"fnref2\"\nrole=\"doc-noteref\"><sup>2</sup></a></p>\n<aside id=\"footnotes-2\" class=\"footnotes footnotes-end-of-block\"\nrole=\"doc-footnote\">\n<ol start=\"2\">\n<li id=\"fn2\"><p>m<a href=\"#fnref2\" class=\"footnote-back\"\nrole=\"doc-backlink\">↩\u{fe0e}</a></p></li>\n</ol>\n</aside>\n";
+    let warnings: &[&str] = &[];
+    check(doc, &options, Version::Html5, expected, warnings);
+}
+
+#[test]
+fn i_html_31_section_notes_take_the_wrapper_attributes() {
+    let mut options = WriterOptions::default();
+    options.reference_location = ReferenceLocation::EndOfSection;
+    let doc = r###"{"pandoc-api-version": [1, 23, 1, 2], "meta": {}, "blocks": [{"t": "Div", "c": [["", ["column"], [["wrapper", "1"]]], [{"t": "Header", "c": [1, ["", [], []], [{"t": "Str", "c": "h"}, {"t": "Note", "c": [{"t": "Para", "c": [{"t": "Str", "c": "n"}]}]}]]}, {"t": "Para", "c": [{"t": "Str", "c": "p"}]}]]}]}"###;
+    let expected = "<h1 class=\"column\">h<a href=\"#fn1\" class=\"footnote-ref\" id=\"fnref1\"\nrole=\"doc-noteref\"><sup>1</sup></a></h1>\n<p class=\"column\">p</p>\n<aside id=\"footnotes\" class=\"footnotes footnotes-end-of-section\"\nrole=\"doc-footnote\" class=\"column\">\n<hr />\n<ol>\n<li id=\"fn1\"><p>n<a href=\"#fnref1\" class=\"footnote-back\"\nrole=\"doc-backlink\">↩\u{fe0e}</a></p></li>\n</ol>\n</aside>\n";
+    let warnings: &[&str] = &[];
+    check(doc, &options, Version::Html5, expected, warnings);
+}
+
+#[test]
+fn i_html_31_notes_of_a_nested_section_take_the_wrapper_attributes() {
+    let mut options = WriterOptions::default();
+    options.reference_location = ReferenceLocation::EndOfBlock;
+    let doc = r###"{"pandoc-api-version": [1, 23, 1, 2], "meta": {}, "blocks": [{"t": "Div", "c": [["", ["cell"], [["wrapper", "1"]]], [{"t": "Header", "c": [1, ["", [], []], [{"t": "Str", "c": "h"}, {"t": "Note", "c": [{"t": "Para", "c": [{"t": "Str", "c": "n"}]}]}]]}, {"t": "Header", "c": [2, ["", [], []], [{"t": "Str", "c": "s"}]]}, {"t": "Para", "c": [{"t": "Str", "c": "p"}, {"t": "Note", "c": [{"t": "Para", "c": [{"t": "Str", "c": "o"}]}]}]}]]}]}"###;
+    let expected = "<h1 class=\"cell\">h<a href=\"#fn1\" class=\"footnote-ref\" id=\"fnref1\"\nrole=\"doc-noteref\"><sup>1</sup></a></h1>\n<h2 class=\"cell\">s</h2>\n<p class=\"cell\">p<a href=\"#fn2\" class=\"footnote-ref\" id=\"fnref2\"\nrole=\"doc-noteref\"><sup>2</sup></a></p>\n<aside id=\"footnotes\" class=\"footnotes footnotes-end-of-block\"\nrole=\"doc-footnote\" class=\"cell\">\n<ol>\n<li id=\"fn1\"><p>n<a href=\"#fnref1\" class=\"footnote-back\"\nrole=\"doc-backlink\">↩\u{fe0e}</a></p></li>\n<li id=\"fn2\"><p>o<a href=\"#fnref2\" class=\"footnote-back\"\nrole=\"doc-backlink\">↩\u{fe0e}</a></p></li>\n</ol>\n</aside>\n";
+    let warnings: &[&str] = &[];
+    check(doc, &options, Version::Html5, expected, warnings);
+}
+
+#[test]
+fn i_html_31_a_section_wrapper_keeps_its_notes_to_the_end() {
+    let mut options = WriterOptions::default();
+    options.reference_location = ReferenceLocation::EndOfBlock;
+    let doc = r###"{"pandoc-api-version": [1, 23, 1, 2], "meta": {}, "blocks": [{"t": "Div", "c": [["", ["section"], [["wrapper", "1"]]], [{"t": "Para", "c": [{"t": "Str", "c": "p"}, {"t": "Note", "c": [{"t": "Para", "c": [{"t": "Str", "c": "n"}]}]}]}]]}, {"t": "Para", "c": [{"t": "Str", "c": "a"}]}]}"###;
+    let expected = "<p class=\"section\">p<a href=\"#fn1\" class=\"footnote-ref\" id=\"fnref1\"\nrole=\"doc-noteref\"><sup>1</sup></a></p>\n<p>a</p>\n<aside id=\"footnotes\" class=\"footnotes footnotes-end-of-block\"\nrole=\"doc-footnote\">\n<ol>\n<li id=\"fn1\"><p>n<a href=\"#fnref1\" class=\"footnote-back\"\nrole=\"doc-backlink\">↩\u{fe0e}</a></p></li>\n</ol>\n</aside>\n";
+    let warnings: &[&str] = &[];
+    check(doc, &options, Version::Html5, expected, warnings);
+}
+
+#[test]
+fn i_html_33_notes_after_the_section_of_a_cell_wrapper() {
+    let mut options = WriterOptions::default();
+    options.reference_location = ReferenceLocation::EndOfBlock;
+    options.section_divs = true;
+    let doc = r###"{"pandoc-api-version": [1, 23, 1, 2], "meta": {}, "blocks": [{"t": "Div", "c": [["", ["cell"], [["wrapper", "1"]]], [{"t": "Header", "c": [1, ["", [], []], [{"t": "Note", "c": [{"t": "Plain", "c": []}]}]]}]]}]}"###;
+    let expected = "<section class=\"level1\" class=\"cell\">\n<h1><a href=\"#fn1\" class=\"footnote-ref\" id=\"fnref1\"\nrole=\"doc-noteref\"><sup>1</sup></a></h1>\n</section>\n<aside id=\"footnotes\" class=\"footnotes footnotes-end-of-block\"\nrole=\"doc-footnote\">\n<ol>\n<li id=\"fn1\"><a href=\"#fnref1\" class=\"footnote-back\"\nrole=\"doc-backlink\">↩\u{fe0e}</a></li>\n</ol>\n</aside>\n";
+    let warnings: &[&str] = &[];
+    check(doc, &options, Version::Html5, expected, warnings);
+}
+
+#[test]
 fn i_html_32_text_warnings_come_before_heading_warnings() {
     let options = WriterOptions::default();
     let doc = r###"{"pandoc-api-version": [1, 23, 1, 2], "meta": {}, "blocks": [{"t": "Header", "c": [1, ["", [], [["k", "v"], ["k", "w"]]], [{"t": "Span", "c": [["", [], [["r", "1"], ["r", "2"]]], [{"t": "Str", "c": "x"}]]}]]}]}"###;
