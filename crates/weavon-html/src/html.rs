@@ -412,11 +412,12 @@ pub(crate) struct Html<'a> {
     flushed: usize,
     /// The number of notes sections in the output.
     note_groups: usize,
-    /// The number of block containers around the blocks that the writer
-    /// renders now. A div with the class `section` does not count. Pandoc
-    /// writes the notes for `--reference-location=block` after each block
-    /// with a note at level 0, and after a section at level 1.
-    pub(crate) block_level: usize,
+    /// The number of blocks around the blocks that the writer renders now.
+    /// A section, a div with the class `section`, and the block of a wrapper
+    /// div do not count. Pandoc writes the notes for
+    /// `--reference-location=block` after each block at level 0, and after a
+    /// section at level 1.
+    block_level: usize,
     /// `true` inside a div with the class `csl-entry`: Pandoc writes each
     /// paragraph in it, also in a note, as plain text.
     plain_paragraphs: bool,

@@ -92,9 +92,7 @@ impl Html<'_> {
                 depth,
             )?;
         }
-        if self.block_level == 0 {
-            self.flush_notes(ReferenceLocation::EndOfBlock, &[])?;
-        }
+        self.flush_after_block(false, &[])?;
         let children = self.record(|w| {
             w.section_content(
                 blocks,

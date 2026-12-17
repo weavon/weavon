@@ -178,62 +178,42 @@ impl Html<'_> {
             if index.is_multiple_of(128) {
                 self.check_deadline()?;
             }
-            let before = (!first).then_some(separator);
-            let Some(unit) = self.section_unit(blocks, spans, index, depth, before, extra)? else {
+            let Some((unit, next)) = self.section_unit(blocks, spans, index) else {
                 index += 1;
                 continue;
             };
-            first = false;
-            // Pandoc writes the pending block notes after each block at level 0
-            // that is not a section, and after a section at level 1.
-            if (self.block_level == 0 && !unit.is_section)
-                || (self.block_level == 1 && unit.is_section)
-            {
-                self.flush_notes(ReferenceLocation::EndOfBlock, extra)?;
+            match (first, separator) {
+                (true, _) => {}
+                (false, "\n") => self.out.newline(),
+                (false, separator) => self.out.text(separator),
             }
-            index = unit.next;
+            first = false;
+            let is_section = unit.is_section();
+            let step = usize::from(!is_section);
+            self.block_level += step;
+            let written = self.write_unit(unit, depth, extra);
+            self.block_level -= step;
+            written?;
+            self.flush_after_block(is_section, extra)?;
+            index = next;
         }
         Ok(())
     }
 
-    pub(super) fn section_unit<B: Borrow<Block>>(
+    /// Returns the unit at `index` and the index after it, or `None` for a
+    /// block that gives no HTML.
+    pub(super) fn section_unit<'a, B: Borrow<Block>>(
         &mut self,
-        blocks: &[B],
-        spans: &[usize],
+        blocks: &'a [B],
+        spans: &'a [usize],
         index: usize,
-        depth: usize,
-        separator: Option<&str>,
-        extra: &[(String, String)],
-    ) -> Result<Option<WrittenUnit>> {
-        let Some(block) = blocks.get(index).map(Borrow::borrow) else {
-            return Ok(None);
-        };
-        let part = match block {
-            Block::Header(..) => None,
-            Block::Div(b) => {
-                let (attr, content) = &**b;
-                match div_part(self, attr, content) {
-                    DivPart::Block if self.hide_slide_notes(attr) => return Ok(None),
-                    part => Some(part),
-                }
-            }
-            other if self.block_present(other) => None,
-            other => {
-                self.report_skipped_block(other);
-                return Ok(None);
-            }
-        };
-        match separator {
-            Some("\n") => self.out.newline(),
-            Some(separator) => self.out.text(separator),
-            None => {}
-        }
-        let mut next = index + 1;
-        let is_section = match (block, part) {
-            (Block::Header(b), _) => {
+    ) -> Option<(Unit<'a, B>, usize)> {
+        let block = blocks.get(index).map(Borrow::borrow)?;
+        let unit = match block {
+            Block::Header(b) => {
                 let (level, attr, inlines) = &**b;
                 let span = spans.get(index).copied().unwrap_or_default();
-                next = (index + span).clamp(index + 1, blocks.len());
+                let next = (index + span).clamp(index + 1, blocks.len());
                 let section = LooseSection {
                     level: *level,
                     heading: attr,
@@ -241,36 +221,37 @@ impl Html<'_> {
                     rest: blocks.get(index + 1..next).unwrap_or_default(),
                     rest_spans: spans.get(index + 1..next),
                 };
-                self.header_section(&section, depth, extra)?;
-                true
+                return Some((Unit::Heading(section), next));
             }
-            (Block::Div(b), Some(part)) => {
+            Block::Div(b) => {
                 let (attr, content) = &**b;
-                self.div_unit(attr, content, part, depth, extra)?
+                match div_part(self, attr, content) {
+                    DivPart::Block if self.hide_slide_notes(attr) => return None,
+                    part => Unit::Div(attr, content, part),
+                }
             }
-            (other, _) => {
-                self.block_with(other, depth, extra.to_vec())?;
-                false
+            other if self.block_present(other) => Unit::Block(other),
+            other => {
+                self.report_skipped_block(other);
+                return None;
             }
         };
-        Ok(Some(WrittenUnit { next, is_section }))
+        Some((unit, index + 1))
     }
 
-    /// Writes a div of the section path. Returns `true` when the div is a section.
-    fn div_unit(
+    /// Writes a unit at the current level.
+    pub(super) fn write_unit<B: Borrow<Block>>(
         &mut self,
-        attr: &Attr,
-        content: &[Block],
-        part: DivPart<'_>,
+        unit: Unit<'_, B>,
         depth: usize,
         extra: &[(String, String)],
-    ) -> Result<bool> {
-        match part {
-            DivPart::Block => {
-                self.div(attr, content, depth, true, extra.to_vec())?;
-                Ok(attr.has_class("section"))
+    ) -> Result<()> {
+        match unit {
+            Unit::Heading(section) => self.header_section(&section, depth, extra),
+            Unit::Div(attr, content, DivPart::Block) => {
+                self.div(attr, content, depth, true, extra.to_vec())
             }
-            DivPart::Heading(heading) => {
+            Unit::Div(_, _, DivPart::Heading(heading)) => {
                 let section = LooseSection {
                     level: heading.level,
                     heading: &heading.attr,
@@ -278,12 +259,14 @@ impl Html<'_> {
                     rest: heading.rest,
                     rest_spans: None,
                 };
-                self.header_section(&section, depth, extra)?;
-                Ok(true)
+                self.header_section(&section, depth, extra)
             }
-            DivPart::Section(own, heading) => {
-                self.div_section(&own, &heading, depth, extra)?;
-                Ok(true)
+            Unit::Div(_, _, DivPart::Section(own, heading)) => {
+                self.div_section(&own, &heading, depth, extra)
+            }
+            Unit::Block(block) => {
+                let depth = self.enter(depth)?;
+                self.render_block(block, depth, extra.to_vec())
             }
         }
     }
@@ -384,9 +367,7 @@ impl Html<'_> {
                 inlines,
                 depth,
             )?;
-            if self.block_level == 0 {
-                self.flush_notes(ReferenceLocation::EndOfBlock, &[])?;
-            }
+            self.flush_after_block(false, &[])?;
             self.stream_section_children(children_blocks, |w| {
                 w.section_children(children_blocks, rest_spans, depth, &[])
             })?;
@@ -658,7 +639,15 @@ impl Html<'_> {
             self.open(name, &attrs);
             self.out.newline();
         }
-        self.header(level, heading, trailing, number.as_ref(), inlines, depth)?;
+        self.header(
+            level,
+            heading,
+            trailing.clone(),
+            number.as_ref(),
+            inlines,
+            depth,
+        )?;
+        self.flush_after_block(false, &trailing)?;
         if collapses {
             if self.has_section_blocks(rest) {
                 self.out.newline();
@@ -746,9 +735,25 @@ pub(super) struct LeadingHeading<'a> {
     rest: &'a [Block],
 }
 
-pub(super) struct WrittenUnit {
-    next: usize,
-    is_section: bool,
+/// A unit of the section path.
+pub(super) enum Unit<'a, B> {
+    /// A heading with the blocks of its section.
+    Heading(LooseSection<'a, B>),
+    /// A div with the part that it plays on the section path.
+    Div(&'a Attr, &'a [Block], DivPart<'a>),
+    /// A block that is not a heading and not a div.
+    Block(&'a Block),
+}
+
+impl<B> Unit<'_, B> {
+    /// Returns `true` for a section: it adds no level for its content.
+    fn is_section(&self) -> bool {
+        match self {
+            Unit::Div(attr, _, DivPart::Block) => attr.has_class("section"),
+            Unit::Heading(_) | Unit::Div(..) => true,
+            Unit::Block(_) => false,
+        }
+    }
 }
 
 /// A div with the class `section` first and a heading first, outside the section path.

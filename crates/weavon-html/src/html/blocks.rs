@@ -45,10 +45,7 @@ impl Html<'_> {
             }
             first = false;
             self.block_with(block, depth, extra.to_vec())?;
-            // Outside the section path too, a section div writes the pending notes after it.
-            if self.block_level == 1 && matches!(block, Block::Div(b) if b.0.has_class("section")) {
-                self.flush_notes(ReferenceLocation::EndOfBlock, &[])?;
-            }
+            self.flush_after_block(is_section_div(block), &[])?;
         }
         Ok(())
     }
@@ -220,20 +217,22 @@ impl Html<'_> {
         self.block_with(block, depth, Attrs::new())
     }
 
-    /// Writes a block. `extra` are attributes after the own attributes of
-    /// its outer element; a block without an element drops them.
+    /// Writes a block of a list of blocks. `extra` are attributes after the
+    /// own attributes of its outer element; a block without an element drops
+    /// them. The block adds one level for its content, but a div with the
+    /// class `section` adds none.
     pub(super) fn block_with(&mut self, block: &Block, depth: usize, extra: Attrs) -> Result<()> {
         let depth = self.enter(depth)?;
-        // `div` counts its own level.
-        let container = !matches!(block, Block::Div(..));
-        self.block_level += usize::from(container);
+        let step = usize::from(!is_section_div(block));
+        self.block_level += step;
         let result = self.render_block(block, depth, extra);
-        self.block_level -= usize::from(container);
+        self.block_level -= step;
         result
     }
 
-    /// Writes a block; `block_with` keeps the level count.
-    fn render_block(&mut self, block: &Block, depth: usize, extra: Attrs) -> Result<()> {
+    /// Writes a block at the current level. The block of a wrapper div
+    /// adds no level of its own.
+    pub(super) fn render_block(&mut self, block: &Block, depth: usize, extra: Attrs) -> Result<()> {
         match block {
             Block::Plain(inlines) => self.inlines_with(inlines, depth, &extra)?,
             Block::Para(inlines) if self.plain_paragraphs => {
@@ -410,6 +409,11 @@ impl Html<'_> {
             .map_or_else(|| stringify(alt), Text::new);
         shown_alt == stringify_blocks(&caption.long)
     }
+}
+
+/// Returns `true` for a div with the class `section`.
+fn is_section_div(block: &Block) -> bool {
+    matches!(block, Block::Div(b) if b.0.has_class("section"))
 }
 
 /// Returns the smallest heading level in the document, if there is a heading.
