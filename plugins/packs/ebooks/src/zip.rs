@@ -209,8 +209,9 @@ impl Entry {
 }
 
 /// Decodes the name of an entry. An Info-ZIP Unicode Path field counts only
-/// when its CRC-32 is that of `raw` (APPNOTE 4.6.9). Without one, bit 11 of
-/// the flags selects UTF-8 or code page 437 (APPNOTE appendix D).
+/// when its CRC-32 is that of `raw` and its name is UTF-8 (APPNOTE 4.6.9).
+/// Without one, bit 11 of the flags selects UTF-8 or code page 437 (APPNOTE
+/// appendix D).
 fn entry_name(raw: &[u8], flags: u16, extra: &[u8]) -> String {
     if let Some(name) = unicode_path(raw, extra) {
         name
@@ -233,7 +234,7 @@ fn unicode_path(raw: &[u8], extra: &[u8]) -> Option<String> {
         let mut crc = Crc::new();
         crc.update(raw);
         if field.u32().ok()? == crc.sum() {
-            return Some(String::from_utf8_lossy(field.bytes).into_owned());
+            return std::str::from_utf8(field.bytes).ok().map(str::to_owned);
         }
     }
     None

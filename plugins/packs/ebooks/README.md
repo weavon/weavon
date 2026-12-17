@@ -62,7 +62,7 @@ The text of `head`, `script`, and `style` is not read. The plugin decodes the na
 
 A comic book archive is a ZIP archive of page images: `jpg`, `jpeg`, `png`, `webp`, `gif`, and `avif`. The pages are the images in the natural order of their paths, so `page2.jpg` comes before `page10.jpg`. The plugin ignores the files and folders whose names start with a dot, such as the `._` files in the `__MACOSX/` folder. Each page is a figure with the identifier `page-N`, the caption `Page N`, and the image. The plugin reads only the names of the images.
 
-The name of an archive entry is UTF-8 when bit 11 of its flags is set, and code page 437 when it is not. An Info-ZIP Unicode Path field (`0x7075`) replaces the name when its CRC-32 is that of the name.
+The name of an archive entry is UTF-8 when bit 11 of its flags is set, and code page 437 when it is not. An Info-ZIP Unicode Path field (`0x7075`) replaces the name when its CRC-32 is that of the name and its text is UTF-8.
 
 `ComicInfo.xml` gives the metadata. The plugin finds it, in any case, at the top of the archive or in the one folder that holds it. The file can be UTF-8 or UTF-16 with a byte order mark.
 
@@ -80,7 +80,7 @@ The name of an archive entry is UTF-8 when bit 11 of its flags is set, and code 
 
 An XPS document (XPS 1.0) or an OpenXPS document (ECMA-388) is an OPC package. The plugin follows the relationship `fixedrepresentation` from `_rels/.rels` to the fixed document sequence, then to each fixed document and to each fixed page. It reads interleaved parts (`[N].piece`) and parts in UTF-8 or UTF-16.
 
-The text of a page is the `UnicodeString` of each `Glyphs` element, at its origin after each `RenderTransform`. A string that starts with `{}` loses the `{}`. When a fixed document has a `DocumentStructure` relationship, the `StoryFragments` part of each page gives the reading order (ECMA-388 9.1.11 and 9.1.12). Each `Paragraph` of the story gives a paragraph with the glyph runs that its `NamedElement` references name. The plugin sorts the other glyph runs by baseline, and then from left to right. One line holds the runs within half an em of its baseline. A gap of more than one and a half lines, or a change of the font size, starts a new paragraph. Each page is a division with the class `page` and the identifier `page-N`. The attribute `FixedPage.NavigateUri` of a `Glyphs` element gives a link.
+The text of a page is the `UnicodeString` of each `Glyphs` element, at its origin after each `RenderTransform`. A string that starts with `{}` loses the `{}`. When a fixed document has a `DocumentStructure` relationship, the `StoryFragments` part of each page gives the reading order (ECMA-388 9.1.11 and 9.1.12). Each `Paragraph` of the story gives a paragraph with the glyph runs that its `NamedElement` references name. A reference to a named `Canvas` gives each glyph run in that `Canvas`, in markup order. The plugin sorts the other glyph runs by baseline, and then from left to right. One line holds the runs within half an em of its baseline. A gap of more than one and a half lines, or a change of the font size, starts a new paragraph. Each page is a division with the class `page` and the identifier `page-N`. The attribute `FixedPage.NavigateUri` of a `Glyphs` element gives a link.
 
 The core properties (`docProps/core.xml`) give `title`, `subject`, `description`, `lang`, `date`, and `author` (the `creator`, split at each semicolon).
 

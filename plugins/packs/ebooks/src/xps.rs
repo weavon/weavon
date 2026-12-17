@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::ops::Range;
 
 use weavon_archive::xml::{XmlElement, XmlNode};
 use weavon_ast::{Attr, Block, Inline, Meta, MetaValue, Target};
@@ -45,8 +46,17 @@ const FONT_SIZE_CHANGE: f64 = 1.2;
 
 /// Tells whether the package relationships of `archive` name a fixed
 /// document sequence. Part names are only recommendations (ECMA-388 9.2).
+/// A `_rels/.rels` file that is not XML belongs to a different kind of
+/// archive.
 pub(crate) fn is_package(archive: &mut Archive<'_>) -> Result<bool, Failure> {
-    Ok(!relationships(archive, "", &FIXED_REPRESENTATION)?.is_empty())
+    let Some(bytes) = read_optional_part(archive, PACKAGE_RELS)? else {
+        return Ok(false);
+    };
+    match xml::parse(&bytes) {
+        Ok(tree) => Ok(!targets(&tree.root, "", &FIXED_REPRESENTATION)?.is_empty()),
+        Err(Failure::Malformed) => Ok(false),
+        Err(failure) => Err(failure),
+    }
 }
 
 fn resolve(base: &str, target: &str) -> Option<String> {
@@ -136,9 +146,12 @@ fn relationships(
     let Some(bytes) = read_optional_part(archive, &rels)? else {
         return Ok(Vec::new());
     };
-    let tree = xml::parse(&bytes)?;
+    targets(&xml::parse(&bytes)?.root, part, types)
+}
+
+fn targets(root: &XmlElement, part: &str, types: &[&str]) -> Result<Vec<String>, Failure> {
     let mut targets = Vec::new();
-    for relationship in tree.root.children_local("Relationship") {
+    for relationship in root.children_local("Relationship") {
         let kind = xml::attr(relationship, "Type").unwrap_or_default();
         let external = xml::attr(relationship, "TargetMode") == Some("External");
         if types.contains(&kind) && !external {
@@ -294,8 +307,9 @@ struct Run {
     width: f64,
     text: String,
     link: Option<String>,
-    name: Option<String>,
 }
+
+type Names = BTreeMap<String, Range<usize>>;
 
 fn advance(indices: &str, chars: usize) -> f64 {
     let mut given = 0.0;
@@ -336,15 +350,22 @@ fn glyph_run(element: &XmlElement, transform: Matrix) -> Result<Option<Run>, Fai
         width: advance * size.abs() * transform.x_scale(),
         text: text.to_owned(),
         link: xml::attr(element, "FixedPage.NavigateUri").map(str::to_owned),
-        name: xml::attr(element, "Name").map(str::to_owned),
     }))
 }
 
-fn collect_runs(nodes: &[XmlNode], transform: Matrix, runs: &mut Vec<Run>) -> Result<(), Failure> {
+/// Collects the glyph runs in markup order, and in `names` the runs of each
+/// named `Glyphs` or `Canvas` element that a `NamedElement` can reference.
+fn collect_runs(
+    nodes: &[XmlNode],
+    transform: Matrix,
+    runs: &mut Vec<Run>,
+    names: &mut Names,
+) -> Result<(), Failure> {
     for node in nodes {
         let XmlNode::Element(element) = node else {
             continue;
         };
+        let start = runs.len();
         match element.name.local.as_str() {
             "Glyphs" => {
                 if let Some(run) = glyph_run(element, transform)? {
@@ -356,17 +377,21 @@ fn collect_runs(nodes: &[XmlNode], transform: Matrix, runs: &mut Vec<Run>) -> Re
             }
             "Canvas" => {
                 let inner = render_transform(element)?.then(transform);
-                collect_runs(&element.children, inner, runs)?;
+                collect_runs(&element.children, inner, runs, names)?;
             }
             "AlternateContent" => {
                 let branch = element
                     .child_local("Fallback")
                     .or_else(|| element.child_local("Choice"));
                 if let Some(branch) = branch {
-                    collect_runs(&branch.children, transform, runs)?;
+                    collect_runs(&branch.children, transform, runs, names)?;
                 }
+                continue;
             }
-            _ => {}
+            _ => continue,
+        }
+        if let Some(name) = xml::attr(element, "Name") {
+            names.entry(name.to_owned()).or_insert(start..runs.len());
         }
     }
     Ok(())
@@ -467,19 +492,16 @@ fn push_paragraphs(
 
 fn page_blocks(page: &XmlElement, story: &[Vec<String>]) -> Result<Vec<Block>, Failure> {
     let mut runs = Vec::new();
-    collect_runs(&page.children, Matrix::IDENTITY, &mut runs)?;
-    let mut by_name = BTreeMap::new();
-    for (index, run) in runs.iter_mut().enumerate() {
-        if let Some(name) = run.name.take() {
-            by_name.entry(name).or_insert(index);
-        }
-    }
+    let mut names = Names::new();
+    collect_runs(&page.children, Matrix::IDENTITY, &mut runs, &mut names)?;
     let mut runs: Vec<Option<Run>> = runs.into_iter().map(Some).collect();
     let mut blocks = Vec::new();
-    for names in story {
-        let ordered: Vec<Run> = names
+    for paragraph in story {
+        let ordered: Vec<Run> = paragraph
             .iter()
-            .filter_map(|name| runs.get_mut(*by_name.get(name)?)?.take())
+            .filter_map(|name| names.remove(name))
+            .flatten()
+            .filter_map(|index| runs.get_mut(index)?.take())
             .collect();
         push_paragraphs(&line_groups(ordered), |_, _| false, &mut blocks)?;
     }
