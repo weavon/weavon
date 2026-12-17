@@ -130,10 +130,12 @@ impl Html<'_> {
                 && self.section_spans(content).first() == Some(&content.len())
         };
         if wrapper_value(attr) == Some("1") && (content.len() == 1 || one_section()) {
-            let attrs = self.wrapper_attrs(attr, extra);
+            // Pandoc computes the attributes of the wrapper after its block,
+            // so their warnings come after those of the block.
+            let (attrs, later) = self.warn_later(|w| w.wrapper_attrs(attr, extra));
             // The block takes the level of the wrapper and adds none of its
             // own, so the outer wrapper decides where the block notes go.
-            return if sections {
+            let written = if sections {
                 self.enter(depth).and_then(|depth| {
                     let spans = self.section_spans(content);
                     match self.section_unit(content, &spans, 0) {
@@ -153,6 +155,8 @@ impl Html<'_> {
                     _ => Ok(()),
                 }
             };
+            self.report_later(later);
+            return written;
         }
         let notes = self.slides.is_some() && attr.has_class("notes");
         if notes && !self.html5() {

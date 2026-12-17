@@ -370,9 +370,9 @@ impl Html<'_> {
         } else {
             vec![("class".to_owned(), "float".to_owned())]
         };
-        // The attributes come after the content in Pandoc, and so do their warnings.
-        let (own, later) = self.warn_later(|w| w.attrs(attr));
-        attrs.extend(own);
+        // Unlike a div, Pandoc computes the attributes of a figure before
+        // its content, so their warnings come first.
+        attrs.extend(self.attrs(attr));
         attrs.extend(extra);
         let name = if self.html5() { "figure" } else { "div" };
         self.block_element(name, &attrs, |w| {
@@ -391,9 +391,7 @@ impl Html<'_> {
                 }
             }
             Ok(())
-        })?;
-        self.report_later(later);
-        Ok(())
+        })
     }
 
     fn caption_repeats_alt(&self, caption: &Caption, content: &[Block]) -> bool {
