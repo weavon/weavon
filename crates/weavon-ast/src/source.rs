@@ -53,9 +53,39 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::ops::Range;
 
+use crate::align::Budget;
 use crate::{Block, Caption, Cell, Inline};
 
 pub use recorder::{RecorderMark, SpanRecorder};
+
+/// The number of nodes or records between two calls of a check.
+const POLL_EVERY: u32 = 256;
+
+/// Calls the check of a budget after each [`POLL_EVERY`] nodes or records.
+struct Poll<'c> {
+    budget: Budget<'c>,
+    count: u32,
+}
+
+impl<'c> Poll<'c> {
+    fn new(steps: usize, check: &'c mut dyn FnMut() -> bool) -> Self {
+        Poll {
+            budget: Budget::new(steps, check),
+            count: 0,
+        }
+    }
+
+    /// Counts one node or record. Returns `false` when the check stopped
+    /// the work.
+    fn tick(&mut self) -> bool {
+        self.count += 1;
+        if self.count < POLL_EVERY {
+            return !self.budget.stopped();
+        }
+        self.count = 0;
+        self.budget.poll()
+    }
+}
 
 /// A range of bytes in the reader input. `end` is exclusive.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, PartialOrd, Ord)]

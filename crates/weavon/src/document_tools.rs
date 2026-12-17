@@ -479,7 +479,7 @@ struct Capped<'t> {
 }
 
 fn cap_tokens(text: &str, cap: usize) -> Capped<'_> {
-    if upper_token_estimate(text) <= cap {
+    if text.len().div_ceil(4) <= cap && upper_token_estimate(text) <= cap {
         return Capped {
             text,
             truncated: false,
