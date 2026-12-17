@@ -10,7 +10,7 @@ Build `weavon-ocr`, then run the reference backend on the generated pages:
 python3 tools/bench/ocr/bench_ocr.py run --bin PATH/weavon-ocr --out report.json
 ```
 
-The command writes one clean page and one degraded page for each language to a new temporary folder, gives each page 3 times to each backend, prints a table, and writes the full JSON report to `report.json`.
+The command writes one clean page and one degraded page for each language to a new temporary folder. It gives each page 3 times to each backend. Then it prints a table and writes the full JSON report to `report.json`.
 
 - To keep the generated pages in a known folder, add `--work DIR`.
 - To write the pages without a run, use `python3 tools/bench/ocr/bench_ocr.py generate --work DIR`. The same command always writes the same bytes.
@@ -28,14 +28,14 @@ Put the pages in one folder and run with `--fixtures DIR`. The folder holds:
 
 ## Gates
 
-The CER of a page is the Levenshtein edit distance between the output text and the ground truth, divided by the length of the ground truth. The benchmark counts Unicode code points after NFC normalization, and folds each run of white space to one space.
+The CER of a page is the Levenshtein edit distance between the output text and the ground truth. The benchmark divides it by the length of the ground truth. The benchmark counts Unicode code points after NFC normalization, and folds each run of white space to one space.
 
 | Condition | Gate |
 | --- | --- |
 | `clean` | CER below 0.01 for each language, and for all clean pages together |
 | `degraded` | CER below 0.03 for each language, and for all degraded pages together |
 
-A run that exits with a code other than 0, times out, or writes no valid Pandoc JSON gives CER 1.0 for its page and fails the gate. When a page has more than one run, the worst run counts.
+A run fails when it exits with a code other than 0, times out, or writes no valid Pandoc JSON. A failed run gives CER 1.0 for its page and fails the gate. When a page has more than one run, the worst run counts.
 
 The command exits with 0 when each backend passes each gate, 1 when a gate fails, and 2 for a usage or input error. The report names the backends that pass and, of these, the backend with the lowest median page time. The time of a page is the wall time of the child process. The peak memory is the maximum resident set size of the child in bytes.
 
