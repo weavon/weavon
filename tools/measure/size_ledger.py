@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Binary size ledger and size limits of the Weavon dist build.
 
-Measures the exact stripped binary size (with Apple Silicon 16 KiB ad-hoc
-codesign when on macOS ARM64), Mach-O segment/section sizes via `size -m`,
-and the code bytes of each crate from a linker map (see size_breakdown.py).
+Measures the size of the dist program file, which is the size of the release
+asset, and the bytes of each section from the headers of the Mach-O, ELF or PE
+file. With --map, it gives the code bytes of each crate (see size_breakdown.py).
 `spec/size-budgets.json` holds the limits of each target.
 
     size_ledger.py BINARY                                  measure only
@@ -26,10 +26,8 @@ import argparse
 import json
 import os
 import re
-import shutil
 import subprocess
 import sys
-import tempfile
 import tomllib
 from collections.abc import Collection
 from dataclasses import dataclass, replace
@@ -44,9 +42,6 @@ import size_breakdown  # noqa: E402
 BUDGETS = Path("spec/size-budgets.json")
 FEATURE_SETS = ("default", "next")
 PROBE_KINDS = ("step", "core", "outside")
-
-SECTION_RE = re.compile(r"^\s*Section\s+(\S+):\s+(\d+)")
-SEGMENT_RE = re.compile(r"^Segment\s+(\S+):\s+(\d+)")
 
 
 class BudgetError(ValueError):
@@ -299,48 +294,6 @@ def goal_path(budgets: Budgets, release: Release) -> list[str]:
     return lines
 
 
-def parse_macho_sections(binary: Path) -> tuple[dict[str, int], dict[str, int]]:
-    """Returns (segments, sections) byte maps from `size -m`."""
-    proc = subprocess.run(
-        ["size", "-m", str(binary)],
-        check=False,
-        capture_output=True,
-        text=True,
-    )
-    if proc.returncode != 0:
-        return {}, {}
-    segments: dict[str, int] = {}
-    sections: dict[str, int] = {}
-    cur_seg = ""
-    for line in proc.stdout.splitlines():
-        m_seg = SEGMENT_RE.match(line)
-        if m_seg:
-            cur_seg = m_seg.group(1).rstrip(":")
-            segments[cur_seg] = int(m_seg.group(2))
-            continue
-        m_sec = SECTION_RE.match(line)
-        if m_sec and cur_seg:
-            sec = m_sec.group(1).rstrip(":")
-            sections[f"{cur_seg},{sec}"] = int(m_sec.group(2))
-    return segments, sections
-
-
-def stripped_codesigned_size(binary: Path) -> int:
-    """Measures stripped size (and 16 KiB codesign on macOS) on a temp copy."""
-    with tempfile.TemporaryDirectory(prefix="weavon-size-") as tmp:
-        copy = Path(tmp) / binary.name
-        shutil.copy2(binary, copy)
-        if sys.platform != "win32" and shutil.which("strip"):
-            subprocess.run(["strip", str(copy)], check=False, capture_output=True)
-        if sys.platform == "darwin" and shutil.which("codesign"):
-            subprocess.run(
-                ["codesign", "-s", "-", "-f", str(copy)],
-                check=False,
-                capture_output=True,
-            )
-        return copy.stat().st_size
-
-
 def probe(step: str, target: str | None, as_json: bool) -> int:
     """Builds the dist binary without and with `step`. Exit 1 when the step saves no byte."""
     triple = target or dist_build.host_triple() or ""
@@ -354,7 +307,7 @@ def probe(step: str, target: str | None, as_json: bool) -> int:
         if subprocess.run(dist_build.cargo_command(target), cwd=ROOT, env=env).returncode != 0:
             print(f"error: the dist build {variant} {step} failed", file=sys.stderr)
             return 2
-        sizes[variant] = stripped_codesigned_size(binary)
+        sizes[variant] = binary.stat().st_size
     saved = sizes["without"] - sizes["with"]
     if as_json:
         print(json.dumps({"probe": step, "target": triple, "without_bytes": sizes["without"],
@@ -474,14 +427,18 @@ def main(argv: list[str] | None = None) -> int:
             print(f"error: binary not found: {binary}", file=sys.stderr)
             return 2
 
-    raw_bytes = args.binary.stat().st_size
-    stripped_bytes = stripped_codesigned_size(args.binary)
-    segments, sections = parse_macho_sections(args.binary)
     try:
-        crates = size_breakdown.crate_bytes(size_breakdown.parse_map(args.map.read_text(errors="replace"))) if args.map else {}
+        data = args.binary.read_bytes()
+        map_text = args.map.read_text(encoding="utf-8", errors="replace") if args.map else None
+        crates = size_breakdown.build_report(args.binary.name, data, map_text)["map"]["crates"] if map_text is not None else {}
     except (OSError, size_breakdown.BreakdownError) as error:
-        print(f"error: {args.map}: {error}", file=sys.stderr)
+        print(f"error: {args.binary}: {error}", file=sys.stderr)
         return 2
+    try:
+        sections = {s.name: s.size for s in size_breakdown.parse_executable(data).sections}
+    except size_breakdown.BreakdownError:
+        sections = {}
+    stripped_bytes = len(data)
 
     if args.tsv and crates:
         lines = ["crate\tbytes"] + [f"{k}\t{v}" for k, v in crates.items()]
@@ -489,16 +446,14 @@ def main(argv: list[str] | None = None) -> int:
 
     verdicts: list[Verdict] = []
     if args.target is not None:
-        base_bytes = stripped_codesigned_size(args.base_binary) if args.base_binary else None
+        base_bytes = args.base_binary.stat().st_size if args.base_binary else None
         verdicts = size_verdicts(budgets, args.target, args.features, workspace_version(args.root), stripped_bytes, base_bytes)
 
     report = {
         "binary": str(args.binary),
-        "raw_bytes": raw_bytes,
         "stripped_bytes": stripped_bytes,
         "stripped_mb": round(stripped_bytes / 1_000_000, 3),
         "stripped_mib": round(stripped_bytes / (1024 * 1024), 3),
-        "segments": segments,
         "sections": sections,
         "top_crates": dict(list(crates.items())[:30]),
         "limits": [{"ok": v.ok, "text": v.text} for v in verdicts],
@@ -508,7 +463,6 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(report, indent=2, sort_keys=True))
     else:
         print(f"Binary:          {args.binary}")
-        print(f"Raw size:        {raw_bytes:,} B ({raw_bytes / 1_000_000:.3f} MB)")
         print(
             f"Stripped size:   {stripped_bytes:,} B "
             f"({stripped_bytes / 1_000_000:.3f} MB / {stripped_bytes / (1024 * 1024):.3f} MiB)"
