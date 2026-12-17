@@ -14,6 +14,7 @@ const TYPES: &[(&str, &str)] = &[
     (".svg", "image/svg+xml"),
     (".json", "application/json; charset=utf-8"),
     (".wasm", "application/wasm"),
+    (".woff2", "font/woff2"),
     (".png", "image/png"),
     (".ico", "image/x-icon"),
     (".txt", "text/plain; charset=utf-8"),

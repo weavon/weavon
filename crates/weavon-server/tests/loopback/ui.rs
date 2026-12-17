@@ -111,6 +111,7 @@ fn the_ui_and_api_share_one_origin() {
         "/ui/..\\outside.txt",
         "/ui/..%5Coutside.txt",
         "/ui/index.html%00.txt",
+        "/ui/index.html\0.txt",
         "/ui//outside.txt",
         "/ui/link.txt",
         "/ui/escape/outside.txt",

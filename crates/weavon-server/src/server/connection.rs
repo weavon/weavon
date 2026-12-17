@@ -255,7 +255,11 @@ fn serve_request<'a>(
     let mut request = match reader.head(shared.allow_inline_lua) {
         Ok(request) => request,
         Err(error) => {
-            if let Some(status) = error.status(native) {
+            let status = match error {
+                ReadError::NullTarget if shared.ui.is_some() => Some(404),
+                _ => error.status(native),
+            };
+            if let Some(status) = status {
                 respond(status);
                 let response = if error == ReadError::LuaHeaderLimit {
                     v1::lua_header_too_large()
