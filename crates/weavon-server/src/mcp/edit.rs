@@ -8,15 +8,22 @@ use weavon::Context;
 use weavon_core::PathKind;
 use weavon_core::revision::Sha256Digest;
 
-use super::document::{ITEMS_PER_DEADLINE_CHECK, comma_member, parse_bytes};
+use super::document::{ITEMS_PER_DEADLINE_CHECK, comma_member, is_docx, parse_bytes};
 use super::handlers::io_error;
 use super::tools::{Out, ToolError};
 use super::{Args, McpServer, too_large};
 use crate::rpc::quote as q;
 
+mod docx;
+
 enum Destination {
     NewFile(String),
     Source { expected: Sha256Digest },
+}
+
+struct Edited {
+    bytes: Vec<u8>,
+    changes_json: String,
 }
 
 struct Target {
@@ -70,64 +77,25 @@ impl McpServer {
         {
             return Err(stale(path, &expected, &current));
         }
-        let text = std::str::from_utf8(&bytes)
-            .map_err(|_| ToolError::option("edit changes UTF-8 text files only"))?;
+        let text = if is_docx(path) {
+            None
+        } else {
+            Some(std::str::from_utf8(&bytes).map_err(|_| {
+                ToolError::option("edit changes UTF-8 text files and DOCX files only")
+            })?)
+        };
         let target = self.target(path, &destination, cx)?;
         let replace_all = a.flag("replace_all");
-        let replaced = match text.matches(old).count() {
-            0 => {
-                return Err(ToolError::new(
-                    "E_NO_MATCH",
-                    weavon_data::concat2(path, " does not hold `old`"),
-                ));
-            }
-            count if count > 1 && !replace_all => return Err(ambiguous(path, count)),
-            count => count,
+        let Edited {
+            bytes: edited,
+            changes_json: changes,
+        } = match text {
+            Some(text) => replace_text(path, text, old, new, replace_all, a, cx)?,
+            None => docx::replace(path, &bytes, old, new, replace_all, a, cx)?,
         };
-        let (max_input, max_output) = (cx.limits.max_input_size, cx.limits.max_output_size);
-        let limit = |what| ToolError::limit(too_large(what, max_output, max_input));
-        let fits = |size: usize| u64::try_from(size).is_ok_and(|size| size <= max_output);
-        let size = new
-            .len()
-            .checked_mul(replaced)
-            .and_then(|added| (text.len() - old.len() * replaced).checked_add(added))
-            .filter(|&size| fits(size))
-            .ok_or_else(|| limit("edited file"))?;
-        let parsed = parse_bytes(Some(path), &bytes, a, cx).ok();
-        let mut edited = String::with_capacity(size);
-        let mut changes = String::new();
-        let mut cursor = DecodeCursor::new(text);
-        let mut copied = 0;
-        for (number, (offset, _)) in text.match_indices(old).enumerate() {
-            if number % ITEMS_PER_DEADLINE_CHECK == 0 {
-                cx.check_deadline()?;
-            }
-            edited.push_str(&text[copied..offset]);
-            edited.push_str(new);
-            copied = offset + old.len();
-            let Place {
-                line,
-                decoded_offset,
-            } = cursor.advance(offset);
-            let address = parsed.as_ref().and_then(|p| {
-                p.block_at(decoded_offset)
-                    .and_then(|index| p.address(index))
-            });
-            if number > 0 {
-                changes.push(',');
-            }
-            changes.push_str(&format!(
-                r#"{{"line":{line}{}}}"#,
-                comma_member("address", address.as_deref())
-            ));
-            if !fits(changes.len()) {
-                return Err(limit("list of changes"));
-            }
-        }
-        edited.push_str(&text[copied..]);
-        let result = Sha256Digest::of(edited.as_bytes());
+        let result = Sha256Digest::of(&edited);
         if !dry_run {
-            self.publish(path, &destination, &target, edited.as_bytes(), cx)?;
+            self.publish(path, &destination, &target, &edited, cx)?;
         }
         let output = match &destination {
             Destination::NewFile(output) => output.as_str(),
@@ -252,6 +220,68 @@ impl McpServer {
             }
         }
     }
+}
+
+fn replace_text(
+    path: &str,
+    text: &str,
+    old: &str,
+    new: &str,
+    replace_all: bool,
+    a: Args<'_>,
+    cx: &mut Context,
+) -> Result<Edited, ToolError> {
+    let replaced = match text.matches(old).count() {
+        0 => return Err(no_match(path)),
+        count if count > 1 && !replace_all => return Err(ambiguous(path, count)),
+        count => count,
+    };
+    let size = new
+        .len()
+        .checked_mul(replaced)
+        .and_then(|added| (text.len() - old.len() * replaced).checked_add(added))
+        .filter(|&size| fits(size, cx))
+        .ok_or_else(|| over_limit("edited file", cx))?;
+    let parsed = parse_bytes(Some(path), text.as_bytes(), a, cx).ok();
+    let mut edited = String::with_capacity(size);
+    let mut changes = String::new();
+    let mut cursor = DecodeCursor::new(text);
+    let mut copied = 0;
+    for (number, (offset, _)) in text.match_indices(old).enumerate() {
+        if number % ITEMS_PER_DEADLINE_CHECK == 0 {
+            cx.check_deadline()?;
+        }
+        edited.push_str(&text[copied..offset]);
+        edited.push_str(new);
+        copied = offset + old.len();
+        let Place {
+            line,
+            decoded_offset,
+        } = cursor.advance(offset);
+        let address = parsed.as_ref().and_then(|p| {
+            p.block_at(decoded_offset)
+                .and_then(|index| p.address(index))
+        });
+        if number > 0 {
+            changes.push(',');
+        }
+        changes.push_str(&format!(
+            r#"{{"line":{line}{}}}"#,
+            comma_member("address", address.as_deref())
+        ));
+        if !fits(changes.len(), cx) {
+            return Err(over_limit("list of changes", cx));
+        }
+    }
+    edited.push_str(&text[copied..]);
+    Ok(Edited {
+        bytes: edited.into_bytes(),
+        changes_json: changes,
+    })
+}
+
+fn fits(size: usize, cx: &Context) -> bool {
+    u64::try_from(size).is_ok_and(|size| size <= cx.limits.max_output_size)
 }
 
 /// Makes the new file `target` a hard link to `temporary`, then removes
@@ -404,6 +434,26 @@ fn edited_name(path: &str) -> String {
 
 #[cold]
 #[inline(never)]
+fn over_limit(what: &str, cx: &Context) -> ToolError {
+    let limits = &cx.limits;
+    ToolError::limit(too_large(
+        what,
+        limits.max_output_size,
+        limits.max_input_size,
+    ))
+}
+
+#[cold]
+#[inline(never)]
+fn no_match(path: &str) -> ToolError {
+    ToolError::new(
+        "E_NO_MATCH",
+        weavon_data::concat2(path, " does not hold `old`"),
+    )
+}
+
+#[cold]
+#[inline(never)]
 fn ambiguous(path: &str, count: usize) -> ToolError {
     ToolError::new(
         "E_AMBIGUOUS",
@@ -451,7 +501,7 @@ mod tests {
     use super::*;
     use crate::mcp::{MIB, McpConfig, structured, temp_root};
 
-    fn writer(root: &std::path::Path) -> McpServer {
+    pub(super) fn writer(root: &std::path::Path) -> McpServer {
         McpServer::new(McpConfig {
             root: Some(root.to_path_buf()),
             allow_write: true,
@@ -460,11 +510,11 @@ mod tests {
         .unwrap()
     }
 
-    fn sha256(bytes: &[u8]) -> String {
+    pub(super) fn sha256(bytes: &[u8]) -> String {
         Sha256Digest::of(bytes).to_string()
     }
 
-    fn names(root: &std::path::Path) -> Vec<String> {
+    pub(super) fn names(root: &std::path::Path) -> Vec<String> {
         let mut names: Vec<String> = std::fs::read_dir(root)
             .unwrap()
             .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
@@ -473,7 +523,7 @@ mod tests {
         names
     }
 
-    fn refusal(root: &Value) -> (&str, &str) {
+    pub(super) fn refusal(root: &Value) -> (&str, &str) {
         let diagnostic = &root["diagnostics"][0];
         (
             diagnostic["code"].as_str().unwrap(),

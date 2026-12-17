@@ -76,14 +76,18 @@ impl ToolError {
     pub(super) fn limit(message: impl Into<String>) -> Self {
         Self::new("E_LIMIT", message)
     }
+
+    pub(super) fn untrusted(code: &'static str, message: impl Into<String>) -> Self {
+        ToolError {
+            untrusted: true,
+            ..Self::new(code, message)
+        }
+    }
 }
 
 impl From<weavon::Error> for ToolError {
     fn from(error: weavon::Error) -> Self {
-        ToolError {
-            untrusted: true,
-            ..Self::new(error.code(), error.message())
-        }
+        Self::untrusted(error.code(), error.message())
     }
 }
 

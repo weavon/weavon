@@ -19,6 +19,7 @@ weavon-ast = { workspace = true }
 weavon-core = { workspace = true }
 weavon-archive = { workspace = true }
 weavon-data = { workspace = true }
+weavon-docx = { workspace = true }
 weavon-embed = { workspace = true }
 weavon-lua = { workspace = true, optional = true }
 weavon-pdf = { workspace = true }

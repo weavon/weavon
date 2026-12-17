@@ -1316,6 +1316,7 @@ dependencies = [
  "weavon-ast",
  "weavon-core",
  "weavon-data",
+ "weavon-docx",
  "weavon-embed",
  "weavon-lua",
  "weavon-pdf",
