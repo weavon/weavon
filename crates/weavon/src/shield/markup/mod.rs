@@ -118,7 +118,7 @@ pub(crate) struct Html {
     #[cfg(any(feature = "format-html", feature = "format-office"))]
     pub(crate) scan: fn(&mut Sink<'_>, &str, html::Mode, &css::Sheet, &Site),
     #[cfg(any(feature = "format-html", feature = "format-office"))]
-    pub(crate) style: fn(&mut css::Sheet, &str),
+    pub(crate) add_sheet: Option<fn(&mut css::Sheet, &str)>,
 }
 
 impl Html {
@@ -129,7 +129,19 @@ impl Html {
         #[cfg(any(feature = "format-html", feature = "format-office"))]
         scan: |sink, text, mode, sheet, base| html::scan(sink, text, mode, Some(sheet), base),
         #[cfg(any(feature = "format-html", feature = "format-office"))]
-        style: css::Sheet::add,
+        add_sheet: Some(css::Sheet::add),
+    };
+
+    pub(crate) const WITHOUT_CASCADE: Html = Html {
+        document: |sink, text, mode, base| {
+            html::scan::<html::NoCascade>(sink, text, mode, None, base);
+        },
+        #[cfg(any(feature = "format-html", feature = "format-office"))]
+        scan: |sink, text, mode, _, base| {
+            html::scan::<html::NoCascade>(sink, text, mode, None, base);
+        },
+        #[cfg(any(feature = "format-html", feature = "format-office"))]
+        add_sheet: None,
     };
 }
 

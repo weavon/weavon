@@ -1,4 +1,5 @@
 use crate::shield::rules::{self, Rule};
+use crate::shield::stages::Stage;
 use crate::shield::{ShieldSeverity, Sink, Site};
 
 use super::css::Style;
@@ -34,6 +35,33 @@ pub(crate) trait Cascade: Sized {
 pub(crate) struct Painted<P> {
     pub(crate) paint: P,
     pub(crate) hidden_by_color: bool,
+}
+
+pub(crate) struct NoCascade;
+
+impl Cascade for NoCascade {
+    type Paint = ();
+
+    fn page(_: Option<&Self>, sink: &mut Sink<'_>, text: &str, base: &Site) -> Self {
+        if find_ci(text, 0, "<", "style").is_some() {
+            sink.missing(Stage::MarkupHtmlCss, base);
+        }
+        NoCascade
+    }
+
+    fn style_of(&mut self, _: Option<&Self>, _: &mut Sink<'_>, _: &Site, _: &Tag<'_>) -> Style {
+        Style::default()
+    }
+
+    fn paint(sink: &mut Sink<'_>, base: &Site, style: &Style, _: Option<()>) -> Painted<()> {
+        if style.paints() {
+            sink.missing(Stage::MarkupHtmlCss, base);
+        }
+        Painted {
+            paint: (),
+            hidden_by_color: false,
+        }
+    }
 }
 
 enum Token<'t> {
@@ -523,7 +551,7 @@ impl<C: Cascade> Walker<'_, '_, '_, C> {
                     &site,
                     attribute.value,
                     format!(
-                        "The {name} attribute of a {} element runs a script.",
+                        "The {name} attribute of the <{}> element runs a script.",
                         tag.name
                     ),
                 );
@@ -553,7 +581,7 @@ impl<C: Cascade> Walker<'_, '_, '_, C> {
             "href" => matches!(tag.name.as_str(), "link" | "image"),
             _ => matches!(name, "background" | "poster"),
         };
-        let owner = format!("{name} attribute of a {} element", tag.name);
+        let owner = format!("{name} attribute of the <{}> element", tag.name);
         check_url(self.sink, site, url, &owner, loads);
     }
 }

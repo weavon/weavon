@@ -164,6 +164,18 @@ impl Style {
             || clip.starts_with("rect(1111")
     }
 
+    pub(crate) fn paints(&self) -> bool {
+        self.declarations.iter().any(|(property, _)| {
+            matches!(
+                property,
+                Property::Color
+                    | Property::BackgroundColor
+                    | Property::BackgroundImage
+                    | Property::Background
+            )
+        })
+    }
+
     fn background(&self) -> Option<Shade> {
         if let Some(value) = self.get(Property::BackgroundColor)
             && let Some(color) = parse_css(value)
