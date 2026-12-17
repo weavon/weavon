@@ -13,7 +13,9 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 use weavon_core::locator::{Locator, PageNo, Part, RowNo};
-use weavon_office::charts::{ChartKind, ChartSeries, ChartSpec, embed_pptx_chart};
+use weavon_office::charts::{
+    ChartKind, ChartSeries, ChartSpec, embed_pptx_chart, embed_xlsx_range_chart,
+};
 use weavon_office::edit::{
     CellTarget, CellValue, EditOptions, PptxEdit, TextTarget, XlsxEdit, edit_pptx, edit_xlsx,
 };
@@ -126,9 +128,14 @@ fn run(op: &Op, params: &Value, input: &Path) -> Result<Vec<u8>, Failure> {
         }
         Op::XlsxInsertRow => return insert_row(&bytes, params, &options),
         Op::XlsxChart(kind) => {
-            return Err(format!(
-                "the engine has no {kind:?} chart of the cells of a sheet"
-            ));
+            let mut spec = ChartSpec::new(*kind);
+            spec.title = Some(param(params, "title")?.to_owned());
+            let target = locator_part(&format!(
+                "{}/{}",
+                param(params, "sheet")?,
+                param(params, "range")?
+            ))?;
+            embed_xlsx_range_chart(&bytes, &CellTarget::Part(target), &spec, &options)
         }
         Op::XlsxReplace => {
             let cell = param(params, "cell")?;

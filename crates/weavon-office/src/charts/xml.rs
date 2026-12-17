@@ -123,6 +123,33 @@ pub(crate) fn place(spec: &ChartSpec, sheet: &str, at: Cell) -> Result<Placed, C
             "The data table has {rows} rows of {cols} cells, so it does not fit on the sheet at {at}"
         )));
     };
+    let categorical = spec.kind.is_categorical();
+    Ok(placed(spec, sheet, at, Cell { col, row }, |idx| {
+        if categorical {
+            (0, idx + 1)
+        } else {
+            (2 * idx, 2 * idx + 1)
+        }
+    }))
+}
+
+/// Places a chart on the table from `from` to `to`, whose first column holds
+/// the categories, or the x values of each series of a scatter chart, and
+/// whose next columns each hold one series under its name.
+pub(crate) fn place_columns(spec: &ChartSpec, sheet: &str, from: Cell, to: Cell) -> Placed {
+    placed(spec, sheet, from, to, |idx| (0, idx + 1))
+}
+
+/// `columns` gives the offsets from the first column of the table to the
+/// category or x column and to the value column of each series.
+fn placed(
+    spec: &ChartSpec,
+    sheet: &str,
+    from: Cell,
+    to: Cell,
+    columns: impl Fn(usize) -> (usize, usize),
+) -> Placed {
+    let (c0, r0) = (usize::from(from.col.get()), from.row.get() as usize);
     let letters = |offset: usize| {
         u16::try_from(c0 + offset)
             .ok()
@@ -132,35 +159,34 @@ pub(crate) fn place(spec: &ChartSpec, sheet: &str, at: Cell) -> Result<Placed, C
     };
     let sheet = sheet_ref(sheet);
     let span = |col: &str, count: usize| format!("{sheet}!${col}${}:${col}${}", r0 + 1, r0 + count);
+    let categorical = spec.kind.is_categorical();
     let refs = spec
         .series
         .iter()
         .enumerate()
         .map(|(idx, series)| {
-            if spec.kind.is_categorical() {
-                let col = letters(idx + 1);
-                Refs {
-                    name: format!("{sheet}!${col}${r0}"),
-                    category: span(&letters(0), spec.categories.len()),
-                    x: String::new(),
-                    values: span(&col, spec.categories.len()),
-                }
+            let (first, value) = columns(idx);
+            let (first, value) = (letters(first), letters(value));
+            let count = if categorical {
+                spec.categories.len()
             } else {
-                let (cx, cy) = (letters(2 * idx), letters(2 * idx + 1));
-                Refs {
-                    name: format!("{sheet}!${cy}${r0}"),
-                    category: String::new(),
-                    x: span(&cx, series.values.len()),
-                    values: span(&cy, series.values.len()),
-                }
+                series.values.len()
+            };
+            let first = span(&first, count);
+            let (category, x) = if categorical {
+                (first, String::new())
+            } else {
+                (String::new(), first)
+            };
+            Refs {
+                name: format!("{sheet}!${value}${r0}"),
+                category,
+                x,
+                values: span(&value, count),
             }
         })
         .collect();
-    Ok(Placed {
-        from: at,
-        to: Cell { col, row },
-        refs,
-    })
+    Placed { from, to, refs }
 }
 
 pub(crate) fn table(spec: &ChartSpec) -> Vec<Vec<CellValue>> {

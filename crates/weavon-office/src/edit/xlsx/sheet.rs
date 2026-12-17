@@ -274,13 +274,23 @@ pub(super) fn item_text(tree: &Tree<'_>, idx: usize) -> String {
 }
 
 pub(super) fn show(tree: &Tree<'_>, node: Option<usize>, strings: &[String]) -> EditResult<Shown> {
-    let Some(node) = node else {
-        return Ok(Shown::Empty);
-    };
-    if let Some(formula) = tree.child(node, Vocab::Spreadsheet, "f") {
+    if let Some(formula) = node.and_then(|node| tree.child(node, Vocab::Spreadsheet, "f")) {
         let text = tree.el(formula).map(|el| el.text().to_string());
         return Ok(Shown::Formula(text.unwrap_or_default()));
     }
+    result(tree, node, strings)
+}
+
+/// Returns the value that a cell shows, which for a formula is the cached
+/// result of the formula.
+pub(super) fn result(
+    tree: &Tree<'_>,
+    node: Option<usize>,
+    strings: &[String],
+) -> EditResult<Shown> {
+    let Some(node) = node else {
+        return Ok(Shown::Empty);
+    };
     let value = tree
         .child(node, Vocab::Spreadsheet, "v")
         .and_then(|value| tree.el(value))
