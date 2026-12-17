@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use super::{Colour, MAX_DECODE_BYTES, Raster, check_size, inflate, jpeg, unfilter};
+use super::{Colour, MAX_DECODE_BYTES, Raster, ccitt, check_size, inflate, jpeg, unfilter};
 use crate::error::{Failure, Result};
 use crate::image::Gray;
 
@@ -516,6 +516,9 @@ impl Document {
                         .map(|code| code != 0);
                     jpeg::samples(&bytes, color_transform, limit)?
                 }
+                b"CCITTFaxDecode" | b"CCF" => {
+                    ccitt::decode(&bytes, &self.fax_parameters(parameters)?, limit)?
+                }
                 b"ASCIIHexDecode" | b"AHx" => {
                     hex_decode(&bytes).ok_or_else(|| malformed("A hex stream has a bad digit."))?
                 }
@@ -528,6 +531,37 @@ impl Document {
             };
         }
         Ok(bytes)
+    }
+
+    fn fax_parameters(&self, parameters: Option<&Dict>) -> Result<ccitt::Parameters> {
+        let value = |key: &[u8]| {
+            parameters
+                .and_then(|p| get(p, &[key]))
+                .map(|v| self.resolve(v))
+        };
+        let number = |key: &[u8], default: i64| match value(key) {
+            Some(Obj::Int(number)) => *number,
+            _ => default,
+        };
+        let flag = |key: &[u8]| matches!(value(key), Some(Obj::Bool(true)));
+        if number(b"K", 0) >= 0 {
+            return Err(Failure::Input(
+                "The page image uses CCITT Group 3 coding, and only Group 4 is supported."
+                    .to_owned(),
+            ));
+        }
+        let columns = usize::try_from(number(b"Columns", 1728))
+            .ok()
+            .filter(|&columns| columns > 0)
+            .ok_or_else(|| malformed("A CCITT image has no valid /Columns."))?;
+        Ok(ccitt::Parameters {
+            columns,
+            rows: usize::try_from(number(b"Rows", 0))
+                .ok()
+                .filter(|&rows| rows > 0),
+            black_is_1: flag(b"BlackIs1"),
+            byte_align: flag(b"EncodedByteAlign"),
+        })
     }
 
     fn unpredict(&self, data: Vec<u8>, parameters: Option<&Dict>) -> Result<Vec<u8>> {

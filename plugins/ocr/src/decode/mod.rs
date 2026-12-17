@@ -1,6 +1,7 @@
 //! Reads the page image from the bytes of standard input: a PDF file, a PNG
 //! image, a JPEG image, or a binary PNM image (`P4`, `P5`, `P6`).
 
+mod ccitt;
 mod jpeg;
 mod pdf;
 mod png;
