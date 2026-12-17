@@ -22,7 +22,7 @@ weavon-ocr pack-check FILE.wvpk --root-key HEX --index FILE --index-sig FILE
 weavon-ocr self-test
 ```
 
-- `PAGE` is a PDF file, a PNG image, or a binary PNM image (`P4`, `P5`, or `P6`). The program finds the format from the first bytes.
+- `PAGE` is a PDF file, a PNG image, a JPEG image, or a binary PNM image (`P4`, `P5`, or `P6`). The program finds the format from the first bytes.
 - In a PDF file with more than one page, `WEAVON_OCR_PAGE` selects the page. The first page is 1. A one-page PDF file always gives its page, because Weavon sends one page with the number of the page in the original file.
 - `--lang` selects the recognizer of the pack for a language tag, for example `ja`. With no `--lang`, the first recognizer of `ocr.json` reads the page.
 - `--runtime reference` reads the reference glyphs with no model. The tests and the benchmark use it.
@@ -52,7 +52,7 @@ A heading is a `Header`. A paragraph is a `Para` in a `Div`, because a `Para` ha
 
 ## Steps
 
-1. Decode the page image. The program reads the largest image of the PDF page and applies `/Rotate`.
+1. Decode the page image. The program reads the largest image of the PDF page and applies `/Rotate`. [Limits](#limits) lists the image filters that it reads.
 2. Convert to gray, and find the skew from the projection profile of the ink. Rotate the page so that the lines are level.
 3. Threshold the page with the Sauvola method. Remove specks, scan borders, ruling lines, and the grids of tables. Crop the page to its content.
 4. Get the text probability map from the backend, and find the text boxes.
@@ -122,9 +122,17 @@ The reference runtime reads a synthetic script with no model. The tests and the 
 
 ## Limits
 
-- The PDF decoder reads images with no filter, `FlateDecode` (with PNG predictors), and `ASCIIHexDecode`. A page image with `DCTDecode` (JPEG), `CCITTFaxDecode`, `JBIG2Decode`, or `JPXDecode` gives exit code 3.
+- The PDF decoder reads images with no filter, and images with these filters, alone or in a chain:
+  - `FlateDecode`, with or without PNG predictors.
+  - `ASCIIHexDecode`.
+  - `DCTDecode` (JPEG).
+  - `CCITTFaxDecode` with a negative `/K` (Group 4). The decoder reads `/Columns`, `/Rows`, `/BlackIs1`, and `/EncodedByteAlign`.
+- A page image with `JBIG2Decode`, `JPXDecode`, or Group 3 `CCITTFaxDecode` (`/K` 0 or more) gives exit code 3.
+- The JPEG decoder reads the baseline, extended sequential, and progressive processes with Huffman coding and 8-bit samples. A lossless, hierarchical, arithmetic-coded, or 12-bit JPEG image gives exit code 3. A JPEG image with no end marker also gives exit code 3.
+- An image with more than 100,000,000 pixels gives exit code 4. A JPEG image that needs more memory to decode than `MAX_DECODE_BYTES` in `src/decode/mod.rs` also gives exit code 4.
 - The PNG decoder does not read interlaced images.
 - A table must have ruling lines. The program reads a table with no ruling lines as paragraphs.
+- The program starts the runner two times for each page, one time for each model. A runner that stays alive across pages would load each model one time for each document. That change needs a request loop in the runner protocol and one `weavon-ocr` process for all pages of `weavon extract`. It is a follow-up for the first build of the runner.
 
 ## Build and test
 
@@ -136,6 +144,8 @@ cargo test --manifest-path plugins/ocr/Cargo.toml
 cargo clippy --manifest-path plugins/ocr/Cargo.toml --all-targets -- -D warnings
 ```
 
-The test `weavon_extract_reads_a_scanned_pdf_through_this_program` runs the real `weavon extract --ocr` when `WEAVON_BIN` gives the path of the `weavon` program. Without `WEAVON_BIN`, the test does nothing.
+The tests `weavon_extract_reads_a_scanned_pdf_through_this_program` and `weavon_extract_reads_jpeg_and_ccitt_scans_through_this_program` run the real `weavon extract --ocr` when `WEAVON_BIN` gives the path of the `weavon` program. Without `WEAVON_BIN`, these tests do nothing.
+
+`tests/fixtures/make.sh` writes the JPEG and CCITT Group 4 fixtures of the tests with `cjpeg`, `ppm2tiff`, `tiffcp`, and `tiff2pdf`. Run it from the repository root.
 
 [`tools/bench/ocr/`](../../tools/bench/ocr/README.md) measures the character error rate of each language on clean and degraded pages.
