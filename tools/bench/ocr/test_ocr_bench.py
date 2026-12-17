@@ -328,6 +328,12 @@ class RunTests(unittest.TestCase):
         self.assertNotIn("Traceback", err)
         self.assertEqual(out, "")
 
+    def test_a_jpeg_scan_is_a_page_image(self) -> None:
+        (self.root / "ja-clean.pgm").rename(self.root / "ja-clean.jpg")
+        code, out, err = run_cli("run", "--fixtures", str(self.root), "--runs", "1", "--out", str(self.out), "--backend", self.fixtures.backend("fake", "truth"))
+        self.assertEqual(code, 0, err)
+        self.assertIn("fake", out)
+
     def test_manifest_rejects_an_unknown_condition(self) -> None:
         (self.root / "manifest.json").write_text(json.dumps({"en-clean": {"lang": "en", "condition": "blurry"}}), encoding="utf-8")
         code, _, err = run_cli("run", "--fixtures", str(self.root), "--backend", self.fixtures.backend("fake", "truth"))
