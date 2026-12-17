@@ -244,10 +244,6 @@ def round6_cases():
 
 
 def issue_cases():
-    """The trees of the `docs/ISSUES.md` rows that review inputs showed:
-    I-HTML-29 (wrapper attributes on the inlines of a plain block), I-HTML-31
-    and I-HTML-33 (the notes of a wrapper div), I-HTML-32 (a heading with
-    duplicate attributes in its text) and `--number-offset` alone."""
     para = lambda *xs: {"t": "Para", "c": list(xs)}
     plain = lambda *xs: {"t": "Plain", "c": list(xs)}
     head = lambda level, *xs, attr=A: {"t": "Header", "c": [level, attr, list(xs)]}
