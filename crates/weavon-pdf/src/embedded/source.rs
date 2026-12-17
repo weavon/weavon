@@ -174,7 +174,6 @@ pub(super) struct BlockFormat {
     pub(super) italic: bool,
     pub(super) break_after: bool,
     pub(super) keep_next: bool,
-    /// The fill of the paragraph (`w:shd`).
     pub(super) fill: Option<Rgb>,
     /// The borders of the paragraph (`w:pBdr`), in the order of
     /// [`SourceCell::edges`].
@@ -190,7 +189,6 @@ impl BlockFormat {
         (self.size, self.line_height(), x + start, width)
     }
 
-    /// The paragraph has a fill or a border.
     pub(super) fn boxed(&self) -> bool {
         self.fill.is_some() || self.edges.iter().any(Option::is_some)
     }
@@ -243,8 +241,6 @@ pub(super) struct Pad {
 }
 
 impl Pad {
-    /// The space `x` at the start and the end, and `y` at the top and the
-    /// bottom.
     pub(super) fn even(x: f64, y: f64) -> Self {
         Self {
             top: y,
@@ -353,7 +349,6 @@ enum Source {
     Table(SourceTable),
 }
 
-/// The label of a Word list paragraph and what follows it.
 #[derive(Debug)]
 pub(super) struct Label {
     pub(super) text: String,

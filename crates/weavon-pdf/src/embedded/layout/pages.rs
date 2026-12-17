@@ -479,7 +479,8 @@ impl<'d> Layout<'d, '_> {
             }
             FrameKind::Word {
                 fill: bg,
-                edges: [_, end, _, start],
+                start,
+                end,
             } => {
                 if let Some(color) = bg {
                     fill(out, color, frame.x, bottom, frame.w, height);
@@ -506,7 +507,8 @@ impl<'d> Layout<'d, '_> {
         self.y -= line(top);
         let kind = FrameKind::Word {
             fill: format.fill,
-            edges: format.edges,
+            start,
+            end,
         };
         self.begin_frame(kind, bx, bw, 0.0)?;
         self.y -= space(top);
@@ -529,8 +531,6 @@ impl<'d> Layout<'d, '_> {
         self.gap(gap);
     }
 
-    /// Draws the line `edge` from `x` with the length `w`, with its centre
-    /// half its width below the current position.
     fn rule(&mut self, edge: Option<Edge>, x: f64, w: f64) {
         let rect = [x, self.y - line(edge) / 2.0, w, 0.0];
         stroke_edges(

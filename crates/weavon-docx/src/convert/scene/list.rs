@@ -7,7 +7,6 @@ use crate::ns::DocxNs;
 use crate::symbol::decode_symbol;
 use crate::xml::{CompactDoc, ElemRef};
 
-/// The number of levels of a list definition.
 pub(super) const LEVELS: usize = 9;
 
 /// One level of a list definition (`w:lvl`).
@@ -63,11 +62,11 @@ pub(super) struct Num {
     /// The index of the definition in [`Lists::defs`].
     pub(super) def: usize,
     /// The start override of each level.
-    pub(super) starts: Counts,
+    pub(super) starts: [Option<u32>; LEVELS],
     /// The count of a list with a start override.
     counts: Counts,
-    /// The scene list, after the first paragraph of the list. It is `None`
-    /// when the builder refused it.
+    /// The scene list. It is `None` before the first paragraph of the list,
+    /// and `Some(None)` when the builder refused the list.
     pub(super) list: Option<Option<ListId>>,
 }
 
@@ -90,7 +89,8 @@ impl Lists {
         let ns = DocxNs::from_doc(doc);
         let root = doc.root();
         let mut defs = HashMap::new();
-        // The schema puts each `w:abstractNum` before the first `w:num`.
+        // The schema puts each `w:abstractNum` before the first `w:num`, so
+        // one pass finds the definition of each list.
         for el in root.elements().filter(|el| ns.in_w(*el)) {
             match el.local() {
                 "abstractNum" => lists.read_def(&ns, el, &mut defs),
@@ -154,7 +154,12 @@ impl Lists {
     /// returns its label. A list with a start override counts on its own.
     /// Lists of one definition with no override share their count.
     #[inline(never)]
-    pub(super) fn label(&mut self, num: usize, ilvl: usize, theme: &ThemeFonts) -> Option<String> {
+    pub(super) fn next_label(
+        &mut self,
+        num: usize,
+        ilvl: usize,
+        theme: &ThemeFonts,
+    ) -> Option<String> {
         let Num {
             def,
             starts,
@@ -200,18 +205,15 @@ impl Lists {
     }
 }
 
-/// The level that the `w:ilvl` of `el` names.
 fn ilvl(ns: &DocxNs, el: ElemRef<'_>) -> Option<usize> {
     usize::try_from(decimal(ns.w_attr(el, "ilvl"))?).ok()
 }
 
-/// The index of the list `id` in `map`.
 #[inline(never)]
 fn find(map: &HashMap<u32, u32>, id: u32) -> Option<usize> {
     usize::try_from(*map.get(&id)?).ok()
 }
 
-/// Records `at` as the index of the list `id` in `map`.
 #[inline(never)]
 fn add(map: &mut HashMap<u32, u32>, id: u32, at: usize) {
     if let Ok(at) = u32::try_from(at) {
@@ -234,7 +236,8 @@ fn number_format(name: &str) -> NumberFormat {
 }
 
 /// Writes `n` in the format `format`. A letter repeats after `z`, as `aa`
-/// and `bb` in Word. A number from 4,000 is decimal in each format.
+/// and `bb` in Word. The roman and letter formats write a number from 4,000
+/// in decimal.
 #[inline(never)]
 fn push_number(out: &mut String, format: &NumberFormat, n: u32) {
     /// The one, the five and the ten of each decimal place, from the

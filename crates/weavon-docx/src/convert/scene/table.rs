@@ -228,7 +228,6 @@ pub(super) fn shading(ns: &DocxNs, shd: ElemRef<'_>) -> Option<Shading> {
     Some(shading)
 }
 
-/// Gives `sides` each side that `top` sets.
 pub(super) fn over_sides(sides: &mut Sides, top: &Sides) {
     for (slot, value) in sides.iter_mut().zip(top) {
         if value.is_some() {

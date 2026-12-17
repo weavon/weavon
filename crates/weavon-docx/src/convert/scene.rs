@@ -307,7 +307,7 @@ impl SceneFill {
         para_props.over(&style_para);
         let list = para_props
             .list(&direct)
-            .and_then(|(num, level)| self.list_mark(num, level, &mut para_props));
+            .and_then(|(num, level)| self.next_list_mark(num, level, &mut para_props));
         para_props.over(&direct);
         let mut base = self.styles.run.clone();
         base.over(&style_run);
@@ -340,11 +340,13 @@ impl SceneFill {
     /// Counts the next paragraph of the list `num` at `level`, gives `props`
     /// the properties of the level, and returns the label of the paragraph.
     #[inline(never)]
-    fn list_mark(&mut self, num: u32, level: u8, props: &mut ParaProps) -> Option<ListMark> {
+    fn next_list_mark(&mut self, num: u32, level: u8, props: &mut ParaProps) -> Option<ListMark> {
         let num = self.lists.num(num)?;
         let list = self.list_id(num)?;
         let at = ListLevel::new(level)?;
-        let text = self.lists.label(num, usize::from(level), &self.theme)?;
+        let text = self
+            .lists
+            .next_label(num, usize::from(level), &self.theme)?;
         let def = self.lists.defs.get(self.lists.nums.get(num)?.def)?;
         props.over(&def.levels.get(usize::from(level))?.para);
         Some(ListMark::new(ListRef::new(list, at), text.into()))
@@ -828,8 +830,6 @@ mod tests {
         assert_eq!(compat.blocks.len(), 3);
     }
 
-    /// A package with the body `body`, the styles `styles` and the
-    /// numbering `numbering`.
     fn word_docx(body: &str, styles: &str, numbering: &str) -> Vec<u8> {
         let rels = |parts: &[(&str, &str)]| {
             let rels: String = parts

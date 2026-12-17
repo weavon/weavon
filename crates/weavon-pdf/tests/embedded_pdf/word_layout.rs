@@ -591,8 +591,6 @@ fn assert_near<const N: usize>(actual: [f64; N], expected: [f64; N]) {
 }
 
 impl Source {
-    /// Red top and bottom borders of 1 pt with 1 pt of space, blue side
-    /// borders of 1 pt with 4 pt of space, and a yellow fill.
     fn boxed(mut self) -> Self {
         let mut red = border(8, Color::rgb(255, 0, 0));
         red.space = Length::points(1);

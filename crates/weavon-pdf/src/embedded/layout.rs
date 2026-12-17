@@ -355,11 +355,11 @@ enum FrameKind {
         pad_y: f64,
         radius: f64,
     },
-    /// The fill and the side lines of a Word paragraph. The paragraph draws
-    /// its top and bottom lines.
+    /// The fill and the side lines of a Word paragraph.
     Word {
         fill: Option<Rgb>,
-        edges: [Option<Edge>; 4],
+        start: Option<Edge>,
+        end: Option<Edge>,
     },
 }
 

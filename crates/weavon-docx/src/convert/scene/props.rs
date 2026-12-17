@@ -32,7 +32,6 @@ pub(super) struct ParaProps {
     outline_level: Option<Option<OutlineLevel>>,
     borders: Sides,
     shading: Option<Option<Shading>>,
-    /// The `w:numId` and the `w:ilvl` of `w:numPr`.
     num: Option<u32>,
     level: Option<u8>,
 }
@@ -117,8 +116,9 @@ impl ParaProps {
         table::over_sides(&mut self.borders, &top.borders);
     }
 
-    /// The list and the level of a paragraph with these properties under
-    /// its direct properties `direct`.
+    /// The `w:numId` and the `w:ilvl` of a paragraph with these style
+    /// properties and the direct properties `direct`. A value in `direct`
+    /// wins. The level is 0 when no `w:ilvl` sets it.
     #[inline(never)]
     pub(super) fn list(&self, direct: &Self) -> Option<(u32, u8)> {
         let num = direct.num.or(self.num)?;
