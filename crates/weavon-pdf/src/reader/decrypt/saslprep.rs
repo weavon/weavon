@@ -58,7 +58,7 @@ pub(super) fn map_and_normalize(given: &[u8]) -> Option<Vec<u8>> {
     let mut mapped = String::new();
     for c in std::str::from_utf8(given).ok()?.chars() {
         match c {
-            // RFC 3454, B.1. These characters map to nothing.
+            // RFC 4013, 2.1, maps table B.1 of RFC 3454 to nothing.
             '\u{ad}'
             | '\u{34f}'
             | '\u{1806}'
@@ -67,8 +67,9 @@ pub(super) fn map_and_normalize(given: &[u8]) -> Option<Vec<u8>> {
             | '\u{2060}'
             | '\u{fe00}'..='\u{fe0f}'
             | '\u{feff}' => {}
-            // RFC 3454, C.1.2, without the zero width space, which B.1 also
-            // holds. These spaces that are not ASCII map to U+0020.
+            // RFC 4013, 2.1, maps table C.1.2 of RFC 3454 to U+0020. RFC 4013
+            // gives no order for the zero width space, which is also in B.1,
+            // and the reader takes the B.1 mapping.
             '\u{a0}'
             | '\u{1680}'
             | '\u{2000}'..='\u{200a}'
@@ -108,6 +109,7 @@ mod tests {
             ("\u{ff21}\u{2460}\u{2163}", "A1IV"),
             ("\u{1e9b}\u{323}", "\u{1e69}"),
             ("I\u{ad}X", "IX"),
+            ("a\u{200b}b", "ab"),
             ("user\u{a0}name\u{3000}", "user name "),
             ("\u{1d400}\u{3131}\u{1161}", "A\u{ac00}"),
         ] {

@@ -157,8 +157,8 @@ impl Decryptor {
             return Err(unsupported("/R ", &revision));
         }
         let version = int("V").unwrap_or(0);
-        // ISO 32000-2, Table 21. /V 4 goes with /R 4, and /V 5 goes with /R 5
-        // and 6.
+        // ISO 32000-2, Table 21, pairs /V 4 with /R 4 and /V 5 with /R 6. The
+        // deprecated /R 5 of Adobe Extension Level 3 also goes with /V 5.
         if (version == 4) != (revision == 4) || (version == 5) != (revision >= 5) {
             return Err(not_valid());
         }
