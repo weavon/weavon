@@ -444,7 +444,7 @@ impl Parser {
             let named_group = name
                 .as_deref()
                 .filter(|name| name.starts_with("cluster"))
-                .map(|_| self.graph.group("", String::new(), groups.len()))
+                .map(|_| self.graph.group(None, String::new(), groups.len()))
                 .transpose()?;
             if let Some(group) = named_group {
                 inner_groups.push(group);

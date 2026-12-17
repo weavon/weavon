@@ -1,52 +1,28 @@
-//! Groups that an edge names, laid out as one item of the outer layout.
-//!
-//! Mermaid links an edge to a `subgraph` by its identifier. The group then
-//! behaves as one node of the outer graph: its members are laid out inside
-//! it by a recursive layout, and the outer layout places the whole box.
-//! Edges that cross the group border connect to the box in the outer
-//! problem and to the member in the drawing.
-
 use crate::diagrams::svg::LINE_HEIGHT;
 
 use super::super::{Direction, Endpoint, Group, Limits, one_line};
 use super::{BoxLayout, GROUP_PAD, compute_layout};
 
-/// The result of laying out one group: the size of its box, and the offset
-/// of each member and of each bend point inside it from the center of the box.
 struct Laid {
     group: usize,
     size: (f64, f64),
-    member_offset: Vec<(usize, (f64, f64))>,
-    edge_offset: Vec<(usize, Vec<(f64, f64)>)>,
+    members_from_center: Vec<(usize, (f64, f64))>,
+    bends_from_center: Vec<(usize, Vec<(f64, f64)>)>,
 }
 
-/// A group that an edge names, with its members inside.
-pub(super) struct Block {
-    /// The group index.
-    pub(super) group: usize,
-    /// The item index in the outer layout.
-    pub(super) item: usize,
-    /// The offset of each member from the center of the block box.
-    pub(super) member_offset: Vec<(usize, (f64, f64))>,
-    /// The offset of each bend point of each edge inside the block from the
-    /// center of the block box.
-    pub(super) edge_offset: Vec<(usize, Vec<(f64, f64)>)>,
+struct Block {
+    item: usize,
+    laid: Laid,
 }
 
-/// The outer problem of a layout, with the named groups as single items.
 pub(super) struct Collapsed {
-    /// The size of each item: the original nodes, then one item per block.
     pub(super) sizes: Vec<(f64, f64)>,
-    /// The edges between items.
     pub(super) edges: Vec<(usize, usize)>,
-    /// The item of each original node.
-    pub(super) item_of: Vec<usize>,
-    /// The blocks, in item order.
-    pub(super) blocks: Vec<Block>,
+    item_of: Vec<usize>,
+    blocks: Vec<Block>,
 }
 
 impl Collapsed {
-    /// Returns the center of each original node from the centers of the items.
     pub(super) fn place_members(&self, items: &[(f64, f64)]) -> Vec<(f64, f64)> {
         let mut centers: Vec<(f64, f64)> = self
             .item_of
@@ -55,7 +31,7 @@ impl Collapsed {
             .collect();
         for block in &self.blocks {
             let center = items.get(block.item).copied().unwrap_or((0.0, 0.0));
-            for &(member, offset) in &block.member_offset {
+            for &(member, offset) in &block.laid.members_from_center {
                 if let Some(slot) = centers.get_mut(member) {
                     *slot = (center.0 + offset.0, center.1 + offset.1);
                 }
@@ -64,12 +40,10 @@ impl Collapsed {
         centers
     }
 
-    /// Puts the bend points of each edge inside a block around the center of
-    /// the block item.
     pub(super) fn place_edges(&self, items: &[(f64, f64)], edge_middle: &mut [Vec<(f64, f64)>]) {
         for block in &self.blocks {
             let center = items.get(block.item).copied().unwrap_or((0.0, 0.0));
-            for (edge, offsets) in &block.edge_offset {
+            for (edge, offsets) in &block.laid.bends_from_center {
                 if let Some(middle) = edge_middle.get_mut(*edge) {
                     *middle = offsets
                         .iter()
@@ -80,9 +54,6 @@ impl Collapsed {
         }
     }
 
-    /// Returns the groups with the items of the outer layout as members. A
-    /// group whose members are all in one block is that block or lies inside
-    /// it, so it has no members in the outer layout.
     pub(super) fn outer_groups(&self, groups: &[Group]) -> Vec<Group> {
         groups
             .iter()
@@ -94,9 +65,11 @@ impl Collapsed {
                     .collect();
                 members.sort_unstable();
                 members.dedup();
-                if let [item] = members[..]
-                    && self.blocks.iter().any(|block| block.item == item)
-                {
+                let inside_one_block = matches!(
+                    members[..],
+                    [item] if self.blocks.iter().any(|block| block.item == item)
+                );
+                if inside_one_block {
                     members.clear();
                 }
                 Group {
@@ -109,8 +82,6 @@ impl Collapsed {
     }
 }
 
-/// Replaces each group that an edge names, and every group inside it, with
-/// one item.
 pub(super) fn collapse(
     direction: Direction,
     sizes: &[(f64, f64)],
@@ -138,13 +109,12 @@ pub(super) fn collapse(
     }
     let mut block_of: Vec<Option<usize>> = vec![None; sizes.len()];
     for (block, laid) in laid_out.iter().enumerate() {
-        for &(member, _) in &laid.member_offset {
+        for &(member, _) in &laid.members_from_center {
             if let Some(slot) = block_of.get_mut(member) {
                 *slot = Some(block);
             }
         }
     }
-    // The items are the nodes outside the blocks, then one item per block.
     let mut outer_sizes: Vec<(f64, f64)> = Vec::new();
     let mut item_of: Vec<usize> = vec![usize::MAX; sizes.len()];
     for (node, size) in sizes.iter().enumerate() {
@@ -157,27 +127,22 @@ pub(super) fn collapse(
     for laid in laid_out {
         let item = outer_sizes.len();
         outer_sizes.push(laid.size);
-        for &(member, _) in &laid.member_offset {
+        for &(member, _) in &laid.members_from_center {
             if let Some(slot) = item_of.get_mut(member) {
                 *slot = item;
             }
         }
-        blocks.push(Block {
-            group: laid.group,
-            item,
-            member_offset: laid.member_offset,
-            edge_offset: laid.edge_offset,
-        });
+        blocks.push(Block { item, laid });
     }
     let block_item = |group: usize| -> Option<usize> {
-        if let Some(block) = blocks.iter().find(|block| block.group == group) {
+        if let Some(block) = blocks.iter().find(|block| block.laid.group == group) {
             return Some(block.item);
         }
         blocks
             .iter()
             .find(|block| {
                 groups
-                    .get(block.group)
+                    .get(block.laid.group)
                     .zip(groups.get(group))
                     .is_some_and(|(outer, inner)| contains(outer, inner))
             })
@@ -213,7 +178,6 @@ pub(super) fn collapse(
     })
 }
 
-/// Returns `true` when every member of `inner` is a member of `outer`.
 fn contains(outer: &Group, inner: &Group) -> bool {
     inner
         .members
@@ -221,7 +185,6 @@ fn contains(outer: &Group, inner: &Group) -> bool {
         .all(|member| outer.members.contains(member))
 }
 
-/// Returns the target groups that no other target group holds.
 fn outermost(targets: &[usize], groups: &[Group]) -> Vec<usize> {
     let mut sorted: Vec<usize> = targets.to_vec();
     sorted.sort_unstable();
@@ -252,8 +215,6 @@ fn outermost(targets: &[usize], groups: &[Group]) -> Vec<usize> {
         .collect()
 }
 
-/// Lays out the members of one group and returns the size of its box and
-/// the offset of each member from the box center.
 fn layout_members(
     direction: Direction,
     sizes: &[(f64, f64)],
@@ -277,7 +238,6 @@ fn layout_members(
             *slot = Some(local);
         }
     }
-    // The groups wholly inside this one, with local member indices.
     let mut local_groups: Vec<Group> = Vec::new();
     let mut group_of: Vec<Option<usize>> = vec![None; groups.len()];
     for (index, inner) in groups.iter().enumerate() {
@@ -339,12 +299,12 @@ fn layout_members(
     let left = -size.0 / 2.0 + GROUP_PAD;
     let top = -size.1 / 2.0 + GROUP_PAD + title_band;
     let offset = |(x, y): (f64, f64)| (left + (x - min_x), top + (y - min_y));
-    let member_offset = members
+    let members_from_center = members
         .iter()
         .zip(&inner.node_center)
         .map(|(&member, &center)| (member, offset(center)))
         .collect();
-    let edge_offset = local_edge_of
+    let bends_from_center = local_edge_of
         .into_iter()
         .zip(inner.edge_middle)
         .map(|(edge, middle)| (edge, middle.into_iter().map(offset).collect()))
@@ -352,8 +312,8 @@ fn layout_members(
     Ok(Laid {
         group,
         size,
-        member_offset,
-        edge_offset,
+        members_from_center,
+        bends_from_center,
     })
 }
 
@@ -386,14 +346,12 @@ mod tests {
             Limits::new(10, 10),
         )
         .unwrap();
-        // One plain item (node 0) plus one block.
-        assert_eq!(collapsed.sizes.len(), 1 + 1);
+        assert_eq!(collapsed.sizes.len(), 2);
         assert_eq!(collapsed.edges, [(0, 1), (1, 1)]);
         assert_eq!(collapsed.blocks.len(), 1);
         let block = &collapsed.blocks[0];
         assert_eq!(block.item, 1);
-        assert_eq!(block.member_offset.len(), 2);
-        // The block box holds both members.
+        assert_eq!(block.laid.members_from_center.len(), 2);
         assert!(collapsed.sizes[1].0 >= sizes[1].0);
     }
 
@@ -415,8 +373,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(collapsed.blocks.len(), 1);
-        assert_eq!(collapsed.blocks[0].group, 0);
-        // Every node is a member of the outer block, so both edges stay in it.
+        assert_eq!(collapsed.blocks[0].laid.group, 0);
         assert_eq!(collapsed.sizes.len(), 1);
         assert_eq!(collapsed.edges, [(0, 0), (0, 0)]);
     }

@@ -83,9 +83,6 @@ pub(crate) struct BoxLayout {
 
 /// Runs the 5-step layered layout over pre-measured node boxes, edges, and
 /// groups. Shared by flowcharts, DOT, D2, ER, Class, and State diagrams.
-///
-/// A group that an edge names is laid out as one item: its members are laid
-/// out inside it by a recursive call, and the outer layout places the box.
 pub(crate) fn compute_layout(
     direction: Direction,
     sizes: &[(f64, f64)],

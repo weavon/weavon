@@ -327,7 +327,7 @@ impl Parser {
         let group = match self.groups.get(path) {
             Some(&group) => group,
             None => {
-                let group = self.graph.group("", String::new(), depth)?;
+                let group = self.graph.group(None, String::new(), depth)?;
                 self.groups.insert(path.to_owned(), group);
                 group
             }
@@ -377,7 +377,7 @@ impl Parser {
             while let Some((owner, _)) = parent.rsplit_once('.') {
                 if !owner.is_empty() && !self.groups.contains_key(owner) {
                     let depth = owner.matches('.').count();
-                    let group = self.graph.group("", String::new(), depth)?;
+                    let group = self.graph.group(None, String::new(), depth)?;
                     self.groups.insert(owner.to_owned(), group);
                 }
                 parent = owner;

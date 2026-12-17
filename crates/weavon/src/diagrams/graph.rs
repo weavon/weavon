@@ -89,17 +89,13 @@ pub(crate) struct Node {
     pub(crate) height: Option<f64>,
 }
 
-/// One end of an edge: a node or a group of the graph.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Endpoint {
-    /// A node of the graph.
     Node(usize),
-    /// A group of the graph, drawn as one box.
     Group(usize),
 }
 
 impl Endpoint {
-    /// Returns the node index, or `None` for a group.
     pub(crate) fn node(self) -> Option<usize> {
         match self {
             Endpoint::Node(index) => Some(index),
@@ -186,7 +182,6 @@ pub(crate) struct Graph {
     pub(crate) direction: Direction,
     pub(crate) nodes: Vec<Node>,
     ids: HashMap<String, usize>,
-    /// The group of each subgraph identifier.
     group_ids: HashMap<String, usize>,
     pub(crate) edges: Vec<Edge>,
     pub(crate) groups: Vec<Group>,
@@ -264,10 +259,10 @@ impl Graph {
     }
 
     /// Adds a group and returns its index. A diagram has at most 64
-    /// groups, nested at most 16 deep. An empty `id` names no group.
+    /// groups, nested at most 16 deep.
     pub(crate) fn group(
         &mut self,
-        id: &str,
+        id: Option<&str>,
         title: String,
         depth: usize,
     ) -> crate::StrResult<usize> {
@@ -288,13 +283,12 @@ impl Graph {
             depth,
         });
         let index = self.groups.len() - 1;
-        if !id.is_empty() {
+        if let Some(id) = id {
             self.group_ids.insert(id.to_owned(), index);
         }
         Ok(index)
     }
 
-    /// Returns the group with the identifier, if it exists.
     pub(crate) fn group_named(&self, id: &str) -> Option<usize> {
         self.group_ids.get(id).copied()
     }
@@ -402,8 +396,8 @@ pub(crate) fn render(
         } else {
             let first_toward = middle.first().copied().unwrap_or(to.center);
             let last_from = middle.last().copied().unwrap_or(from.center);
-            let start = end_boundary(&from, first_toward);
-            let end = end_boundary(&to, last_from);
+            let start = boundary(from.shape, from.size, from.center, first_toward);
+            let end = boundary(to.shape, to.size, to.center, last_from);
             let mut points = vec![start];
             points.extend_from_slice(middle);
             points.push(end);
@@ -503,16 +497,12 @@ pub(crate) fn rect_boundary(
     (center.0 + dx * scale, center.1 + dy * scale)
 }
 
-/// The geometry of one end of an edge.
 struct EndGeometry {
     center: (f64, f64),
     size: (f64, f64),
-    /// The outline of a node, or `None` for a group box.
-    shape: Option<Shape>,
+    shape: Shape,
 }
 
-/// The center, size and shape of one end of an edge. A group end uses its
-/// box.
 fn end_geometry(
     end: Endpoint,
     graph: &Graph,
@@ -523,25 +513,16 @@ fn end_geometry(
         Endpoint::Node(index) => Some(EndGeometry {
             center: *layout.node_center.get(index)?,
             size: *sizes.get(index)?,
-            shape: Some(graph.nodes.get(index)?.shape),
+            shape: graph.nodes.get(index)?.shape,
         }),
         Endpoint::Group(group) => {
             let (x0, y0, x1, y1) = layout.group_boxes.get(group).copied().flatten()?;
             Some(EndGeometry {
                 center: ((x0 + x1) / 2.0, (y0 + y1) / 2.0),
                 size: (x1 - x0, y1 - y0),
-                shape: None,
+                shape: Shape::Box,
             })
         }
-    }
-}
-
-/// Returns the point where the line from the center toward `toward` leaves
-/// an end of an edge.
-fn end_boundary(end: &EndGeometry, toward: (f64, f64)) -> (f64, f64) {
-    match end.shape {
-        Some(shape) => boundary(shape, end.size, end.center, toward),
-        None => rect_boundary(end.size, end.center, toward),
     }
 }
 

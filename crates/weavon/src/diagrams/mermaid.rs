@@ -31,7 +31,7 @@ pub(crate) fn parse_flowchart(
     // The groups are made before the statements run, so an edge can name a
     // group that is declared later. Mermaid resolves it the same way, and a
     // group id wins over a node id.
-    let groups = precreate_groups(&mut graph, header_line, &header_parts, body)?;
+    precreate_groups(&mut graph, header_line, &header_parts, body)?;
     let mut next_group = 0usize;
     let mut open_groups: Vec<usize> = Vec::new();
     let mut parse_statement = |line_number: usize, statement: &str| -> Result<(), ParseError> {
@@ -79,22 +79,16 @@ pub(crate) fn parse_flowchart(
     if !open_groups.is_empty() {
         return Err(ParseError::plain("a 'subgraph' has no 'end'"));
     }
-    if next_group != groups {
-        return Err(ParseError::plain("a 'subgraph' was read twice"));
-    }
     Ok(graph)
 }
 
-/// Makes each group of the statements and returns how many there are. The
-/// depth follows the `subgraph` and `end` statements, as the main pass does.
 fn precreate_groups(
     graph: &mut Graph,
     header_line: usize,
     header_parts: &[&str],
     body: &[(usize, &str)],
-) -> Result<usize, ParseError> {
+) -> Result<(), ParseError> {
     let mut depth = 0usize;
-    let mut count = 0usize;
     let mut scan = |line_number: usize, statement: &str| -> Result<(), ParseError> {
         let statement = statement.trim();
         if statement == "end" {
@@ -103,10 +97,13 @@ fn precreate_groups(
             let rest = statement.strip_prefix("subgraph").unwrap_or("").trim();
             let (id, title) = subgraph_title(rest);
             graph
-                .group(&id, title.unwrap_or_else(|| id.clone()), depth)
+                .group(
+                    Some(id.as_str()).filter(|id| !id.is_empty()),
+                    title.unwrap_or_else(|| id.clone()),
+                    depth,
+                )
                 .map_err(|message| ParseError::syntax(line_number, message))?;
             depth += 1;
-            count += 1;
         }
         Ok(())
     };
@@ -118,7 +115,7 @@ fn precreate_groups(
             scan(line_number, statement)?;
         }
     }
-    Ok(count)
+    Ok(())
 }
 
 /// Splits a line at `;` outside quotes, brackets and `|...|` edge labels.
@@ -214,8 +211,7 @@ const SHAPES: &[([u8; 2], [u8; 2], u8, Shape)] = &[
     (*b"> ", *b"] ", 1, Shape::Asymmetric),
 ];
 
-/// Reads one node reference and returns its end of an edge.
-fn parse_node(
+fn parse_endpoint(
     graph: &mut Graph,
     cursor: &mut Cursor,
     groups: &[usize],
@@ -493,12 +489,12 @@ fn parse_list(
     cursor: &mut Cursor,
     groups: &[usize],
 ) -> crate::StrResult<Vec<Endpoint>> {
-    let mut nodes = vec![parse_node(graph, cursor, groups)?];
+    let mut nodes = vec![parse_endpoint(graph, cursor, groups)?];
     loop {
         cursor.skip_space();
         if !cursor.eat("&") {
             return Ok(nodes);
         }
-        nodes.push(parse_node(graph, cursor, groups)?);
+        nodes.push(parse_endpoint(graph, cursor, groups)?);
     }
 }

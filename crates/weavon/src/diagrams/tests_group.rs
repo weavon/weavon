@@ -1,13 +1,9 @@
-//! Tests of edges that name a subgraph.
-
 use super::tests::{
     Rect, arrow_segments, assert_clean_layout, assert_svg, crosses, rects, render, text_number,
     text_y,
 };
 use super::{DiagramOptions, cache_key, is_safe_svg};
 
-/// Renders a flowchart that has the groups, checks that the drawing is
-/// clean, and returns it with the group boxes.
 fn render_groups(source: &str, group_count: usize) -> (String, Vec<Rect>) {
     let svg = render("mermaid", source);
     assert_svg(&svg);
@@ -17,13 +13,11 @@ fn render_groups(source: &str, group_count: usize) -> (String, Vec<Rect>) {
     (svg, groups)
 }
 
-/// Returns `true` when the label of a node is inside the box.
-fn holds(svg: &str, group: &Rect, label: &str) -> bool {
+fn label_inside(svg: &str, group: &Rect, label: &str) -> bool {
     let (x, y) = (text_number(svg, label, "x"), text_y(svg, label));
     group.0 <= x && x <= group.2 && group.1 <= y && y <= group.3
 }
 
-/// Returns `true` when an edge passes through the inside of the box.
 fn crossed(svg: &str, (x0, y0, x1, y1): Rect) -> bool {
     let (x0, y0, x1, y1) = (x0 + 1.0, y0 + 1.0, x1 - 1.0, y1 - 1.0);
     let sides = [
@@ -57,7 +51,6 @@ fn an_edge_to_a_subgraph_links_the_group() {
     for title in ["First group", "Second group"] {
         assert!(svg.contains(title), "{title}: {svg}");
     }
-    // The subgraph ids make no nodes of their own.
     assert!(!svg.contains(">A<"), "{svg}");
     assert!(!svg.contains(">B<"), "{svg}");
 }
@@ -97,13 +90,13 @@ fn a_group_after_a_named_group_keeps_its_own_members() {
     ] {
         for label in inside {
             assert!(
-                holds(&svg, &group, label),
+                label_inside(&svg, &group, label),
                 "{label} outside {group:?}\n{svg}"
             );
         }
         for label in outside {
             assert!(
-                !holds(&svg, &group, label),
+                !label_inside(&svg, &group, label),
                 "{label} inside {group:?}\n{svg}"
             );
         }
@@ -120,18 +113,24 @@ fn a_group_around_a_named_group_holds_its_box() {
     let (outer, inner) = (groups[0], groups[1]);
     for label in ["A", "B", "C"] {
         assert!(
-            holds(&svg, &outer, label),
+            label_inside(&svg, &outer, label),
             "{label} outside {outer:?}\n{svg}"
         );
     }
     for label in ["A", "B"] {
         assert!(
-            holds(&svg, &inner, label),
+            label_inside(&svg, &inner, label),
             "{label} outside {inner:?}\n{svg}"
         );
     }
-    assert!(!holds(&svg, &inner, "C"), "C inside {inner:?}\n{svg}");
-    assert!(!holds(&svg, &outer, "X"), "X inside {outer:?}\n{svg}");
+    assert!(
+        !label_inside(&svg, &inner, "C"),
+        "C inside {inner:?}\n{svg}"
+    );
+    assert!(
+        !label_inside(&svg, &outer, "X"),
+        "X inside {outer:?}\n{svg}"
+    );
 }
 
 #[test]
@@ -148,7 +147,7 @@ fn an_edge_inside_a_named_group_goes_around_a_node() {
         let middle = rects(&svg)
             .1
             .into_iter()
-            .find(|node| holds(&svg, node, label))
+            .find(|node| label_inside(&svg, node, label))
             .unwrap_or_else(|| panic!("no box holds {label}\n{svg}"));
         assert!(!crossed(&svg, middle), "{direction}: {middle:?}\n{svg}");
     }
