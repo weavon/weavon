@@ -21,12 +21,13 @@ Furniture gets no score.
 For each element type of a page, the runner pairs elements one to one,
 closest pair first. A pair needs a normalized edit distance of at most
 `MATCH_LIMIT`. The distance is the Levenshtein distance divided by the
-length of the longer text, after NFKC and the removal of whitespace. A table
-compares its cells row by row, so this is not the TEDS score of the
-OmniDocBench paper. An unpaired ground-truth element has distance 1. The
-reading-order distance is the edit distance between the ground-truth order
-and the Weavon order of the paired elements, divided by their count. A table
-and its caption have one place in the Weavon order.
+length of the longer text, after Unicode NFKC normalization and the removal
+of whitespace. The table score compares the cells row by row. It is not TEDS
+(tree edit distance similarity), the table score of the OmniDocBench paper.
+An unpaired ground-truth element has distance 1. The reading-order distance
+is the edit distance between the ground-truth order and the Weavon order of
+the paired elements, divided by their count. A table and its caption have
+one place in the Weavon order.
 
 Each page gets one script from the characters of its ground truth. Hangul
 gives KO, else kana gives JA, else Han gives ZH, else a Latin letter gives
