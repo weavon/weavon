@@ -235,6 +235,10 @@ fn the_fallback_is_the_base_name_of_the_first_source_file() {
         (Val::text("dir/"), ""),
         (Val::text(""), ""),
         (Val::text("d/a&<b\".md"), "a&<b\""),
+        (Val::Bool(true), "Untitled"),
+        (Val::Map(weavon_templates::Context::new()), "Untitled"),
+        (list(&["", "b.md"]), ""),
+        (Val::List(vec![list(&["n/a.md"])]), "Untitled"),
     ];
     for (source, fallback) in cases {
         let (output, log) = write("html", Some(PROBE), "{}", &[("sourcefile", source.clone())]);

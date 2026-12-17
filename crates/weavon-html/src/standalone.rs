@@ -4,8 +4,10 @@
 //! The context holds the metadata, the variables of the writer options and
 //! `meta-json` (`weavon_core::shared::meta_context`). The writer then sets
 //! each field below only when the context has no value of that name. The
-//! command line owns the fields that depend on it (`pagetitle` when the
-//! document has no title, `css`, the include options and `-V`).
+//! command line owns the fields that depend on it (`css`, the include
+//! options and `-V`).
+
+mod page_title;
 
 use std::cell::RefCell;
 use weavon_ast::SortCold as _;
@@ -13,7 +15,9 @@ use weavon_ast::SortCold as _;
 use weavon_ast::{Attr, Block, Citation, Inline, Meta, MetaValue, Target};
 use weavon_core::shared::meta_context::{meta_to_context, normalize_date};
 use weavon_core::shared::{stringify, stringify_blocks, stringify_meta};
-use weavon_core::{CaptionPosition, Context, Error, HighlightMethod, HtmlMathMethod, Result, Term};
+use weavon_core::{
+    CaptionPosition, Context, Error, HighlightMethod, HtmlMathMethod, LogMessage, Result, Term,
+};
 use weavon_layout::Doc;
 use weavon_templates::{Context as TemplateContext, Val};
 
@@ -71,11 +75,12 @@ impl Html<'_> {
             fields.push(("table-of-contents", Val::Simple(toc)));
         }
         let text = |value: String| Val::text(escape_attribute(&value, false));
-        if let Some(title) = meta
+        let title = meta
             .get("title")
             .and_then(inline_text)
-            .filter(|t| !t.is_empty())
-        {
+            .filter(|t| !t.is_empty());
+        let titled = title.is_some();
+        if let Some(title) = title {
             fields.push(("pagetitle", text(title)));
         }
         // A list gives each item with inline text, in the order of the
@@ -146,6 +151,15 @@ impl Html<'_> {
         }
         for (name, value) in fields {
             context.0.entry(name.to_owned()).or_insert(value);
+        }
+        if let Some(template) = &self.options.template
+            && let Some(title) =
+                page_title::fallback(template.source(), &self.options.variables, meta, titled)
+        {
+            self.warnings
+                .borrow_mut()
+                .push(LogMessage::NoTitleElement(title.as_str().into()));
+            context.insert("pagetitle", Val::text(title));
         }
         Ok(())
     }
