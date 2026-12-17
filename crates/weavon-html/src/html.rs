@@ -24,7 +24,7 @@ use weavon_layout::{Doc, Sink, Tape};
 
 use crate::shared::{Dimension, escape_attribute, escape_text_borrowed};
 use weavon_core::shared::{stringify, stringify_blocks};
-use weavon_html_core::{escape_attribute_borrowed, write_words};
+use weavon_html_core::{escape_attribute_borrowed, write_attr_name, write_words};
 
 mod blocks;
 mod inlines;
@@ -759,6 +759,7 @@ impl Html<'_> {
         self.out.text_parts(&["<", name]);
         for (key, value) in attrs {
             self.out.space();
+            let key = write_attr_name(&mut self.out, key);
             self.out
                 .text_parts(&[key, "=\"", &escape_attribute_borrowed(value), "\""]);
         }
@@ -935,6 +936,7 @@ fn tag_start_escaped(out: &mut Sink, name: &str, attrs: &[(String, String)]) {
     out.text_parts(&["<", name]);
     for (key, value) in attrs {
         out.space();
+        let key = write_attr_name(out, key);
         out.text_parts(&[key, "=\"", value, "\""]);
     }
 }
