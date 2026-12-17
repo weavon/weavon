@@ -9,7 +9,8 @@ use weavon_cos::{
     merge_documents, repair_document, rotate_pages, set_info,
 };
 
-use super::{MAX_BYTES, USAGE};
+use super::MAX_BYTES;
+use super::flags::{Flags, usage};
 
 pub(super) enum Edit<'a> {
     Rotate(PageRange, Rotation),
@@ -33,10 +34,6 @@ struct Job<'a> {
     expected: Option<&'a str>,
 }
 
-fn usage() -> Error {
-    Error::Option(USAGE.into())
-}
-
 pub(super) fn pdf(error: impl std::fmt::Display) -> Error {
     Error::Pdf(error.to_string().into())
 }
@@ -45,39 +42,22 @@ pub(super) fn invalid() -> Error {
     pdf("The edited PDF did not pass verification.")
 }
 
+/// The flags of each command. Each edit takes `--output`,
+/// `--expect-sha256` and `--in-place`.
+fn allowed(command: &str) -> &'static [&'static str] {
+    match command {
+        "rotate" | "crop" => &["--output", "--expect-sha256", "--in-place", "--pages"],
+        _ => &["--output", "--expect-sha256", "--in-place"],
+    }
+}
+
 fn parse(args: &[String]) -> Result<Job<'_>> {
     let (command, rest) = args.split_first().ok_or_else(usage)?;
-    let mut args = rest.iter().map(String::as_str);
-    let mut files = Vec::new();
-    let mut output = None;
-    let mut expected = None;
-    let mut pages = None;
-    let mut replace = false;
-    while let Some(arg) = args.next() {
-        if arg == "--" {
-            files.extend(args);
-            break;
-        }
-        let (key, inline) = arg
-            .split_once('=')
-            .map_or((arg, None), |(k, v)| (k, Some(v)));
-        let mut value = || {
-            inline
-                .or_else(|| args.next())
-                .filter(|v| !v.is_empty())
-                .ok_or_else(usage)
-        };
-        match key {
-            "-o" | "--output" if output.is_none() => output = Some(value()?),
-            "--expect-sha256" if expected.is_none() => expected = Some(value()?),
-            "--pages" if pages.is_none() => pages = Some(value()?.parse().map_err(pdf)?),
-            "--in-place" if !replace && inline.is_none() => replace = true,
-            _ if arg.starts_with('-') && arg.parse::<f64>().is_err() => return Err(usage()),
-            _ => files.push(arg),
-        }
-    }
+    let flags = Flags::parse(rest, allowed(command))?;
+    let files = &flags.files;
     let &file = files.first().ok_or_else(usage)?;
-    let dest = match (replace, output, expected) {
+    let expected = flags.one("--expect-sha256");
+    let dest = match (flags.on("--in-place"), flags.one("--output"), expected) {
         (true, None, Some(hash)) => Destination::Replace(hash),
         (true, _, _) => {
             return Err(Error::Option(
@@ -87,9 +67,10 @@ fn parse(args: &[String]) -> Result<Job<'_>> {
         (false, Some(out), _) => Destination::Copy(out.into()),
         (false, None, _) => Destination::Copy(Path::new(file).with_extension("edited.pdf")),
     };
-    if pages.is_some() && !matches!(command.as_str(), "rotate" | "crop") {
-        return Err(usage());
-    }
+    let pages = match flags.one("--pages") {
+        Some(list) => list.parse().map_err(pdf)?,
+        None => PageRange::all(),
+    };
     let number = |v: &str| v.parse::<f64>().map_err(|_| usage());
     let op = match (command.as_str(), &files[1..]) {
         ("rotate", [degrees]) => {
@@ -98,12 +79,12 @@ fn parse(args: &[String]) -> Result<Job<'_>> {
                 .ok()
                 .and_then(Rotation::from_degrees)
                 .ok_or_else(usage)?;
-            Edit::Rotate(pages.unwrap_or_else(PageRange::all), rotation)
+            Edit::Rotate(pages, rotation)
         }
         ("crop", [x1, y1, x2, y2]) => {
             let rect =
                 Rect::new(number(x1)?, number(y1)?, number(x2)?, number(y2)?).ok_or_else(usage)?;
-            Edit::Crop(pages.unwrap_or_else(PageRange::all), rect)
+            Edit::Crop(pages, rect)
         }
         ("set-info", [key, text]) => {
             let field = [
@@ -125,9 +106,10 @@ fn parse(args: &[String]) -> Result<Job<'_>> {
         ("repair", []) => Edit::Repair,
         _ => return Err(usage()),
     };
-    if !matches!(op, Edit::Merge) {
-        files.truncate(1);
-    }
+    let files = match op {
+        Edit::Merge => flags.files,
+        _ => vec![file],
+    };
     Ok(Job {
         op,
         files,

@@ -4,6 +4,8 @@ use weavon_cos::Version;
 #[cfg(feature = "pdf-edit")]
 mod edit;
 #[cfg(feature = "pdf-edit")]
+mod flags;
+#[cfg(feature = "pdf-edit")]
 mod verify;
 
 #[cfg(not(feature = "pdf-edit"))]
