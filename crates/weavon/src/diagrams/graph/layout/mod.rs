@@ -115,12 +115,19 @@ pub(crate) fn compute_layout(
         .collect();
     let rank = rank_nodes(count, &oriented);
     let rank = tighten_ranks(count, &oriented, &rank);
-    let ranks = insert_virtual_points(direction, outer_sizes, &oriented, groups, &rank, limits)?;
+    let outer_groups = collapsed.outer_groups(groups);
+    let ranks = insert_virtual_points(
+        direction,
+        outer_sizes,
+        &oriented,
+        &outer_groups,
+        &rank,
+        limits,
+    )?;
     let place = order_layers(&ranks.layers, &ranks.chains);
     let mut grid = assign_coordinates(direction, has_labels, &ranks.layers, &place, &ranks.chains);
     let mut group_order: Vec<usize> = (0..groups.len()).collect();
     group_order.sort_cold_by_key(|&index| groups.get(index).map_or(0, |g| g.depth));
-    let outer_groups = collapsed.outer_groups(groups);
     let nesting = Nesting::new(&outer_groups, count);
     separate_groups(
         outer_sizes,

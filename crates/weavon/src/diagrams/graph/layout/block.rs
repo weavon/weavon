@@ -60,24 +60,30 @@ impl Collapsed {
         centers
     }
 
-    /// Returns the groups with the members inside a block removed, so the
-    /// outer separation sees a block as one item.
+    /// Returns the groups with the items of the outer layout as members. A
+    /// group whose members are all in one block is that block or lies inside
+    /// it, so it has no members in the outer layout.
     pub(super) fn outer_groups(&self, groups: &[Group]) -> Vec<Group> {
         groups
             .iter()
-            .map(|group| Group {
-                title: group.title.clone(),
-                members: group
+            .map(|group| {
+                let mut members: Vec<usize> = group
                     .members
                     .iter()
-                    .copied()
-                    .filter(|&member| {
-                        self.item_of
-                            .get(member)
-                            .is_none_or(|&item| self.blocks.iter().all(|block| block.item != item))
-                    })
-                    .collect(),
-                depth: group.depth,
+                    .filter_map(|&member| self.item_of.get(member).copied())
+                    .collect();
+                members.sort_unstable();
+                members.dedup();
+                if let [item] = members[..]
+                    && self.blocks.iter().any(|block| block.item == item)
+                {
+                    members.clear();
+                }
+                Group {
+                    title: group.title.clone(),
+                    members,
+                    depth: group.depth,
+                }
             })
             .collect()
     }
