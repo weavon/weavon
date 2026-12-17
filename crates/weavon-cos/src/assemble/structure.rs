@@ -14,6 +14,7 @@ struct Tree {
     roles: BTreeMap<Name, Object>,
     used_roles: BTreeSet<Name>,
     classes: BTreeMap<Name, Object>,
+    namespaces: BTreeSet<ObjRef>,
     entries: usize,
 }
 
@@ -252,6 +253,9 @@ impl Tree {
                 elem.insert("A", attributes(source, value, &ids, limits)?);
             }
             let mut elem = copier.remap_dict(source, &elem)?;
+            if let Some(&Object::Ref(ns)) = elem.get(b"NS") {
+                self.namespaces.insert(ns);
+            }
             elem.insert("P", Object::Ref(refs[node.parent].ok_or_else(invalid)?));
             if !kids.is_empty() {
                 elem.insert("K", Object::Array(kids));
@@ -295,6 +299,10 @@ impl Tree {
             let mut ids = Dict::new();
             ids.insert("Names", Object::Array(names));
             dict.insert("IDTree", Object::Dict(ids));
+        }
+        if !self.namespaces.is_empty() {
+            let namespaces = self.namespaces.into_iter().map(Object::Ref).collect();
+            dict.insert("Namespaces", Object::Array(namespaces));
         }
         for (key, map) in [("RoleMap", self.roles), ("ClassMap", self.classes)] {
             if !map.is_empty() {
