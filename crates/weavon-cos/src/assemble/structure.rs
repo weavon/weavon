@@ -60,24 +60,33 @@ pub(super) fn assemble<'a, 's>(
     let mut root = None;
     let mut mark = Dict::new();
     let mut all_marked = true;
+    let mut inputs = Vec::with_capacity(sources.len());
     for &source in sources {
         limits.check()?;
         let mut input = source.doc.catalog()?;
-        let lang = input
-            .remove(b"Lang")
-            .map(|v| resolve(source, v))
-            .transpose()?;
-        if lang
-            .as_ref()
-            .is_some_and(|value| value.as_string().is_none())
-        {
-            return Err(invalid());
-        }
-        if catalog.get(b"Lang").is_none()
-            && let Some(value) = &lang
-        {
-            catalog.insert("Lang", value.clone());
-        }
+        let lang = match input.remove(b"Lang") {
+            Some(value) => match resolve(source, value)? {
+                Object::String(lang) => Some(lang),
+                _ => return Err(invalid()),
+            },
+            None => None,
+        };
+        inputs.push((source, input, lang));
+    }
+    let shared = inputs
+        .first()
+        .and_then(|(_, _, lang)| lang.as_ref())
+        .filter(|first| {
+            inputs
+                .iter()
+                .all(|(_, _, lang)| lang.as_ref().is_some_and(|lang| lang.bytes == first.bytes))
+        })
+        .cloned();
+    if let Some(lang) = &shared {
+        catalog.insert("Lang", Object::String(lang.clone()));
+    }
+    for (source, mut input, lang) in inputs {
+        limits.check()?;
         let mut marked = false;
         if let Some(value) = input.remove(b"MarkInfo") {
             let Object::Dict(info) = resolve(source, value)? else {
@@ -122,6 +131,7 @@ pub(super) fn assemble<'a, 's>(
                 }
             }
         }
+        let lang = lang.filter(|_| shared.is_none());
         tree.append(copier, source, dict, to, lang.as_ref(), limits)?;
     }
     if !mark.is_empty() {
@@ -142,7 +152,7 @@ impl Tree {
         source: Source<'a, 's>,
         mut dict: Dict,
         to: ObjRef,
-        lang: Option<&Object>,
+        lang: Option<&PdfString>,
         limits: &CosLimits,
     ) -> Result<()> {
         let roles = dict.remove(b"RoleMap");
@@ -238,12 +248,11 @@ impl Tree {
             if self.document.is_some() && node.parent == 0 && elem.has_name(b"S", b"Document") {
                 elem.insert("S", Object::Name("Part".into()));
             }
-            if source.index != 0
-                && node.parent == 0
+            if node.parent == 0
                 && elem.get(b"Lang").is_none()
                 && let Some(lang) = lang
             {
-                elem.insert("Lang", lang.clone());
+                elem.insert("Lang", Object::String(lang.clone()));
             }
             rename(source, &mut elem, "S", &roles)?;
             if let Some(role) = elem.get_name(b"S") {

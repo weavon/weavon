@@ -64,8 +64,10 @@ pub fn extract_pages(doc: &CosDoc<'_>, pages: &PageRange, out: &mut dyn Write) -
 /// The merge assigns new names to conflicting roles and classes and new
 /// IDs to elements with duplicate IDs. It combines `/MarkInfo`, and
 /// `/Marked` is true only when each source has a structure tree and
-/// `/Marked true`. It uses the first available `/Lang`. If the first source
-/// has a structure tree, it supplies `/Metadata`, `/ViewerPreferences` and
+/// `/Marked true`. The catalog keeps `/Lang` when each source has the same
+/// `/Lang`. In other cases the `/Lang` of each source goes to its top-level
+/// structure elements that have no `/Lang`. If the first source has a
+/// structure tree, it supplies `/Metadata`, `/ViewerPreferences` and
 /// `/OutputIntents`.
 ///
 /// The first source supplies the document information dictionary.
