@@ -22,6 +22,7 @@ mod markup;
 mod rules;
 
 use std::collections::BTreeSet;
+use std::convert::Infallible;
 
 use weavon_ast::SortCold as _;
 use weavon_ast::source::{NodeKind, NodeRef, SourceSpan, for_each_node};
@@ -416,6 +417,37 @@ pub fn lint_document(
     options: &LintOptions,
     context: &mut Context,
 ) -> Vec<Diagnostic> {
+    let Ok(findings) = lint(doc, raw_source, options, context, |_| {
+        Ok::<_, Infallible>(())
+    });
+    findings
+}
+
+/// Checks a document like [`lint_document`], and stops when the cancel token
+/// of `context` is cancelled or its deadline passes. The function checks
+/// them at the start and after each 256 nodes of the document.
+///
+/// # Errors
+///
+/// [`weavon_core::Error::Cancelled`] or [`weavon_core::Error::Timeout`],
+/// as [`Context::check_deadline`] gives them.
+pub fn try_lint_document(
+    doc: &Pandoc,
+    raw_source: Option<&str>,
+    options: &LintOptions,
+    context: &mut Context,
+) -> weavon_core::Result<Vec<Diagnostic>> {
+    lint(doc, raw_source, options, context, Context::check_deadline)
+}
+
+fn lint<E>(
+    doc: &Pandoc,
+    raw_source: Option<&str>,
+    options: &LintOptions,
+    context: &mut Context,
+    check: impl Fn(&Context) -> Result<(), E>,
+) -> Result<Vec<Diagnostic>, E> {
+    check(context)?;
     context.report_progress(&ProgressEvent::new(Stage::Lint));
     if context.source_map().is_empty()
         && let Some(source) = raw_source
@@ -437,12 +469,18 @@ pub fn lint_document(
     let file_name = file
         .and_then(|id| context.source_map().file_name(id))
         .map(str::to_owned);
+    let mut stop = Ok(());
     let facts = collect(
         &doc.blocks,
         context.span_table(),
         context.source_map(),
         file,
+        &mut || {
+            stop = check(context);
+            stop.is_ok()
+        },
     );
+    stop?;
     let mut lint = Linter::new(options, source.as_deref(), file, file_name.as_deref());
     lint.headings(&facts);
     lint.images(&facts);
@@ -456,7 +494,7 @@ pub fn lint_document(
     lint.crossrefs(&facts);
     lint.citations(&facts);
     lint.front_matter();
-    lint.out
+    Ok(lint.out)
 }
 
 /// The parts of a document that the rules check, in document order. Each
@@ -478,14 +516,19 @@ struct Facts {
     literals: Vec<ByteSpan>,
 }
 
-/// Collects the facts of a document with the recorded node spans.
+/// Collects the facts of a document with the recorded node spans. Calls
+/// `check` after each 256 nodes, and skips the other nodes when it returns
+/// `false`.
 fn collect(
     blocks: &[Block],
     spans: &SpanTable,
     sources: &SourceMap,
     file: Option<FileId>,
+    check: &mut dyn FnMut() -> bool,
 ) -> Facts {
     let mut facts = Facts::default();
+    let mut nodes = 0u32;
+    let mut stopped = false;
     // A span is valid only for a node of the recorded kind: a later step
     // (a filter or a transclusion) can change the tree.
     let span_of = |path: &weavon_ast::source::NodePath, kind: NodeKind| {
@@ -493,6 +536,11 @@ fn collect(
         to_byte_span(entry.span, sources, file)
     };
     for_each_node(blocks, &mut |path, node| {
+        nodes = nodes.wrapping_add(1);
+        stopped = stopped || (nodes.is_multiple_of(256) && !check());
+        if stopped {
+            return false;
+        }
         let span = || span_of(path, node.kind());
         let id = |facts: &mut Facts, attr: &Attr, kind: &'static str| {
             if !attr.id.is_empty() {
