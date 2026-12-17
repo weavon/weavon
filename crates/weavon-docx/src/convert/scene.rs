@@ -860,4 +860,83 @@ mod tests {
         let fill = format.shading.map(|shading| shading.fill);
         assert_eq!(fill, Some(rgb(255, 255, 0)));
     }
+
+    #[test]
+    fn a_list_paragraph_gets_its_label_and_the_indent_of_its_level() {
+        let level = |ilvl: u8, format: &str, text: &str, extra: &str| {
+            let left = 720 * (u32::from(ilvl) + 1);
+            format!(
+                r#"<w:lvl w:ilvl="{ilvl}"><w:start w:val="1"/><w:numFmt w:val="{format}"/><w:lvlText w:val="{text}"/>{extra}<w:pPr><w:ind w:left="{left}" w:hanging="360"/></w:pPr></w:lvl>"#
+            )
+        };
+        let numbering = [
+            r#"<w:abstractNum w:abstractNumId="1">"#.to_owned(),
+            level(0, "decimal", "%1.", ""),
+            level(1, "lowerRoman", "%1.%2)", r#"<w:suff w:val="space"/>"#),
+            level(2, "upperLetter", "%3", ""),
+            r#"</w:abstractNum><w:abstractNum w:abstractNumId="2">"#.to_owned(),
+            level(
+                0,
+                "bullet",
+                "\u{F0B7}",
+                r#"<w:rPr><w:rFonts w:ascii="Symbol" w:hAnsi="Symbol"/></w:rPr>"#,
+            ),
+            level(1, "bullet", "o", ""),
+            r#"</w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="1"/></w:num><w:num w:numId="2"><w:abstractNumId w:val="2"/></w:num><w:num w:numId="3"><w:abstractNumId w:val="1"/><w:lvlOverride w:ilvl="0"><w:startOverride w:val="5"/></w:lvlOverride></w:num>"#.to_owned(),
+        ]
+        .concat();
+        let item = |num: u8, ilvl: u8, text: &str, ind: &str| {
+            format!(
+                r#"<w:p><w:pPr><w:numPr><w:ilvl w:val="{ilvl}"/><w:numId w:val="{num}"/></w:numPr>{ind}</w:pPr><w:r><w:t>{text}</w:t></w:r></w:p>"#
+            )
+        };
+        let body = [
+            item(1, 0, "One", ""),
+            item(1, 1, "Inner", ""),
+            item(1, 1, "Inner two", ""),
+            item(1, 2, "Deep", ""),
+            item(1, 0, "Two", r#"<w:ind w:left="1080"/>"#),
+            item(1, 1, "Inner again", ""),
+            item(2, 0, "Dot", ""),
+            item(2, 1, "Circle", ""),
+            item(3, 0, "Five", ""),
+            item(0, 0, "Plain", ""),
+        ]
+        .concat();
+        let (_, scene) = read_word(&word_docx(&body, "", &numbering));
+        let paras: Vec<&Paragraph> = scene
+            .story(scene.body())
+            .items()
+            .iter()
+            .filter_map(|item| match item {
+                Content::Para { para } => Some(scene.para(*para)),
+                _ => None,
+            })
+            .collect();
+        let labels: Vec<Option<&str>> = paras
+            .iter()
+            .map(|para| para.list.as_ref().map(|mark| &*mark.text))
+            .collect();
+        let expected = [
+            "1.", "1.i)", "1.ii)", "A", "2.", "2.i)", "\u{2022}", "o", "5.",
+        ];
+        let expected: Vec<Option<&str>> = expected.into_iter().map(Some).chain([None]).collect();
+        assert_eq!(labels, expected);
+        let indents: Vec<(Indent, Indent)> = paras
+            .iter()
+            .map(|para| {
+                let format = scene.para_format(para.format);
+                (format.start, format.first_line)
+            })
+            .collect();
+        let abs = |twips| Indent::Abs {
+            length: SignedLength::twips(twips),
+        };
+        assert_eq!(indents[1], (abs(1440), abs(-360)), "the indent of level 1");
+        assert_eq!(indents[4], (abs(1080), abs(-360)), "a direct indent wins");
+        let mark = paras[1].list.as_ref().unwrap();
+        let def = scene.list_def(scene.list(mark.list.list).def);
+        let suffix = def.levels[usize::from(mark.list.level.get())].suffix;
+        assert_eq!(suffix, weavon_scene::LabelSuffix::Space);
+    }
 }

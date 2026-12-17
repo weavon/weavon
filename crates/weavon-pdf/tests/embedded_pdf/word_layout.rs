@@ -3,9 +3,10 @@ use std::sync::Arc;
 use weavon_scene::tree::{PandocCell, Slot, TreePath};
 use weavon_scene::{
     self as scene, Align, Attach, Border, BreakKind, Color, ColorRef, DocSettings, Family,
-    FieldKind, FontFace, Indent, Length, NonEmpty, Orientation, PageMargins, PageSetup, PageSize,
-    ParaFormat, ParaPiece, Paragraph, PositiveLength, Run, RunFormat, RunKind, SceneBuilder,
-    SceneDoc, Section, SectionKind, Shading, SignedLength, Space, WordSection,
+    FieldKind, FontFace, Indent, LabelSuffix, Length, LevelDef, ListDef, ListInstance, ListLevel,
+    ListMark, ListRef, NonEmpty, Orientation, PageMargins, PageSetup, PageSize, ParaFormat,
+    ParaPiece, Paragraph, PositiveLength, Run, RunFormat, RunKind, SceneBuilder, SceneDoc, Section,
+    SectionKind, Shading, SignedLength, Space, WordSection,
 };
 
 use super::*;
@@ -259,6 +260,8 @@ struct Source {
     format: ParaFormat,
     font: Option<&'static str>,
     path: Option<TreePath>,
+    /// The list label, its level and what follows it.
+    label: Option<(&'static str, u8, LabelSuffix)>,
 }
 
 impl Source {
@@ -268,6 +271,7 @@ impl Source {
             format: ParaFormat::default(),
             font: None,
             path: Some(path),
+            label: None,
         }
     }
 
@@ -278,6 +282,7 @@ impl Source {
             format: ParaFormat::default(),
             font: None,
             path: None,
+            label: None,
         }
     }
 
@@ -318,6 +323,14 @@ fn add_para(b: &mut SceneBuilder, source: Source) {
     let run = b.run_format(run).unwrap();
     let format = b.para_format(source.format).unwrap();
     let mut para = Paragraph::new(format, run);
+    if let Some((text, level, suffix)) = source.label {
+        let mut levels = [(); 9].map(|_| LevelDef::new("".into(), run, format));
+        levels[usize::from(level)].suffix = suffix;
+        let def = b.list_def(ListDef::new(levels)).unwrap();
+        let list = b.list(ListInstance::new(def)).unwrap();
+        let level = ListLevel::new(level).unwrap();
+        para.list = Some(ListMark::new(ListRef::new(list, level), text.into()));
+    }
     let count = source.runs.len() as u32;
     para.runs = source
         .runs
@@ -655,4 +668,74 @@ fn a_split_word_paragraph_draws_its_top_and_bottom_lines_once() {
         assert_eq!(filled_rects(page, "1 1 0").len(), 1);
         assert_eq!(stroked_lines(page, "0 0 1").len(), 2);
     }
+}
+
+#[test]
+fn a_word_list_draws_its_labels_at_the_indents_of_word() {
+    let ordered = |items| {
+        Block::OrderedList(Box::new((
+            ListAttributes {
+                start: 1,
+                style: ListNumberStyle::Decimal,
+                delim: ListNumberDelim::Period,
+            },
+            items,
+        )))
+    };
+    let reader_doc = doc(
+        &[],
+        vec![
+            ordered(vec![
+                vec![para("One"), ordered(vec![vec![para("Inner")]])],
+                vec![para("Two")],
+            ]),
+            Block::BulletList(vec![vec![
+                para("Dot"),
+                Block::BulletList(vec![vec![para("Circle")]]),
+            ]]),
+            ordered(vec![vec![para("Wide")], vec![para("Spaced")]]),
+        ],
+    );
+    let item = |list: u32, item: u32| TreePath::top(list).child(Slot::Item { item }, 0);
+    let inner = |list: u32| {
+        TreePath::top(list)
+            .child(Slot::Item { item: 0 }, 1)
+            .child(Slot::Item { item: 0 }, 0)
+    };
+    let labelled = |text, path, label, level: u8, suffix| Source {
+        label: Some((label, level, suffix)),
+        ..Source::text(text, path).indent(720 * (i32::from(level) + 1), -360)
+    };
+    let tab = LabelSuffix::Tab;
+    let sources = vec![
+        labelled("One", item(0, 0), "1.", 0, tab),
+        labelled("Inner", inner(0), "a.", 1, tab),
+        labelled("Two", item(0, 1), "2.", 0, tab),
+        labelled("Dot", item(1, 0), "x", 0, tab),
+        labelled("Circle", inner(1), "o", 1, tab),
+        labelled("Wide", item(2, 0), "Item 1.", 0, tab),
+        labelled("Spaced", item(2, 1), "a", 0, LabelSuffix::Space),
+    ];
+    let pdf = render_word(&reader_doc, Some(flow_scene(&reader_doc, sources)));
+    check_structure(&pdf);
+    let page = &content_streams(&pdf)[0];
+    let at = |text: &str| origin_of(page, text);
+    for (label, text, marker_x, text_x) in [
+        ("1.", "One", 90.0, 108.0),
+        ("a.", "Inner", 126.0, 144.0),
+        ("2.", "Two", 90.0, 108.0),
+        ("x", "Dot", 90.0, 108.0),
+        ("o", "Circle", 126.0, 144.0),
+        ("Item 1.", "Wide", 90.0, 144.0),
+    ] {
+        let (label_at, text_at) = (at(label), at(text));
+        assert_eq!(label_at, (marker_x, text_at.1), "the label of {text}");
+        assert_eq!(text_at.0, text_x, "the text after the label {label}");
+    }
+    let (label, spaced) = (at("a"), at("Spaced"));
+    assert_eq!(label.0, 90.0);
+    assert!(
+        spaced.0 > 90.0 && spaced.0 < 108.0,
+        "a space after the label: {spaced:?}"
+    );
 }
