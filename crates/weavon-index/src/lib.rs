@@ -29,6 +29,7 @@
 #![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 mod analyze;
+mod budget;
 mod builder;
 mod codec;
 mod document;
@@ -43,6 +44,7 @@ mod search;
 mod segment;
 mod store;
 
+pub use budget::{BudgetedRead, ByteCounter, Omission, OmissionKind, TokenCounter, read_within};
 pub use builder::{IndexBuilder, UpdateStats};
 pub use document::{
     BlockKind, BlockLocator, Corpus, CorpusEntry, DocPath, DocumentText, FileStamp, SourceDocument,
