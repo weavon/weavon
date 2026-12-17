@@ -110,14 +110,6 @@ pub(super) struct Parser<'a> {
     pub(super) pos: usize,
 }
 
-pub(super) fn is_white(byte: u8) -> bool {
-    matches!(byte, b' ' | b'\t' | b'\n' | b'\r' | b'\x0C' | b'\0')
-}
-
-pub(super) fn is_delimiter(byte: u8) -> bool {
-    b"()<>[]{}/%".contains(&byte)
-}
-
 impl<'a> Parser<'a> {
     pub(super) fn new(data: &'a [u8], pos: usize) -> Self {
         Parser { data, pos }

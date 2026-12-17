@@ -62,9 +62,9 @@ use content_scan::{
 };
 use copier::{Copier, CopyMode};
 use source::Source;
-use syntax::{
-    Parser, is_delimiter, is_white, serialize_dict_with_length, unescape_name, write_obj,
-};
+use syntax::{Parser, serialize_dict_with_length, unescape_name, write_obj};
+
+use crate::reader::parser::{find, is_delimiter, is_white};
 
 /// The deepest nesting of arrays and dictionaries.
 const MAX_DEPTH: usize = 64;
@@ -297,14 +297,6 @@ fn decode_hex_bytes(hex: &[u8]) -> Option<Vec<u8>> {
         out.push((hex_val(pair[0])? << 4) | hex_val(pair[1])?);
     }
     Some(out)
-}
-
-fn find(haystack: &[u8], needle: &[u8], from: usize) -> Option<usize> {
-    haystack
-        .get(from..)?
-        .windows(needle.len())
-        .position(|window| window == needle)
-        .map(|index| index + from)
 }
 
 /// Keys that point back into the page tree or document metadata/structure.
