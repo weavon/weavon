@@ -48,7 +48,7 @@ DEGRADED_PAPER = 190
 NOISE_SIGMA = 12.0
 SALT_PEPPER_SHARE = 0.002
 
-IMAGE_SUFFIXES = (".png", ".pgm", ".ppm", ".pdf")
+IMAGE_SUFFIXES = (".png", ".pgm", ".ppm", ".jpg", ".jpeg", ".pdf")
 DEFAULT_TIMEOUT_S = 300.0
 REPORT_SCHEMA = "weavon-ocr-bench/1"
 

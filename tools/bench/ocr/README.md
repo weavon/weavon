@@ -22,7 +22,7 @@ The command writes one clean page and one degraded page for each language to a n
 Put the pages in one folder and run with `--fixtures DIR`. The folder holds:
 
 - `manifest.json`, for example `{"scan-1": {"lang": "ja", "condition": "clean"}}`. The condition is `clean` or `degraded`.
-- `NAME.png`, `NAME.pgm`, `NAME.ppm`, or `NAME.pdf` for each page in the manifest.
+- One image for each page in the manifest: `NAME.png`, `NAME.pgm`, `NAME.ppm`, `NAME.jpg`, `NAME.jpeg`, or `NAME.pdf`.
 - `NAME.txt` with the ground truth of each page.
 - `dict.txt`, only for `--bin`. The reference backend reads this dictionary.
 
