@@ -7,7 +7,7 @@ use super::fill::Tally;
 use super::session::Session;
 use super::types::{
     Budget, EditError, EditErrorKind, EditOptions, EditOutcome, EditResult, FillMode,
-    invalid_value, not_found,
+    invalid_value, not_found, unsupported,
 };
 use crate::pptx::PptxReader;
 
@@ -83,6 +83,21 @@ pub enum PptxEdit {
         slide: Part,
         /// The position of the copy in the result.
         to: PageNo,
+    },
+    /// Adds a new slide so that it is slide `to` of the result. The slide
+    /// takes the layout of the slide before it, or of the first slide when
+    /// it goes first. The title goes into the title placeholder of the
+    /// layout, and each line of `body` becomes one paragraph of the body
+    /// placeholder. A layout without such a placeholder gives a text box in
+    /// its place, and an empty `body` gives no body. A `\n` becomes a
+    /// DrawingML break.
+    InsertSlide {
+        /// The position of the new slide in the result.
+        to: PageNo,
+        /// The title.
+        title: String,
+        /// The lines of the body.
+        body: Vec<String>,
     },
     /// Removes slide `slide`, a `pN` part, with its notes slide.
     DeleteSlide {
@@ -193,6 +208,7 @@ fn apply(bytes: &[u8], edit: &PptxEdit, options: &EditOptions) -> EditResult<Edi
                 slides::check(output, limits, &order)
             })
         }
+        PptxEdit::InsertSlide { .. } => Err(unsupported("A slide insert is not available")),
         PptxEdit::DeleteSlide { slide } => {
             let order = slides::delete(&mut session, &deck, slide_page(slide)?)?;
             session.finish(read_deck, bytes, |output, limits| {
@@ -227,7 +243,9 @@ fn target_part(edit: &PptxEdit) -> Option<&Part> {
         | PptxEdit::DuplicateSlide { slide: part, .. }
         | PptxEdit::DeleteSlide { slide: part }
         | PptxEdit::MoveSlide { slide: part, .. } => Some(part),
-        PptxEdit::SetText { .. } | PptxEdit::ReplaceText { .. } => None,
+        PptxEdit::SetText { .. } | PptxEdit::ReplaceText { .. } | PptxEdit::InsertSlide { .. } => {
+            None
+        }
     }
 }
 
