@@ -1,6 +1,24 @@
 //! Tests of edges that name a subgraph.
 
-use super::tests::{assert_svg, render};
+use super::tests::{Rect, assert_clean_layout, assert_svg, render, text_number, text_y};
+use super::{DiagramOptions, cache_key, is_safe_svg};
+
+/// Renders a flowchart that has the groups, checks that the drawing is
+/// clean, and returns it with the group boxes.
+fn render_groups(source: &str, group_count: usize) -> (String, Vec<Rect>) {
+    let svg = render("mermaid", source);
+    assert_svg(&svg);
+    let key = cache_key("mermaid", source, &DiagramOptions::default());
+    assert!(is_safe_svg(&svg, &key[..8]), "{svg}");
+    let groups = assert_clean_layout(&svg, group_count);
+    (svg, groups)
+}
+
+/// Returns `true` when the label of a node is inside the box.
+fn holds(svg: &str, group: &Rect, label: &str) -> bool {
+    let (x, y) = (text_number(svg, label, "x"), text_y(svg, label));
+    group.0 <= x && x <= group.2 && group.1 <= y && y <= group.3
+}
 
 #[test]
 fn an_edge_to_a_subgraph_links_the_group() {
@@ -47,4 +65,54 @@ fn a_subgraph_is_named_before_it_is_declared() {
     assert_svg(&svg);
     assert!(svg.contains("Declared after"), "{svg}");
     assert!(!svg.contains(">Later<"), "{svg}");
+}
+
+#[test]
+fn a_group_after_a_named_group_keeps_its_own_members() {
+    let (svg, groups) = render_groups(
+        "flowchart TD\n  subgraph G0\n    A --> B\n  end\n  X\n  \
+         subgraph G1\n    C --> D\n  end\n  X --> G0\n",
+        2,
+    );
+    for (group, inside, outside) in [
+        (groups[0], ["A", "B"], ["C", "D", "X"]),
+        (groups[1], ["C", "D"], ["A", "B", "X"]),
+    ] {
+        for label in inside {
+            assert!(
+                holds(&svg, &group, label),
+                "{label} outside {group:?}\n{svg}"
+            );
+        }
+        for label in outside {
+            assert!(
+                !holds(&svg, &group, label),
+                "{label} inside {group:?}\n{svg}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_group_around_a_named_group_holds_its_box() {
+    let (svg, groups) = render_groups(
+        "flowchart TD\n  subgraph Outer\n    subgraph Inner\n      A --> B\n    end\n    \
+         C\n  end\n  X --> Inner\n",
+        2,
+    );
+    let (outer, inner) = (groups[0], groups[1]);
+    for label in ["A", "B", "C"] {
+        assert!(
+            holds(&svg, &outer, label),
+            "{label} outside {outer:?}\n{svg}"
+        );
+    }
+    for label in ["A", "B"] {
+        assert!(
+            holds(&svg, &inner, label),
+            "{label} outside {inner:?}\n{svg}"
+        );
+    }
+    assert!(!holds(&svg, &inner, "C"), "C inside {inner:?}\n{svg}");
+    assert!(!holds(&svg, &outer, "X"), "X inside {outer:?}\n{svg}");
 }

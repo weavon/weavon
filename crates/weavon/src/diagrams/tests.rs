@@ -155,7 +155,7 @@ fn flowchart_chains_lists_and_subgraphs() {
     assert!(error.contains("no 'end'"), "{error}");
 }
 
-type Rect = (f64, f64, f64, f64);
+pub(super) type Rect = (f64, f64, f64, f64);
 
 fn number_attr(tag: &str, name: &str) -> Option<f64> {
     let start = tag.find(&format!(" {name}=\""))? + name.len() + 3;
@@ -194,14 +194,14 @@ fn filled_rect(svg: &str, fill: &str) -> (usize, Rect) {
         .unwrap_or_else(|| panic!("no rectangle with{fill}\n{svg}"))
 }
 
-fn text_number(svg: &str, content: &str, name: &str) -> f64 {
+pub(super) fn text_number(svg: &str, content: &str, name: &str) -> f64 {
     svg.find(&format!(">{content}</text>"))
         .and_then(|end| svg[..end].rfind("<text").map(|start| &svg[start..end]))
         .and_then(|tag| number_attr(tag, name))
         .unwrap_or_else(|| panic!("no text {content} with {name}\n{svg}"))
 }
 
-fn text_y(svg: &str, content: &str) -> f64 {
+pub(super) fn text_y(svg: &str, content: &str) -> f64 {
     text_number(svg, content, "y")
 }
 
@@ -215,7 +215,7 @@ fn inside(a: &Rect, b: &Rect) -> bool {
 
 /// Checks that no node overlaps another node, and that each node and each
 /// group box is inside a group box or apart from it. Returns the group boxes.
-fn assert_clean_layout(svg: &str, group_count: usize) -> Vec<Rect> {
+pub(super) fn assert_clean_layout(svg: &str, group_count: usize) -> Vec<Rect> {
     let (groups, nodes) = rects(svg);
     assert_eq!(groups.len(), group_count, "{svg}");
     for (index, node) in nodes.iter().enumerate() {
