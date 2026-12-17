@@ -174,7 +174,7 @@ fn rect_tags(svg: &str) -> impl Iterator<Item = (&str, Rect)> {
 
 /// The rectangles of an SVG document as `(x0, y0, x1, y1)`: the dashed group
 /// boxes, and the other rectangles, which are the box nodes.
-fn rects(svg: &str) -> (Vec<Rect>, Vec<Rect>) {
+pub(super) fn rects(svg: &str) -> (Vec<Rect>, Vec<Rect>) {
     let (mut groups, mut nodes) = (Vec::new(), Vec::new());
     for (tag, rect) in rect_tags(svg) {
         if tag.contains("stroke-dasharray=\"4 3\"") {
@@ -1621,7 +1621,7 @@ fn dividers(svg: &str) -> Vec<Segment> {
         .collect()
 }
 
-fn arrow_segments(svg: &str) -> Vec<Segment> {
+pub(super) fn arrow_segments(svg: &str) -> Vec<Segment> {
     let body = svg.split_once("</defs>").map_or(svg, |(_, body)| body);
     let mut segments = Vec::new();
     for part in body.split("<path d=\"").skip(1) {
@@ -1653,7 +1653,7 @@ fn side(segment: Segment, point: (f64, f64)) -> f64 {
     ((x2 - x1) * (point.1 - y1) - (y2 - y1) * (point.0 - x1)).signum()
 }
 
-fn crosses(a: Segment, b: Segment) -> bool {
+pub(super) fn crosses(a: Segment, b: Segment) -> bool {
     side(a, b.0) * side(a, b.1) <= 0.0 && side(b, a.0) * side(b, a.1) <= 0.0
 }
 

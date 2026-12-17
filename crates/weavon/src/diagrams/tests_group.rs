@@ -1,6 +1,9 @@
 //! Tests of edges that name a subgraph.
 
-use super::tests::{Rect, assert_clean_layout, assert_svg, render, text_number, text_y};
+use super::tests::{
+    Rect, arrow_segments, assert_clean_layout, assert_svg, crosses, rects, render, text_number,
+    text_y,
+};
 use super::{DiagramOptions, cache_key, is_safe_svg};
 
 /// Renders a flowchart that has the groups, checks that the drawing is
@@ -18,6 +21,20 @@ fn render_groups(source: &str, group_count: usize) -> (String, Vec<Rect>) {
 fn holds(svg: &str, group: &Rect, label: &str) -> bool {
     let (x, y) = (text_number(svg, label, "x"), text_y(svg, label));
     group.0 <= x && x <= group.2 && group.1 <= y && y <= group.3
+}
+
+/// Returns `true` when an edge passes through the inside of the box.
+fn crossed(svg: &str, (x0, y0, x1, y1): Rect) -> bool {
+    let (x0, y0, x1, y1) = (x0 + 1.0, y0 + 1.0, x1 - 1.0, y1 - 1.0);
+    let sides = [
+        ((x0, y0), (x1, y0)),
+        ((x1, y0), (x1, y1)),
+        ((x1, y1), (x0, y1)),
+        ((x0, y1), (x0, y0)),
+    ];
+    arrow_segments(svg)
+        .into_iter()
+        .any(|segment| sides.iter().any(|&side| crosses(segment, side)))
 }
 
 #[test]
@@ -115,4 +132,24 @@ fn a_group_around_a_named_group_holds_its_box() {
     }
     assert!(!holds(&svg, &inner, "C"), "C inside {inner:?}\n{svg}");
     assert!(!holds(&svg, &outer, "X"), "X inside {outer:?}\n{svg}");
+}
+
+#[test]
+fn an_edge_inside_a_named_group_goes_around_a_node() {
+    let label = "a very long label for the middle node";
+    for direction in ["TD", "LR"] {
+        let (svg, _) = render_groups(
+            &format!(
+                "flowchart {direction}\n  subgraph G0\n    A --> B[{label}]\n    B --> C\n    \
+                 A --> C\n  end\n  X --> G0\n"
+            ),
+            1,
+        );
+        let middle = rects(&svg)
+            .1
+            .into_iter()
+            .find(|node| holds(&svg, node, label))
+            .unwrap_or_else(|| panic!("no box holds {label}\n{svg}"));
+        assert!(!crossed(&svg, middle), "{direction}: {middle:?}\n{svg}");
+    }
 }
