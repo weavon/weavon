@@ -768,4 +768,96 @@ mod tests {
         assert!(scene.is_none(), "compat mode makes no layout model");
         assert_eq!(compat.blocks.len(), 3);
     }
+
+    /// A package with the body `body`, the styles `styles` and the
+    /// numbering `numbering`.
+    fn word_docx(body: &str, styles: &str, numbering: &str) -> Vec<u8> {
+        let rels = |parts: &[(&str, &str)]| {
+            let rels: String = parts
+                .iter()
+                .map(|(kind, target)| {
+                    format!(r#"<Relationship Id="{kind}" Type="{REL}/{kind}" Target="{target}"/>"#)
+                })
+                .collect();
+            format!(
+                r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">{rels}</Relationships>"#
+            )
+        };
+        let mut zip = ArchiveWriter::new();
+        for (name, data) in [
+            (
+                "_rels/.rels",
+                rels(&[("officeDocument", "word/document.xml")]),
+            ),
+            (
+                "word/_rels/document.xml.rels",
+                rels(&[("styles", "styles.xml"), ("numbering", "numbering.xml")]),
+            ),
+            (
+                "word/document.xml",
+                format!(
+                    r#"<w:document xmlns:w="{W}"><w:body>{body}<w:sectPr/></w:body></w:document>"#
+                ),
+            ),
+            (
+                "word/styles.xml",
+                format!(r#"<w:styles xmlns:w="{W}">{styles}</w:styles>"#),
+            ),
+            (
+                "word/numbering.xml",
+                format!(r#"<w:numbering xmlns:w="{W}">{numbering}</w:numbering>"#),
+            ),
+        ] {
+            zip.write_deflated(name, data.as_bytes()).unwrap();
+        }
+        zip.finish().unwrap()
+    }
+
+    fn read_word(docx: &[u8]) -> (Pandoc, Arc<SceneDoc>) {
+        let mut context = Context::pure();
+        context.set_compat_mode(CompatMode::Native);
+        context.set_capture_scene(true);
+        let doc = read_docx(docx, &ReaderOptions::default(), &mut context).unwrap();
+        (doc, context.scene.take().unwrap())
+    }
+
+    fn rgb(r: u8, g: u8, b: u8) -> ColorRef {
+        ColorRef::Rgb {
+            color: Color::rgb(r, g, b),
+        }
+    }
+
+    #[test]
+    fn a_paragraph_gets_its_borders_and_shading() {
+        let line = |side: &str, color: &str| {
+            format!(r#"<w:{side} w:val="single" w:sz="8" w:space="4" w:color="{color}"/>"#)
+        };
+        let styles = format!(
+            r#"<w:style w:type="paragraph" w:styleId="Boxed"><w:pPr><w:pBdr>{}{}</w:pBdr><w:shd w:val="clear" w:color="auto" w:fill="FFFF00"/></w:pPr></w:style>"#,
+            line("top", "00FF00"),
+            line("left", "0000FF"),
+        );
+        let body = format!(
+            r#"<w:p><w:pPr><w:pStyle w:val="Boxed"/><w:pBdr>{}<w:left w:val="nil"/>{}</w:pBdr></w:pPr><w:r><w:t>Boxed</w:t></w:r></w:p>"#,
+            line("bottom", "FF0000"),
+            line("right", "FF0000"),
+        );
+        let (_, scene) = read_word(&word_docx(&body, &styles, ""));
+        let format = scene.para_format(scene.para(source(&scene, 0)).format);
+        let line = |border: Option<weavon_scene::Border>| {
+            border.map(|border| (border.width, border.space, border.color))
+        };
+        let red = Some((Length::eighth_points(8), Length::points(4), rgb(255, 0, 0)));
+        let green = Some((Length::eighth_points(8), Length::points(4), rgb(0, 255, 0)));
+        let borders = format.borders;
+        assert_eq!(line(borders.top), green, "the top border of the style");
+        assert_eq!(line(borders.bottom), red);
+        assert_eq!(line(borders.end), red);
+        assert_eq!(
+            borders.start, None,
+            "a nil side removes the side of the style"
+        );
+        let fill = format.shading.map(|shading| shading.fill);
+        assert_eq!(fill, Some(rgb(255, 255, 0)));
+    }
 }

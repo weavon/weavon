@@ -551,3 +551,108 @@ fn a_word_header_and_footer_keep_their_text_and_page_fields() {
     assert!(confidential > 72.0 && confidential < 306.0 && bottom < 72.0);
     assert!(!page.contains("(1) Tj"), "no second page number");
 }
+
+/// The `[width, x1, y1, x2, y2]` of each line that the stroke colour `rg`
+/// draws.
+fn stroked_lines(body: &str, rg: &str) -> Vec<[f64; 5]> {
+    let op = format!("{rg} RG ");
+    body.match_indices(&op)
+        .map(|(at, _)| {
+            let tokens: Vec<&str> = body[at + op.len()..].split_whitespace().take(10).collect();
+            assert_eq!(
+                [tokens[1], tokens[4], tokens[7], tokens[8]],
+                ["w", "m", "l", "S"]
+            );
+            let number = |index: usize| tokens[index].parse::<f64>().unwrap();
+            [number(0), number(2), number(3), number(5), number(6)]
+        })
+        .collect()
+}
+
+fn assert_near<const N: usize>(actual: [f64; N], expected: [f64; N]) {
+    let near = actual
+        .iter()
+        .zip(expected)
+        .all(|(a, e)| (a - e).abs() < 0.01);
+    assert!(near, "{actual:?} is not {expected:?}");
+}
+
+impl Source {
+    /// Red top and bottom borders of 1 pt with 1 pt of space, blue side
+    /// borders of 1 pt with 4 pt of space, and a yellow fill.
+    fn boxed(mut self) -> Self {
+        let mut red = border(8, Color::rgb(255, 0, 0));
+        red.space = Length::points(1);
+        let mut blue = border(8, Color::rgb(0, 0, 255));
+        blue.space = Length::points(4);
+        let borders = &mut self.format.borders;
+        (borders.top, borders.bottom) = (Some(red), Some(red));
+        (borders.start, borders.end) = (Some(blue), Some(blue));
+        self.format.shading = Some(shading(Color::rgb(255, 255, 0)));
+        self
+    }
+}
+
+#[test]
+fn a_word_paragraph_draws_its_fill_and_borders() {
+    let reader_doc = doc(&[], vec![para("Boxed")]);
+    let sources = vec![Source::text("Boxed", TreePath::top(0)).boxed()];
+    let pdf = render_word(&reader_doc, Some(flow_scene(&reader_doc, sources)));
+    check_structure(&pdf);
+    let body = text(&pdf);
+    let line = 11.0 * 1.15;
+    let (text_top, text_bottom) = (720.0 - 2.0, 720.0 - 2.0 - line);
+    assert_eq!(text_positions(&pdf).len(), 1);
+    let [fill] = filled_rects(&body, "1 1 0")[..] else {
+        panic!("one fill");
+    };
+    assert_near(
+        fill,
+        [68.0, text_bottom - 1.0, 476.0, text_top - text_bottom + 2.0],
+    );
+    let red = stroked_lines(&body, "1 0 0");
+    assert_eq!(red.len(), 2, "a top and a bottom line: {red:?}");
+    assert_near(red[0], [1.0, 67.0, 719.5, 545.0, 719.5]);
+    assert_near(
+        red[1],
+        [1.0, 67.0, text_bottom - 1.5, 545.0, text_bottom - 1.5],
+    );
+    let blue = stroked_lines(&body, "0 0 1");
+    assert_eq!(blue.len(), 2, "a line at each side: {blue:?}");
+    let fill_bottom = text_bottom - 1.0;
+    assert_near(blue[0], [1.0, 544.5, 719.0, 544.5, fill_bottom]);
+    assert_near(blue[1], [1.0, 67.5, fill_bottom, 67.5, 719.0]);
+}
+
+#[test]
+fn a_split_word_paragraph_draws_its_top_and_bottom_lines_once() {
+    let long = "A shaded paragraph with borders that is long enough to wrap to \
+                many lines so that it does not fit at the bottom of the page and \
+                goes on at the top of the next page with the same fill and the \
+                same side lines but only one bottom line at its end";
+    let reader_doc = doc(&[], vec![para("First"), para(long)]);
+    let sources = vec![
+        Source::text("First", TreePath::top(0)).after(12_000),
+        Source::text(long, TreePath::top(1)).boxed(),
+    ];
+    let pdf = render_word(&reader_doc, Some(flow_scene(&reader_doc, sources)));
+    check_structure(&pdf);
+    let pages = content_streams(&pdf);
+    assert_eq!(pages.len(), 2, "the paragraph goes on at the next page");
+    for (page, top) in pages.iter().zip([true, false]) {
+        let red = stroked_lines(page, "1 0 0");
+        assert_eq!(red.len(), 1, "one line on each page: {red:?}");
+        let y = red[0][2];
+        let lowest = page
+            .split(" Td ")
+            .filter_map(|part| part.split_whitespace().next_back()?.parse::<f64>().ok())
+            .fold(f64::MAX, f64::min);
+        assert_eq!(
+            y > lowest,
+            top,
+            "only the last page has the bottom line: {y}, {lowest}"
+        );
+        assert_eq!(filled_rects(page, "1 1 0").len(), 1);
+        assert_eq!(stroked_lines(page, "0 0 1").len(), 2);
+    }
+}
