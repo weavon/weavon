@@ -3,8 +3,7 @@ set -eu
 out=plugins/ocr/tests/fixtures
 pages=$(mktemp -d)
 trap 'rm -rf "$pages"' EXIT
-WEAVON_OCR_FIXTURE_PAGES=$pages cargo test --manifest-path plugins/ocr/Cargo.toml \
-	--test cli -- --ignored --exact write_fixture_pages
+cargo run --manifest-path plugins/ocr/Cargo.toml --example write_fixture_pages -- "$pages"
 cjpeg -quality 75 "$pages/layout.pgm" > "$out/layout.jpg"
 cjpeg -quality 90 -sample 2x2 -progressive -restart 5B "$pages/line.ppm" > "$out/line.jpg"
 for page in layout runs; do
