@@ -10,6 +10,7 @@ import json
 import shutil
 import socket
 import stat
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -24,6 +25,8 @@ import core  # noqa: E402
 import docling_serve  # noqa: E402
 import fixtures  # noqa: E402
 import gotenberg  # noqa: E402
+import proof_collector  # noqa: E402
+import server  # noqa: E402
 import tika  # noqa: E402
 import unstructured  # noqa: E402
 from backend import BackendUnavailable, ConversionFailed, Kind  # noqa: E402
@@ -429,6 +432,133 @@ class ServiceTests(unittest.TestCase):
         with concurrent.futures.ThreadPoolExecutor(max_workers=16) as pool:
             results = list(pool.map(tika_text, range(32))) + list(pool.map(elements, range(32)))
         self.assertEqual(results, [True] * 64)
+
+
+
+def temporary_folder(test: unittest.TestCase) -> Path:
+    folder = Path(tempfile.mkdtemp(prefix="compat-test-"))
+    test.addCleanup(shutil.rmtree, folder)
+    return folder
+
+
+def quiet(function, *args):
+    output = io.StringIO()
+    with contextlib.redirect_stdout(output):
+        code = function(*args)
+    return code, output.getvalue()
+
+
+class ServerTests(unittest.TestCase):
+    def test_selftest_runs_the_four_suites_and_writes_a_report(self):
+        path = temporary_folder(self) / "report.json"
+        code, output = quiet(server.main, ["--selftest", "--report", str(path)])
+        self.assertEqual(code, 0)
+        report = json.loads(path.read_text())
+        totals = {service.name: (len(service.contract), len(service.contract)) for service in SERVICES}
+        self.assertEqual({name: (suite["passed"], suite["total"]) for name, suite in report["suites"].items()}, totals)
+        self.assertEqual((report["backend"], report["command"]),
+                         ("mock", f"python3 -B tools/compat/server.py --selftest --report {path}"))
+        count = sum(len(service.contract) for service in SERVICES)
+        self.assertIn(f"selftest: {count}/{count} checks passed against the mock backend", output)
+
+    def test_selftest_against_a_running_shim_names_each_failed_check(self):
+        with core.running(gotenberg.SERVICE, BrokenBackend()) as shim:
+            code, output = quiet(server.main, ["--selftest", "--mode", "gotenberg", "--url", shim.url])
+        self.assertEqual(code, 1)
+        self.assertIn("  FAIL libreoffice-docx-to-pdf: the body does not start with %PDF-", output)
+        self.assertIn(f"selftest: {len(gotenberg.SERVICE.contract) - 11}/{len(gotenberg.SERVICE.contract)} checks passed", output)
+
+    def test_the_selftest_command_exits_0(self):
+        done = subprocess.run([sys.executable, "-B", str(HERE / "server.py"), "--selftest"],
+                              capture_output=True, text=True, timeout=120, check=False)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertRegex(done.stdout.splitlines()[-1], r"^selftest: (\d+)/\1 checks passed against the mock backend$")
+
+    def test_the_command_line_serves_each_shim_with_the_weavon_program(self):
+        program = stub_program(temporary_folder(self), WRITE_OUTPUT)
+        command = [sys.executable, "-B", str(HERE / "server.py"), "--mode", "all", "--weavon", program, "--port", "0"]
+        process = subprocess.Popen(command, stdout=subprocess.PIPE, text=True)
+        self.addCleanup(process.stdout.close)
+        self.addCleanup(process.wait, 10)
+        self.addCleanup(process.terminate)
+        urls = dict(process.stdout.readline().split() for _ in SERVICES)
+        health = {"gotenberg": "/health", "tika": "/tika", "docling": "/health", "unstructured": "/healthcheck"}
+        self.assertEqual(set(urls), set(health))
+        for name, path in health.items():
+            with self.subTest(name):
+                self.assertEqual(Client(urls[name]).request("GET", path).status, 200)
+        self.assertIn("weavon stub", Client(urls["tika"]).request("GET", "/tika").text())
+
+    def test_serving_needs_a_weavon_program(self):
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as caught:
+            server.main(["--mode", "tika"])
+        self.assertEqual(caught.exception.code, 2)
+
+
+REPORT = {
+    "schema": 1,
+    "command": "python3 -B tools/compat/server.py --selftest",
+    "commit": "0123456789abcdef0123456789abcdef01234567",
+    "measured_utc": "2026-12-17T07:00:00Z",
+    "backend": "mock",
+    "suites": {"tika": {"passed": 26, "total": 26, "failures": []},
+               "gotenberg": {"passed": 23, "total": 24, "failures": [{"check": "health", "reason": "x"}]}},
+}
+
+
+class ProofCollectorTests(unittest.TestCase):
+    def collect(self, report: object, *args: str) -> tuple[int, str, Path]:
+        folder = temporary_folder(self)
+        (folder / "report.json").write_text(json.dumps(report))
+        (folder / "cards").mkdir()
+        code, output = quiet(proof_collector.main, ["--report", str(folder / "report.json"),
+                                                    "--scorecards", str(folder / "cards"), "--out", str(folder / "out"), *args])
+        return code, output, folder
+
+    def test_each_service_gets_a_receipt_in_the_proof_schema(self):
+        code, output, folder = self.collect(REPORT)
+        self.assertEqual(code, 0, output)
+        receipt = json.loads((folder / "out/compat-gotenberg.json").read_text())
+        self.assertEqual(receipt, {"schema": 1, "gate": "compat-gotenberg", "command": REPORT["command"],
+                                   "commit": REPORT["commit"], "measured_utc": REPORT["measured_utc"],
+                                   "tool": "tools/compat contract suite with mock", "passed": 23, "total": 24})
+        self.assertEqual(sorted(path.name for path in (folder / "out").iterdir()), ["compat-gotenberg.json", "compat-tika.json"])
+        schema = json.loads(proof_collector.SCHEMA.read_text())
+        self.assertEqual(proof_collector.problems({**receipt, "gate": "word-ssim"}, schema), [])
+        self.assertIn("note: site/data/proof.schema.json lists no gate compat-gotenberg", output)
+
+    def test_a_receipt_outside_the_schema_fails_and_writes_nothing(self):
+        cases = {
+            "commit": ({**REPORT, "commit": "not-a-commit"}, "$.commit does not match"),
+            "passed": ({**REPORT, "suites": {"tika": {"passed": 27, "total": 26}}}, "$.passed is larger than $.total"),
+            "total": ({**REPORT, "suites": {"tika": {"passed": 0, "total": 0}}}, "$.total is below 1"),
+        }
+        for label, (report, message) in cases.items():
+            with self.subTest(label):
+                code, output, folder = self.collect(report)
+                self.assertEqual(code, 1)
+                self.assertIn(message, output)
+                self.assertFalse((folder / "out").exists())
+
+    def test_scorecards_must_match_the_schema_without_the_companion_gates(self):
+        folder, report = temporary_folder(self), temporary_folder(self) / "report.json"
+        good = {**{key: REPORT[key] for key in ("command", "commit", "measured_utc")},
+                "schema": 1, "gate": "word-ssim", "passed": 9, "total": 10, "threshold": 0.98}
+        (folder / "good.json").write_text(json.dumps(good))
+        (folder / "companion.json").write_text(json.dumps({**good, "gate": "compat-tika"}))
+        report.write_text(json.dumps(REPORT))
+        code, output = quiet(proof_collector.main, ["--report", str(report), "--scorecards", str(folder)])
+        self.assertEqual(code, 1)
+        self.assertIn(f"ok {folder / 'good.json'}", output)
+        self.assertIn(f"fail {folder / 'companion.json'}: $.gate must be one of", output)
+        self.assertIn("proof_collector: 3/4 receipts conform (2 companion, 2 scorecard)", output)
+
+    def test_an_input_that_cannot_be_read_is_exit_2(self):
+        folder = temporary_folder(self)
+        (folder / "no-suites.json").write_text(json.dumps({"schema": 1}))
+        for path in (folder / "missing.json", folder / "no-suites.json"):
+            with self.subTest(path.name), contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(quiet(proof_collector.main, ["--report", str(path), "--scorecards"])[0], 2)
 
 
 if __name__ == "__main__":
