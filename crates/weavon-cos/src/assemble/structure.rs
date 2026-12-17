@@ -78,10 +78,14 @@ pub(super) fn assemble<'a, 's>(
         {
             catalog.insert("Lang", value.clone());
         }
+        let mut marked = false;
         if let Some(value) = input.remove(b"MarkInfo") {
             let Object::Dict(info) = resolve(source, value)? else {
                 return Err(invalid());
             };
+            if let Some(value) = info.get(b"Marked") {
+                marked = resolve(source, value.clone())?.as_bool() == Some(true);
+            }
             let info = copier.remap_dict(source, &info)?;
             for (key, value) in info.iter() {
                 if mark.get(key.as_bytes()).is_none() || value.as_bool() == Some(true) {
@@ -93,6 +97,7 @@ pub(super) fn assemble<'a, 's>(
             all_marked = false;
             continue;
         };
+        all_marked &= marked;
         let to = match root {
             Some(to) => to,
             None => {
@@ -120,9 +125,7 @@ pub(super) fn assemble<'a, 's>(
         tree.append(copier, source, dict, to, lang.as_ref(), limits)?;
     }
     if !mark.is_empty() {
-        if !all_marked && root.is_some() {
-            mark.insert("Marked", Object::Bool(false));
-        }
+        mark.insert("Marked", Object::Bool(all_marked));
         catalog.insert("MarkInfo", Object::Dict(mark));
     }
     if let Some(root) = root {
