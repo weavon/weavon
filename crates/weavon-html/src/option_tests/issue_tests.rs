@@ -1,6 +1,45 @@
 use super::*;
 
 #[test]
+fn i_html_09_breaks_at_one_space_in_a_name() {
+    let mut options = WriterOptions::default();
+    options.columns = 1;
+    let doc = r###"{"pandoc-api-version": [1, 23, 1, 2], "meta": {}, "blocks": [{"t": "Para", "c": [{"t": "Span", "c": [["", [], [["a b", "v w"], [" c", "v"], ["d ", "v"], ["e  f g", "v"]]], [{"t": "Str", "c": "x"}]]}]}]}"###;
+    let expected = "<p><span\ndata-a\nb=\"v w\"\ndata-\nc=\"v\"\ndata-d\n=\"v\"\ndata-e  f\ng=\"v\">x</span></p>\n";
+    let warnings: &[&str] = &[];
+    check(doc, &options, Version::Html5, expected, warnings);
+}
+
+#[test]
+fn i_html_09_breaks_at_one_space_in_a_name_html4() {
+    let mut options = WriterOptions::default();
+    options.columns = 1;
+    let doc = r###"{"pandoc-api-version": [1, 23, 1, 2], "meta": {}, "blocks": [{"t": "Para", "c": [{"t": "Span", "c": [["", [], [["a b", "v w"], [" c", "v"], ["d ", "v"], ["e  f g", "v"]]], [{"t": "Str", "c": "x"}]]}]}]}"###;
+    let expected = "<p><span\na\nb=\"v w\"\nc=\"v\"\nd\n=\"v\"\ne  f\ng=\"v\">x</span></p>\n";
+    let warnings: &[&str] = &[];
+    check(doc, &options, Version::Html4, expected, warnings);
+}
+
+#[test]
+fn i_html_09_a_first_space_joins_the_space_before_the_name() {
+    let options = WriterOptions::default();
+    let doc = r###"{"pandoc-api-version": [1, 23, 1, 2], "meta": {}, "blocks": [{"t": "Para", "c": [{"t": "Span", "c": [["", [], [[" a", "v"]]], [{"t": "Str", "c": "x"}]]}]}]}"###;
+    let expected = "<p><span a=\"v\">x</span></p>\n";
+    let warnings: &[&str] = &[];
+    check(doc, &options, Version::Html4, expected, warnings);
+}
+
+#[test]
+fn i_html_09_breaks_in_a_heading_name() {
+    let mut options = WriterOptions::default();
+    options.columns = 1;
+    let doc = r###"{"pandoc-api-version": [1, 23, 1, 2], "meta": {}, "blocks": [{"t": "Header", "c": [1, ["", [], [["a b", "v"]]], [{"t": "Str", "c": "h"}]]}]}"###;
+    let expected = "<h1\ndata-a\nb=\"v\">h</h1>\n";
+    let warnings: &[&str] = &[];
+    check(doc, &options, Version::Html5, expected, warnings);
+}
+
+#[test]
 fn i_html_12_csl_no_emph_style_in_a_link() {
     let options = WriterOptions::default();
     let doc = r###"{"pandoc-api-version": [1, 23, 1, 2], "meta": {}, "blocks": [{"t": "Para", "c": [{"t": "Link", "c": [["", [], []], [{"t": "Span", "c": [["", ["csl-no-emph"], [["style", "s"]]], [{"t": "Str", "c": "x"}]]}], ["u", ""]]}]}]}"###;

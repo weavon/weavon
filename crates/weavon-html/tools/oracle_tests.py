@@ -204,6 +204,10 @@ Code = lambda attr, text: {"t": "Code", "c": [attr, text]}
 DUP = lambda key: ["", [], [[key, "1"], [key, "2"]]]
 # Tests for the rows of `docs/ISSUES.md`. The name gives the row.
 ISSUES = [
+    ("i_html_09_breaks_at_one_space_in_a_name", [Pa(Span(["", [], [["a b", "v w"], [" c", "v"], ["d ", "v"], ["e  f g", "v"]]], *X))], {"columns": 1}, "html"),
+    ("i_html_09_breaks_at_one_space_in_a_name_html4", [Pa(Span(["", [], [["a b", "v w"], [" c", "v"], ["d ", "v"], ["e  f g", "v"]]], *X))], {"columns": 1}, "html4"),
+    ("i_html_09_a_first_space_joins_the_space_before_the_name", [Pa(Span(["", [], [[" a", "v"]]], *X))], {}, "html4"),
+    ("i_html_09_breaks_in_a_heading_name", [H(1, "", [S("h")], kv=[["a b", "v"]])], {"columns": 1}, "html"),
     ("i_html_12_csl_no_emph_style_in_a_link", [Pa(Link(A, [Span(["", ["csl-no-emph"], [["style", "s"]]], *X)], "u"))], {}, "html"),
     ("i_html_12_csl_no_strong_style_in_a_mark", [Pa(Span(["", ["mark"], []], Span(["", ["csl-no-strong"], [["style", "s"]]], *X)))], {}, "html"),
     ("i_html_12_csl_no_smallcaps_style_in_small_caps", [Pa({"t": "SmallCaps", "c": [Span(["", ["csl-no-smallcaps"], [["style", "s"]]], *X)]})], {}, "html"),
