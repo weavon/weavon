@@ -35,6 +35,9 @@ SIZE_STEPS = (
 )
 
 
+DEPLOYMENT_TARGETS = {"aarch64-apple-darwin": "12.0", "x86_64-apple-darwin": "13.0"}
+
+
 def steps_for(target: str) -> list[SizeStep]:
     return [step for step in SIZE_STEPS if target.startswith(step.prefix)]
 
@@ -59,6 +62,8 @@ def host_triple() -> str | None:
 def build_env(root: Path, target: str, environ: Mapping[str, str], without: str | None = None) -> dict[str, str]:
     """The variables of the dist build of `target` on this host, as release.yml sets them."""
     env = {"WEAVON_ZOPFLI": "1"}
+    if target in DEPLOYMENT_TARGETS:
+        env["MACOSX_DEPLOYMENT_TARGET"] = DEPLOYMENT_TARGETS[target]
     flags = [environ.get("RUSTFLAGS", "")]
     host = host_triple()
     if host and "-unknown-linux-" in target:
