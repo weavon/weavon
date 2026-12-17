@@ -75,9 +75,11 @@ pub enum XlsxEdit {
 /// other archive entry byte for byte. A cell edit in a workbook with
 /// formulas makes a spreadsheet program compute the formulas when it opens
 /// the file. A formula that the edit writes or removes also removes the
-/// calculation chain. A row edit refuses a workbook with content that names
-/// cells by row, such as a formula, a table or a chart, because it does not
-/// rewrite those references.
+/// calculation chain. A row insert moves each reference of a cell formula
+/// to a moved row, and makes a spreadsheet program compute the formulas when
+/// it opens the file. A row edit refuses other content that names cells by
+/// row, such as a shared formula, a defined name, a table or a chart, and a
+/// row delete refuses each formula.
 ///
 /// # Errors
 ///
