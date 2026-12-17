@@ -5,10 +5,14 @@
 
 mod inlines;
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use weavon_ast::walk::{query_blocks, walk_inlines_mut};
 use weavon_ast::{Attr, Block, Format, Inline, ListAttributes, Pandoc};
-use weavon_core::shared::{IdentifierSet, auto_identifier, show_char as quoted_character};
+use weavon_core::shared::{
+    IdentifierSet, auto_identifier, show_char as quoted_character, stringify,
+};
 use weavon_core::{
     Context, Error, Extensions, FormatId, Reader, ReaderOptions, Result, Sources, Writer,
 };
@@ -56,10 +60,39 @@ fn read(sources: &Sources, options: &ReaderOptions, context: &mut Context) -> Re
         extensions: options.extensions,
         heading_ids: context.compat_mode().is_native().then(IdentifierSet::new),
     };
+    let mut blocks = parser.parse()?;
+    resolve_section_links(&mut blocks, context.compat_mode().is_native());
     Ok(Pandoc {
-        blocks: parser.parse()?,
+        blocks,
         ..Pandoc::default()
     })
+}
+
+fn resolve_section_links(blocks: &mut Vec<Block>, native: bool) {
+    let mut ids = BTreeMap::new();
+    if native {
+        query_blocks(blocks, |block| {
+            if let Block::Header(header) = block {
+                ids.entry(stringify(&header.2))
+                    .or_insert_with(|| header.1.id.clone());
+            }
+        });
+    }
+    walk_inlines_mut(blocks, |inline| {
+        if let Inline::Link(link) = inline
+            && link.2.url.starts_with('#')
+            && let Some(index) = link
+                .0
+                .attributes
+                .iter()
+                .position(|(key, _)| key == "section")
+        {
+            let (_, section) = link.0.attributes.remove(index);
+            if let Some(id) = ids.get(&section) {
+                link.2.url = format!("#{id}").into();
+            }
+        }
+    });
 }
 
 fn class(name: &str) -> Attr {
