@@ -2,6 +2,7 @@
 //! any install method.
 
 mod fonts;
+mod plugins;
 
 use std::ffi::OsStr;
 use std::fmt::Write as _;
@@ -21,7 +22,7 @@ mod pandoc;
 
 use pandoc::Spelling;
 
-const KNOWN: &str = "undo fonts from dir force help as-pandoc unlink";
+const KNOWN: &str = "undo fonts plugins from dir data-dir root-key force help as-pandoc unlink";
 
 /// What `weavon setup` does.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -30,6 +31,7 @@ enum Action {
     Link(Spelling),
     Undo(Spelling),
     Fonts(String),
+    ListPlugins,
 }
 
 #[inline(never)]
@@ -38,7 +40,9 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     let mut action = Action::Status;
     let mut undo = false;
     let mut dir = None;
+    let mut data_dir = None;
     let mut from = None;
+    let mut root_key = None;
     let mut force = false;
     while let Some(arg) = args.next_arg() {
         let chosen = match arg {
@@ -54,17 +58,31 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
             Arg::Option(name, value) if name == "--fonts" => {
                 Action::Fonts(args.value(&name, value)?)
             }
+            Arg::Option(name, value) if name == "--plugins" => {
+                if !is_list(&args.value(&name, value)?) {
+                    return Err(usage_error("expected list after --plugins"));
+                }
+                Action::ListPlugins
+            }
             Arg::Option(name, value) if name == "--undo" => {
                 args.flag(&name, value)?;
                 undo = true;
                 continue;
             }
             Arg::Option(name, value) if name == "--dir" => {
-                dir = Some(PathBuf::from(args.value(&name, value)?));
+                dir = Some(path_value(&mut args, &name, value)?);
+                continue;
+            }
+            Arg::Option(name, value) if name == "--data-dir" => {
+                data_dir = Some(path_value(&mut args, &name, value)?);
                 continue;
             }
             Arg::Option(name, value) if name == "--from" => {
-                from = Some(PathBuf::from(args.value(&name, value)?));
+                from = Some(path_value(&mut args, &name, value)?);
+                continue;
+            }
+            Arg::Option(name, value) if name == "--root-key" => {
+                root_key = Some(path_value(&mut args, &name, value)?);
                 continue;
             }
             Arg::Option(name, value) if name == "--force" => {
@@ -75,9 +93,9 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
             Arg::Option(name, _) => return Err(args.unknown(&name)),
             Arg::Positional(path) => return Err(args.extra(&path)),
         };
-        if action != Action::Status && action != chosen {
+        if action != Action::Status {
             return Err(usage_error(
-                "use only one of pandoc, --fonts, --as-pandoc, or --unlink",
+                "use only one of pandoc, --fonts, --plugins, --as-pandoc, or --unlink",
             ));
         }
         action = chosen;
@@ -102,18 +120,50 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
             }
         }
     }
-    if from.is_some() && !is_fonts {
-        return Err(usage_error("--from works only with --fonts"));
-    }
-    if from.is_some() && matches!(&action, Action::Fonts(spec) if is_list(spec)) {
-        return Err(usage_error("--from does not work with --fonts list"));
-    }
-    if dir.is_some() && action == Action::Status {
-        return Err(usage_error("--dir works only with pandoc or --fonts"));
+    let is_plugins = action == Action::ListPlugins;
+    let is_packs = is_fonts || is_plugins;
+    let misused = [
+        (
+            from.is_some() && !is_packs,
+            "--from works only with --fonts or --plugins",
+        ),
+        (
+            data_dir.is_some() && !is_packs,
+            "--data-dir works only with --fonts or --plugins",
+        ),
+        (
+            root_key.is_some() && !is_plugins,
+            "--root-key works only with --plugins",
+        ),
+        (
+            dir.is_some() && data_dir.is_some(),
+            "use only one of --dir and --data-dir",
+        ),
+        (
+            from.is_some() && matches!(&action, Action::Fonts(spec) if is_list(spec)),
+            "--from does not work with --fonts list",
+        ),
+        (
+            dir.is_some() && action == Action::Status,
+            "--dir works only with pandoc, --fonts, or --plugins",
+        ),
+    ];
+    if let Some((_, message)) = misused.into_iter().find(|(wrong, _)| *wrong) {
+        return Err(usage_error(message));
     }
     let text = match action {
+        Action::ListPlugins => {
+            let (Some(from), Some(root_key)) = (&from, &root_key) else {
+                return Err(usage_error(
+                    "--plugins list needs --from DIR and --root-key FILE",
+                ));
+            };
+            plugins::list_plugins(from, root_key, &plugins::packs_dir(dir, data_dir))?
+        }
         Action::Fonts(spec) => {
-            let fonts_dir = dir.unwrap_or_else(default_fonts_dir);
+            let fonts_dir = dir
+                .or_else(|| data_dir.map(|data| data.join("fonts")))
+                .unwrap_or_else(default_fonts_dir);
             let offline = std::env::var("WEAVON_OFFLINE")
                 .ok()
                 .is_some_and(|v| matches!(v.as_str(), "1" | "true" | "TRUE" | "yes"));
@@ -138,6 +188,16 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     };
     crate::write_stdout(text.as_bytes())?;
     Ok(0)
+}
+
+fn path_value(args: &mut Args<'_>, name: &str, inline: Option<String>) -> Result<PathBuf> {
+    let value = args.value(name, inline)?;
+    if value.is_empty() {
+        return Err(usage_error(&format!(
+            "{name} needs a path, not an empty value"
+        )));
+    }
+    Ok(PathBuf::from(value))
 }
 
 fn usage_error(message: &str) -> Error {
