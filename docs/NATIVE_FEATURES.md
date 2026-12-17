@@ -653,7 +653,9 @@ A custom Lua writer with `ByteStringWriter` gives binary output, so `--envelope`
 
 ## Encrypted PDF input with `--password`
 
-The PDF reader opens a file that revision 2, 3, or 4 of the standard security handler encrypts with RC4-40, RC4-128, or AES-128. A file with only an owner password opens with no option. For a file with a user password, give the user password or the owner password. The reader refuses the AES-256 encryption of revisions 5 and 6 with exit code 64.
+The PDF reader opens a file that the standard security handler encrypts. Revisions 2, 3, and 4 use RC4-40, RC4-128, or AES-128, and revisions 5 and 6 use AES-256. A file with only an owner password opens with no option. For a file with a user password, give the user password or the owner password.
+
+For revisions 5 and 6, the reader uses at most 127 bytes of the UTF-8 password. The reader refuses a file of revision 5 or 6 when its `/Perms` value does not agree with its encryption dictionary, with exit code 64.
 
 ```sh
 weavon report.pdf -t markdown --password "$PDF_PASSWORD"
