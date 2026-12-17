@@ -7,6 +7,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(ROOT / "tools/measure"), str(ROOT / "scripts")]
@@ -71,6 +72,45 @@ def build_step(rel: str) -> tuple[str, list[str]]:
 
 def measured_flags(target: str) -> list[str]:
     return SIZE_FLAG.findall(dist_build.build_env(ROOT, target, {})["RUSTFLAGS"])
+
+
+class AppleLinker(unittest.TestCase):
+    def test_fold_identical_functions_only_with_a_compatible_sdk(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            ld = Path(tmp) / "ld64.lld"
+            ld.touch()
+            sdk = Path(tmp) / "MacOSX26.5.sdk"
+            sdk.mkdir()
+            bad = subprocess.CompletedProcess([], 1)
+            good = subprocess.CompletedProcess([], 0)
+            with mock.patch.object(subprocess, "run", side_effect=[bad, good]) as run:
+                flags = dist_build.apple_link_flags(ld, [sdk])
+            self.assertEqual(flags, (
+                f"-Clink-arg=-fuse-ld={ld}", "-Clink-arg=-Wl,--icf=all,-fixup_chains",
+                "-Clink-arg=-isysroot", f"-Clink-arg={sdk}",
+            ))
+            self.assertNotIn("-isysroot", run.call_args_list[0].args[0])
+            self.assertIn(str(sdk), run.call_args_list[1].args[0])
+            with mock.patch.object(subprocess, "run", return_value=good):
+                self.assertEqual(dist_build.apple_link_flags(ld, [sdk]), flags[:2])
+            with mock.patch.object(subprocess, "run", return_value=bad):
+                self.assertEqual(dist_build.apple_link_flags(ld, []), ())
+
+    def test_apple_link_flags_apply_only_to_apple_silicon(self) -> None:
+        target = "aarch64-apple-darwin"
+        with (
+            mock.patch.object(sys, "platform", "darwin"),
+            mock.patch.object(shutil, "which", return_value="/usr/bin/cc"),
+            mock.patch.object(dist_build, "host_triple", return_value=target),
+            mock.patch.object(dist_build, "bundled_linkers", return_value=Path("/rust/bin")),
+            mock.patch.object(dist_build, "apple_link_flags", return_value=("fold",)) as link,
+            mock.patch.dict(os.environ, SDKROOT="/selected/sdk"),
+        ):
+            self.assertIn("fold", dist_build.rustflags(target))
+            self.assertNotIn("fold", dist_build.rustflags(target, without="apple-silicon-icf"))
+            for other in ("x86_64-apple-darwin", "aarch64-unknown-linux-gnu", "x86_64-pc-windows-msvc"):
+                self.assertNotIn("fold", dist_build.rustflags(other))
+            link.assert_called_once_with(Path("/rust/bin/ld64.lld"), [])
 
 
 class PublishedBuildFlags(unittest.TestCase):
