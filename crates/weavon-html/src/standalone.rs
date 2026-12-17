@@ -64,6 +64,7 @@ impl Html<'_> {
         meta: &Meta,
         core: &mut Context,
     ) -> Result<()> {
+        let kept_title = context.get("pagetitle").map(page_title::is_kept);
         let mut fields: Vec<(&str, Val)> = Vec::new();
         if self.options.table_of_contents
             && !self
@@ -79,7 +80,7 @@ impl Html<'_> {
             .get("title")
             .and_then(inline_text)
             .filter(|t| !t.is_empty());
-        let has_title = title.is_some();
+        let kept_title = kept_title.unwrap_or(title.is_some());
         if let Some(title) = title {
             fields.push(("pagetitle", text(title)));
         }
@@ -153,8 +154,8 @@ impl Html<'_> {
             context.0.entry(name.to_owned()).or_insert(value);
         }
         if let Some(template) = &self.options.template
-            && let Some(title) =
-                page_title::fallback(template.source(), &self.options.variables, meta, has_title)
+            && !kept_title
+            && let Some(title) = page_title::fallback(template.source(), &self.options.variables)
         {
             self.warnings
                 .borrow_mut()

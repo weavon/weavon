@@ -1,26 +1,16 @@
-use weavon_ast::{Block, Inline, Meta, MetaValue};
 use weavon_templates::{Context as TemplateContext, Val};
 
+/// Returns `true` for a `pagetitle` value that Pandoc keeps. Pandoc keeps
+/// text whose HTML is not empty, also when the HTML is only white space.
+pub(super) fn is_kept(value: &Val) -> bool {
+    matches!(value, Val::Simple(text) if !text.render(None).is_empty())
+}
+
 /// Returns the page title that Pandoc sets when the template `source` names
-/// `pagetitle` and the page has no usable title: the base name of the first
-/// `sourcefile` when it is text, else `Untitled`.
-///
-/// The variable `pagetitle` comes first, then the field `pagetitle`, then
-/// the field `title`. A variable needs text, and a list is not usable. The
-/// field `pagetitle` needs more than white space.
-pub(super) fn fallback(
-    source: &str,
-    variables: &TemplateContext,
-    meta: &Meta,
-    has_title: bool,
-) -> Option<String> {
-    let usable = match (variables.get("pagetitle"), meta.get("pagetitle")) {
-        (Some(Val::Simple(variable)), _) => !variable.render(None).is_empty(),
-        (Some(_), _) => false,
-        (None, Some(field)) => renders_text(field),
-        (None, None) => has_title,
-    };
-    if usable || !names_page_title(source) {
+/// `pagetitle`. The title is the base name of the first `sourcefile` when
+/// that is text, else `Untitled`.
+pub(super) fn fallback(source: &str, variables: &TemplateContext) -> Option<String> {
+    if !names_page_title(source) {
         return None;
     }
     let file = match variables.get("sourcefile") {
@@ -37,24 +27,6 @@ pub(super) fn fallback(
 fn base_name(path: &str) -> String {
     let file = path.rsplit('/').next().unwrap_or(path);
     file.rfind('.').map_or(file, |dot| &file[..dot]).to_owned()
-}
-
-fn renders_text(value: &MetaValue) -> bool {
-    let inline_text = |inlines: &[Inline]| {
-        inlines.iter().any(|inline| {
-            !matches!(inline, Inline::Space | Inline::SoftBreak)
-                && !matches!(inline, Inline::Str(text) if text.is_empty())
-        })
-    };
-    match value {
-        MetaValue::MetaString(text) => !text.trim().is_empty(),
-        MetaValue::MetaInlines(inlines) => inline_text(inlines),
-        MetaValue::MetaBlocks(blocks) => blocks.iter().any(|block| match block {
-            Block::Plain(inlines) | Block::Para(inlines) => inline_text(inlines),
-            _ => true,
-        }),
-        MetaValue::MetaBool(_) | MetaValue::MetaMap(_) | MetaValue::MetaList(_) => false,
-    }
 }
 
 /// Returns `true` when a template source names the top-level variable
