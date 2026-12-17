@@ -40,8 +40,8 @@ MATH = [{"t": "Para", "c": [s("Then"), {"t": "Space"}, {"t": "Math", "c": [{"t":
 PROBE = "[$math$]"
 
 
-def email_link(label, address, classes=None, identifier=""):
-    return {"t": "Link", "c": [[identifier, classes or [], []], label, ["mailto:" + address, ""]]}
+def email_link(label, address, classes=None, identifier="", pairs=None):
+    return {"t": "Link", "c": [[identifier, classes or [], pairs or []], label, ["mailto:" + address, ""]]}
 
 
 EMAIL_CASES = {
@@ -54,6 +54,12 @@ EMAIL_CASES = {
     "heading": [{"t": "Header", "c": [1, ["foobar.com", [], []], [
         email_link([s("foo@bar.com")], "foo@bar.com", ["email"])
     ]]}],
+    # The script holds the attributes as they are, with no `data-` prefix and no check.
+    "attributes as written": [{"t": "Para", "c": [email_link(
+        [s("m")], "m@x.org", ["", "c", "c", "a\"<"], "i\n",
+        [["k", "1"], ["k", "v\\w\r'>"], ["", "e"], ["a\nb'", "x"]]
+    )]}],
+    "number identifier": [{"t": "Para", "c": [email_link([s("m")], "m@x.org", ["c"], "1a", [["k", "1"]])]}],
 }
 
 
