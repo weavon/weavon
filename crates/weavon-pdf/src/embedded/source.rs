@@ -5,13 +5,13 @@ use weavon_ast::{Block, Pandoc, Table};
 use weavon_scene::tree::{NodeRef, PandocCell, TreeNode, table_shape};
 use weavon_scene::{
     Align as SourceAlign, Attach, Border, BreakKind, ColorRef, Columns, Content, FieldKind,
-    HeaderSet, Indent, Length, LineSpacing, NodeIx, ParaFormat, Paragraph, Run, RunKind, SceneDoc,
-    SectionId, SectionKind, SectionStart, SignedLength, Space, StoryId, WordSection,
+    HeaderSet, Indent, Length, LineSpacing, NodeIx, ParaFormat, Paragraph, PtabAlign, Run, RunKind,
+    SceneDoc, SectionId, SectionKind, SectionStart, SignedLength, Space, StoryId, WordSection,
 };
 
 use weavon_core::Context;
 
-use super::css::PageRule;
+use super::css::{ContentItem, CounterStyle, MarginBoxRule, PageRule, Size};
 use super::font::Rgb;
 use super::hyphen::Hyphens;
 use super::layout::{Align, Settings};
@@ -109,6 +109,18 @@ pub(super) fn apply_source_page(
     }
     if !page.has_page_field && !set("pagestyle") {
         options.page_numbers = false;
+    }
+    let options_text = [
+        &options.header_left,
+        &options.header_right,
+        &options.footer_left,
+        &options.footer_right,
+    ];
+    if options_text.iter().all(|text| text.is_none())
+        && !set("pagestyle")
+        && rule.boxes.iter().all(Option::is_none)
+    {
+        rule.boxes.clone_from(&source.running);
     }
     let body = source.first_para;
     if !set("fontsize")
@@ -297,6 +309,8 @@ pub(super) struct SourceLayout {
     pub(super) page: Option<FirstSectionPage>,
     first_para: Option<BlockFormat>,
     entries: HashMap<usize, Entry>,
+    /// The page margin boxes with the text of the Word header and footer.
+    running: [Option<MarginBoxRule>; 6],
 }
 
 impl SourceLayout {
@@ -367,6 +381,7 @@ impl SourceLayout {
             page: page(scene),
             first_para,
             entries,
+            running: running(scene),
         }
     }
 
@@ -545,6 +560,109 @@ fn page(scene: &SceneDoc) -> Option<FirstSectionPage> {
             .iter()
             .any(|set| stories_have_page_field(scene, set)),
     })
+}
+
+/// The margin boxes of the default header and the default footer of the
+/// first section. Each one has the text of the first paragraph with text in
+/// its story.
+fn running(scene: &SceneDoc) -> [Option<MarginBoxRule>; 6] {
+    let mut boxes: [Option<MarginBoxRule>; 6] = Default::default();
+    let Some(section) = word_section(scene, scene.first_section()) else {
+        return boxes;
+    };
+    for (story, row) in [(section.headers.default, 0), (section.footers.default, 3)] {
+        let Some(para) = story.and_then(|story| text_para(scene, story)) else {
+            continue;
+        };
+        let format = para
+            .runs
+            .iter()
+            .find(|run| matches!(run.kind, RunKind::Text { .. }))
+            .map_or(para.mark, |run| run.format);
+        let format = scene.run_format(format);
+        let parts = running_parts(scene, para);
+        for (slot, items) in boxes.iter_mut().skip(row).zip(parts) {
+            *slot = (!items.is_empty()).then(|| MarginBoxRule {
+                content: Some(Some(items)),
+                font_size: Some(Size::Points(points(format.size.get()))),
+                color: Some(rgb(format.color).unwrap_or_default()),
+                bold: Some(format.bold),
+                italic: Some(format.italic),
+                ..MarginBoxRule::default()
+            });
+        }
+    }
+    boxes
+}
+
+/// The first paragraph of the story `story` with text or a page field.
+fn text_para(scene: &SceneDoc, story: StoryId) -> Option<&Paragraph> {
+    scene.story(story).items().iter().find_map(|item| {
+        let Content::Para { para } = item else {
+            return None;
+        };
+        let para = scene.para(*para);
+        para.runs
+            .iter()
+            .any(|run| match &run.kind {
+                RunKind::Text { text } => !text.trim().is_empty(),
+                RunKind::FieldBegin { kind, .. } => counter(*kind).is_some(),
+                _ => false,
+            })
+            .then_some(para)
+    })
+}
+
+/// The text of a header or footer paragraph at the left, the centre and
+/// the right of the page. The alignment of the paragraph gives the first
+/// place, and each tab moves the text to the next place.
+fn running_parts(scene: &SceneDoc, para: &Paragraph) -> [Vec<ContentItem>; 3] {
+    let mut parts: [Vec<ContentItem>; 3] = Default::default();
+    let mut slot = match align(scene.para_format(para.format)) {
+        Align::Center => 1,
+        Align::End => 2,
+        _ => 0,
+    };
+    let mut counter_fields = Vec::new();
+    for run in &para.runs {
+        let replaced = counter_fields.contains(&true);
+        match &run.kind {
+            RunKind::FieldBegin { kind, .. } => {
+                let item = counter(*kind);
+                counter_fields.push(item.is_some());
+                if let (Some(item), Some(part), false) = (item, parts.get_mut(slot), replaced) {
+                    part.push(item);
+                }
+            }
+            RunKind::FieldEnd => {
+                counter_fields.pop();
+            }
+            _ if replaced => {}
+            RunKind::Text { text } => {
+                if let Some(part) = parts.get_mut(slot) {
+                    part.push(ContentItem::Text(text.to_string()));
+                }
+            }
+            RunKind::Tab => slot = (slot + 1).min(2),
+            RunKind::PositionalTab { align, .. } => {
+                slot = match align {
+                    PtabAlign::Center => 1,
+                    PtabAlign::Right => 2,
+                    _ => 0,
+                };
+            }
+            _ => {}
+        }
+    }
+    parts
+}
+
+fn counter(kind: FieldKind) -> Option<ContentItem> {
+    match kind {
+        FieldKind::Page => Some(ContentItem::CounterPage(CounterStyle::Decimal)),
+        FieldKind::NumPages => Some(ContentItem::CounterPages),
+        _ => None,
+    }
 }
 
 fn stories_have_page_field(scene: &SceneDoc, set: &HeaderSet) -> bool {

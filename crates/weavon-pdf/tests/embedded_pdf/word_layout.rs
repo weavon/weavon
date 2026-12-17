@@ -486,3 +486,68 @@ fn a_word_table_keeps_the_body_text_and_the_cell_margins() {
         "no gap after the table: {after}"
     );
 }
+
+fn origin_of(page: &str, text: &str) -> (f64, f64) {
+    let at = page.find(&format!("({text}) Tj")).unwrap();
+    let td = page[..at].rfind(" Td ").unwrap();
+    let mut numbers = page[..td].split_whitespace().rev();
+    let y = numbers.next().unwrap().parse().unwrap();
+    (numbers.next().unwrap().parse().unwrap(), y)
+}
+
+#[test]
+fn a_word_header_and_footer_keep_their_text_and_page_fields() {
+    let reader_doc = doc(&[], vec![para("Body")]);
+    let mut b = SceneBuilder::new(Family::Docx, DocSettings::default(), 1 << 24);
+    add_para(&mut b, Source::text("Body", TreePath::top(0)));
+    let defaults = b.current_defaults();
+    let field = |instruction: &str, kind, cached: &str| {
+        let begin = RunKind::FieldBegin {
+            instruction: instruction.into(),
+            kind,
+        };
+        let cached = RunKind::Text {
+            text: cached.into(),
+        };
+        [begin, RunKind::FieldSeparate, cached, RunKind::FieldEnd]
+    };
+    let text = |text: &str| RunKind::Text { text: text.into() };
+    let mut runs = vec![text("Report"), RunKind::Tab, RunKind::Tab, text("Page ")];
+    runs.extend(field("PAGE", FieldKind::Page, "7"));
+    runs.push(text(" of "));
+    runs.extend(field("NUMPAGES", FieldKind::NumPages, "9"));
+    let header = b.header().unwrap();
+    let mut para = Paragraph::new(defaults.para, defaults.run);
+    para.runs = runs
+        .into_iter()
+        .map(|kind| Run::new(kind, defaults.run))
+        .collect();
+    b.para(header, para).unwrap();
+    let footer = b.footer().unwrap();
+    let mut centred = ParaFormat::default();
+    centred.align = Align::Center;
+    let mut para = Paragraph::new(b.para_format(centred).unwrap(), defaults.run);
+    para.runs = vec![Run::new(text("Confidential"), defaults.run)];
+    b.para(footer, para).unwrap();
+    let mut section = WordSection::default();
+    section.headers.default = Some(header);
+    section.footers.default = Some(footer);
+    let section = Section::new(SectionKind::Word {
+        section: Box::new(section),
+    });
+    b.end_section(section).unwrap();
+    let pdf = render_word(&reader_doc, Some(b.finish(&reader_doc).scene));
+    check_structure(&pdf);
+
+    let page = &content_streams(&pdf)[0];
+    let (report, top) = origin_of(page, "Report");
+    let (count, count_y) = origin_of(page, "Page 1 of 1");
+    let (confidential, bottom) = origin_of(page, "Confidential");
+    assert_eq!(report, 72.0, "the first part starts at the left margin");
+    assert!(
+        count > 306.0 && count_y == top,
+        "the part after two tabs is at the right"
+    );
+    assert!(confidential > 72.0 && confidential < 306.0 && bottom < 72.0);
+    assert!(!page.contains("(1) Tj"), "no second page number");
+}
