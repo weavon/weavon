@@ -502,10 +502,21 @@ test("buildProject runs weavon build in the folder and shows its summary", async
   await assert.rejects(extension.buildProject("/work/empty", failing), /the batch has no input files/);
 });
 
+// Makes node the weavon program. It runs `-e` code, or the file `build` of its folder, for one minute.
 function sleeper() {
   const saved = process.env.WEAVON_BIN;
+  const dir = tempDir();
+  fs.writeFileSync(path.join(dir, "build"), "setTimeout(() => {}, 60000);\n");
   process.env.WEAVON_BIN = process.execPath;
-  return { args: ["-e", "setTimeout(() => {}, 60000)"], restore: () => (process.env.WEAVON_BIN = saved) };
+  return {
+    dir,
+    args: ["-e", "setTimeout(() => {}, 60000)"],
+    restore() {
+      if (saved === undefined) delete process.env.WEAVON_BIN;
+      else process.env.WEAVON_BIN = saved;
+      fs.rmSync(dir, { recursive: true, force: true });
+    },
+  };
 }
 
 test("runWeavon stops the program when the user cancels", async () => {
@@ -531,7 +542,7 @@ test("deactivate stops each program that still runs", async () => {
     const runs = [extension.runWeavon(program.args), extension.runWeavon(program.args)];
     await new Promise((resolve) => setTimeout(resolve, 100));
     extension.deactivate();
-    for (const run of runs) await assert.rejects(run, CancellationError);
+    await Promise.all(runs.map((run) => assert.rejects(run, CancellationError)));
   } finally {
     program.restore();
   }
@@ -558,15 +569,16 @@ test("each command of package.json has a handler, and a cancelled build shows no
   const savedFolders = stub.workspace.workspaceFolders;
   const savedProgress = stub.window.withProgress;
   try {
-    stub.workspace.workspaceFolders = [{ uri: { fsPath: os.tmpdir() } }];
+    stub.workspace.workspaceFolders = [{ uri: { fsPath: program.dir } }];
     stub.window.withProgress = async (_options, task) => {
       const source = cancellation();
       setTimeout(() => source.cancel(), 100);
       return task({ report() {} }, source.token);
     };
     clearShown();
-    process.env.WEAVON_BIN = process.execPath;
+    const started = Date.now();
     await handlers.get("weavon.build")();
+    assert.ok(Date.now() - started < 10000);
     assert.deepEqual(shown.errors, []);
   } finally {
     stub.workspace.workspaceFolders = savedFolders;
