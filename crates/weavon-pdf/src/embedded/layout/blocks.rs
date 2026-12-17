@@ -172,7 +172,11 @@ impl<'d> Layout<'d, '_> {
                 self.raw_block(&format.0, text, x, w)?
             }
             Block::BlockQuote(children) => {
+                let word = children.first().and_then(|c| self.s.source.block(c));
                 self.tagged("BlockQuote", |layout| {
+                    if word.is_some() {
+                        return layout.blocks(children, x, w, depth + 1);
+                    }
                     layout.begin_frame(FrameKind::Quote, x, w, 2.0 * lh)?;
                     let (cx, cw) = indent(x, w, 14.0);
                     layout.blocks(children, cx, cw, depth + 1)?;

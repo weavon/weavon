@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use weavon_align::{TreeIx, link};
 use weavon_ast::{Block, Pandoc, Table};
-use weavon_scene::tree::{NodeRef, PandocCell, table_shape};
+use weavon_scene::tree::{NodeRef, PandocCell, TreeNode, table_shape};
 use weavon_scene::{
     Align as SourceAlign, Attach, Border, BreakKind, ColorRef, Columns, Content, FieldKind,
     HeaderSet, Indent, Length, LineSpacing, NodeIx, ParaFormat, Paragraph, Run, RunKind, SceneDoc,
@@ -310,10 +310,14 @@ impl SourceLayout {
         let mut entries = HashMap::new();
         let mut walk = BodyWalk::default();
         let mut first_para = None;
-        for (index, node) in linked.nodes().iter().enumerate() {
-            let (NodeRef::Block(block), None) = (node.node, node.parent) else {
+        let nodes = linked.nodes();
+        for (index, node) in nodes.iter().enumerate() {
+            let NodeRef::Block(block) = node.node else {
                 continue;
             };
+            if !in_flow(nodes, node) {
+                continue;
+            }
             let Some(placed) = u32::try_from(index)
                 .ok()
                 .and_then(|index| linked.placed(TreeIx::new(index)))
@@ -461,6 +465,22 @@ fn blank(scene: &SceneDoc, para: &Paragraph) -> Option<Blank> {
     ))
 }
 
+/// The node is at the top level, or only in block quotes and divs. The
+/// reader makes a block quote of an indented Word paragraph.
+fn in_flow(nodes: &[TreeNode<'_>], node: &TreeNode<'_>) -> bool {
+    let mut parent = node.parent;
+    while let Some(up) = parent.and_then(|at| nodes.get(at as usize)) {
+        if !matches!(
+            up.node,
+            NodeRef::Block(Block::BlockQuote(_) | Block::Div(_))
+        ) {
+            return false;
+        }
+        parent = up.parent;
+    }
+    true
+}
+
 /// The first and the last body item of the source node `source`.
 fn body_items(scene: &SceneDoc, source: NodeIx) -> Option<(usize, usize)> {
     let attach = scene.node(source).attach.as_ref()?;
@@ -577,12 +597,13 @@ fn block_format(scene: &SceneDoc, para: &Paragraph) -> (BlockFormat, bool) {
         .take(first_text.unwrap_or(usize::MAX))
         .any(page_break);
     let break_after = last_text.is_some_and(|at| para.runs.iter().skip(at + 1).any(page_break));
+    let start = indent(p.start, size).max(0.0);
     let format = BlockFormat {
         before: space(p.space_before, single),
         after: space(p.space_after, single),
-        start: indent(p.start, size).max(0.0),
+        start,
         end: indent(p.end, size).max(0.0),
-        first_line: indent(p.first_line, size).max(0.0),
+        first_line: indent(p.first_line, size).max(-start),
         align: align(p),
         line: line(p.line),
         size,

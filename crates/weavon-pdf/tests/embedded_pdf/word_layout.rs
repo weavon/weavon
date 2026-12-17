@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use weavon_scene::tree::{PandocCell, TreePath};
+use weavon_scene::tree::{PandocCell, Slot, TreePath};
 use weavon_scene::{
     self as scene, Align, Attach, Border, BreakKind, Color, ColorRef, DocSettings, Family,
     FieldKind, FontFace, Indent, Length, NonEmpty, Orientation, PageMargins, PageSetup, PageSize,
@@ -273,6 +273,15 @@ impl Source {
         }
     }
 
+    fn indent(mut self, start: i32, first_line: i32) -> Self {
+        let abs = |twips| Indent::Abs {
+            length: SignedLength::twips(twips),
+        };
+        self.format.start = abs(start);
+        self.format.first_line = abs(first_line);
+        self
+    }
+
     fn after(mut self, twips: u32) -> Self {
         self.format.space_after = Space::Abs {
             length: Length::twips(twips),
@@ -375,4 +384,47 @@ fn a_word_paragraph_with_only_a_page_break_starts_a_page() {
     let pages = content_streams(&pdf);
     assert_eq!(pages.len(), 2, "the break starts a second page");
     assert!(pages[0].contains("(Before) Tj") && pages[1].contains("(After) Tj"));
+}
+
+/// The `(x, y)` of each text object of the first page.
+fn text_origins(pdf: &[u8]) -> Vec<(f64, f64)> {
+    let page = &content_streams(pdf)[0];
+    page.split(" Td ")
+        .filter_map(|part| {
+            let mut numbers = part.split_whitespace().rev();
+            let y = numbers.next()?.parse().ok()?;
+            Some((numbers.next()?.parse().ok()?, y))
+        })
+        .collect()
+}
+
+#[test]
+fn an_indented_word_paragraph_keeps_its_indent_and_no_quote_bar() {
+    let quote = Block::BlockQuote(vec![para("Indented")]);
+    let reader_doc = doc(&[], vec![quote]);
+    let path = TreePath::top(0).child(Slot::Blocks, 0);
+    let sources = vec![Source::text("Indented", path).indent(720, 0)];
+    let pdf = render_word(&reader_doc, Some(flow_scene(&reader_doc, sources)));
+    check_structure(&pdf);
+    assert_eq!(text_origins(&pdf)[0].0, 108.0, "the left indent of 0.5 in");
+    assert!(
+        filled_rects(&text(&pdf), "0.75 0.78 0.82").is_empty(),
+        "no quote bar"
+    );
+
+    let plain = render_word(&reader_doc, None);
+    assert_eq!(filled_rects(&text(&plain), "0.75 0.78 0.82").len(), 1);
+}
+
+#[test]
+fn a_hanging_word_paragraph_starts_its_first_line_at_the_margin() {
+    let long = "The first line of a hanging paragraph starts at the margin and \
+                each next line starts at the indent of half an inch";
+    let reader_doc = doc(&[], vec![para(long)]);
+    let sources = vec![Source::text(long, TreePath::top(0)).indent(720, -720)];
+    let pdf = render_word(&reader_doc, Some(flow_scene(&reader_doc, sources)));
+    let lines: Vec<f64> = text_origins(&pdf).iter().map(|(x, _)| *x).collect();
+    assert!(lines.len() >= 2, "the text wraps: {lines:?}");
+    assert_eq!(lines[0], 72.0, "the first line hangs");
+    assert!(lines[1..].iter().all(|x| *x == 108.0), "{lines:?}");
 }
