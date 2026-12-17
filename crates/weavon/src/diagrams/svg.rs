@@ -169,7 +169,6 @@ pub(crate) fn push_svg_header(
 
 /// Writes a number with at most one decimal place: `12`, `12.5`, `-3`.
 /// A value that is not finite gives `0`.
-#[cfg(test)]
 pub(crate) fn num(value: f64) -> String {
     let mut out = String::new();
     push_num(&mut out, value);
@@ -365,7 +364,7 @@ impl Svg {
         }
         push_attr_str(&mut self.body, "fill", fill);
         paint.push(&mut self.body, self.theme.ink);
-        if dashed {
+        if dashed && paint.dasharray.is_none() {
             self.body.push_str(" stroke-dasharray=\"4 3\"");
         }
         self.body.push_str("/>\n");

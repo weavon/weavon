@@ -6,9 +6,17 @@
 //! another form is ignored, as Mermaid ignores it.
 
 use std::collections::HashMap;
+use std::hash::Hash;
+use std::ops::RangeInclusive;
 
-/// The largest length of one style value, in bytes.
+/// The largest length of one style value or name, in bytes.
 const MAX_VALUE_LEN: usize = 64;
+
+/// The largest number of entries of each map of a [`StyleMap`].
+const MAX_ENTRIES: usize = 1024;
+
+/// The largest number of classes of one node.
+const MAX_NODE_CLASSES: usize = 32;
 
 /// The standard CSS color names, in one string.
 const COLOR_NAMES: &str = "aliceblue antiquewhite aqua aquamarine azure beige bisque black \
@@ -71,12 +79,12 @@ impl Style {
                 "fill" => style.fill = color(value),
                 "stroke" => style.stroke = color(value),
                 "color" => style.color = color(value),
-                "stroke-width" => style.stroke_width = number(value, 20.0),
+                "stroke-width" => style.stroke_width = number(value, 0.0..=20.0),
                 "stroke-dasharray" => style.dasharray = dasharray(value),
                 "font-weight" => style.font_weight = font_weight(value),
                 "font-style" => style.font_style = font_style(value),
-                "font-size" => style.font_size = number(value, 32.0),
-                "opacity" => style.opacity = number(value, 1.0),
+                "font-size" => style.font_size = number(value, 4.0..=32.0),
+                "opacity" => style.opacity = number(value, 0.0..=1.0),
                 _ => {}
             }
         }
@@ -127,14 +135,15 @@ fn hex_color(value: &str) -> bool {
     matches!(digits.len(), 3 | 6 | 8) && digits.chars().all(|c| c.is_ascii_hexdigit())
 }
 
-/// Checks one number from 0 to `max`, with an optional `px` suffix.
-fn number(value: &str, max: f64) -> Option<String> {
+/// Checks one number in `range`, with an optional `px` suffix, and writes
+/// it as the drawing writes its other numbers.
+fn number(value: &str, range: RangeInclusive<f64>) -> Option<String> {
     if value.len() > MAX_VALUE_LEN {
         return None;
     }
     let text = value.strip_suffix("px").unwrap_or(value).trim();
     let parsed: f64 = text.parse().ok()?;
-    (parsed.is_finite() && (0.0..=max).contains(&parsed)).then(|| text.to_owned())
+    range.contains(&parsed).then(|| super::svg::num(parsed))
 }
 
 /// Checks a dash array: up to 8 numbers from 0 to 100.
@@ -142,20 +151,12 @@ fn dasharray(value: &str) -> Option<String> {
     if value.len() > MAX_VALUE_LEN {
         return None;
     }
-    let parts: Vec<&str> = value
+    let parts = value
         .split([' ', ','])
         .filter(|part| !part.is_empty())
-        .collect();
-    if parts.is_empty() || parts.len() > 8 {
-        return None;
-    }
-    for part in &parts {
-        let parsed: f64 = part.parse().ok()?;
-        if !parsed.is_finite() || !(0.0..=100.0).contains(&parsed) {
-            return None;
-        }
-    }
-    Some(parts.join(" "))
+        .map(|part| number(part, 0.0..=100.0))
+        .collect::<Option<Vec<_>>>()?;
+    (1..=8).contains(&parts.len()).then(|| parts.join(" "))
 }
 
 /// Checks the weight: `normal`, `bold` or a hundred from 100 to 900.
@@ -171,6 +172,19 @@ fn font_weight(value: &str) -> Option<String> {
 /// Checks the style: `normal` or `italic`.
 fn font_style(value: &str) -> Option<String> {
     matches!(value, "normal" | "italic").then(|| value.to_owned())
+}
+
+/// Whether `name` can name a node or a class.
+fn is_name(name: &str) -> bool {
+    !name.is_empty() && name.len() <= MAX_VALUE_LEN
+}
+
+/// Returns the entry of `key`. A full map adds no new key.
+fn capped<K: Eq + Hash, V: Default>(map: &mut HashMap<K, V>, key: K) -> Option<&mut V> {
+    if map.len() >= MAX_ENTRIES && !map.contains_key(&key) {
+        return None;
+    }
+    Some(map.entry(key).or_default())
 }
 
 /// The styles of one diagram, by node name and edge index.
@@ -193,11 +207,12 @@ impl StyleMap {
             return;
         };
         let name = name.trim();
-        if name.is_empty() {
+        if !is_name(name) {
             return;
         }
-        self.classes
-            .insert(name.to_owned(), Style::parse(properties));
+        if let Some(class) = capped(&mut self.classes, name.to_owned()) {
+            *class = Style::parse(properties);
+        }
     }
 
     /// Assigns a class from `class ID,ID NAME`.
@@ -207,20 +222,26 @@ impl StyleMap {
             return;
         };
         let name = name.trim();
-        if name.is_empty() {
-            return;
-        }
-        for id in ids.split(',').map(str::trim).filter(|id| !id.is_empty()) {
+        for id in ids.split(',').map(str::trim) {
             self.inline_class(id, name);
         }
     }
 
     /// Assigns one class to one node, from `ID:::NAME` or `class ID NAME`.
+    /// A class that the node has already moves to the end of its list.
     pub(crate) fn inline_class(&mut self, id: &str, class: &str) {
-        self.node_classes
-            .entry(id.to_owned())
-            .or_default()
-            .push(class.to_owned());
+        if !is_name(id) || !is_name(class) {
+            return;
+        }
+        let Some(classes) = capped(&mut self.node_classes, id.to_owned()) else {
+            return;
+        };
+        if let Some(at) = classes.iter().position(|known| known == class) {
+            classes.remove(at);
+        } else if classes.len() >= MAX_NODE_CLASSES {
+            return;
+        }
+        classes.push(class.to_owned());
     }
 
     /// Sets a direct style from `style ID PROPERTIES`.
@@ -230,12 +251,13 @@ impl StyleMap {
             return;
         };
         let id = id.trim();
-        if id.is_empty() {
+        if !is_name(id) {
             return;
         }
         let style = Style::parse(properties);
-        let entry = self.node_direct.entry(id.to_owned()).or_default();
-        *entry = entry.over(&style);
+        if let Some(entry) = capped(&mut self.node_direct, id.to_owned()) {
+            *entry = entry.over(&style);
+        }
     }
 
     /// Sets an edge style from `linkStyle INDEX PROPERTIES`, where `INDEX`
@@ -249,8 +271,9 @@ impl StyleMap {
         if index.trim() == "default" {
             let base = self.edge_default.clone().unwrap_or_default();
             self.edge_default = Some(base.over(&style));
-        } else if let Ok(index) = index.trim().parse::<usize>() {
-            let entry = self.edge_direct.entry(index).or_default();
+        } else if let Ok(index) = index.trim().parse::<usize>()
+            && let Some(entry) = capped(&mut self.edge_direct, index)
+        {
             *entry = entry.over(&style);
         }
     }
