@@ -204,6 +204,8 @@ Code = lambda attr, text: {"t": "Code", "c": [attr, text]}
 DUP = lambda key: ["", [], [[key, "1"], [key, "2"]]]
 # Tests for the rows of `docs/ISSUES.md`. The name gives the row.
 ISSUES = [
+    ("i_html_07_a_deep_heading_gets_a_long_number", [H(1, "", [S("a")]), H(200, "", [S("b")]), H(1, "", [S("c")]), H(150, "", [S("d")])], {"number_sections": True}, "html"),
+    ("i_html_07_a_deep_heading_counts_from_the_offsets", [H(300, "", [S("a")]), H(2, "", [S("b")])], {"number_sections": True, "number_offset": [2, 0, -1]}, "html4"),
     ("i_html_09_breaks_at_one_space_in_a_name", [Pa(Span(["", [], [["a b", "v w"], [" c", "v"], ["d ", "v"], ["e  f g", "v"]]], *X))], {"columns": 1}, "html"),
     ("i_html_09_breaks_at_one_space_in_a_name_html4", [Pa(Span(["", [], [["a b", "v w"], [" c", "v"], ["d ", "v"], ["e  f g", "v"]]], *X))], {"columns": 1}, "html4"),
     ("i_html_09_a_first_space_joins_the_space_before_the_name", [Pa(Span(["", [], [[" a", "v"]]], *X))], {}, "html4"),
