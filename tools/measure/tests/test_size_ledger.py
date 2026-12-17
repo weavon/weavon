@@ -1,4 +1,5 @@
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -9,6 +10,7 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(ROOT / "tools/measure"), str(ROOT / "scripts")]
 import release_checksums
 import size_ledger
+from test_size_breakdown import CODE, ELF, LD64_MAP, MACHO, macho
 
 TOOL = ROOT / "tools/measure/size_ledger.py"
 TARGET = "x86_64-unknown-linux-gnu"
@@ -52,9 +54,13 @@ class Checkout:
         (self.root / "measured-release.json").write_text(json.dumps(record), encoding="utf-8")
 
     def binary(self, rel: str, size: int) -> Path:
+        program = macho({"__TEXT": [("__text", 0x1000, 0x100, CODE)]}, [], size) if size >= 0x1100 else bytes(size)
+        return self.write(rel, program)
+
+    def write(self, rel: str, data: bytes) -> Path:
         path = self.root / rel
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(b"\0" * size)
+        path.write_bytes(data)
         return path
 
     def run(self, *args: str) -> subprocess.CompletedProcess:
@@ -155,22 +161,57 @@ class Limits(unittest.TestCase):
             self.assertIn("feature sets default, next", result.stderr)
 
 
+class Measure(unittest.TestCase):
+    def test_the_size_is_the_size_of_the_file_that_ships(self):
+        with Checkout() as c:
+            tools = c.root / "tools"
+            tools.mkdir()
+            for name in ("strip", "codesign"):
+                (tools / name).write_text('#!/bin/sh\nfor f; do :; done\nprintf 0123456789 >> "$f"\n', encoding="utf-8")
+                (tools / name).chmod(0o755)
+            binary = c.binary("head/weavon", 20000)
+            env = {**os.environ, "PATH": f"{tools}{os.pathsep}{os.environ['PATH']}"}
+            argv = [sys.executable, "-B", str(TOOL), "--root", str(c.root), str(binary), "--json"]
+            result = subprocess.run(argv, capture_output=True, text=True, env=env)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(json.loads(result.stdout)["stripped_bytes"], 20000)
+            self.assertEqual(binary.stat().st_size, 20000)
+
+    def test_the_sections_are_the_bytes_of_each_section_in_the_file(self):
+        with Checkout() as c:
+            result = c.run(str(c.write("head/weavon", MACHO)), "--json")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(json.loads(result.stdout)["sections"], {
+                "__TEXT,__text": 1000, "__TEXT,__const": 300, "__TEXT,__unwind_info": 50, "__DATA,__data": 200,
+                "__LINKEDIT,symbol_table": 64, "__LINKEDIT,string_table": 40, "__LINKEDIT,code_signature": 256,
+            })
+
+    def test_an_elf_file_has_its_sections(self):
+        with Checkout() as c:
+            result = c.run(str(c.write("head/weavon", ELF)), "--json")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            sections = json.loads(result.stdout)["sections"]
+            self.assertEqual((sections[".text"], sections[".rodata"]), (1000, 300))
+            self.assertNotIn(".bss", sections)
+
+
 class LinkerMap(unittest.TestCase):
     def test_a_map_gives_the_code_bytes_of_each_crate_and_a_missing_map_is_an_error(self):
-        text = "\n".join([
-            "# Path: weavon", "# Sections:", "0x1000\t0x00000064\t__TEXT\t__text", "# Symbols:",
-            "0x1000\t0x00000040\t[  1] __ZN11weavon_core5parse17h0123456789abcdefE",
-            "0x1040\t0x00000024\t[  1] __ZN4core3fmt5write17h0123456789abcdefE",
-        ])
         with Checkout() as c:
-            binary = str(c.binary("head/weavon", 10))
-            (c.root / "weavon.map").write_text(text, encoding="utf-8")
-            result = c.run(binary, "--map", str(c.root / "weavon.map"), "--json")
+            binary = str(c.write("head/weavon", MACHO))
+            result = c.run(binary, "--map", str(c.write("weavon.map", LD64_MAP.encode())), "--json")
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual(json.loads(result.stdout)["top_crates"], {"weavon_core": 64, "core": 36})
+            self.assertEqual(json.loads(result.stdout)["top_crates"], {"weavon_core": 400, "core": 300, "mlua_sys": 200})
             missing = c.run(binary, "--map", str(c.root / "absent.map"))
             self.assertEqual(missing.returncode, 2)
             self.assertIn("absent.map", missing.stderr)
+
+    def test_a_map_of_a_different_build_is_an_error(self):
+        with Checkout() as c:
+            other = LD64_MAP.replace("0x000003E8\t__TEXT\t__text", "0x000003E0\t__TEXT\t__text")
+            result = c.run(str(c.write("head/weavon", MACHO)), "--map", str(c.write("weavon.map", other.encode())))
+            self.assertEqual(result.returncode, 2)
+            self.assertIn("The map is of a different build", result.stderr)
 
 
 class Growth(unittest.TestCase):
