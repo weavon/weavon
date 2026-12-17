@@ -63,8 +63,9 @@ pub(super) fn run(args: &[String]) -> Result<i32> {
 
 #[cfg(feature = "pdf-edit")]
 mod edit {
+    use std::ffi::OsString;
     use std::fs::{self, OpenOptions};
-    use std::io::Write;
+    use std::io::{ErrorKind, Write};
     use std::path::{Path, PathBuf};
 
     use weavon::{Error, Result, byte_source::SliceSource, shared::sha256_hex};
@@ -262,7 +263,7 @@ mod edit {
             Destination::Copy(path) => path.as_path(),
             Destination::Replace(_) => input,
         };
-        let staged = Staged::write(dest, &bytes)?;
+        let staged = TempFile::write(dest, &bytes)?;
         let saved = read(&staged.0, bytes.len())?;
         if saved != bytes {
             return Err(invalid());
@@ -279,15 +280,16 @@ mod edit {
         match job.dest {
             Destination::Copy(_) => fs::hard_link(&staged.0, dest).map_err(pdf)?,
             Destination::Replace(hash) => {
+                let _lock = TempFile::lock(input)?;
                 let undo = input.with_extension(format!("{}.undo", hash.to_ascii_lowercase()));
-                let backup = Staged::write(&undo, &sources[0].0)?;
+                let backup = TempFile::write(&undo, &sources[0].0)?;
                 if read(&backup.0, sources[0].0.len())? != sources[0].0 {
                     return Err(invalid());
                 }
                 match fs::hard_link(&backup.0, &undo) {
                     Ok(()) => {}
                     Err(e)
-                        if e.kind() == std::io::ErrorKind::AlreadyExists
+                        if e.kind() == ErrorKind::AlreadyExists
                             && read(&undo, sources[0].0.len())? == sources[0].0 => {}
                     Err(e) => return Err(pdf(e)),
                 }
@@ -318,14 +320,10 @@ mod edit {
         Ok(())
     }
 
-    struct Staged(PathBuf);
+    struct TempFile(PathBuf);
 
-    impl Staged {
-        fn write(dest: &Path, bytes: &[u8]) -> Result<Self> {
-            let mut nonce = [0u8; 16];
-            getrandom::fill(&mut nonce).map_err(pdf)?;
-            let path =
-                dest.with_file_name(format!(".weavon-{:032x}.tmp", u128::from_ne_bytes(nonce)));
+    impl TempFile {
+        fn create(path: PathBuf) -> std::io::Result<(Self, fs::File)> {
             let mut opts = OpenOptions::new();
             opts.write(true).create_new(true);
             #[cfg(unix)]
@@ -333,15 +331,39 @@ mod edit {
                 use std::os::unix::fs::OpenOptionsExt;
                 opts.mode(0o600);
             }
-            let mut file = opts.open(&path).map_err(pdf)?;
-            let temp = Self(path);
+            let file = opts.open(&path)?;
+            Ok((Self(path), file))
+        }
+
+        fn write(dest: &Path, bytes: &[u8]) -> Result<Self> {
+            let mut nonce = [0u8; 16];
+            getrandom::fill(&mut nonce).map_err(pdf)?;
+            let path =
+                dest.with_file_name(format!(".weavon-{:032x}.tmp", u128::from_ne_bytes(nonce)));
+            let (temp, mut file) = Self::create(path).map_err(pdf)?;
             file.write_all(bytes).map_err(pdf)?;
             file.sync_all().map_err(pdf)?;
             Ok(temp)
         }
+
+        fn lock(input: &Path) -> Result<Self> {
+            let mut name = OsString::from(".");
+            name.push(input.file_name().ok_or_else(usage)?);
+            name.push(".weavon.lock");
+            let path = input.with_file_name(name);
+            match Self::create(path.clone()) {
+                Ok((lock, _)) => Ok(lock),
+                Err(e) if e.kind() == ErrorKind::AlreadyExists => Err(pdf(format!(
+                    "Another in-place edit of {} is running. If no edit runs, delete {}.",
+                    input.display(),
+                    path.display()
+                ))),
+                Err(e) => Err(pdf(e)),
+            }
+        }
     }
 
-    impl Drop for Staged {
+    impl Drop for TempFile {
         fn drop(&mut self) {
             let _ = fs::remove_file(&self.0);
         }
