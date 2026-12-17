@@ -357,6 +357,28 @@ mod tests {
     }
 
     #[test]
+    fn crafted_statements_keep_bounded_entries() {
+        let mut map = StyleMap::default();
+        let ids: Vec<String> = (0..5000).map(|index| format!("n{index}")).collect();
+        map.assign_class(&format!("{} hot", ids.join(",")));
+        for index in 0..5000 {
+            map.class_def(&format!("c{index} fill:#111"));
+            map.direct(&format!("n{index} fill:#111"));
+            map.link(&format!("{index} stroke:#111"));
+        }
+        map.assign_class(&format!("{} {}", "a,".repeat(100), "x".repeat(130_000)));
+        for index in 0..100 {
+            map.inline_class("n0", &format!("c{index}"));
+        }
+        assert!(map.classes.len() <= 1024, "{}", map.classes.len());
+        assert!(map.node_direct.len() <= 1024, "{}", map.node_direct.len());
+        assert!(map.node_classes.len() <= 1024, "{}", map.node_classes.len());
+        assert!(map.edge_direct.len() <= 1024, "{}", map.edge_direct.len());
+        assert!(map.node_classes.values().all(|classes| classes.len() <= 32));
+        assert!(!map.node_classes.contains_key("a"));
+    }
+
+    #[test]
     fn a_link_style_uses_the_default_as_its_base() {
         let mut map = StyleMap::default();
         map.link("default stroke:#111");
