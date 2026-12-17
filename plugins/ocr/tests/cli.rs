@@ -7,6 +7,7 @@
     reason = "a failed step stops the test with a panic"
 )]
 
+use std::ffi::OsStr;
 use std::fs;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -298,10 +299,26 @@ fn a_skewed_blurred_noisy_low_contrast_scan_reads_the_same() {
     }
 }
 
-fn scanned_pdf(pages: &[&Gray]) -> Vec<u8> {
+struct Image {
+    dict: String,
+    data: Vec<u8>,
+}
+
+fn raw(page: &Gray) -> Image {
+    Image {
+        dict: format!(
+            "/Width {} /Height {} /ColorSpace /DeviceGray /BitsPerComponent 8",
+            page.width(),
+            page.height()
+        ),
+        data: page.pixels().to_vec(),
+    }
+}
+
+fn scanned_pdf(images: &[Image]) -> Vec<u8> {
     let mut bodies: Vec<Vec<u8>> = vec![Vec::new(), Vec::new()];
     let mut kids = Vec::new();
-    for page in pages {
+    for image in images {
         let id = bodies.len() + 1;
         kids.push(format!("{id} 0 R"));
         bodies.push(
@@ -321,22 +338,21 @@ fn scanned_pdf(pages: &[&Gray]) -> Vec<u8> {
             ]
             .concat(),
         );
-        let mut image = format!(
-            "<< /Type /XObject /Subtype /Image /Width {} /Height {} /ColorSpace /DeviceGray /BitsPerComponent 8 /Length {} >>\nstream\n",
-            page.width(),
-            page.height(),
-            page.pixels().len()
+        let mut stream = format!(
+            "<< /Type /XObject /Subtype /Image {} /Length {} >>\nstream\n",
+            image.dict,
+            image.data.len()
         )
         .into_bytes();
-        image.extend_from_slice(page.pixels());
-        image.extend_from_slice(b"\nendstream");
-        bodies.push(image);
+        stream.extend_from_slice(&image.data);
+        stream.extend_from_slice(b"\nendstream");
+        bodies.push(stream);
     }
     bodies[0] = b"<< /Type /Catalog /Pages 2 0 R >>".to_vec();
     bodies[1] = format!(
         "<< /Type /Pages /Kids [{}] /Count {} >>",
         kids.join(" "),
-        pages.len()
+        images.len()
     )
     .into_bytes();
     let mut pdf = b"%PDF-1.4\n".to_vec();
@@ -379,7 +395,7 @@ fn a_pdf_page_follows_weavon_ocr_page_and_a_one_page_file_ignores_it() {
     let args = ["--runtime", "reference", "--dict", dict.to_str().unwrap()];
     let first = one_line_page(&dictionary, "first page");
     let second = one_line_page(&dictionary, "second page");
-    let both = scanned_pdf(&[&first, &second]);
+    let both = scanned_pdf(&[raw(&first), raw(&second)]);
     assert_eq!(
         blocks(&document(&run(&args, &both, Some("2")))),
         ["p second page"]
@@ -389,7 +405,7 @@ fn a_pdf_page_follows_weavon_ocr_page_and_a_one_page_file_ignores_it() {
         ["p first page"]
     );
     assert_eq!(run(&args, &both, Some("3")).status.code(), Some(3));
-    let one = scanned_pdf(&[&second]);
+    let one = scanned_pdf(&[raw(&second)]);
     assert_eq!(
         blocks(&document(&run(&args, &one, Some("7")))),
         ["p second page"]
@@ -403,7 +419,7 @@ fn a_malformed_input_exits_with_a_code_and_never_panics() {
     let (dictionary, entries) = dictionary(&["ab"]);
     let dict = work.put("dict.txt", entries);
     let args = ["--runtime", "reference", "--dict", dict.to_str().unwrap()];
-    let pdf = scanned_pdf(&[&one_line_page(&dictionary, "ab")]);
+    let pdf = scanned_pdf(&[raw(&one_line_page(&dictionary, "ab"))]);
     let mut cases: Vec<(Vec<u8>, i32)> = vec![
         (Vec::new(), 3),
         (b"not an image".to_vec(), 3),
@@ -743,20 +759,7 @@ fn the_onnx_runtime_gets_pp_ocr_tensors_and_its_output_decodes_to_text() {
     );
 }
 
-#[test]
-fn weavon_extract_reads_a_scanned_pdf_through_this_program() {
-    let Some(weavon) = std::env::var_os("WEAVON_BIN") else {
-        eprintln!("skipped: set WEAVON_BIN to the weavon program to run this test");
-        return;
-    };
-    let work = Work::new();
-    let (dictionary, entries) = dictionary(&layout_texts());
-    let dict = work.put("dict.txt", entries);
-    let page = degrade(&layout_page(&dictionary), 1.0);
-    let scan = work.put(
-        "scan.pdf",
-        scanned_pdf(&[&one_line_page(&dictionary, FULL), &page]),
-    );
+fn extract(weavon: &OsStr, work: &Work, dict: &Path, scan: &Path) -> String {
     let command = format!(
         "'{PROGRAM}' --runtime reference --dict '{}'",
         dict.display()
@@ -764,7 +767,7 @@ fn weavon_extract_reads_a_scanned_pdf_through_this_program() {
     let output = Command::new(weavon)
         .current_dir(&work.0)
         .arg("extract")
-        .arg(&scan)
+        .arg(scan)
         .args(["--ocr", &command, "--format=json"])
         .output()
         .unwrap();
@@ -773,15 +776,18 @@ fn weavon_extract_reads_a_scanned_pdf_through_this_program() {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    let text = String::from_utf8(output.stdout).unwrap();
-    let data = weavon_ast::json::parse_value(&text, 64).unwrap();
+    String::from_utf8(output.stdout).unwrap()
+}
+
+fn assert_layout_extract(text: &str, first_page: &str) {
+    let data = weavon_ast::json::parse_value(text, 64).unwrap();
     let root = data.root();
     assert_eq!(root.lookup("diagnostics").unwrap().len(), 0, "{text}");
     let markdown = root.lookup("markdown").unwrap().as_str().unwrap();
-    assert!(markdown.starts_with(&format!("{FULL}\n")), "{markdown}");
+    assert!(markdown.starts_with(first_page), "{markdown}");
     assert!(
         markdown.contains(&format!(
-            "\n# Weavon OCR\n\n{}\n\n{}\n\n{FULL}\n",
+            "# Weavon OCR\n\n{}\n\n{}\n\n{FULL}\n",
             LEFT.join(" "),
             RIGHT.join(" ")
         )),
@@ -811,4 +817,398 @@ fn weavon_extract_reads_a_scanned_pdf_through_this_program() {
         .map(|c| c.as_str().unwrap())
         .collect();
     assert_eq!(rows, ["North", "1200"]);
+}
+
+#[test]
+fn weavon_extract_reads_a_scanned_pdf_through_this_program() {
+    let Some(weavon) = std::env::var_os("WEAVON_BIN") else {
+        eprintln!("skipped: set WEAVON_BIN to the weavon program to run this test");
+        return;
+    };
+    let work = Work::new();
+    let (dictionary, entries) = dictionary(&layout_texts());
+    let dict = work.put("dict.txt", entries);
+    let page = degrade(&layout_page(&dictionary), 1.0);
+    let scan = work.put(
+        "scan.pdf",
+        scanned_pdf(&[raw(&one_line_page(&dictionary, FULL)), raw(&page)]),
+    );
+    assert_layout_extract(&extract(&weavon, &work, &dict, &scan), &format!("{FULL}\n"));
+}
+
+const COLOUR_LINE: &str = "colour jpeg line";
+const LAYOUT_JPEG: &str = "layout.jpg";
+const LINE_JPEG: &str = "line.jpg";
+const LAYOUT_G4_PDF: &str = "layout-g4.pdf";
+const RUNS_G4: &str = "runs.g4";
+
+fn fixture(name: &str) -> Vec<u8> {
+    fs::read(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures")
+            .join(name),
+    )
+    .unwrap()
+}
+
+fn pbm(page: &Gray) -> Vec<u8> {
+    let mut out = format!("P4 {} {}\n", page.width(), page.height()).into_bytes();
+    for row in page.pixels().chunks(page.width()) {
+        out.extend(row.chunks(8).map(|pixels| {
+            pixels.iter().enumerate().fold(0u8, |byte, (i, &value)| {
+                byte | (u8::from(value < 128) << (7 - i))
+            })
+        }));
+    }
+    out
+}
+
+fn tinted_ppm(page: &Gray) -> Vec<u8> {
+    let mut out = format!("P6 {} {} 255\n", page.width(), page.height()).into_bytes();
+    for &value in page.pixels() {
+        out.extend_from_slice(if value < 128 {
+            &[20, 30, 90]
+        } else {
+            &[250, 240, 200]
+        });
+    }
+    out
+}
+
+fn runs_page() -> Gray {
+    let terminating_runs = 64;
+    let makeup_multiples = 41;
+    let black_makeup_stride = 7;
+    let edge_shifts = [0, 1, 2, 3, -1, -2, -3, 3, -3, 2, -2, 1, -1, 0];
+    let mut page = Gray::new(5400, terminating_runs + edge_shifts.len(), 255);
+    for row in 0..terminating_runs {
+        let white = row + terminating_runs * (row % makeup_multiples);
+        let black = (terminating_runs - 1 - row)
+            + terminating_runs * ((black_makeup_stride * row) % makeup_multiples);
+        page.fill(
+            Rect {
+                x0: white,
+                y0: row,
+                x1: white + black,
+                y1: row + 1,
+            },
+            0,
+        );
+    }
+    let (mut left, mut right) = (100usize, 400usize);
+    for (row, shift) in edge_shifts.into_iter().enumerate() {
+        left = left.checked_add_signed(shift).unwrap();
+        right = right.checked_add_signed(-shift).unwrap();
+        let y0 = terminating_runs + row;
+        page.fill(
+            Rect {
+                x0: left,
+                y0,
+                x1: right,
+                y1: y0 + 1,
+            },
+            0,
+        );
+    }
+    page
+}
+
+#[test]
+#[ignore = "tests/fixtures/make.sh runs it to write the source pages of the fixtures"]
+fn write_fixture_pages() {
+    let folder = PathBuf::from(std::env::var_os("WEAVON_OCR_FIXTURE_PAGES").unwrap());
+    let (layout_dictionary, _) = dictionary(&layout_texts());
+    let layout = layout_page(&layout_dictionary);
+    let (line_dictionary, _) = dictionary(&[COLOUR_LINE]);
+    let line = one_line_page(&line_dictionary, COLOUR_LINE);
+    fs::write(folder.join("layout.pgm"), pgm(&layout)).unwrap();
+    fs::write(folder.join("layout.pbm"), pbm(&layout)).unwrap();
+    fs::write(folder.join("line.ppm"), tinted_ppm(&line)).unwrap();
+    fs::write(folder.join("runs.pbm"), pbm(&runs_page())).unwrap();
+}
+
+fn different_pixels(a: &Gray, b: &Gray) -> usize {
+    if (a.width(), a.height()) != (b.width(), b.height()) {
+        return usize::MAX;
+    }
+    a.pixels()
+        .iter()
+        .zip(b.pixels())
+        .filter(|(a, b)| a != b)
+        .count()
+}
+
+fn mean_error(a: &Gray, b: &Gray) -> f64 {
+    assert_eq!((a.width(), a.height()), (b.width(), b.height()));
+    let sum: u64 = a
+        .pixels()
+        .iter()
+        .zip(b.pixels())
+        .map(|(&a, &b)| u64::from(a.abs_diff(b)))
+        .sum();
+    sum as f64 / a.pixels().len() as f64
+}
+
+fn decoded(input: &[u8]) -> Gray {
+    weavon_ocr::decode::decode(input, 1).unwrap()
+}
+
+fn jpeg_image(page: &Gray, colour: &str, filter: &str, data: Vec<u8>) -> Image {
+    Image {
+        dict: format!(
+            "/Width {} /Height {} /ColorSpace {colour} /BitsPerComponent 8 /Filter {filter}",
+            page.width(),
+            page.height()
+        ),
+        data,
+    }
+}
+
+fn g4_image(page: &Gray, parameters: &str, data: Vec<u8>) -> Image {
+    Image {
+        dict: format!(
+            "/Width {} /Height {} /ColorSpace /DeviceGray /BitsPerComponent 1 /Filter /CCITTFaxDecode /DecodeParms << {parameters} >>",
+            page.width(),
+            page.height()
+        ),
+        data,
+    }
+}
+
+fn deflate(data: &[u8]) -> Vec<u8> {
+    let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+    encoder.write_all(data).unwrap();
+    encoder.finish().unwrap()
+}
+
+fn assert_failures(cases: Vec<(Vec<u8>, i32)>) {
+    let work = Work::new();
+    let dict = work.put("dict.txt", "a\n");
+    let args = ["--runtime", "reference", "--dict", dict.to_str().unwrap()];
+    for (index, (input, code)) in cases.into_iter().enumerate() {
+        let output = run(&args, &input, None);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(code), "case {index}: {stderr}");
+        assert!(!stderr.contains("panicked"), "case {index}: {stderr}");
+        assert!(output.stdout.is_empty(), "case {index}");
+    }
+}
+
+#[test]
+fn a_jpeg_page_reads_from_a_file_and_from_each_dct_filter_chain_of_a_pdf() {
+    let work = Work::new();
+    let (layout_dictionary, entries) = dictionary(&layout_texts());
+    let dict = work.put("layout.txt", entries);
+    let layout = layout_page(&layout_dictionary);
+    let gray = fixture(LAYOUT_JPEG);
+    let error = mean_error(&decoded(&gray), &layout);
+    assert!(error < 3.0, "mean error {error}");
+    let args = ["--runtime", "reference", "--dict", dict.to_str().unwrap()];
+    for input in [
+        gray.clone(),
+        scanned_pdf(&[jpeg_image(
+            &layout,
+            "/DeviceGray",
+            "/DCTDecode",
+            gray.clone(),
+        )]),
+        scanned_pdf(&[jpeg_image(&layout, "/DeviceGray", "[/DCTDecode]", gray)]),
+    ] {
+        assert_eq!(
+            blocks(&document(&run(&args, &input, None))),
+            expected_layout()
+        );
+    }
+
+    let (line_dictionary, entries) = dictionary(&[COLOUR_LINE]);
+    let dict = work.put("line.txt", entries);
+    let line = one_line_page(&line_dictionary, COLOUR_LINE);
+    let luma: Vec<u8> = line
+        .pixels()
+        .iter()
+        .map(|&value| if value < 128 { 33 } else { 238 })
+        .collect();
+    let luma = Gray::from_pixels(line.width(), line.height(), luma).unwrap();
+    let colour = fixture(LINE_JPEG);
+    let error = mean_error(&decoded(&colour), &luma);
+    assert!(error < 4.0, "mean error {error}");
+    let args = ["--runtime", "reference", "--dict", dict.to_str().unwrap()];
+    for input in [
+        colour.clone(),
+        scanned_pdf(&[jpeg_image(
+            &line,
+            "/DeviceRGB",
+            "[/FlateDecode /DCTDecode]",
+            deflate(&colour),
+        )]),
+    ] {
+        assert_eq!(
+            blocks(&document(&run(&args, &input, None))),
+            [format!("p {COLOUR_LINE}")]
+        );
+    }
+}
+
+fn jpeg_frame(marker: u8, components: u8, width: u16, height: u16) -> Vec<u8> {
+    let mut out = vec![0xFF, 0xD8, 0xFF, marker];
+    out.extend_from_slice(&(8 + 3 * u16::from(components)).to_be_bytes());
+    out.push(8);
+    out.extend_from_slice(&height.to_be_bytes());
+    out.extend_from_slice(&width.to_be_bytes());
+    out.push(components);
+    for id in 1..=components {
+        out.extend_from_slice(&[id, 0x11, 0]);
+    }
+    out.extend_from_slice(&[0xFF, 0xD9]);
+    out
+}
+
+fn jpeg_fixtures() -> [(Vec<u8>, Gray, &'static str); 2] {
+    let (layout_dictionary, _) = dictionary(&layout_texts());
+    let (line_dictionary, _) = dictionary(&[COLOUR_LINE]);
+    [
+        (
+            fixture(LAYOUT_JPEG),
+            layout_page(&layout_dictionary),
+            "/DeviceGray",
+        ),
+        (
+            fixture(LINE_JPEG),
+            one_line_page(&line_dictionary, COLOUR_LINE),
+            "/DeviceRGB",
+        ),
+    ]
+}
+
+#[test]
+fn a_damaged_or_oversized_jpeg_exits_with_a_code_and_never_panics() {
+    let mut cases: Vec<(Vec<u8>, i32)> = Vec::new();
+    for (jpeg, page, colour) in jpeg_fixtures() {
+        for cut in [3, jpeg.len() / 4, jpeg.len() / 2, jpeg.len() - 2] {
+            cases.push((jpeg[..cut].to_vec(), 3));
+            let image = jpeg_image(&page, colour, "/DCTDecode", jpeg[..cut].to_vec());
+            cases.push((scanned_pdf(&[image]), 3));
+        }
+        let small = Gray::new(8, 8, 255);
+        let image = jpeg_image(&small, colour, "/DCTDecode", jpeg);
+        cases.push((scanned_pdf(&[image]), 4));
+    }
+    cases.push((jpeg_frame(0xC0, 1, 64, 64), 3));
+    cases.push((jpeg_frame(0xC3, 1, 64, 64), 3));
+    cases.push((jpeg_frame(0xC0, 2, 64, 64), 3));
+    cases.push((jpeg_frame(0xC0, 1, 0, 64), 3));
+    cases.push((jpeg_frame(0xC0, 1, 65535, 65535), 4));
+    cases.push((jpeg_frame(0xC0, 4, 10000, 10000), 4));
+    assert_failures(cases);
+}
+
+fn damage(clean: &[u8], state: &mut u32) -> Vec<u8> {
+    let mut damaged = clean.to_vec();
+    for _ in 0..8 {
+        *state = state.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+        let at = (*state >> 8) as usize % damaged.len();
+        damaged[at] = (*state >> 24) as u8;
+    }
+    damaged
+}
+
+#[test]
+fn a_scan_with_random_damage_never_panics() {
+    let work = Work::new();
+    let dict = work.put("dict.txt", "a\n");
+    let args = ["--runtime", "reference", "--dict", dict.to_str().unwrap()];
+    let runs = runs_page();
+    let rows = format!("/K -1 /Columns {} /Rows {}", runs.width(), runs.height());
+    let g4 = fixture(RUNS_G4);
+    let mut state = 11u32;
+    let mut inputs = Vec::new();
+    for _ in 0..12 {
+        for (jpeg, _, _) in jpeg_fixtures() {
+            inputs.push(damage(&jpeg, &mut state));
+        }
+        let data = damage(&g4, &mut state);
+        inputs.push(scanned_pdf(&[g4_image(&runs, &rows, data)]));
+    }
+    for input in inputs {
+        let output = run(&args, &input, None);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(!stderr.contains("panicked"), "{stderr}");
+        assert!(matches!(output.status.code(), Some(0 | 3 | 4)), "{stderr}");
+    }
+}
+
+#[test]
+fn a_ccitt_group_4_scan_decodes_to_the_same_pixels_and_reads() {
+    let work = Work::new();
+    let (dictionary, entries) = dictionary(&layout_texts());
+    let dict = work.put("dict.txt", entries);
+    let layout = layout_page(&dictionary);
+    let real = fixture(LAYOUT_G4_PDF);
+    assert_eq!(different_pixels(&decoded(&real), &layout), 0);
+    let args = ["--runtime", "reference", "--dict", dict.to_str().unwrap()];
+    assert_eq!(
+        blocks(&document(&run(&args, &real, None))),
+        expected_layout()
+    );
+
+    let runs = runs_page();
+    let data = fixture(RUNS_G4);
+    let columns = format!("/K -1 /Columns {}", runs.width());
+    for parameters in [
+        columns.clone(),
+        format!("{columns} /Rows {}", runs.height()),
+        format!("{columns} /Rows {} /EndOfBlock false", runs.height()),
+    ] {
+        let pdf = scanned_pdf(&[g4_image(&runs, &parameters, data.clone())]);
+        assert_eq!(different_pixels(&decoded(&pdf), &runs), 0, "{parameters}");
+    }
+    let negative: Vec<u8> = runs.pixels().iter().map(|&value| 255 - value).collect();
+    let negative = Gray::from_pixels(runs.width(), runs.height(), negative).unwrap();
+    let pdf = scanned_pdf(&[g4_image(&runs, &format!("{columns} /BlackIs1 true"), data)]);
+    assert_eq!(different_pixels(&decoded(&pdf), &negative), 0);
+}
+
+#[test]
+fn a_damaged_ccitt_stream_exits_with_a_code_and_never_panics() {
+    let runs = runs_page();
+    let data = fixture(RUNS_G4);
+    let rows = format!("/K -1 /Columns {} /Rows {}", runs.width(), runs.height());
+    let mut cases: Vec<(Vec<u8>, i32)> = Vec::new();
+    for cut in [0, 1, data.len() / 3, data.len() / 2, data.len() * 3 / 4] {
+        let image = g4_image(&runs, &rows, data[..cut].to_vec());
+        cases.push((scanned_pdf(&[image]), 3));
+    }
+    for (parameters, data, code) in [
+        (rows.clone(), vec![0; 64], 3),
+        (rows.clone(), vec![0x02, 0x00], 3),
+        (rows.clone(), vec![0x06, 0x00], 3),
+        (format!("/K 0 /Columns {}", runs.width()), data.clone(), 3),
+        ("/K -1 /Columns 0".to_owned(), data.clone(), 3),
+        ("/K -1 /Columns 100000000".to_owned(), data.clone(), 4),
+    ] {
+        cases.push((scanned_pdf(&[g4_image(&runs, &parameters, data)]), code));
+    }
+    assert_failures(cases);
+}
+
+#[test]
+fn weavon_extract_reads_jpeg_and_ccitt_scans_through_this_program() {
+    let Some(weavon) = std::env::var_os("WEAVON_BIN") else {
+        eprintln!("skipped: set WEAVON_BIN to the weavon program to run this test");
+        return;
+    };
+    let work = Work::new();
+    let (dictionary, entries) = dictionary(&layout_texts());
+    let dict = work.put("dict.txt", entries);
+    let layout = layout_page(&dictionary);
+    let jpeg = scanned_pdf(&[jpeg_image(
+        &layout,
+        "/DeviceGray",
+        "/DCTDecode",
+        fixture(LAYOUT_JPEG),
+    )]);
+    for (name, scan) in [("jpeg.pdf", jpeg), ("g4.pdf", fixture(LAYOUT_G4_PDF))] {
+        let scan = work.put(name, scan);
+        assert_layout_extract(&extract(&weavon, &work, &dict, &scan), "");
+    }
 }
