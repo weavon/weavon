@@ -690,12 +690,13 @@ fn words_in_strings(value: &MetaValue) -> MetaValue {
         MetaValue::MetaList(items) => {
             MetaValue::MetaList(items.iter().map(words_in_strings).collect())
         }
-        MetaValue::MetaMap(items) => MetaValue::MetaMap(
-            items
-                .iter()
-                .map(|(key, item)| (key.clone(), words_in_strings(item)))
-                .collect(),
-        ),
+        MetaValue::MetaMap(items) => {
+            let mut words = std::collections::BTreeMap::new();
+            for (key, item) in items {
+                words.insert(key.clone(), words_in_strings(item));
+            }
+            MetaValue::MetaMap(words)
+        }
         other => other.clone(),
     }
 }

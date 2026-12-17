@@ -363,11 +363,13 @@ impl Parser {
             MetaValue::MetaList(xs) => {
                 MetaValue::MetaList(xs.into_iter().map(|x| self.resolve_meta(x)).collect())
             }
-            MetaValue::MetaMap(map) => MetaValue::MetaMap(
-                map.into_iter()
-                    .map(|(k, v)| (k, self.resolve_meta(v)))
-                    .collect(),
-            ),
+            MetaValue::MetaMap(map) => {
+                let mut resolved = std::collections::BTreeMap::new();
+                for (key, value) in map {
+                    resolved.insert(key, self.resolve_meta(value));
+                }
+                MetaValue::MetaMap(resolved)
+            }
             other => other,
         }
     }
