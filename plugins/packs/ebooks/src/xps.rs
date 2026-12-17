@@ -46,8 +46,6 @@ const FONT_SIZE_CHANGE: f64 = 1.2;
 
 /// Tells whether the package relationships of `archive` name a fixed
 /// document sequence. Part names are only recommendations (ECMA-388 9.2).
-/// A `_rels/.rels` file that is not XML belongs to a different kind of
-/// archive.
 pub(crate) fn is_package(archive: &mut Archive<'_>) -> Result<bool, Failure> {
     let Some(bytes) = read_optional_part(archive, PACKAGE_RELS)? else {
         return Ok(false);
@@ -353,8 +351,6 @@ fn glyph_run(element: &XmlElement, transform: Matrix) -> Result<Option<Run>, Fai
     }))
 }
 
-/// Collects the glyph runs in markup order, and in `names` the runs of each
-/// named `Glyphs` or `Canvas` element that a `NamedElement` can reference.
 fn collect_runs(
     nodes: &[XmlNode],
     transform: Matrix,
