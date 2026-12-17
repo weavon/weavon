@@ -211,7 +211,6 @@ Math = lambda kind, tex: {"t": "Math", "c": [{"t": kind}, tex]}
 Cite = lambda key, *x: {"t": "Cite", "c": [[{"citationId": key, "citationPrefix": [], "citationSuffix": [], "citationMode": {"t": "NormalCitation"}, "citationNoteNum": 0, "citationHash": 0}], list(x)]}
 W = ["w", ["c"], [["wrapper", "1"], ["data-k", "v"]]]
 COL = ["", ["column"], [["wrapper", "1"]]]
-# Tests for the rows of `docs/ISSUES.md`. The name gives the row.
 ISSUES = [
     ("i_html_07_a_deep_heading_gets_a_long_number", [H(1, "", [S("a")]), H(200, "", [S("b")]), H(1, "", [S("c")]), H(150, "", [S("d")])], {"number_sections": True}, "html"),
     ("i_html_07_a_deep_heading_counts_from_the_offsets", [H(300, "", [S("a")]), H(2, "", [S("b")])], {"number_sections": True, "number_offset": [2, 0, -1]}, "html4"),
@@ -307,8 +306,7 @@ fn check(doc: &str, options: &WriterOptions, version: Version, expected: &str, w
 """
 
 
-def test(name, blocks, opts, fmt):
-    """The lines of one test, with the oracle output as the expected text."""
+def oracle_test(name, blocks, opts, fmt):
     setup, args = [], []
     for key, value in opts.items():
         line, extra = option_code(key, value)
@@ -343,7 +341,7 @@ def main():
         root += f'\n#[path = "option_tests/{group}_tests.rs"]\nmod {group}_tests;'
         lines = ["use super::*;", ""]
         for case in cases:
-            lines += test(*case)
+            lines += oracle_test(*case)
         paths.append(os.path.join(src, "option_tests", f"{group}_tests.rs"))
         with open(paths[-1], "w") as f:
             f.write("\n".join(lines))

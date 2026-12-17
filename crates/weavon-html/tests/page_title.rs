@@ -15,8 +15,8 @@ use weavon_templates::{Template, Val};
 
 const PROBE: &str = "[$pagetitle$]";
 
-/// Writes a document of one paragraph with the metadata `meta` (JSON) and
-/// returns the output and the log.
+type Variables = Vec<(&'static str, Val)>;
+
 fn write(
     format: &str,
     template: Option<&str>,
@@ -56,7 +56,6 @@ fn write_blocks(
     (text.to_string(), context.log().to_vec())
 }
 
-/// The fallback of each `NoTitleElement` message of a log.
 fn fallbacks(log: &[LogMessage]) -> Vec<String> {
     log.iter()
         .filter_map(|message| match message {
@@ -93,7 +92,7 @@ fn only_a_usable_title_keeps_the_fallback_away() {
     let space = r#"{"t":"Space"}"#;
     let title = format!(r#"{{"title":{}}}"#, inlines(r#"{"t":"Str","c":"T"}"#));
     let para = |text: &str| format!(r#"{{"t":"Para","c":[{{"t":"Str","c":"{text}"}}]}}"#);
-    let cases: Vec<(&str, String, Vec<(&str, Val)>, &str)> = vec![
+    let cases: Vec<(&str, String, Variables, &str)> = vec![
         (
             "a space variable",
             "{}".into(),

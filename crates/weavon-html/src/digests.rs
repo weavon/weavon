@@ -121,8 +121,6 @@ fn katex_indented_template_keeps_inner_script_lines_flush() {
     );
 }
 
-/// The script holds the attributes of the link as they are, so the oracle
-/// gives no warning for a duplicate key.
 #[test]
 fn a_javascript_email_gives_no_duplicate_warning() {
     let doc = weavon_ast::json::from_json(

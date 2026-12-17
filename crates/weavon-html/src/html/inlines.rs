@@ -83,7 +83,6 @@ impl Html<'_> {
                         QuoteType::SingleQuote => ("\u{2018}", "\u{2019}"),
                         QuoteType::DoubleQuote => ("\u{201C}", "\u{201D}"),
                     };
-                    // A quote has no element, so its top-level elements take the attributes.
                     let trailing = std::mem::take(&mut self.trailing);
                     self.text(open);
                     self.inlines_with(content, depth, &trailing)?;
@@ -532,8 +531,6 @@ impl Html<'_> {
         );
         let trailing = std::mem::take(&mut self.trailing);
         if !trailing.is_empty() {
-            // The script and the `noscript` element are top-level elements of
-            // a wrapper div, so both take its attributes.
             let mut attrs = vec![("type".to_owned(), "text/javascript".to_owned())];
             attrs.extend(trailing.iter().cloned());
             self.open("script", &attrs);

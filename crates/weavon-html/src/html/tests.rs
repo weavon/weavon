@@ -363,8 +363,6 @@ fn a_document_deeper_than_the_limit_is_an_error() {
     assert!(render(vec![shallow], &WriterOptions::default()).is_ok());
 }
 
-/// A section number is in the output, so a heading whose number is longer
-/// than the output limit stops the writer before the number is made.
 #[test]
 fn a_huge_heading_level_is_an_output_limit_error() {
     let heading = |level| Block::header(level, Attr::default(), vec![Inline::Str("h".into())]);

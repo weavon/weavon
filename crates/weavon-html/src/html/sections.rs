@@ -179,27 +179,23 @@ impl Html<'_> {
                 self.check_deadline()?;
             }
             let before = (!first).then_some(separator);
-            let Some((next, section)) =
-                self.section_unit(blocks, spans, index, depth, before, extra)?
-            else {
+            let Some(unit) = self.section_unit(blocks, spans, index, depth, before, extra)? else {
                 index += 1;
                 continue;
             };
             first = false;
             // Pandoc writes the pending block notes after each block at level 0
-            // that is not a section, and after a section at level 1. The notes
-            // section takes the attributes of a wrapper div around the units.
-            if (self.block_level == 0 && !section) || (self.block_level == 1 && section) {
+            // that is not a section, and after a section at level 1.
+            if (self.block_level == 0 && !unit.is_section)
+                || (self.block_level == 1 && unit.is_section)
+            {
                 self.flush_notes(ReferenceLocation::EndOfBlock, extra)?;
             }
-            index = next;
+            index = unit.next;
         }
         Ok(())
     }
 
-    /// Writes `separator` and the unit of the section path that starts at
-    /// `index`. Returns the index after the unit and `true` when the unit is
-    /// a section, or `None` for a block that gives no HTML.
     pub(super) fn section_unit<B: Borrow<Block>>(
         &mut self,
         blocks: &[B],
@@ -208,7 +204,7 @@ impl Html<'_> {
         depth: usize,
         separator: Option<&str>,
         extra: &[(String, String)],
-    ) -> Result<Option<(usize, bool)>> {
+    ) -> Result<Option<WrittenUnit>> {
         let Some(block) = blocks.get(index).map(Borrow::borrow) else {
             return Ok(None);
         };
@@ -233,7 +229,7 @@ impl Html<'_> {
             None => {}
         }
         let mut next = index + 1;
-        let section = match (block, part) {
+        let is_section = match (block, part) {
             (Block::Header(b), _) => {
                 let (level, attr, inlines) = &**b;
                 let span = spans.get(index).copied().unwrap_or_default();
@@ -257,7 +253,7 @@ impl Html<'_> {
                 false
             }
         };
-        Ok(Some((next, section)))
+        Ok(Some(WrittenUnit { next, is_section }))
     }
 
     /// Writes a div of the section path. Returns `true` when the div is a section.
@@ -748,6 +744,11 @@ pub(super) struct LeadingHeading<'a> {
     inlines: &'a [Inline],
     /// The blocks of the div after the heading.
     rest: &'a [Block],
+}
+
+pub(super) struct WrittenUnit {
+    next: usize,
+    is_section: bool,
 }
 
 /// A div with the class `section` first and a heading first, outside the section path.

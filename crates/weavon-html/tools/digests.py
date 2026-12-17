@@ -54,7 +54,6 @@ EMAIL_CASES = {
     "heading": [{"t": "Header", "c": [1, ["foobar.com", [], []], [
         email_link([s("foo@bar.com")], "foo@bar.com", ["email"])
     ]]}],
-    # The script holds the attributes as they are, with no `data-` prefix and no check.
     "attributes as written": [{"t": "Para", "c": [email_link(
         [s("m")], "m@x.org", ["", "c", "c", "a\"<"], "i\n",
         [["k", "1"], ["k", "v\\w\r'>"], ["", "e"], ["a\nb'", "x"]]

@@ -166,8 +166,7 @@ impl Html<'_> {
 
     /// Writes the pending notes at the end of a section without subsections, as Pandoc
     /// does for `--reference-location=section`.
-    /// The section must have a block, and no subsection. `extra` are the
-    /// attributes of a wrapper div around a section without an element.
+    /// The section must have a block, and no subsection.
     pub(super) fn flush_leaf_section_notes<B: Borrow<Block>>(
         &mut self,
         children: &[B],
@@ -221,8 +220,6 @@ impl Html<'_> {
         self.end_notes(location, trailing)
     }
 
-    /// Writes the pending block notes after a heading at level 0. The notes
-    /// section takes the identifier of the heading, then `extra`.
     pub(super) fn flush_heading_notes(
         &mut self,
         id: &str,

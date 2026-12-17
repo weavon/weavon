@@ -1,12 +1,9 @@
-//! The fallback page title of standalone output.
-
 use weavon_ast::{Block, Inline, Meta, MetaValue};
 use weavon_templates::{Context as TemplateContext, Val};
 
 /// Returns the page title that Pandoc sets when the template `source` names
 /// `pagetitle` and the page has no usable title: the base name of the first
-/// `sourcefile` when it is text, else `Untitled`. `titled` tells that the
-/// field `title` gives the page title.
+/// `sourcefile` when it is text, else `Untitled`.
 ///
 /// The variable `pagetitle` comes first, then the field `pagetitle`, then
 /// the field `title`. A variable needs text, and a list is not usable. The
@@ -15,13 +12,13 @@ pub(super) fn fallback(
     source: &str,
     variables: &TemplateContext,
     meta: &Meta,
-    titled: bool,
+    has_title: bool,
 ) -> Option<String> {
     let usable = match (variables.get("pagetitle"), meta.get("pagetitle")) {
         (Some(Val::Simple(variable)), _) => !variable.render(None).is_empty(),
         (Some(_), _) => false,
         (None, Some(field)) => renders_text(field),
-        (None, None) => titled,
+        (None, None) => has_title,
     };
     if usable || !names_page_title(source) {
         return None;
@@ -42,8 +39,6 @@ fn base_name(path: &str) -> String {
     file.rfind('.').map_or(file, |dot| &file[..dot]).to_owned()
 }
 
-/// Returns `true` when the HTML of a field has more than white space: an
-/// empty `Str`, a space and a soft line break give none.
 fn renders_text(value: &MetaValue) -> bool {
     let inline_text = |inlines: &[Inline]| {
         inlines.iter().any(|inline| {
@@ -63,8 +58,7 @@ fn renders_text(value: &MetaValue) -> bool {
 }
 
 /// Returns `true` when a template source names the top-level variable
-/// `pagetitle`, also in a branch that does not render. A comment (`$--`),
-/// an escaped `$$` and a field such as `pagetitle.x` do not count.
+/// `pagetitle`, also in a branch that does not render.
 fn names_page_title(source: &str) -> bool {
     let bytes = source.as_bytes();
     let mut i = 0;
@@ -110,8 +104,6 @@ fn names_page_title(source: &str) -> bool {
     false
 }
 
-/// The variable of a directive: the argument of `if`, `elseif` and `for`,
-/// the value of an applied partial, or a variable with its pipes.
 fn variable_of(directive: &str) -> Option<&str> {
     let argument = ["if(", "elseif(", "for("]
         .iter()

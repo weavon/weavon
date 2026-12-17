@@ -79,7 +79,7 @@ impl Html<'_> {
             .get("title")
             .and_then(inline_text)
             .filter(|t| !t.is_empty());
-        let titled = title.is_some();
+        let has_title = title.is_some();
         if let Some(title) = title {
             fields.push(("pagetitle", text(title)));
         }
@@ -154,7 +154,7 @@ impl Html<'_> {
         }
         if let Some(template) = &self.options.template
             && let Some(title) =
-                page_title::fallback(template.source(), &self.options.variables, meta, titled)
+                page_title::fallback(template.source(), &self.options.variables, meta, has_title)
         {
             self.warnings
                 .borrow_mut()
@@ -582,8 +582,7 @@ mod tests {
         Template::compile(&path, &source, 64, &mut load).unwrap()
     }
 
-    /// The options of `tools/standalone.lua`.
-    fn options(opts: &serde_json::Value) -> WriterOptions {
+    fn standalone_lua_options(opts: &serde_json::Value) -> WriterOptions {
         let flag = |key: &str| opts[key].as_bool().unwrap_or(false);
         let mut options = WriterOptions::default();
         options.table_of_contents = flag("toc");
@@ -636,7 +635,7 @@ mod tests {
             };
             let format = format.as_str().unwrap();
             let doc = weavon_ast::json::from_json(doc.as_str().unwrap()).unwrap();
-            let mut options = options(opts);
+            let mut options = standalone_lua_options(opts);
             options.template = Some(compile("probe", format, "$toc$|$body$"));
             let version = if format == "html4" {
                 Version::Html4
@@ -818,7 +817,7 @@ mod tests {
             };
             let format = format.as_str().unwrap();
             let doc = weavon_ast::json::from_json(doc.as_str().unwrap()).unwrap();
-            let mut options = options(opts);
+            let mut options = standalone_lua_options(opts);
             options.template = Some(compile(template.as_str().unwrap(), format, probe));
             options.extensions = weavon_core::FormatSpec::parse(format).extensions().unwrap();
             let version = if format == "html4" {

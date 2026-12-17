@@ -420,9 +420,6 @@ pub(crate) struct Html<'a> {
     /// `true` inside a div with the class `csl-entry`: Pandoc writes each
     /// paragraph in it, also in a note, as plain text.
     plain_paragraphs: bool,
-    /// The attributes of a wrapper div that the next start tag takes after
-    /// its own. Pandoc adds them to each top-level element of the plain
-    /// content of the div.
     trailing: Attrs,
     /// `true` when lists get the class `incremental`: with `--incremental`,
     /// or inside a div with the class `incremental`. A div with the class
@@ -773,7 +770,6 @@ impl Html<'_> {
         self.tag_owned(name, attrs, "\" />");
     }
 
-    /// Writes a start or void tag. The tag takes the waiting wrapper attributes.
     fn tag_owned(&mut self, name: &str, attrs: &[(String, String)], suffix: &str) {
         if self.trailing.is_empty() {
             weavon_html_core::write_tag_attrs_owned(&mut self.out, name, attrs, suffix);

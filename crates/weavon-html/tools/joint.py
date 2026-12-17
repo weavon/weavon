@@ -24,8 +24,7 @@ test `html::tests::the_oracle_matrices_replay_with_no_difference` replays it.
 
 Round 6 adds `round6_cases`: chains of divs with a div first (R6-01) and
 section numbers with quotes (R6-L1). The Opus round 6 files are lists of
-`{id, doc, fmt, opts}` objects. `issue_cases` adds the trees of the issue
-rows that the review inputs showed.
+`{id, doc, fmt, opts}` objects.
 
 Usage:
   python3 tools/joint.py record [REVIEW_DIR ...]  # oracle run, writes the data file

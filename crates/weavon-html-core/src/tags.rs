@@ -20,9 +20,7 @@ pub fn write_close(out: &mut Sink, name: &str) {
     }
 }
 
-/// The bytes of an attribute name that the fast path does not write: a space
-/// (a line can break there) and a byte that is not printable ASCII.
-const NAME_MASK: u8 = 4 | 8;
+const SPACE_OR_NON_ASCII: u8 = 4 | 8;
 
 /// Writes a start or void tag with borrowed `(&str, &str)` attribute pairs.
 pub fn write_tag_attrs_str(out: &mut Sink, name: &str, attrs: &[(&str, &str)], close_suffix: &str) {
@@ -41,7 +39,8 @@ pub fn write_tag_attrs_str(out: &mut Sink, name: &str, attrs: &[(&str, &str)], c
             && fast.write_parts_no_space(&["<", name], 1 + name.len());
         if ok {
             for &(key, value) in init {
-                if (text_flags(key) & NAME_MASK) != 0 || (text_flags(value) & CODE_ESCAPE_MASK) != 0
+                if (text_flags(key) & SPACE_OR_NON_ASCII) != 0
+                    || (text_flags(value) & CODE_ESCAPE_MASK) != 0
                 {
                     ok = false;
                     break;
@@ -55,7 +54,7 @@ pub fn write_tag_attrs_str(out: &mut Sink, name: &str, attrs: &[(&str, &str)], c
                 }
             }
             if ok
-                && (text_flags(last.0) & NAME_MASK) == 0
+                && (text_flags(last.0) & SPACE_OR_NON_ASCII) == 0
                 && (text_flags(last.1) & CODE_ESCAPE_MASK) == 0
             {
                 fast.push_space();

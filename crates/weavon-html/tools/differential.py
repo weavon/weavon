@@ -49,8 +49,8 @@ def flags(opts):
 
 
 def warnings(log):
-    """The `[WARNING]` lines of a log. The writer also logs `[INFO]` lines,
-    which the oracle prints only with `--verbose`."""
+    """The writer also logs `[INFO]` lines, which the oracle prints only
+    with `--verbose`."""
     return "".join(l + "\n" for l in log.splitlines() if l.startswith("[WARNING]"))
 
 

@@ -123,9 +123,7 @@ impl Html<'_> {
         // Pandoc writes a wrapper div with one block as that block, with the
         // attributes of the div after its own. On the section path, one
         // section that holds all blocks is one block; the attributes go to
-        // each unit of the section that has no element, and to each notes
-        // section inside the block. The block is one level deeper, unless the
-        // div has the class `section`, and no notes come right after it.
+        // each unit of the section that has no element.
         let one_section = || {
             sections
                 && matches!(content.first(), Some(Block::Header(..)))
@@ -133,6 +131,9 @@ impl Html<'_> {
         };
         if wrapper_value(attr) == Some("1") && (content.len() == 1 || one_section()) {
             let attrs = self.wrapper_attrs(attr, extra);
+            // Pandoc writes the block notes after the div, not after the block
+            // in it. A div with the class `section` keeps them until after the
+            // next top-level block.
             let outer = self.block_level;
             self.block_level += usize::from(!attr.has_class("section"));
             let result = if sections {
