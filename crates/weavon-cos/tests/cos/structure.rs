@@ -471,3 +471,27 @@ fn the_namespaces_list_the_namespace_of_each_kept_element() {
         }
     }
 }
+
+#[test]
+fn a_merge_is_marked_only_when_each_source_is_marked() {
+    for (info, marked) in [
+        ("<</Marked true>>", true),
+        ("<</Marked 30 0 R>>", true),
+        ("<</Marked false>>", false),
+        ("<</Suspects false>>", false),
+    ] {
+        let a = tagged("en", "TD", "Start");
+        let mut b = tagged("en", "TH", "End");
+        b.object(
+            1,
+            &format!(
+                "<</Type /Catalog /Pages 2 0 R /Lang (en) /MarkInfo {info} /StructTreeRoot 8 0 R>>"
+            ),
+        )
+        .object(30, "true");
+        let source = SliceSource(merge([a, b]));
+        let doc = CosDoc::open(&source, no_repair()).unwrap();
+        let info = dict(&doc, catalog(&doc).get(b"MarkInfo").unwrap());
+        assert_eq!(info.get(b"Marked"), Some(&Object::Bool(marked)), "{info:?}");
+    }
+}
