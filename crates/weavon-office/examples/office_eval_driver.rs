@@ -47,11 +47,15 @@ impl Op {
             "xlsx.replace_text" => Some(Op::XlsxReplace),
             "xlsx.set_cell" => Some(Op::XlsxSetCell),
             "xlsx.insert_row" => Some(Op::XlsxInsertRow),
-            _ => match name.split_once(".insert_chart.") {
-                Some(("pptx", kind)) => chart(kind).map(Op::PptxChart),
-                Some(("xlsx", kind)) => chart(kind).map(Op::XlsxChart),
-                _ => None,
-            },
+            _ => name
+                .strip_prefix("pptx.insert_chart.")
+                .and_then(chart)
+                .map(Op::PptxChart)
+                .or_else(|| {
+                    name.strip_prefix("xlsx.insert_chart.")
+                        .and_then(chart)
+                        .map(Op::XlsxChart)
+                }),
         }
     }
 }
