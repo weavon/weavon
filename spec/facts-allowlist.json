@@ -3529,12 +3529,6 @@
       "reason": "documentation example, parser/resource limit, or specification note"
     },
     {
-      "path": "docs/ARCHITECTURE.md",
-      "text": "shipped across `v0.1.0` through `v0.3.0`; remaining items are noted below.",
-      "class": "history",
-      "reason": "release range in which the native architecture shipped"
-    },
-    {
       "path": "docs/BENCHMARKS.md",
       "text": "- **Short commands.** The startup benchmarks take 2 to 3 ms. The resolution of",
       "class": "not-a-fact",
@@ -6765,12 +6759,6 @@
     {
       "path": "docs/PROVENANCE.md",
       "text": "- Ignored parity tests in 20 test files of 19 crates run fixtures of",
-      "class": "not-a-fact",
-      "reason": "count of tracked provenance files on the audit date"
-    },
-    {
-      "path": "docs/PROVENANCE.md",
-      "text": "that material, and `notices-check` verifies these files. 25 crates have",
       "class": "not-a-fact",
       "reason": "count of tracked provenance files on the audit date"
     },
