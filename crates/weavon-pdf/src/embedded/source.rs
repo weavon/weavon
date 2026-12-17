@@ -4,10 +4,10 @@ use weavon_align::{TreeIx, link};
 use weavon_ast::{Block, Pandoc, Table};
 use weavon_scene::tree::{NodeRef, PandocCell, TreeNode, table_shape};
 use weavon_scene::{
-    Align as SourceAlign, Attach, Border, BreakKind, ColorRef, Columns, Content, FieldKind,
-    HeaderSet, Indent, LabelSuffix, Length, LineSpacing, NodeIx, ParaFormat, Paragraph, PtabAlign,
-    Run, RunKind, SceneDoc, SectionId, SectionKind, SectionStart, SignedLength, Space, StoryId,
-    WordSection,
+    Align as SourceAlign, Attach, Border, BreakKind, CellAlign, ColorRef, Columns, Content,
+    FieldKind, HeaderSet, Indent, LabelSuffix, Length, LineSpacing, NodeIx, ParaFormat, Paragraph,
+    PtabAlign, Run, RunKind, SceneDoc, SectionId, SectionKind, SectionStart, SignedLength, Space,
+    StoryId, WordSection,
 };
 
 use weavon_core::Context;
@@ -228,6 +228,39 @@ fn edge(border: Option<Border>) -> Option<Edge> {
 pub(super) struct SourceCell {
     pub(super) fill: Option<Rgb>,
     pub(super) edges: [Option<Edge>; 4],
+    /// The part of the free height of the cell above its lines: 0 at the
+    /// top, 0.5 in the centre and 1 at the bottom.
+    pub(super) valign: f64,
+}
+
+/// The space between the edges of a table cell and its lines, in points.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct Pad {
+    pub(super) top: f64,
+    pub(super) end: f64,
+    pub(super) bottom: f64,
+    pub(super) start: f64,
+}
+
+impl Pad {
+    /// The space `x` at the start and the end, and `y` at the top and the
+    /// bottom.
+    pub(super) fn even(x: f64, y: f64) -> Self {
+        Self {
+            top: y,
+            end: x,
+            bottom: y,
+            start: x,
+        }
+    }
+
+    pub(super) fn x(&self) -> f64 {
+        self.start + self.end
+    }
+
+    pub(super) fn y(&self) -> f64 {
+        self.top + self.bottom
+    }
 }
 
 /// A Word table, in the coordinates of its tree table.
@@ -241,8 +274,7 @@ pub(super) struct SourceTable {
     pub(super) borders: bool,
     /// A cell has a fill, so the table draws the fills of its cells.
     pub(super) fills: bool,
-    pub(super) pad_x: f64,
-    pub(super) pad_y: f64,
+    pub(super) pad: Pad,
 }
 
 impl SourceTable {
@@ -264,6 +296,11 @@ impl SourceTable {
             Some(SourceCell {
                 fill: format.shading.and_then(|shading| rgb(shading.fill)),
                 edges: [edge(b.top), edge(b.end), edge(b.bottom), edge(b.start)],
+                valign: match format.vertical_align {
+                    CellAlign::Center => 0.5,
+                    CellAlign::Bottom => 1.0,
+                    _ => 0.0,
+                },
             })
         };
         let (mut cells, mut borders, mut fills) = (Vec::new(), false, false);
@@ -285,8 +322,12 @@ impl SourceTable {
             cells,
             borders,
             fills,
-            pad_x: points(margins.start),
-            pad_y: points(margins.top),
+            pad: Pad {
+                top: points(margins.top),
+                end: points(margins.end),
+                bottom: points(margins.bottom),
+                start: points(margins.start),
+            },
         })
     }
 

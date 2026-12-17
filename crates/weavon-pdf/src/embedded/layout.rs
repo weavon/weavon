@@ -68,7 +68,7 @@ use super::pdf::{
     push_rect, push_u64, text_string,
 };
 use super::presets::PdfFallbackMode;
-use super::source::{BlockFormat, Edge, Label, SourceLayout};
+use super::source::{BlockFormat, Edge, Label, Pad, SourceLayout};
 use super::tags::{Mark, StructTree, Tagger};
 use super::{DocInfo, MAX_EMBEDDED_MAX_PAGES};
 
@@ -467,6 +467,9 @@ struct CellFlow {
     header: Option<HeaderScope>,
     fill: Option<Rgb>,
     edges: Edges,
+    /// The [`SourceCell::valign`](super::source::SourceCell::valign) of a
+    /// Word cell, else 0.
+    valign: f64,
     pieces: Vec<Piece>,
 }
 
@@ -519,6 +522,7 @@ struct CellLayout {
     align: Align,
     fill: Option<Rgb>,
     edges: Edges,
+    valign: f64,
     lines: Vec<Line>,
     /// The `/TH` or `/TD` structure element of the cell.
     elem: usize,
