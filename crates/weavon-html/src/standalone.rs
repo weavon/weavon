@@ -568,9 +568,8 @@ mod tests {
         Template::compile(&path, &source, 64, &mut load).unwrap()
     }
 
-    /// The options of `tools/standalone.lua`, with the same fixed `pagetitle`
-    /// for a document without a title.
-    fn options(opts: &serde_json::Value, doc: &weavon_ast::Pandoc) -> WriterOptions {
+    /// The options of `tools/standalone.lua`.
+    fn options(opts: &serde_json::Value) -> WriterOptions {
         let flag = |key: &str| opts[key].as_bool().unwrap_or(false);
         let mut options = WriterOptions::default();
         options.table_of_contents = flag("toc");
@@ -604,14 +603,6 @@ mod tests {
                 .variables
                 .insert(key.clone(), value.as_str().unwrap_or_default());
         }
-        let titled = doc
-            .meta
-            .get("title")
-            .and_then(super::inline_text)
-            .is_some_and(|t| !t.is_empty());
-        if !titled && options.variables.get("pagetitle").is_none() {
-            options.variables.insert("pagetitle", Val::text("Fixed"));
-        }
         options
     }
 
@@ -631,7 +622,7 @@ mod tests {
             };
             let format = format.as_str().unwrap();
             let doc = weavon_ast::json::from_json(doc.as_str().unwrap()).unwrap();
-            let mut options = options(opts, &doc);
+            let mut options = options(opts);
             options.template = Some(compile("probe", format, "$toc$|$body$"));
             let version = if format == "html4" {
                 Version::Html4
@@ -755,9 +746,7 @@ mod tests {
 
     /// Replays `src/meta_fields.jsonl` (`tools/meta_fields.py`): the fields
     /// `pagetitle`, `author-meta`, `date-meta` and `description-meta` for
-    /// each metadata value kind. `pandoc.write` gives `Untitled` for a
-    /// document without a title text; Weavon leaves that to the command line
-    /// (I-HTML-35), so the test sets the same variable.
+    /// each metadata value kind.
     #[test]
     fn the_meta_field_matrix_has_no_difference() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/meta_fields.jsonl");
@@ -774,14 +763,6 @@ mod tests {
             };
             let doc = weavon_ast::json::from_json(doc.as_str().unwrap()).unwrap();
             let mut options = WriterOptions::default();
-            let titled = doc
-                .meta
-                .get("title")
-                .and_then(super::inline_text)
-                .is_some_and(|t| !t.is_empty());
-            if !titled {
-                options.variables.insert("pagetitle", Val::text("Untitled"));
-            }
             let format = format.as_str().unwrap();
             options.template = Some(compile("probe", format, probe));
             let version = if format == "html4" {
@@ -823,7 +804,7 @@ mod tests {
             };
             let format = format.as_str().unwrap();
             let doc = weavon_ast::json::from_json(doc.as_str().unwrap()).unwrap();
-            let mut options = options(opts, &doc);
+            let mut options = options(opts);
             options.template = Some(compile(template.as_str().unwrap(), format, probe));
             options.extensions = weavon_core::FormatSpec::parse(format).extensions().unwrap();
             let version = if format == "html4" {
