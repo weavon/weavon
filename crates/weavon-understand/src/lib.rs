@@ -192,6 +192,27 @@ pub struct PositionedBlock {
     pub block: Block,
     /// Where it comes from.
     pub source: BlockSource,
+    /// The columns and rows of a [`BlockKind::Table`]. It is `None` for
+    /// each other kind.
+    pub table: Option<TableReport>,
+}
+
+/// The geometry of a table, as the analysis found it.
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq)]
+pub struct TableReport {
+    /// The box of each column from left to right, in display space. Each
+    /// box goes from the top to the bottom of the table rows.
+    pub columns: Vec<Rect>,
+    /// The number of rows, header rows included.
+    pub rows: usize,
+    /// The number of header rows.
+    pub header_rows: usize,
+    /// Whether, in each row, the text of each cell starts to the right of
+    /// the text of the cells before it. It is false when the text of a cell
+    /// reaches past the left edge of the text of an earlier column, so the
+    /// order of the cells does not follow the page.
+    pub columns_in_order: bool,
 }
 
 /// The blocks of one page, in reading order.
@@ -343,6 +364,7 @@ fn analyse_page(
                 kind: draft.kind,
                 bbox: draft.bbox,
             },
+            table: draft.table,
         })
         .collect();
     context.check_deadline()?;
@@ -412,6 +434,9 @@ fn vertical_drafts(
     let mut drafts = flow_drafts(elements, facts, budget)?;
     for draft in &mut drafts {
         draft.bbox = runs::from_line_frame(direction, draft.bbox)?;
+        for column in draft.table.iter_mut().flat_map(|table| &mut table.columns) {
+            *column = runs::from_line_frame(direction, *column)?;
+        }
     }
     Ok(drafts)
 }
@@ -423,15 +448,14 @@ fn running_draft(margin: MarginLine<'_>, lexicon: &Lexicon) -> Draft {
     };
     let bbox = margin.line.bbox;
     let inlines = paragraph_inlines(std::slice::from_ref(&margin.line), lexicon, Bold::Keep);
-    Draft {
-        block: Block::div(
+    Draft::new(
+        Block::div(
             Attr::new("", vec![class.into()], Vec::new()),
             vec![Block::Plain(inlines)],
         ),
         kind,
         bbox,
-        caption: None,
-    }
+    )
 }
 
 /// Finds the blocks of each page and joins them into one document.

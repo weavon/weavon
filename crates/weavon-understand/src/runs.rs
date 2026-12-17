@@ -108,7 +108,7 @@ pub(crate) fn from_line_frame(direction: WritingDirection, rect: Rect) -> Result
     turned.ok_or_else(too_large)
 }
 
-fn too_large() -> Error {
+pub(crate) fn too_large() -> Error {
     Error::Parse("the box of a block is too large for an f32".into())
 }
 
