@@ -3,6 +3,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::sync::Arc;
+use weavon_ast::slicing::CellExt as _;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::text_from;
 
@@ -282,21 +283,21 @@ impl StyleSheet {
     /// Resolves `id` on demand, reusing cached reusable parents and enforcing
     /// cumulative step and entry budgets, and invokes `f` with the result.
     fn with_resolved<R>(&self, id: &str, f: impl FnOnce(Option<&ResolvedStyle>) -> R) -> R {
-        if let Some(entry) = self.cache.borrow().get_cached(id) {
+        if let Some(entry) = self.cache.read_ref().get_cached(id) {
             return f(Some(entry));
         }
         if !self.styles.contains_key(id) {
             return f(None);
         }
         let uncached = self.resolve_uncached(id);
-        if let Some(entry) = self.cache.borrow().get_cached(id) {
+        if let Some(entry) = self.cache.read_ref().get_cached(id) {
             return f(Some(entry));
         }
         f(uncached.as_ref())
     }
 
     fn resolve_uncached(&self, id: &str) -> Option<ResolvedStyle> {
-        let mut cache = self.cache.borrow_mut();
+        let mut cache = self.cache.write_ref();
         if cache.index.contains_key(id) {
             return None;
         }

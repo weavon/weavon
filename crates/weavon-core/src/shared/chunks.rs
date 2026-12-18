@@ -1,5 +1,7 @@
 //! Section-based document chunks and links between chunks.
 
+use weavon_ast::slicing::EditExt as _;
+
 mod tree;
 
 use std::cmp::Ordering;
@@ -295,7 +297,7 @@ fn rewrite_links<'a>(
             if !attr.id.is_empty()
                 && let Err(idx) = paths.binary_search_by(|(k, _)| k.as_str().cmp(attr.id.as_str()))
             {
-                paths.insert(idx, (attr.id.clone(), *path));
+                paths.insert_at(idx, (attr.id.clone(), *path));
             }
         };
         walk_blocks_mut(*blocks, |block| block_attrs(block, |attr| record(attr)));

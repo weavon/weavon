@@ -1,5 +1,6 @@
 use std::sync::{Arc, OnceLock};
 use weavon_ast::slicing::SliceExt as _;
+use weavon_core::shared::IntoText as _;
 
 use weavon::formats;
 use weavon::templates::{CompileError, Template, Val};
@@ -57,7 +58,7 @@ pub(crate) fn prepare() -> Result<()> {
             // The DOCX writer initializes the shared highlighting registry.
             // Do this before a request starts its conversion deadline.
             let writer =
-                formats::writer("docx").ok_or_else(|| Error::UnknownWriter("docx".into()))?;
+                formats::writer("docx").ok_or_else(|| Error::UnknownWriter("docx".into_text()))?;
             let mut context = Context::pure();
             context.set_conversion_limits(ConversionLimits::restricted());
             writer.write(&Pandoc::default(), &Default::default(), &mut context)?;
@@ -96,7 +97,7 @@ pub(crate) fn convert(
     for (name, encoded) in params.files {
         let bytes = decode_base64(encoded, *file_budget)?;
         *file_budget -= bytes.len();
-        host.files.insert(name.into(), bytes);
+        host.files.insert(name.into_text(), bytes);
     }
     if params.citeproc {
         crate::citations::seed(&mut host);
@@ -112,7 +113,7 @@ pub(crate) fn convert(
 
     if let Some(path) = params.abbreviations {
         let path = find_resource(&mut context, path)
-            .ok_or_else(|| Error::ResourceNotFound(path.into()))?;
+            .ok_or_else(|| Error::ResourceNotFound(path.into_text()))?;
         let bytes = context.read_file_limited(&path, MAX_FILE_BYTES)?;
         let text = utf8(bytes)?;
         params.reader.abbreviations = text.lines().map(Into::into).collect();
@@ -329,7 +330,7 @@ fn compile_template_with_mode(
             let name = path.rsplit('/').next().unwrap_or(path);
             weavon_data::data_file(&weavon_ast::join_text!("templates/", name))
                 .filter(|bytes| bytes.len() <= *budget)
-                .ok_or_else(|| Error::CouldNotFindDataFile(path.into()))?
+                .ok_or_else(|| Error::CouldNotFindDataFile(path.into_text()))?
                 .to_vec()
         };
         *budget -= bytes.len();
@@ -408,7 +409,8 @@ fn strip_html_tags(input: &str) -> String {
 }
 
 fn utf8(bytes: Vec<u8>) -> Result<String> {
-    String::from_utf8(bytes).map_err(|_| Error::App("A virtual file is not valid UTF-8.".into()))
+    String::from_utf8(bytes)
+        .map_err(|_| Error::App("A virtual file is not valid UTF-8.".into_text()))
 }
 
 /// Finds a virtual file on the resource path. The names are POSIX paths on
@@ -454,7 +456,7 @@ fn set_language(language: Option<&MetaValue>, context: &mut Context) {
     context.set_translations(table.map(|table| {
         let mut map = std::collections::BTreeMap::new();
         for &(term, value) in table {
-            map.insert(term.into(), value.into());
+            map.insert(term.into_text(), value.into_text());
         }
         map
     }));
@@ -484,7 +486,7 @@ fn configure_highlighting(
         && let Some(path) = find_resource(context, style)
     {
         options.highlight_theme = Some(LoadedFile {
-            path: style.into(),
+            path: style.into_text(),
             bytes: Arc::from(context.read_file_limited(&path, MAX_FILE_BYTES)?),
         });
         return Ok(());
@@ -580,13 +582,17 @@ fn prepare_text(
         if c == '\t' {
             let spaces = tab_stop - column % tab_stop;
             if spaces > max_bytes.saturating_sub(output.len()) {
-                return Err(Error::App("Tab expansion exceeds the input limit.".into()));
+                return Err(Error::App(
+                    "Tab expansion exceeds the input limit.".into_text(),
+                ));
             }
             output.extend(std::iter::repeat_n(' ', spaces));
             column += spaces;
         } else {
             if c.len_utf8() > max_bytes.saturating_sub(output.len()) {
-                return Err(Error::App("Tab expansion exceeds the input limit.".into()));
+                return Err(Error::App(
+                    "Tab expansion exceeds the input limit.".into_text(),
+                ));
             }
             output.push(c);
             column = if c == '\n' { 0 } else { column + 1 };
@@ -634,7 +640,7 @@ fn markdown_indentation(text: &str, tab_stop: i64, limit: usize) -> Result<Strin
         }
         if result.len() > limit {
             return Err(Error::App(
-                "Markdown indentation exceeds the input limit.".into(),
+                "Markdown indentation exceeds the input limit.".into_text(),
             ));
         }
     }
@@ -659,7 +665,9 @@ pub(crate) fn decode_base64(input: &str, limit: usize) -> Result<Vec<u8>> {
         started = true;
         if bits >= 2 {
             if output.len() == limit {
-                return Err(Error::App("Decoded Base64 exceeds the byte limit.".into()));
+                return Err(Error::App(
+                    "Decoded Base64 exceeds the byte limit.".into_text(),
+                ));
             }
             output.push((accumulator << (8 - bits)) | (value >> (bits - 2)));
             bits -= 2;

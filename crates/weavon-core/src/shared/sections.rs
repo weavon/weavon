@@ -1,5 +1,6 @@
 //! Groups document blocks into sections.
 
+use weavon_ast::slicing::EditExt as _;
 use weavon_ast::{Attr, Block, Inline, Text};
 
 use crate::{Error, Result};
@@ -77,7 +78,7 @@ pub fn prepare_slides(mut blocks: Vec<Block>, level: i64, depth: usize) -> Resul
         }
     }
     if !starts_slide {
-        blocks.insert(0, untitled());
+        blocks.insert_at(0, untitled());
     }
     Ok(blocks)
 }
@@ -344,7 +345,7 @@ impl Sections {
         if self.number && !unnumbered {
             let number = self.count(level)?;
             if !attributes.iter().any(|(key, _)| key == "number") {
-                attributes.insert(0, (super::text_from("number"), number));
+                attributes.insert_at(0, (super::text_from("number"), number));
             }
         }
         let header = Block::header(

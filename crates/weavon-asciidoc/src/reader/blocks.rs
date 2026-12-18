@@ -1,5 +1,6 @@
 use std::path::Path;
 use weavon_ast::SortCold as _;
+use weavon_ast::slicing::EditExt as _;
 use weavon_ast::slicing::SliceExt as _;
 
 use crate::CrateResult as Result;
@@ -581,7 +582,7 @@ impl State<'_> {
         if attr.is_empty() && title.is_none() {
             return Ok(blocks);
         }
-        attr.attributes.insert(
+        attr.attributes.insert_at(
             0,
             (
                 weavon_core::shared::text_from("wrapper"),
@@ -601,7 +602,7 @@ impl State<'_> {
         depth: usize,
     ) -> Result<Vec<Block>> {
         if let Some(title) = title {
-            blocks.insert(
+            blocks.insert_at(
                 0,
                 Block::div(
                     Attr::new("", vec![weavon_core::shared::text_from("title")], vec![]),

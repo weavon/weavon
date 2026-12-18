@@ -1,5 +1,6 @@
 use crate::CrateResult as Result;
 use std::borrow::Cow;
+use weavon_ast::slicing::EditExt as _;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Attr, Format, Inline, MathType, QuoteType, Target};
 use weavon_core::shared::stringify;
@@ -509,7 +510,7 @@ impl Writer<'_> {
             if slot == self.images.len() {
                 self.last_image_open = open;
             }
-            self.images.insert(slot, definition.above(vcat(options)));
+            self.images.insert_at(slot, definition.above(vcat(options)));
             if let Some((_, slot)) = self.image_ids.iter_mut().find(|(k, _)| k == name.as_str()) {
                 *slot = image;
             } else {

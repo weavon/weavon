@@ -2,6 +2,7 @@ use crate::CrateResult as Result;
 use weavon_archive::media::sha1_hex;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Attr, Inline, MetaValue, Target};
+use weavon_core::shared::IntoText as _;
 use weavon_core::{Error, MediaItem};
 
 use super::{
@@ -401,7 +402,7 @@ impl Parser<'_> {
                 let inches = value as f64 / 1440.0;
                 attr.attributes.push((
                     weavon_core::shared::text_from(key),
-                    format!("{inches:?}in").into(),
+                    format!("{inches:?}in").into_text(),
                 ));
             }
         }

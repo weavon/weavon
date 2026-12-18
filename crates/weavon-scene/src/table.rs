@@ -1,6 +1,7 @@
 //! Tables and drawings.
 
 use std::num::NonZeroU32;
+use weavon_ast::slicing::EditExt as _;
 use weavon_ast::slicing::SliceExt as _;
 
 use weavon_ast::Text;
@@ -51,7 +52,7 @@ impl Table {
                 if at > 0 && spans.at(at - 1).1 > col {
                     return Err(fault);
                 }
-                spans.insert(at, (col, col_end));
+                spans.insert_at(at, (col, col_end));
             }
         }
         Ok(Self {

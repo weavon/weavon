@@ -1,10 +1,13 @@
 //! The conversion of a document tree to HTML.
 
+use weavon_ast::slicing::CellExt as _;
+use weavon_ast::slicing::EditExt as _;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{
     Attr, Block, Caption, Format, Inline, ListAttributes, ListNumberStyle, MathType, Pandoc,
     QuoteType, Target,
 };
+use weavon_core::shared::IntoText as _;
 use weavon_core::{
     Context, Error, Extension, HighlightMethod, HtmlMathMethod, LogMessage, ObfuscationMethod,
     ReferenceLocation, Result, Text, WrapOption, WriterOptions,
@@ -97,7 +100,7 @@ pub(crate) fn write_with_slides(
         let untitled = Block::header(
             slides.level,
             Attr::default(),
-            vec![Inline::Str("\0".into())],
+            vec![Inline::Str("\0".into_text())],
         );
         let blocks = slides.prepare(&doc.blocks, &untitled, writer.max_depth)?;
         if options.number_sections && blocks.iter().any(|block| std::ptr::eq(*block, &untitled)) {
@@ -360,7 +363,7 @@ fn finish_output(out: Sink, width: Option<usize>, context: &Context) -> Result<T
     };
     context.check_deadline()?;
     text.map(Text::from)
-        .ok_or_else(|| Error::App("The HTML output exceeds the output limit.".into()))
+        .ok_or_else(|| Error::App("The HTML output exceeds the output limit.".into_text()))
 }
 
 /// The differential check of the test builds: the streaming sink and the
@@ -579,7 +582,7 @@ impl Html<'_> {
     /// Returns the next depth, or an error when the document is too deep.
     pub(crate) fn enter(&self, depth: usize) -> Result<usize> {
         if depth >= self.max_depth {
-            return Err(Error::App(Text::from(
+            return Err(Error::App(weavon_core::shared::text_from(
                 "The document is nested too deeply for the HTML writer.",
             )));
         }
@@ -643,7 +646,7 @@ impl Html<'_> {
             }
             if !seen.insert(key.as_str()) {
                 self.warnings
-                    .borrow_mut()
+                    .write_ref()
                     .push(LogMessage::DuplicateAttribute(key.clone(), value.clone()));
                 continue;
             }
@@ -730,16 +733,16 @@ impl Html<'_> {
     /// Computes a value with the warnings of the computation kept back, so
     /// that the caller can report them later with `report_later`.
     pub(crate) fn warn_later<T>(&self, compute: impl FnOnce(&Self) -> T) -> (T, Vec<LogMessage>) {
-        let mark = self.warnings.borrow().len();
+        let mark = self.warnings.read_ref().len();
         let value = compute(self);
-        let later = self.warnings.borrow_mut().split_off(mark);
+        let later = self.warnings.write_ref().split_from(mark);
         (value, later)
     }
 
     /// Reports the warnings that `warn_later` kept back.
     pub(crate) fn report_later(&self, later: Vec<LogMessage>) {
         if !later.is_empty() {
-            self.warnings.borrow_mut().extend(later);
+            self.warnings.write_ref().extend(later);
         }
     }
 

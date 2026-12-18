@@ -1,4 +1,5 @@
 use super::*;
+use weavon_ast::slicing::EditExt as _;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::text_from;
 
@@ -211,7 +212,7 @@ impl<'a, 'c> Parser<'a, 'c> {
                         )
                     })
                     .collect();
-                let first = letters.remove(0);
+                let first = letters.remove_at(0);
                 self.pending.extend(letters.into_iter().rev());
                 Some(vec![first])
             }

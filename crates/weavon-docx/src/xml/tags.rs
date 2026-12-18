@@ -1,4 +1,5 @@
 use super::*;
+use weavon_ast::slicing::EditExt as _;
 
 impl ParserState {
     pub(super) fn parse_start_tag(
@@ -307,7 +308,7 @@ impl ParserState {
                     return Err(XmlError::DomBudget);
                 }
                 if !materialize && !is_xmlns {
-                    arena.decoded.truncate(dec_start);
+                    arena.decoded.truncate_at(dec_start);
                 }
                 (TextRef::from_decoded(dec_start, dec_len), dec_len)
             };

@@ -1,6 +1,7 @@
 //! The tokenizer of merge templates, with the rules for standalone tag lines.
 
 use crate::CliResult;
+use weavon::ast::slicing::EditExt as _;
 use weavon::ast::slicing::SliceExt as _;
 
 #[derive(Debug)]
@@ -239,7 +240,7 @@ fn trim_trailing_whitespace(tokens: &mut [Token]) {
     }) = tokens.last_mut()
     {
         let trimmed_len = text.trim_end().len();
-        text.truncate(trimmed_len);
+        text.truncate_at(trimmed_len);
     }
 }
 
@@ -283,7 +284,7 @@ fn strip_trailing_line_spaces(tokens: &mut [Token]) {
             None => 0,
         };
         if text.at(keep..).bytes().all(|b| b == b' ' || b == b'\t') {
-            text.truncate(keep);
+            text.truncate_at(keep);
         }
     }
 }

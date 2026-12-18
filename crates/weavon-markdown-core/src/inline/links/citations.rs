@@ -279,7 +279,7 @@ impl Inl<'_, '_> {
         }
         let mut out = self.sub(t, false);
         if t.starts_with([' ', '\n']) && !matches!(out.first(), Some(Inline::Space)) {
-            out.insert(0, Inline::Space);
+            out.insert_at(0, Inline::Space);
         }
         out
     }

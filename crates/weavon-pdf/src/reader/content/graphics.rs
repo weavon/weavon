@@ -1,4 +1,5 @@
 use super::*;
+use weavon_ast::slicing::EditExt as _;
 
 pub(super) fn matrix_of(operands: &[Object]) -> Option<Matrix> {
     if operands.len() < 6 {
@@ -238,7 +239,7 @@ impl Interpreter<'_, '_> {
                                 && let Err(i) =
                                     self.cache.forms.binary_search_by_key(&id, |&(k, _)| k)
                             {
-                                self.cache.forms.insert(i, (id, Rc::clone(&data)));
+                                self.cache.forms.insert_at(i, (id, Rc::clone(&data)));
                             }
                             data
                         }

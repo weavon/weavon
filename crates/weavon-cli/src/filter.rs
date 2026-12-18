@@ -496,12 +496,17 @@ mod wasm {
         context
             .check_contents(&found.program, &bytes)
             .map_err(|error| failure(label, error.to_string()))?;
-        let wasi_args: Vec<Text> = std::iter::once(Text::from(label))
+        let wasi_args: Vec<Text> = std::iter::once(weavon::shared::text_from(label))
             .chain(args.iter().cloned())
             .collect();
         let env: Vec<(Text, Text)> = variables
             .iter()
-            .map(|(name, value)| (Text::from(*name), Text::from(value.as_str())))
+            .map(|(name, value)| {
+                (
+                    weavon::shared::text_from(name),
+                    weavon::shared::text_from(value.as_str()),
+                )
+            })
             .collect();
         let output =
             weavon_wasm_filter::run_module(&bytes, input, &wasi_args, &env, &limits, context);
@@ -585,7 +590,7 @@ mod wasm {
                 super::ENVIRONMENT_VARIABLES
                     .iter()
                     .filter(|name| !KEPT_VARIABLES.contains(name))
-                    .map(|name| (Text::from(*name), None)),
+                    .map(|name| (weavon::shared::text_from(name), None)),
             )
             .collect()
     }

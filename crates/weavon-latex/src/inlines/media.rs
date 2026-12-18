@@ -1,4 +1,5 @@
 use super::*;
+use weavon_core::shared::IntoText as _;
 
 const SVG_RASTER_SCALE: f64 = 2.0;
 
@@ -162,7 +163,7 @@ impl LatexWriter<'_> {
         media.insert(
             png_path.clone(),
             MediaItem {
-                mime_type: "image/png".into(),
+                mime_type: "image/png".into_text(),
                 contents: png_bytes,
             },
         );

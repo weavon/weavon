@@ -2,6 +2,7 @@
 //! is SHA-512 with other initial values and a shorter digest.
 
 use std::hint::black_box;
+use weavon_ast::slicing::CopyExt as _;
 use weavon_ast::slicing::SliceExt as _;
 
 const K: [u64; 80] = [
@@ -174,7 +175,7 @@ impl Sha512Hasher {
             let (head, tail) = rest.split_at(take);
             self.pending
                 .at_mut(self.filled..self.filled + take)
-                .copy_from_slice(head);
+                .copy_all(head);
             self.filled += take;
             rest = tail;
             if self.filled < 128 {
@@ -187,7 +188,7 @@ impl Sha512Hasher {
         for block in blocks {
             compress(&mut self.state, block);
         }
-        self.pending.at_mut(..tail.len()).copy_from_slice(tail);
+        self.pending.at_mut(..tail.len()).copy_all(tail);
         self.filled = tail.len();
     }
 
@@ -203,7 +204,7 @@ impl Sha512Hasher {
         }
         self.pending
             .at_mut(112..)
-            .copy_from_slice(&bit_length.to_be_bytes());
+            .copy_all(&bit_length.to_be_bytes());
         compress(&mut self.state, &self.pending);
         let mut digest = [0u8; 64];
         for (bytes, word) in digest.as_chunks_mut::<8>().0.iter_mut().zip(self.state) {

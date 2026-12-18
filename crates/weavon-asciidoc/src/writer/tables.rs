@@ -1,3 +1,4 @@
+use weavon_ast::slicing::EditExt as _;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Alignment, Block, Cell, ColWidth, Row, Table};
 use weavon_core::LogMessage;
@@ -113,7 +114,7 @@ impl Renderer<'_> {
         let head_row = if head_rows.is_empty() {
             None
         } else {
-            Some(head_rows.remove(0))
+            Some(head_rows.remove_at(0))
         };
         let mut body_rows = head_rows;
         for body in &table.bodies {

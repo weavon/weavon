@@ -8,6 +8,7 @@
 use std::collections::HashMap;
 use std::io::Read as _;
 use std::sync::OnceLock;
+use weavon_ast::slicing::CopyExt as _;
 use weavon_ast::slicing::SliceExt as _;
 
 use flate2::read::ZlibDecoder;
@@ -77,7 +78,7 @@ fn tables() -> &'static Tables {
         let mut single_byte = Vec::with_capacity(SINGLE_BYTE_COUNT);
         for _ in 0..SINGLE_BYTE_COUNT {
             let mut arr = [0u16; SINGLE_BYTE_LEN];
-            arr.copy_from_slice(u16s.at(offset..offset + SINGLE_BYTE_LEN));
+            arr.copy_all(u16s.at(offset..offset + SINGLE_BYTE_LEN));
             single_byte.push(arr);
             offset += SINGLE_BYTE_LEN;
         }

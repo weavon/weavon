@@ -1,4 +1,5 @@
 use weavon_ast::{Attr, Format, Inline, MathType};
+use weavon_core::shared::IntoText as _;
 
 use super::index::Index;
 use super::{Token, TokenItem, entities, token};
@@ -108,7 +109,7 @@ impl Parser<'_> {
             {
                 return token(end, Inline::Str(weavon_core::shared::text_from(value)));
             }
-            let number = Inline::Str(command.get(..digits)?.into());
+            let number = Inline::Str(command.get(..digits)?.into_text());
             let item = weavon_ast::match_name! { name,
                 "textbf" => Inline::Strong(vec![number]),
                 "textit" => Inline::Emph(vec![number]),

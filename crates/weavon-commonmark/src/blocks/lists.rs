@@ -1,5 +1,6 @@
 use super::{Content, Kind, ListData, ListKind, Node, NumStyle, Parser, Start};
 use crate::scan::{is_space_or_tab, normalize_label};
+use weavon_ast::slicing::EditExt as _;
 use weavon_ast::slicing::SliceExt as _;
 
 impl Parser<'_> {
@@ -233,7 +234,7 @@ impl Parser<'_> {
                 if let Some(node) = self.nodes.get_mut(parent)
                     && let Some(p) = position
                 {
-                    node.children.remove(p);
+                    node.children.remove_at(p);
                 }
                 list
             }

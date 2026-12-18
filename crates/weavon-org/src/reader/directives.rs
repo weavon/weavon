@@ -2,6 +2,7 @@ use std::collections::HashSet;
 use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf};
 use weavon_ast::slicing::SliceExt as _;
+use weavon_core::shared::IntoText as _;
 
 use crate::CrateResult as Result;
 use weavon_ast::{Attr, Block, Format, Inline, MetaValue, Text};
@@ -479,7 +480,7 @@ impl Parser<'_> {
                 for path in words(value) {
                     self.append_meta(
                         "bibliography",
-                        MetaValue::MetaString(path.trim_matches('"').into()),
+                        MetaValue::MetaString(path.trim_matches('"').into_text()),
                     );
                 }
             },

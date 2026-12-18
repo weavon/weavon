@@ -1,4 +1,5 @@
 use super::*;
+use weavon_ast::slicing::EditExt as _;
 
 impl Fonts {
     /// Makes the font set with the core faces only.
@@ -139,7 +140,7 @@ impl Fonts {
         if prefer_system_first
             && let Some(pos) = fallback_list.iter().position(|file| file.lang.is_some())
         {
-            let sys = fallback_list.remove(pos);
+            let sys = fallback_list.remove_at(pos);
             fallback_list.insert(0, sys);
         }
         for file in fallback_list {

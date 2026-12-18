@@ -1,5 +1,7 @@
 //! Converts the shared TeX expression tree to StarMath.
 
+use weavon_ast::slicing::EditExt as _;
+
 mod kind;
 
 use std::fmt::Write as _;
@@ -548,7 +550,7 @@ fn scripts(
             }
         }
     } else {
-        out.truncate(out.trim_end().len());
+        out.truncate_at(out.trim_end().len());
         script_suffix(&mut out, sub, sup, display)?;
     }
     Ok(out)

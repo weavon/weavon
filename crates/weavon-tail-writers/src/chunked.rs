@@ -3,6 +3,7 @@ use weavon_archive::{
     media::{hashed_media_path, is_safe_media_path},
     zip::ArchiveWriter,
 };
+use weavon_ast::slicing::EditExt as _;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::walk::{query_inlines, walk_inlines_mut};
 use weavon_ast::{Block, Inline, Pandoc};
@@ -451,7 +452,7 @@ fn flatten_sections(
             }
             if let Some(number) = number {
                 attr.attributes.retain(|(key, _)| key != "number");
-                attr.attributes.insert(
+                attr.attributes.insert_at(
                     0,
                     (
                         weavon_core::shared::text_from("number"),
@@ -559,7 +560,7 @@ fn toc(sections: &[Section], options: &WriterOptions) -> String {
                 );
                 if work.len() != start {
                     out.push_str("\n<ul>\n");
-                    work.insert(start, Event::EndList);
+                    work.insert_at(start, Event::EndList);
                 }
             }
             Event::Item(index) => {

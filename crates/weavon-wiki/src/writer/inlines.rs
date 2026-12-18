@@ -1,4 +1,5 @@
 use crate::CrateResult as Result;
+use weavon_ast::slicing::EditExt as _;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::walk::query_inlines;
 use weavon_ast::{Attr, Block, Inline, MathType, QuoteType, Target};
@@ -224,7 +225,7 @@ impl Writer<'_> {
                     } else {
                         self.blocks(blocks, depth + 1)?
                     };
-                    content.truncate(content.trim_end_matches('\n').len());
+                    content.truncate_at(content.trim_end_matches('\n').len());
                     let newlines = self.doku_note_newlines(blocks);
                     content.extend(std::iter::repeat_n('\n', newlines));
                     (self.doku_quote_depth, self.doku_list_depth) = state;

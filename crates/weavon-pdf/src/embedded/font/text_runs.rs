@@ -1,4 +1,5 @@
 use super::*;
+use weavon_ast::slicing::EditExt as _;
 use weavon_ast::slicing::SliceExt as _;
 
 /// Appends glyph IDs as a `Tj` hex string, or as a `TJ` array when a glyph
@@ -121,7 +122,7 @@ impl Fonts {
                 && !c.is_whitespace()
                 && let Err(pos) = self.missing.binary_search(&c)
             {
-                self.missing.insert(pos, c);
+                self.missing.insert_at(pos, c);
             }
         }
         let mut runs: Vec<GlyphRun> = Vec::new();

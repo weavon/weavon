@@ -379,7 +379,7 @@ fn try_parse_plain_inlines(
         let word_end = i;
         if i >= len {
             let Some(mut s) = spans else {
-                return Ok(vec![Inline::Str(Text::new(trimmed))]);
+                return Ok(vec![Inline::Str(weavon_core::shared::text_from(trimmed))]);
             };
             s.push((word_start as u32, (word_end as u32) << 1));
             let word_count = s.len();
@@ -387,7 +387,9 @@ fn try_parse_plain_inlines(
             for (idx, &(ws, we_nl)) in s.iter().enumerate() {
                 let start = ws as usize;
                 let end = (we_nl >> 1) as usize;
-                out.push(Inline::Str(Text::new(trimmed.at(start..end))));
+                out.push(Inline::Str(weavon_core::shared::text_from(
+                    trimmed.at(start..end),
+                )));
                 if idx + 1 < word_count {
                     out.push(if (we_nl & 1) != 0 {
                         Inline::SoftBreak
@@ -552,7 +554,7 @@ impl<'a, 'e> Parser<'a, 'e> {
                 _ => {}
             }
         }
-        self.append(Kind::OwnedText(Text::new(text)));
+        self.append(Kind::OwnedText(weavon_core::shared::text_from(text)));
     }
 
     /// Appends computed text, as `append_text` does.

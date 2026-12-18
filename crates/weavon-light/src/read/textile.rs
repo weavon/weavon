@@ -1,6 +1,7 @@
 use crate::CrateResult as Result;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Attr, Block, Format as RawFormat, Inline};
+use weavon_core::shared::IntoText as _;
 
 use super::{
     State, block_html, collect_delimited, expand_tabs, joined, paragraph_end, split_textile_html,
@@ -68,7 +69,8 @@ impl State<'_> {
                     let (text, end) = collect_delimited(lines, i, body, "</pre>");
                     out.push(Block::code_block(
                         Attr::default(),
-                        expand_tabs(text.trim_matches('\n'), self.inline.options.tab_stop).into(),
+                        expand_tabs(text.trim_matches('\n'), self.inline.options.tab_stop)
+                            .into_text(),
                     ));
                     i = end.unwrap_or(lines.len());
                 } else {

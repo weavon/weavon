@@ -5,6 +5,7 @@
 //! 0..scene.height]` in standard Y-up PDF user space.
 
 use std::fmt::{self, Write as _};
+use weavon_ast::slicing::EditExt as _;
 
 use crate::VectorError;
 
@@ -191,7 +192,7 @@ fn emit_pdf_impl(
     };
     emit_scene(scene, &mut content, &mut text_emitter, &mut gstates);
     if content.exceeded {
-        content.out.truncate(start);
+        content.out.truncate_at(start);
         return Err(VectorError::LimitExceeded("max_pdf_ops_bytes"));
     }
     Ok(())

@@ -253,8 +253,8 @@ pub fn tokenize(input: &str) -> Vec<Token> {
     let mut attrs = borrowed.attrs.into_iter();
     let mut out = Vec::with_capacity(borrowed.tokens.len());
     let cow_to_text = |c: Cow<'_, str>| match c {
-        Cow::Borrowed(s) => Text::new(s),
-        Cow::Owned(s) => Text::new(&s),
+        Cow::Borrowed(s) => weavon_core::shared::text_from(s),
+        Cow::Owned(s) => weavon_core::shared::text_from(&s),
     };
     let bytes = input.as_bytes();
     let mut cursor = 0usize;

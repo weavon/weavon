@@ -1,5 +1,6 @@
 //! Tables: simple, pipe, multiline and grid tables, and the HTML form.
 
+use weavon_ast::slicing::EditExt as _;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::{IntoText, text_from};
 mod grid;
@@ -71,7 +72,7 @@ fn grid(table: &Table) -> Grid<'_> {
     let head = if head_rows.is_empty() {
         None
     } else {
-        Some(head_rows.remove(0))
+        Some(head_rows.remove_at(0))
     };
     Grid {
         aligns,

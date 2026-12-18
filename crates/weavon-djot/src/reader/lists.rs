@@ -1,4 +1,5 @@
 use super::*;
+use weavon_ast::slicing::EditExt as _;
 
 #[derive(Clone, Copy)]
 pub(super) struct Marker {
@@ -203,7 +204,7 @@ impl<'s> State<'_, 's> {
                         Some(Block::Para(inlines) | Block::Plain(inlines)) => {
                             inlines.splice(..0, [label, Inline::Space]).for_each(drop)
                         }
-                        _ => item.insert(0, Block::Plain(vec![label])),
+                        _ => item.insert_at(0, Block::Plain(vec![label])),
                     }
                     items.push(item);
                 } else {

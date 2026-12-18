@@ -5,6 +5,7 @@
 //! page-break controls, and Flexbox container/item layout rules.
 
 use weavon_ast::SortCold as _;
+use weavon_ast::slicing::EditExt as _;
 
 use weavon_ast::Attr;
 use weavon_core::shared::{str_from, str_range, str_to};
@@ -264,7 +265,7 @@ fn rules_bucket<'a>(
     match map.binary_search_by(|(k, _)| k.as_str().cmp(key)) {
         Ok(i) => &mut map[i].1,
         Err(i) => {
-            map.insert(i, (key.to_owned(), Vec::new()));
+            map.insert_at(i, (key.to_owned(), Vec::new()));
             &mut map[i].1
         }
     }

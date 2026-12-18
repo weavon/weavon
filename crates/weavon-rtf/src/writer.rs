@@ -1,3 +1,6 @@
+use weavon_ast::slicing::CellExt as _;
+use weavon_core::shared::IntoText as _;
+
 mod lists;
 
 use std::cell::{Cell, RefCell};
@@ -92,7 +95,7 @@ pub(crate) fn write(
             depth,
             &mut |blocks| {
                 let mut out = String::new();
-                let mut renderer = renderer.borrow_mut();
+                let mut renderer = renderer.write_ref();
                 if let [Block::Para(items)] = blocks
                     && ["title", "author", "date"].iter().any(|key| {
                         matches!(doc.meta.get(key), Some(MetaValue::MetaBlocks(value))
@@ -108,7 +111,7 @@ pub(crate) fn write(
             },
             &mut |inlines| {
                 let mut out = String::new();
-                renderer.borrow_mut().inlines(&mut out, inlines, 0)?;
+                renderer.write_ref().inlines(&mut out, inlines, 0)?;
                 Ok(Doc::literal(out))
             },
         )?
@@ -527,7 +530,7 @@ impl Renderer<'_> {
                         Err(error) => {
                             self.context.report(LogMessage::CouldNotConvertTexMath(
                                 tex.clone(),
-                                error.detail(tex).into(),
+                                error.detail(tex).into_text(),
                             ));
                             let marker = if *kind == MathType::DisplayMath {
                                 "$$"
@@ -651,7 +654,7 @@ impl Renderer<'_> {
         }
         Err(last
             .map(Into::into)
-            .unwrap_or_else(|| Error::ResourceNotFound(url.into()).into()))
+            .unwrap_or_else(|| Error::ResourceNotFound(url.into_text()).into()))
     }
 
     fn image(&mut self, out: &mut String, attr: &Attr, target: &Target) -> Result<()> {

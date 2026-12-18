@@ -2,6 +2,7 @@
 
 use std::borrow::Cow;
 use weavon_ast::slicing::SliceExt as _;
+use weavon_core::shared::IntoText as _;
 
 use weavon_ast::{Attr, Block, Inline};
 use weavon_core::Result;
@@ -310,7 +311,7 @@ impl LatexWriter<'_> {
                                     let header = match heading_id {
                                         Some(id) => {
                                             let mut heading = attr.as_ref().clone();
-                                            heading.id = (*id).into();
+                                            heading.id = (*id).into_text();
                                             w.write_header_command(*section_level, &heading, title)
                                         }
                                         None => w.write_header_command(*section_level, attr, title),

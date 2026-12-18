@@ -2,6 +2,7 @@
 
 use super::markup::walk_xml_elements;
 use super::*;
+use weavon::ast::slicing::EditExt as _;
 use weavon::shared::IntoText;
 
 const WML_NS: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
@@ -353,7 +354,7 @@ fn scrub_wml_element_tree(root: &mut XmlElement) {
                             }
                         }
                         // Splice unwrapped children directly into the current frame's remaining queue.
-                        let rest = frame.elem.children.split_off(frame.next_child);
+                        let rest = frame.elem.children.split_from(frame.next_child);
                         frame.elem.children.extend(child.children);
                         frame.elem.children.extend(rest);
                         continue;

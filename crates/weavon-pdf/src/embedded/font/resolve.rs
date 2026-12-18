@@ -1,4 +1,5 @@
 use super::*;
+use weavon_ast::slicing::EditExt as _;
 use weavon_ast::slicing::SliceExt as _;
 
 impl Fonts {
@@ -101,7 +102,7 @@ impl Fonts {
                 && from > first
             {
                 let index = order.remove(from);
-                order.insert(first, index);
+                order.insert_at(first, index);
             }
             let mut stack = FontStack::new();
             for &index in &order {

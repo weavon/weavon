@@ -1,4 +1,5 @@
 use super::*;
+use weavon_ast::slicing::EditExt as _;
 use weavon_core::shared::{IntoText, text_from};
 
 fn intern_slice(tokens: &mut [Tok], input: &str, pool: &mut TextPool) -> Result<(), SpanLimit> {
@@ -473,7 +474,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         {
             let combined = weavon_ast::join_text!(self.tok_text(&next), self.tok_text(&first));
             next.span = self.pool.push_str(&combined)?;
-            expanded.remove(0);
+            expanded.remove_at(0);
         }
         expanded.insert(0, next);
         self.push_tokens("expandafter", depth, expanded)

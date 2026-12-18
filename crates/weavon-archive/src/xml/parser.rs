@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::ops::Range;
 use std::sync::Arc;
+use weavon_ast::slicing::EditExt as _;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::{IntoText, text_from};
 
@@ -153,7 +154,7 @@ impl<'a, 'pi> Parser<'a, 'pi> {
             Err(i) => {
                 self.dom.charge(SHARED_STR_BYTES.saturating_add(s.len()))?;
                 let arc: Arc<str> = Arc::from(s);
-                self.interned.insert(i, Arc::clone(&arc));
+                self.interned.insert_at(i, Arc::clone(&arc));
                 Ok(arc)
             }
         }
@@ -669,7 +670,7 @@ impl<'a, 'pi> Parser<'a, 'pi> {
                             weavon_ast::join_text!("duplicated attribute ", name.local),
                         ));
                     }
-                    Err(pos) => seen.insert(pos, key),
+                    Err(pos) => seen.insert_at(pos, key),
                 }
             }
         }

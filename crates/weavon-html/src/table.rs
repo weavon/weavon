@@ -1,7 +1,9 @@
 //! Tables: the normalization of rows and spans, and the HTML form.
 
+use weavon_ast::slicing::EditExt as _;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Alignment, Attr, Block, Cell, ColSpec, ColWidth, Inline, Row, Table};
+use weavon_core::shared::IntoText as _;
 use weavon_core::{Error, Result};
 
 use crate::html::{Attrs, Html};
@@ -252,10 +254,10 @@ impl Html<'_> {
                 {
                     let percent = (total_width * 100.0).floor() as i64;
                     let mut attr = table.attr.clone();
-                    attr.attributes.insert(
+                    attr.attributes.insert_at(
                         0,
                         (
-                            "style".into(),
+                            "style".into_text(),
                             weavon_ast::join_text!("width:", percent, "%;").into(),
                         ),
                     );
@@ -469,7 +471,7 @@ impl Html<'_> {
                 .sum::<usize>();
         if rows.saturating_mul(table.col_specs.len()) > self.max_table_cells {
             return Err(Error::App(
-                "The HTML table exceeds the table cell limit.".into(),
+                "The HTML table exceeds the table cell limit.".into_text(),
             ));
         }
         Ok(())
@@ -795,7 +797,7 @@ impl Html<'_> {
             match pairs.iter_mut().find(|(key, _)| *key == generated.0) {
                 Some(pair) if self.html5() => pair.1 = merge_alignment(align, &pair.1).into(),
                 Some(pair) => pair.1 = generated.1,
-                None => pairs.insert(0, generated),
+                None => pairs.insert_at(0, generated),
             }
         }
         let cell_attr = Attr::new(attr.id.clone(), attr.classes.clone(), pairs);

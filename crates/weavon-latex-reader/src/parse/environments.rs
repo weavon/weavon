@@ -1,4 +1,5 @@
 use super::*;
+use weavon_ast::slicing::EditExt as _;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::read_as_int as decimal_wrapping;
 use weavon_core::shared::{IntoText, text_from};
@@ -439,7 +440,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             intro.append(first);
             *first = intro;
         } else {
-            content.insert(0, Block::Para(intro));
+            content.insert_at(0, Block::Para(intro));
         }
         let qed = Inline::Str("\u{a0}◻".into_text());
         if let Some(Block::Para(last)) = content.last_mut() {

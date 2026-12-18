@@ -1,5 +1,7 @@
 //! Turns the block tree into Pandoc blocks and parses the inline content.
 
+use weavon_ast::slicing::CellExt as _;
+use weavon_ast::slicing::EditExt as _;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{
     Alignment, Attr, Block, Caption, Cell, ColSpec, ColWidth, Format, Inline, ListAttributes,
@@ -70,7 +72,7 @@ pub(crate) fn convert(tree: &mut Tree<'_>, config: &Config, spans: Option<&Spans
     };
     // A note body moves to its reference, so its spans do not describe the
     // place of the note in the tree.
-    let before_notes = spans.map(|s| s.recorder.borrow().mark());
+    let before_notes = spans.map(|s| s.recorder.read_ref().mark());
     if config.footnotes {
         let mut labels: Vec<(String, usize)> = Vec::new();
         for index in note_indices {
@@ -97,7 +99,7 @@ pub(crate) fn convert(tree: &mut Tree<'_>, config: &Config, spans: Option<&Spans
         converter.current_note = None;
     }
     if let (Some(spans), Some(mark)) = (spans, before_notes) {
-        spans.recorder.borrow_mut().truncate(mark);
+        spans.recorder.write_ref().truncate(mark);
     }
     if config.auto_identifiers || config.implicit_refs {
         converter.assign_heading_ids(&root);
@@ -559,7 +561,7 @@ impl Converter<'_> {
                         inlines.insert(0, Inline::Space);
                         inlines.insert(0, mark);
                     }
-                    _ => blocks.insert(0, Block::Plain(vec![mark])),
+                    _ => blocks.insert_at(0, Block::Plain(vec![mark])),
                 }
             }
             items.push(blocks);

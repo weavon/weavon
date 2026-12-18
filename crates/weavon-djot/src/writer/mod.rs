@@ -1,3 +1,5 @@
+use weavon_ast::slicing::EditExt as _;
+
 mod attributes;
 mod captions;
 mod tables;
@@ -535,7 +537,7 @@ impl<'a> Render<'a> {
                     if let Some(Inline::Str(last)) = group.last() {
                         let kept = last.trim_end_matches([' ', '\t']).len();
                         let end = text.len() - (last.len() - kept);
-                        text.to_mut().truncate(end);
+                        text.to_mut().truncate_at(end);
                     }
                 }
                 let line_start = after_linebreak || after_newline;

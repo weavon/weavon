@@ -1,4 +1,5 @@
 use std::ops::Range;
+use weavon_ast::slicing::EditExt as _;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::{IntoText, text_from};
 
@@ -700,7 +701,7 @@ fn push_normalized_after(out: &mut Vec<Inline>, floor: usize, mut inl: Inline) {
 /// with a neighbor or that the next lift changes, so the next barrier
 /// pushes and lifts the items from `stable` again.
 fn settle(settled: &mut Vec<Inline>, stable: &mut usize, pending: Vec<Inline>) {
-    let again = settled.split_off(*stable);
+    let again = settled.split_from(*stable);
     // A push changes only the last items of `settled`. It appends a new item
     // or ends with its changed items, so the length shows the first change.
     let mut touched = settled.len();
@@ -708,7 +709,7 @@ fn settle(settled: &mut Vec<Inline>, stable: &mut usize, pending: Vec<Inline>) {
         push_normalized_inline(settled, inl);
         touched = touched.min(settled.len().saturating_sub(1));
     }
-    let changed = settled.split_off(touched);
+    let changed = settled.split_from(touched);
     *stable = touched + changed.iter().take_while(|inl| is_lifted(inl)).count();
     for item in lift_outer_edge_spaces(changed) {
         push_merging_space(settled, item);

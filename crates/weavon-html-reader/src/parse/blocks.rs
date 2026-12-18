@@ -1,4 +1,5 @@
 use super::*;
+use weavon_ast::slicing::EditExt as _;
 use weavon_core::shared::{IntoText, text_from};
 
 impl<'a> Parser<'a> {
@@ -385,7 +386,7 @@ impl<'a> Parser<'a> {
             "section" | "header" | "aside" => attr.classes.insert(0, text_from(name)),
             "main" if attr.get("role").is_none() => {
                 attr.attributes
-                    .insert(0, ("role".into_text(), "main".into_text()));
+                    .insert_at(0, ("role".into_text(), "main".into_text()));
             }
             _ => {}
         }

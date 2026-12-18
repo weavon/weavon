@@ -1,6 +1,7 @@
 use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf};
 use weavon_ast::slicing::SliceExt as _;
+use weavon_core::shared::IntoText as _;
 
 use std::rc::Rc;
 
@@ -954,7 +955,7 @@ fn include_loop(source: &str, pos: &SourcePos) -> Error {
             &crate::u64_str(u64::from(pos.column)),
             ")",
         ])
-        .into(),
+        .into_text(),
     )
 }
 

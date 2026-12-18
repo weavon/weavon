@@ -1,6 +1,7 @@
 //! Inline elements.
 
 use crate::Result;
+use weavon_ast::slicing::EditExt as _;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Attr, Citation, CitationMode, Format, Inline, MathType, QuoteType, Target, Text};
 use weavon_core::shared::{IntoText, text_from};
@@ -791,7 +792,7 @@ impl W<'_> {
             self.image_label_repeats += 1;
             let messages = self.messages.len();
             let second = self.delimited(content, "*", "*");
-            let repeated_messages = self.messages.split_off(messages);
+            let repeated_messages = self.messages.split_from(messages);
             self.messages
                 .extend(repeated_messages.into_iter().filter(|message| {
                     !matches!(

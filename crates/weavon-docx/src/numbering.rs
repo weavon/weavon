@@ -2,6 +2,7 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use weavon_ast::slicing::CellExt as _;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::text_from;
 
@@ -254,7 +255,7 @@ impl LazyNumbering {
                 has_start_override: start_ov.is_some(),
             });
         }
-        let mut cache = self.cache.borrow_mut();
+        let mut cache = self.cache.write_ref();
         let ov_slot = if entry.ov_start < entry.ov_end {
             Some(self.ensure_overrides_cached(&mut cache, dense_idx, entry))
         } else {

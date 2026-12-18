@@ -1,3 +1,5 @@
+use weavon_ast::slicing::EditExt as _;
+
 mod expand;
 mod table;
 
@@ -284,7 +286,7 @@ impl Parser {
             if body.is_empty()
                 || (mac == "IP" && term.is_empty() && !matches!(body.first(), Some(Block::Para(_))))
             {
-                body.insert(0, Block::Para(Vec::new()));
+                body.insert_at(0, Block::Para(Vec::new()));
             }
             if kind == Kind::Definition {
                 terms.push((term, vec![body]));

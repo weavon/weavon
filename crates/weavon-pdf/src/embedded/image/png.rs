@@ -1,4 +1,5 @@
 use super::*;
+use weavon_ast::slicing::CopyExt as _;
 
 // PNG.
 
@@ -425,7 +426,7 @@ impl PngRows<'_> {
                     &mut color,
                     has_alpha.then_some(&mut alpha),
                 )?;
-                prev_row.copy_from_slice(current);
+                prev_row.copy_all(current);
             }
         } else {
             let mut row_color = Vec::with_capacity(width * out_channels);
@@ -463,7 +464,7 @@ impl PngRows<'_> {
                         &mut row_color,
                         has_alpha.then_some(&mut row_alpha),
                     )?;
-                    prev_row.copy_from_slice(current);
+                    prev_row.copy_all(current);
                     for (sx, rgb) in row_color.chunks_exact(out_channels).enumerate().take(width) {
                         let dx = sx * dw / width;
                         let di = dx * out_channels;
@@ -567,13 +568,12 @@ impl PngRows<'_> {
                     &mut row_color,
                     has_alpha.then_some(&mut row_alpha),
                 )?;
-                prev_row.copy_from_slice(current);
+                prev_row.copy_all(current);
                 let fy = y0 + py * ys;
                 for (px, rgb) in row_color.chunks_exact(out_channels).enumerate().take(pw) {
                     let fx = x0 + px * xs;
                     let dst = fy * width + fx;
-                    color[dst * out_channels..dst * out_channels + out_channels]
-                        .copy_from_slice(rgb);
+                    color[dst * out_channels..dst * out_channels + out_channels].copy_all(rgb);
                     if has_alpha {
                         *alpha.at_mut(dst) = row_alpha.copy_at(px);
                     }
@@ -647,7 +647,7 @@ impl PngRows<'_> {
                     &mut row_color,
                     has_alpha.then_some(&mut row_alpha),
                 )?;
-                prev_row.copy_from_slice(current);
+                prev_row.copy_all(current);
                 let fy = y0 + py * ys;
                 let dy = fy * dh / height;
                 for (px, rgb) in row_color.chunks_exact(out_channels).enumerate().take(pw) {

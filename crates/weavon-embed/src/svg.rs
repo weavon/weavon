@@ -1,4 +1,5 @@
 use std::rc::Rc;
+use weavon_ast::slicing::EditExt as _;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::IntoText;
 
@@ -83,7 +84,7 @@ impl Inliner {
                         str::to_owned,
                     );
                 let mut root = merge(image.attributes, &svg_attributes);
-                root.insert(0, ("id".into_text(), id.clone().into_text()));
+                root.insert_at(0, ("id".into_text(), id.clone().into_text()));
                 dimensions(&mut root);
                 for token in &mut body {
                     if let TokenKind::Open(_, attributes) = token {
@@ -182,10 +183,10 @@ fn merge(mut image: Attributes, fallback: &[(Text, Text)]) -> Attributes {
     if attribute(&image, "aria-label").is_none()
         && let Some(alt) = attribute(&image, "alt").filter(|alt| !alt.is_empty())
     {
-        image.insert(0, ("aria-label".into_text(), alt.into_text()));
+        image.insert_at(0, ("aria-label".into_text(), alt.into_text()));
     }
     if attribute(&image, "role").is_none() {
-        image.insert(0, ("role".into_text(), "img".into_text()));
+        image.insert_at(0, ("role".into_text(), "img".into_text()));
     }
     for (name, value) in fallback {
         if !weavon_ast::is_name!(

@@ -2,6 +2,7 @@
 
 use crate::shared::{IntoText, text_from};
 use std::fmt;
+use weavon_ast::slicing::EditExt as _;
 
 use crate::FormatId;
 use weavon_ast::Text;
@@ -306,7 +307,7 @@ impl Error {
         .filter_map(|start| text.find(start))
         .min();
         if let Some(end) = call_stack {
-            text.truncate(end);
+            text.truncate_at(end);
         }
         text
     }
@@ -461,7 +462,7 @@ pub fn app_err(msg: &str) -> Error {
 #[cold]
 #[inline(never)]
 pub fn app_err_fmt(args: fmt::Arguments<'_>) -> Error {
-    Error::App(Text::from(args.to_string()))
+    Error::App(crate::shared::text_owned(args.to_string()))
 }
 
 /// An [`Error`] in a box, for the internal functions of a crate.

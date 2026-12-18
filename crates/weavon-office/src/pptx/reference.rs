@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 use weavon_ast::SortCold as _;
+use weavon_ast::slicing::EditExt as _;
 use weavon_ast::slicing::SliceExt as _;
 
 use crate::CrateResult as Result;
@@ -698,13 +699,13 @@ pub(super) fn append_main_children(
             if el.name.ns.as_deref() == Some(P) && el.name.local != "sldMasterIdLst")
             })
             .unwrap_or(children.len());
-        children.insert(note_index, parse_child(notes)?);
+        children.insert_at(note_index, parse_child(notes)?);
     }
     let slide_index = children.iter().position(|node| matches!(node, XmlNode::Element(el)
         if el.name.ns.as_deref() == Some(P)
             && !matches!(el.name.local.as_str(), "sldMasterIdLst" | "notesMasterIdLst" | "handoutMasterIdLst")))
         .unwrap_or(children.len());
-    children.insert(slide_index, parse_child(slides)?);
+    children.insert_at(slide_index, parse_child(slides)?);
     let bytes = if reference.imported {
         canonical_xml(&reference.main)
     } else {

@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 #![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
+use weavon_ast::slicing::EditExt as _;
 use weavon_core::shared::{IntoText, text_from};
 mod css;
 mod data_uri;
@@ -185,7 +186,7 @@ fn attribute<'a>(attributes: &'a [(Text, Text)], key: &str) -> Option<&'a str> {
 
 fn move_first(attributes: &mut Vec<(Text, Text)>, key: &str, value: Text) {
     attributes.retain(|(name, _)| name != key);
-    attributes.insert(0, (key.into_text(), value));
+    attributes.insert_at(0, (key.into_text(), value));
 }
 
 fn inline_tag(name: &str, mime: Option<&str>, text: Text) -> [TokenKind; 3] {

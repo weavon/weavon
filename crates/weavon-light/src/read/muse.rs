@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use weavon_ast::slicing::SliceExt as _;
+use weavon_core::shared::IntoText as _;
 
 use weavon_ast::{Attr, Block, Format as RawFormat, Inline};
 
@@ -231,14 +232,14 @@ fn div_attributes(mut rest: &str) -> Option<Attr> {
         match key {
             "id" if !id => {
                 id = true;
-                attr.id = value.into();
+                attr.id = value.into_text();
             }
             "class" if !class => {
                 class = true;
                 attr.classes = value.split_whitespace().map(Into::into).collect();
             }
             "id" | "class" => {}
-            _ => attr.attributes.push((key.into(), value.into())),
+            _ => attr.attributes.push((key.into_text(), value.into_text())),
         }
         rest = tail;
     }

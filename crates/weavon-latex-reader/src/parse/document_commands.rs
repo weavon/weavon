@@ -601,7 +601,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         self.titlecase_exclusions = self
             .argument_text()?
             .split(',')
-            .map(|word| Text::from(word.trim().to_lowercase()))
+            .map(|word| weavon_core::shared::text_owned(word.trim().to_lowercase()))
             .collect();
         Ok(true)
     }

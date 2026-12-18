@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::path::{Component, Path};
 use weavon::ast::SortCold as _;
+use weavon::ast::slicing::EditExt as _;
 use weavon::shared::{IntoText, text_from};
 
 use weavon::ast::{Inline, Meta, MetaValue, Pandoc};
@@ -233,7 +234,7 @@ pub(super) fn apply_metadata(doc: &mut Pandoc, from_files: Meta, settings: &Sett
             .map(|(k, v)| (k.as_str(), v.clone())),
     ) {
         let value = if values.len() == 1 {
-            values.remove(0)
+            values.remove_at(0)
         } else {
             MetaValue::MetaList(values)
         };

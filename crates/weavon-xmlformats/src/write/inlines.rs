@@ -2,6 +2,7 @@ use super::*;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_core::FormatId;
 use weavon_core::shared::Dimension;
+use weavon_core::shared::IntoText as _;
 
 impl Write<'_> {
     pub(super) fn code(&mut self, a: &Attr, value: &str) -> Result<Doc> {
@@ -319,7 +320,7 @@ impl Write<'_> {
             Ok(math) => Some(literal(math)),
             Err(error) => {
                 self.context.report(LogMessage::CouldNotConvertTexMath(
-                    value.into(),
+                    value.into_text(),
                     error.detail(value).into(),
                 ));
                 None

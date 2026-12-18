@@ -1,4 +1,6 @@
 use super::*;
+use weavon_ast::slicing::CellExt as _;
+use weavon_ast::slicing::EditExt as _;
 use weavon_ast::slicing::SliceExt as _;
 
 /// Tells whether `s` ends with two or more spaces/tabs, which can form a
@@ -112,7 +114,7 @@ impl Parser {
         let shared = Rc::clone(fences.tokens.ensure_brackets());
         let mut preserve_outer = false;
         {
-            let mut regions = shared.borrow_mut();
+            let mut regions = shared.write_ref();
             for region in regions.iter_mut() {
                 match region.covers(view_at, view_end) {
                     Some(true) => return check_region(region, cursor),
@@ -133,10 +135,10 @@ impl Parser {
         if preserve_outer {
             fences.local_brackets = Some(region);
         } else {
-            let mut regions = shared.borrow_mut();
+            let mut regions = shared.write_ref();
             regions.retain(|r| r.end > view_at);
             if regions.len() >= 16 {
-                regions.remove(0);
+                regions.remove_at(0);
             }
             regions.push(region);
         }

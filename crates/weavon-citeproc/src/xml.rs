@@ -2,6 +2,7 @@
 //! The parser uses the error text of `xml-conduit` in `tests/replay/parse-errors.txt`.
 
 use std::collections::HashMap;
+use weavon_ast::slicing::EditExt as _;
 
 use weavon_core::shared::show_string;
 use weavon_core::shared::xml_scan::{self, Attributes, Error as ScanError, Kind, Scanner};
@@ -464,7 +465,7 @@ impl<'a> Parser<'a> {
                 .entities
                 .binary_search_by(|(k, _)| k.as_str().cmp(name.as_str()))
             {
-                self.entities.insert(idx, (name, value));
+                self.entities.insert_at(idx, (name, value));
             }
         }
         Ok(())

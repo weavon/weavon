@@ -1,3 +1,4 @@
+use weavon_ast::slicing::EditExt as _;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::IntoText;
 mod source;
@@ -373,7 +374,7 @@ impl Reference {
             let mut out = budget.xml();
             write_pretty(&mut out, &section);
             let mut text = out.into_string()?;
-            text.truncate(text.trim_end_matches('\n').len());
+            text.truncate_at(text.trim_end_matches('\n').len());
             self.section = text;
         }
         Ok(())

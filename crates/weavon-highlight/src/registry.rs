@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
 use std::time::Instant;
+use weavon_ast::slicing::CopyExt as _;
 use weavon_ast::slicing::SliceExt as _;
 
 use crate::syntax::{self, Syntax};
@@ -574,7 +575,7 @@ impl Registry {
             let owned;
             let lower = match buf.get_mut(..lang.len()) {
                 Some(bytes) if lang.is_ascii() => {
-                    bytes.copy_from_slice(lang.as_bytes());
+                    bytes.copy_all(lang.as_bytes());
                     bytes.make_ascii_lowercase();
                     std::str::from_utf8(bytes).unwrap_or_default()
                 }
@@ -615,7 +616,7 @@ impl Registry {
             stack_buf[1] = b'.';
             stack_buf
                 .at_mut(2..2 + lang.len())
-                .copy_from_slice(lang.as_bytes());
+                .copy_all(lang.as_bytes());
             std::str::from_utf8(&stack_buf[..2 + lang.len()]).unwrap_or_default()
         } else {
             owned = weavon_ast::join_text!("*.", lang);

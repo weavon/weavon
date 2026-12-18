@@ -1,4 +1,5 @@
 use crate::CrateResult as Result;
+use weavon_ast::slicing::EditExt as _;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Block, Inline, ListAttributes, ListNumberDelim, ListNumberStyle};
 use weavon_core::Extension;
@@ -98,7 +99,7 @@ fn checkbox_item(blocks: &mut Vec<Block>, checkbox: &str) {
             ],
         );
     } else {
-        blocks.insert(
+        blocks.insert_at(
             0,
             Block::Para(vec![
                 Inline::Str(weavon_core::shared::text_from(checkbox)),

@@ -5,6 +5,7 @@
 //! reader gives the same output as <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
 
 use weavon_ast::callout::{Callout, CalloutCollapse, CalloutKind};
+use weavon_ast::slicing::EditExt as _;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Attr, Block, Inline, Pandoc, Target, Text};
 use weavon_core::shared::{IntoText, text_from};
@@ -154,7 +155,7 @@ pub(crate) fn strip_comments(text: &str) -> std::borrow::Cow<'_, str> {
     if in_comment {
         // No closing `%%`: the text from the open `%%` stays as it is.
         let (source, written) = opened;
-        out.truncate(written);
+        out.truncate_at(written);
         out.push_str(text.at(source..));
     }
     std::borrow::Cow::Owned(out)

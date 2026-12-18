@@ -12,6 +12,7 @@
 use std::ffi::{OsStr, OsString};
 use std::io::{self, Write};
 use std::process::{Command, Stdio};
+use weavon_ast::slicing::EditExt as _;
 use weavon_core::shared::{IntoText, text_from};
 
 use weavon_ast::{SortCold as _, Text};
@@ -24,7 +25,7 @@ pub(crate) type Variables = Vec<(String, String)>;
 pub(crate) fn set_variable(vars: &mut Variables, name: String, value: String) {
     match vars.binary_search_by(|(k, _)| k.cmp(&name)) {
         Ok(idx) => vars[idx].1 = value,
-        Err(idx) => vars.insert(idx, (name, value)),
+        Err(idx) => vars.insert_at(idx, (name, value)),
     }
 }
 

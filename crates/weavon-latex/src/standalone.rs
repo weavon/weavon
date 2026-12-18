@@ -21,6 +21,8 @@
 //!   in seconds, the letter `s` and the body without line wrapping.
 
 use std::cell::RefCell;
+use weavon_ast::slicing::CellExt as _;
+use weavon_core::shared::IntoText as _;
 
 use weavon_ast::walk::query_inlines;
 use weavon_ast::{Attr, Block, Caption, Inline, Meta, MetaValue, Pandoc, Row};
@@ -188,7 +190,7 @@ fn pdf_standard(value: &Val, warnings: &mut Vec<LogMessage>) -> Val {
                     format!(
                         "PDF standard '{standard}' is not supported by LaTeX and will be ignored."
                     )
-                    .into(),
+                    .into_text(),
                 ));
                 continue;
             }
@@ -218,14 +220,14 @@ impl LatexWriter<'_> {
             variables,
             max_depth,
             &mut |blocks| {
-                let mut w = writer.borrow_mut();
+                let mut w = writer.write_ref();
                 let tape = w.record(|w| w.write_blocks(blocks))?;
                 let doc = weavon_layout::tape_to_doc(&tape);
                 w.out.recycle(tape);
                 Ok(doc)
             },
             &mut |inlines| {
-                let mut w = writer.borrow_mut();
+                let mut w = writer.write_ref();
                 let tape = w.record(|w| w.write_inlines(inlines))?;
                 let doc = weavon_layout::tape_to_doc(&tape);
                 w.out.recycle(tape);
@@ -692,7 +694,9 @@ fn load_style(
         .ok()
         .and_then(|text| Style::from_json(text).ok())
         .ok_or_else(|| {
-            Error::Option(weavon_ast::join_text!("Could not read highlighting theme ", name).into())
+            Error::Option(
+                weavon_ast::join_text!("Could not read highlighting theme ", name).into_text(),
+            )
         })
 }
 

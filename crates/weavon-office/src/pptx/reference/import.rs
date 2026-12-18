@@ -114,7 +114,7 @@ impl Reference {
         reference.add_missing_layouts(&mut layouts, &package.xml_budget, context)?;
         for layout in Layout::ALL {
             if let Some(idx) = layouts.iter().position(|(k, _)| k == layout.name()) {
-                reference.layouts.push(layouts.remove(idx).1);
+                reference.layouts.push(layouts.remove_at(idx).1);
             }
         }
         if native {
@@ -212,7 +212,7 @@ impl Reference {
             list.children.push(parse(&entry)?);
         } else {
             let list = weavon_data::concat5("<p:sldMasterIdLst xmlns:p=\"", P, "\">", &entry, "</p:sldMasterIdLst>");
-            root.children.insert(0, parse(&list)?);
+            root.children.insert_at(0, parse(&list)?);
         }
         self.main_rels.push(rel);
         Ok(())

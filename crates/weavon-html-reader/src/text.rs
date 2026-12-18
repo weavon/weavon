@@ -234,7 +234,7 @@ pub(crate) fn plain_words_trimmed_edges(
     while i < tlen && !is_space_byte(tb[i]) {
         i += 1;
     }
-    let first_word = Inline::Str(Text::new(trimmed.at(..i)));
+    let first_word = Inline::Str(weavon_core::shared::text_from(trimmed.at(..i)));
     if i == tlen {
         return Some((left_edge, vec![first_word], right_edge));
     }
@@ -275,7 +275,9 @@ pub(crate) fn plain_words_trimmed_edges(
         while i < tlen && !is_space_byte(tb[i]) {
             i += 1;
         }
-        out.push(Inline::Str(Text::new(trimmed.at(start..i))));
+        out.push(Inline::Str(weavon_core::shared::text_from(
+            trimmed.at(start..i),
+        )));
         if i >= tlen {
             break;
         }
@@ -646,11 +648,11 @@ pub(crate) fn to_attr_excluding(attributes: &[(&str, &str)], exclude: &[&str]) -
     let mut rest = Vec::new();
     for &(key, value) in attributes {
         weavon_ast::match_name! { key,
-            "id" => id = Text::new(value),
+            "id" => id = weavon_core::shared::text_from(value),
             "class" => {
                 if !value.is_empty() {
                     if !value.bytes().any(|b| b <= b' ' || b >= 0x80) {
-                        classes.push(Text::new(value));
+                        classes.push(weavon_core::shared::text_from(value));
                     } else {
                         classes.extend(value.split_whitespace().map(Text::new));
                     }
@@ -659,12 +661,12 @@ pub(crate) fn to_attr_excluding(attributes: &[(&str, &str)], exclude: &[&str]) -
             "epub:type" => {
                 epub_types = Some(value);
                 if !exclude.contains(&key) {
-                    rest.push((Text::new(key), Text::new(value)));
+                    rest.push((weavon_core::shared::text_from(key), weavon_core::shared::text_from(value)));
                 }
             },
             _ => {
                 if !exclude.contains(&key) {
-                    rest.push((Text::new(key), Text::new(value)));
+                    rest.push((weavon_core::shared::text_from(key), weavon_core::shared::text_from(value)));
                 }
             }
         }
@@ -687,7 +689,7 @@ pub(crate) fn escape_uri(url: &str) -> Text {
             )
     };
     if !url.bytes().any(needs_escape) {
-        return Text::new(url);
+        return weavon_core::shared::text_from(url);
     }
     weavon_html_reader_cold::special::escape_uri_cold(url)
 }

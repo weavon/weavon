@@ -1,4 +1,5 @@
 use super::*;
+use weavon_ast::slicing::EditExt as _;
 use weavon_ast::slicing::SliceExt as _;
 
 /// The author's box around inline code: padding, border and corner radius.
@@ -148,7 +149,7 @@ impl Typeset {
                     .map_err(|_| pdf_err("The document has too many different text styles."))?;
                 self.fonts.prepare_stack(style.font())?;
                 self.styles.push(style.clone());
-                self.index.insert(i, (key, id));
+                self.index.insert_at(i, (key, id));
                 Ok(id)
             }
         }

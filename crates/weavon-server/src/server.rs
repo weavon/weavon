@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
+use weavon_ast::slicing::CopyExt as _;
 use weavon_ast::slicing::SliceExt as _;
 
 use weavon::memory::MemoryLimit;
@@ -431,7 +432,7 @@ impl Service {
                         let initial_len = prefix.len().min(initial.len());
                         initial
                             .at_mut(..initial_len)
-                            .copy_from_slice(&prefix[..initial_len]);
+                            .copy_all(&prefix[..initial_len]);
                         let probe = HealthProbe {
                             connection,
                             initial,

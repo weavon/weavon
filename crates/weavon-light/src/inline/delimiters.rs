@@ -2,6 +2,7 @@ use crate::CrateResult as Result;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Attr, Block, Inline};
 use weavon_core::Extension;
+use weavon_core::shared::IntoText as _;
 
 use super::{
     KIND_COUNT, Mark, Matches, Opener, Parser, Token, inline_attributes, markup_space, push,
@@ -363,7 +364,7 @@ impl Parser<'_> {
                     } else {
                         "\""
                     }
-                    .into(),
+                    .into_text(),
                 )));
             } else {
                 tokens.push(Token::Marker(weavon_core::shared::str_range(

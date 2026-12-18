@@ -7,6 +7,7 @@
 use std::collections::VecDeque;
 use std::fmt;
 use std::io;
+use weavon::ast::slicing::EditExt as _;
 use weavon::ast::slicing::SliceExt as _;
 use weavon::shared::IntoText;
 
@@ -335,7 +336,7 @@ fn check_unix(path: &str, accounts: &UnixAccounts, host: &mut dyn Host) -> Resul
     while let Some(part) = todo.pop_front() {
         if part == ".." {
             let end = current.rfind('/').unwrap_or(0);
-            current.truncate(end.max(1));
+            current.truncate_at(end.max(1));
             continue;
         }
         let next = if current == "/" {

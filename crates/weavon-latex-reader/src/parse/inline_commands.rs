@@ -377,9 +377,9 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                                 first = false;
                             }
                         } else if upper {
-                            *text = Text::from(text.as_str().to_uppercase());
+                            *text = weavon_core::shared::text_owned(text.as_str().to_uppercase());
                         } else {
-                            *text = Text::from(text.as_str().to_lowercase());
+                            *text = weavon_core::shared::text_owned(text.as_str().to_lowercase());
                         }
                     },
                     self.case_depth == 0,

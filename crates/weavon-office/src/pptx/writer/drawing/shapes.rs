@@ -1,4 +1,5 @@
 use weavon_archive::xml::{XmlBudget, XmlLimits};
+use weavon_core::shared::IntoText as _;
 
 use crate::package::PartXml;
 use weavon_ast::{Attr, Target};
@@ -55,7 +56,7 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
                     Some(Err(error)) => self
                         .state
                         .context
-                        .report(LogMessage::CouldNotHighlight(error.into())),
+                        .report(LogMessage::CouldNotHighlight(error.into_text())),
                     None => {}
                 }
             }

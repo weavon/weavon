@@ -131,7 +131,7 @@ impl Parser {
             if i == len {
                 if !spans_ready {
                     crate::step(raw_len);
-                    return Some(vec![Inline::Str(Text::new(trimmed))]);
+                    return Some(vec![Inline::Str(weavon_core::shared::text_from(trimmed))]);
                 }
                 inline_count += 1;
                 spans.push((word_start as u32, (word_end as u32) << 1));
@@ -203,7 +203,9 @@ impl Parser {
         for (idx, &(ws, we_nl)) in spans.iter().enumerate() {
             let start = ws as usize;
             let end = (we_nl >> 1) as usize;
-            out.push(Inline::Str(Text::new(trimmed.at(start..end))));
+            out.push(Inline::Str(weavon_core::shared::text_from(
+                trimmed.at(start..end),
+            )));
             if idx + 1 < word_count {
                 out.push(if (we_nl & 1) != 0 {
                     Inline::SoftBreak

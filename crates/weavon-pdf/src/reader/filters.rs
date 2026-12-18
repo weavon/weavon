@@ -11,6 +11,7 @@
 
 use std::io::Read;
 use std::rc::Rc;
+use weavon_ast::slicing::CopyExt as _;
 
 use flate2::read::{DeflateDecoder, ZlibDecoder};
 
@@ -186,7 +187,7 @@ fn png(data: &[u8], pixel_bytes: usize, row_len: usize) -> Vec<u8> {
         if let Some(r) = row.get(..count) {
             out.extend_from_slice(r);
             if let Some(p) = previous.get_mut(..count) {
-                p.copy_from_slice(r);
+                p.copy_all(r);
             }
         }
     }

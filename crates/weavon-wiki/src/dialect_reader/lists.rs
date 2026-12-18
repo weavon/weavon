@@ -1,4 +1,5 @@
 use crate::CrateResult as Result;
+use weavon_ast::slicing::EditExt as _;
 use weavon_ast::{Block, Inline, ListAttributes, ListNumberStyle};
 
 use super::{Dialect, Lines, Parser, indent, pipe_line};
@@ -276,7 +277,7 @@ impl Parser {
         }
         for (_, definitions) in &mut out {
             if definitions.len() > 1 && definitions.first().is_some_and(Vec::is_empty) {
-                definitions.remove(0);
+                definitions.remove_at(0);
             }
         }
         Ok(Block::DefinitionList(out))

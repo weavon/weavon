@@ -217,9 +217,15 @@ impl Html<'_> {
         extra: Attrs,
     ) -> Result<()> {
         let kind = callout.kind.as_str();
-        let mut classes = vec![Text::from("callout"), format!("callout-{kind}").into()];
+        let mut classes = vec![
+            weavon_core::shared::text_from("callout"),
+            format!("callout-{kind}").into(),
+        ];
         classes.extend(callout.extra_classes.iter().cloned());
-        let mut pairs = vec![(Text::from("data-callout"), Text::from(kind))];
+        let mut pairs = vec![(
+            weavon_core::shared::text_from("data-callout"),
+            weavon_core::shared::text_from(kind),
+        )];
         pairs.extend(callout.extra_attrs.iter().cloned());
         // The attributes come after the content in Pandoc, and so do their warnings.
         let (mut attrs, later) =
@@ -341,7 +347,7 @@ impl Html<'_> {
                 pairs.into_iter().partition(|(key, _)| key == "width");
             rest.extend(widths.into_iter().map(|(_, value)| {
                 (
-                    Text::from("style"),
+                    weavon_core::shared::text_from("style"),
                     weavon_ast::join_text!("width:", value, ";").into(),
                 )
             }));
@@ -350,7 +356,10 @@ impl Html<'_> {
         if self.html5() {
             for (rule, role) in [(DivRule::BibBody, "list"), (DivRule::Entry, "listitem")] {
                 if has_div_rule(attr, rule) {
-                    pairs.push((Text::from("role"), Text::from(role)));
+                    pairs.push((
+                        weavon_core::shared::text_from("role"),
+                        weavon_core::shared::text_from(role),
+                    ));
                 }
             }
         }

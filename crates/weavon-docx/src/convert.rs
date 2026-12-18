@@ -1,5 +1,6 @@
 //! Main DOCX-to-Pandoc AST conversion pipeline.
 
+use weavon_ast::slicing::EditExt as _;
 use weavon_core::shared::{IntoText, text_from};
 mod blocks;
 mod body_stream;
@@ -281,9 +282,9 @@ fn strip_caption_separator(inlines: &mut Vec<Inline>) {
         return;
     };
     if rest.is_empty() {
-        inlines.remove(start);
+        inlines.remove_at(start);
         if matches!(inlines.get(start), Some(Inline::Space)) {
-            inlines.remove(start);
+            inlines.remove_at(start);
         }
     } else {
         *text = rest.into_text();
@@ -879,7 +880,7 @@ impl<'a, 'b> Converter<'a, 'b> {
         resolved.clear();
         self.raw_scratch = resolved;
         self.run_atoms.truncate(atom_start);
-        self.run_text_buf.truncate(text_start);
+        self.run_text_buf.truncate_at(text_start);
         if label_end.is_some() && native {
             strip_caption_separator(&mut inlines);
         }

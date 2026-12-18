@@ -1,5 +1,6 @@
 //! GIF87a / GIF89a decoder.
 
+use weavon_ast::slicing::CopyExt as _;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_core::Context;
 
@@ -265,7 +266,7 @@ fn decode_gif_image(
                     } else {
                         let p = usize::from(idx) * 3;
                         if let Some(rgb) = palette.get(p..p + 3) {
-                            color.at_mut(dst * 3..dst * 3 + 3).copy_from_slice(rgb);
+                            color.at_mut(dst * 3..dst * 3 + 3).copy_all(rgb);
                         }
                         if let Some(a) = alpha.as_mut() {
                             *a.at_mut(dst) = 255;

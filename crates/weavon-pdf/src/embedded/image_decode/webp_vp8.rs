@@ -1,5 +1,6 @@
 //! VP8 lossy WebP decoder (RFC 6386 intra keyframe).
 
+use weavon_ast::slicing::CopyExt as _;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_core::Context;
 
@@ -994,6 +995,6 @@ fn vp8_predict_4x4(
     }
     for (r, blk_row) in blk.iter().enumerate() {
         let row = (y0 + r) * stride + x0;
-        plane.at_mut(row..row + 4).copy_from_slice(blk_row);
+        plane.at_mut(row..row + 4).copy_all(blk_row);
     }
 }

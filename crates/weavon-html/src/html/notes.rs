@@ -139,7 +139,7 @@ impl Html<'_> {
                     number += 1;
                     id = weavon_ast::join_text!("footnotes-", number);
                 }
-                taken.push(Text::from(id.as_str()));
+                taken.push(weavon_core::shared::text_from(id.as_str()));
                 id
             }
         };

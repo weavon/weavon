@@ -1,4 +1,5 @@
 use super::*;
+use weavon_ast::slicing::EditExt as _;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::text_from;
 
@@ -215,7 +216,7 @@ impl Inl<'_, '_> {
             if self.i >= self.s.len() {
                 let mut t = Text::default();
                 t.push(c);
-                self.buf.insert(mark, Inline::Str(t));
+                self.buf.insert_at(mark, Inline::Str(t));
                 return false;
             }
             if self.ender_at(self.i, c, 1) {
@@ -249,7 +250,7 @@ impl Inl<'_, '_> {
                 let mut t = Text::default();
                 t.push(c);
                 t.push(c);
-                self.buf.insert(mark, Inline::Str(t));
+                self.buf.insert_at(mark, Inline::Str(t));
                 return false;
             }
             if self.at_limit() {
@@ -290,7 +291,7 @@ impl Inl<'_, '_> {
         t.push(c);
         t.push(c);
         t.push(c);
-        self.buf.insert(mark, Inline::Str(t));
+        self.buf.insert_at(mark, Inline::Str(t));
         false
     }
 

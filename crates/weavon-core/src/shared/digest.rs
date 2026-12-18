@@ -1,5 +1,6 @@
 //! SHA-256 (FIPS 180-4) in pure Rust.
 
+use weavon_ast::slicing::CopyExt as _;
 use weavon_ast::slicing::SliceExt as _;
 
 /// The round constants of SHA-256.
@@ -81,7 +82,7 @@ impl Sha256Hasher {
             let (head, tail) = rest.split_at(take);
             self.pending
                 .at_mut(self.filled..self.filled + take)
-                .copy_from_slice(head);
+                .copy_all(head);
             self.filled += take;
             rest = tail;
             if self.filled < 64 {
@@ -94,7 +95,7 @@ impl Sha256Hasher {
         for block in blocks {
             compress(&mut self.state, block);
         }
-        self.pending.at_mut(..tail.len()).copy_from_slice(tail);
+        self.pending.at_mut(..tail.len()).copy_all(tail);
         self.filled = tail.len();
     }
 
@@ -110,7 +111,7 @@ impl Sha256Hasher {
         }
         self.pending
             .at_mut(56..)
-            .copy_from_slice(&bit_length.to_be_bytes());
+            .copy_all(&bit_length.to_be_bytes());
         compress(&mut self.state, &self.pending);
         let mut digest = [0u8; 32];
         for (bytes, word) in digest.as_chunks_mut::<4>().0.iter_mut().zip(self.state) {

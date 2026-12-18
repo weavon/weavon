@@ -1,4 +1,5 @@
 use super::*;
+use weavon_ast::slicing::EditExt as _;
 
 /// Parsed header and DOM budget delta for a direct zero-arena `<w:p>` paragraph.
 pub(crate) struct FastPara {
@@ -297,14 +298,14 @@ fn scan_wt_run_close_entities(
                     if p > copy_start {
                         if (decoded.len() - dec_start).saturating_add(p - copy_start) > max_decoded
                         {
-                            decoded.truncate(dec_start);
+                            decoded.truncate_at(dec_start);
                             return Err(XmlError::DomBudget);
                         }
                         decoded.push_str(source.at(copy_start..p));
                     }
                     let tl = decoded.len() - dec_start;
                     if decoded.len() > MAX_INDEX || tl > FastRun::LEN_MASK as usize {
-                        decoded.truncate(dec_start);
+                        decoded.truncate_at(dec_start);
                         return Ok(None);
                     }
                     return Ok(Some((
@@ -315,13 +316,13 @@ fn scan_wt_run_close_entities(
                         p + 12,
                     )));
                 }
-                decoded.truncate(dec_start);
+                decoded.truncate_at(dec_start);
                 return Ok(None);
             }
             if b == b'&' {
                 if p > copy_start {
                     if (decoded.len() - dec_start).saturating_add(p - copy_start) > max_decoded {
-                        decoded.truncate(dec_start);
+                        decoded.truncate_at(dec_start);
                         return Err(XmlError::DomBudget);
                     }
                     decoded.push_str(source.at(copy_start..p));
@@ -330,25 +331,25 @@ fn scan_wt_run_close_entities(
                 let mut semi = p + 1;
                 while semi < semi_limit && bytes[semi] != b';' {
                     if bytes[semi] == b'<' || bytes[semi] == b'&' {
-                        decoded.truncate(dec_start);
+                        decoded.truncate_at(dec_start);
                         return Ok(None);
                     }
                     semi += 1;
                 }
                 if semi >= semi_limit || bytes[semi] != b';' {
-                    decoded.truncate(dec_start);
+                    decoded.truncate_at(dec_start);
                     return Ok(None);
                 }
                 let name = source.at(p + 1..semi);
                 let Some(Ok(ch)) = xml_scan::predefined_or_char_reference(name) else {
-                    decoded.truncate(dec_start);
+                    decoded.truncate_at(dec_start);
                     return Ok(None);
                 };
                 if !ch.is_ascii() {
                     non_ascii = 1;
                 }
                 if (decoded.len() - dec_start).saturating_add(ch.len_utf8()) > max_decoded {
-                    decoded.truncate(dec_start);
+                    decoded.truncate_at(dec_start);
                     return Err(XmlError::DomBudget);
                 }
                 decoded.push(ch);
@@ -357,7 +358,7 @@ fn scan_wt_run_close_entities(
                 continue;
             }
             if b == b'\r' {
-                decoded.truncate(dec_start);
+                decoded.truncate_at(dec_start);
                 return Ok(None);
             }
         } else if b >= 0x80 {
@@ -365,7 +366,7 @@ fn scan_wt_run_close_entities(
         }
         p += 1;
     }
-    decoded.truncate(dec_start);
+    decoded.truncate_at(dec_start);
     Ok(None)
 }
 

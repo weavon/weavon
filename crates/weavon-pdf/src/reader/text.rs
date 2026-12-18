@@ -1,6 +1,7 @@
 //! Text helpers: PDF text strings, the joining of text runs into inlines
 //! and the inline clean-up.
 
+use weavon_ast::slicing::EditExt as _;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Attr, Inline};
 use weavon_core::shared::IntoText;
@@ -353,7 +354,7 @@ pub(crate) fn clean(inlines: Vec<Inline>) -> Vec<Inline> {
         out.pop();
     }
     if matches!(out.first(), Some(Inline::Space)) {
-        out.remove(0);
+        out.remove_at(0);
     }
     out
 }

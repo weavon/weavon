@@ -5,6 +5,7 @@
 //! existing tabular parsers (`weavon-tabular`, `weavon-office`, `weavon-ast::json`).
 
 use std::collections::HashMap;
+use weavon_ast::slicing::EditExt as _;
 use weavon_ast::slicing::SliceExt as _;
 
 use weavon_ast::json::{JsonKind, JsonTape};
@@ -443,7 +444,7 @@ fn split_header(
     }
     let width = rows.iter().map(Vec::len).max().unwrap_or(0);
     if has_header {
-        let mut header = rows.remove(0);
+        let mut header = rows.remove_at(0);
         header.resize_with(width, String::new);
         Ok((header, rows))
     } else {

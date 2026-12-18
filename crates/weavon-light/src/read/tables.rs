@@ -1,4 +1,5 @@
 use crate::CrateResult as Result;
+use weavon_ast::slicing::EditExt as _;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Alignment, Block, Cell, ColSpec, Row, Table, TableBody};
 
@@ -156,7 +157,7 @@ impl State<'_> {
             table.head.rows = head;
             rows = body;
         } else if header && !rows.is_empty() {
-            table.head.rows.push(rows.remove(0));
+            table.head.rows.push(rows.remove_at(0));
         }
         table.bodies.push(TableBody {
             body: rows,

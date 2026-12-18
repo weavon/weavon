@@ -1,4 +1,5 @@
 use crate::CrateResult as Result;
+use weavon_ast::slicing::EditExt as _;
 use weavon_ast::walk::{query_blocks, walk_blocks_mut};
 use weavon_ast::{Attr, Block, Inline, Text};
 use weavon_core::WriterOptions;
@@ -88,7 +89,7 @@ pub(super) fn split(
                 vec![weavon_core::shared::text_from("unnumbered")],
                 Vec::new(),
             );
-            blocks.insert(0, Block::header(1, attr, title.to_vec()));
+            blocks.insert_at(0, Block::header(1, attr, title.to_vec()));
         }
     }
     for block in blocks {
@@ -196,7 +197,7 @@ fn unique_id(
     };
     loop {
         suffixes[idx].1 += 1;
-        let id = Text::from(weavon_data::concat3(
+        let id = weavon_core::shared::text_owned(weavon_data::concat3(
             &base,
             "-",
             &weavon_data::usize_str(suffixes[idx].1),

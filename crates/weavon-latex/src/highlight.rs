@@ -5,6 +5,7 @@ use weavon_ast::slicing::SliceExt as _;
 use weavon_core::LogMessage;
 #[cfg(test)]
 use weavon_core::WriterOptions;
+use weavon_core::shared::IntoText as _;
 use weavon_highlight::{FormatOptions, Registry, SliceSession, format_latex_block};
 pub(super) use weavon_latex_core::highlight::highlight_escape;
 use weavon_latex_core::highlight::stream_latex_highlight_ascii;
@@ -131,7 +132,7 @@ impl LatexWriter<'_> {
                 self.highlight_buf = output;
                 self.highlight_ascii = false;
                 self.warnings
-                    .push(LogMessage::CouldNotHighlight(error.into()));
+                    .push(LogMessage::CouldNotHighlight(error.into_text()));
                 return Some(HighlightOutcome::Failed);
             }
         };

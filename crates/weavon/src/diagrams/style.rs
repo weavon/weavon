@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 use std::hash::Hash;
 use std::ops::RangeInclusive;
+use weavon_ast::slicing::EditExt as _;
 
 const MAX_VALUE_LEN: usize = 64;
 
@@ -223,7 +224,7 @@ impl StyleMap {
             return;
         };
         if let Some(at) = classes.iter().position(|known| known == class) {
-            classes.remove(at);
+            classes.remove_at(at);
         } else if classes.len() >= MAX_NODE_CLASSES {
             return;
         }

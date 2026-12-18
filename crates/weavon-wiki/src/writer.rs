@@ -1,3 +1,6 @@
+use weavon_ast::slicing::CellExt as _;
+use weavon_ast::slicing::EditExt as _;
+
 mod doku_lists;
 mod inlines;
 mod lists;
@@ -52,9 +55,9 @@ pub(crate) fn write(
             &doc.meta,
             &options.variables,
             limit,
-            &mut |blocks| (writer.borrow_mut().blocks(blocks, 0).map(literal)).map_err(Into::into),
+            &mut |blocks| (writer.write_ref().blocks(blocks, 0).map(literal)).map_err(Into::into),
             &mut |inlines| {
-                (writer.borrow_mut().inlines(inlines, 0).map(literal)).map_err(Into::into)
+                (writer.write_ref().inlines(inlines, 0).map(literal)).map_err(Into::into)
             },
         )?)
     } else {
@@ -107,13 +110,13 @@ pub(crate) fn write(
                 body.pop();
             }
         } else if doku_code_list {
-            body.truncate(body.trim_end_matches('\n').len());
+            body.truncate_at(body.trim_end_matches('\n').len());
             body.push_str("\n\n");
         } else if body.ends_with("\n\n") {
             body.pop();
         }
     } else {
-        body.truncate(body.trim_end_matches('\n').len());
+        body.truncate_at(body.trim_end_matches('\n').len());
         if !body.is_empty() && ending != BlockEnd::NoLine {
             body.push('\n');
             if ending == BlockEnd::TwoLines

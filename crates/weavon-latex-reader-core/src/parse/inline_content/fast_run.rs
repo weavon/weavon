@@ -144,7 +144,7 @@ impl FastRun<'_> {
         let pos = self.pos;
         let word_start = tok.span.byte_start();
         let word_len = tok.span.len();
-        let source = self.input.at(word_start..word_start + word_len);
+        let source = &self.input[word_start..word_start + word_len];
         let src_bytes = source.as_bytes();
         if src_bytes.len() >= 2 && src_bytes[0] == b'\\' {
             let w = &src_bytes[1..];
@@ -259,8 +259,8 @@ impl FastRun<'_> {
             let suffix_end = if scan == pos + 1 {
                 word_start + word_len
             } else {
-                let first_suffix = tokens.copy_at(pos + 1);
-                let last_suffix = tokens.copy_at(scan - 1);
+                let first_suffix = tokens[pos + 1];
+                let last_suffix = tokens[scan - 1];
                 if first_suffix.span.is_source()
                     && last_suffix.span.is_source()
                     && first_suffix.span.byte_start() == word_start + word_len
@@ -281,7 +281,7 @@ impl FastRun<'_> {
     #[inline(always)]
     fn report_skipped(&mut self, word_start: usize, suffix_end: usize, next_start: usize) {
         if self.records_info {
-            let raw = Text::new(self.input.at(word_start..suffix_end));
+            let raw = Text::new(&self.input[word_start..suffix_end]);
             let (line, column) = stream::advance_line_cursor(
                 self.input,
                 self.input_is_ascii,
@@ -300,9 +300,9 @@ impl FastRun<'_> {
 
     #[inline(always)]
     fn one_char_group(&mut self, out: &mut Inlines) {
-        let mid = self.tokens.copy_at(self.pos + 1);
+        let mid = self.tokens[self.pos + 1];
         let mid_start = mid.span.byte_start();
-        let s = self.input.at(mid_start..mid_start + mid.span.len());
+        let s = &self.input[mid_start..mid_start + mid.span.len()];
         out.0.push(Inline::span(
             Attr::default(),
             vec![Inline::Str(Text::new(s))],
@@ -365,7 +365,7 @@ impl FastRun<'_> {
     fn text_run_token(&mut self, tok: Tok, out: &mut Inlines) {
         let start_byte = tok.span.byte_start();
         let end_byte = start_byte + tok.span.len();
-        let run = self.input.at(start_byte..end_byte);
+        let run = &self.input[start_byte..end_byte];
         let words = tok.raw_payload() as usize;
         self.extra_bumps += words * 2 - 2;
         out.0.reserve(words * 2);
@@ -374,7 +374,7 @@ impl FastRun<'_> {
         let mut first_word = true;
         for (idx, &b) in run_bytes.iter().enumerate() {
             if b == b' ' {
-                let word = run.at(w_start..idx);
+                let word = &run[w_start..idx];
                 if first_word {
                     first_word = false;
                     push_text(out, self.last_inline, word);
@@ -385,7 +385,7 @@ impl FastRun<'_> {
                 w_start = idx + 1;
             }
         }
-        let tail = run.at(w_start..);
+        let tail = &run[w_start..];
         if first_word {
             push_text(out, self.last_inline, tail);
         } else {
@@ -405,7 +405,7 @@ impl FastRun<'_> {
             .get(self.pos + 1)
             .is_some_and(|n| n.tag() == KindTag::Space)
         {
-            push_text(out, self.last_inline, self.input.at(start_byte..tok_end));
+            push_text(out, self.last_inline, &self.input[start_byte..tok_end]);
             out.0.push(Inline::Space);
             self.last_inline = LastInline::Space;
             self.pos += 2;
@@ -423,7 +423,7 @@ impl FastRun<'_> {
             .get(self.pos + 1)
             .is_none_or(|n| !matches!(n.tag(), KindTag::Letters | KindTag::Other))
         {
-            push_text(out, self.last_inline, self.input.at(start_byte..tok_end));
+            push_text(out, self.last_inline, &self.input[start_byte..tok_end]);
             self.last_inline = LastInline::NonEmptyStr;
             self.pos += 1;
             return;
@@ -442,7 +442,7 @@ impl FastRun<'_> {
             self.code_text,
         );
         self.pos = next_pos;
-        push_text(out, self.last_inline, self.input.at(start_byte..end_byte));
+        push_text(out, self.last_inline, &self.input[start_byte..end_byte]);
         self.last_inline = LastInline::NonEmptyStr;
     }
 }

@@ -150,7 +150,7 @@ impl Placeholder {
             children: Vec::new(),
         }
         .write_to(&mut before_properties);
-        before_properties.truncate(before_properties.len() - " />".len());
+        before_properties.truncate_at(before_properties.len() - " />".len());
         before_properties.push('>');
 
         let mut target = &mut before_properties;

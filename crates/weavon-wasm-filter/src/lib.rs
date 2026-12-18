@@ -85,6 +85,8 @@
 
 #![forbid(unsafe_code)]
 
+use weavon_ast::slicing::CopyExt as _;
+
 mod decode;
 mod exec;
 mod plugin;
@@ -403,7 +405,7 @@ fn reactor(
     instance.charge(u64::from(len) >> 6)?;
     exec::slice_mut(&mut instance.memory, u64::from(pointer), u64::from(len))
         .map_err(|_| WasmError::Abi("weavon_filter_alloc gave a pointer outside memory".into()))?
-        .copy_from_slice(input);
+        .copy_all(input);
     let result = first(instance.invoke(run, &[u64::from(pointer), u64::from(len)])?);
     let (out_pointer, out_len) = (result >> 32, result & 0xFFFF_FFFF);
     if out_len > max_output as u64 {

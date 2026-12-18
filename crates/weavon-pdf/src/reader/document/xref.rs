@@ -164,7 +164,7 @@ impl<'a> Document<'a> {
         {
             prev.1 = found;
         } else {
-            self.endstreams.insert(pos, (start, found));
+            self.endstreams.insert_at(pos, (start, found));
         }
         Ok(found)
     }

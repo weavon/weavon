@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use weavon_core::shared::IntoText as _;
 
 use weavon_ast::json::{JsonKind, JsonValue};
 use weavon_ast::{MetaValue, Text};
@@ -319,7 +320,7 @@ impl<'a> Fields<'a, '_, '_> {
                             |rest| weavon_ast::join_text!("Error in ", path, "", rest),
                         )
                     })?;
-            out.insert(name.into(), decoded);
+            out.insert(name.into_text(), decoded);
         }
         Ok(out)
     }
@@ -409,14 +410,16 @@ impl<'a> Fields<'a, '_, '_> {
         match method {
             Some("plain") => HtmlMathMethod::PlainMath,
             Some("gladtex") => HtmlMathMethod::GladTex,
-            Some("mathjax") => {
-                HtmlMathMethod::MathJax(url.unwrap_or(HtmlMathMethod::DEFAULT_MATHJAX_URL).into())
-            }
-            Some("webtex") => {
-                HtmlMathMethod::WebTex(url.unwrap_or(HtmlMathMethod::DEFAULT_WEBTEX_URL).into())
-            }
+            Some("mathjax") => HtmlMathMethod::MathJax(
+                url.unwrap_or(HtmlMathMethod::DEFAULT_MATHJAX_URL)
+                    .into_text(),
+            ),
+            Some("webtex") => HtmlMathMethod::WebTex(
+                url.unwrap_or(HtmlMathMethod::DEFAULT_WEBTEX_URL)
+                    .into_text(),
+            ),
             Some("katex") => {
-                HtmlMathMethod::KaTex(url.unwrap_or(HtmlMathMethod::DEFAULT_KATEX_URL).into())
+                HtmlMathMethod::KaTex(url.unwrap_or(HtmlMathMethod::DEFAULT_KATEX_URL).into_text())
             }
             _ => HtmlMathMethod::default(),
         }
@@ -503,13 +506,13 @@ impl<'a> Fields<'a, '_, '_> {
         if let Some(style) = self.text("syntax-highlighting")? {
             options.listings = style == "idiomatic";
             (options.highlight_method, options.highlight_style) = match style {
-                "default" => (HighlightMethod::Default, Some("pygments".into())),
+                "default" => (HighlightMethod::Default, Some("pygments".into_text())),
                 "none" => (HighlightMethod::None, None),
                 "idiomatic" => (HighlightMethod::Idiomatic, None),
                 style => (
-                    HighlightMethod::Style(style.into()),
+                    HighlightMethod::Style(style.into_text()),
                     Some(if style.ends_with(".theme") {
-                        style.into()
+                        style.into_text()
                     } else {
                         style.to_ascii_lowercase().into()
                     }),

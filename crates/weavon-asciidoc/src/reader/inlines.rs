@@ -1,4 +1,5 @@
 use std::cmp::Reverse;
+use weavon_ast::slicing::EditExt as _;
 use weavon_ast::slicing::SliceExt as _;
 
 use crate::CrateResult as Result;
@@ -459,7 +460,7 @@ impl State<'_> {
                 }
             };
             let mut nodes = if let Some(mut wrapper) = wrapper {
-                wrapper.attributes.insert(
+                wrapper.attributes.insert_at(
                     0,
                     (
                         weavon_core::shared::text_from("wrapper"),

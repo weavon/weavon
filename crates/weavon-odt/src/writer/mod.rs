@@ -1,5 +1,7 @@
 //! Renders OpenDocument content and assembles ODT and FODT files.
 
+use weavon_ast::slicing::CellExt as _;
+
 mod document_parts;
 mod inline;
 mod package;
@@ -180,16 +182,16 @@ fn render(
             &mut |blocks| {
                 if matches!(title_value, Some(MetaValue::MetaBlocks(value)) if std::ptr::eq(value.as_slice(), blocks))
                 {
-                    let mut renderer = cell.borrow_mut();
+                    let mut renderer = cell.write_ref();
                     let mut title = Vec::new();
                     renderer.title_inlines(blocks, &mut title, 0)?;
                     return (renderer.inlines(&title, 0)).map_err(Into::into);
                 }
                 let abstract_blocks = matches!(abstract_value, Some(MetaValue::MetaBlocks(value)) if std::ptr::eq(value.as_slice(), blocks));
                 let style = abstract_blocks.then_some("Abstract");
-                cell.borrow_mut().blocks(blocks, style, 0, !abstract_blocks)
+                cell.write_ref().blocks(blocks, style, 0, !abstract_blocks)
             },
-            &mut |inlines| (cell.borrow_mut().inlines(inlines, 0)).map_err(Into::into),
+            &mut |inlines| (cell.write_ref().inlines(inlines, 0)).map_err(Into::into),
         )?;
         if !options.variables.0.contains_key("abstract")
             && matches!(

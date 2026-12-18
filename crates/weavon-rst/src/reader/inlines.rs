@@ -1,3 +1,4 @@
+use weavon_ast::slicing::EditExt as _;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Attr, Citation, CitationMode, Format, Inline, MathType, QuoteType, Target};
 use weavon_core::{Extension, SourcePos};
@@ -671,7 +672,7 @@ impl Parser<'_> {
         {
             return None;
         }
-        let name = s.word.split_off(s.name_start);
+        let name = s.word.split_from(s.name_start);
         let label = vec![str_inline(&name)];
         let reference = if len == 2 {
             Reference::Anonymous(label)

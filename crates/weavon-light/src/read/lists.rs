@@ -1,4 +1,5 @@
 use crate::CrateResult as Result;
+use weavon_ast::slicing::EditExt as _;
 use weavon_ast::{Attr, Block, Inline, ListAttributes, ListNumberDelim, ListNumberStyle};
 
 use super::{
@@ -128,7 +129,7 @@ impl State<'_> {
                 )
             };
             if definition.trim().is_empty() && format == Format::Textile && text.ends_with("=:") {
-                text.truncate(text.len() - 2);
+                text.truncate_at(text.len() - 2);
             }
             let blocks = match format {
                 Format::Textile if !definition.trim().is_empty() => {

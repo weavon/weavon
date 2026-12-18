@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use weavon_ast::walk::walk_inlines_mut;
-use weavon_ast::{Attr, Block, Inline, Pandoc, Row, Text};
+use weavon_ast::{Attr, Block, Inline, Pandoc, Row};
 use weavon_core::Context;
 use weavon_core::shared::stringify;
 
@@ -242,7 +242,7 @@ pub(super) fn rewrite_notion_links(
     walk_inlines_mut(doc, |inline| match inline {
         Inline::Image(b) => {
             let (_, _, target) = &mut **b;
-            target.url = Text::from(rewrite_target(
+            target.url = weavon_core::shared::text_owned(rewrite_target(
                 &target.url,
                 base_dir,
                 current_page_idx,
@@ -256,7 +256,7 @@ pub(super) fn rewrite_notion_links(
         }
         Inline::Link(b) => {
             let (_, _, target) = &mut **b;
-            target.url = Text::from(rewrite_target(
+            target.url = weavon_core::shared::text_owned(rewrite_target(
                 &target.url,
                 base_dir,
                 current_page_idx,

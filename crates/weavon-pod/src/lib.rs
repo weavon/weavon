@@ -3,6 +3,9 @@
 #![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 #![forbid(unsafe_code)]
 
+use weavon_ast::slicing::EditExt as _;
+use weavon_core::shared::IntoText as _;
+
 mod inlines;
 
 use std::collections::BTreeMap;
@@ -88,9 +91,9 @@ fn resolve_section_links(blocks: &mut Vec<Block>, native: bool) {
                 .iter()
                 .position(|(key, _)| key == "section")
         {
-            let (_, section) = link.0.attributes.remove(index);
+            let (_, section) = link.0.attributes.remove_at(index);
             if let Some(id) = ids.get(&section) {
-                link.2.url = weavon_ast::join_text!("#", id).into();
+                link.2.url = weavon_ast::join_text!("#", id).into_text();
             }
         }
     });

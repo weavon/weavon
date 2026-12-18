@@ -1,3 +1,5 @@
+use weavon_core::shared::IntoText as _;
+
 mod destinations;
 
 use crate::CrateResult as Result;
@@ -92,7 +94,7 @@ impl Runs {
         }
         let text = std::mem::take(&mut self.text);
         let mut items = if self.style & MONO != 0 {
-            vec![Inline::code(Attr::default(), text.into())]
+            vec![Inline::code(Attr::default(), text.into_text())]
         } else {
             words(&text)
         };

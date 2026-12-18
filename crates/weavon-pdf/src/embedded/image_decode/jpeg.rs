@@ -1,5 +1,6 @@
 //! Pure-Rust JPEG decoder (baseline SOF0 + progressive SOF2, CMYK/YCCK/RGB/Gray).
 
+use weavon_ast::slicing::CopyExt as _;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_core::Context;
 
@@ -333,7 +334,7 @@ pub(in super::super) fn decode_jpeg(
                     let row = (by * 8 + y) * pw + bx * 8;
                     plane
                         .at_mut(row..row + 8)
-                        .copy_from_slice(&block[y * 8..y * 8 + 8]);
+                        .copy_all(&block[y * 8..y * 8 + 8]);
                 }
             }
         }

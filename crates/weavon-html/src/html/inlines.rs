@@ -127,7 +127,7 @@ impl Html<'_> {
                 }
                 if let Some(index) = variable {
                     let mut attr = attr.clone();
-                    attr.classes.remove(index);
+                    attr.classes.remove_at(index);
                     let attrs = self.attrs(&attr);
                     self.inline_element("var", &attrs, |w| {
                         w.text(code);
@@ -234,7 +234,7 @@ impl Html<'_> {
             // The `csl-no-*` classes stay and add their styles before the pairs.
             let mut pairs = Vec::new();
             if !styles.is_empty() {
-                pairs.push((Text::from("style"), Text::from(styles)));
+                pairs.push((weavon_core::shared::text_from("style"), Text::from(styles)));
             }
             pairs.extend(attr.attributes.iter().cloned());
             let (attrs, later) =
@@ -270,7 +270,7 @@ impl Html<'_> {
                 .filter(|c| !is_csl_style_class(c))
                 .cloned()
                 .collect();
-            let mut pairs = vec![(Text::from("style"), Text::from(styles))];
+            let mut pairs = vec![(weavon_core::shared::text_from("style"), Text::from(styles))];
             pairs.extend(attr.attributes.iter().cloned());
             self.warn_later(|w| w.attrs(&Attr::new(attr.id.clone(), rest, pairs)))
         };
@@ -358,7 +358,7 @@ impl Html<'_> {
         let result = if self.in_cite && self.html5() && target.url.starts_with("#ref-") {
             let mut attr = attr.clone();
             attr.attributes
-                .insert(0, ("role".into(), "doc-biblioref".into()));
+                .insert_at(0, ("role".into(), "doc-biblioref".into()));
             self.link_body(&attr, content, target, depth)
         } else {
             self.link_body(attr, content, target, depth)
@@ -388,7 +388,7 @@ impl Html<'_> {
             // Pandoc encodes the link body as one text: its line ends are character references.
             let text = body.render(None).replace('\n', "&#10;");
             self.out.recycle(body);
-            let mut classes = vec![Text::from("email")];
+            let mut classes = vec![weavon_core::shared::text_from("email")];
             classes.extend(attr.classes.iter().cloned());
             let attrs = self.attrs(&Attr::new(
                 attr.id.clone(),
@@ -585,7 +585,10 @@ impl Html<'_> {
         }
         let mut pairs: Vec<(Text, Text)> = Vec::new();
         if !styles.is_empty() {
-            pairs.push((Text::from("style"), styles.join(";").into()));
+            pairs.push((
+                weavon_core::shared::text_from("style"),
+                styles.join(";").into(),
+            ));
         }
         pairs.extend(
             attr.attributes
@@ -714,9 +717,9 @@ impl Html<'_> {
         error: &weavon_math::MathError,
     ) {
         self.warnings
-            .borrow_mut()
+            .write_ref()
             .push(LogMessage::CouldNotConvertTexMath(
-                tex.into(),
+                tex.into_text(),
                 error.detail(tex).into(),
             ));
         let delimiter = match kind {

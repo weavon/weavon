@@ -2,8 +2,10 @@ use crate::CrateResult as Result;
 use weavon_archive::xml::{
     self, QName, XmlBudget, XmlElement, XmlError, XmlNode, XmlOptions, XmlParseError,
 };
+use weavon_ast::slicing::EditExt as _;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Attr, Block, Inline, Meta, MetaValue, Pandoc, Target};
+use weavon_core::shared::IntoText as _;
 use weavon_core::shared::{meta_context, stringify_meta};
 use weavon_core::{Context, Error, Reader, ReaderOptions, Sources, WriterOptions};
 use weavon_layout::literal;
@@ -112,7 +114,7 @@ fn metadata_text(text: &str) -> Vec<Inline> {
         out.push(Inline::Str(weavon_core::shared::text_from(word)));
     }
     if text.starts_with(inline::markup_space) {
-        out.insert(0, Inline::Space);
+        out.insert_at(0, Inline::Space);
     }
     if text.ends_with(inline::markup_space) && !matches!(out.last(), Some(Inline::Space)) {
         out.push(Inline::Space);
@@ -393,7 +395,7 @@ fn label_text(text: &str, smart: bool, limit: usize) -> Result<Vec<Inline>> {
     }
     .parse(&adjusted, 0)?;
     if text.starts_with(inline::markup_space) {
-        xs.insert(0, Inline::Space);
+        xs.insert_at(0, Inline::Space);
     }
     if text.ends_with(inline::markup_space) && !matches!(xs.last(), Some(Inline::Space)) {
         xs.push(Inline::Space);
@@ -757,7 +759,7 @@ fn label_attributes(element: &XmlElement, consumed: &[&str]) -> Attr {
             .attr_local("id")
             .or_else(|| element.attr_local("name"))
             .unwrap_or("")
-            .into(),
+            .into_text(),
         ..Attr::default()
     };
     for (name, value) in &element.attrs {

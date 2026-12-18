@@ -18,6 +18,7 @@
 //! `context.media` has its bytes or when it is a `data:` URI, so that no
 //! writer fetches or reads an image that the checks did not see.
 
+use weavon::ast::slicing::EditExt as _;
 use weavon::ast::slicing::SliceExt as _;
 use weavon::shared::IntoText;
 mod html_metadata;
@@ -545,12 +546,12 @@ fn neutralize_unstored_images(doc: &mut Pandoc, context: &Context) {
             while i < inlines.len() {
                 match inlines.get_mut(i) {
                     Some(Inline::RawInline(raw)) if is_html_raw_format(raw.0.0.as_str()) => {
-                        inlines.remove(i);
+                        inlines.remove_at(i);
                         continue;
                     }
                     Some(Inline::Image(img)) => {
                         if !self.keeps(img.2.url.as_str()) {
-                            let removed = inlines.remove(i);
+                            let removed = inlines.remove_at(i);
                             if let Inline::Image(img) = removed {
                                 let alt = img.1;
                                 let count = alt.len();

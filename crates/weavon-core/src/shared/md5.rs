@@ -2,6 +2,7 @@
 //! PDF identifier, and the PDF reader for the keys of the RC4 and AES-128
 //! encryption of ISO 32000-1, 7.6.3.
 
+use weavon_ast::slicing::CopyExt as _;
 use weavon_ast::slicing::SliceExt as _;
 
 const SHIFTS: [[u8; 4]; 4] = [
@@ -120,7 +121,7 @@ impl Md5 {
             let take = bytes.len().min(64 - offset);
             self.pending
                 .at_mut(offset..offset + take)
-                .copy_from_slice(&bytes[..take]);
+                .copy_all(&bytes[..take]);
             self.length = self.length.wrapping_add(take as u64);
             if offset + take == 64 {
                 compress(&mut self.state, &self.pending);

@@ -1,4 +1,5 @@
 use std::ops::Range;
+use weavon_ast::slicing::EditExt as _;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::{IntoText, text_from};
 
@@ -650,7 +651,7 @@ fn join_definitions(
     first: usize,
     mut origins: Option<&mut Vec<Option<Range<usize>>>>,
 ) {
-    let tail = blocks.split_off(first);
+    let tail = blocks.split_from(first);
     let tail_origins = origins
         .as_mut()
         .map(|origins| origins.split_off(first.min(origins.len())))

@@ -1,5 +1,6 @@
 use crate::CrateResult as Result;
 use weavon_archive::xml::XmlElement;
+use weavon_ast::slicing::EditExt as _;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{
     Alignment, Attr, Block, Caption, Cell, ColSpec, ColWidth, ListAttributes, Row, Table,
@@ -190,7 +191,7 @@ impl<'a, 'b> Converter<'a, 'b> {
         let mut blocks = merge_raw_blocks(raw_blocks);
         if blocks.len() == 1
             && let Some(Block::Para(_)) = blocks.first()
-            && let Block::Para(inlines) = blocks.remove(0)
+            && let Block::Para(inlines) = blocks.remove_at(0)
         {
             blocks.push(Block::Plain(inlines));
         }
@@ -354,7 +355,7 @@ impl<'a, 'b> Converter<'a, 'b> {
                 })?;
                 if blocks.len() == 1
                     && let Some(Block::Para(_)) = blocks.first()
-                    && let Block::Para(inlines) = blocks.remove(0)
+                    && let Block::Para(inlines) = blocks.remove_at(0)
                 {
                     blocks.push(Block::Plain(inlines));
                 }

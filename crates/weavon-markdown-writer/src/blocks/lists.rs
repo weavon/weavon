@@ -234,7 +234,7 @@ impl W<'_> {
         }
         let body: Text = match attrs.style {
             ListNumberStyle::DefaultStyle | ListNumberStyle::Decimal | ListNumberStyle::Example => {
-                Text::from(number.to_string())
+                weavon_core::shared::text_owned(number.to_string())
             }
             ListNumberStyle::LowerRoman => to_roman(number),
             ListNumberStyle::UpperRoman => to_roman(number).to_uppercase(),

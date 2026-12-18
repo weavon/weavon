@@ -1,6 +1,7 @@
 //! Cold HTML table grid builder: span clipping, column widths, row-head
 //! detection, and Pandoc `Table` normalization.
 
+use weavon_ast::slicing::EditExt as _;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::walk::query_inlines;
 use weavon_ast::{
@@ -316,7 +317,7 @@ fn body(attr: Attr, rows: Vec<ReadRow>, column_count: usize) -> TableBody {
         .take_while(|row| row.1.iter().all(|cell| cell.is_header))
         .count();
     let mut rows = rows;
-    let body_rows = rows.split_off(head_count);
+    let body_rows = rows.split_from(head_count);
     let row_head = row_head_columns(&body_rows, column_count);
     TableBody {
         attr,

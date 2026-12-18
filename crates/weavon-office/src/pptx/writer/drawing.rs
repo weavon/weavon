@@ -1,4 +1,5 @@
 use weavon_archive::opc::Relationship;
+use weavon_ast::slicing::EditExt as _;
 use weavon_ast::slicing::SliceExt as _;
 
 use crate::CrateResult as Result;
@@ -194,7 +195,7 @@ pub(super) fn draw_slide<'d>(
             };
             builder.items(slot, &nested, &mut shapes, &mut notes, bounds)?;
         }
-        items.remove(0);
+        items.remove_at(0);
     }
     if matches!(layout, Layout::Caption) && items.len() >= 2 {
         builder.items(2, &items[..1], &mut shapes, &mut notes, None)?;

@@ -1,3 +1,5 @@
+use weavon_ast::slicing::CellExt as _;
+
 mod fb2;
 mod inlines;
 mod jats;
@@ -100,8 +102,8 @@ impl TextWriter for XmlWriter {
             &doc.meta,
             &opts.variables,
             depth,
-            &mut |blocks| state.borrow_mut().blocks(blocks, 0),
-            &mut |inlines| state.borrow_mut().inlines_with_breaks(inlines, true),
+            &mut |blocks| state.write_ref().blocks(blocks, 0),
+            &mut |inlines| state.write_ref().inlines_with_breaks(inlines, true),
         )?;
         if self.0.docbook() {
             vars.insert(

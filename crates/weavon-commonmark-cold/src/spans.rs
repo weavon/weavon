@@ -6,6 +6,7 @@
 
 use std::cell::RefCell;
 use std::ops::Range;
+use weavon_ast::slicing::CellExt as _;
 use weavon_ast::slicing::SliceExt as _;
 
 use weavon_ast::SortCold;
@@ -190,7 +191,7 @@ pub struct Spans {
 
 impl Spans {
     pub fn record(&self, kind: NodeKind, span: SourceSpan) {
-        self.recorder.borrow_mut().record(kind, span);
+        self.recorder.write_ref().record(kind, span);
     }
 }
 

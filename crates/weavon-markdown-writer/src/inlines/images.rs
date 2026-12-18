@@ -160,7 +160,7 @@ impl W<'_> {
                     self.image_label_repeats += 1;
                     let messages = self.messages.len();
                     let repeated = self.inline_list(content, false);
-                    let repeated_messages = self.messages.split_off(messages);
+                    let repeated_messages = self.messages.split_from(messages);
                     self.messages
                         .extend(repeated_messages.into_iter().filter(|message| {
                             !matches!(
@@ -245,7 +245,7 @@ impl W<'_> {
                 // note numbers for the repeated definitions and repeats math warnings.
                 let messages = self.messages.len();
                 let repeated = render(self);
-                let repeated_messages = self.messages.split_off(messages);
+                let repeated_messages = self.messages.split_from(messages);
                 self.messages
                     .extend(repeated_messages.into_iter().filter(|message| {
                         !matches!(

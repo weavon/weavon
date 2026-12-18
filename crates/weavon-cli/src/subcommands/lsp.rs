@@ -1,6 +1,7 @@
 //! `weavon lsp`: the Language Server Protocol server.
 
 use weavon::Result;
+use weavon::ast::slicing::CopyExt as _;
 use weavon::ast::slicing::SliceExt as _;
 
 #[cfg(not(feature = "server"))]
@@ -110,7 +111,7 @@ impl<R: std::io::Read> std::io::Read for CrlfNormalizingLspReader<R> {
         }
         let available = self.pending.at(self.pos..);
         let count = available.len().min(buf.len());
-        buf.at_mut(..count).copy_from_slice(&available[..count]);
+        buf.at_mut(..count).copy_all(&available[..count]);
         self.pos += count;
         Ok(count)
     }

@@ -1,4 +1,5 @@
 use crate::CrateResult as Result;
+use weavon_ast::slicing::EditExt as _;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Alignment, Block, Cell, ColSpec, ColWidth, Row, Table, TableBody, TableHead};
 
@@ -143,7 +144,7 @@ impl Parser {
             charge_cells(cols - row.cells.len(), &mut self.cells)?;
             row.cells.resize_with(cols, Cell::default);
         }
-        let body = rows.split_off(head_count);
+        let body = rows.split_from(head_count);
         Ok(Block::Table(Box::new(Table {
             col_specs: columns,
             head: TableHead {

@@ -1,4 +1,5 @@
 use super::{NodeKind, NodePath, NodeRef, Poll, SourceMap, SourceSpan};
+use crate::slicing::EditExt as _;
 use crate::slicing::SliceExt as _;
 use crate::{Block, Inline, Pandoc};
 
@@ -84,7 +85,7 @@ impl SpanRecorder {
         while first > self.floor && span.contains_span(self.roots.at(first - 1).span) {
             first -= 1;
         }
-        let children = self.roots.split_off(first);
+        let children = self.roots.split_from(first);
         let record = Record {
             kind,
             span,
@@ -198,7 +199,7 @@ fn insert_sorted(list: &mut Vec<Record>, mut record: Record) {
         at
     };
     record.children = list.drain(first..end).collect();
-    list.insert(first, record);
+    list.insert_at(first, record);
 }
 
 /// Puts a record into the deepest last descendant of `parent` that holds

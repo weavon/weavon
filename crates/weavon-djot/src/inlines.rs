@@ -1,3 +1,4 @@
+use weavon_ast::slicing::EditExt as _;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Attr, Format, Inline, MathType, QuoteType, SortCold as _, Target};
 use weavon_core::{
@@ -244,7 +245,7 @@ impl Scan<'_> {
             let item = self.open.pop()?;
             *self.tops.at_mut(item.slot) = item.previous;
         }
-        let children = collect(self.nodes.split_off(opening.index + 1), self.positions);
+        let children = collect(self.nodes.split_from(opening.index + 1), self.positions);
         self.nodes.pop();
         Some((opening, children))
     }

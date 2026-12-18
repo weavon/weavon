@@ -2,6 +2,7 @@
 //! MIME detection, image dimension sniffing, and Base64 encoding/decoding.
 
 use weavon_ast::Text;
+use weavon_ast::slicing::CopyExt as _;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::{IntoText, text_from};
 
@@ -30,22 +31,22 @@ fn sha1_bytes(bytes: &[u8]) -> [u8; 20] {
     }
 
     let mut pad = [0u8; 128];
-    pad.at_mut(..rem.len()).copy_from_slice(rem);
+    pad.at_mut(..rem.len()).copy_all(rem);
     pad[rem.len()] = 0x80;
     let total_pad_len = if rem.len() < 56 { 64 } else { 128 };
     pad.at_mut(total_pad_len - 8..total_pad_len)
-        .copy_from_slice(&bit_len.to_be_bytes());
+        .copy_all(&bit_len.to_be_bytes());
     let (pad_blocks, _) = pad[..total_pad_len].as_chunks::<64>();
     for block in pad_blocks {
         sha1_block(block, &mut h0, &mut h1, &mut h2, &mut h3, &mut h4);
     }
 
     let mut out = [0u8; 20];
-    out.at_mut(0..4).copy_from_slice(&h0.to_be_bytes());
-    out.at_mut(4..8).copy_from_slice(&h1.to_be_bytes());
-    out.at_mut(8..12).copy_from_slice(&h2.to_be_bytes());
-    out.at_mut(12..16).copy_from_slice(&h3.to_be_bytes());
-    out.at_mut(16..20).copy_from_slice(&h4.to_be_bytes());
+    out.at_mut(0..4).copy_all(&h0.to_be_bytes());
+    out.at_mut(4..8).copy_all(&h1.to_be_bytes());
+    out.at_mut(8..12).copy_all(&h2.to_be_bytes());
+    out.at_mut(12..16).copy_all(&h3.to_be_bytes());
+    out.at_mut(16..20).copy_all(&h4.to_be_bytes());
     out
 }
 

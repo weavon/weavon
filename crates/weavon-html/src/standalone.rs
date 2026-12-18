@@ -11,6 +11,8 @@ mod page_title;
 
 use std::cell::RefCell;
 use weavon_ast::SortCold as _;
+use weavon_ast::slicing::CellExt as _;
+use weavon_core::shared::IntoText as _;
 
 use weavon_ast::{Attr, Block, Citation, Inline, Meta, MetaValue, Pandoc, Target};
 use weavon_core::shared::meta_context::{meta_to_context, normalize_date};
@@ -51,8 +53,8 @@ impl Html<'_> {
             meta,
             variables,
             max_depth,
-            &mut |blocks| writer.borrow_mut().record_doc(|w| w.blocks(blocks, 0)),
-            &mut |inlines| writer.borrow_mut().record_doc(|w| w.inlines(inlines, 0)),
+            &mut |blocks| writer.write_ref().record_doc(|w| w.blocks(blocks, 0)),
+            &mut |inlines| writer.write_ref().record_doc(|w| w.inlines(inlines, 0)),
         )
     }
 
@@ -364,7 +366,7 @@ impl Html<'_> {
         let mut text = Vec::new();
         if let Some(number) = entry.number.as_ref().filter(|n| !n.is_empty()) {
             text.push(Inline::span(
-                Attr::new("", vec!["toc-section-number".into()], Vec::new()),
+                Attr::new("", vec!["toc-section-number".into_text()], Vec::new()),
                 vec![Inline::Str(number.clone().into())],
             ));
             text.push(Inline::Space);
@@ -514,7 +516,7 @@ pub(crate) fn without_links_and_notes(inlines: &[Inline], max_depth: usize) -> R
 fn strip(inline: &Inline, out: &mut Vec<Inline>, depth: usize) -> Result<()> {
     let Some(depth) = depth.checked_sub(1) else {
         return Err(Error::App(
-            "The document is nested too deeply for the HTML writer.".into(),
+            "The document is nested too deeply for the HTML writer.".into_text(),
         ));
     };
     let inner = |content: &[Inline]| -> Result<Vec<Inline>> {

@@ -12,6 +12,7 @@ use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use weavon_ast::SortCold as _;
+use weavon_ast::slicing::EditExt as _;
 
 use weavon_core::byte_source::ByteSource;
 use weavon_core::{Context, Password};
@@ -695,7 +696,7 @@ impl<'a> Document<'a> {
             let parms = if parms.is_empty() {
                 None
             } else {
-                parms.remove(0)
+                parms.remove_at(0)
             };
             crypt = Some(match parms.as_ref().and_then(|parms| parms.get("Name")) {
                 Some(Object::Name(name)) => name.clone(),

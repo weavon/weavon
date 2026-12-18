@@ -20,6 +20,7 @@
 //! `lstPrefix`, `secPrefix` and `eqnIndexTemplate` (default `($$i$$)`).
 
 use std::collections::BTreeMap;
+use weavon_ast::slicing::EditExt as _;
 use weavon_core::shared::IntoText;
 
 use weavon_ast::{
@@ -414,7 +415,7 @@ impl Numbering<'_> {
         while let Some(block) = blocks.get_mut(index) {
             let inserted = self.block(block);
             if let Some(caption) = inserted {
-                blocks.insert(index, caption);
+                blocks.insert_at(index, caption);
                 index += 1;
             }
             index += 1;
@@ -568,10 +569,10 @@ impl Numbering<'_> {
                 Inline::Math(MathType::DisplayMath, _) => {
                     if let Some((id, end)) = equation_label(inlines, index + 1) {
                         inlines.drain(index + 1..end);
-                        let math = inlines.remove(index);
+                        let math = inlines.remove_at(index);
                         let mut children = vec![math];
                         let number = self.label_math(&mut children, &id);
-                        inlines.insert(
+                        inlines.insert_at(
                             index,
                             Inline::span(Attr::new(id.clone(), vec![], vec![]), children),
                         );
@@ -679,7 +680,7 @@ fn take_caption_label(caption: &mut Caption, prefix: &str, attr: &mut Attr) {
 fn prepend_caption(caption: &mut Caption, label: &str) {
     match caption.long.first_mut() {
         Some(Block::Plain(inlines) | Block::Para(inlines)) => prepend_inlines(inlines, label),
-        _ => caption.long.insert(
+        _ => caption.long.insert_at(
             0,
             Block::Plain(vec![Inline::Str(weavon_core::shared::text_from(label))]),
         ),

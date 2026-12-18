@@ -1,4 +1,5 @@
 use super::{DateOrder, parse_date, weekday_number, weekday_of};
+use weavon_ast::slicing::EditExt as _;
 use weavon_ast::slicing::SliceExt as _;
 
 const MAX_RANGES: usize = 256;
@@ -93,7 +94,7 @@ impl Excludes {
             .fold((first, last), |(first, last), (begin, end)| {
                 (first.min(begin), last.max(end))
             });
-        self.ranges.insert(start, merged);
+        self.ranges.insert_at(start, merged);
         Ok(())
     }
 

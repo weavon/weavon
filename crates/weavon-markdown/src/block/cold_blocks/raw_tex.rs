@@ -1,4 +1,5 @@
 use super::*;
+use weavon_ast::slicing::EditExt as _;
 use weavon_core::shared::{IntoText, text_from};
 
 /// The commands that define macros for `latex_macros`.
@@ -464,7 +465,7 @@ impl Cold<'_> {
             };
             first.1.push('\n');
             first.1.push_str(&second.1);
-            out.remove(start + 1);
+            out.remove_at(start + 1);
         }
         Ok(Some(used))
     }

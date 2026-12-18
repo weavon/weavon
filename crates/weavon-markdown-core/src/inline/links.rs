@@ -1,4 +1,5 @@
 use super::*;
+use weavon_ast::slicing::EditExt as _;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::text_from;
 
@@ -747,7 +748,7 @@ fn title_lines(raw: &str) -> Option<String> {
         if out.trim_matches(SPACE).is_empty() {
             return None;
         }
-        out.truncate(out.trim_end_matches(SPACE).len());
+        out.truncate_at(out.trim_end_matches(SPACE).len());
         let part = part.trim_start_matches(SPACE);
         if !part.is_empty() {
             out.push(' ');

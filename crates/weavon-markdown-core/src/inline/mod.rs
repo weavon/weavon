@@ -1,5 +1,7 @@
 //! The inline phase: Pandoc's inline grammar for Markdown.
 
+use weavon_core::shared::IntoText as _;
+
 mod delimiters;
 mod find;
 mod links;
@@ -312,7 +314,7 @@ impl<'s> Inl<'_, 's> {
 
     #[inline]
     pub fn text(&self, from: usize, to: usize) -> Text {
-        Text::new(self.slice(from, to))
+        weavon_core::shared::text_from(self.slice(from, to))
     }
 
     /// Runs `f` on the whole buffer, so that a table holds for each window.
@@ -424,7 +426,7 @@ impl<'s> Inl<'_, 's> {
                     {
                         prev.push_str(slice);
                     } else {
-                        out.push(Inline::Str(Text::new(slice)));
+                        out.push(Inline::Str(weavon_core::shared::text_from(slice)));
                         prev_kind = 1;
                     }
                     if smart {
@@ -731,7 +733,7 @@ impl<'s> Inl<'_, 's> {
                 }
                 self.i = k;
                 crate::step(1 + (k - start));
-                self.buf.push(Inline::Str(Text::new(
+                self.buf.push(Inline::Str(weavon_core::shared::text_from(
                     self.s.all.get(start..k).unwrap_or(""),
                 )));
                 return;
@@ -781,12 +783,12 @@ impl<'s> Inl<'_, 's> {
             }
             '"' if self.ext(Extension::Smart) && self.after_word() => {
                 self.i += 1;
-                return out.push(Inline::Str("\u{201d}".into()));
+                return out.push(Inline::Str("\u{201d}".into_text()));
             }
             '"' if self.ext(Extension::Smart) => {
                 if !(self.p.cold.inline_double_quoted)(self, out) {
                     self.i += 1;
-                    out.push(Inline::Str("\u{201d}".into()));
+                    out.push(Inline::Str("\u{201d}".into_text()));
                 }
                 return;
             }
@@ -802,7 +804,7 @@ impl<'s> Inl<'_, 's> {
             '-' if self.ext(Extension::Smart) => (self.p.cold.inline_dash)(self, out),
             '.' if self.ext(Extension::Smart) && self.starts_with("...") => {
                 self.i += 3;
-                out.push(Inline::Str("\u{2026}".into()));
+                out.push(Inline::Str("\u{2026}".into_text()));
                 true
             }
             '=' if self.ext(Extension::Mark) && self.starts_with("==") => {

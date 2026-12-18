@@ -2,6 +2,8 @@
 //! 7.6.4). Revisions 2 to 4 use RC4 with keys of 40 to 128 bits, revision
 //! 4 also uses AES-128, and revisions 5 and 6 use AES-256.
 
+use weavon_ast::slicing::CopyExt as _;
+
 mod crypto;
 mod saslprep;
 
@@ -372,8 +374,8 @@ fn pad(password: &[u8]) -> [u8; 32] {
     let take = password.len().min(32);
     let mut padded = [0u8; 32];
     let (head, tail) = padded.split_at_mut(take);
-    head.copy_from_slice(&password[..take]);
-    tail.copy_from_slice(&PADDING[..32 - take]);
+    head.copy_all(&password[..take]);
+    tail.copy_all(&PADDING[..32 - take]);
     padded
 }
 

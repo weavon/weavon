@@ -1,4 +1,5 @@
 use std::cell::RefCell;
+use weavon_ast::slicing::CellExt as _;
 use weavon_ast::slicing::SliceExt as _;
 
 use crate::CrateResult as Result;
@@ -183,14 +184,14 @@ pub(super) fn write(
         context,
         body,
         &mut |blocks| {
-            let body = chomp(render.borrow_mut().blocks(blocks));
-            render.borrow().check_output()?;
+            let body = chomp(render.write_ref().blocks(blocks));
+            render.read_ref().check_output()?;
             super::check_layout(&body, context.limits.max_input_size)?;
             Ok(body)
         },
         &mut |items| {
-            let body = render.borrow_mut().inlines(items);
-            render.borrow().check_output()?;
+            let body = render.write_ref().inlines(items);
+            render.read_ref().check_output()?;
             super::check_layout(&body, context.limits.max_input_size)?;
             Ok(body)
         },

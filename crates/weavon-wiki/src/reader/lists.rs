@@ -1,4 +1,5 @@
 use crate::CrateResult as Result;
+use weavon_ast::slicing::EditExt as _;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Block, ListAttributes};
 
@@ -51,7 +52,7 @@ impl Parser<'_> {
         if items.is_empty() {
             let mut blocks = self.block_range(scan, start, end, depth)?;
             if blocks.len() == 1 {
-                return Ok(blocks.remove(0));
+                return Ok(blocks.remove_at(0));
             }
         }
         Ok(if name == "ol" {

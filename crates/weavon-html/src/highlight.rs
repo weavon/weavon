@@ -3,6 +3,8 @@
 
 use crate::Version;
 use crate::html::{Attrs, Html};
+use weavon_ast::slicing::CellExt as _;
+use weavon_ast::slicing::EditExt as _;
 use weavon_ast::{Attr, Text};
 use weavon_core::{Context, Error, LogMessage, Result};
 use weavon_highlight::{
@@ -128,7 +130,7 @@ impl Html<'_> {
             }
             Some(Err(HighlightError::Failed(error))) => {
                 self.warnings
-                    .borrow_mut()
+                    .write_ref()
                     .push(LogMessage::CouldNotHighlight(Text::from(error)));
                 Ok(None)
             }
@@ -221,7 +223,7 @@ impl Html<'_> {
                 self.code_buf = code_buf;
                 if let Err(error) = res {
                     self.warnings
-                        .borrow_mut()
+                        .write_ref()
                         .push(LogMessage::CouldNotHighlight(Text::from(error)));
                     return Ok(false);
                 }
@@ -241,7 +243,7 @@ impl Html<'_> {
             &id,
             |opts, registry, syntax, session| {
                 let mut block = html_block(opts, &[], version);
-                block.code.truncate(block.code.len() - "</code>".len());
+                block.code.truncate_at(block.code.len() - "</code>".len());
                 block.code.reserve(code.len().saturating_mul(3) + 64);
                 stream_html(
                     &mut block.code,

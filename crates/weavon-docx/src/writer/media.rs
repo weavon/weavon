@@ -252,7 +252,7 @@ impl Renderer<'_> {
     /// Converts an SVG image to PNG with `rsvg-convert`, as <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->
     /// does, and passes its standard error through.
     fn rsvg(&mut self, source: &str, svg: &[u8]) -> Option<Vec<u8>> {
-        let dpi = Text::from(self.options.dpi.to_string());
+        let dpi = weavon_core::shared::text_owned(self.options.dpi.to_string());
         let arguments = [
             "-f".into_text(),
             "png".into_text(),

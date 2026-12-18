@@ -1,4 +1,5 @@
 use crate::CrateResult as Result;
+use weavon_ast::slicing::EditExt as _;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{
     Attr, Block, Inline, ListAttributes, ListNumberDelim as Delim, ListNumberStyle as Style,
@@ -276,7 +277,7 @@ impl Parser<'_> {
                 if produced.is_empty() {
                     continue;
                 }
-                let first = produced.remove(0);
+                let first = produced.remove_at(0);
                 out.push(self.apply_pending(first, &mut targets, &mut classes, depth)?);
                 out.extend(produced);
                 continue;
@@ -516,7 +517,7 @@ impl Parser<'_> {
                 }
             }
             if literal.is_some() {
-                para.truncate(if para.trim() == "::" { 0 } else { end - 1 });
+                para.truncate_at(if para.trim() == "::" { 0 } else { end - 1 });
             }
         }
         let inlines = if literal.is_none() && para.contains("``") {

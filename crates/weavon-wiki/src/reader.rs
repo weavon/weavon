@@ -1,3 +1,5 @@
+use weavon_ast::slicing::EditExt as _;
+
 mod lists;
 
 use crate::CrateResult as Result;
@@ -538,7 +540,7 @@ impl Parser<'_> {
                     if let Some(title) = title {
                         let title_scan = Scan::new(title, self.wiki);
                         let title = self.inlines(&title_scan, 0, title.len(), depth + 1)?;
-                        blocks.insert(
+                        blocks.insert_at(
                             0,
                             Block::div(
                                 Attr::new(

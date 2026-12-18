@@ -3,6 +3,7 @@
 //! Both formats are registered exclusively in [`weavon_core::CompatMode::Native`]
 //! and are completely absent in `--compat=pandoc`.
 
+use weavon_ast::slicing::EditExt as _;
 use weavon_core::shared::IntoText;
 pub(crate) use weavon_core::shared::is_non_local_url as is_external_or_special_url;
 pub(crate) use weavon_core::shared::words_to_inlines;
@@ -291,7 +292,8 @@ pub(crate) fn make_callout_block(
     mut extra_classes: Vec<Text>,
     body: Vec<Block>,
 ) -> Block {
-    let kind_class = Text::from(weavon_ast::join_text!("callout-", kind.as_str()));
+    let kind_class =
+        weavon_core::shared::text_owned(weavon_ast::join_text!("callout-", kind.as_str()));
     if !extra_classes.contains(&kind_class) {
         extra_classes.insert(0, kind_class);
     }
@@ -391,7 +393,7 @@ pub(crate) fn ensure_page_anchor(doc: &mut Pandoc, title: &str, slug: &str) {
         return;
     }
     if !title.is_empty() {
-        doc.blocks.insert(
+        doc.blocks.insert_at(
             0,
             Block::header(
                 1,

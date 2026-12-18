@@ -2,6 +2,7 @@
 
 use std::collections::HashSet;
 use std::io::{self, Write};
+use weavon_ast::slicing::CopyExt as _;
 
 use flate2::Compression;
 use flate2::write::DeflateEncoder;
@@ -333,7 +334,7 @@ impl ArchiveWriter {
                 let mut header = Vec::with_capacity(data_start - start);
                 record.local_header(name.as_bytes(), name_len, &mut header);
                 if let Some(slot) = self.out.get_mut(start..data_start) {
-                    slot.copy_from_slice(&header);
+                    slot.copy_all(&header);
                 }
             }
         }

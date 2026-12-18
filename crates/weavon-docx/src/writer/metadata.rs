@@ -1,5 +1,6 @@
 use std::cell::RefCell;
 use std::fmt::Write;
+use weavon_ast::slicing::CellExt as _;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::{IntoText, text_from};
 
@@ -46,7 +47,7 @@ impl Renderer<'_> {
             &options.variables,
             max_depth,
             &mut |blocks: &[Block]| {
-                let mut renderer = renderer.borrow_mut();
+                let mut renderer = renderer.write_ref();
                 let is_abstract = matches!(abstract_meta, Some(MetaValue::MetaBlocks(value)) if std::ptr::eq(value.as_slice(), blocks));
                 let is_title = ["title", "subtitle", "author", "date"].iter().any(|name| {
                     matches!(doc.meta.0.get(*name), Some(MetaValue::MetaBlocks(value)) if std::ptr::eq(value.as_slice(), blocks))
@@ -70,7 +71,7 @@ impl Renderer<'_> {
                 Ok(literal(out.into_string()?))
             },
             &mut |inlines| {
-                let mut renderer = renderer.borrow_mut();
+                let mut renderer = renderer.write_ref();
                 let mut out = renderer.budget.xml();
                 renderer.inlines(&mut out, inlines, run, 0)?;
                 Ok(literal(out.into_string()?))

@@ -1,5 +1,6 @@
 //! Block elements.
 
+use weavon_ast::slicing::EditExt as _;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::{IntoText, text_from};
 mod code;
@@ -465,7 +466,7 @@ impl W<'_> {
             {
                 self.messages.push(LogMessage::AtxHeadingInLhs(
                     level,
-                    Text::from(raw_contents.render(None)),
+                    weavon_core::shared::text_owned(raw_contents.render(None)),
                 ));
             }
             if gutenberg && level == 1 {
@@ -528,7 +529,7 @@ impl W<'_> {
             // Literate Haskell does not allow `#` in column 1.
             self.messages.push(LogMessage::AtxHeadingInLhs(
                 level,
-                Text::from(raw_contents.render(None)),
+                weavon_core::shared::text_owned(raw_contents.render(None)),
             ));
             return Ok(contents + blankline());
         }
@@ -756,7 +757,7 @@ impl W<'_> {
         if !has_alt && !alt.is_empty() && alt_text != self.caption_text(&caption.long)? {
             new_attr
                 .attributes
-                .insert(0, (text_from("alt"), alt_text.clone()));
+                .insert_at(0, (text_from("alt"), alt_text.clone()));
         }
         if !new_attr.is_empty() && !self.link_attributes() && self.has(Extension::RawHtml) {
             // The alternative text needs an attribute: Pandoc writes the

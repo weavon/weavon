@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
+use weavon_ast::slicing::EditExt as _;
 
 use crate::CrateResult as Result;
 use weavon_archive::xml::{XmlBudget, XmlElement, XmlNode, XmlOptions};
@@ -169,7 +170,7 @@ fn decode(nodes: &[XmlNode], max_depth: usize, budget: &mut usize) -> Result<Vec
                 );
             }
             Task::Finish(element, index) => {
-                let children = values.split_off(index);
+                let children = values.split_from(index);
                 values.extend(build(element, children, budget)?);
             }
         }
@@ -649,7 +650,7 @@ fn definition_list(children: Vec<Value>) -> Result<Value> {
 
 fn figure(element: &XmlElement, mut children: Vec<Value>) -> Result<Value> {
     let caption = if matches!(children.first(), Some(Value::Caption(_))) {
-        match children.remove(0) {
+        match children.remove_at(0) {
             Value::Caption(caption) => *caption,
             _ => return Err(crate::BoxError::from(error("expected a caption"))),
         }
@@ -665,7 +666,7 @@ fn figure(element: &XmlElement, mut children: Vec<Value>) -> Result<Value> {
 
 fn caption(mut children: Vec<Value>) -> Result<Value> {
     let short = if matches!(children.first(), Some(Value::Part(p)) if p.0 == "ShortCaption") {
-        Some(inlines(part(children.remove(0), "ShortCaption")?)?)
+        Some(inlines(part(children.remove_at(0), "ShortCaption")?)?)
     } else {
         None
     };
@@ -696,7 +697,7 @@ fn table_body(element: &XmlElement, children: Vec<Value>) -> Result<Value> {
 fn cite(mut children: Vec<Value>) -> Result<Value> {
     let cites = if matches!(children.first(), Some(Value::Part(p)) if p.0 == "citations") {
         collect(
-            part(children.remove(0), "citations")?,
+            part(children.remove_at(0), "citations")?,
             "citations",
             |value| {
                 if let Value::Citation(cite) = value {

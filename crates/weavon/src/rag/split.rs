@@ -1,5 +1,6 @@
 //! Splits a block that is over the token limit into smaller parts.
 
+use weavon_ast::slicing::EditExt as _;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Attr, Block, Table};
 use weavon_core::shared::IntoText;
@@ -433,7 +434,7 @@ fn split_oversized_table_group(
                     has_content = true;
                     continue;
                 }
-                current.at_mut(col_idx).truncate(prev_len);
+                current.at_mut(col_idx).truncate_at(prev_len);
                 flush(
                     &mut current,
                     &mut has_content,
@@ -453,7 +454,7 @@ fn split_oversized_table_group(
                     let before = current.at(col_idx).len();
                     current.at_mut(col_idx).push_str(cluster);
                     if before > 0 && estimate_tokens(&with_header(&current)) > max_tokens {
-                        current.at_mut(col_idx).truncate(before);
+                        current.at_mut(col_idx).truncate_at(before);
                         has_content = true;
                         flush(
                             &mut current,

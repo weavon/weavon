@@ -101,7 +101,9 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         let (current, value) = self.flag_assignment(self.tok_word(self.peek_raw()?)?)?;
         self.take_raw(consumed);
         self.take_raw_while(consumed, |tok| tok.kind() == Kind::Space);
-        Some(Text::from(format!(r"\def\if{current}{{\if{value}}}")))
+        Some(weavon_core::shared::text_owned(format!(
+            r"\def\if{current}{{\if{value}}}"
+        )))
     }
 
     /// A macro definition as raw TeX, when `latex_macros` is off.

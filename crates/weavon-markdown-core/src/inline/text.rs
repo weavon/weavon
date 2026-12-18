@@ -1,5 +1,4 @@
 use super::*;
-use weavon_ast::slicing::SliceExt as _;
 use weavon_core::FormatId;
 use weavon_core::options::Abbreviations;
 
@@ -29,21 +28,21 @@ impl Inl<'_, '_> {
         if !uris {
             if critic {
                 while i < hi {
-                    let b = bytes.copy_at(i);
+                    let b = bytes[i];
                     if SPECIAL_BYTE[usize::from(b)] || b == b'{' {
                         break;
                     }
                     i += 1;
                 }
             } else {
-                while i < hi && !SPECIAL_BYTE[usize::from(bytes.copy_at(i))] {
+                while i < hi && !SPECIAL_BYTE[usize::from(bytes[i])] {
                     i += 1;
                 }
             }
         } else {
             let mut prev_alnum = is_alnum(self.s.char_before(i));
             while i < hi {
-                let b = bytes.copy_at(i);
+                let b = bytes[i];
                 if b < 0x80 {
                     if SPECIAL_BYTE[usize::from(b)] || (critic && b == b'{') {
                         break;
@@ -262,7 +261,7 @@ impl Inl<'_, '_> {
         let scan_end = self.s.hi.min(start + 256);
         let mut p = start;
         while p < scan_end {
-            match bytes.copy_at(p) {
+            match bytes[p] {
                 b'$' => {
                     let k = p;
                     let before = self.s.char_before(k);
@@ -332,7 +331,7 @@ impl Inl<'_, '_> {
                     if (backslashes & 1) == 0
                         && let Ok(pos) = u32::try_from(k)
                     {
-                        *t.next_math_boundary.at_mut(k) = pos;
+                        t.next_math_boundary[k] = pos;
                     }
                     backslashes = 0;
                 }
@@ -472,7 +471,7 @@ pub fn raw_content(raw: &str) -> Vec<Inline> {
         while i < bytes.len() && !matches!(bytes[i], b' ' | b'\n') {
             i += 1;
         }
-        out.push(Inline::Str(Text::new(raw.at(start..i))));
+        out.push(Inline::Str(Text::new(&raw[start..i])));
         let mut has_nl = false;
         while i < bytes.len() && matches!(bytes[i], b' ' | b'\n') {
             if bytes[i] == b'\n' {
@@ -743,7 +742,7 @@ pub(super) fn drain_merged(xs: &mut Vec<Inline>, mark: usize) -> Vec<Inline> {
         }
         if write > mark {
             let (head, tail) = xs.split_at_mut(read);
-            if merge_adjacent(head.at_mut(write - 1), &mut tail[0]) {
+            if merge_adjacent(&mut head[write - 1], &mut tail[0]) {
                 read += 1;
                 continue;
             }
@@ -855,7 +854,7 @@ impl AbbreviationEnds {
     #[inline]
     pub fn may_end_ascii(&self, b: u8) -> bool {
         if b.is_ascii_alphanumeric() || b == b'.' {
-            self.ascii.copy_at(usize::from(b))
+            self.ascii[usize::from(b)]
         } else {
             self.empty
         }

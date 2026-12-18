@@ -7,6 +7,7 @@
 //! [`eval_citation`] evaluates one citation alone.
 
 use std::collections::HashSet;
+use weavon_ast::slicing::EditExt as _;
 
 use weavon_ast::Inline;
 
@@ -229,7 +230,7 @@ impl DisambiguationData {
         let map = std::sync::Arc::make_mut(&mut self.name_map);
         match map.binary_search_by(|(k, _)| k.cmp(&name)) {
             Ok(idx) => map[idx].1 = hint,
-            Err(idx) => map.insert(idx, (name, hint)),
+            Err(idx) => map.insert_at(idx, (name, hint)),
         }
     }
 }

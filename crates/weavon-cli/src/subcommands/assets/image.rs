@@ -1,6 +1,7 @@
 //! The decoding, the downscale and the encoding of PNG and BMP images.
 
 use super::*;
+use weavon::ast::slicing::CopyExt as _;
 
 /// Maximum single image dimension (width or height) accepted by the decoder.
 pub(crate) const MAX_IMAGE_DIM: u32 = 16_384;
@@ -689,10 +690,8 @@ pub(crate) fn encode_png_best(image: &RgbaImage) -> Option<Vec<u8>> {
     out.extend_from_slice(&PNG_SIGNATURE);
 
     let mut ihdr = [0u8; 13];
-    ihdr.at_mut(0..4)
-        .copy_from_slice(&image.width.to_be_bytes());
-    ihdr.at_mut(4..8)
-        .copy_from_slice(&image.height.to_be_bytes());
+    ihdr.at_mut(0..4).copy_all(&image.width.to_be_bytes());
+    ihdr.at_mut(4..8).copy_all(&image.height.to_be_bytes());
     ihdr[8] = 8;
     ihdr[9] = color_type;
     write_png_chunk(&mut out, *b"IHDR", &ihdr)?;

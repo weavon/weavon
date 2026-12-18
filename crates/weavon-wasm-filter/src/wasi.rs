@@ -2,6 +2,7 @@
 //! standard output and standard error go to bounded buffers, and no host
 //! file, directory, socket, clock or random source is reachable.
 
+use weavon_ast::slicing::CopyExt as _;
 use weavon_core::Text;
 
 use crate::WasmError;
@@ -150,13 +151,13 @@ fn wrong_type<T>(name: &str) -> Res<T> {
 }
 
 fn put(memory: &mut [u8], at: u64, bytes: &[u8]) -> Res<()> {
-    slice_mut(memory, at, bytes.len() as u64)?.copy_from_slice(bytes);
+    slice_mut(memory, at, bytes.len() as u64)?.copy_all(bytes);
     Ok(())
 }
 
 fn get_u32(memory: &[u8], at: u64) -> Res<u32> {
     let mut word = [0u8; 4];
-    word.copy_from_slice(slice(memory, at, 4)?);
+    word.copy_all(slice(memory, at, 4)?);
     Ok(u32::from_le_bytes(word))
 }
 

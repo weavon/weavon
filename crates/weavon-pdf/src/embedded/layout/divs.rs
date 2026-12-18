@@ -1,4 +1,5 @@
 use super::*;
+use weavon_ast::slicing::EditExt as _;
 
 pub(super) fn callout_colors(kind: &CalloutKind) -> (Rgb, Rgb) {
     const BLUE: (Rgb, Rgb) = ([0.16, 0.45, 0.85], [0.93, 0.96, 1.0]);
@@ -141,7 +142,7 @@ impl<'d> Layout<'d, '_> {
             Ok(i) => self.page_strings[i].1.push((page, clean)),
             Err(i) => self
                 .page_strings
-                .insert(i, (name.to_owned(), vec![(page, clean)])),
+                .insert_at(i, (name.to_owned(), vec![(page, clean)])),
         }
     }
 

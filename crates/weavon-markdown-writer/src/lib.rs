@@ -8,6 +8,7 @@
 
 #![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
+use weavon_ast::slicing::CellExt as _;
 use weavon_ast::slicing::SliceExt as _;
 
 use weavon_core::shared::{IntoText, text_from};
@@ -522,7 +523,7 @@ impl<'a> W<'a> {
             &weavon_templates::Context::new(),
             max_depth,
             &mut |blocks| {
-                let mut w = writer.borrow_mut();
+                let mut w = writer.write_ref();
                 match w.opts.reference_location {
                     ReferenceLocation::EndOfBlock => w.meta_blocks_end_of_block(blocks),
                     ReferenceLocation::EndOfSection => w.meta_blocks_end_of_section(blocks),
@@ -532,7 +533,7 @@ impl<'a> W<'a> {
             },
             &mut |inlines| {
                 writer
-                    .borrow_mut()
+                    .write_ref()
                     .inline_list(inlines, false)
                     .map_err(Into::into)
             },
