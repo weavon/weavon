@@ -310,12 +310,15 @@ fn server_program(program: &str) -> &str {
 }
 
 #[cfg(feature = "server")]
-fn native_server_help(program: &str) -> String {
+fn write_native_server_help(program: &str) -> Result<()> {
     let text = cold_text::get(cold_text::LIB_NATIVE_SERVER_HELP);
     if program == "weavon-server" {
-        text.replacen("weavon server", "weavon-server", 1)
+        write_stdout(
+            text.replacen("weavon server", "weavon-server", 1)
+                .as_bytes(),
+        )
     } else {
-        text.to_owned()
+        write_stdout(text.as_bytes())
     }
 }
 
@@ -338,7 +341,7 @@ fn run_server(program: &str, mode: CompatMode, mut arguments: Vec<String>) -> i3
         }),
         Ok(ServerCliAction::Help(text)) => {
             if mode.is_native() {
-                write_stdout_text(&native_server_help(program))
+                write_native_server_help(program)
             } else {
                 write_stdout_text(&text)
             }

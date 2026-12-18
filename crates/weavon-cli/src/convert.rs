@@ -95,7 +95,7 @@ fn write_error(path: &str, operation: &str, error: &std::io::Error) -> Error {
         Error::file(
             path,
             weavon::error::FileFailure::Output,
-            error,
+            &std::io::ErrorKind::IsADirectory.into(),
             weavon_data::concat4(
                 path,
                 ": ",

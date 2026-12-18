@@ -10,7 +10,7 @@ use weavon::{Error, Result};
 
 use crate::cold_text::{LOCAL_CONVERT_HELP, local};
 #[cfg(feature = "server")]
-use crate::native_server_help;
+use crate::write_native_server_help;
 use crate::{info, licenses, native, subcommands, write_stdout, write_stdout_text};
 
 pub(crate) fn run(arguments: &[String]) -> Result<i32> {
@@ -58,7 +58,7 @@ pub(crate) fn run(arguments: &[String]) -> Result<i32> {
     }
     #[cfg(feature = "server")]
     if matches!(topic, "server" | "serve") {
-        write_stdout_text(&native_server_help("weavon"))?;
+        write_native_server_help("weavon")?;
         return Ok(0);
     }
     if let Some(command) = subcommands::Subcommand::from_name(topic)
