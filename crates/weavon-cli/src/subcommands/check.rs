@@ -93,7 +93,7 @@ impl FailOn {
     }
 }
 
-pub(super) struct Report {
+pub(crate) struct Report {
     pub(super) diagnostics: Option<(Vec<Diagnostic>, SourceMap)>,
     pub(super) loss: Option<LossReport>,
 }
@@ -263,29 +263,12 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     }
     if checks & INJECTION != 0 {
         let bytes = read_bytes(Some(&input), &mut native_context())?;
-        let (shield, name) = if stdin {
-            (ShieldInput::new(&bytes), "<stdin>")
-        } else {
-            (
-                ShieldInput::new(&bytes).with_source_name(&input),
-                input.as_str(),
-            )
-        };
-        let file = sources.add_file(name, String::from_utf8_lossy(&bytes));
-        let stages = ScanStages::NONE
-            .with_unicode()
-            .with_intent()
-            .with_intent_encoded()
-            .with_intent_multilingual()
-            .with_markup_markdown()
-            .with_markup_basic()
-            .with_markup_html_css();
-        let report = scan_with_stages(&shield, &ShieldOptions::default(), &stages);
-        diagnostics.extend(
-            report
-                .findings()
-                .iter()
-                .map(|finding| shield_diagnostic(finding, file)),
+        Report::injection(
+            bytes,
+            (!stdin).then_some(input.as_str()),
+            None,
+            &mut sources,
+            &mut diagnostics,
         );
     }
     Report {
@@ -295,21 +278,44 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     .write(format, fail_on)
 }
 
-fn shield_diagnostic(finding: &ShieldFinding, file: FileId) -> Diagnostic {
-    let mut diagnostic = if finding.is_incomplete() {
-        Diagnostic::error(finding.code, finding.message.clone())
-    } else {
-        let severity = match finding.severity {
-            ShieldSeverity::High => Severity::Error,
-            ShieldSeverity::Medium => Severity::Warning,
-            ShieldSeverity::Low => Severity::Info,
-        };
-        let message = format!(
-            "{} The rule {} found {}.",
-            finding.message, finding.rule_id, finding.snippet
+impl Report {
+    pub(crate) fn injection(
+        bytes: Vec<u8>,
+        source: Option<&str>,
+        format: Option<FormatId>,
+        sources: &mut SourceMap,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) {
+        let mut shield = ShieldInput::new(&bytes);
+        shield.source_name = source;
+        shield.format = format;
+        let name = source.unwrap_or("<stdin>");
+        let file = sources.add_file(name, String::from_utf8_lossy(&bytes));
+        let stages = ScanStages::NONE
+            .with_unicode()
+            .with_intent()
+            .with_intent_encoded()
+            .with_intent_multilingual()
+            .with_markup_markdown()
+            .with_markup_basic()
+            .with_markup_html_css()
+            .with_markup_latex_rtf();
+        let report = scan_with_stages(&shield, &ShieldOptions::default(), &stages);
+        diagnostics.extend(
+            report
+                .findings()
+                .iter()
+                .map(|finding| shield_diagnostic(finding, file)),
         );
-        Diagnostic::new(finding.code, severity, message).with_help(finding.fix.clone())
-    };
+    }
+}
+
+fn shield_diagnostic(finding: &ShieldFinding, file: FileId) -> Diagnostic {
+    let mut diagnostic = finding.check_diagnostic(match finding.severity {
+        ShieldSeverity::High => Severity::Error,
+        ShieldSeverity::Medium => Severity::Warning,
+        ShieldSeverity::Low => Severity::Info,
+    });
     diagnostic.primary = finding.byte_span.and_then(|(start, end)| {
         Some(ByteSpan::new(
             file,
