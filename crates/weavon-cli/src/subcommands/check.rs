@@ -299,7 +299,8 @@ impl Report {
             .with_markup_markdown()
             .with_markup_basic()
             .with_markup_html_css()
-            .with_markup_latex_rtf();
+            .with_markup_latex_rtf()
+            .with_office_package();
         let report = scan_with_stages(&shield, &ShieldOptions::default(), &stages);
         diagnostics.extend(
             report
