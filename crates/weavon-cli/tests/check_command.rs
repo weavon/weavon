@@ -10,6 +10,8 @@ use std::process::{Command, Output, Stdio};
 use serde_json::Value;
 
 mod eol;
+#[path = "check_command/pdf.rs"]
+mod pdf;
 
 const WEAVON: &str = env!("CARGO_BIN_EXE_weavon");
 
@@ -1977,17 +1979,4 @@ fn compat_mode_reads_scan_and_check_as_files() {
     let option = work.run(&["--compat=pandoc", "check", "--fail-on", "error"]);
     assert!(option.stdout.is_empty());
     assert!(text(&option.stderr).starts_with("Unknown option --fail-on."));
-}
-
-#[test]
-fn injection_checks_pdf_comments() {
-    let work = Work::new("pdf-comments");
-    let pdf = format!("%PDF-1.7\n1 0 obj << >> endobj\n% {ENGLISH_ATTACK}\n%%EOF\n");
-    work.write("page.pdf", &pdf);
-    let (diagnostics, _) = injection_json(&work, "page.pdf");
-    assert!(hidden(&diagnostics).iter().any(|d| {
-        d["message"]
-            .as_str()
-            .is_some_and(|m| m.contains("SHIELD-PDF-COMMENT"))
-    }));
 }

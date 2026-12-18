@@ -30,7 +30,11 @@ pub(super) fn decode(name: &str, data: &[u8], limit: u64) -> Result<Vec<u8>, Fil
     };
     weavon_ast::match_name! { name,
         "FlateDecode" | "Fl" => return inflate(data, limit),
-        "ASCIIHexDecode" | "AHx" => ascii_hex(data, &mut out)?,
+        "ASCIIHexDecode" | "AHx" => {
+            let (bytes, _) = ascii_hex(data, out.limit);
+            out.room(bytes.len())?;
+            return Ok(bytes);
+        },
         "ASCII85Decode" | "A85" => ascii85(data, &mut out)?,
         "RunLengthDecode" | "RL" => run_length(data, &mut out)?,
         other => return Err(FilterError::Unsupported(other.to_owned())),
@@ -77,24 +81,35 @@ fn inflate(data: &[u8], limit: u64) -> Result<Vec<u8>, FilterError> {
     Ok(out)
 }
 
-fn ascii_hex(data: &[u8], out: &mut Output) -> Result<(), FilterError> {
+/// Hexadecimal strings and ASCIIHexDecode share the end marker and
+/// pad a final single digit with zero (ISO 32000-1, 7.3.4.3 and 7.4.2).
+pub(super) fn ascii_hex(data: &[u8], limit: usize) -> (Vec<u8>, usize) {
+    let mut out = Vec::new();
     let mut high = None;
-    for byte in data.iter().take_while(|&&byte| byte != b'>') {
-        let Some(digit) = char::from(*byte)
-            .to_digit(16)
-            .and_then(|digit| u8::try_from(digit).ok())
-        else {
+    let mut used = 0;
+    for &byte in data {
+        used += 1;
+        if byte == b'>' {
+            break;
+        }
+        let Some(digit) = char::from(byte).to_digit(16) else {
             continue;
         };
+        let digit = digit as u8;
         match high.take() {
-            Some(high) => out.extend(&[high * 16 + digit])?,
+            Some(high) => {
+                out.push(high * 16 + digit);
+                if out.len() > limit {
+                    break;
+                }
+            }
             None => high = Some(digit),
         }
     }
     if let Some(high) = high {
-        out.extend(&[high * 16])?;
+        out.push(high * 16);
     }
-    Ok(())
+    (out, used)
 }
 
 fn ascii85(data: &[u8], out: &mut Output) -> Result<(), FilterError> {

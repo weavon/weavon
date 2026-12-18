@@ -1,3 +1,4 @@
+use crate::shield::tables::Message;
 use std::collections::{HashMap, HashSet};
 
 use weavon_ast::SortCold as _;
@@ -473,11 +474,7 @@ impl Sheet {
             from = body_end;
         }
         if page.incomplete || sheets.is_some_and(|sheets| sheets.incomplete) {
-            sink.incomplete(
-                base,
-                "The style sheet nests its rules too deep, so the scan did not read the deepest rules."
-                    .to_owned(),
-            );
+            sink.incomplete(base, Message::StyleDepth.text().to_owned());
         }
         page
     }
@@ -532,10 +529,7 @@ impl Sheet {
             }
             None => {
                 self.budget = 0;
-                sink.incomplete(
-                    base,
-                    "The page has more style rules for its elements than the scan tests, so the scan did not test the rest.".to_owned(),
-                );
+                sink.incomplete(base, Message::StyleLimit.text().to_owned());
                 Style::default()
             }
         }

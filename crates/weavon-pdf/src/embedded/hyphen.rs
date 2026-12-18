@@ -148,14 +148,14 @@ pub(super) struct HyphenTable {
 }
 
 /// Per-language lazy cache of decompressed tables.
-static TABLES: [OnceLock<Option<HyphenTable>>; HyphenLang::COUNT] =
+static TABLES: [OnceLock<Option<Box<HyphenTable>>>; HyphenLang::COUNT] =
     [const { OnceLock::new() }; HyphenLang::COUNT];
 
 /// Returns the cached hyphenation table for `lang`, decompressing it on first use.
 pub(super) fn table(lang: HyphenLang) -> Option<&'static HyphenTable> {
     TABLES[lang as usize]
-        .get_or_init(|| load_table(lang.code()))
-        .as_ref()
+        .get_or_init(|| load_table(lang.code()).map(Box::new))
+        .as_deref()
 }
 
 /// Strips soft hyphens (`U+00AD`) from `text` and returns the clean string

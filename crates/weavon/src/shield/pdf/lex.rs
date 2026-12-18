@@ -147,7 +147,7 @@ impl<'a> Lexer<'a> {
             }
             b'<' if self.bytes.get(self.at + 1) == Some(&b'<') => {
                 self.at += 2;
-                return Some(Token::Object(self.dict(depth)));
+                return Some(Token::Object(self.collection(depth, true)));
             }
             b'<' => {
                 self.at += 1;
@@ -155,7 +155,7 @@ impl<'a> Lexer<'a> {
             }
             b'[' => {
                 self.at += 1;
-                return Some(Token::Object(self.array(depth)));
+                return Some(Token::Object(self.collection(depth, false)));
             }
             b']' | b'>' | b')' | b'{' | b'}' => {
                 self.at += 1;
@@ -270,44 +270,13 @@ impl<'a> Lexer<'a> {
     }
 
     fn hex(&mut self) -> Vec<u8> {
-        let mut digits = Vec::new();
-        while let Some(byte) = self.peek() {
-            self.at += 1;
-            if byte == b'>' {
-                break;
-            }
-            if let Some(value) = char::from(byte).to_digit(16) {
-                digits.push(u8::try_from(value).unwrap_or(0));
-            }
-        }
-        if digits.len() % 2 == 1 {
-            digits.push(0);
-        }
-        digits
-            .chunks(2)
-            .map(|pair| pair.first().copied().unwrap_or(0) * 16 + pair.get(1).copied().unwrap_or(0))
-            .collect()
+        let rest = self.bytes.get(self.at..).unwrap_or_default();
+        let (bytes, used) = super::filter::ascii_hex(rest, rest.len());
+        self.at += used;
+        bytes
     }
 
-    fn array(&mut self, depth: usize) -> Object {
-        if depth >= self.max_depth {
-            self.too_deep = true;
-            return Object::Null;
-        }
-        let mut items = Vec::new();
-        loop {
-            match self.token_at(depth + 1) {
-                None => break,
-                Some(Token::Keyword("]")) => break,
-                Some(Token::Keyword("R")) => fold_reference(&mut items),
-                Some(Token::Keyword(_)) => {}
-                Some(Token::Object(object)) => items.push(object),
-            }
-        }
-        Object::Array(items)
-    }
-
-    fn dict(&mut self, depth: usize) -> Object {
+    fn collection(&mut self, depth: usize, dictionary: bool) -> Object {
         if depth >= self.max_depth {
             self.too_deep = true;
             return Object::Null;
@@ -315,16 +284,20 @@ impl<'a> Lexer<'a> {
         let mut items: Vec<Object> = Vec::new();
         loop {
             self.skip_white();
-            if self.bytes.get(self.at..self.at + 2) == Some(b">>") {
+            if dictionary && self.bytes.get(self.at..self.at + 2) == Some(b">>") {
                 self.at += 2;
                 break;
             }
             match self.token_at(depth + 1) {
                 None => break,
+                Some(Token::Keyword("]")) if !dictionary => break,
                 Some(Token::Keyword("R")) => fold_reference(&mut items),
                 Some(Token::Keyword(_)) => {}
                 Some(Token::Object(object)) => items.push(object),
             }
+        }
+        if !dictionary {
+            return Object::Array(items);
         }
         let mut dict = Dict::new();
         let mut items = items.into_iter();

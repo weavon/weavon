@@ -1,4 +1,5 @@
 use crate::diagrams::svg::LINE_HEIGHT;
+use weavon_ast::SortCold as _;
 
 use super::super::{Direction, Endpoint, Group, Limits, one_line};
 use super::{BoxLayout, GROUP_PAD, compute_layout};
@@ -63,7 +64,7 @@ impl Collapsed {
                     .iter()
                     .filter_map(|&member| self.item_of.get(member).copied())
                     .collect();
-                members.sort_unstable();
+                members.sort_cold();
                 members.dedup();
                 let inside_one_block = matches!(
                     members[..],
@@ -187,7 +188,7 @@ fn contains(outer: &Group, inner: &Group) -> bool {
 
 fn outermost(targets: &[usize], groups: &[Group]) -> Vec<usize> {
     let mut sorted: Vec<usize> = targets.to_vec();
-    sorted.sort_unstable();
+    sorted.sort_cold();
     sorted.dedup();
     sorted
         .iter()

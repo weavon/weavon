@@ -55,6 +55,8 @@ use weavon_core::locator::{Loc, Locator, PlainPath};
 use weavon_core::revision::Sha256Digest;
 use weavon_core::{ByteSpan, Diagnostic, DiagnosticEntry, DiagnosticFix, FileId, FormatId, Limits};
 
+use tables::Message;
+
 pub use envelope::{EnvelopeMeta, EnvelopeOutput, UntrustedEnvelope};
 
 use markup::TextKind;
@@ -491,10 +493,7 @@ fn read(sink: &mut Sink<'_>, bytes: &[u8], kind: DocumentKind, site: &Site, offs
             };
             markup::scan(sink, &text, text_kind, &base);
         }
-        DocumentKind::Binary => sink.incomplete(
-            site,
-            "The input is binary data in a format that the scan cannot read.".to_owned(),
-        ),
+        DocumentKind::Binary => sink.incomplete(site, Message::BinaryInput.text().to_owned()),
     }
 }
 
@@ -528,7 +527,7 @@ fn text_after_pdf(sink: &mut Sink<'_>, bytes: &[u8], archive: Option<Range<usize
         if is_binary(rest) {
             sink.incomplete(
                 &Site::span(from, to),
-                "The PDF has binary data after its end, which the scan cannot read.".to_owned(),
+                Message::BinaryAfterPdf.text().to_owned(),
             );
             continue;
         }

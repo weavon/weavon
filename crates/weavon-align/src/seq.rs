@@ -73,8 +73,7 @@ pub(crate) fn align(
         cross(&mut right.src, &mut left.tree);
     }
     candidates.sort_cold();
-    let mut positional = heaviest(&candidates, budget);
-    positional.sort_unstable_by_key(|&(_, t)| t);
+    let positional = heaviest(&candidates, budget);
     for t in crossed {
         if positional.binary_search_by_key(&t, |&(_, pt)| pt).is_err() {
             *pairs.at_mut(t as usize) = None;
@@ -109,6 +108,8 @@ fn take(
     gap.tree.retain(|t| used_tree.binary_search(t).is_err());
 }
 
+/// Each predecessor has a smaller tree index. Reversing the chain
+/// puts the pairs in the order required by the binary search in `align`.
 fn heaviest(pairs: &[(Pair, bool)], budget: &mut Budget<'_>) -> Vec<Pair> {
     let n = pairs.len() as u64 + 1;
     let size = pairs
@@ -156,6 +157,21 @@ fn heaviest(pairs: &[(Pair, bool)], budget: &mut Budget<'_>) -> Vec<Pair> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tree_indices_in_the_chain_increase_strictly() {
+        let mut check = || true;
+        let mut budget = Budget::new(usize::MAX, &mut check);
+        for mut code in 0..4usize.pow(6) {
+            let mut pairs = Vec::new();
+            for source in 0..6 {
+                pairs.push(((source, (code % 4) as u32), source % 2 == 0));
+                code /= 4;
+            }
+            let chain = heaviest(&pairs, &mut budget);
+            assert!(chain.windows(2).all(|pair| pair[0].1 < pair[1].1));
+        }
+    }
 
     #[test]
     fn heaviest_prefers_more_pairs_then_chain_pairs() {

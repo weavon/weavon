@@ -1,5 +1,6 @@
 use crate::shield::color::Rgb;
 use crate::shield::rules::{self, Rule};
+use crate::shield::tables::Message;
 use crate::shield::{Sink, Site, windows_1252};
 
 use super::Words;
@@ -184,7 +185,7 @@ impl Reader<'_, '_, '_, '_> {
                             self.too_deep = true;
                             self.sink.incomplete(
                                 &self.base.sub(at, at + 1),
-                                "The RTF groups nest deeper than the limit, so the scan did not read the deepest groups.".to_owned(),
+                                Message::RtfDepth.text().to_owned(),
                             );
                         }
                     } else {
@@ -338,7 +339,7 @@ impl Reader<'_, '_, '_, '_> {
                     self.has_object = true;
                     self.sink.incomplete(
                         &self.base.sub(at, end),
-                        "The RTF file has an embedded object, and the scan does not read embedded objects.".to_owned(),
+                        Message::RtfObject.text().to_owned(),
                     );
                 }
             }

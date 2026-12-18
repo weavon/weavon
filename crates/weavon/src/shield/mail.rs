@@ -1,22 +1,23 @@
 //! Internet messages (RFC 5322) with MIME bodies (RFC 2045 and RFC 2046),
 //! and mbox files that hold one message after each `From ` line.
 
+use crate::shield::tables::Message;
 use std::borrow::Cow;
 
-use super::markup::{self, TextKind};
+use weavon_ast::{SortCold as _, join_text, slicing::SliceExt as _};
+
+use super::markup::TextKind;
 use super::rules;
 use super::{DocumentKind, ShieldInput, Sink, Site, decode_lossy, detect, find, read, zip_span};
 
-const SHOWN_HEADERS: [&str; 5] = ["from", "to", "cc", "subject", "date"];
+const SHOWN_HEADERS: &str = "from to cc subject date";
+const MESSAGE_HEADERS: &str = "from received return-path mime-version message-id delivered-to";
 
-const MESSAGE_HEADERS: [&str; 6] = [
-    "from",
-    "received",
-    "return-path",
-    "mime-version",
-    "message-id",
-    "delivered-to",
-];
+fn contains(names: &str, name: &[u8]) -> bool {
+    names
+        .split(' ')
+        .any(|known| name.eq_ignore_ascii_case(known.as_bytes()))
+}
 
 pub(crate) fn sniff(bytes: &[u8]) -> bool {
     let mut lines = bytes.split(|&byte| byte == b'\n').peekable();
@@ -33,13 +34,11 @@ pub(crate) fn sniff(bytes: &[u8]) -> bool {
         let Some(colon) = line.iter().position(|&byte| byte == b':') else {
             return false;
         };
-        let name = &line[..colon];
+        let name = line.at(..colon);
         if name.is_empty() || !name.iter().all(u8::is_ascii_graphic) {
             return false;
         }
-        known |= MESSAGE_HEADERS
-            .iter()
-            .any(|known| name.eq_ignore_ascii_case(known.as_bytes()));
+        known |= contains(MESSAGE_HEADERS, name);
     }
     known
 }
@@ -51,7 +50,7 @@ fn lines(bytes: &[u8]) -> impl Iterator<Item = (usize, &[u8])> {
         let start = at;
         let end = find(rest, b"\n").map_or(rest.len(), |line| line + 1);
         at += end;
-        let line = &rest[..end];
+        let line = rest.at(..end);
         let line = line.strip_suffix(b"\n").unwrap_or(line);
         Some((start, line.strip_suffix(b"\r").unwrap_or(line)))
     })
@@ -64,13 +63,13 @@ pub(crate) fn scan(sink: &mut Sink<'_>, bytes: &[u8], offset: Option<usize>) {
             path: if number == 0 {
                 "part 1".to_owned()
             } else {
-                format!("message {number} part 1")
+                join_text!("message ", number, " part 1")
             },
             offset: offset.map(|base| base + start),
             hidden: false,
             depth: 0,
         };
-        reader.entity(&bytes[start..end], &place, false)
+        reader.entity(bytes.at(start..end), &place, false)
     };
     if !bytes.starts_with(b"From ") {
         message(0, 0, bytes.len());
@@ -143,9 +142,7 @@ impl Entity<'_> {
         if encoding.eq_ignore_ascii_case("quoted-printable") {
             return Some(Cow::Owned(quoted_printable(self.body)));
         }
-        ["", "7bit", "8bit", "binary"]
-            .iter()
-            .any(|item| encoding.eq_ignore_ascii_case(item))
+        (encoding.is_empty() || contains("7bit 8bit binary", encoding.as_bytes()))
             .then_some(Cow::Borrowed(self.body))
     }
 }
@@ -155,7 +152,7 @@ fn parse(bytes: &[u8]) -> Entity<'_> {
     let mut body_at = bytes.len();
     for (at, line) in lines(bytes) {
         if line.is_empty() {
-            body_at = at + find(&bytes[at..], b"\n").map_or(bytes.len() - at, |end| end + 1);
+            body_at = at + find(bytes.at(at..), b"\n").map_or(bytes.len() - at, |end| end + 1);
             break;
         }
         let text = decode_lossy(line);
@@ -179,19 +176,19 @@ fn parse(bytes: &[u8]) -> Entity<'_> {
     }
     Entity {
         fields,
-        body: &bytes[body_at..],
+        body: bytes.at(body_at..),
         body_at,
     }
 }
 
 /// Returns the value of the parameter `name` of a header field such as
 /// `Content-Type` (RFC 2045, section 5.1).
-fn parameter(value: &str, name: &str) -> Option<String> {
+fn parameter<'a>(value: &'a str, name: &str) -> Option<&'a str> {
     value.split(';').skip(1).find_map(|item| {
         let (key, value) = item.split_once('=')?;
         key.trim()
             .eq_ignore_ascii_case(name)
-            .then(|| value.trim().trim_matches('"').to_owned())
+            .then(|| value.trim().trim_matches('"'))
     })
 }
 
@@ -202,8 +199,10 @@ fn encoded_words(value: &str) -> String {
     let mut rest = value;
     let mut after_word = false;
     while let Some(start) = rest.find("=?") {
-        let decoded = rest[start + 2..].splitn(4, '?').collect::<Vec<_>>();
-        let [_, encoding, text, tail] = decoded.as_slice() else {
+        let mut fields = rest.at(start + 2..).splitn(4, '?').skip(1);
+        let (Some(encoding), Some(text), Some(tail)) =
+            (fields.next(), fields.next(), fields.next())
+        else {
             break;
         };
         let Some(tail) = tail.strip_prefix('=') else {
@@ -217,7 +216,7 @@ fn encoded_words(value: &str) -> String {
         let Some(bytes) = bytes else {
             break;
         };
-        let gap = &rest[..start];
+        let gap = rest.at(..start);
         if !(after_word && gap.trim().is_empty()) {
             out.push_str(gap);
         }
@@ -239,13 +238,15 @@ fn quoted_printable(bytes: &[u8]) -> Vec<u8> {
             out.push(byte);
             continue;
         }
-        let rest = &bytes[at..];
+        let rest = bytes.at(at..);
         let soft = rest
             .iter()
             .position(|&byte| byte != b' ' && byte != b'\t')
             .filter(|&gap| matches!(rest.get(gap), Some(b'\r' | b'\n')));
         if let Some(gap) = soft {
-            at += gap + 1 + usize::from(rest[gap] == b'\r' && rest.get(gap + 1) == Some(&b'\n'));
+            at += gap
+                + 1
+                + usize::from(rest.copy_at(gap) == b'\r' && rest.get(gap + 1) == Some(&b'\n'));
         } else if let Some(value) = rest
             .get(..2)
             .and_then(|hex| u8::from_str_radix(std::str::from_utf8(hex).ok()?, 16).ok())
@@ -270,7 +271,7 @@ struct Place {
 impl Place {
     fn child(&self, number: usize, offset: Option<usize>, hidden: bool) -> Place {
         Place {
-            path: format!("{}.{number}", self.path),
+            path: join_text!(self.path.as_str(), ".", number),
             offset,
             hidden: self.hidden || hidden,
             depth: self.depth + 1,
@@ -293,20 +294,14 @@ impl Reader<'_, '_> {
         let limits = &self.sink.options.limits;
         if place.depth > limits.max_nesting_depth.min(64) || self.parts > limits.max_archive_entries
         {
-            self.sink.incomplete(
-                &site,
-                "The message exceeds the limit for the number or depth of mail parts.".to_owned(),
-            );
+            self.sink
+                .incomplete(&site, Message::MailLimit.text().to_owned());
             return None;
         }
         let entity = parse(bytes);
         for field in &entity.fields {
-            let field_site = Site::part(format!("{} {}", place.path, field.name));
-            if !place.hidden
-                && SHOWN_HEADERS
-                    .iter()
-                    .any(|name| field.name.eq_ignore_ascii_case(name))
-            {
+            let field_site = Site::part(join_text!(place.path.as_str(), " ", field.name.as_str()));
+            if !place.hidden && contains(SHOWN_HEADERS, field.name.as_bytes()) {
                 self.sink.visible(&field_site, &field.value);
             } else {
                 self.sink
@@ -319,10 +314,10 @@ impl Reader<'_, '_> {
         if main == "multipart" {
             let boundary = parameter(entity.field("content-type"), "boundary");
             if let Some(boundary) = boundary.filter(|value| !value.is_empty()) {
-                return self.multipart(entity.body, offset, &boundary, sub, place, compare);
+                return self.multipart(entity.body, offset, boundary, sub, place, compare);
             }
             self.sink
-                .incomplete(&site, "The multipart message has no boundary.".to_owned());
+                .incomplete(&site, Message::NoBoundary.text().to_owned());
             return None;
         }
         if matches!(main, "image" | "audio" | "video" | "font") && kind != "image/svg+xml" {
@@ -331,13 +326,13 @@ impl Reader<'_, '_> {
         let size = entity.body.len() as u64;
         if size > self.sink.options.limits.max_resource_size || size > self.sink.decoded_left {
             self.sink
-                .incomplete(&site, "The mail part exceeds the size limit.".to_owned());
+                .incomplete(&site, Message::MailSize.text().to_owned());
             return None;
         }
         self.sink.decoded_left -= size;
         let Some(body) = entity.decoded() else {
             self.sink
-                .incomplete(&site, "The scan could not decode the mail part.".to_owned());
+                .incomplete(&site, Message::MailEncoding.text().to_owned());
             return None;
         };
         let offset = offset.filter(|_| matches!(body, Cow::Borrowed(_)));
@@ -347,18 +342,13 @@ impl Reader<'_, '_> {
             }
             "text" | "image" => {
                 let html = sub == TextKind::Html.name() || sub == "svg+xml";
-                let text = decode_lossy(&body);
-                let mut site = site;
-                if text.as_bytes() == body.as_ref() {
-                    site.span = offset.map(|start| (start, start + text.len()));
-                }
                 let kind = if html {
                     TextKind::Html
                 } else {
                     TextKind::Plain
                 };
                 self.sink.mail_blocks = compare.then(Vec::new);
-                markup::scan(self.sink, &text, kind, &site);
+                read(self.sink, &body, DocumentKind::Text(kind), &site, offset);
                 self.sink.mail_blocks.take()
             }
             _ => {
@@ -383,7 +373,7 @@ impl Reader<'_, '_> {
         place: &Place,
         compare: bool,
     ) -> Option<Vec<String>> {
-        let delimiter = format!("--{boundary}");
+        let delimiter = join_text!("--", boundary);
         let site = Site::part(place.path.as_str());
         let alternative = subtype == "alternative";
         let mut previous: Option<(String, Vec<String>)> = None;
@@ -398,14 +388,15 @@ impl Reader<'_, '_> {
             }
             if number == 0 {
                 self.sink
-                    .hidden(rules::MAIL_PART, &site, &decode_lossy(&body[..at]));
+                    .hidden(rules::MAIL_PART, &site, &decode_lossy(body.at(..at)));
             } else {
                 let child = place.child(
                     number,
                     offset.map(|base| base + start),
                     subtype == "related" && number > 1,
                 );
-                if let Some(text) = self.entity(&body[start..at], &child, alternative || compare) {
+                if let Some(text) = self.entity(body.at(start..at), &child, alternative || compare)
+                {
                     if alternative {
                         if let Some((path, other)) = &previous {
                             self.difference(path, other, &text);
@@ -418,22 +409,22 @@ impl Reader<'_, '_> {
                 }
             }
             let line_end = at + line.len();
-            start = find(&body[line_end..], b"\n").map_or(body.len(), |end| line_end + end + 1);
+            start = find(body.at(line_end..), b"\n").map_or(body.len(), |end| line_end + end + 1);
             if rest == b"--" && number > 0 {
                 self.sink
-                    .hidden(rules::MAIL_PART, &site, &decode_lossy(&body[start..]));
+                    .hidden(rules::MAIL_PART, &site, &decode_lossy(body.at(start..)));
                 return previous.map(|(_, text)| text);
             }
             number += 1;
         }
         self.sink
-            .incomplete(&site, "The message has no closing boundary.".to_owned());
+            .incomplete(&site, Message::NoClosingBoundary.text().to_owned());
         None
     }
 
     fn difference(&mut self, path: &str, text: &[String], other: &[String]) {
         let mut shown: Vec<String> = other.iter().map(|block| words(block)).collect();
-        shown.sort_unstable();
+        shown.sort_cold();
         let mut different = String::new();
         for block in text {
             if shown.binary_search(&words(block)).is_err() {

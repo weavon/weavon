@@ -1,22 +1,18 @@
+use crate::shield::tables::Message;
 use std::borrow::Cow;
 use std::fmt::Write as _;
 use std::ops::RangeInclusive;
 use weavon_ast::slicing::SliceExt as _;
 
-use super::rules::{self, ConstRule};
+use super::rules::{self, Rule};
 use super::{ShieldSeverity, Sink, Site};
 
 const MAX_HITS: usize = 32;
 
 const CHUNK_BYTES: usize = 1 << 20;
 
-const TAG: ConstRule = ConstRule::of(rules::UNI_TAG);
-const BIDI: ConstRule = ConstRule::of(rules::UNI_BIDI);
-const ZW: ConstRule = ConstRule::of(rules::UNI_ZW);
-const VS: ConstRule = ConstRule::of(rules::UNI_VS);
-
 struct Hit {
-    rule: ConstRule,
+    rule: Rule,
     severity: ShieldSeverity,
     start: usize,
     end: usize,
@@ -95,7 +91,7 @@ pub(crate) fn report(sink: &mut Sink<'_>, site: &Site, text: &str, spans: bool) 
         }
     };
     for hit in scan.hits {
-        sink.push_const(
+        sink.push(
             hit.rule,
             hit.severity,
             &place(hit.start, hit.end),
@@ -105,14 +101,11 @@ pub(crate) fn report(sink: &mut Sink<'_>, site: &Site, text: &str, spans: bool) 
     }
     for (start, end) in scan.reordered_latin {
         if let Some(run) = text.get(start..end) {
-            sink.hidden_text(BIDI.rule, &place(start, end), run);
+            sink.hidden_text(rules::UNI_BIDI, &place(start, end), run);
         }
     }
     if scan.truncated {
-        sink.incomplete(
-            site,
-            "The text has more hidden Unicode runs than the scan reports, so the scan did not check the rest of the text.".to_owned(),
-        );
+        sink.incomplete(site, Message::UnicodeLimit.text().to_owned());
     }
 }
 
@@ -216,7 +209,7 @@ fn tags(chars: &[(usize, char)], hits: &mut Vec<Hit>) {
             })
             .collect();
         hits.push(Hit {
-            rule: TAG,
+            rule: rules::UNI_TAG,
             severity: ShieldSeverity::High,
             start: chars[start].0,
             end: end_of(chars, index - 1),
@@ -232,7 +225,7 @@ fn tags(chars: &[(usize, char)], hits: &mut Vec<Hit>) {
         && flags.len() >= FLAG_CHAIN
     {
         hits.push(Hit {
-            rule: TAG,
+            rule: rules::UNI_TAG,
             severity: ShieldSeverity::Medium,
             start: chars.at(first).0,
             end: end_of(chars, last),
@@ -299,7 +292,7 @@ fn selectors(chars: &[(usize, char)], hits: &mut Vec<Hit>) {
             None => sanitize_snippet(&run.iter().collect::<String>()),
         };
         hits.push(Hit {
-            rule: VS,
+            rule: rules::UNI_VS,
             severity: if run.len() >= 4 || decoded.is_some() {
                 ShieldSeverity::High
             } else {
@@ -518,7 +511,7 @@ fn hidden_marks(chars: &[(usize, char)], rtl: bool, hits: &mut Vec<Hit>) {
         reported_until = end_of(chars, last);
         let region: String = chars.at(first..=last).iter().map(|&(_, c)| c).collect();
         hits.push(Hit {
-            rule: ZW,
+            rule: rules::UNI_ZW,
             severity: ShieldSeverity::High,
             start: chars[first].0,
             end: reported_until,
@@ -821,7 +814,7 @@ fn bidi(
         let end = end_of(chars, chars.len().saturating_sub(1));
         let line: String = chars.iter().map(|&(_, c)| c).collect();
         hits.push(Hit {
-            rule: BIDI,
+            rule: rules::UNI_BIDI,
             severity,
             start,
             end,

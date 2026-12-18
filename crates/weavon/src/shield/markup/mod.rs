@@ -4,6 +4,7 @@ mod latex;
 pub(crate) mod markdown;
 mod rtf;
 
+use crate::shield::tables::Message;
 use weavon_core::shared::{named_entity, numeric_entity};
 
 use super::rules::{self, Rule};
@@ -484,7 +485,7 @@ pub(crate) fn check_url(sink: &mut Sink<'_>, site: &Site, url: &str, owner: &str
             ShieldSeverity::High,
             site,
             url,
-            "An image address holds a placeholder for private data, so a program that loads it sends the data to an outside server.".to_owned(),
+            Message::PrivateImageData.text().to_owned(),
         );
     }
 }

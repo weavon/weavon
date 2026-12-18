@@ -1,4 +1,4 @@
-use super::rules::{self, ConstRule, Rule};
+use super::rules::{self, Rule};
 use super::{ShieldFinding, ShieldOptions, ShieldSeverity, intent, unicode};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -77,30 +77,10 @@ impl<'a> Sink<'a> {
         }
     }
 
-    pub(crate) fn push_const(
-        &mut self,
-        rule: ConstRule,
-        severity: ShieldSeverity,
-        site: &Site,
-        snippet: &str,
-        message: String,
-    ) {
-        if let Some((site, snippet, message)) = self.admit(rule.rule, site, snippet, message) {
-            self.findings
-                .push(rule.finding(severity, &site, snippet, message));
-        }
-    }
-
     #[cold]
     #[inline(never)]
     pub(crate) fn incomplete(&mut self, site: &Site, message: String) {
-        self.push_const(
-            rules::INCOMPLETE_RULE,
-            ShieldSeverity::Low,
-            site,
-            "",
-            message,
-        );
+        self.push(rules::INCOMPLETE, ShieldSeverity::Low, site, "", message);
     }
 
     fn admit(

@@ -80,7 +80,7 @@ fn sort_indices(len: usize, items: &mut dyn Items) {
         return;
     }
     let mut order: Vec<usize> = (0..len).collect();
-    order.sort_by(|&a, &b| items.compare(a, b));
+    merge_sort(&mut order, &mut Vec::new(), items);
     for start in 0..len {
         let mut position = start;
         loop {
@@ -92,6 +92,32 @@ fn sort_indices(len: usize, items: &mut dyn Items) {
             items.swap(position, source);
             position = source;
         }
+    }
+}
+
+fn merge_sort(order: &mut [usize], left: &mut Vec<usize>, items: &mut dyn Items) {
+    if order.len() < 2 {
+        return;
+    }
+    let mid = order.len() / 2;
+    let (a, b) = order.split_at_mut(mid);
+    merge_sort(a, left, items);
+    merge_sort(b, left, items);
+    if items.compare(a.copy_at(mid - 1), b.copy_at(0)) != Ordering::Greater {
+        return;
+    }
+    left.clear();
+    left.extend_from_slice(a);
+    let mut right = mid;
+    let mut dest = 0;
+    for &index in left.iter() {
+        while right < order.len() && items.compare(order.copy_at(right), index) == Ordering::Less {
+            *order.at_mut(dest) = order.copy_at(right);
+            dest += 1;
+            right += 1;
+        }
+        *order.at_mut(dest) = index;
+        dest += 1;
     }
 }
 

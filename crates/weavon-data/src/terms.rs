@@ -18,13 +18,14 @@ static ALIASES: OnceLock<Vec<Pair>> = OnceLock::new();
 /// Each tag has its own stream, so a call decompresses only the labels of
 /// its tag, once.
 pub fn term_table(tag: &str) -> Option<&'static [Pair]> {
-    static TABLES: [OnceLock<Vec<Pair>>; TAG_COUNT] = [const { OnceLock::new() }; TAG_COUNT];
+    static TABLES: OnceLock<Box<[OnceLock<Vec<Pair>>]>> = OnceLock::new();
     let tag = tag.to_ascii_lowercase();
     let index = TERM_TAGS
         .binary_search_by(|&(tag_span, _)| index_text(tag_span).cmp(tag.as_str()))
         .ok()?;
     let &(_, slot) = TERM_TAGS.get(index)?;
-    let table = TABLES.get(index)?.get_or_init(|| {
+    let tables = TABLES.get_or_init(|| (0..TAG_COUNT).map(|_| OnceLock::new()).collect());
+    let table = tables.get(index)?.get_or_init(|| {
         TERM_NAMES
             .iter()
             .map(|&span| index_text(span))
