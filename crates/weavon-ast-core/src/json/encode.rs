@@ -61,7 +61,6 @@ fn write_escaped_str_slow(out: &mut String, text: &str) {
 }
 
 /// Appends a JSON string literal to a byte buffer.
-#[inline(always)]
 fn write_string_bytes(out: &mut Vec<u8>, text: &str) {
     out.push(b'"');
     write_escaped_bytes(out, text);
@@ -71,7 +70,6 @@ fn write_string_bytes(out: &mut Vec<u8>, text: &str) {
 /// Appends the escaped characters of a JSON string literal, without the
 /// quotes. Each escape belongs to one ASCII byte, so the text of two parts
 /// is the text of the whole.
-#[inline(always)]
 fn write_escaped_bytes(out: &mut Vec<u8>, text: &str) {
     let bytes = text.as_bytes();
     if !super::swar::has_special(bytes) {

@@ -1,7 +1,8 @@
 use super::figure_v1_22::encode_figure_v1_22;
 use super::inlines::{Flow, close_nested, fast_inlines_then, inlines_fast, inlines_from};
 use super::task::{
-    DIRECT_DEPTH, STRING_PART, Task, attr_has_long_text, constructor, leaf_pair, with_content,
+    DIRECT_DEPTH, STRING_PART, Task, attr_has_long_text, constructor, insert_tasks, leaf_pair,
+    with_content,
 };
 use super::{Encode, tag_only, write_string_bytes};
 use crate::{Alignment, Attr, Block, Cell, Format, Inline, ListAttributes, Row, Table, Text};
@@ -114,9 +115,10 @@ pub(super) fn rows_from<'a>(
             }
         } else {
             if offset + 1 < rows.len() {
-                stack.splice(
-                    base..base,
-                    [Task::RowsFrom(rows, offset + 1), Task::Lit(b"]]")],
+                insert_tasks(
+                    stack,
+                    base,
+                    &[Task::RowsFrom(rows, offset + 1), Task::Lit(b"]]")],
                 );
             } else {
                 stack.insert(base, Task::Lit(b"]]"));
@@ -150,9 +152,10 @@ pub(super) fn block_lists_from<'a>(
             }
         } else {
             if offset + 1 < items.len() {
-                stack.splice(
-                    base..base,
-                    [Task::BlockListsFrom(items, offset + 1), Task::Lit(b"]")],
+                insert_tasks(
+                    stack,
+                    base,
+                    &[Task::BlockListsFrom(items, offset + 1), Task::Lit(b"]")],
                 );
             } else {
                 stack.insert(base, Task::Lit(b"]"));
@@ -238,28 +241,11 @@ pub(super) fn blocks_from<'a>(
                 return;
             }
             Flow::Generic => {
-                let leaf = match item {
-                    Block::HorizontalRule => true,
-                    Block::CodeBlock(b) => {
-                        (flush_limit == usize::MAX || b.0.is_empty())
-                            && !attr_has_long_text(&b.0)
-                            && b.1.len() <= STRING_PART
-                    }
-                    Block::RawBlock(b) => {
-                        b.0.0.len() <= STRING_PART
-                            && b.1.len() <= STRING_PART
-                            && (flush_limit == usize::MAX
-                                || b.0.0.len().saturating_add(b.1.len()) <= STRING_PART)
-                    }
-                    _ => false,
-                };
-                if !leaf && offset + 1 < items.len() {
+                if offset + 1 < items.len() {
                     stack.push(Task::BlocksFrom(items, offset + 1));
                 }
                 block_step(item, stack, out, flush_limit, legacy_1_22);
-                if !leaf {
-                    return;
-                }
+                return;
             }
         }
         if out.len() >= flush_limit && offset + 1 < items.len() {
@@ -439,7 +425,7 @@ fn table_direct<'a>(
             Task::Bodies(&table.bodies),
             Task::Lit(b"]],"),
         ];
-        stack.splice(base..base, tail);
+        insert_tasks(stack, base, &tail);
         return Flow::Suspend { rest_at: base };
     }
     out.extend_from_slice(b"]],[[");
@@ -454,7 +440,7 @@ fn table_direct<'a>(
             Task::Foot(&table.foot),
             Task::Lit(b"]]],"),
         ];
-        stack.splice(base..base, tail);
+        insert_tasks(stack, base, &tail);
         return Flow::Suspend { rest_at: base };
     }
     out.extend_from_slice(b"]]],[");

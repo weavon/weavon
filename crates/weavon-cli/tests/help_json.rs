@@ -113,10 +113,12 @@ fn help_json_matches_the_screen_and_every_topic() -> Result {
     assert!(names.contains("pdf"));
     assert_eq!(names.contains("server"), cfg!(feature = "server"));
     assert!(!names.contains("scan"));
-    assert_eq!(
-        help(&["help", "check", "--json"])?["commands"][0]["name"],
-        "check"
-    );
+    let check = &help(&["help", "check", "--json"])?["commands"][0];
+    assert_eq!(check["name"], "check");
+    let options = check["options"].as_array().ok_or("options")?;
+    for flag in ["--evidence", "--signing-key", "--verify-key"] {
+        assert!(options.iter().any(|option| option == flag), "{flag}");
+    }
     Ok(())
 }
 

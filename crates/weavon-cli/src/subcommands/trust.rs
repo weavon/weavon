@@ -10,15 +10,15 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     let (mut list, mut remove, mut file) = (false, false, None);
     while let Some(arg) = args.next_arg() {
         match arg {
-            Arg::Option(name, value) if name == "--list" => {
-                args.flag(&name, value)?;
+            Arg::Option(name @ "--list", value) => {
+                args.flag(name, value)?;
                 list = true;
             }
-            Arg::Option(name, value) if name == "--remove" => {
-                args.flag(&name, value)?;
+            Arg::Option(name @ "--remove", value) => {
+                args.flag(name, value)?;
                 remove = true;
             }
-            Arg::Option(name, _) => return Err(args.unknown(&name)),
+            Arg::Option(name, _) => return Err(args.unknown(name)),
             Arg::Positional(path) if file.is_none() => file = Some(path),
             Arg::Positional(path) => return Err(args.extra(&path)),
         }

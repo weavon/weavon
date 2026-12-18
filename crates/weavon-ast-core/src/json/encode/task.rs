@@ -69,6 +69,11 @@ use Task as T;
 /// Maximum direct call-stack recursion depth before falling back to the heap `Task` stack.
 pub(super) const DIRECT_DEPTH: usize = 4;
 
+pub(super) fn insert_tasks<'a>(stack: &mut Vec<Task<'a>>, at: usize, tasks: &[Task<'a>]) {
+    stack.extend_from_slice(tasks);
+    stack[at..].rotate_right(tasks.len());
+}
+
 /// Pushes the steps of a JSON array or a constructor: `items` separated by
 /// commas, then `close`. The caller writes the opening text.
 fn push_seq<'a>(stack: &mut Vec<Task<'a>>, close: &'static [u8], items: &[Task<'a>]) {

@@ -298,55 +298,55 @@ fn parse_args(arguments: &[String]) -> CliResult<MergeCli> {
                 cli.template_path = Some(path);
             }
             Arg::Positional(path) => return Err(args.extra(&path).into()),
-            Arg::Option(name, value) => weavon::ast::match_name! { name.as_str(),
-                "-d" | "--data" => cli.data_path = Some(args.value(&name, value)?),
-                "--data-format" => cli.data_format = Some(args.value(&name, value)?),
-                "--sheet" => cli.sheet = Some(args.value(&name, value)?),
-                "--range" => cli.range = Some(args.value(&name, value)?),
-                "--output-dir" => cli.output_dir = Some(args.value(&name, value)?),
-                "--filename" => cli.filename = Some(args.value(&name, value)?),
-                "-f" | "--from" => cli.from = Some(args.value(&name, value)?),
-                "-t" | "--to" => cli.to = Some(args.value(&name, value)?),
-                "--pdf-engine" => cli.pdf_engine = Some(args.value(&name, value)?),
+            Arg::Option(name, value) => weavon::ast::match_name! { name,
+                "-d" | "--data" => cli.data_path = Some(args.value(name, value)?),
+                "--data-format" => cli.data_format = Some(args.value(name, value)?),
+                "--sheet" => cli.sheet = Some(args.value(name, value)?),
+                "--range" => cli.range = Some(args.value(name, value)?),
+                "--output-dir" => cli.output_dir = Some(args.value(name, value)?),
+                "--filename" => cli.filename = Some(args.value(name, value)?),
+                "-f" | "--from" => cli.from = Some(args.value(name, value)?),
+                "-t" | "--to" => cli.to = Some(args.value(name, value)?),
+                "--pdf-engine" => cli.pdf_engine = Some(args.value(name, value)?),
                 "--pdf-preset" => {
-                    let raw = args.value(&name, value)?;
-                    cli.pdf_preset = Some(crate::native::parse_pdf_preset(&raw)?);
+                    let raw = args.text(name, value)?;
+                    cli.pdf_preset = Some(crate::native::parse_pdf_preset(raw)?);
                 },
                 "--pdf-standard" => {
-                    let raw = args.value(&name, value)?;
-                    cli.pdf_standard = Some(crate::native::parse_pdf_standard(&raw)?);
+                    let raw = args.text(name, value)?;
+                    cli.pdf_standard = Some(crate::native::parse_pdf_standard(raw)?);
                 },
-                "--template" => cli.layout_template = Some(args.value(&name, value)?),
-                "--css" => cli.css.push(args.value(&name, value)?),
+                "--template" => cli.layout_template = Some(args.value(name, value)?),
+                "--css" => cli.css.push(args.value(name, value)?),
                 "-j" | "--jobs" => {
-                    let raw = args.value(&name, value)?;
-                    cli.jobs = Some(crate::native::parse_jobs(&raw)?);
+                    let raw = args.text(name, value)?;
+                    cli.jobs = Some(crate::native::parse_jobs(raw)?);
                 },
                 "-s" | "--standalone" => {
-                    args.flag(&name, value)?;
+                    args.flag(name, value)?;
                     cli.standalone = true;
                 },
                 "--strict" => {
-                    args.flag(&name, value)?;
+                    args.flag(name, value)?;
                     cli.strict = true;
                 },
                 "--keep-going" => {
-                    args.flag(&name, value)?;
+                    args.flag(name, value)?;
                     cli.keep_going = true;
                 },
                 "--dry-run" => {
-                    args.flag(&name, value)?;
+                    args.flag(name, value)?;
                     cli.dry_run = true;
                 },
                 "--sandbox" => {
-                    args.flag(&name, value)?;
+                    args.flag(name, value)?;
                     cli.sandbox = true;
                 },
                 "--json" => {
-                    args.flag(&name, value)?;
+                    args.flag(name, value)?;
                     cli.json = true;
                 },
-                _ => return Err(args.unknown(&name).into()),
+                _ => return Err(args.unknown(name).into()),
             },
         }
     }

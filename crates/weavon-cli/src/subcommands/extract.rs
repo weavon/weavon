@@ -37,30 +37,30 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
         match arg {
             Arg::Positional(path) if input.is_none() => input = Some(path),
             Arg::Positional(path) => return Err(args.extra(&path)),
-            Arg::Option(name, value) => weavon::ast::match_name! { name.as_str(),
-                "-f" | "--from" => load.from = Some(args.value(&name, value)?),
-                "-o" | "--output" => output = Some(args.value(&name, value)?),
-                "-t" | "--to" | "--format" => format = args.value(&name, value)?,
+            Arg::Option(name, value) => weavon::ast::match_name! { name,
+                "-f" | "--from" => load.from = Some(args.value(name, value)?),
+                "-o" | "--output" => output = Some(args.value(name, value)?),
+                "-t" | "--to" | "--format" => format = args.value(name, value)?,
                 "--password-env" => {
                     load.password = weavon::Password::new(crate::native::password_env(
-                        &args.value(&name, value)?,
+                        args.text(name, value)?,
                     )?)
                 },
-                "--max-tokens" => chunks.max_tokens = args.number(&name, value)?,
-                "--overlap" => chunks.overlap_tokens = args.number(&name, value)?,
-                "--timeout" => timeout = args.number(&name, value)?,
-                "--ocr" => ocr = Some(command_words(&args.value(&name, value)?)?),
-                "--ocr-max-pages" => ocr_max_pages = Some(args.number(&name, value)?),
+                "--max-tokens" => chunks.max_tokens = args.number(name, value)?,
+                "--overlap" => chunks.overlap_tokens = args.number(name, value)?,
+                "--timeout" => timeout = args.number(name, value)?,
+                "--ocr" => ocr = Some(command_words(args.text(name, value)?)?),
+                "--ocr-max-pages" => ocr_max_pages = Some(args.number(name, value)?),
                 "--clean" | "--main-content" | "--allow-network" | "--envelope" => {
-                    args.flag(&name, value)?;
-                    weavon::ast::match_name! { name.as_str(),
+                    args.flag(name, value)?;
+                    weavon::ast::match_name! { name,
                         "--clean" => load.clean = true,
                         "--main-content" => load.main_content = true,
                         "--envelope" => envelope = true,
                         _ => allow_network = true,
                     }
                 },
-                _ => return Err(args.unknown(&name)),
+                _ => return Err(args.unknown(name)),
             },
         }
     }

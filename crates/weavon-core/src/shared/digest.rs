@@ -170,10 +170,7 @@ fn compress(state: &mut [u32; 8], block: &[u8; 64]) {
 /// );
 /// ```
 pub fn sha256_hex(data: &[u8]) -> String {
-    sha256(data)
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
+    crate::revision::Sha256Digest::of(data).to_string()
 }
 
 #[cfg(test)]

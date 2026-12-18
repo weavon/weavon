@@ -162,52 +162,43 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     let mut verify_key = None;
     while let Some(arg) = args.next_arg() {
         match arg {
-            Arg::Option(name, value) => weavon::ast::match_name! { name.as_str(),
-                "-f" | "--from" => settings.from = Some(args.value(&name, value)?),
-                "-t" | "--to" => settings.to = Some(args.value(&name, value)?),
-                "--evidence" => bundle = Some(args.value(&name, value)?),
-                "--signing-key" => signing_key = Some(args.value(&name, value)?),
-                "--verify-key" => verify_key = Some(args.value(&name, value)?),
-                "--checks" => checks = Some(parse_checks(&args.value(&name, value)?)?),
+            Arg::Option(name, value) => weavon::ast::match_name! { name,
+                "-f" | "--from" => settings.from = Some(args.value(name, value)?),
+                "-t" | "--to" => settings.to = Some(args.value(name, value)?),
+                "--evidence" => bundle = Some(args.text(name, value)?),
+                "--signing-key" => signing_key = Some(args.text(name, value)?),
+                "--verify-key" => verify_key = Some(args.text(name, value)?),
+                "--checks" => checks = Some(parse_checks(args.text(name, value)?)?),
                 "--format" | "--diagnostics" => {
-                    let value = args.value(&name, value)?;
-                    format = DiagnosticFormat::parse(&value).ok_or_else(|| {
+                    let value = args.text(name, value)?;
+                    format = DiagnosticFormat::parse(value).ok_or_else(|| {
                         option_error(weavon::ast::join_text!(
                             "weavon check: unknown ", name, " value '", value,
                             "'. The values are human, json and sarif."
                         ))
                     })?;
                 },
-                "--fail-on" => fail_on = FailOn::parse("check", &args.value(&name, value)?)?,
+                "--fail-on" => fail_on = FailOn::parse("check", args.text(name, value)?)?,
                 "--sandbox" => {
-                    args.flag(&name, value)?;
+                    args.flag(name, value)?;
                     settings.sandbox = true;
                 },
                 "--data-dir" => {
-                    settings.data_dir = Some(args.value(&name, value)?);
+                    settings.data_dir = Some(args.value(name, value)?);
                 },
-                "-V" | "--variable" => {
-                    let raw = args.value(&name, value)?;
-                    let (k, v) = raw
+                "-V" | "--variable" | "-M" | "--metadata" => {
+                    let raw = args.text(name, value)?;
+                    let (key, value) = raw
                         .split_once('=')
                         .or_else(|| raw.split_once(':'))
-                        .map_or((raw.as_str(), "true"), |(k, v)| (k, v));
-                    settings
-                        .variables
-                        .push((k.to_owned(), VarValue::Text(v.to_owned())));
+                        .unwrap_or((raw, "true"));
+                    if matches!(name, "-V" | "--variable") {
+                        settings.variables.push((key.to_owned(), VarValue::Text(value.to_owned())));
+                    } else {
+                        settings.metadata.push((key.to_owned(), weavon::ast::MetaValue::MetaString(value.into_text())));
+                    }
                 },
-                "-M" | "--metadata" => {
-                    let raw = args.value(&name, value)?;
-                    let (k, v) = raw
-                        .split_once('=')
-                        .or_else(|| raw.split_once(':'))
-                        .map_or((raw.as_str(), "true"), |(k, v)| (k, v));
-                    settings.metadata.push((
-                        k.to_owned(),
-                        weavon::ast::MetaValue::MetaString(v.into_text()),
-                    ));
-                },
-                _ => return Err(args.unknown(&name)),
+                _ => return Err(args.unknown(name)),
             },
             Arg::Positional(path) => {
                 if input.is_some() {
@@ -223,8 +214,8 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
             "--signing-key needs --evidence BUNDLE FILE.",
         ));
     }
-    if let (Some(path), None) = (&bundle, &input) {
-        return evidence::verify(path, verify_key.as_deref());
+    if let (Some(path), None) = (bundle, &input) {
+        return evidence::verify(path, verify_key);
     }
     if verify_key.is_some() {
         return Err(crate::opt_err(
@@ -252,7 +243,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         ));
     }
 
-    if let Some(path) = &signing_key
+    if let Some(path) = signing_key
         && !stdin
         && crate::convert::same_file(input.as_ref(), path.as_ref())
     {
@@ -314,7 +305,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         loss: conversion.loss,
     };
     if let (Some(path), Some(bytes)) = (bundle, snapshot) {
-        evidence::write(&path, signing_key.as_deref(), &input, &bytes, &report)?;
+        evidence::write(path, signing_key, &input, &bytes, &report)?;
     }
     report.write(format, fail_on)
 }

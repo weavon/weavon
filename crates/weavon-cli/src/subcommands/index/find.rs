@@ -158,12 +158,12 @@ pub(super) fn index(arguments: &[String]) -> Result<i32> {
             Arg::Positional(path) if dir.is_none() => dir = Some(path),
             Arg::Positional(path) => return Err(args.extra(&path)),
             Arg::Option(name, value) => {
-                let flag = match name.as_str() {
+                let flag = match name {
                     "--rebuild" => &mut rebuild,
                     "--json" => &mut json,
-                    _ => return Err(args.unknown(&name)),
+                    _ => return Err(args.unknown(name)),
                 };
-                args.flag(&name, value)?;
+                args.flag(name, value)?;
                 *flag = true;
             }
         }
@@ -287,23 +287,23 @@ fn grep_options(arguments: &[String]) -> Result<GrepOptions> {
             Arg::Positional(words) if query.is_none() => query = Some(words),
             Arg::Positional(path) if options.dir.is_none() => options.dir = Some(path),
             Arg::Positional(path) => return Err(args.extra(&path)),
-            Arg::Option(name, value) => weavon::ast::match_name! { name.as_str(),
-                "--kind" => options.kind = Some(block_kind(&args.value(&name, value)?)?),
-                "--limit" => options.limit = args.number(&name, value)?,
+            Arg::Option(name, value) => weavon::ast::match_name! { name,
+                "--kind" => options.kind = Some(block_kind(args.text(name, value)?)?),
+                "--limit" => options.limit = args.number(name, value)?,
                 "--index" => {
-                    args.flag(&name, value)?;
+                    args.flag(name, value)?;
                     options.stored = true;
                 },
                 "--any" => {
-                    args.flag(&name, value)?;
+                    args.flag(name, value)?;
                     options.mode = QueryMode::Any;
                 },
                 "--json" => {
-                    args.flag(&name, value)?;
+                    args.flag(name, value)?;
                     options.json = true;
                 },
-                "-i" | "--ignore-case" => args.flag(&name, value)?,
-                _ => return Err(args.unknown(&name)),
+                "-i" | "--ignore-case" => args.flag(name, value)?,
+                _ => return Err(args.unknown(name)),
             },
         }
     }
@@ -431,13 +431,13 @@ pub(super) fn read(arguments: &[String]) -> Result<i32> {
         match arg {
             Arg::Positional(path) if input.is_none() => input = Some(path),
             Arg::Positional(path) => return Err(args.extra(&path)),
-            Arg::Option(name, value) => match name.as_str() {
-                "--max-tokens" => max_tokens = Some(args.number(&name, value)?),
+            Arg::Option(name, value) => match name {
+                "--max-tokens" => max_tokens = Some(args.number(name, value)?),
                 "--json" => {
-                    args.flag(&name, value)?;
+                    args.flag(name, value)?;
                     json = true;
                 }
-                _ => return Err(args.unknown(&name)),
+                _ => return Err(args.unknown(name)),
             },
         }
     }

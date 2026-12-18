@@ -58,12 +58,12 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         match arg {
             Arg::Positional(path) if input.is_none() => input = Some(path),
             Arg::Positional(path) => return Err(args.extra(&path)),
-            Arg::Option(name, value) => weavon::ast::match_name! { name.as_str(),
-                "-f" | "--from" => read.from = Some(args.value(&name, value)?),
-                "-t" | "--to" => to = Some(args.value(&name, value)?),
-                "-o" | "--output" => output = Some(args.value(&name, value)?),
+            Arg::Option(name, value) => weavon::ast::match_name! { name,
+                "-f" | "--from" => read.from = Some(args.value(name, value)?),
+                "-t" | "--to" => to = Some(args.value(name, value)?),
+                "-o" | "--output" => output = Some(args.value(name, value)?),
                 "--profile" => {
-                    rule.profile = weavon::ast::match_name! { args.value(&name, value)?.as_str(),
+                    rule.profile = weavon::ast::match_name! { args.text(name, value)?,
                         "pii" => RedactProfile::Pii,
                         "secrets" => RedactProfile::Secrets,
                         "metadata" => RedactProfile::Metadata,
@@ -75,9 +75,9 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
                         }
                     };
                 },
-                "--term" => rule.terms.push(args.value(&name, value)?),
+                "--term" => rule.terms.push(args.value(name, value)?),
                 "--terms-file" => {
-                    let path = args.value(&name, value)?;
+                    let path = args.value(name, value)?;
                     if path == "-" {
                         return Err(crate::opt_err("Specify a file path for --terms-file."));
                     }
@@ -92,10 +92,10 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
                             .map(str::to_owned),
                     );
                 },
-                "--pattern" => rule.patterns.push(args.value(&name, value)?),
-                "--replacement" => rule.replacement = Some(args.value(&name, value)?),
+                "--pattern" => rule.patterns.push(args.value(name, value)?),
+                "--replacement" => rule.replacement = Some(args.value(name, value)?),
                 "--report" => {
-                    report_format = Some(match args.value(&name, value)?.as_str() {
+                    report_format = Some(match args.text(name, value)? {
                         "text" => false,
                         "json" => true,
                         _ => return Err(crate::opt_err("Use text or json with --report.")),
@@ -107,8 +107,8 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
                 | "--dry-run"
                 | "--scrub-metadata"
                 | "--verify" => {
-                    args.flag(&name, value)?;
-                    weavon::ast::match_name! { name.as_str(),
+                    args.flag(name, value)?;
+                    weavon::ast::match_name! { name,
                         "--ignore-case" | "--case-insensitive" => rule.case_insensitive = true,
                         "--typed-placeholders" => rule.typed_placeholders = true,
                         "--scrub-metadata" => rule.scrub_metadata = true,
@@ -116,7 +116,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
                         _ => dry_run = true,
                     }
                 },
-                _ => return Err(args.unknown(&name)),
+                _ => return Err(args.unknown(name)),
             },
         }
     }

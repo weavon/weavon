@@ -70,38 +70,38 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     let mut inputs = Vec::new();
     while let Some(arg) = args.next_arg() {
         match arg {
-            Arg::Option(name, value) => weavon::ast::match_name! { name.as_str(),
-                "-f" | "--from" => from = Some(args.value(&name, value)?),
-                "--from-old" => from_old = Some(args.value(&name, value)?),
-                "--from-new" => from_new = Some(args.value(&name, value)?),
+            Arg::Option(name, value) => weavon::ast::match_name! { name,
+                "-f" | "--from" => from = Some(args.value(name, value)?),
+                "--from-old" => from_old = Some(args.value(name, value)?),
+                "--from-new" => from_new = Some(args.value(name, value)?),
                 "-t" | "--to" => {
-                    let format = args.value(&name, value)?;
-                    to = Some(DiffFormat::parse(&format).ok_or_else(|| {
+                    let format = args.text(name, value)?;
+                    to = Some(DiffFormat::parse(format).ok_or_else(|| {
                         crate::opt_err_fmt(format_args!(
                             "weavon diff: unknown output format '{format}'. The formats are criticmarkup, html, markdown, docx, json and pdf."
                         ))
                     })?);
                 },
-                "--author" => options.author = Some(args.value(&name, value)?.into_text()),
-                "--date" => options.date = Some(args.value(&name, value)?.into_text()),
+                "--author" => options.author = Some(args.value(name, value)?.into_text()),
+                "--date" => options.date = Some(args.value(name, value)?.into_text()),
                 "--no-word-level" => {
-                    args.flag(&name, value)?;
+                    args.flag(name, value)?;
                     options.word_level = false;
                 },
                 "--stats" => {
-                    args.flag(&name, value)?;
+                    args.flag(name, value)?;
                     stats = true;
                 },
                 "-s" | "--standalone" => {
-                    args.flag(&name, value)?;
+                    args.flag(name, value)?;
                     standalone = true;
                 },
                 "--exit-code" => {
-                    args.flag(&name, value)?;
+                    args.flag(name, value)?;
                     exit_code = true;
                 },
-                "-o" | "--output" => output = Some(args.value(&name, value)?),
-                _ => return Err(args.unknown(&name)),
+                "-o" | "--output" => output = Some(args.value(name, value)?),
+                _ => return Err(args.unknown(name)),
             },
             Arg::Positional(path) if inputs.len() < 2 => inputs.push(path),
             Arg::Positional(path) => return Err(args.extra(&path)),

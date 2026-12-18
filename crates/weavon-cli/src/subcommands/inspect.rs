@@ -65,14 +65,14 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     while let Some(arg) = args.next_arg() {
         match arg {
             Arg::Option(name, value) => {
-                let target = weavon::ast::match_name! { name.as_str(),
+                let target = weavon::ast::match_name! { name,
                     "-f" | "--from" => {
-                        load_options.from = Some(args.value(&name, value)?);
+                        load_options.from = Some(args.value(name, value)?);
                         continue;
                     },
                     "--password-env" => {
                         load_options.password = weavon::Password::new(crate::native::password_env(
-                            &args.value(&name, value)?,
+                            args.text(name, value)?,
                         )?);
                         continue;
                     },
@@ -80,9 +80,9 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
                     "--meta" => &mut meta,
                     "--ast" => &mut ast,
                     "--json" => &mut json,
-                    _ => return Err(args.unknown(&name)),
+                    _ => return Err(args.unknown(name)),
                 };
-                args.flag(&name, value)?;
+                args.flag(name, value)?;
                 *target = true;
             }
             Arg::Positional(path) if input.is_none() => input = Some(path),

@@ -43,36 +43,34 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     while let Some(arg) = args.next_arg() {
         let chosen = match arg {
             Arg::Positional(word) if word == "pandoc" => Action::Link(Spelling::New),
-            Arg::Option(name, value) if name == "--as-pandoc" => {
-                args.flag(&name, value)?;
+            Arg::Option(name @ "--as-pandoc", value) => {
+                args.flag(name, value)?;
                 Action::Link(Spelling::Old { force: false })
             }
-            Arg::Option(name, value) if name == "--unlink" => {
-                args.flag(&name, value)?;
+            Arg::Option(name @ "--unlink", value) => {
+                args.flag(name, value)?;
                 Action::Undo(Spelling::Old { force: false })
             }
-            Arg::Option(name, value) if name == "--fonts" => {
-                Action::Fonts(args.value(&name, value)?)
-            }
-            Arg::Option(name, value) if name == "--undo" => {
-                args.flag(&name, value)?;
+            Arg::Option(name @ "--fonts", value) => Action::Fonts(args.value(name, value)?),
+            Arg::Option(name @ "--undo", value) => {
+                args.flag(name, value)?;
                 undo = true;
                 continue;
             }
-            Arg::Option(name, value) if name == "--dir" => {
-                dir = Some(PathBuf::from(args.value(&name, value)?));
+            Arg::Option(name @ "--dir", value) => {
+                dir = Some(PathBuf::from(args.text(name, value)?));
                 continue;
             }
-            Arg::Option(name, value) if name == "--from" => {
-                from = Some(PathBuf::from(args.value(&name, value)?));
+            Arg::Option(name @ "--from", value) => {
+                from = Some(PathBuf::from(args.text(name, value)?));
                 continue;
             }
-            Arg::Option(name, value) if name == "--force" => {
-                args.flag(&name, value)?;
+            Arg::Option(name @ "--force", value) => {
+                args.flag(name, value)?;
                 force = true;
                 continue;
             }
-            Arg::Option(name, _) => return Err(args.unknown(&name)),
+            Arg::Option(name, _) => return Err(args.unknown(name)),
             Arg::Positional(path) => return Err(args.extra(&path)),
         };
         if action != Action::Status && action != chosen {

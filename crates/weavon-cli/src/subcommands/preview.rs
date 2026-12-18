@@ -52,15 +52,15 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         (None, None, Format::default(), 0, false);
     while let Some(arg) = args.next_arg() {
         match arg {
-            Arg::Option(name, value) => weavon::ast::match_name! { name.as_str(),
-                "-f" | "--from" => from = Some(args.value(&name, value)?),
-                "--format" => format = Format::parse(&args.value(&name, value)?)?,
-                "--port" => port = args.number(&name, value)?,
+            Arg::Option(name, value) => weavon::ast::match_name! { name,
+                "-f" | "--from" => from = Some(args.value(name, value)?),
+                "--format" => format = Format::parse(args.text(name, value)?)?,
+                "--port" => port = args.number(name, value)?,
                 "--open" => {
-                    args.flag(&name, value)?;
+                    args.flag(name, value)?;
                     open = true;
                 },
-                _ => return Err(args.unknown(&name)),
+                _ => return Err(args.unknown(name)),
             },
             Arg::Positional(path) if input.is_none() => input = Some(path),
             Arg::Positional(path) => return Err(args.extra(&path)),

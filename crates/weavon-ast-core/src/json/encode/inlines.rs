@@ -1,6 +1,6 @@
 use super::task::{
-    DIRECT_DEPTH, STRING_PART, Task, attr_has_long_text, constructor, leaf_pair, text_then,
-    with_content,
+    DIRECT_DEPTH, STRING_PART, Task, attr_has_long_text, constructor, insert_tasks, leaf_pair,
+    text_then, with_content,
 };
 use super::{Encode, write_escaped_bytes, write_string_bytes};
 use crate::{Attr, Block, Citation, Format, Inline, MathType, QuoteType, Target, Text};
@@ -97,7 +97,6 @@ pub(super) enum Flow {
     Generic,
 }
 
-#[inline(always)]
 pub(super) fn close_nested<'a>(
     stack: &mut Vec<Task<'a>>,
     out: &mut Vec<u8>,
@@ -315,7 +314,7 @@ fn link_or_image_direct<'a>(
         return Flow::Next;
     }
     let tail = [Task::Lit(b"]}"), Task::Target(&b.2), Task::Lit(b"],")];
-    stack.splice(base..base, tail);
+    insert_tasks(stack, base, &tail);
     Flow::Suspend { rest_at: base }
 }
 

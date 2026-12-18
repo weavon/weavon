@@ -9,6 +9,8 @@ use std::collections::BTreeMap;
 
 use super::categories::{is_letter, is_number};
 use super::parse::{Items, Kind, Value};
+use crate::keyword::{self, Names};
+use crate::slicing::SliceExt as _;
 use crate::{
     API_VERSION, Alignment, Attr, Block, Caption, Cell, Citation, CitationMode, ColSpec, ColWidth,
     Format, Inline, ListAttributes, ListNumberDelim, ListNumberStyle, MathType, Meta, MetaValue,
@@ -328,15 +330,28 @@ impl<'t> Tagged<'t> {
     }
 }
 
+macro_rules! tags {
+    ($first:expr $(, $name:expr)* $(,)?) => {{
+        const GROUPS: &[&[&str]] = &[&[$first], $(&[$name]),*];
+        const NAMES: Names = keyword::pack::<{ keyword::size(GROUPS) }>(GROUPS).names();
+        (NAMES, concat!($first $(, ", ", $name)*))
+    }};
+}
+
+macro_rules! constructors {
+    ($(($name:literal, $read:expr)),+ $(,)?) => {
+        (tags!($($name),+), &[$($read),+])
+    };
+}
+
 /// Implements `Decode` for an enumeration that `aeson` writes as `{"t": NAME}`.
 /// A `c` field is ignored.
 macro_rules! decode_enum {
     ($type:ident { $($variant:ident),+ $(,)? }) => {
         impl Decode for $type {
             fn decode(value: Value<'_>) -> Decoded<Self> {
-                const TABLE: &[(&str, Constructor<$type>)] =
-                    &[$((stringify!($variant), |_| Ok($type::$variant))),+];
-                decode_sum(value, stringify!($type), TABLE)
+                let (index, _) = tagged(value, stringify!($type), tags!($(stringify!($variant)),+))?;
+                Ok(*[$($type::$variant),+].at(index))
             }
         }
     };
@@ -379,7 +394,7 @@ decode_enum!(Alignment {
 
 impl Decode for ColWidth {
     fn decode(value: Value<'_>) -> Decoded<Self> {
-        const TABLE: &[(&str, Constructor<ColWidth>)] = &[
+        const TABLE: Constructors<ColWidth> = constructors![
             ("ColWidth", |t| t.one().map(ColWidth::ColWidth)),
             ("ColWidthDefault", |_| Ok(ColWidth::ColWidthDefault)),
         ];
@@ -390,13 +405,18 @@ impl Decode for ColWidth {
 /// A decoder of the content of one constructor.
 type Constructor<T> = fn(&Tagged<'_>) -> Decoded<T>;
 
-/// Reads a sum type with a table of constructors. The table keeps the stack
-/// frame of each recursive call small.
-fn decode_sum<T>(
-    value: Value<'_>,
+type Constructors<T> = ((Names, &'static str), &'static [Constructor<T>]);
+
+fn decode_sum<T>(value: Value<'_>, type_name: &str, (tags, read): Constructors<T>) -> Decoded<T> {
+    let (index, tagged) = tagged(value, type_name, tags)?;
+    read.at(index)(&tagged)
+}
+
+fn tagged<'t>(
+    value: Value<'t>,
     type_name: &str,
-    table: &[(&str, Constructor<T>)],
-) -> Decoded<T> {
+    (names, choices): (Names, &str),
+) -> Decoded<(usize, Tagged<'t>)> {
     if value.kind() != Kind::Object {
         return Err(DecodeError::new(format!(
             "When parsing Text.Pandoc.Definition.{type_name} expected Object but got {}.",
@@ -417,26 +437,17 @@ fn decode_sum<T>(
             }
         },
     };
-    // The length and the first byte reject most names without a full comparison.
-    let first = tag.as_bytes().first();
-    let found = table.iter().find(|(name, _)| {
-        name.len() == tag.len() && name.as_bytes().first() == first && *name == tag
-    });
-    match found {
-        Some((_, constructor)) => constructor(&Tagged { tag, content }),
-        None => {
-            let names: Vec<&str> = table.iter().map(|(name, _)| *name).collect();
-            Err(DecodeError::new(format!(
-                "When parsing Text.Pandoc.Definition.{type_name} expected an Object with a tag field where the value is one of [{}], but got {tag}.",
-                names.join(", ")
-            )))
-        }
+    match names.lookup(tag) {
+        u8::MAX => Err(DecodeError::new(format!(
+            "When parsing Text.Pandoc.Definition.{type_name} expected an Object with a tag field where the value is one of [{choices}], but got {tag}."
+        ))),
+        index => Ok((usize::from(index), Tagged { tag, content })),
     }
 }
 
 const BLOCK: &str = "Block";
 
-const BLOCKS: &[(&str, Constructor<Block>)] = &[
+const BLOCKS: Constructors<Block> = constructors![
     ("Plain", |t| t.one().map(Block::Plain)),
     ("Para", |t| t.one().map(Block::Para)),
     ("LineBlock", |t| t.one().map(Block::LineBlock)),
@@ -499,7 +510,7 @@ impl Decode for Block {
 
 const INLINE: &str = "Inline";
 
-const INLINES: &[(&str, Constructor<Inline>)] = &[
+const INLINES: Constructors<Inline> = constructors![
     ("Str", |t| t.one().map(Inline::Str)),
     ("Emph", |t| t.one().map(Inline::Emph)),
     ("Underline", |t| t.one().map(Inline::Underline)),
@@ -578,7 +589,7 @@ impl Decode for Inline {
     }
 }
 
-const METAS: &[(&str, Constructor<MetaValue>)] = &[
+const METAS: Constructors<MetaValue> = constructors![
     ("MetaMap", |t| {
         decode_map(t.content()?).map(MetaValue::MetaMap)
     }),

@@ -144,11 +144,11 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     let mut json = false;
     while let Some(arg) = args.next_arg() {
         match arg {
-            Arg::Option(name, value) if name == "--json" => {
-                args.flag(&name, value)?;
+            Arg::Option(name @ "--json", value) => {
+                args.flag(name, value)?;
                 json = true;
             }
-            Arg::Option(name, _) => return Err(args.unknown(&name)),
+            Arg::Option(name, _) => return Err(args.unknown(name)),
             Arg::Positional(path) => return Err(args.extra(&path)),
         }
     }
