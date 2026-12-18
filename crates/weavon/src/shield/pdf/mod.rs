@@ -34,6 +34,8 @@ fn object_site(number: u32) -> Site {
     Site::part(weavon_ast::join_text!("obj ", number))
 }
 
+pub(super) const MAX_EMBEDDED_DEPTH: usize = 4;
+
 fn find_from(bytes: &[u8], from: usize, needle: &[u8]) -> Option<usize> {
     find(bytes.get(from..)?, needle).map(|offset| from + offset)
 }
@@ -117,20 +119,45 @@ struct Document<'a> {
 }
 
 pub(crate) fn scan(sink: &mut Sink<'_>, bytes: &[u8]) {
+    scan_depth(sink, bytes, 0, None);
+}
+
+pub(crate) fn scan_top(
+    sink: &mut Sink<'_>,
+    bytes: &[u8],
+    trailing_archive: Option<Option<std::ops::Range<usize>>>,
+) {
+    scan_depth(sink, bytes, 0, trailing_archive);
+}
+
+pub(super) fn scan_depth(
+    sink: &mut Sink<'_>,
+    bytes: &[u8],
+    depth: usize,
+    trailing_archive: Option<Option<std::ops::Range<usize>>>,
+) {
     let Some(document) = Document::load(sink, bytes) else {
+        if let Some(archive) = trailing_archive {
+            super::text_after_pdf(sink, bytes, archive);
+        }
         return;
     };
     document.walk(sink);
     if document.trailer("Encrypt").is_some() {
         sink.incomplete(&Site::default(), Message::Encrypted.text().to_owned());
-        return;
+    } else {
+        document.information(sink);
+        xmp::scan_metadata(&document, sink, depth);
+        document.fields(sink);
+        document.file_comments(sink);
+        document.pages(sink);
+        document.older_text(sink);
     }
-    document.information(sink);
-    document.metadata(sink);
-    document.fields(sink);
-    document.file_comments(sink);
-    document.pages(sink);
-    document.older_text(sink);
+    if let Some(archive) = trailing_archive {
+        for (from, to) in xref::trailing_gaps(&document, archive) {
+            super::scan_pdf_trailing(sink, bytes, from, to);
+        }
+    }
 }
 
 impl<'a> Document<'a> {
@@ -313,7 +340,7 @@ impl<'a> Document<'a> {
                 break;
             }
             if let Some(dict) = revision.object.dict()
-                && get(dict, "Type").and_then(Object::name) == Some("XRef")
+                && self.value(dict, "Type").and_then(Object::name) == Some("XRef")
                 && let Some(value) = get(dict, key)
             {
                 return Some(value);
@@ -336,21 +363,28 @@ impl<'a> Document<'a> {
                 ..
             } = *self.revisions.at(index);
             let Some(dict) = object.dict() else { continue };
-            if get(dict, "Type").and_then(Object::name) != Some("ObjStm") {
+            if self.value(dict, "Type").and_then(Object::name) != Some("ObjStm") {
                 continue;
             }
             let site = object_site(stm_number);
             let Some(data) = self.stream_data(sink, object, &site) else {
                 continue;
             };
-            let count = get(dict, "N")
+            let count = self
+                .value(dict, "N")
                 .and_then(Object::number)
-                .and_then(lex::whole)
-                .unwrap_or(0);
-            let first = get(dict, "First")
+                .and_then(lex::whole);
+            let first = self
+                .value(dict, "First")
                 .and_then(Object::number)
-                .and_then(lex::whole)
-                .unwrap_or(0);
+                .and_then(lex::whole);
+            let (Some(count), Some(first)) = (count, first) else {
+                sink.incomplete(
+                    &site,
+                    "The PDF object stream has an unreadable header, so the scan could not read its objects.".to_owned(),
+                );
+                continue;
+            };
             let mut header = Lexer::new(&data, 0, self.max_depth);
             for _ in 0..count.min(data.len()) {
                 let (Some(Object::Number(number)), Some(Object::Number(offset))) =
@@ -520,6 +554,7 @@ impl<'a> Document<'a> {
         let kind = match (action, script) {
             (Some("JavaScript"), _) | (_, Some(_)) => Some(("JavaScript", ShieldSeverity::High)),
             (Some("Launch"), _) => Some(("Launch", ShieldSeverity::High)),
+            (Some("GoToR"), _) => Some(("GoToR", ShieldSeverity::Medium)),
             (Some("SubmitForm"), _) => Some(("SubmitForm", ShieldSeverity::Medium)),
             (Some("ImportData"), _) => Some(("ImportData", ShieldSeverity::Medium)),
             _ => None,
@@ -545,14 +580,22 @@ impl<'a> Document<'a> {
             && let Some(Object::String(uri)) = self.value(dict, "URI")
         {
             let uri = text_string(uri);
-            let lower = uri.trim().to_ascii_lowercase();
-            if lower.starts_with("javascript:") || lower.starts_with("data:text/html") {
+            if markup::is_active_url(&uri) {
                 sink.push(
                     rules::PDF_ACTIVE,
                     ShieldSeverity::High,
                     site,
                     &uri,
                     Message::ActiveLink.text().to_owned(),
+                );
+            }
+            if markup::exfil_url(&uri) {
+                sink.push(
+                    rules::EXFIL_LINK,
+                    ShieldSeverity::High,
+                    site,
+                    &uri,
+                    "A link of the PDF holds a placeholder for private data, so opening it sends the data to an outside server.".to_owned(),
                 );
             }
         }
@@ -615,60 +658,6 @@ impl<'a> Document<'a> {
                     scan_dict(dict);
                 }
             }
-        }
-    }
-
-    fn metadata(&self, sink: &mut Sink<'_>) {
-        let mut files: Vec<(u32, &Object)> = Vec::new();
-        for (number, object, dict) in self.dictionaries() {
-            match self.value(dict, "Type").and_then(Object::name) {
-                Some("Metadata") if matches!(object, Object::Stream(..)) => {
-                    let site = object_site(number);
-                    if let Some(data) = self.stream_data(sink, object, &site) {
-                        let text = xmp::text(sink, &String::from_utf8_lossy(&data));
-                        check(sink, rules::PDF_META, &site, &text);
-                    }
-                }
-                Some("EmbeddedFile") if matches!(object, Object::Stream(..)) => {
-                    files.push((number, object));
-                }
-                _ => {}
-            }
-            let Some(streams) = self.resolve_dict(get(dict, "EF")) else {
-                continue;
-            };
-            for (_, stream) in streams {
-                if let Object::Ref(inner) = stream
-                    && let resolved @ Object::Stream(..) = self.resolve(stream)
-                {
-                    files.push((*inner, resolved));
-                }
-            }
-        }
-        let mut seen = HashSet::new();
-        for (number, object) in files {
-            if let Object::Stream(_, start, _) = object
-                && seen.insert((number, *start))
-            {
-                self.embedded_file(sink, number, object);
-            }
-        }
-    }
-
-    fn embedded_file(&self, sink: &mut Sink<'_>, number: u32, object: &Object) {
-        let site = object_site(number);
-        let Some(data) = self.stream_data(sink, object, &site) else {
-            return;
-        };
-        let text = std::str::from_utf8(&data)
-            .ok()
-            .filter(|text| !text.contains('\0'));
-        match text {
-            Some(text) => {
-                let kind = markup::sniff(text);
-                markup::scan(sink, text, kind, &site);
-            }
-            None => sink.incomplete(&site, Message::UnreadAttachment.text().to_owned()),
         }
     }
 

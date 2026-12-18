@@ -439,9 +439,14 @@ pub fn scan(input: &ShieldInput<'_>, options: &ShieldOptions) -> ShieldReport {
             .iter()
             .any(|kind| matches!(kind, DocumentKind::Text(_)));
         for &kind in &kinds {
-            read(&mut sink, input.bytes, kind, &Site::default(), Some(0));
-            if kind == DocumentKind::Pdf && !read_as_text {
-                text_after_pdf(&mut sink, input.bytes, archive.clone());
+            if kind == DocumentKind::Pdf {
+                pdf::scan_top(
+                    &mut sink,
+                    input.bytes,
+                    (!read_as_text).then(|| archive.clone()),
+                );
+            } else {
+                read(&mut sink, input.bytes, kind, &Site::default(), Some(0));
             }
         }
     }
@@ -484,10 +489,35 @@ fn read(sink: &mut Sink<'_>, bytes: &[u8], kind: DocumentKind, site: &Site, offs
     }
 }
 
+pub(super) fn scan_pdf_trailing(sink: &mut Sink<'_>, bytes: &[u8], from: usize, to: usize) {
+    let rest = bytes.get(from..to).unwrap_or_default();
+    if rest
+        .iter()
+        .all(|&byte| byte == 0 || byte.is_ascii_whitespace())
+    {
+        return;
+    }
+    if is_binary(rest) {
+        sink.incomplete(
+            &Site::span(from, to),
+            Message::BinaryAfterPdf.text().to_owned(),
+        );
+        return;
+    }
+    let kind = markup::sniff(&decode_lossy(rest));
+    read(
+        sink,
+        rest,
+        DocumentKind::Text(kind),
+        &Site::default(),
+        Some(from),
+    );
+}
+
 /// Reads the bytes after the last `%%EOF` of a PDF as text. The PDF file
 /// ends at that marker (ISO 32000-1, clause 7.5.5), but a program that reads
 /// the file as HTML or text also reads the bytes after it.
-fn text_after_pdf(sink: &mut Sink<'_>, bytes: &[u8], archive: Option<Range<usize>>) {
+pub(super) fn text_after_pdf(sink: &mut Sink<'_>, bytes: &[u8], archive: Option<Range<usize>>) {
     let archive = archive.unwrap_or(bytes.len()..bytes.len());
     let last_end = |from: usize, to: usize| {
         bytes
@@ -504,28 +534,7 @@ fn text_after_pdf(sink: &mut Sink<'_>, bytes: &[u8], archive: Option<Range<usize
         (end, archive.start.max(end)),
         (archive.end.max(end), bytes.len()),
     ] {
-        let rest = bytes.get(from..to).unwrap_or_default();
-        if rest
-            .iter()
-            .all(|&byte| byte == 0 || byte.is_ascii_whitespace())
-        {
-            continue;
-        }
-        if is_binary(rest) {
-            sink.incomplete(
-                &Site::span(from, to),
-                Message::BinaryAfterPdf.text().to_owned(),
-            );
-            continue;
-        }
-        let kind = markup::sniff(&decode_lossy(rest));
-        read(
-            sink,
-            rest,
-            DocumentKind::Text(kind),
-            &Site::default(),
-            Some(from),
-        );
+        scan_pdf_trailing(sink, bytes, from, to);
     }
 }
 

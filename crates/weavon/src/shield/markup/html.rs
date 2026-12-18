@@ -553,7 +553,10 @@ fn optional_end_group(name: &str) -> Option<EndGroup> {
 /// MIME type (HTML, clause 4.12.1, and MIME Sniffing, clause 4.6). A data
 /// block, such as `application/ld+json`, does not run.
 fn may_run_script(tag: &Tag<'_>) -> bool {
-    let Some(kind) = tag.attribute("type") else {
+    let Some(kind) = tag
+        .attribute("type")
+        .or_else(|| tag.attribute("contenttype"))
+    else {
         return true;
     };
     let kind = decode_entities(kind).trim().to_ascii_lowercase();
@@ -561,7 +564,7 @@ fn may_run_script(tag: &Tag<'_>) -> bool {
     let javascript = |subtype: &str| {
         matches!(
             subtype.strip_prefix("x-").unwrap_or(subtype),
-            "javascript" | "ecmascript"
+            "javascript" | "ecmascript" | "formcalc"
         )
     };
     match essence.split_once('/') {

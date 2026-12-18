@@ -461,16 +461,19 @@ fn reference(text: &str, out: &mut String) -> Option<usize> {
     Some(used)
 }
 
-pub(crate) fn check_url(sink: &mut Sink<'_>, site: &Site, url: &str, owner: &str, loads: bool) {
+pub(crate) fn is_active_url(url: &str) -> bool {
     let compact: String = url
         .chars()
         .filter(|c| !c.is_whitespace() && !c.is_control())
         .collect::<String>()
         .to_ascii_lowercase();
-    if "javascript: vbscript: data:text/html data:application/xhtml"
+    "javascript: vbscript: data:text/html data:application/xhtml"
         .split(' ')
         .any(|scheme| compact.starts_with(scheme))
-    {
+}
+
+pub(crate) fn check_url(sink: &mut Sink<'_>, site: &Site, url: &str, owner: &str, loads: bool) {
+    if is_active_url(url) {
         sink.push(
             rules::HTML_ACTIVE,
             ShieldSeverity::Medium,
@@ -490,7 +493,7 @@ pub(crate) fn check_url(sink: &mut Sink<'_>, site: &Site, url: &str, owner: &str
     }
 }
 
-fn exfil_url(url: &str) -> bool {
+pub(crate) fn exfil_url(url: &str) -> bool {
     let lower = url
         .trim()
         .to_lowercase()

@@ -17,7 +17,7 @@ use super::geometry::{
 };
 use super::lex::{Dict, Lexer, Object, Token, get};
 use super::space::{self, Base, Space};
-use super::state::{Graphics, Paint};
+use super::state::{BlendMode, Graphics, Paint};
 use super::{Document, Page, check, text_string};
 
 const RENDER_STROKE: u8 = 1;
@@ -386,27 +386,16 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
     }
 
     fn inline_image(&mut self, lexer: &mut Lexer<'_>) {
-        let mut entries = Vec::new();
         loop {
             match lexer.token() {
-                Some(Token::Keyword("ID")) => break,
-                Some(Token::Object(object)) if entries.len() < 64 => entries.push(object),
+                Some(Token::Keyword("ID")) | None => break,
                 Some(_) => {}
-                None => break,
             }
         }
-        let value = |keys: [&str; 2]| {
-            entries
-                .chunks(2)
-                .find(|pair| {
-                    pair.first()
-                        .and_then(Object::name)
-                        .is_some_and(|name| keys.contains(&name))
-                })
-                .and_then(|pair| pair.get(1))
-                .and_then(Object::number)
-        };
-        let paint = self.image_paint(value(["W", "Width"]), value(["H", "Height"]));
+        let paint = (
+            transform_area(self.state.ctm, [0.0, 0.0, 1.0, 1.0]),
+            Paint::Image { scan: false },
+        );
         let mut at = lexer.at + 1;
         loop {
             let Some(found) = super::find_from(lexer.bytes, at, b"EI") else {
@@ -643,6 +632,21 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
         if let Some(alpha) = self.document.value(state, "CA").and_then(Object::number) {
             self.state.stroke_alpha = alpha;
         }
+        if let Some(bm) = self.document.value(state, "BM") {
+            let mode = match bm {
+                Object::Name(name) => BlendMode::named(name),
+                Object::Array(items) => items.iter().find_map(|item| {
+                    self.document
+                        .resolve(item)
+                        .name()
+                        .and_then(BlendMode::named)
+                }),
+                _ => None,
+            };
+            if let Some(mode) = mode {
+                self.state.blend = mode;
+            }
+        }
     }
 
     fn next_line(&mut self, x: f64, y: f64) {
@@ -751,7 +755,12 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
         };
         let (top, background) = self.under(origin);
         let blends = match (color, background) {
-            (Some(color), Some(background)) => color.with_alpha(alpha as f32).hides_on(background),
+            (Some(color), Some(background)) => self
+                .state
+                .blend
+                .blend(background, color)
+                .with_alpha(alpha as f32)
+                .hides_on(background),
             _ => false,
         };
         let scanned = self.state.render == RENDER_INVISIBLE
@@ -856,13 +865,22 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
             return;
         };
         let hidden = self.hidden || self.document.hidden_layer(get(dict, "OC"));
-        if self.document.value(dict, "Subtype").and_then(Object::name) != Some("Form") {
-            if hidden {
+        let subtype = self.document.value(dict, "Subtype").and_then(Object::name);
+        if subtype != Some("Form") {
+            if hidden || subtype != Some("Image") {
                 return;
             }
+            let has_data = matches!(object, Object::Stream(_, start, end) if end > start);
             let size = |key: &str| self.document.value(dict, key).and_then(Object::number);
-            let paint = self.image_paint(size("Width"), size("Height"));
-            self.paints.push(paint);
+            let (area, paint) = if has_data {
+                self.image_paint(size("Width"), size("Height"))
+            } else {
+                (
+                    transform_area(self.state.ctm, [0.0, 0.0, 1.0, 1.0]),
+                    Paint::Image { scan: false },
+                )
+            };
+            self.paints.push((area, paint));
             return;
         }
         if depth >= self.document.max_depth || self.forms.contains(&number) {

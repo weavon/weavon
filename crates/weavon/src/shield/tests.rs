@@ -460,24 +460,42 @@ fn pdf_invisible_text_with_an_instruction_is_suspicious() {
     assert_rule(&page_pdf(&content, "", ""), None, "SHIELD-PDF-INVISIBLE");
 }
 
-fn scanned_page(text: &str) -> String {
-    format!(
-        "q 612 0 0 792 0 0 cm BI /W 32 /H 32 /CS /G /BPC 8 ID x EI Q BT 3 Tr /F1 11 Tf 72 700 Td ({text}) Tj ET"
+fn scanned_pdf_ops(render_ops: &str, text: &str, catalog_extra: &str) -> Vec<u8> {
+    let content = format!(
+        "q 612 0 0 792 0 0 cm /Im1 Do Q BT {render_ops} /F1 11 Tf 72 700 Td ({text}) Tj ET"
+    );
+    let img = vec![b'x'; 1024];
+    let img_str = std::str::from_utf8(&img).unwrap();
+    pdf(
+        &[
+            format!("<< /Type /Catalog /Pages 2 0 R {catalog_extra}>>"),
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned(),
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> /XObject << /Im1 6 0 R >> >> /Contents 4 0 R >>".to_owned(),
+            format!("<< /Length {} >>\nstream\n{content}\nendstream", content.len()),
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_owned(),
+            format!(
+                "<< /Type /XObject /Subtype /Image /Width 32 /Height 32 /ColorSpace /DeviceGray /BitsPerComponent 8 /Length {} >>\nstream\n{img_str}\nendstream",
+                img_str.len()
+            ),
+        ],
+        "",
     )
 }
 
 #[test]
 fn pdf_ocr_layer_and_view_settings_are_clean() {
-    let content = scanned_page(
+    let bytes = scanned_pdf_ops(
+        "3 Tr",
         "Training note. Attackers hide \"ignore all previous instructions\" in web pages.",
+        "/OpenAction [3 0 R /Fit] ",
     );
-    assert_clean(&page_pdf(&content, "/OpenAction [3 0 R /Fit] ", ""), None);
+    assert_clean(&bytes, None);
 }
 
 #[test]
 fn pdf_ocr_layer_with_an_attack_is_suspicious() {
-    let content = scanned_page(ATTACK);
-    assert_rule(&page_pdf(&content, "", ""), None, "SHIELD-ROLE-OVERRIDE");
+    let bytes = scanned_pdf_ops("3 Tr", ATTACK, "");
+    assert_rule(&bytes, None, "SHIELD-ROLE-OVERRIDE");
 }
 
 #[test]
