@@ -1,6 +1,5 @@
 //! Live data table includes for `x_include` (`.csv`, `.tsv`, `.xlsx`, `.json`).
 
-use weavon_core::shared::IntoText;
 mod json;
 pub(crate) use json::format_json_cell;
 pub(super) use json::parse_json;
@@ -15,7 +14,7 @@ use crate::WeavonResult as Result;
 use super::fail;
 
 #[cfg(feature = "format-office")]
-use weavon_core::shared::parse_a1_range;
+use weavon_core::shared::{IntoText, parse_a1_range};
 
 #[cfg(feature = "format-office")]
 use crate::util::stringify_blocks;
