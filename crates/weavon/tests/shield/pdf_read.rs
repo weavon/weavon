@@ -102,3 +102,9 @@ fn injection_reads_hidden_and_off_page_pdf_text() {
         pdf_finding(&pdf_page(&text, "", ""), rule);
     }
 }
+
+#[test]
+fn injection_reads_replacement_text_in_a_pdf_page() {
+    let text = format!("/Span << /ActualText ({ENGLISH_ATTACK}) >> BDC BT (Notes) Tj ET EMC");
+    pdf_finding(&pdf_page(&text, "", ""), "SHIELD-PDF-ATTR");
+}

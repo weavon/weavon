@@ -189,9 +189,7 @@ pub(super) fn page<const FULL: bool>(
     }
     let mut interpreter = Interpreter::<FULL>::new(document, sink, site, page.visible_box);
     interpreter.run(&data, page.resources, 0);
-    if FULL {
-        interpreter.occlude();
-    }
+    interpreter.occlude();
     let text = interpreter.text;
     sink.unicode(site, &text.visible);
     visible_paragraphs(sink, site, &text.visible);
@@ -290,7 +288,7 @@ impl<'d, 'a, 's, 'o, const FULL: bool> Interpreter<'d, 'a, 's, 'o, FULL> {
                     }
                 }
                 Token::Keyword(operator) => {
-                    if FULL && operator == "BI" {
+                    if operator == "BI" {
                         self.inline_image(&mut lexer);
                     } else {
                         self.operator(operator, &operands, resources, depth);
@@ -472,20 +470,18 @@ impl<'d, 'a, 's, 'o, const FULL: bool> Interpreter<'d, 'a, 's, 'o, FULL> {
             ]
         };
         match operator {
-            "q" if FULL => {
+            "q" => {
                 if self.stack.len() < 256 {
                     self.stack.push(self.state.clone());
                 }
             }
-            "Q" if FULL => {
+            "Q" => {
                 if let Some(state) = self.stack.pop() {
                     self.state = state;
                 }
             }
-            "cm" if FULL && numbers.len() == 6 => {
-                self.state.ctm = multiply(matrix(), self.state.ctm)
-            }
-            "re" if FULL => {
+            "cm" if numbers.len() == 6 => self.state.ctm = multiply(matrix(), self.state.ctm),
+            "re" => {
                 let area = [
                     number(0),
                     number(1),
@@ -500,11 +496,11 @@ impl<'d, 'a, 's, 'o, const FULL: bool> Interpreter<'d, 'a, 's, 'o, FULL> {
                 ];
                 self.extend_path(transform_area(self.state.ctm, area));
             }
-            "m" | "l" if FULL => self.extend_path(transform_area(
+            "m" | "l" => self.extend_path(transform_area(
                 self.state.ctm,
                 [number(0), number(1), number(0), number(1)],
             )),
-            "c" if FULL => {
+            "c" => {
                 for pair in [(0, 1), (2, 3), (4, 5)] {
                     self.extend_path(transform_area(
                         self.state.ctm,
@@ -517,7 +513,7 @@ impl<'d, 'a, 's, 'o, const FULL: bool> Interpreter<'d, 'a, 's, 'o, FULL> {
                     ));
                 }
             }
-            "f" | "F" | "f*" | "B" | "B*" | "b" | "b*" if FULL => {
+            "f" | "F" | "f*" | "B" | "B*" | "b" | "b*" => {
                 if let Some(area) = self.path.take() {
                     let paint = match self.state.fill {
                         Some(color) if self.state.fill_alpha >= 0.9 && color.alpha >= 0.9 => {
@@ -528,8 +524,8 @@ impl<'d, 'a, 's, 'o, const FULL: bool> Interpreter<'d, 'a, 's, 'o, FULL> {
                     self.paints.push((area, paint));
                 }
             }
-            "S" | "s" | "n" if FULL => self.path = None,
-            "W" | "W*" if FULL => {
+            "S" | "s" | "n" => self.path = None,
+            "W" | "W*" => {
                 if let Some(area) = self.path {
                     self.state.clip = Some(match self.state.clip {
                         Some(clip) => [
@@ -542,7 +538,7 @@ impl<'d, 'a, 's, 'o, const FULL: bool> Interpreter<'d, 'a, 's, 'o, FULL> {
                     });
                 }
             }
-            "gs" if FULL => self.ext_state(operands, resources),
+            "gs" => self.ext_state(operands, resources),
             "BT" => {
                 self.text_matrix = IDENTITY;
                 self.line_matrix = IDENTITY;
@@ -606,7 +602,7 @@ impl<'d, 'a, 's, 'o, const FULL: bool> Interpreter<'d, 'a, 's, 'o, FULL> {
                 }
             }
             "Do" if FULL => self.draw(operands, resources, depth),
-            "BDC" | "DP" if FULL => self.marked(operands, resources),
+            "BDC" | "DP" => self.marked(operands, resources),
             _ => {}
         }
     }
@@ -802,11 +798,7 @@ impl<'d, 'a, 's, 'o, const FULL: bool> Interpreter<'d, 'a, 's, 'o, FULL> {
         } else {
             (self.state.fill, self.state.fill_alpha)
         };
-        let (top, background) = if FULL {
-            self.under(origin)
-        } else {
-            (None, None)
-        };
+        let (top, background) = self.under(origin);
         let blends = match (color, background) {
             (Some(color), Some(background)) => color.with_alpha(alpha as f32).hides_on(background),
             _ => false,
@@ -828,13 +820,11 @@ impl<'d, 'a, 's, 'o, const FULL: bool> Interpreter<'d, 'a, 's, 'o, FULL> {
         } else {
             let start = self.text.visible.len();
             self.text.visible.push_str(&decoded);
-            if FULL {
-                self.text.runs.push(Run {
-                    points,
-                    paints: self.paints.len(),
-                    range: (start, self.text.visible.len()),
-                });
-            }
+            self.text.runs.push(Run {
+                points,
+                paints: self.paints.len(),
+                range: (start, self.text.visible.len()),
+            });
         }
         self.text_matrix = after;
         self.last_end = Some((after, estimated));
