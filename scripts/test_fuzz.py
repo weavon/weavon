@@ -4,6 +4,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
 from pathlib import Path
 
@@ -46,8 +47,8 @@ def read_table() -> dict[str, int]:
     return {target: int(length) for target, length in rows}
 
 
-def largest_seed(crate: str, target: str) -> int:
-    seeds = (ROOT / "crates" / crate / "fuzz/seeds" / target).iterdir()
+def largest_seed(crate_dir: str, target: str) -> int:
+    seeds = (ROOT / crate_dir / "fuzz/seeds" / target).iterdir()
     return max(seed.stat().st_size for seed in seeds if not seed.name.startswith("._"))
 
 
@@ -212,13 +213,21 @@ class FuzzWorkflowTests(unittest.TestCase):
         table = read_table()
         for entry in workflow_matrix():
             target = entry["target"]
-            size = largest_seed(entry["crate"], target)
+            size = largest_seed(entry["dir"], target)
             self.assertGreaterEqual(table[target], size, f"{target} has a seed that the limit cuts")
             self.assertEqual(
                 table[target],
                 expected_max_len(size),
                 f"scripts/fuzz-max-len.tsv gives {table[target]} for {target}, and its largest seed has {size} bytes",
             )
+
+    def test_each_matrix_target_is_declared_in_its_fuzz_manifest(self) -> None:
+        for entry in workflow_matrix():
+            manifest = ROOT / entry["dir"] / "fuzz/Cargo.toml"
+            self.assertTrue(manifest.is_file(), f"missing {manifest}")
+            data = tomllib.loads(manifest.read_text(encoding="utf-8"))
+            bins = {item["name"] for item in data.get("bin", [])}
+            self.assertIn(entry["target"], bins, f"{manifest} does not declare [[bin]] {entry['target']}")
 
 
 if __name__ == "__main__":
