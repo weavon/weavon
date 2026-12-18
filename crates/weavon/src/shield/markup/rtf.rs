@@ -89,6 +89,7 @@ const INFO: Words = Words(
 enum Destination {
     Text,
     Skip,
+    Ignored,
     Info,
     Annotation,
     Field,
@@ -195,7 +196,10 @@ impl Reader<'_, '_, '_, '_> {
                         self.state = state;
                     }
                     if closed != self.state.destination
-                        || matches!(closed, Destination::Info | Destination::Annotation)
+                        || matches!(
+                            closed,
+                            Destination::Ignored | Destination::Info | Destination::Annotation
+                        )
                     {
                         self.flush();
                     }
@@ -340,7 +344,9 @@ impl Reader<'_, '_, '_, '_> {
             _ if INFO.contains(name) && self.state.destination != Destination::Skip => {
                 self.state.destination = Destination::Info;
             }
-            _ if optional => self.state.destination = Destination::Skip,
+            _ if optional && self.state.destination != Destination::Skip => {
+                self.state.destination = Destination::Ignored;
+            }
             _ => {}
         }
     }
@@ -376,6 +382,7 @@ impl Reader<'_, '_, '_, '_> {
             Destination::Info => Some(rules::OFFICE_META),
             Destination::Annotation => Some(rules::OFFICE_COMMENT),
             Destination::Field => Some(rules::OFFICE_ATTR),
+            Destination::Ignored => Some(rules::RTF_HIDDEN),
             Destination::Text if self.hides() => Some(rules::RTF_HIDDEN),
             Destination::Text => None,
         };
