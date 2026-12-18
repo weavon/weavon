@@ -294,7 +294,7 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
                     if operator == "BI" {
                         self.inline_image(&mut lexer);
                     } else {
-                        self.operator(&operator, &operands, resources, depth);
+                        self.operator(operator, &operands, resources, depth);
                     }
                     operands.clear();
                 }
@@ -412,7 +412,7 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
         let mut entries = Vec::new();
         loop {
             match lexer.token() {
-                Some(Token::Keyword(word)) if word == "ID" => break,
+                Some(Token::Keyword("ID")) => break,
                 Some(Token::Object(object)) if entries.len() < 64 => entries.push(object),
                 Some(_) => {}
                 None => break,

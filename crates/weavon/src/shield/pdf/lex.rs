@@ -53,19 +53,19 @@ pub(super) fn get<'d>(dict: &'d Dict, key: &str) -> Option<&'d Object> {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub(super) enum Token {
+pub(super) enum Token<'a> {
     Object(Object),
-    Keyword(String),
+    Keyword(&'a str),
 }
 
 /// A comment and the offset of its first byte after `%`.
-pub(super) type Comment = (usize, Vec<u8>);
+pub(super) type Comment<'a> = (usize, &'a [u8]);
 
 pub(super) struct Lexer<'a> {
     pub(super) bytes: &'a [u8],
     pub(super) at: usize,
     pub(super) max_depth: usize,
-    pub(super) comments: Vec<Comment>,
+    pub(super) comments: Vec<Comment<'a>>,
     /// Tells if an array or a dictionary nests deeper than `max_depth`, so
     /// the lexer read it as `null`.
     pub(super) too_deep: bool,
@@ -110,7 +110,7 @@ impl<'a> Lexer<'a> {
                     self.at += 1;
                 }
                 if let Some(comment) = self.bytes.get(start..self.at) {
-                    self.comments.push((start, comment.to_vec()));
+                    self.comments.push((start, comment));
                 }
             } else {
                 break;
@@ -129,11 +129,11 @@ impl<'a> Lexer<'a> {
         self.bytes.get(start..self.at).unwrap_or(&[])
     }
 
-    pub(super) fn token(&mut self) -> Option<Token> {
+    pub(super) fn token(&mut self) -> Option<Token<'a>> {
         self.token_at(0)
     }
 
-    fn token_at(&mut self, depth: usize) -> Option<Token> {
+    fn token_at(&mut self, depth: usize) -> Option<Token<'a>> {
         self.skip_white();
         let byte = self.peek()?;
         let object = match byte {
@@ -159,16 +159,17 @@ impl<'a> Lexer<'a> {
             }
             b']' | b'>' | b')' | b'{' | b'}' => {
                 self.at += 1;
-                return Some(Token::Keyword(char::from(byte).to_string()));
+                let token = self.bytes.get(self.at - 1..self.at)?;
+                return Some(Token::Keyword(std::str::from_utf8(token).ok()?));
             }
             _ => {
                 let word = self.word();
                 if word.is_empty() {
                     self.at += 1;
-                    return Some(Token::Keyword(String::new()));
+                    return Some(Token::Keyword(""));
                 }
-                let text = String::from_utf8_lossy(word);
-                weavon_ast::match_name! { text.as_ref(),
+                let text = std::str::from_utf8(word).unwrap_or("");
+                weavon_ast::match_name! { text,
                     "true" => Object::Bool(true),
                     "false" => Object::Bool(false),
                     "null" => Object::Null,
@@ -180,7 +181,7 @@ impl<'a> Lexer<'a> {
                         {
                             Object::Number(value)
                         }
-                        _ => return Some(Token::Keyword(text.into_owned())),
+                        _ => return Some(Token::Keyword(text)),
                     },
                 }
             }
@@ -297,8 +298,8 @@ impl<'a> Lexer<'a> {
         loop {
             match self.token_at(depth + 1) {
                 None => break,
-                Some(Token::Keyword(word)) if word == "]" => break,
-                Some(Token::Keyword(word)) if word == "R" => fold_reference(&mut items),
+                Some(Token::Keyword("]")) => break,
+                Some(Token::Keyword("R")) => fold_reference(&mut items),
                 Some(Token::Keyword(_)) => {}
                 Some(Token::Object(object)) => items.push(object),
             }
@@ -320,7 +321,7 @@ impl<'a> Lexer<'a> {
             }
             match self.token_at(depth + 1) {
                 None => break,
-                Some(Token::Keyword(word)) if word == "R" => fold_reference(&mut items),
+                Some(Token::Keyword("R")) => fold_reference(&mut items),
                 Some(Token::Keyword(_)) => {}
                 Some(Token::Object(object)) => items.push(object),
             }
@@ -342,7 +343,7 @@ impl<'a> Lexer<'a> {
         let before = self.at;
         match first {
             Object::Dict(dict) => match self.token() {
-                Some(Token::Keyword(word)) if word == "stream" => Some(self.stream(dict)),
+                Some(Token::Keyword("stream")) => Some(self.stream(dict)),
                 _ => {
                     self.at = before;
                     Some(Object::Dict(dict))
@@ -350,9 +351,7 @@ impl<'a> Lexer<'a> {
             },
             Object::Number(number) => {
                 let reference = match (self.token(), self.token()) {
-                    (Some(Token::Object(Object::Number(_))), Some(Token::Keyword(word)))
-                        if word == "R" =>
-                    {
+                    (Some(Token::Object(Object::Number(_))), Some(Token::Keyword("R"))) => {
                         whole(number).and_then(|number| u32::try_from(number).ok())
                     }
                     _ => None,

@@ -7,7 +7,7 @@ mod space;
 mod xmp;
 
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use lex::{Comment, Dict, Lexer, Object, get};
@@ -77,16 +77,23 @@ impl Outside<'_> {
     }
 }
 
+struct Revision {
+    number: u32,
+    offset: usize,
+    object: Object,
+}
+
 struct Document<'a> {
     bytes: &'a [u8],
-    objects: BTreeMap<u32, Object>,
-    offsets: BTreeMap<u32, usize>,
-    /// The copies of objects that a later copy in the file replaces, as an
-    /// incremental update does, with the offset of each copy.
-    older: Vec<(u32, usize, Object)>,
+    /// Indices in current, order and older all refer to this list.
+    revisions: Vec<Revision>,
+    current: HashMap<usize, usize>,
+    /// Sort by object number for a stable order of findings.
+    order: Vec<(usize, usize)>,
+    older: Vec<usize>,
     ranges: Vec<(usize, usize)>,
     trailer: Dict,
-    comments: Vec<Comment>,
+    comments: Vec<Comment<'a>>,
     max_depth: usize,
     too_deep: bool,
     max_stream: u64,
@@ -96,18 +103,14 @@ struct Document<'a> {
     forms_left: Cell<usize>,
 }
 
-pub(super) fn partial(sink: &mut Sink<'_>, _: &[u8]) {
-    sink.incomplete(&Site::default(), "The scan runs without its pdf-structure stage, so it did not read the parts that need that stage.".to_owned());
+pub(super) fn partial(sink: &mut Sink<'_>, bytes: &[u8]) {
+    if let Some(document) = Document::direct(sink, bytes) {
+        document.file_comments(sink);
+        sink.incomplete(&Site::default(), "The scan runs without its pdf-structure stage, so it did not read the parts that need that stage.".to_owned());
+    }
 }
 
 pub(crate) fn scan(sink: &mut Sink<'_>, bytes: &[u8]) {
-    if find(bytes.get(..1024).unwrap_or(bytes), b"%PDF-").is_none() {
-        sink.incomplete(
-            &Site::default(),
-            "The input has no PDF header, so the scan did not read it as PDF.".to_owned(),
-        );
-        return;
-    }
     let Some(document) = Document::load(sink, bytes) else {
         return;
     };
@@ -128,12 +131,20 @@ pub(crate) fn scan(sink: &mut Sink<'_>, bytes: &[u8]) {
 }
 
 impl<'a> Document<'a> {
-    fn load(sink: &mut Sink<'_>, bytes: &'a [u8]) -> Option<Self> {
+    fn direct(sink: &mut Sink<'_>, bytes: &'a [u8]) -> Option<Self> {
+        if find(bytes.get(..1024).unwrap_or(bytes), b"%PDF-").is_none() {
+            sink.incomplete(
+                &Site::default(),
+                "The input has no PDF header, so the scan did not read it as PDF.".to_owned(),
+            );
+            return None;
+        }
         let limits = &sink.options.limits;
         let mut document = Document {
             bytes,
-            objects: BTreeMap::new(),
-            offsets: BTreeMap::new(),
+            revisions: Vec::new(),
+            current: HashMap::new(),
+            order: Vec::new(),
             ranges: Vec::new(),
             trailer: Dict::new(),
             comments: Vec::new(),
@@ -149,7 +160,6 @@ impl<'a> Document<'a> {
             }),
             forms_left: Cell::new(MAX_DOCUMENT_FORMS),
         };
-        let mut count = 0usize;
         let mut at = 0;
         let mut lines = CommentLines::default();
         while let Some(found) = find_from(bytes, at, b"obj") {
@@ -166,8 +176,7 @@ impl<'a> Document<'a> {
             if lines.contains(bytes, start) {
                 continue;
             }
-            count += 1;
-            if count > limits.max_archive_entries {
+            if document.revisions.len() >= limits.max_archive_entries {
                 sink.incomplete(
                     &Site::default(),
                     weavon_ast::join_text!(
@@ -186,23 +195,15 @@ impl<'a> Document<'a> {
             document.comments.append(&mut lexer.comments);
             document.too_deep |= lexer.too_deep;
             document.ranges.push((start, end));
-            if let Some(old) = document.objects.insert(number, object) {
-                let offset = document.offsets.get(&number).copied().unwrap_or(0);
-                document.older.push((number, offset, old));
-            }
-            document.offsets.insert(number, start);
+            document.revisions.push(Revision {
+                number,
+                offset: start,
+                object,
+            });
             at = end;
             lines.skip_to(end);
         }
-        document.trailers();
-        document.object_streams(sink);
-        if document.too_deep {
-            sink.incomplete(
-                &Site::default(),
-                "The arrays or dictionaries of the PDF nest deeper than the limit, so the scan did not read the deepest ones.".to_owned(),
-            );
-        }
-        if document.objects.is_empty() {
+        if document.revisions.is_empty() {
             sink.incomplete(
                 &Site::default(),
                 "The PDF has no object that the scan can read.".to_owned(),
@@ -212,10 +213,42 @@ impl<'a> Document<'a> {
         Some(document)
     }
 
+    fn index_object(&mut self, index: usize) {
+        let number = self.revisions[index].number;
+        if let Some(old) = self.current.insert(number as usize, index) {
+            self.older.push(old);
+        }
+    }
+
+    fn order_objects(&mut self) {
+        self.order.clear();
+        self.order
+            .extend(self.current.iter().map(|(&number, &index)| (number, index)));
+        self.order.sort_unstable();
+    }
+
+    fn load(sink: &mut Sink<'_>, bytes: &'a [u8]) -> Option<Self> {
+        let mut document = Self::direct(sink, bytes)?;
+        for index in 0..document.revisions.len() {
+            document.index_object(index);
+        }
+        document.order_objects();
+        document.trailers();
+        document.object_streams(sink);
+        if document.too_deep {
+            sink.incomplete(
+                &Site::default(),
+                "The arrays or dictionaries of the PDF nest deeper than the limit, so the scan did not read the deepest ones.".to_owned(),
+            );
+        }
+        Some(document)
+    }
+
     /// Reads the trailers and the cross-reference streams in the order of
     /// their offsets, so the entries of the last update win.
     fn trailers(&mut self) {
-        let mut found_trailers: Vec<(usize, Dict)> = Vec::new();
+        let mut trailers = Vec::new();
+        let mut order = Vec::new();
         let mut at = 0;
         let mut outside = Outside {
             objects: self.ranges.iter().peekable(),
@@ -228,19 +261,12 @@ impl<'a> Document<'a> {
             }
             let mut lexer = Lexer::new(self.bytes, at, self.max_depth);
             if let Some(Object::Dict(dict)) = lexer.object() {
-                found_trailers.push((found, dict));
+                order.push((found, trailers.len()));
+                trailers.push(dict);
             }
             self.too_deep |= lexer.too_deep;
         }
-        let current = self
-            .objects
-            .iter()
-            .map(|(number, object)| (self.offsets.get(number).copied().unwrap_or(0), object));
-        let older = self
-            .older
-            .iter()
-            .map(|(_, offset, object)| (*offset, object));
-        for (offset, object) in current.chain(older) {
+        for Revision { offset, object, .. } in &self.revisions {
             if let Some(dict) = object.dict()
                 && get(dict, "Type").and_then(Object::name) == Some("XRef")
             {
@@ -248,12 +274,13 @@ impl<'a> Document<'a> {
                     .iter()
                     .filter_map(|&key| get(dict, key).map(|value| (key.to_owned(), value.clone())))
                     .collect();
-                found_trailers.push((offset, keys));
+                order.push((*offset, trailers.len()));
+                trailers.push(keys);
             }
         }
-        found_trailers.sort_by_key(|(offset, _)| *offset);
-        for (_, dict) in found_trailers {
-            self.trailer.extend(dict);
+        order.sort_unstable();
+        for (_, index) in order {
+            self.trailer.append(&mut trailers[index]);
         }
     }
 
@@ -261,47 +288,39 @@ impl<'a> Document<'a> {
     /// in the file replaces an earlier one, as an incremental update does
     /// (ISO 32000-1, clause 7.5.6).
     fn object_streams(&mut self, sink: &mut Sink<'_>) {
-        let streams: Vec<(u32, Object)> = self
-            .objects
-            .iter()
-            .filter(|(_, object)| {
-                object
-                    .dict()
-                    .and_then(|dict| get(dict, "Type"))
-                    .and_then(Object::name)
-                    == Some("ObjStm")
-            })
-            .map(|(number, object)| (*number, object.clone()))
-            .collect();
-        for (number, stream) in streams {
-            let position = self.offsets.get(&number).copied().unwrap_or(0);
+        let direct = self.revisions.len();
+        for i in 0..self.order.len() {
+            let index = self.order[i].1;
+            let Revision {
+                number,
+                offset: position,
+                ref object,
+            } = self.revisions[index];
+            let Some(dict) = object.dict() else { continue };
+            if get(dict, "Type").and_then(Object::name) != Some("ObjStm") {
+                continue;
+            }
             let site = Site::part(weavon_ast::join_text!("obj ", number));
-            let Some(data) = self.stream_data(sink, &stream, &site) else {
+            let Some(data) = self.stream_data(sink, object, &site) else {
                 continue;
             };
-            let dict = stream.dict().cloned().unwrap_or_default();
-            let count = get(&dict, "N")
+            let count = get(dict, "N")
                 .and_then(Object::number)
                 .and_then(lex::whole)
                 .unwrap_or(0);
-            let first = get(&dict, "First")
+            let first = get(dict, "First")
                 .and_then(Object::number)
                 .and_then(lex::whole)
                 .unwrap_or(0);
             let mut header = Lexer::new(&data, 0, self.max_depth);
-            let mut entries = Vec::new();
             for _ in 0..count.min(data.len()) {
                 let (Some(Object::Number(number)), Some(Object::Number(offset))) =
                     (header.object(), header.object())
                 else {
                     break;
                 };
-                entries.push((number, offset));
-            }
-            self.too_deep |= header.too_deep;
-            for (inner, offset) in entries {
                 let (Some(inner), Some(offset)) = (
-                    lex::whole(inner).and_then(|inner| u32::try_from(inner).ok()),
+                    lex::whole(number).and_then(|inner| u32::try_from(inner).ok()),
                     lex::whole(offset),
                 ) else {
                     continue;
@@ -310,23 +329,31 @@ impl<'a> Document<'a> {
                 let object = lexer.object();
                 self.too_deep |= lexer.too_deep;
                 if let Some(object) = object
-                    && self.offsets.get(&inner).is_none_or(|&at| at < position)
+                    && self
+                        .current
+                        .get(&(inner as usize))
+                        .is_none_or(|&index| self.revisions[index].offset < position)
                 {
-                    if let Some(old) = self.objects.insert(inner, object) {
-                        let offset = self.offsets.get(&inner).copied().unwrap_or(0);
-                        self.older.push((inner, offset, old));
-                    }
-                    self.offsets.insert(inner, position);
+                    self.revisions.push(Revision {
+                        number: inner,
+                        offset: position,
+                        object,
+                    });
+                    self.index_object(self.revisions.len() - 1);
                 }
             }
+            self.too_deep |= header.too_deep;
+        }
+        if self.revisions.len() != direct {
+            self.order_objects();
         }
     }
 
     fn resolve<'o>(&'o self, mut object: &'o Object) -> &'o Object {
         for _ in 0..32 {
             match object {
-                Object::Ref(number) => match self.objects.get(number) {
-                    Some(target) => object = target,
+                Object::Ref(number) => match self.current.get(&(*number as usize)) {
+                    Some(&index) => object = &self.revisions[index].object,
                     None => return &Object::Null,
                 },
                 _ => return object,
@@ -409,14 +436,14 @@ impl<'a> Document<'a> {
     }
 
     fn dictionaries(&self) -> impl Iterator<Item = (u32, &Object, &Dict)> {
-        let older = self
-            .older
+        self.order
             .iter()
-            .map(|(number, _, object)| (number, object));
-        self.objects
-            .iter()
-            .chain(older)
-            .flat_map(|(&number, object)| {
+            .map(|(_, index)| index)
+            .chain(&self.older)
+            .flat_map(|&index| {
+                let Revision {
+                    number, ref object, ..
+                } = self.revisions[index];
                 let mut stack = vec![object];
                 std::iter::from_fn(move || {
                     while let Some(object) = stack.pop() {
@@ -595,7 +622,10 @@ impl<'a> Document<'a> {
     /// incremental update replaced. A reader shows only the last revision,
     /// so the older text is text that a person cannot see.
     fn older_text(&self, sink: &mut Sink<'_>) {
-        for (number, _, object) in &self.older {
+        for &index in &self.older {
+            let Revision {
+                number, ref object, ..
+            } = self.revisions[index];
             let Object::Stream(dict, start, end) = object else {
                 continue;
             };
@@ -617,20 +647,29 @@ impl<'a> Document<'a> {
     }
 
     fn file_comments(&self, sink: &mut Sink<'_>) {
-        let mut comments = self.comments.clone();
         let binary_line = binary_comment_offset(self.bytes);
-        let mut ranges = self.ranges.clone();
-        ranges.sort_unstable();
-        let mut gaps = Vec::new();
-        let mut at = 0;
-        for (start, end) in ranges {
-            if start > at {
-                gaps.push((at, start));
+        let site = Site::part("comments");
+        let mut read = |comments: &[Comment<'_>]| {
+            for &(offset, comment) in comments {
+                let text = String::from_utf8_lossy(comment);
+                let marker = is_version(text.trim_end())
+                    || text.trim_end() == "%EOF"
+                    || (Some(offset) == binary_line
+                        && comment
+                            .iter()
+                            .all(|&byte| byte >= 0x80 || lex::is_white(byte)));
+                if !marker {
+                    check(sink, rules::PDF_COMMENT, &site, &text);
+                }
             }
-            at = at.max(end);
-        }
-        gaps.push((at, self.bytes.len()));
-        for (start, end) in gaps {
+        };
+        read(&self.comments);
+        let mut start = 0;
+        for &(end, next) in self
+            .ranges
+            .iter()
+            .chain(&[(self.bytes.len(), self.bytes.len())])
+        {
             let mut lexer = Lexer::new(
                 self.bytes.get(..end).unwrap_or(self.bytes),
                 start,
@@ -642,27 +681,16 @@ impl<'a> Document<'a> {
                     break;
                 }
             }
-            comments.append(&mut lexer.comments);
-        }
-        let site = Site::part("comments");
-        for (offset, comment) in comments {
-            let text = String::from_utf8_lossy(&comment);
-            let marker = is_version(text.trim_end())
-                || text.trim_end() == "%EOF"
-                || (Some(offset) == binary_line
-                    && comment
-                        .iter()
-                        .all(|&byte| byte >= 0x80 || lex::is_white(byte)));
-            if !marker {
-                check(sink, rules::PDF_COMMENT, &site, &text);
-            }
+            read(&lexer.comments);
+            start = next;
         }
     }
 
     fn pages(&self, sink: &mut Sink<'_>) {
         let catalog = self.resolve_dict(get(&self.trailer, "Root")).or_else(|| {
-            self.objects
-                .values()
+            self.order
+                .iter()
+                .map(|&(_, index)| &self.revisions[index].object)
                 .filter_map(Object::dict)
                 .find(|dict| get(dict, "Type").and_then(Object::name) == Some("Catalog"))
         });

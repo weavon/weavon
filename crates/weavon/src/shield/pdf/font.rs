@@ -320,7 +320,7 @@ fn cmap(data: &[u8], map: &mut HashMap<u32, String>, limit: usize) -> bool {
     let mut steps = limit.saturating_mul(2).max(16);
     while let Some(token) = lexer.token() {
         match token {
-            Token::Keyword(word) if word == "beginbfchar" || word == "beginbfrange" => {
+            Token::Keyword(word @ ("beginbfchar" | "beginbfrange")) => {
                 section = if word == "beginbfchar" {
                     "char"
                 } else {
@@ -328,7 +328,7 @@ fn cmap(data: &[u8], map: &mut HashMap<u32, String>, limit: usize) -> bool {
                 };
                 values.clear();
             }
-            Token::Keyword(word) if word == "endbfchar" || word == "endbfrange" => {
+            Token::Keyword("endbfchar" | "endbfrange") => {
                 full |= apply_cmap(section, &values, map, limit, &mut steps);
                 section = "";
                 values.clear();

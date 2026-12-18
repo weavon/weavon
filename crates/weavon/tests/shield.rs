@@ -23,6 +23,8 @@ mod markup;
 mod package;
 #[path = "shield/pdf.rs"]
 mod pdf;
+#[path = "shield/pdf_read.rs"]
+mod pdf_read;
 
 use std::collections::{BTreeSet, HashMap};
 
