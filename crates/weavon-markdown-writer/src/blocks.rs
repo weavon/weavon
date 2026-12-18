@@ -9,11 +9,12 @@ mod tests;
 use code::CodeForm;
 use lists::list_kind;
 
+use crate::Result;
 use weavon_ast::callout::{CALLOUT_CLASS, Callout};
 use weavon_ast::{
     Attr, Block, Caption, Inline, ListAttributes, ListNumberDelim, ListNumberStyle, Text,
 };
-use weavon_core::{Extension, FormatId, LogMessage, Result};
+use weavon_core::{Extension, FormatId, LogMessage};
 use weavon_layout::{
     Doc, Parts, blankline, blanklines, chomp, cr, empty, hang, literal, nest, nowrap, prefixed,
     space, vcat,

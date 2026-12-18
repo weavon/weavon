@@ -17,12 +17,13 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
 use std::sync::Arc;
 
+use crate::Result;
 use weavon_archive::opc::resolve_target;
 use weavon_archive::xml::{XmlBudget, XmlError, XmlParseError};
 use weavon_archive::zip::{Archive, ArchiveError, ArchiveLimits, ArchiveOpenError};
 use weavon_ast::{Attr, Block, Inline, MathType, MetaValue, Pandoc, Table, Target, Text};
 use weavon_core::{
-    Context, Error, Extension, OfficeFamily, OfficeShadow, ReaderOptions, Result, SourcePackage,
+    Context, Error, Extension, OfficeFamily, OfficeShadow, ReaderOptions, SourcePackage,
     TrackChanges,
 };
 use weavon_scene::tree::PandocCell;
@@ -74,7 +75,7 @@ pub(crate) fn read_docx(
     bytes: &[u8],
     options: &ReaderOptions,
     context: &mut Context,
-) -> Result<Pandoc> {
+) -> weavon_core::Result<Pandoc> {
     if bytes.len() as u64 > context.limits.max_input_size {
         return Err(Error::Parse(
             format!(
@@ -167,7 +168,7 @@ pub(crate) fn read_docx(
     )
     .map_err(|err| match err {
         StreamError::Xml(xml_err) => map_xml_error(xml_err),
-        StreamError::App(app_err) => app_err,
+        StreamError::App(app_err) => app_err.into(),
     })?;
     let BodyStream {
         mut raw_items,
@@ -662,7 +663,8 @@ impl<'a, 'b> Converter<'a, 'b> {
                     self.context.limits.max_nesting_depth
                 )
                 .into_text(),
-            ));
+            )
+            .into());
         }
         if self.in_expanded_note_or_comment() {
             self.charge_expanded_node()?;

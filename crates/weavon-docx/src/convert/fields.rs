@@ -1,9 +1,10 @@
 use std::sync::Arc;
 use weavon_core::shared::{IntoText, text_from};
 
+use crate::Result;
 use weavon_ast::json::{JsonWriter, parse_value};
 use weavon_ast::{Attr, Citation, Inline, MetaValue, Text};
-use weavon_core::{Error, Result};
+use weavon_core::Error;
 
 use super::Converter;
 use super::formatting::{normalize_inline_list, tokenize_text_preserving_edges};
@@ -41,7 +42,8 @@ impl<'a, 'b> Converter<'a, 'b> {
         if field_depth > max_depth {
             return Err(Error::Parse(
                 format!("DOCX field nesting exceeded limit of {max_depth} levels").into_text(),
-            ));
+            )
+            .into());
         }
         // Without any fields anywhere in `items` (including inside links and
         // tracked spans), each item stays as it is.
@@ -59,7 +61,8 @@ impl<'a, 'b> Converter<'a, 'b> {
                         return Err(Error::Parse(
                             format!("DOCX field nesting exceeded limit of {max_depth} levels")
                                 .into_text(),
-                        ));
+                        )
+                        .into());
                     }
                     stack.push(ActiveFieldSlot {
                         instr: String::new(),

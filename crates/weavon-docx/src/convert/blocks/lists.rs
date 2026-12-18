@@ -27,7 +27,8 @@ impl<'a, 'b> Converter<'a, 'b> {
         if list_depth >= max_depth {
             return Err(Error::Parse(
                 format!("DOCX list nesting exceeded limit of {max_depth} levels").into_text(),
-            ));
+            )
+            .into());
         }
         let ListRoot {
             num_id: root_num_id,

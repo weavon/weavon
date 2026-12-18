@@ -2,11 +2,12 @@ use std::cell::RefCell;
 use std::fmt::Write;
 use weavon_core::shared::{IntoText, text_from};
 
+use crate::Result;
 use weavon_ast::{Block, Inline, Meta, MetaValue, Pandoc};
 use weavon_core::shared::civil_date;
 use weavon_core::shared::meta_context::meta_to_context;
 use weavon_core::shared::stringify_meta;
-use weavon_core::{Error, Result, Term};
+use weavon_core::{Error, Term};
 use weavon_layout::literal;
 use weavon_templates::{Context as TemplateContext, Template, Val};
 

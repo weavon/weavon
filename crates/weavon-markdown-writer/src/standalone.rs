@@ -10,8 +10,9 @@
 use weavon_ast::sort::SortCold;
 use weavon_core::shared::{IntoText, text_from};
 
+use crate::Result;
 use weavon_ast::{Attr, Block, Inline, Pandoc, Text};
-use weavon_core::{Context, Extension, ReferenceLocation, Result};
+use weavon_core::{Context, Extension, ReferenceLocation};
 use weavon_layout::{
     Doc, blankline, chomp, cr, double_quotes, empty, hang, literal, nest, nowrap, space, vcat,
 };
@@ -27,7 +28,7 @@ impl W<'_> {
         blocks: &[Block],
         template: &Template,
         conversion: &Context,
-    ) -> Result<Text> {
+    ) -> weavon_core::Result<Text> {
         let mut context = self.meta_context(&doc.meta)?;
         let json = context.0.remove("meta-json");
         if let Some(meta_json_value) = doc.meta.0.get("meta-json") {
@@ -476,7 +477,7 @@ impl W<'_> {
         scan.open.push((level, hidden));
         // Each open section is one level of the list.
         if scan.open.len() > self.max_depth.saturating_sub(self.depth) {
-            return Err(depth_error());
+            return Err(depth_error().into());
         }
         let id = scan.section_id.take().unwrap_or(&attr.id);
         if !hidden {

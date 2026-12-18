@@ -35,7 +35,7 @@ pub(super) fn main_part_path(
         .find(|r| !r.external && r.kind.ends_with("/officeDocument"))
         .map(|r| r.target.as_str())
         .ok_or_else(|| Error::Some(DOC_ERROR.into_text()))?;
-    resolve_target("", main_target).ok_or_else(|| Error::Some(DOC_ERROR.into_text()))
+    resolve_target("", main_target).ok_or_else(|| Error::Some(DOC_ERROR.into_text()).into())
 }
 
 pub(super) fn record_shadow(
@@ -189,7 +189,7 @@ pub(super) fn map_xml_error(err: XmlParseError) -> Error {
 }
 
 fn parse_xml_strict(bytes: Vec<u8>, limits: &XmlBudget) -> Result<CompactDoc> {
-    CompactDoc::parse_bytes(bytes, limits).map_err(map_xml_error)
+    CompactDoc::parse_bytes(bytes, limits).map_err(|err| map_xml_error(err).into())
 }
 
 /// Returns the result of parsing an optional part. A syntax error drops the
@@ -204,7 +204,7 @@ pub(super) fn optional_part<T>(parsed: std::result::Result<T, XmlParseError>) ->
                 XmlError::Depth(_) | XmlError::EntityBudget | XmlError::DomBudget,
             )
             | XmlParseError::ExternalEntity { .. }),
-        ) => Err(map_xml_error(err)),
+        ) => Err(map_xml_error(err).into()),
         Err(_) => Ok(None),
     }
 }

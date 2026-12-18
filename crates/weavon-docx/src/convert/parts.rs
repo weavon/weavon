@@ -3,13 +3,14 @@ use std::cell::OnceCell;
 use std::collections::HashMap;
 use weavon_core::shared::{IntoText, text_from};
 
+use crate::Result;
 use weavon_archive::media::{OCTET_STREAM, image_size_and_mime};
 use weavon_archive::mime;
 use weavon_archive::opc::{Relationship, media_name, rels_part_for, resolve_target};
 use weavon_archive::xml::{XmlBudget, XmlParseError};
 use weavon_archive::zip::ArchiveError;
 use weavon_ast::{Attr, Block, Inline, Target, Text};
-use weavon_core::{Error, MediaItem, Result, TrackChanges};
+use weavon_core::{Error, MediaItem, TrackChanges};
 
 use super::blocks::is_caption_style;
 use super::document::trim_all_block_edges;
@@ -341,7 +342,8 @@ impl<'a, 'b> Converter<'a, 'b> {
                     self.max_expanded_nodes
                 )
                 .into_text(),
-            ));
+            )
+            .into());
         }
         Ok(())
     }
@@ -368,7 +370,8 @@ impl<'a, 'b> Converter<'a, 'b> {
                         self.max_expanded_text_bytes
                     )
                     .into_text(),
-                ));
+                )
+                .into());
             }
         }
         Ok(())
@@ -836,7 +839,7 @@ impl<'a, 'b> Converter<'a, 'b> {
             }
             Err(err) => {
                 self.media_cache.insert(resolved, None);
-                return Err(map_read_error(err));
+                return Err(map_read_error(err).into());
             }
         };
         // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> names the type from the extension of the part.

@@ -3,8 +3,9 @@ use std::collections::HashSet;
 use std::fmt::Write;
 use weavon_core::shared::IntoText;
 
+use crate::Result;
 use weavon_archive::xml::{XmlDoc, XmlElement, XmlNode};
-use weavon_core::{Error, HighlightMethod, Result, WriterOptions};
+use weavon_core::{Error, HighlightMethod, WriterOptions};
 use weavon_highlight::{Color, Registry, Style, TokenType};
 
 use super::language::{DefaultLanguage, Script, default_language};
@@ -649,7 +650,7 @@ fn highlight_theme(options: &WriterOptions) -> Result<Option<Style>> {
             .map_err(|error| Error::App(error.to_string().into_text()))?;
         return Style::from_json(source)
             .map(Some)
-            .map_err(|error| Error::App(error.into_text()));
+            .map_err(|error| Error::App(error.into_text()).into());
     }
     Ok(options.highlight_style.as_deref().and_then(Style::builtin))
 }

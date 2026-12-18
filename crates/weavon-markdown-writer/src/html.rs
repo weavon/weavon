@@ -2,10 +2,11 @@
 //! that hold Markdown content, and the HTML writer for content that Markdown
 //! cannot show.
 
+use crate::Result;
 use weavon_ast::{Attr, Block, Inline, Text};
 use weavon_core::shared::named_entity;
 use weavon_core::shared::text_from;
-use weavon_core::{Context, Extension, Result, WrapOption};
+use weavon_core::{Context, Extension, WrapOption};
 use weavon_layout::{Doc, literal, space};
 
 use crate::W;
@@ -28,7 +29,7 @@ impl W<'_> {
         let blocks = if self.breaks_as_spaces || (self.in_heading && !self.heading_has_breaks) {
             let remaining = self.max_depth.saturating_sub(self.depth);
             if crate::deeper_than(blocks, remaining) {
-                return Err(crate::depth_error());
+                return Err(crate::depth_error().into());
             }
             stripped = strip_breaks_blocks(blocks, remaining);
             stripped.as_slice()

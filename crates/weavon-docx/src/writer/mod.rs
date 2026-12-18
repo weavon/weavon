@@ -41,13 +41,14 @@ use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 use std::sync::Arc;
 
+use crate::Result;
 use weavon_archive::media::sha1_hex;
 use weavon_archive::opc::Relationship;
 use weavon_ast::{Block, Inline, Pandoc};
 use weavon_core::shared::{archive_timestamp, stringify_meta};
 use weavon_core::{
-    BinaryWriter, BlockHash, Context, Error, Extension, OfficeFamily, OfficeShadow, Result,
-    WriterOptions, hash_block,
+    BinaryWriter, BlockHash, Context, Extension, OfficeFamily, OfficeShadow, WriterOptions,
+    hash_block,
 };
 use weavon_highlight::Registry;
 
@@ -74,7 +75,7 @@ impl BinaryWriter for DocxWriter {
         doc: &Pandoc,
         options: &WriterOptions,
         context: &mut Context,
-    ) -> Result<Vec<u8>> {
+    ) -> weavon_core::Result<Vec<u8>> {
         limits::validate_depth(doc, context.limits.max_nesting_depth)?;
         let native = context.compat_mode().is_native();
         let replay = if native {
@@ -105,7 +106,7 @@ impl BinaryWriter for DocxWriter {
                 .contains_key(&crate::shadow::document_hash(doc))
         {
             let stamp = archive_timestamp(context);
-            return package::write_source(&replay.shadow, context, stamp);
+            return package::write_source(&replay.shadow, context, stamp).map_err(Into::into);
         }
         let reference = match &replay {
             Some(replay) => package::Reference::from_shadow(&replay.shadow.package, context)?,
@@ -211,7 +212,9 @@ impl BinaryWriter for DocxWriter {
             renderer.prepare_media(doc);
         }
         let document = renderer.document(doc, &reference.section)?;
-        renderer.finish(reference, document, &doc.meta, clock)
+        renderer
+            .finish(reference, document, &doc.meta, clock)
+            .map_err(Into::into)
     }
 }
 
@@ -423,9 +426,7 @@ fn cross_refs(blocks: &[Block], options: &WriterOptions) -> Vec<(String, CrossRe
 impl Renderer<'_> {
     fn depth(&self, depth: usize) -> Result<()> {
         if depth >= self.context.limits.max_nesting_depth {
-            return Err(Error::Parse(
-                "DOCX content is nested too deeply.".into_text(),
-            ));
+            return Err(parse_err("DOCX content is nested too deeply.").into());
         }
         self.budget.check()
     }
@@ -446,9 +447,7 @@ impl Renderer<'_> {
 
     fn relation(&mut self, id: u64, kind: &str, target: &str, external: bool) -> Result<()> {
         if self.relations.len() >= self.context.limits.max_archive_entries {
-            return Err(Error::Parse(
-                "DOCX relationship limit exceeded.".into_text(),
-            ));
+            return Err(parse_err("DOCX relationship limit exceeded.").into());
         }
         self.budget.charge(target.len().saturating_add(128))?;
         self.relations
@@ -466,15 +465,13 @@ impl Renderer<'_> {
                 return Ok(id);
             }
             if links.relations.len() >= self.context.limits.max_archive_entries {
-                return Err(Error::Parse(
-                    "DOCX relationship limit exceeded.".into_text(),
-                ));
+                return Err(parse_err("DOCX relationship limit exceeded.").into());
             }
             self.budget.charge(target.len().saturating_add(128))?;
             let id = links.next_id;
             links.next_id = id
                 .checked_add(1)
-                .ok_or_else(|| Error::Parse("DOCX relationship ID limit exceeded.".into_text()))?;
+                .ok_or_else(|| parse_err("DOCX relationship ID limit exceeded."))?;
             links
                 .relations
                 .push(package::relationship(id, "hyperlink", target, true));

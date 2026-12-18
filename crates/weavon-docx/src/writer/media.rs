@@ -3,6 +3,7 @@ use std::fmt::Write;
 use std::path::Path;
 use weavon_core::shared::{IntoText, text_from};
 
+use crate::Result;
 use weavon_archive::image::{ImageSize, image_size};
 use weavon_archive::media::{
     OCTET_STREAM, decode_data_uri, decode_percent_bytes, extension_for_mime, image_size_and_mime,
@@ -12,7 +13,7 @@ use weavon_archive::mime;
 use weavon_ast::walk::query_inlines;
 use weavon_ast::{Attr, Inline, Pandoc, Target, Text};
 use weavon_core::shared::{is_haskell_space, stringify};
-use weavon_core::{Context, Diagnostic, Error, LogMessage, PathKind, ProcessRequest, Result};
+use weavon_core::{Context, Diagnostic, Error, LogMessage, PathKind, ProcessRequest};
 use weavon_vector::SvgLimits;
 
 use super::Renderer;
@@ -958,7 +959,8 @@ pub(super) fn fetch_url(
         return Err(Error::Http {
             url: text_from(source),
             message: format!("The response exceeds the limit of {limit} bytes.").into_text(),
-        });
+        }
+        .into());
     }
     Ok(response)
 }

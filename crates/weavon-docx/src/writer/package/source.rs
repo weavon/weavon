@@ -5,12 +5,13 @@ use std::sync::Arc;
 use weavon_ast::SortCold as _;
 use weavon_core::shared::IntoText;
 
+use crate::Result;
 use weavon_archive::media::is_safe_media_path;
 use weavon_archive::opc::{Relationship, parse_relationships, rels_part_for, resolve_target};
 use weavon_archive::xml::{QName, XmlDoc, XmlElement, XmlNode, decode_utf8, escape_xml_attr};
 use weavon_archive::zip::ArchiveWriter;
 use weavon_ast::Meta;
-use weavon_core::{Context, Error, OfficeShadow, Result, SourcePackage};
+use weavon_core::{Context, Error, OfficeShadow, SourcePackage};
 
 use super::{
     DECL, DOC, NUMBERING, Reference, Renderer, STYLES, TYPES, W, content_type, is_kind,
@@ -667,9 +668,9 @@ impl PackageUpdate<'_> {
         let (original, root) = match (self.package.get(TYPES), source_types) {
             (Some(original), Some(types)) => (original, types),
             _ => {
-                return Err(Error::Parse(
-                    "The DOCX content types part is missing.".into_text(),
-                ));
+                return Err(
+                    Error::Parse("The DOCX content types part is missing.".into_text()).into(),
+                );
             }
         };
         self.set(TYPES.into(), append_children(original, &root.root, &types)?);
@@ -819,9 +820,7 @@ pub(in crate::writer) fn write_source(
     if let Some(bytes) = &shadow.archive {
         context.check_deadline()?;
         if shadow.package.entries.len() > context.limits.max_archive_entries {
-            return Err(crate::writer::parse_err(
-                "DOCX archive entry limit exceeded.",
-            ));
+            return Err(crate::writer::parse_err("DOCX archive entry limit exceeded.").into());
         }
         let limit = to_usize(context.limits.max_archive_size);
         if bytes.len() > limit
@@ -856,9 +855,7 @@ fn write_package(
         .enumerate()
     {
         if index >= context.limits.max_archive_entries {
-            return Err(crate::writer::parse_err(
-                "DOCX archive entry limit exceeded.",
-            ));
+            return Err(crate::writer::parse_err("DOCX archive entry limit exceeded.").into());
         }
         writer
             .write_deflated_checked(name, bytes, Some(stamp), || context.check_deadline())?

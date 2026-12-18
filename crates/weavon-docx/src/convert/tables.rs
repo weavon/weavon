@@ -1,10 +1,11 @@
+use crate::Result;
 use weavon_ast::SortCold as _;
 use weavon_ast::{
     Alignment, Attr, Block, Caption, Cell, ColSpec, ColWidth, Row, Table, TableBody, TableFoot,
     TableHead,
 };
+use weavon_core::Error;
 use weavon_core::shared::IntoText;
-use weavon_core::{Error, Result};
 use weavon_scene::tree::PandocCell;
 
 use super::parts::PartRels;
@@ -154,7 +155,8 @@ impl<'a, 'b> Converter<'a, 'b> {
                     return Err(Error::Parse(
                         format!("DOCX table column count exceeded limit of {max_cells}")
                             .into_text(),
-                    ));
+                    )
+                    .into());
                 }
                 let w = ns.w_attr(col, "w").and_then(parse_grid_width);
                 grid_widths_valid &= w.is_some();
@@ -405,7 +407,8 @@ impl<'a, 'b> Converter<'a, 'b> {
                     self.context.limits.max_table_cells
                 )
                 .into_text(),
-            ));
+            )
+            .into());
         }
         Ok(())
     }

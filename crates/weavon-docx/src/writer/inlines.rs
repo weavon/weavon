@@ -1,9 +1,10 @@
 use std::fmt::Write;
 use weavon_core::shared::{IntoText, text_from};
 
+use crate::Result;
 use weavon_ast::{Attr, Citation, Inline, MathType, QuoteType, Target};
+use weavon_core::LogMessage;
 use weavon_core::shared::stringify;
-use weavon_core::{LogMessage, Result};
 
 use super::styles::{Kind, Styles};
 use super::xml::{Xml, bookmark_end, size_error};

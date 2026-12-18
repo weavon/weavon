@@ -24,7 +24,7 @@ pub(super) fn grid_span_lines(
         .fold(1usize, |total, width| total.saturating_add(width + 3))
         > output_limit
     {
-        return Err(crate::table_size_error());
+        return Err(crate::table_size_error().into());
     }
     let texts: Vec<Vec<Text>> = l
         .cells

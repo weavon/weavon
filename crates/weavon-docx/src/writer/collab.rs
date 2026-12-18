@@ -15,10 +15,11 @@ use std::collections::HashSet;
 use std::fmt::Write;
 use weavon_core::shared::IntoText;
 
+use crate::Result;
 use weavon_ast::callout::{Callout, CalloutKind};
 use weavon_ast::diff::{DELETION_CLASS, INSERTION_CLASS};
 use weavon_ast::{Attr, Block, Inline};
-use weavon_core::{Diagnostic, Result};
+use weavon_core::Diagnostic;
 
 use super::Renderer;
 use super::blocks::Flow;

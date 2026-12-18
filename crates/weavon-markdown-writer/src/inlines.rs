@@ -1,8 +1,9 @@
 //! Inline elements.
 
+use crate::Result;
 use weavon_ast::{Attr, Citation, CitationMode, Format, Inline, MathType, QuoteType, Target, Text};
 use weavon_core::shared::{IntoText, text_from};
-use weavon_core::{Extension, FormatId, LogMessage, Result, WrapOption};
+use weavon_core::{Extension, FormatId, LogMessage, WrapOption};
 use weavon_layout::{Doc, blankline, cr, empty, literal, space};
 
 use crate::escape::is_interrupting_marker;
@@ -460,7 +461,7 @@ impl W<'_> {
             // The copy of a deeper tree could overflow the stack.
             let room = self.max_depth.saturating_sub(self.depth);
             if crate::deeper_than(blocks, room) {
-                return Err(crate::depth_error());
+                return Err(crate::depth_error().into());
             }
             #[cfg(test)]
             {

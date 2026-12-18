@@ -5,12 +5,13 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt::Write;
 use weavon_ast::SortCold as _;
 
+use crate::Result;
 use weavon_archive::media::{is_safe_media_path, mime_from_extension};
 use weavon_archive::opc::{Relationship, parse_relationships, rels_part_for, resolve_target};
 use weavon_archive::xml::{self, XmlBudget, XmlDoc, XmlElement, XmlLimits, XmlNode, XmlOptions};
 use weavon_archive::zip::{Archive, ArchiveError, ArchiveLimits, ArchiveWriter};
 use weavon_ast::Meta;
-use weavon_core::{CompatMode, Context, Error, Result, SourcePackage, WriterOptions};
+use weavon_core::{CompatMode, Context, Error, SourcePackage, WriterOptions};
 
 pub(super) use source::{IdKind, for_each_word_id, write_source};
 
@@ -175,7 +176,7 @@ impl Reference {
                 .collect::<Vec<_>>();
             reference.read_parts(
                 context,
-                &mut |name, _| archive.read(name).map_err(zip_error),
+                &mut |name, _| archive.read(name).map_err(|err| zip_error(err).into()),
                 names,
             )?;
         } else if !data_dirs.is_empty() {
@@ -189,7 +190,10 @@ impl Reference {
                                 .limits
                                 .max_resource_size
                                 .min(context.limits.max_archive_size);
-                            return context.read_file_limited(&path, to_usize(limit)).map(Some);
+                            return context
+                                .read_file_limited(&path, to_usize(limit))
+                                .map(Some)
+                                .map_err(Into::into);
                         }
                     }
                     Ok(None)
@@ -385,9 +389,7 @@ impl Reference {
 
     fn copy(&mut self, name: String, bytes: Vec<u8>, context: &Context) -> Result<()> {
         if self.parts.len() >= context.limits.max_archive_entries {
-            return Err(crate::writer::parse_err(
-                "DOCX archive entry limit exceeded.",
-            ));
+            return Err(crate::writer::parse_err("DOCX archive entry limit exceeded.").into());
         }
         self.used = self
             .used
@@ -531,6 +533,7 @@ fn checked_target(owner: &str, target: &str) -> Result<String> {
         .filter(|path| is_safe_media_path(path))
         .ok_or_else(|| {
             crate::writer::parse_err_fmt(format_args!("Invalid DOCX relationship target: {target}"))
+                .into()
         })
 }
 
@@ -572,6 +575,7 @@ fn parse_part_with(bytes: &[u8], name: &str, budget: &XmlBudget) -> Result<XmlDo
     budget.parse(source, XmlOptions::default()).map_err(|err| {
         err.native_refusal("DOCX reference")
             .unwrap_or_else(|| error(err.format_pandoc()))
+            .into()
     })
 }
 
@@ -723,9 +727,7 @@ impl Renderer<'_> {
             .saturating_add(media.len())
             > max_entries
         {
-            return Err(crate::writer::parse_err(
-                "DOCX archive entry limit exceeded.",
-            ));
+            return Err(crate::writer::parse_err("DOCX archive entry limit exceeded.").into());
         }
         let mut archive = ArchiveWriter::with_input_limit(total);
         let mut write = |name: &str, bytes: &[u8]| {

@@ -1,9 +1,10 @@
 use std::ops::Range;
 use weavon_core::shared::{IntoText, text_from};
 
+use crate::Result;
 use weavon_ast::{Attr, Block, Caption, Inline, ListAttributes, Text};
 use weavon_core::shared::stringify;
-use weavon_core::{Error, Result, TrackChanges};
+use weavon_core::{Error, TrackChanges};
 
 use super::formatting::{
     is_space, normalize_inline_list, push_normalized_inline, trim_para_edges_in_place,

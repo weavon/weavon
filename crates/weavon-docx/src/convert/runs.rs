@@ -2,8 +2,9 @@ use std::borrow::Cow;
 use std::ops::Range;
 use weavon_core::shared::{IntoText, text_from};
 
+use crate::Result;
 use weavon_ast::{Attr, Inline, MathType, Text};
-use weavon_core::{Error, Result, TrackChanges};
+use weavon_core::{Error, TrackChanges};
 
 use super::parts::{NoteKind, PartScope, choose_alternate_content};
 use super::{ChangeInfo, Converter, ParaExtra};
@@ -70,7 +71,8 @@ impl<'a, 'b> Converter<'a, 'b> {
                     self.context.limits.max_nesting_depth
                 )
                 .into_text(),
-            ));
+            )
+            .into());
         }
         if self.in_expanded_note_or_comment() {
             self.charge_expanded_node()?;

@@ -38,9 +38,11 @@ use std::time::Instant;
 use weavon_ast::{Attr, Block, Inline, Pandoc, Target, Text};
 use weavon_core::{
     CancelToken, Context, Error, Extension, Extensions, FormatId, LogMessage, ReferenceLocation,
-    Result, WrapOption, Writer, WriterOptions,
+    WrapOption, Writer, WriterOptions,
 };
 use weavon_layout::{Doc, Parts, Stream, blankline, cr, empty, hang, literal, nest, space};
+
+type Result<T> = std::result::Result<T, weavon_core::error::BoxError>;
 
 /// The syntax family of an output format.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -106,7 +108,7 @@ pub fn write_round_trip_markdown(
     doc: &Pandoc,
     options: &WriterOptions,
     context: &mut Context,
-) -> Result<Text> {
+) -> weavon_core::Result<Text> {
     let mut w = W::for_context(options, Variant::Markdown, context);
     w.round_trip = true;
     let mut out = Stream::new(line_width_for(options, Variant::Markdown));
@@ -124,7 +126,7 @@ fn write(
     options: &WriterOptions,
     context: &mut Context,
     variant: Variant,
-) -> Result<Text> {
+) -> weavon_core::Result<Text> {
     write_dialect(doc, options, context, variant, Dialect::Standard)
 }
 
@@ -136,7 +138,7 @@ pub(crate) fn write_dialect(
     context: &mut Context,
     variant: Variant,
     dialect: Dialect,
-) -> Result<Text> {
+) -> weavon_core::Result<Text> {
     let mut w = W::for_context(options, variant, context);
     w.dialect = dialect;
     let blocks = match doc.blocks.split_last() {
@@ -456,9 +458,9 @@ impl<'a> W<'a> {
 
     pub(crate) fn check_deadline(&self) -> Result<()> {
         if self.cancel.as_ref().is_some_and(CancelToken::is_cancelled) {
-            return Err(Error::Cancelled);
+            return Err(Error::Cancelled.into());
         }
-        Context::check_deadline_at(self.deadline)
+        Context::check_deadline_at(self.deadline).map_err(Into::into)
     }
 
     pub(crate) fn has(&self, extension: Extension) -> bool {
@@ -497,7 +499,7 @@ impl<'a> W<'a> {
     pub(crate) fn enter(&mut self) -> Result<()> {
         self.depth += 1;
         if self.depth > self.max_depth {
-            return Err(depth_error());
+            return Err(depth_error().into());
         }
         Ok(())
     }
@@ -507,7 +509,10 @@ impl<'a> W<'a> {
     }
 
     /// Converts the metadata with this writer, without the variables.
-    fn meta_context(&mut self, meta: &weavon_ast::Meta) -> Result<weavon_templates::Context> {
+    fn meta_context(
+        &mut self,
+        meta: &weavon_ast::Meta,
+    ) -> weavon_core::Result<weavon_templates::Context> {
         let max_depth = self.max_depth;
         let writer = std::cell::RefCell::new(&mut *self);
         weavon_core::shared::meta_context::meta_to_context(
@@ -521,8 +526,14 @@ impl<'a> W<'a> {
                     ReferenceLocation::EndOfSection => w.meta_blocks_end_of_section(blocks),
                     ReferenceLocation::EndOfDocument => w.block_list(blocks),
                 }
+                .map_err(Into::into)
             },
-            &mut |inlines| writer.borrow_mut().inline_list(inlines, false),
+            &mut |inlines| {
+                writer
+                    .borrow_mut()
+                    .inline_list(inlines, false)
+                    .map_err(Into::into)
+            },
         )
     }
 
