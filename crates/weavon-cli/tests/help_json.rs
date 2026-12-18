@@ -120,6 +120,20 @@ fn help_json_matches_the_screen_and_every_topic() -> Result {
     Ok(())
 }
 
+#[cfg(feature = "server")]
+#[test]
+fn native_server_help_uses_lf_in_each_form() -> Result {
+    let json = help(&["help", "server", "--json"])?;
+    let usage = json["commands"][0]["usage"].as_str().ok_or("usage")?;
+    assert!(!usage.contains('\r'));
+    for args in [["help", "server"], ["help", "serve"], ["server", "--help"]] {
+        let out = run(&args)?;
+        assert!(out.status.success(), "{args:?} {out:?}");
+        assert_eq!(String::from_utf8(out.stdout)?.trim_end_matches('\n'), usage);
+    }
+    Ok(())
+}
+
 #[test]
 fn exit_codes_match_the_json_table() -> Result {
     let root = help(&["--help", "--json"])?;
