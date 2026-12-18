@@ -104,14 +104,15 @@ struct Document<'a> {
 }
 
 pub(super) fn partial(sink: &mut Sink<'_>, bytes: &[u8]) {
-    if let Some(document) = Document::direct(sink, bytes) {
-        document.file_comments(sink);
-        sink.incomplete(&Site::default(), "The scan runs without its pdf-structure stage, so it did not read the parts that need that stage.".to_owned());
-    }
+    read::<false>(sink, bytes);
 }
 
 pub(crate) fn scan(sink: &mut Sink<'_>, bytes: &[u8]) {
-    let Some(document) = Document::load(sink, bytes) else {
+    read::<true>(sink, bytes);
+}
+
+fn read<const FULL: bool>(sink: &mut Sink<'_>, bytes: &[u8]) {
+    let Some(document) = Document::load::<FULL>(sink, bytes) else {
         return;
     };
     document.walk(sink);
@@ -123,11 +124,22 @@ pub(crate) fn scan(sink: &mut Sink<'_>, bytes: &[u8]) {
         return;
     }
     document.information(sink);
-    document.metadata(sink);
+    if FULL {
+        document.metadata(sink);
+    }
     document.fields(sink);
     document.file_comments(sink);
-    document.pages(sink);
-    document.older_text(sink);
+    if FULL {
+        document.pages(sink);
+    }
+    if FULL {
+        document.older_text(sink);
+    } else {
+        sink.incomplete(
+            &Site::default(),
+            "The PDF scan did not read all page content.".to_owned(),
+        );
+    }
 }
 
 impl<'a> Document<'a> {
@@ -227,14 +239,16 @@ impl<'a> Document<'a> {
         self.order.sort_unstable();
     }
 
-    fn load(sink: &mut Sink<'_>, bytes: &'a [u8]) -> Option<Self> {
+    fn load<const FULL: bool>(sink: &mut Sink<'_>, bytes: &'a [u8]) -> Option<Self> {
         let mut document = Self::direct(sink, bytes)?;
         for index in 0..document.revisions.len() {
             document.index_object(index);
         }
         document.order_objects();
         document.trailers();
-        document.object_streams(sink);
+        if FULL {
+            document.object_streams(sink);
+        }
         if document.too_deep {
             sink.incomplete(
                 &Site::default(),

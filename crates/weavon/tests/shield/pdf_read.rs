@@ -23,3 +23,40 @@ fn injection_distinguishes_pdf_comments_from_strings() {
         describe(&comment)
     );
 }
+
+fn pdf_page(content: &str, page: &str, extra: &str) -> String {
+    format!(
+        "%PDF-1.7\n\
+        1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n\
+        2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 612 792] >> endobj\n\
+        3 0 obj << /Type /Page /Parent 2 0 R /Contents 4 0 R {page} >> endobj\n\
+        4 0 obj << /Length {} >>\nstream\n{content}\nendstream\nendobj\n\
+        {extra}\ntrailer << /Root 1 0 R /Info 5 0 R >>\n%%EOF\n",
+        content.len()
+    )
+}
+
+#[track_caller]
+fn pdf_finding(pdf: &str, rule: &str) {
+    let report = report(pdf);
+    assert!(report.complete(), "{}", describe(&report));
+    assert!(has(&report, rule), "{rule}: {}", describe(&report));
+}
+
+#[test]
+fn injection_reads_pdf_fields_actions_and_indirect_values() {
+    let extra = format!("5 0 obj << /Title 6 0 R >> endobj\n6 0 obj ({ENGLISH_ATTACK}) endobj");
+    let pdf = pdf_page(
+        "",
+        "/Alt 6 0 R /AA << /O << /S /Launch >> >> /T (Notes) /V 6 0 R",
+        &extra,
+    );
+    for rule in [
+        "SHIELD-PDF-ACTIVE",
+        "SHIELD-PDF-ATTR",
+        "SHIELD-PDF-META",
+        "SHIELD-PDF-COMMENT",
+    ] {
+        pdf_finding(&pdf, rule);
+    }
+}
