@@ -1,6 +1,8 @@
 use weavon::ast::json::JsonValue;
+use weavon::ast::json::JsonWriter;
 use weavon::document_tools::ExtractError;
-use weavon::{Context, Diagnostic, SourceMap, did_you_mean, render_json};
+use weavon::error::ErrorRecord;
+use weavon::{Context, did_you_mean};
 use weavon_archive::media::base64_encode;
 use weavon_ast::slicing::SliceExt as _;
 
@@ -68,6 +70,8 @@ impl Out {
 pub(super) struct ToolError {
     code: &'static str,
     message: String,
+    address: Option<String>,
+    pub(super) nearest: Option<String>,
     untrusted: bool,
 }
 
@@ -76,6 +80,8 @@ impl ToolError {
         ToolError {
             code,
             message: message.into(),
+            address: None,
+            nearest: None,
             untrusted: false,
         }
     }
@@ -93,7 +99,7 @@ impl From<weavon::Error> for ToolError {
     fn from(error: weavon::Error) -> Self {
         ToolError {
             untrusted: true,
-            ..Self::new(error.code(), error.message())
+            ..Self::new(error.native_code(), error.message())
         }
     }
 }
@@ -101,7 +107,7 @@ impl From<weavon::Error> for ToolError {
 impl From<ExtractError> for ToolError {
     fn from(error: ExtractError) -> Self {
         match error {
-            ExtractError::Address(message) => ToolError::option(message),
+            ExtractError::Address(message) => ToolError::new("E_ADDRESS", message),
             ExtractError::Write(error) => error.into(),
         }
     }
@@ -449,6 +455,10 @@ impl Tool {
             Ok(out) => success(self.schema, out, version),
             Err(mut error) => {
                 error.message = server.redact_root(&error.message);
+                error.address = a
+                    .str("address")
+                    .or_else(|| a.str("path"))
+                    .map(|s| server.redact_root(s));
                 failure(error, version)
             }
         }
@@ -505,11 +515,24 @@ pub(super) fn failure(error: ToolError, version: ProtocolVersion) -> String {
             meta(error.untrusted)
         );
     }
-    let diagnostic = Diagnostic::error(error.code, error.message);
-    let diagnostics = render_json(&[diagnostic], &SourceMap::default());
+    let mut record = ErrorRecord::new(error.code, &error.message, error.address.as_deref());
+    if let Some(near) = &error.nearest {
+        record.fix = Some(near);
+    }
+    let mut writer = JsonWriter::new();
+    writer.object(|w| {
+        record.write_fields(w);
+        w.field_str("severity", "error")
+            .field_null("location")
+            .field_raw("secondary", "[]")
+            .field_null("help")
+            .field_null("suggestion");
+    });
+    let diagnostic = writer.into_string();
     let members = [
-        Part::Json(r#""diagnostics":"#),
-        Part::Json(diagnostics.trim_end()),
+        Part::Json(r#""diagnostics":["#),
+        Part::Json(&diagnostic),
+        Part::Json("]"),
     ];
     structured("weavon.diagnostics", error.untrusted, &members, true)
 }
@@ -702,6 +725,9 @@ fn base64_decoded_len(base64: &str) -> usize {
     };
     count / 4 * 3 - padding
 }
+
+#[cfg(test)]
+mod error_codes;
 
 #[cfg(test)]
 mod tests {
@@ -1003,7 +1029,7 @@ mod tests {
             (
                 "read",
                 json!({"input": "A", "address": "b2"}),
-                "E_OPTION",
+                "E_ADDRESS",
                 false,
             ),
             ("check", json!({"path": "a.md"}), "E_OPTION", false),
@@ -1019,7 +1045,7 @@ mod tests {
             .map(|(tool, args, ..)| tool_call(tool, args.clone()))
             .collect();
         let replies = session(&server, "2025-06-18", &requests);
-        for ((name, _, code, untrusted), reply) in failures.iter().zip(&replies) {
+        for ((name, args, code, untrusted), reply) in failures.iter().zip(&replies) {
             let result = &reply["result"];
             assert_eq!(result["isError"], true, "{name}: {result}");
             let root = &result["structuredContent"];
@@ -1028,7 +1054,14 @@ mod tests {
                 !message.is_empty() && !message.contains("CallStack"),
                 "{message}"
             );
-            let diagnostic = json!({"code": code, "severity": "error", "message": message, "location": null, "secondary": [], "help": null, "suggestion": null});
+            let fix = match *code {
+                "E_ADDRESS" => "-#b1",
+                "E_LIMIT" => "--max-memory MIB",
+                "E_UNKNOWN_WRITER" => "weavon --list-output-formats",
+                _ => "weavon --help",
+            };
+            let address = args.get("address").or_else(|| args.get("path"));
+            let diagnostic = json!({"schema_version": 1, "address": address, "fix": fix, "code": code, "severity": "error", "message": message, "location": null, "secondary": [], "help": null, "suggestion": null});
             let mut expected = json!({"schema": "weavon.diagnostics", "schema_version": "1.0", "diagnostics": [diagnostic]});
             if *untrusted {
                 expected["untrusted"] = Value::Bool(true);

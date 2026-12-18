@@ -22,6 +22,7 @@ pub(super) fn run_conversion_batch_inner(
     clean_output: bool,
     force: bool,
 ) -> CliResult<i32> {
+    let json = settings.native.json;
     refuse_single_output_options(&settings)?;
     let started = Instant::now();
     let output_dir = settings.native.output_dir.clone().unwrap_or_default();
@@ -139,7 +140,7 @@ pub(super) fn run_conversion_batch_inner(
                 stop_for_test("WEAVON_TEST_STOP_BEFORE_HASH_LINE");
                 journal.written(planned_outputs.at(index), Some(Path::new(&job.input)));
             }
-            if done.error.is_some() && !settings.native.keep_going {
+            if done.error.is_some() && !settings.native.keep_going && !json.enabled() {
                 stop.store(true, Ordering::Relaxed);
             }
             if let Some(progress) = &progress {
@@ -154,6 +155,7 @@ pub(super) fn run_conversion_batch_inner(
     drop(progress);
     let mut converted = 0;
     let mut failed = 0;
+    let mut errors = Vec::new();
     let mut entries = Vec::new();
     let mut written_outputs = Vec::new();
     for ((job, slot), planned_out) in jobs.iter().zip(results).zip(&planned_outputs) {
@@ -167,7 +169,7 @@ pub(super) fn run_conversion_batch_inner(
                 error: Some(error), ..
             }) => {
                 failed += 1;
-                note(&weavon_data::concat3(&(job.input), ": ", error.trim_end()));
+                report_file_error(json, &job.input, &error, &mut errors);
             }
             None => {}
         }
@@ -187,23 +189,38 @@ pub(super) fn run_conversion_batch_inner(
     }
     stop_for_test("WEAVON_TEST_STOP_BEFORE_RECORD");
     record.finish();
-    if let Some(summary) = optimizer.as_deref().and_then(|o| o.stats().summary_line()) {
-        note(&summary);
-    }
     let elapsed_ms = started.elapsed().as_millis();
-    note_summary(converted, failed, jobs.len(), "files", |counts| {
-        weavon::ast::join_text!("Converted ", counts, " in ", elapsed_ms, " ms")
-    });
+    if !json.enabled() {
+        if let Some(summary) = optimizer.as_deref().and_then(|o| o.stats().summary_line()) {
+            note(&summary);
+        }
+        note_summary(converted, failed, jobs.len(), "files", |counts| {
+            weavon::ast::join_text!("Converted ", counts, " in ", elapsed_ms, " ms")
+        });
+    }
     report_cache_and_summary(
-        settings.verbosity == Verbosity::Info,
-        settings.native.diagnostics == Some(DiagnosticFormat::Json),
+        settings.verbosity == Verbosity::Info && !json.enabled(),
+        json == crate::JsonMode::Output
+            || settings.native.diagnostics == Some(DiagnosticFormat::Json),
         "batch",
-        (converted, jobs.len(), failed),
+        (converted, jobs.len(), failed, &errors),
         elapsed_ms,
         &output_dir,
         persistent_cache.as_deref(),
     )?;
     Ok(i32::from(failed > 0 || converted < jobs.len()))
+}
+
+fn report_file_error(json: crate::JsonMode, input: &str, error: &Error, errors: &mut Vec<String>) {
+    if json.enabled() {
+        errors.push(crate::report::failure(error, Some(input)));
+    } else {
+        note(&weavon_data::concat3(
+            input,
+            ": ",
+            error.to_string().trim_end(),
+        ));
+    }
 }
 
 /// Refuses the options that need one output file. The workers run at the
@@ -412,7 +429,7 @@ fn convert_one(
         });
     if let Err(error) = converted {
         return Done {
-            error: Some(error.to_string()),
+            error: Some(error),
             llms: None,
         };
     }
@@ -421,7 +438,7 @@ fn convert_one(
             Ok(entry) => Some(entry),
             Err(error) => {
                 return Done {
-                    error: Some(error.to_string()),
+                    error: Some(error.into()),
                     llms: None,
                 };
             }

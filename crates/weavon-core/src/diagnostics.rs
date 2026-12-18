@@ -572,7 +572,8 @@ fn json_location(range: &SourceRange) -> Json {
 /// keys `file`, `start_line`, `start_col`, `end_line` and `end_col`. Lines and
 /// columns start at 1, and columns count characters. A missing location, help
 /// or suggestion is `null`. Each element of `secondary` has a `location` and
-/// a `label`.
+/// a `label`. An error with an `E_` code also has `schema_version`, `address`
+/// and `fix`.
 pub fn render_json(diagnostics: &[Diagnostic], sources: &SourceMap) -> String {
     let items = diagnostics
         .iter()
@@ -618,15 +619,30 @@ fn diagnostic_json(
     secondary: Vec<Json>,
     suggestion: Option<&str>,
 ) -> Json {
-    let location = diagnostic
+    let range = diagnostic
         .primary
-        .and_then(|span| sources.lookup_range(span))
-        .map_or(Json::Null, |range| json_location(&range));
+        .and_then(|span| sources.lookup_range(span));
+    let location = range.as_ref().map_or(Json::Null, json_location);
     let mut fields = vec![
         ("code", Json::string(&diagnostic.code)),
         ("severity", Json::string(diagnostic.severity.as_str())),
         ("message", Json::string(&diagnostic.message)),
     ];
+    if diagnostic.severity == Severity::Error
+        && diagnostic.code.starts_with("E_")
+        && after_message.is_empty()
+    {
+        let record = crate::error::ErrorRecord::new(
+            &diagnostic.code,
+            &diagnostic.message,
+            range.as_ref().map(|r| r.file_name.as_str()),
+        );
+        fields.extend([
+            ("schema_version", Json::Number(1)),
+            ("address", Json::optional(record.address)),
+            ("fix", Json::optional(record.fix)),
+        ]);
+    }
     fields.extend(after_message);
     fields.extend([
         ("location", location),

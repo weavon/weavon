@@ -164,7 +164,7 @@ struct Job {
 
 /// The result of one file.
 struct Done {
-    error: Option<String>,
+    error: Option<Error>,
     llms: Option<LlmsEntry>,
 }
 
@@ -178,9 +178,11 @@ struct TargetPlan {
 }
 
 #[inline(never)]
-pub(super) fn run(arguments: &[String]) -> Result<i32> {
+pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
     let _pool = crate::lua::enable_thread_pool();
-    let cli = scan_build_args(arguments)?;
+    let mut cli = scan_build_args(arguments)?;
+    cli.json = json;
+    cli.json_summary |= json == crate::JsonMode::Output;
     let loaded = load_raw_book_config(&cli, &mut weavon::NativeHost)?;
     let wants_target = !cli.targets.is_empty();
     if wants_target {
@@ -245,6 +247,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     match crate::native_settings("weavon", &forwarded_args, project, &mut weavon::NativeHost)? {
         crate::NativeRun::Exit(code) => Ok(code),
         crate::NativeRun::Convert(mut settings, positional) => {
+            settings.native.json = json;
             if settings.native.output_dir.is_none() {
                 settings.native.output_dir = Some("dist".to_owned());
             }
@@ -463,8 +466,8 @@ fn run_multi_target_book(
 
     let next = AtomicUsize::new(0);
     let stop = AtomicBool::new(false);
-    let keep_going = cli.keep_going || config.keep_going.unwrap_or(false);
-    let results: Vec<Mutex<Option<std::result::Result<String, String>>>> =
+    let keep_going = cli.json.enabled() || cli.keep_going || config.keep_going.unwrap_or(false);
+    let results: Vec<Mutex<Option<CliResult<String>>>> =
         plans.iter().map(|_| Mutex::new(None)).collect();
     let progress = book_progress_status(cli, plans.len())
         .and_then(|status| crate::terminal::Progress::start(crate::terminal::Kind::Steps, status));
@@ -502,8 +505,7 @@ fn run_multi_target_book(
                 &book_media,
                 &emitted_asset_urls,
                 persistent_cache.as_deref(),
-            )
-            .map_err(|err| err.to_string());
+            );
             if outcome.is_ok() {
                 journal.written(&plan.output_path, None);
                 if let Some(search_path) = &plan.search_path {
@@ -525,7 +527,9 @@ fn run_multi_target_book(
     run_workers(threads, &worker);
     drop(progress);
 
-    let (built, failed, written_book_outputs) = tally_book_targets(&plans, results);
+    let mut errors = Vec::new();
+    let (built, failed, written_book_outputs) =
+        tally_book_targets(&plans, results, cli.json, &mut errors);
     if built > 0 {
         mark_weavon_output_dir(&approved_output_root, Some(&canonical_project_root));
     }
@@ -533,18 +537,20 @@ fn run_multi_target_book(
         record.record_written(path, None);
     }
     record.finish();
-    if let Some(summary) = asset_summary {
-        note(&summary);
-    }
     let elapsed_ms = started.elapsed().as_millis();
-    note_summary(built, failed, plans.len(), "targets", |counts| {
-        format!("Built {counts} into {output_dir} in {elapsed_ms} ms")
-    });
+    if !cli.json.enabled() {
+        if let Some(summary) = asset_summary {
+            note(&summary);
+        }
+        note_summary(built, failed, plans.len(), "targets", |counts| {
+            format!("Built {counts} into {output_dir} in {elapsed_ms} ms")
+        });
+    }
     report_cache_and_summary(
-        cli.verbose,
+        cli.verbose && !cli.json.enabled(),
         cli.json_summary,
         "book",
-        (built, plans.len(), failed),
+        (built, plans.len(), failed, &errors),
         elapsed_ms,
         &output_dir,
         persistent_cache.as_deref(),
@@ -654,7 +660,9 @@ fn optimize_book_assets(
 /// failure, and gives the outputs that the targets wrote.
 fn tally_book_targets(
     plans: &[TargetPlan],
-    results: Vec<Mutex<Option<std::result::Result<String, String>>>>,
+    results: Vec<Mutex<Option<CliResult<String>>>>,
+    json: crate::JsonMode,
+    errors: &mut Vec<String>,
 ) -> (usize, usize, Vec<PathBuf>) {
     let mut built = 0usize;
     let mut failed = 0usize;
@@ -672,12 +680,19 @@ fn tally_book_targets(
             }
             Some(Err(err)) => {
                 failed += 1;
-                note(&weavon::ast::join_text!(
-                    "target ",
-                    plan.target.format,
-                    ": ",
-                    err.trim_end()
-                ));
+                if json.enabled() {
+                    errors.push(crate::report::failure(
+                        &err,
+                        Some(&plan.output_path.to_string_lossy()),
+                    ));
+                } else {
+                    note(&weavon::ast::join_text!(
+                        "target ",
+                        plan.target.format,
+                        ": ",
+                        err.to_string().trim_end()
+                    ));
+                }
             }
             None => {}
         }
@@ -696,7 +711,7 @@ fn steps_status(verb: &str, total: usize, noun: &str) -> crate::terminal::Status
 }
 
 fn book_progress_status(cli: &BookCli, targets: usize) -> Option<crate::terminal::Status> {
-    (!cli.json_summary).then(|| steps_status("Building", targets, "target"))
+    (!cli.json_summary && !cli.json.enabled()).then(|| steps_status("Building", targets, "target"))
 }
 
 /// Writes the statistics of the persistent cache when `verbose`, and the
@@ -705,7 +720,7 @@ fn report_cache_and_summary(
     verbose: bool,
     json_summary: bool,
     mode: &str,
-    (succeeded, total, failed): (usize, usize, usize),
+    (succeeded, total, failed, errors): (usize, usize, usize, &[String]),
     elapsed_ms: u128,
     output_dir: &str,
     persistent_cache: Option<&PersistentCache>,
@@ -713,30 +728,9 @@ fn report_cache_and_summary(
     if verbose && let Some(pc) = persistent_cache {
         note(&pc.stats().summary_line());
     }
-    if json_summary {
-        let json = build_summary_json(
-            mode,
-            succeeded,
-            total,
-            failed,
-            elapsed_ms,
-            output_dir,
-            persistent_cache,
-        );
-        crate::write_stdout(weavon_data::concat2(&json, "\n").as_bytes())?;
+    if !json_summary {
+        return Ok(());
     }
-    Ok(())
-}
-
-fn build_summary_json(
-    mode: &str,
-    succeeded: usize,
-    total: usize,
-    failed: usize,
-    elapsed_ms: u128,
-    output_dir: &str,
-    persistent_cache: Option<&PersistentCache>,
-) -> String {
     let mut writer = JsonWriter::new();
     writer.object(|w| {
         w.field_str("mode", mode)
@@ -746,12 +740,23 @@ fn build_summary_json(
             .field_u64("elapsed_ms", u64::try_from(elapsed_ms).unwrap_or(u64::MAX))
             .field_str("output_dir", output_dir)
             .field_bool("cache_enabled", persistent_cache.is_some());
+        if !errors.is_empty() {
+            crate::report::partial(w);
+            w.field("errors", |w| {
+                w.array(|w| {
+                    for error in errors {
+                        w.item_raw(error);
+                    }
+                });
+            });
+        }
         if let Some(pc) = persistent_cache {
             let stats = pc.stats();
             w.field("cache", |w| stats.write_json(w));
         }
     });
-    writer.into_string()
+    crate::write_stdout(weavon_data::concat2(&writer.into_string(), "\n").as_bytes())?;
+    Ok(())
 }
 
 fn is_html_target(format: &str) -> bool {
@@ -1292,7 +1297,7 @@ mod tests {
             .iter()
             .map(|s| (*s).to_owned())
             .collect();
-        let err = run(&bad_args).unwrap_err();
+        let err = run(&bad_args, crate::JsonMode::Off).unwrap_err();
         assert!(
             err.to_string().contains("--to"),
             "expected error naming --to, got: {err}"
@@ -1303,7 +1308,7 @@ mod tests {
             .iter()
             .map(|s| (*s).to_owned())
             .collect();
-        let err = run(&unknown_short).unwrap_err();
+        let err = run(&unknown_short, crate::JsonMode::Off).unwrap_err();
         assert!(
             err.to_string().contains("-z"),
             "expected error naming -z, got: {err}"
@@ -1676,7 +1681,7 @@ mod tests {
             "--no-cache".into(),
         ]
         .into();
-        assert_eq!(run(&args_clean).unwrap(), 0);
+        assert_eq!(run(&args_clean, crate::JsonMode::Off).unwrap(), 0);
         assert_eq!(
             std::fs::read_to_string(out_clean.join("page.html"))
                 .unwrap()
@@ -1693,7 +1698,7 @@ mod tests {
             "--no-cache".into(),
         ]
         .into();
-        assert_eq!(run(&args_markup).unwrap(), 0);
+        assert_eq!(run(&args_markup, crate::JsonMode::Off).unwrap(), 0);
         assert_eq!(
             std::fs::read_to_string(out_markup.join("page.html"))
                 .unwrap()
@@ -1709,7 +1714,7 @@ mod tests {
             "--no-cache".into(),
         ]
         .into();
-        assert_eq!(run(&args_first).unwrap(), 0);
+        assert_eq!(run(&args_first, crate::JsonMode::Off).unwrap(), 0);
         let args_clean_out: Vec<String> = [
             docs.to_string_lossy().into_owned(),
             "--output-dir".into(),
@@ -1718,7 +1723,7 @@ mod tests {
             "--no-cache".into(),
         ]
         .into();
-        assert_eq!(run(&args_clean_out).unwrap(), 0);
+        assert_eq!(run(&args_clean_out, crate::JsonMode::Off).unwrap(), 0);
         let html = std::fs::read_to_string(out_delete.join("page.html")).unwrap();
         assert!(html.contains("class=\"myclass\""), "{html}");
 
