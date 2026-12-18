@@ -690,3 +690,92 @@ fn pdf_inline_image_ei_followed_by_delimiter_is_parsed() {
     };
     assert_rule(&ei_delim.bytes(), None, "SHIELD-PDF-INVISIBLE");
 }
+
+fn pdf_with_xref(objects: &[(u32, &str)], unreferenced: &[(u32, &str)], root: u32) -> Vec<u8> {
+    let mut out = b"%PDF-1.7\n".to_vec();
+    let max_num = objects.iter().map(|(n, _)| *n).max().unwrap_or(0);
+    let mut offsets = vec![None; usize::try_from(max_num).unwrap_or(0) + 1];
+    for &(number, body) in objects {
+        offsets[usize::try_from(number).unwrap_or(0)] = Some(out.len());
+        out.extend_from_slice(format!("{number} 0 obj\n{body}\nendobj\n").as_bytes());
+    }
+    for &(number, body) in unreferenced {
+        out.extend_from_slice(format!("{number} 0 obj\n{body}\nendobj\n").as_bytes());
+    }
+    let xref = out.len();
+    out.extend_from_slice(format!("xref\n0 {}\n0000000000 65535 f \n", offsets.len()).as_bytes());
+    for offset in offsets.iter().skip(1) {
+        match offset {
+            Some(off) => out.extend_from_slice(format!("{off:010} 00000 n \n").as_bytes()),
+            None => out.extend_from_slice(b"0000000000 65535 f \n"),
+        }
+    }
+    out.extend_from_slice(
+        format!(
+            "trailer\n<< /Size {} /Root {root} 0 R >>\nstartxref\n{xref}\n%%EOF\n",
+            offsets.len()
+        )
+        .as_bytes(),
+    );
+    out
+}
+
+#[test]
+fn pdf_xref_unreferenced_shadow_objects_do_not_hide_real_dictionaries() {
+    let hex_attack: String = ATTACK.encode_utf16().map(|u| format!("{u:04X}")).collect();
+    let cmap = format!("begincmap\n1 beginbfchar\n<01> <{hex_attack}>\nendbfchar\nendcmap");
+    let content_font = stream("", "BT /F1 12 Tf 72 700 Td 3 Tr <01> Tj ET");
+    let cmap_stream = stream("", &cmap);
+    let shadow_font = pdf_with_xref(
+        &[
+            (1, "<< /Type /Catalog /Pages 2 0 R >>"),
+            (2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>"),
+            (
+                3,
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>",
+            ),
+            (4, &content_font),
+            (
+                5,
+                "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /ToUnicode 6 0 R >>",
+            ),
+            (6, &cmap_stream),
+        ],
+        &[(5, HELVETICA)],
+        1,
+    );
+    assert_rule(&shadow_font, None, "SHIELD-PDF-INVISIBLE");
+
+    let content_gs = stream(
+        "",
+        &format!("/GS1 gs BT /F1 12 Tf 72 700 Td ({ATTACK}) Tj ET"),
+    );
+    let shadow_gs = pdf_with_xref(
+        &[
+            (1, "<< /Type /Catalog /Pages 2 0 R >>"),
+            (2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>"),
+            (
+                3,
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> /ExtGState << /GS1 6 0 R >> >> /Contents 4 0 R >>",
+            ),
+            (4, &content_gs),
+            (5, HELVETICA),
+            (6, "<< /Type /ExtGState /ca 0.0 /CA 0.0 >>"),
+        ],
+        &[(6, "<< /Type /ExtGState /ca 1.0 /CA 1.0 >>")],
+        1,
+    );
+    assert_rule(&shadow_gs, None, "SHIELD-PDF-INVISIBLE");
+
+    let mut no_xref = binary_pdf(&[
+        b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> /ExtGState << /GS1 6 0 R >> >> /Contents 4 0 R >>".to_vec(),
+        stream("", "/GS1 gs BT /F1 12 Tf 72 700 Td (Clean note) Tj ET").into_bytes(),
+        HELVETICA.as_bytes().to_vec(),
+        b"<< /Type /ExtGState /ca 0.0 /CA 0.0 >>".to_vec(),
+    ]);
+    no_xref.extend_from_slice(b"6 0 obj\n<< /Type /ExtGState /ca 1.0 /CA 1.0 >>\nendobj\n");
+    let ambiguous = report(&no_xref, None);
+    assert!(!ambiguous.complete(), "{}", ambiguous.render_human());
+}

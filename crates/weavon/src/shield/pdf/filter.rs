@@ -42,6 +42,71 @@ pub(super) fn decode(name: &str, data: &[u8], limit: u64) -> Result<Vec<u8>, Fil
     Ok(out.bytes)
 }
 
+/// Reverses PNG row predictors (10..=15) for 8-bit samples (ISO 32000-1, clause 7.4.4.4).
+pub(super) fn unpredict_png(
+    data: &[u8],
+    stride: usize,
+    limit: u64,
+) -> Result<Vec<u8>, FilterError> {
+    if stride == 0 {
+        return Err(FilterError::Corrupt("Predictor"));
+    }
+    let row_bytes = stride
+        .checked_add(1)
+        .ok_or(FilterError::Corrupt("Predictor"))?;
+    if !data.len().is_multiple_of(row_bytes) {
+        return Err(FilterError::Corrupt("Predictor"));
+    }
+    let rows = data.len() / row_bytes;
+    let total = rows.checked_mul(stride).ok_or(FilterError::TooLarge)?;
+    if u64::try_from(total).unwrap_or(u64::MAX) > limit {
+        return Err(FilterError::TooLarge);
+    }
+    let mut out = vec![0u8; total];
+    for row in 0..rows {
+        let src = &data[row * row_bytes..(row + 1) * row_bytes];
+        let filter = src[0];
+        let dst_start = row * stride;
+        for col in 0..stride {
+            let raw = src[1 + col];
+            let left = if col > 0 { out[dst_start + col - 1] } else { 0 };
+            let up = if row > 0 {
+                out[dst_start - stride + col]
+            } else {
+                0
+            };
+            let up_left = if row > 0 && col > 0 {
+                out[dst_start - stride + col - 1]
+            } else {
+                0
+            };
+            let pred = match filter {
+                0 => 0,
+                1 => left,
+                2 => up,
+                3 => ((u16::from(left) + u16::from(up)) / 2) as u8,
+                4 => paeth(left, up, up_left),
+                _ => return Err(FilterError::Corrupt("Predictor")),
+            };
+            out[dst_start + col] = raw.wrapping_add(pred);
+        }
+    }
+    Ok(out)
+}
+
+fn paeth(a: u8, b: u8, c: u8) -> u8 {
+    let (ia, ib, ic) = (i32::from(a), i32::from(b), i32::from(c));
+    let p = ia + ib - ic;
+    let (pa, pb, pc) = ((p - ia).abs(), (p - ib).abs(), (p - ic).abs());
+    if pa <= pb && pa <= pc {
+        a
+    } else if pb <= pc {
+        b
+    } else {
+        c
+    }
+}
+
 /// The decoded bytes of a filter.
 struct Output {
     bytes: Vec<u8>,

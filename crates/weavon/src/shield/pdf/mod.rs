@@ -7,6 +7,7 @@ mod lex;
 mod space;
 mod state;
 mod xmp;
+mod xref;
 
 use crate::shield::tables::Message;
 use std::cell::{Cell, RefCell};
@@ -91,6 +92,7 @@ impl Outside<'_> {
 struct Revision {
     number: u32,
     offset: usize,
+    source_stm: Option<u32>,
     object: Object,
 }
 
@@ -197,6 +199,7 @@ impl<'a> Document<'a> {
             document.revisions.push(Revision {
                 number,
                 offset: start,
+                source_stm: None,
                 object,
             });
             at = end;
@@ -232,6 +235,7 @@ impl<'a> Document<'a> {
         document.fix_indirect_lengths();
         document.read_trailers();
         document.object_streams(sink);
+        xref::apply(&mut document, sink);
         document.layers = layers::Layers::read(&document);
         if document.too_deep {
             sink.incomplete(&Site::default(), Message::ObjectDepth.text().to_owned());
@@ -326,15 +330,16 @@ impl<'a> Document<'a> {
         for i in 0..self.order.len() {
             let index = self.order.at(i).1;
             let Revision {
-                number,
+                number: stm_number,
                 offset: position,
                 ref object,
+                ..
             } = *self.revisions.at(index);
             let Some(dict) = object.dict() else { continue };
             if get(dict, "Type").and_then(Object::name) != Some("ObjStm") {
                 continue;
             }
-            let site = object_site(number);
+            let site = object_site(stm_number);
             let Some(data) = self.stream_data(sink, object, &site) else {
                 continue;
             };
@@ -371,6 +376,7 @@ impl<'a> Document<'a> {
                     self.revisions.push(Revision {
                         number: inner,
                         offset: position,
+                        source_stm: Some(stm_number),
                         object,
                     });
                     self.index_object(self.revisions.len() - 1);
@@ -418,15 +424,24 @@ impl<'a> Document<'a> {
             Some(name @ Object::Name(_)) => std::slice::from_ref(name),
             _ => &[],
         };
-        let predictor = self
+        let parms = self
             .value(dict, "DecodeParms")
             .and_then(|parameters| match parameters {
                 Object::Array(items) => items.iter().find_map(|item| self.resolve(item).dict()),
                 other => other.dict(),
-            })
-            .and_then(|parameters| self.value(parameters, "Predictor").and_then(Object::number))
-            .is_some_and(|predictor| predictor > 1.0);
-        if predictor {
+            });
+        let parameter = |key, default| {
+            parms
+                .and_then(|d| self.value(d, key))
+                .and_then(Object::number)
+                .and_then(lex::whole)
+                .unwrap_or(default)
+        };
+        let predictor = parameter("Predictor", 1);
+        let png_stride = ((10..=15).contains(&predictor) && parameter("BitsPerComponent", 8) == 8)
+            .then(|| parameter("Columns", 1).saturating_mul(parameter("Colors", 1)))
+            .filter(|&stride| stride > 0);
+        if predictor > 1 && png_stride.is_none() {
             sink.incomplete(site, Message::Predictor.text().to_owned());
             return None;
         }
@@ -441,6 +456,18 @@ impl<'a> Document<'a> {
                             error,
                             "."
                         ),
+                    );
+                    return None;
+                }
+            }
+        }
+        if let Some(stride) = png_stride {
+            match filter::unpredict_png(&data, stride, self.max_stream) {
+                Ok(decoded) => data = decoded,
+                Err(error) => {
+                    sink.incomplete(
+                        site,
+                        format!("The scan could not decode the stream, because {error}."),
                     );
                     return None;
                 }
@@ -566,13 +593,27 @@ impl<'a> Document<'a> {
     }
 
     fn information(&self, sink: &mut Sink<'_>) {
-        let Some(info) = self.resolve_dict(self.trailer("Info")) else {
+        let site = Site::part("Info");
+        let Some(info_ref) = self.trailer("Info") else {
             return;
         };
-        let site = Site::part("Info");
-        for (_, value) in info {
-            if let Object::String(bytes) = self.resolve(value) {
-                check(sink, rules::PDF_META, &site, &text_string(bytes));
+        let mut scan_dict = |dict: &Dict| {
+            for (_, value) in dict {
+                if let Object::String(bytes) = self.resolve(value) {
+                    check(sink, rules::PDF_META, &site, &text_string(bytes));
+                }
+            }
+        };
+        if let Some(info) = self.resolve_dict(Some(info_ref)) {
+            scan_dict(info);
+        }
+        if let Object::Ref(number) = info_ref {
+            for &index in &self.older {
+                if self.revisions.at(index).number == *number
+                    && let Some(dict) = self.revisions.at(index).object.dict()
+                {
+                    scan_dict(dict);
+                }
             }
         }
     }
