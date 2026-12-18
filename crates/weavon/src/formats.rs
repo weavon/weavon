@@ -7,7 +7,9 @@ use std::sync::Arc;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::text_from;
 
-use weavon_ast::{Pandoc, Text};
+use weavon_ast::Pandoc;
+#[cfg(feature = "format-markdown")]
+use weavon_ast::Text;
 #[cfg(feature = "format-markdown")]
 use weavon_core::TemplateWriter;
 use weavon_core::{

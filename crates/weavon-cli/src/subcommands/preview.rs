@@ -1,6 +1,7 @@
 //! `weavon preview`: the live preview server.
 
 use weavon::Result;
+#[cfg(feature = "server")]
 use weavon::ast::slicing::SliceExt as _;
 
 /// The `--format` value of `preview` and `lsp`.

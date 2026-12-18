@@ -1,8 +1,8 @@
 //! `weavon lsp`: the Language Server Protocol server.
 
 use weavon::Result;
-use weavon::ast::slicing::CopyExt as _;
-use weavon::ast::slicing::SliceExt as _;
+#[cfg(feature = "server")]
+use weavon::ast::slicing::{CopyExt as _, SliceExt as _};
 
 #[cfg(not(feature = "server"))]
 #[inline(never)]
