@@ -3,10 +3,10 @@ use std::collections::HashMap;
 use weavon_archive::xml::{XmlBudget, XmlElement, XmlLimits, XmlNode, XmlOptions};
 use weavon_archive::zip::{Archive, ArchiveLimits};
 
-use crate::shield::markup::{self, Words, check_url};
+use crate::shield::markup::{self, TextKind, Words, check_url};
 use crate::shield::rules::{self, Rule};
 use crate::shield::unicode::has_text;
-use crate::shield::{ShieldSeverity, Sink, Site, decode_lossy};
+use crate::shield::{ShieldSeverity, Sink, Site, decode_lossy, is_binary};
 
 use super::{docx, epub, odf, pptx, xlsx};
 
@@ -79,6 +79,7 @@ impl<'a> Package<'a> {
 
     pub(super) fn xml(&mut self, sink: &mut Sink<'_>, name: &str) -> Option<XmlElement> {
         let text = self.text(sink, name)?;
+        scan_xml_comments(sink, name, &text);
         let budget = XmlBudget::new(XmlLimits::from_limits(&sink.options.limits));
         match budget.parse(text.trim_start_matches('\u{FEFF}'), XmlOptions::default()) {
             Ok(doc) => Some(doc.root),
@@ -310,6 +311,25 @@ pub(crate) fn scan(sink: &mut Sink<'_>, bytes: &[u8]) {
         .into_iter()
         .map(str::to_owned)
         .collect();
+    if names.len() < archive.len() {
+        sink.incomplete(
+            &Site::default(),
+            "The ZIP package has entries with non-UTF-8 names, so the scan could not read them."
+                .to_owned(),
+        );
+    }
+    if let Some(comment) = zip_eocd_comment(bytes) {
+        let site = Site::part("zip comment");
+        if is_binary(comment) {
+            sink.incomplete(
+                &site,
+                "The ZIP package has a binary comment that the scan cannot read.".to_owned(),
+            );
+        } else {
+            let text = decode_lossy(comment);
+            report(sink, Some(rules::OFFICE_COMMENT), &site, &text);
+        }
+    }
     let mut by_key = HashMap::with_capacity(names.len());
     for (index, name) in names.iter().enumerate() {
         if by_key.insert(name.to_ascii_lowercase(), index).is_some() {
@@ -336,7 +356,9 @@ pub(crate) fn scan(sink: &mut Sink<'_>, bytes: &[u8]) {
         known = true;
         odf::scan(sink, &mut package);
     }
-    if !known {
+    if known {
+        scan_unlisted_parts(sink, &mut package);
+    } else {
         other(sink, &mut package);
     }
 }
@@ -496,7 +518,8 @@ fn properties(sink: &mut Sink<'_>, package: &mut Package<'_>) {
                     .to_owned(),
             );
         } else if lower.ends_with(".rels") {
-            for relationship in package.relationship_part(sink, name, "") {
+            let folder = name.rsplit_once("/_rels/").map_or("", |(prefix, _)| prefix);
+            for relationship in package.relationship_part(sink, name, folder) {
                 if relationship.external {
                     let loads = relationship.kind.ends_with("/image")
                         || relationship.kind.ends_with("/frame");
@@ -507,6 +530,38 @@ fn properties(sink: &mut Sink<'_>, package: &mut Package<'_>) {
                         "target of a package relationship",
                         loads,
                     );
+                } else {
+                    let rel_kind = relationship
+                        .kind
+                        .rsplit_once('/')
+                        .map_or(relationship.kind.as_str(), |(_, last)| last)
+                        .to_ascii_lowercase();
+                    match rel_kind.as_str() {
+                        "vbaproject" | "vbadata" | "wordvbadata" | "xlmacrosheet"
+                        | "xlintlmacrosheet" => {
+                            macro_part(
+                                sink,
+                                &relationship.target,
+                                "a VBA macro project",
+                                ShieldSeverity::High,
+                            );
+                        }
+                        "control" => {
+                            macro_part(
+                                sink,
+                                &relationship.target,
+                                "an ActiveX control",
+                                ShieldSeverity::Medium,
+                            );
+                        }
+                        "oleobject" | "package" => {
+                            sink.incomplete(
+                                &Site::part(relationship.target.as_str()),
+                                "The part is an embedded object, and the scan does not read embedded objects.".to_owned(),
+                            );
+                        }
+                        _ => {}
+                    }
                 }
             }
         }
@@ -546,6 +601,78 @@ fn other(sink: &mut Sink<'_>, package: &mut Package<'_>) {
         &Site::default(),
         "The ZIP package is of no kind that the scan knows, so the scan read only its text entries.".to_owned(),
     );
+}
+
+fn scan_xml_comments(sink: &mut Sink<'_>, part: &str, text: &str) {
+    if !text.contains("<!--") {
+        return;
+    }
+    let site = Site::part(part);
+    let mut rest = text;
+    while let Some(open) = rest.find('<') {
+        let after = rest.get(open..).unwrap_or("");
+        if let Some(cdata) = after.strip_prefix("<![CDATA[") {
+            rest = cdata.split_once("]]>").map_or("", |(_, tail)| tail);
+        } else if let Some(comment) = after.strip_prefix("<!--") {
+            let (body, tail) = comment.split_once("-->").unwrap_or((comment, ""));
+            report(sink, Some(rules::OFFICE_COMMENT), &site, body);
+            rest = tail;
+        } else {
+            rest = after.get(1..).unwrap_or("");
+        }
+    }
+}
+
+fn zip_eocd_comment(bytes: &[u8]) -> Option<&[u8]> {
+    let min_start = bytes.len().saturating_sub(65_557);
+    let mut pos = bytes.len().checked_sub(22)?;
+    loop {
+        if bytes.get(pos..pos + 4) == Some(b"PK\x05\x06") {
+            let comment_len = usize::from(u16::from_le_bytes([bytes[pos + 20], bytes[pos + 21]]));
+            if pos + 22 + comment_len == bytes.len() {
+                return (comment_len > 0).then(|| &bytes[pos + 22..]);
+            }
+        }
+        if pos <= min_start {
+            return None;
+        }
+        pos -= 1;
+    }
+}
+
+fn scan_unlisted_parts(sink: &mut Sink<'_>, package: &mut Package<'_>) {
+    const HTML: &[&str] = &[".html", ".xhtml", ".htm", ".svg"];
+    const TEXT: &[&str] = &[".txt", ".md", ".json", ".csv"];
+    for (index, name) in package.names.iter().enumerate() {
+        let lower = name.to_ascii_lowercase();
+        if lower.ends_with('/') || package.state.get(index).is_some_and(|part| part.read) {
+            continue;
+        }
+        let site = Site {
+            hidden_part: Some(rules::OFFICE_META),
+            ..Site::part(name.as_str())
+        };
+        if lower.ends_with(".js") {
+            macro_part(sink, name, "a script", ShieldSeverity::High);
+        } else if HTML.iter().any(|suffix| lower.ends_with(suffix)) {
+            if let Some(text) = package.text(sink, name) {
+                markup::scan(sink, &text, TextKind::Html, &site);
+            }
+        } else if TEXT.iter().any(|suffix| lower.ends_with(suffix)) {
+            if let Some(text) = package.text(sink, name) {
+                let kind = markup::sniff(&text);
+                markup::scan(sink, &text, kind, &site);
+            }
+        } else if lower.ends_with(".xml")
+            && !matches!(
+                lower.as_str(),
+                "[content_types].xml" | "meta-inf/manifest.xml" | "settings.xml"
+            )
+            && let Some(root) = package.xml(sink, name)
+        {
+            part_text(sink, name, &root);
+        }
+    }
 }
 
 pub(super) fn leaves(sink: &mut Sink<'_>, rule: Rule, site: &Site, element: &XmlElement) {

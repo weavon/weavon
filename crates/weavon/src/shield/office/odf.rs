@@ -54,6 +54,7 @@ fn tiny(size: &str) -> bool {
 #[derive(Debug, Clone, Copy)]
 enum Element {
     Skip,
+    Form,
     Script,
     Comment,
     Title,
@@ -72,7 +73,7 @@ impl Element {
     const ALL: [Element; ELEMENT_NAMES.count()] = {
         use Element::*;
         [
-            Skip, Skip, Skip, Skip, Script, Script, Comment, Comment, Title, Title, HiddenText,
+            Skip, Skip, Skip, Form, Script, Script, Comment, Comment, Title, Title, HiddenText,
             HiddenText, Spaces, Tab, LineBreak, Paragraph, Paragraph,
         ]
     };
@@ -178,6 +179,7 @@ impl Walker<'_, '_> {
         let kind = Element::named(local);
         match kind {
             Some(Element::Skip) => {}
+            Some(Element::Form) => leaves(self.sink, rules::OFFICE_HIDDEN, &self.site, element),
             Some(Element::Script) => {
                 if element.elements().any(|child| {
                     !child.all_text().trim().is_empty()

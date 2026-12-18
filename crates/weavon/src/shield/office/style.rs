@@ -26,9 +26,14 @@ impl Look {
     }
 
     pub(super) fn hides(self, page: Option<Rgb>) -> bool {
+        let color = match self.color {
+            Some(Shade::Known(color)) => Some(color),
+            Some(Shade::Unknown) => None,
+            None => self.fill.map(|_| Rgb::BLACK),
+        };
         self.hidden == Some(true)
             || self.tiny == Some(true)
-            || self.color.and_then(Shade::known).is_some_and(|color| {
+            || color.is_some_and(|color| {
                 self.fill
                     .or(page)
                     .map_or(color.nearly_transparent(), |page| color.hides_on(page))

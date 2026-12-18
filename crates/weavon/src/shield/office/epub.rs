@@ -13,6 +13,7 @@ struct Item {
 }
 
 pub(super) fn scan(sink: &mut Sink<'_>, package: &mut Package<'_>) {
+    check_encryption(sink, package);
     let rootfile = package
         .xml(sink, "META-INF/container.xml")
         .and_then(|root| {
@@ -111,6 +112,38 @@ pub(super) fn scan(sink: &mut Sink<'_>, package: &mut Package<'_>) {
         if !items.iter().any(|item| item.name == name) {
             macro_part(sink, &name, "a script", ShieldSeverity::High);
         }
+    }
+}
+
+fn check_encryption(sink: &mut Sink<'_>, package: &mut Package<'_>) {
+    const NAME: &str = "META-INF/encryption.xml";
+    if !package.has(NAME) {
+        return;
+    }
+    let Some(root) = package.xml(sink, NAME) else {
+        return;
+    };
+    let mut entries = 0usize;
+    let mut encrypted = false;
+    for data in root.children_local("EncryptedData") {
+        entries += 1;
+        let algorithm = data
+            .child_local("EncryptionMethod")
+            .and_then(|method| method.attr_unqualified("Algorithm"))
+            .unwrap_or("");
+        let font_obfuscation = matches!(
+            algorithm,
+            "http://www.idpf.org/2008/embedding" | "http://ns.adobe.com/pdf/enc#RC"
+        );
+        if !font_obfuscation {
+            encrypted = true;
+        }
+    }
+    if entries == 0 || encrypted {
+        sink.incomplete(
+            &Site::part(NAME),
+            "The EPUB package holds encrypted parts, so the scan could not read them.".to_owned(),
+        );
     }
 }
 
