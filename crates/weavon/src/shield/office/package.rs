@@ -57,7 +57,11 @@ impl Package<'_> {
             Err(error) => {
                 sink.incomplete(
                     &Site::part(name),
-                    format!("The scan could not read the part, because {error}."),
+                    weavon_ast::join_text!(
+                        "The scan could not read the part, because ",
+                        error,
+                        "."
+                    ),
                 );
                 None
             }
@@ -76,7 +80,11 @@ impl Package<'_> {
             Err(error) => {
                 sink.incomplete(
                     &Site::part(name),
-                    format!("The scan could not parse the XML of the part, because {error}."),
+                    weavon_ast::join_text!(
+                        "The scan could not parse the XML of the part, because ",
+                        error,
+                        "."
+                    ),
                 );
                 None
             }
@@ -85,8 +93,12 @@ impl Package<'_> {
 
     pub(super) fn relationships(&mut self, sink: &mut Sink<'_>, part: &str) -> Vec<Relationship> {
         let (folder, file) = part.rsplit_once('/').unwrap_or(("", part));
-        let slash = if folder.is_empty() { "" } else { "/" };
-        self.relationship_part(sink, &format!("{folder}{slash}_rels/{file}.rels"), folder)
+        let rels = if folder.is_empty() {
+            weavon_ast::join_text!("_rels/", file, ".rels")
+        } else {
+            weavon_ast::join_text!(folder, "/_rels/", file, ".rels")
+        };
+        self.relationship_part(sink, &rels, folder)
     }
 
     fn relationship_part(
@@ -258,7 +270,11 @@ pub(super) fn scan(sink: &mut Sink<'_>, bytes: &[u8], formats: Formats) {
         Err(error) => {
             sink.incomplete(
                 &Site::default(),
-                format!("The scan could not open the ZIP package, because {error}."),
+                weavon_ast::join_text!(
+                    "The scan could not open the ZIP package, because ",
+                    error,
+                    "."
+                ),
             );
             return;
         }
@@ -337,7 +353,7 @@ fn office_open_xml(sink: &mut Sink<'_>, package: &mut Package<'_>, formats: Form
         let Some(root) = package.xml(sink, main) else {
             continue;
         };
-        let (scan, stage) = match root.name.local.as_str() {
+        let (scan, stage) = weavon_ast::match_name! { root.name.local.as_str(),
             "document" => (formats.docx, Stage::OfficeDocxEpub),
             "presentation" => (formats.pptx, Stage::OfficePptxOdf),
             "workbook" => (formats.xlsx, Stage::OfficeXlsx),
@@ -494,7 +510,11 @@ pub(super) fn macro_part(sink: &mut Sink<'_>, name: &str, what: &str, severity: 
         severity,
         &Site::part(name),
         name,
-        format!("The package holds {what}, which can run code when a program opens it."),
+        weavon_ast::join_text!(
+            "The package holds ",
+            what,
+            ", which can run code when a program opens it."
+        ),
     );
 }
 

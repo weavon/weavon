@@ -143,7 +143,7 @@ pub(super) fn scan(sink: &mut Sink<'_>, package: &mut Package<'_>) {
             ],
         };
         for child in root.elements() {
-            if matches!(
+            if weavon_ast::is_name!(
                 child.name.local.as_str(),
                 "body" | "master-styles" | "scripts"
             ) {
@@ -227,9 +227,9 @@ impl Walker<'_, '_> {
                     || element
                         .attr_local("display")
                         .is_some_and(|display| display == "none")
-                    || element
-                        .attr_local("visibility")
-                        .is_some_and(|value| matches!(value, "collapse" | "filter" | "hidden"));
+                    || element.attr_local("visibility").is_some_and(|value| {
+                        weavon_ast::is_name!(value, "collapse" | "filter" | "hidden")
+                    });
                 let channel = if hidden_section {
                     Channel::HiddenPart
                 } else {

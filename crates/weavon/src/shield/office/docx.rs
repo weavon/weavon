@@ -45,20 +45,20 @@ fn run_look(properties: Option<&XmlElement>) -> Look {
     };
     for element in properties.elements() {
         let value = element.attr_local("val");
-        match element.name.local.as_str() {
+        weavon_ast::match_name! { element.name.local.as_str(),
             "vanish" | "specVanish" | "webHidden" => {
                 look.hidden =
-                    Some(value.is_none_or(|value| !matches!(value, "0" | "false" | "off")));
-            }
+                    Some(value.is_none_or(|value| !weavon_ast::is_name!(value, "0" | "false" | "off")));
+            },
             "sz" => {
                 look.tiny = value
                     .and_then(|size| size.parse::<u32>().ok())
                     .map(|half_points| half_points as f32 / 2.0 <= TINY_POINTS);
-            }
+            },
             "color" => {
                 look.color =
                     value.map(|value| parse_hex(value).map_or(Shade::Unknown, Shade::Known));
-            }
+            },
             "shd" => look.fill = element.attr_local("fill").and_then(parse_hex).or(look.fill),
             "highlight" => look.fill = value.and_then(highlight).or(look.fill),
             _ => {}
@@ -120,16 +120,18 @@ struct Walker<'s, 'o> {
     fallback: usize,
 }
 
+/// The text of a header or a footer is not in the converted document, so the
+/// scan checks it as a package part.
 const PARTS: [PartKind; 6] = [
     PartKind {
         relationship: "header",
         prefix: "word/header",
-        rule: None,
+        rule: Some(rules::OFFICE_META),
     },
     PartKind {
         relationship: "footer",
         prefix: "word/footer",
-        rule: None,
+        rule: Some(rules::OFFICE_META),
     },
     PartKind {
         relationship: "footnotes",
@@ -224,15 +226,15 @@ impl Walker<'_, '_> {
     }
 
     fn element(&mut self, element: &XmlElement) {
-        match element.name.local.as_str() {
+        weavon_ast::match_name! { element.name.local.as_str(),
             "p" => self.paragraph(element),
             "r" => self.run(element),
-            "pPr" | "rPr" | "sectPr" | "tblPr" | "sdtPr" | "Fallback" => {}
+            "pPr" | "rPr" | "sectPr" | "tblPr" | "sdtPr" | "Fallback" => {},
             "del" | "moveFrom" => {
                 self.deleted += 1;
                 self.children(element);
                 self.deleted -= 1;
-            }
+            },
             "tc" => {
                 let fill = shading(element.child_local("tcPr"));
                 if let Some(fill) = fill {
@@ -242,7 +244,7 @@ impl Walker<'_, '_> {
                 if fill.is_some() {
                     self.fills.pop();
                 }
-            }
+            },
             "AlternateContent" => {
                 let shown = element
                     .child_local("Choice")
@@ -254,13 +256,13 @@ impl Walker<'_, '_> {
                     self.children(branch);
                     self.fallback -= hidden;
                 }
-            }
+            },
             "fldSimple" => {
                 if let Some(instruction) = element.attr_local("instr") {
                     self.push_field(instruction);
                 }
                 self.children(element);
-            }
+            },
             "docPr" | "cNvPr" => alternative_text(self.sink, &self.site, element),
             _ => self.children(element),
         }
@@ -292,16 +294,16 @@ impl Walker<'_, '_> {
             .over(self.styles.defaults)
             .hides(Some(page));
         for child in run.elements() {
-            let text = match child.name.local.as_str() {
+            let text = weavon_ast::match_name! { child.name.local.as_str(),
                 "t" => child.text().to_string(),
                 "delText" => {
                     self.push(Channel::Deleted, &child.text());
                     continue;
-                }
+                },
                 "instrText" => {
                     self.push_field(&child.text());
                     continue;
-                }
+                },
                 "tab" | "ptab" => "\t".to_owned(),
                 "br" | "cr" => "\n".to_owned(),
                 "noBreakHyphen" => "-".to_owned(),

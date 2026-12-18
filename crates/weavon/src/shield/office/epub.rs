@@ -9,6 +9,7 @@ struct Item {
     name: String,
     media_type: String,
     scripted: bool,
+    non_linear: bool,
 }
 
 pub(super) fn scan(sink: &mut Sink<'_>, package: &mut Package<'_>) {
@@ -38,6 +39,16 @@ pub(super) fn scan(sink: &mut Sink<'_>, package: &mut Package<'_>) {
         );
     }
     let folder = rootfile.rsplit_once('/').map_or("", |(folder, _)| folder);
+    let mut non_linear = Vec::new();
+    for itemref in opf
+        .child_local("spine")
+        .into_iter()
+        .flat_map(|spine| spine.children_local("itemref"))
+    {
+        if itemref.attr_unqualified("linear") == Some("no") {
+            non_linear.extend(itemref.attr_unqualified("idref"));
+        }
+    }
     let mut items = Vec::new();
     for item in opf
         .child_local("manifest")
@@ -64,6 +75,9 @@ pub(super) fn scan(sink: &mut Sink<'_>, package: &mut Package<'_>) {
                         .split_whitespace()
                         .any(|value| value == "scripted")
                 }),
+            non_linear: item
+                .attr_unqualified("id")
+                .is_some_and(|id| non_linear.contains(&id)),
         });
     }
     let mut sheet = Sheet::default();
@@ -82,7 +96,10 @@ pub(super) fn scan(sink: &mut Sink<'_>, package: &mut Package<'_>) {
         if item.scripted {
             macro_part(sink, &item.name, "a scripted page", ShieldSeverity::Medium);
         }
-        let site = Site::part(item.name.as_str());
+        let site = Site {
+            hidden_part: item.non_linear.then_some(rules::OFFICE_META),
+            ..Site::part(item.name.as_str())
+        };
         weavon_ast::match_name! { item.media_type.as_str(),
             "application/xhtml+xml" | "text/html" | "image/svg+xml" => {
                 if let Some(text) = package.text(sink, &item.name) {
