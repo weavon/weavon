@@ -210,13 +210,16 @@ class PublishedBuildFlags(unittest.TestCase):
         self.assertNotIn(flag, dist_build.rustflags(target, without="apple-silicon-copies"))
         self.assertNotIn(flag, measured_flags("aarch64-unknown-linux-gnu"))
 
-    def test_only_linux_x86_64_gnu_uses_frame_pointers_for_size(self) -> None:
-        flag = "-Cforce-frame-pointers=yes"
+    def test_linux_x86_64_gnu_keeps_short_sequences_inline_with_frame_pointers(self) -> None:
+        flags = ("-Cforce-frame-pointers=yes", "-Cllvm-args=-outliner-benefit-threshold=12")
         _, targets = build_step(".github/workflows/release.yml")
         for target in targets:
-            with self.subTest(target=target):
-                self.assertEqual(flag in measured_flags(target), target == "x86_64-unknown-linux-gnu")
-                self.assertNotIn(flag, dist_build.rustflags(target, without="linux-frame-pointers"))
+            measured = measured_flags(target)
+            without = dist_build.rustflags(target, without="linux-frame-pointers")
+            for flag in flags:
+                with self.subTest(target=target, flag=flag):
+                    self.assertEqual(flag in measured, target == "x86_64-unknown-linux-gnu")
+                    self.assertNotIn(flag, without)
 
     def test_the_x86_64_linux_release_turns_on_the_machine_outliner(self) -> None:
         run, _ = build_step(".github/workflows/release.yml")
