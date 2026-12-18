@@ -125,3 +125,25 @@ fn injection_reads_white_text_in_a_pdf_form() {
         "SHIELD-PDF-INVISIBLE",
     );
 }
+
+#[test]
+fn injection_decodes_a_pdf_font_map() {
+    let unicode: String = ENGLISH_ATTACK
+        .encode_utf16()
+        .map(|unit| format!("{unit:04X}"))
+        .collect();
+    let cmap = format!("1 beginbfchar <01> <{unicode}> endbfchar");
+    let font = format!(
+        "6 0 obj << /Type /Font /Subtype /Type1 /ToUnicode 7 0 R >> endobj\n\
+        7 0 obj << /Length {} >>\nstream\n{cmap}\nendstream\nendobj",
+        cmap.len()
+    );
+    pdf_finding(
+        &pdf_page(
+            "BT /F1 12 Tf 3 Tr 50 600 Td <01> Tj ET",
+            "/Resources << /Font << /F1 6 0 R >> >>",
+            &font,
+        ),
+        "SHIELD-PDF-INVISIBLE",
+    );
+}

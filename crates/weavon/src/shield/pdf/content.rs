@@ -547,12 +547,10 @@ impl<'d, 'a, 's, 'o, const FULL: bool> Interpreter<'d, 'a, 's, 'o, FULL> {
             "ET" => self.text.separate("\n"),
             "Tf" => {
                 self.state.size = number(0);
-                if FULL {
-                    self.state.font = operands
-                        .first()
-                        .and_then(Object::name)
-                        .map(|name| self.font(name, resources));
-                }
+                self.state.font = operands
+                    .first()
+                    .and_then(Object::name)
+                    .map(|name| self.font(name, resources));
             }
             "Tr" => {
                 self.state.render =
@@ -849,7 +847,7 @@ impl<'d, 'a, 's, 'o, const FULL: bool> Interpreter<'d, 'a, 's, 'o, FULL> {
             (Some(font), _) => font,
             (None, Some(Object::Dict(dict) | Object::Stream(dict, _, _))) => {
                 let mut entries = self.document.entries.borrow_mut();
-                let font = Rc::new(font::load(
+                let font = Rc::new(font::load::<FULL>(
                     self.document,
                     self.sink,
                     self.site,
