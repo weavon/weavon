@@ -42,7 +42,6 @@ type FindingKey = (Rule, Option<String>, Option<(usize, usize)>, String);
 
 pub(crate) struct Sink<'a> {
     pub(crate) options: &'a ShieldOptions,
-    pub(super) pdf: fn(&mut Sink<'_>, &[u8]),
     pub(super) findings: Vec<ShieldFinding>,
     seen: Vec<FindingKey>,
     pub(super) truncated: bool,
@@ -51,10 +50,9 @@ pub(crate) struct Sink<'a> {
 }
 
 impl<'a> Sink<'a> {
-    pub(super) fn new(options: &'a ShieldOptions, pdf: fn(&mut Sink<'_>, &[u8])) -> Self {
+    pub(super) fn new(options: &'a ShieldOptions) -> Self {
         Sink {
             options,
-            pdf,
             findings: Vec::new(),
             seen: Vec::new(),
             truncated: false,

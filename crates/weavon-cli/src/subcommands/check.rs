@@ -4,7 +4,7 @@ use crate::CliResult;
 use weavon::audit::{LossReport, LossSeverity};
 use weavon::lint::render_lint_sarif;
 use weavon::shared::IntoText;
-use weavon::shield::{ShieldFinding, ShieldInput, ShieldOptions, ShieldSeverity, scan_with_stages};
+use weavon::shield::{ShieldFinding, ShieldInput, ShieldOptions, ShieldSeverity, scan};
 use weavon::{
     ByteSpan, CompatMode, Diagnostic, DiagnosticFormat, Error, FileId, FormatId, Result, Severity,
     SourceMap, Verbosity, WEAVON_VERSION, render_human, render_json,
@@ -290,7 +290,7 @@ impl Report {
         shield.format = format;
         let name = source.unwrap_or("<stdin>");
         let file = sources.add_file(name, String::from_utf8_lossy(&bytes));
-        let report = scan_with_stages(&shield, &ShieldOptions::default());
+        let report = scan(&shield, &ShieldOptions::default());
         diagnostics.extend(
             report
                 .findings()
@@ -386,8 +386,6 @@ pub(super) fn convert(mut settings: Settings, input: String) -> CliResult<Conver
 
 #[cfg(test)]
 mod tests {
-    use weavon::shield::scan;
-
     use super::*;
 
     #[test]

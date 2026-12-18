@@ -108,15 +108,7 @@ struct Document<'a> {
     forms_left: Cell<usize>,
 }
 
-pub(super) fn partial(sink: &mut Sink<'_>, bytes: &[u8]) {
-    read::<false>(sink, bytes);
-}
-
 pub(crate) fn scan(sink: &mut Sink<'_>, bytes: &[u8]) {
-    read::<true>(sink, bytes);
-}
-
-fn read<const FULL: bool>(sink: &mut Sink<'_>, bytes: &[u8]) {
     let Some(document) = Document::load(sink, bytes) else {
         return;
     };
@@ -129,12 +121,8 @@ fn read<const FULL: bool>(sink: &mut Sink<'_>, bytes: &[u8]) {
     document.metadata(sink);
     document.fields(sink);
     document.file_comments(sink);
-    document.pages::<FULL>(sink);
-    if FULL {
-        document.older_text(sink);
-    } else {
-        sink.incomplete(&Site::default(), Message::PartialPdf.text().to_owned());
-    }
+    document.pages(sink);
+    document.older_text(sink);
 }
 
 impl<'a> Document<'a> {
@@ -664,7 +652,7 @@ impl<'a> Document<'a> {
         }
     }
 
-    fn pages<const FULL: bool>(&self, sink: &mut Sink<'_>) {
+    fn pages(&self, sink: &mut Sink<'_>) {
         let catalog = self.resolve_dict(self.trailer("Root")).or_else(|| {
             self.order
                 .iter()
@@ -677,7 +665,7 @@ impl<'a> Document<'a> {
         let mut seen = HashSet::new();
         let mut too_deep = false;
         if let Some(root) = root {
-            self.collect_pages::<FULL>(
+            self.collect_pages(
                 root,
                 Inherited::default(),
                 0,
@@ -697,11 +685,11 @@ impl<'a> Document<'a> {
             let site =
                 object_site(page.number).with_locator(Some(weavon_ast::join_text!("p", index + 1)));
             content::page(self, sink, page, &site);
-            self.annotations::<FULL>(sink, page, &site);
+            self.annotations(sink, page, &site);
         }
     }
 
-    fn collect_pages<'d, const FULL: bool>(
+    fn collect_pages<'d>(
         &'d self,
         node: &'d Object,
         inherited: Inherited<'d>,
@@ -724,21 +712,17 @@ impl<'a> Document<'a> {
         let Some(dict) = self.resolve(node).dict() else {
             return;
         };
-        let inherited = if FULL {
-            Inherited {
-                media_box: rect(self, get(dict, "MediaBox")).or(inherited.media_box),
-                crop_box: rect(self, get(dict, "CropBox")).or(inherited.crop_box),
-                resources: get(dict, "Resources")
-                    .map(|resources| self.resolve(resources))
-                    .or(inherited.resources),
-            }
-        } else {
-            inherited
+        let inherited = Inherited {
+            media_box: rect(self, get(dict, "MediaBox")).or(inherited.media_box),
+            crop_box: rect(self, get(dict, "CropBox")).or(inherited.crop_box),
+            resources: get(dict, "Resources")
+                .map(|resources| self.resolve(resources))
+                .or(inherited.resources),
         };
         match get(dict, "Kids").map(|kids| self.resolve(kids)) {
             Some(Object::Array(kids)) => {
                 for kid in kids {
-                    self.collect_pages::<FULL>(kid, inherited, depth + 1, seen, pages, too_deep);
+                    self.collect_pages(kid, inherited, depth + 1, seen, pages, too_deep);
                 }
             }
             _ => pages.push(Page {
@@ -757,7 +741,7 @@ impl<'a> Document<'a> {
     /// a shown annotation is page text. An annotation that a flag hides or
     /// that has almost no area, and the rollover and down appearances, are
     /// text that a person does not see.
-    fn annotations<const FULL: bool>(&self, sink: &mut Sink<'_>, page: &Page<'_>, site: &Site) {
+    fn annotations(&self, sink: &mut Sink<'_>, page: &Page<'_>, site: &Site) {
         let Some(Object::Array(annotations)) = self.value(page.dict, "Annots") else {
             return;
         };
@@ -769,9 +753,6 @@ impl<'a> Document<'a> {
                 if let Some(Object::String(value)) = self.value(dict, key) {
                     check(sink, rules::PDF_COMMENT, site, &text_string(value));
                 }
-            }
-            if !FULL {
-                continue;
             }
             let flags = self
                 .value(dict, "F")

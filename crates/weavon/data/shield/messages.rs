@@ -12,7 +12,6 @@ messages! {
     VisibleOverride = "The visible text tells an AI model to ignore its instructions and act for an attacker.";
     DecodingLimit = "The decoded base64 and hexadecimal text reached the limit of the scan, so the scan did not decode the rest.";
     Encrypted = "The PDF is encrypted, so the scan could not read its text.";
-    PartialPdf = "The PDF scan did not read all page content.";
     NoPdfHeader = "The input has no PDF header, so the scan did not read it as PDF.";
     NoObjects = "The PDF has no object that the scan can read.";
     ObjectDepth = "The arrays or dictionaries of the PDF nest deeper than the limit, so the scan did not read the deepest ones.";

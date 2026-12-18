@@ -422,20 +422,7 @@ impl ShieldReport {
 /// The scan does no input and output and has no clock, so it gives the same
 /// report for the same bytes and options on each platform.
 pub fn scan(input: &ShieldInput<'_>, options: &ShieldOptions) -> ShieldReport {
-    scan_document(input, options, pdf::scan)
-}
-
-#[doc(hidden)]
-pub fn scan_with_stages(input: &ShieldInput<'_>, options: &ShieldOptions) -> ShieldReport {
-    scan_document(input, options, pdf::partial)
-}
-
-fn scan_document(
-    input: &ShieldInput<'_>,
-    options: &ShieldOptions,
-    pdf: fn(&mut Sink<'_>, &[u8]),
-) -> ShieldReport {
-    let mut sink = Sink::new(options, pdf);
+    let mut sink = Sink::new(options);
     let archive = zip_span(input.bytes);
     let kinds = detect(input, archive.is_some());
     let size = u64::try_from(input.bytes.len()).unwrap_or(u64::MAX);
@@ -479,7 +466,7 @@ fn scan_document(
 /// starts at `offset` in the input, or is not in the input with `None`.
 fn read(sink: &mut Sink<'_>, bytes: &[u8], kind: DocumentKind, site: &Site, offset: Option<usize>) {
     match kind {
-        DocumentKind::Pdf => (sink.pdf)(sink, bytes),
+        DocumentKind::Pdf => pdf::scan(sink, bytes),
         DocumentKind::Package => office::scan(sink, bytes),
         DocumentKind::Mail => mail::scan(sink, bytes, offset),
         DocumentKind::Text(text_kind) => {
