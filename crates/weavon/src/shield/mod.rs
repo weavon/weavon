@@ -716,6 +716,12 @@ fn detect(input: &ShieldInput<'_>, archive: Option<&Range<usize>>) -> Vec<Docume
             kinds.push(DocumentKind::Binary);
         } else if !text {
             kinds.push(sniffed());
+        } else if plain && input.format.is_none() {
+            let detected = sniffed();
+            if detected != DocumentKind::Text(TextKind::Markdown) {
+                kinds.retain(|&kind| kind != DocumentKind::Text(TextKind::Plain));
+                kinds.push(detected);
+            }
         }
     }
     if has_archive {
