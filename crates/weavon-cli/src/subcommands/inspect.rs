@@ -95,10 +95,8 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         .filter(|s| s.contains('#') && !std::path::Path::new(s).is_file());
     let locator = requested
         .map(|s| {
-            s.parse::<Locator>().map_err(|_| weavon::Error::Address {
-                address: s.into(),
-                nearest: None,
-            })
+            s.parse::<Locator>()
+                .map_err(|_| weavon::Error::address(s, None))
         })
         .transpose()?;
     let source = locator.as_ref().map(Locator::path).or(input.as_deref());
@@ -118,13 +116,11 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
                 loaded.doc.blocks = vec![loaded.doc.blocks.swap_remove(first - 1)];
             }
             _ => {
-                return Err(weavon::Error::Address {
-                    address: locator.to_string().into(),
-                    nearest: addressable
-                        .then(|| block_address(path, count))
-                        .flatten()
-                        .map(Into::into),
-                });
+                let nearest = addressable.then(|| block_address(path, count)).flatten();
+                return Err(weavon::Error::address(
+                    &locator.to_string(),
+                    nearest.as_deref(),
+                ));
             }
         }
     }

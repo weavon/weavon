@@ -114,7 +114,7 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
             .iter()
             .any(|d| d.code == weavon_pdf::SCANNED_PAGE_DIAGNOSTIC_CODE)
     {
-        return Err(Error::OcrPackMissing);
+        return Err(Error::ocr_pack_missing());
     }
     let mut result = match (FormatId::from_name(format.as_str()), format.as_str()) {
         (_, "chunks") => chunks_to_jsonl(&chunk_document(&doc, &chunks, &mut context)?),
@@ -144,7 +144,7 @@ fn require_tool(program: &str) -> Result<()> {
     if !std::path::Path::new(program).is_file()
         && super::doctor::find_program(program, &path).is_none()
     {
-        return Err(Error::ToolMissing(program.into()));
+        return Err(Error::tool_missing(program));
     }
     Ok(())
 }

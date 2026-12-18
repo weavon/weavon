@@ -554,7 +554,7 @@ pub(crate) fn run_with(
             .iter()
             .any(|d| d.code == weavon_pdf::SCANNED_PAGE_DIAGNOSTIC_CODE)
     {
-        return Err(weavon::Error::OcrPackMissing);
+        return Err(weavon::Error::ocr_pack_missing());
     }
     if result.is_ok()
         && let Some(format) = loss_format

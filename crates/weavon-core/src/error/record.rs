@@ -44,7 +44,41 @@ impl<'a> ErrorRecord<'a> {
     }
 }
 
+// Error is exhaustive. Store the native fields in its existing text payload.
+// NUL separates command arguments without reserving any printable character.
+pub(super) struct Details<'a> {
+    pub(super) code: &'static str,
+    pub(super) message: &'a str,
+    address: Option<&'a str>,
+    fix: Option<&'a str>,
+}
+
 impl Error {
+    pub(super) fn details(&self) -> Option<Details<'_>> {
+        let text = match self {
+            Self::Io(text) | Self::App(text) | Self::Option(text) => text,
+            _ => return None,
+        };
+        let (tag, rest) = text.strip_prefix('\0')?.split_once('\0')?;
+        let code = match (self, tag) {
+            (Self::Io(_), "input") => "E_INPUT",
+            (Self::Io(_), "output") => "E_OUTPUT",
+            (Self::Io(_), "permission") => "E_PERMISSION",
+            (Self::Option(_), "address") => "E_ADDRESS",
+            (Self::App(_), "ocr") => "E_OCR_PACK_MISSING",
+            (Self::App(_), "tool") => "E_TOOL_MISSING",
+            _ => return None,
+        };
+        let (address, rest) = rest.split_once('\0')?;
+        let (fix, message) = rest.split_once('\0')?;
+        Some(Details {
+            code,
+            message,
+            address: matches!(self, Self::Io(_) | Self::Option(_)).then_some(address),
+            fix: (!fix.is_empty()).then_some(fix),
+        })
+    }
+
     /// Returns a file error with the path and the access result from the operating system.
     #[cold]
     pub fn file(path: &str, operation: FileFailure, error: &std::io::Error, message: Text) -> Self {
@@ -54,15 +88,40 @@ impl Error {
             }
             _ => operation,
         };
-        Self::File {
-            path: path.into(),
-            message,
-            kind,
-        }
+        let tag = match kind {
+            FileFailure::Input => "input",
+            FileFailure::Output => "output",
+            FileFailure::Permission => "permission",
+        };
+        Self::Io(format!("\0{tag}\0{path}\0\0{message}").into())
+    }
+
+    /// The scan needs an OCR model.
+    pub fn ocr_pack_missing() -> Self {
+        Self::App("\0ocr\0\0\0The scan needs an OCR model.".into())
+    }
+
+    /// The command needs an external program.
+    pub fn tool_missing(name: &str) -> Self {
+        let fix = if name == "7z" {
+            "7z x ARCHIVE"
+        } else {
+            "--ocr PROGRAM"
+        };
+        Self::App(format!("\0tool\0\0{fix}\0Cannot find the program '{name}'.").into())
+    }
+
+    /// The locator did not match a document part.
+    pub fn address(address: &str, nearest: Option<&str>) -> Self {
+        let near = nearest.unwrap_or_default();
+        Self::Option(format!("\0address\0{address}\0{near}\0No part matches '{address}'.").into())
     }
 
     /// Returns the native code or the original [`Error::code`] for other errors.
     pub fn native_code(&self) -> &'static str {
+        if let Some(details) = self.details() {
+            return details.code;
+        }
         match self {
             Self::Option(_) => "E_USAGE",
             Self::ShouldNeverHappen(_) => "E_INTERNAL",
@@ -70,11 +129,6 @@ impl Error {
             Self::Filter { message, .. } if message.starts_with("Could not find executable ") => {
                 "E_TOOL_MISSING"
             }
-            Self::File { kind, .. } => match kind {
-                FileFailure::Input => "E_INPUT",
-                FileFailure::Output => "E_OUTPUT",
-                FileFailure::Permission => "E_PERMISSION",
-            },
             Self::Io(text) if text.starts_with("<stdout>:") => "E_OUTPUT",
             Self::Parse(text)
                 if text.starts_with("PDF: the file is encrypted")
@@ -103,21 +157,22 @@ impl Error {
 
     /// Returns the code, message, address and fix for this error.
     pub fn record<'a>(&'a self, message: &'a str, address: Option<&'a str>) -> ErrorRecord<'a> {
+        if let Some(details) = self.details() {
+            let address = if matches!(self, Self::Option(_)) {
+                details.address
+            } else {
+                address.or(details.address)
+            };
+            let mut record = ErrorRecord::new(details.code, message, address);
+            record.fix = details.fix.or(record.fix);
+            return record;
+        }
         let mut record = ErrorRecord::new(self.native_code(), message, address);
         match self {
-            Self::Address { address, nearest } => {
-                record.address = Some(address);
-                if let Some(near) = nearest {
-                    record.fix = Some(near);
-                }
-            }
-            Self::File { path, .. } if address.is_none() => record.address = Some(path),
             Self::PdfProgramNotFound(_) => record.fix = Some("--pdf-engine=embedded"),
             Self::Filter { .. } if record.code == "E_TOOL_MISSING" => {
                 record.fix = Some("--filter PROGRAM")
             }
-            Self::ToolMissing(tool) if tool == "7z" => record.fix = Some("7z x ARCHIVE"),
-            Self::ToolMissing(_) => record.fix = Some("--ocr PROGRAM"),
             _ => {}
         }
         record

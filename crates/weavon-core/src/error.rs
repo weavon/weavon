@@ -184,26 +184,6 @@ pub enum Error {
     /// The conversion deadline passed. Pandoc has no such error. The exit
     /// code is 4.
     Timeout,
-    /// A file operation failed at a known path.
-    File {
-        /// The path as given to the file system.
-        path: Text,
-        /// The operation or access failure.
-        kind: FileFailure,
-        /// The text for the terminal.
-        message: Text,
-    },
-    /// A scanned document needs an OCR model.
-    OcrPackMissing,
-    /// An external command is unavailable.
-    ToolMissing(Text),
-    /// A locator failed to select a part of the document.
-    Address {
-        /// The locator that the caller gave.
-        address: Text,
-        /// The closest available locator.
-        nearest: Option<Text>,
-    },
 }
 
 /// An exception that the Haskell program of Pandoc does not catch, by the
@@ -260,9 +240,10 @@ impl Error {
     /// [`Uncaught::Io`]. Native mode and each other error keep their form.
     pub fn uncaught_io(self, mode: CompatMode) -> Error {
         match self {
-            Error::Io(message) | Error::File { message, .. } if mode.is_compat() => {
-                Error::uncaught(&message, Uncaught::Io)
-            }
+            Self::Io(ref message) if mode.is_compat() => Error::uncaught(
+                self.details().map_or(message.as_str(), |d| d.message),
+                Uncaught::Io,
+            ),
             other => other,
         }
     }
@@ -299,14 +280,13 @@ macro_rules! error_codes {
             /// Returns the stable diagnostic code of the error.
             /// A code keeps its text in each release.
             pub fn code(&self) -> &'static str {
+                if matches!(self, Self::App(_) | Self::Option(_)) && let Some(details) = self.details() {
+                    return details.code;
+                }
                 match self {
                     $($variant => $code,)*
-                    Error::File { .. } => "E_IO",
                     Error::Cancelled => "E_CANCELLED",
                     Error::Timeout => "E_TIMEOUT",
-                    Error::OcrPackMissing => "E_OCR_PACK_MISSING",
-                    Error::ToolMissing(_) => "E_TOOL_MISSING",
-                    Error::Address { .. } => "E_ADDRESS",
                 }
             }
 
@@ -314,9 +294,7 @@ macro_rules! error_codes {
             pub fn exit_code(&self) -> i32 {
                 match self {
                     $($variant => $status,)*
-                    Error::Cancelled | Error::Timeout | Error::OcrPackMissing | Error::ToolMissing(_) => 4,
-                    Error::Address { .. } => 6,
-                    Error::File { .. } => 1,
+                    Error::Cancelled | Error::Timeout => 4,
                 }
             }
         }
@@ -366,12 +344,11 @@ pub use record::ErrorRecord;
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Error::Io(message)
-            | Error::File { message, .. }
+            Error::Io(message) | Error::Option(message) | Error::App(message) => {
+                f.write_str(self.details().map_or(message.as_str(), |d| d.message))
+            }
+            Error::Format(message)
             | Error::Fatal(message)
-            | Error::Format(message)
-            | Error::App(message)
-            | Error::Option(message)
             | Error::Some(message)
             | Error::Parse(message)
             | Error::MakePdf(message)
@@ -380,9 +357,6 @@ impl fmt::Display for Error {
             Error::FailOnWarning => f.write_str("Failing because there were warnings."),
             Error::Cancelled => f.write_str("The conversion was cancelled."),
             Error::Timeout => f.write_str(DEADLINE_MESSAGE),
-            Error::OcrPackMissing => f.write_str("The scan needs an OCR model."),
-            Error::ToolMissing(name) => write!(f, "Cannot find the program '{name}'."),
-            Error::Address { address, .. } => write!(f, "No part matches '{address}'."),
             Error::Template(message) => write!(f, "Error compiling template {message}"),
             // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> adds a line for `-f pdf`, `-f PDF` and `-f pdf+smart`.
             // Each caller gives the format name without extensions and in
@@ -652,44 +626,70 @@ mod tests {
     }
 
     #[test]
+    fn native_details_stay_out_of_the_message() {
+        let path = "a: b\n#c";
+        let error = Error::address(path, Some("a: b\n#b1"));
+        let message = error.message();
+        assert_eq!(message, "No part matches 'a: b\n#c'.");
+        assert_eq!(error.code(), "E_ADDRESS");
+        let record = error.record(&message, Some("row"));
+        assert_eq!(record.address, Some(path));
+        assert_eq!(record.fix, Some("a: b\n#b1"));
+
+        let error = Error::file(
+            path,
+            FileFailure::Output,
+            &std::io::ErrorKind::PermissionDenied.into(),
+            "Access denied.".into(),
+        );
+        assert_eq!(error.code(), "E_IO");
+        assert_eq!(error.to_string(), "Access denied.");
+        assert_eq!(error.record("Access denied.", None).address, Some(path));
+        assert_eq!(
+            error.record("Access denied.", Some("row")).address,
+            Some("row")
+        );
+        assert_eq!(
+            error.uncaught_io(CompatMode::Pandoc3_14).message(),
+            "pandoc: Access denied."
+        );
+    }
+
+    #[test]
     fn error_codes_cover_the_native_variants() {
         for (error, name, status) in [
             (Error::Cancelled, "E_CANCELLED", 4),
             (Error::Timeout, "E_TIMEOUT", 4),
-            (Error::OcrPackMissing, "E_OCR_PACK_MISSING", 4),
-            (Error::ToolMissing("7z".into()), "E_TOOL_MISSING", 4),
+            (Error::ocr_pack_missing(), "E_OCR_PACK_MISSING", 4),
+            (Error::tool_missing("7z"), "E_TOOL_MISSING", 4),
+            (Error::address("a#b9", Some("a#b2")), "E_ADDRESS", 6),
             (
-                Error::Address {
-                    address: "a#b9".into(),
-                    nearest: Some("a#b2".into()),
-                },
-                "E_ADDRESS",
-                6,
-            ),
-            (
-                Error::File {
-                    path: "a".into(),
-                    kind: FileFailure::Input,
-                    message: "Cannot read a.".into(),
-                },
+                Error::file(
+                    "a",
+                    FileFailure::Input,
+                    &std::io::ErrorKind::NotFound.into(),
+                    "Cannot read a.".into(),
+                ),
                 "E_INPUT",
                 1,
             ),
             (
-                Error::File {
-                    path: "b".into(),
-                    kind: FileFailure::Output,
-                    message: "Cannot write b.".into(),
-                },
+                Error::file(
+                    "b",
+                    FileFailure::Output,
+                    &std::io::ErrorKind::NotFound.into(),
+                    "Cannot write b.".into(),
+                ),
                 "E_OUTPUT",
                 1,
             ),
             (
-                Error::File {
-                    path: "c".into(),
-                    kind: FileFailure::Permission,
-                    message: "Access denied.".into(),
-                },
+                Error::file(
+                    "c",
+                    FileFailure::Output,
+                    &std::io::ErrorKind::PermissionDenied.into(),
+                    "Access denied.".into(),
+                ),
                 "E_PERMISSION",
                 1,
             ),
