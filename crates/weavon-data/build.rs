@@ -106,7 +106,7 @@ fn compress(texts: &[(String, bool)]) -> io::Result<(Vec<u8>, String, String)> {
             writeln!(slots, "    {end},").map_err(io::Error::other)?;
             slot_count += 1;
         }
-        blob.extend(weavon_buildutil::zlib(&raw)?);
+        blob.extend(weavon_buildutil::lzma_compress(&raw)?);
         writeln!(
             groups,
             "    ({start}, {}, {end}, {slot_count}),",
@@ -118,7 +118,7 @@ fn compress(texts: &[(String, bool)]) -> io::Result<(Vec<u8>, String, String)> {
 }
 
 /// Splits the `glyf` and `loca` tables of a TrueType font into homogeneous
-/// streams (similar to WOFF2) so solid zlib shares dictionary matches across
+/// streams (similar to WOFF2) so solid LZMA shares dictionary matches across
 /// the three bundled Croscore fonts. The decoder in `fonts.rs` reconstructs
 /// every byte identically, including `loca` and simple-glyph bounding boxes.
 struct FontStreams {
@@ -474,7 +474,7 @@ fn encode_ttf(bytes: &[u8], s: &mut FontStreams) -> io::Result<()> {
     encode_hmtx(hmtx, &first_component_gids, num_hmetrics, s)
 }
 
-/// Compresses the embedded fonts and ICC profile into one solid zlib stream
+/// Compresses the embedded fonts and ICC profile into one solid LZMA stream
 /// using split TrueType outline streams so the Arimo regular/bold and Cousine
 /// tables share dictionary hits.
 /// The build stops if the compressed size is above `MAX_BINARY_BYTES`.
@@ -541,14 +541,14 @@ fn compress_binaries(data: &std::path::Path, out: &std::path::Path) -> io::Resul
     for part in parts {
         bundle.extend_from_slice(part);
     }
-    let stream = weavon_buildutil::zlib(&bundle)?;
+    let stream = weavon_buildutil::lzma_compress(&bundle)?;
     let total = stream.len();
     if total > MAX_BINARY_BYTES {
         return Err(io::Error::other(format!(
             "the compressed fonts and ICC profile have {total} bytes, more than {MAX_BINARY_BYTES}"
         )));
     }
-    fs::write(out.join("fonts-bundle.zlib"), stream)?;
+    fs::write(out.join("fonts-bundle.lzma"), stream)?;
     Ok(())
 }
 
@@ -567,7 +567,7 @@ fn public_templates(data: &std::path::Path) -> io::Result<Vec<String>> {
     Ok(public)
 }
 
-// Group files by format family before packing into zlib streams so sibling
+// Group files by format family before packing into LZMA streams so sibling
 // templates share 32 KiB LZ77 dictionary matches.
 fn family_key(path: &str) -> (u8, &str) {
     let group = if path.ends_with(".html")
@@ -804,7 +804,7 @@ fn main() -> io::Result<()> {
     compress_binaries(&data, &out)?;
     pack_cold_tables(&data, &out)?;
     pack_csl_terms(&data, &out)?;
-    fs::write(out.join("data.zlib"), &blob)?;
+    fs::write(out.join("data.lzma"), &blob)?;
     fs::write(out.join("data-index.rs"), index)
 }
 
@@ -926,7 +926,10 @@ fn pack_csl_terms(data: &std::path::Path, out: &std::path::Path) -> io::Result<(
     buf.extend_from_slice(&col_gm);
     buf.extend_from_slice(&col_single);
     buf.extend_from_slice(&col_mult);
-    fs::write(out.join("csl-terms.zlib"), weavon_buildutil::zlib(&buf)?)
+    fs::write(
+        out.join("csl-terms.lzma"),
+        weavon_buildutil::lzma_compress(&buf)?,
+    )
 }
 
 fn pack_cold_tables(data: &std::path::Path, out: &std::path::Path) -> io::Result<()> {
@@ -974,8 +977,8 @@ fn pack_cold_tables(data: &std::path::Path, out: &std::path::Path) -> io::Result
     }
     writeln!(index, "const UNCOMPRESSED_LEN: usize = {};", raw.len()).map_err(io::Error::other)?;
     writeln!(index, "static SLOTS: &[u32] = &[\n{slots}];").map_err(io::Error::other)?;
-    let compressed = weavon_buildutil::zlib(&raw)?;
-    fs::write(out.join("cold-tables.zlib"), &compressed)?;
+    let compressed = weavon_buildutil::lzma_compress(&raw)?;
+    fs::write(out.join("cold-tables.lzma"), &compressed)?;
     fs::write(out.join("cold-tables.rs"), &index)?;
     Ok(())
 }

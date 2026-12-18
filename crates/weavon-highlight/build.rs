@@ -17,8 +17,6 @@ mod syntax {
 }
 
 mod clean_defs;
-#[path = "build/lzma.rs"]
-mod lzma;
 mod xml_encode;
 
 /// Frequently used languages placed at the front of the solid LZMA stream so
@@ -681,8 +679,7 @@ fn main() -> io::Result<()> {
     let mut raw_stream = index_bytes;
     raw_stream.extend_from_slice(&syntax_stream);
 
-    let optimal = env::var("OPT_LEVEL").is_ok_and(|level| level != "0");
-    let compressed = lzma::lzma_compress(&raw_stream, optimal)?;
+    let compressed = weavon_buildutil::lzma_compress(&raw_stream)?;
     fs::write(out_dir.join("syntaxes.lzma"), compressed)?;
 
     let hot_prefix_len = index_raw_len + hot_syntax_len;

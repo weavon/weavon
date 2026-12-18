@@ -261,8 +261,9 @@ impl<'a> Document<'a> {
         document.order_objects();
         document.fix_indirect_lengths();
         document.read_trailers();
+        let direct_replacements = document.older.len();
         document.object_streams(sink);
-        xref::apply(&mut document, sink);
+        xref::apply(&mut document, sink, direct_replacements);
         document.layers = layers::Layers::read(&document);
         if document.too_deep {
             sink.incomplete(&Site::default(), Message::ObjectDepth.text().to_owned());
@@ -381,7 +382,7 @@ impl<'a> Document<'a> {
             let (Some(count), Some(first)) = (count, first) else {
                 sink.incomplete(
                     &site,
-                    "The PDF object stream has an unreadable header, so the scan could not read its objects.".to_owned(),
+                    crate::shield::Message::ObjectStreamHeader.text().to_owned(),
                 );
                 continue;
             };
@@ -595,7 +596,7 @@ impl<'a> Document<'a> {
                     ShieldSeverity::High,
                     site,
                     &uri,
-                    "A link of the PDF holds a placeholder for private data, so opening it sends the data to an outside server.".to_owned(),
+                    crate::shield::Message::PdfLinkData.text().to_owned(),
                 );
             }
         }

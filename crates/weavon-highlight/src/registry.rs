@@ -13,7 +13,6 @@ use crate::tokenizer::HighlightError;
 use crate::xml;
 
 mod builtin;
-mod lzma;
 
 use builtin::{BuiltinMeta, builtin_index, builtins, parse_builtin};
 

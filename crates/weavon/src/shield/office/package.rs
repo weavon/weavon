@@ -314,16 +314,15 @@ pub(crate) fn scan(sink: &mut Sink<'_>, bytes: &[u8]) {
     if names.len() < archive.len() {
         sink.incomplete(
             &Site::default(),
-            "The ZIP package has entries with non-UTF-8 names, so the scan could not read them."
-                .to_owned(),
+            crate::shield::Message::ZipEntryEncoding.text().to_owned(),
         );
     }
-    if let Some(comment) = zip_eocd_comment(bytes) {
+    if let Some(comment) = archive.comment() {
         let site = Site::part("zip comment");
         if is_binary(comment) {
             sink.incomplete(
                 &site,
-                "The ZIP package has a binary comment that the scan cannot read.".to_owned(),
+                crate::shield::Message::ZipBinaryComment.text().to_owned(),
             );
         } else {
             let text = decode_lossy(comment);
@@ -335,7 +334,7 @@ pub(crate) fn scan(sink: &mut Sink<'_>, bytes: &[u8]) {
         if by_key.insert(name.to_ascii_lowercase(), index).is_some() {
             sink.incomplete(
                 &Site::part(name.as_str()),
-                "The package has two parts whose names differ only in case, so a program can read either part.".to_owned(),
+                crate::shield::Message::DuplicateParts.text().to_owned(),
             );
         }
     }
@@ -514,8 +513,7 @@ fn properties(sink: &mut Sink<'_>, package: &mut Package<'_>) {
         } else if lower.contains("/embeddings/") {
             sink.incomplete(
                 &Site::part(name.as_str()),
-                "The part is an embedded object, and the scan does not read embedded objects."
-                    .to_owned(),
+                crate::shield::Message::EmbeddedObject.text().to_owned(),
             );
         } else if lower.ends_with(".rels") {
             let folder = name.rsplit_once("/_rels/").map_or("", |(prefix, _)| prefix);
@@ -557,7 +555,7 @@ fn properties(sink: &mut Sink<'_>, package: &mut Package<'_>) {
                         "oleobject" | "package" => {
                             sink.incomplete(
                                 &Site::part(relationship.target.as_str()),
-                                "The part is an embedded object, and the scan does not read embedded objects.".to_owned(),
+                                crate::shield::Message::EmbeddedObject.text().to_owned(),
                             );
                         }
                         _ => {}
@@ -599,7 +597,7 @@ fn other(sink: &mut Sink<'_>, package: &mut Package<'_>) {
     }
     sink.incomplete(
         &Site::default(),
-        "The ZIP package is of no kind that the scan knows, so the scan read only its text entries.".to_owned(),
+        crate::shield::Message::UnknownPackage.text().to_owned(),
     );
 }
 
@@ -623,48 +621,33 @@ fn scan_xml_comments(sink: &mut Sink<'_>, part: &str, text: &str) {
     }
 }
 
-fn zip_eocd_comment(bytes: &[u8]) -> Option<&[u8]> {
-    let min_start = bytes.len().saturating_sub(65_557);
-    let mut pos = bytes.len().checked_sub(22)?;
-    loop {
-        if bytes.get(pos..pos + 4) == Some(b"PK\x05\x06") {
-            let comment_len = usize::from(u16::from_le_bytes([bytes[pos + 20], bytes[pos + 21]]));
-            if pos + 22 + comment_len == bytes.len() {
-                return (comment_len > 0).then(|| &bytes[pos + 22..]);
-            }
-        }
-        if pos <= min_start {
-            return None;
-        }
-        pos -= 1;
-    }
-}
-
 fn scan_unlisted_parts(sink: &mut Sink<'_>, package: &mut Package<'_>) {
-    const HTML: &[&str] = &[".html", ".xhtml", ".htm", ".svg"];
-    const TEXT: &[&str] = &[".txt", ".md", ".json", ".csv"];
     for (index, name) in package.names.iter().enumerate() {
-        let lower = name.to_ascii_lowercase();
-        if lower.ends_with('/') || package.state.get(index).is_some_and(|part| part.read) {
+        if package.state.get(index).is_some_and(|part| part.read) {
             continue;
         }
-        let site = Site {
-            hidden_part: Some(rules::OFFICE_META),
-            ..Site::part(name.as_str())
+        let lower = name.to_ascii_lowercase();
+        let Some(extension) = lower.rfind('.').and_then(|at| lower.get(at..)) else {
+            continue;
         };
-        if lower.ends_with(".js") {
+        let html = weavon_ast::is_name!(extension, ".html" | ".xhtml" | ".htm" | ".svg");
+        if extension == ".js" {
             macro_part(sink, name, "a script", ShieldSeverity::High);
-        } else if HTML.iter().any(|suffix| lower.ends_with(suffix)) {
+        } else if html || weavon_ast::is_name!(extension, ".txt" | ".md" | ".json" | ".csv") {
             if let Some(text) = package.text(sink, name) {
-                markup::scan(sink, &text, TextKind::Html, &site);
-            }
-        } else if TEXT.iter().any(|suffix| lower.ends_with(suffix)) {
-            if let Some(text) = package.text(sink, name) {
-                let kind = markup::sniff(&text);
+                let site = Site {
+                    hidden_part: Some(rules::OFFICE_META),
+                    ..Site::part(name.as_str())
+                };
+                let kind = if html {
+                    TextKind::Html
+                } else {
+                    markup::sniff(&text)
+                };
                 markup::scan(sink, &text, kind, &site);
             }
-        } else if lower.ends_with(".xml")
-            && !matches!(
+        } else if extension == ".xml"
+            && !weavon_ast::is_name!(
                 lower.as_str(),
                 "[content_types].xml" | "meta-inf/manifest.xml" | "settings.xml"
             )

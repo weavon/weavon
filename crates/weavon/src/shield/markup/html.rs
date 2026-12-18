@@ -396,7 +396,7 @@ impl Walker<'_, '_, '_> {
             ShieldSeverity::Medium,
             &self.base.sub(start, end),
             snippet,
-            "The page has a script that runs when a browser opens it.".to_owned(),
+            crate::shield::Message::PageScript.text().to_owned(),
         );
     }
 

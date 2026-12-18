@@ -564,7 +564,7 @@ fn hidden_marks(chars: &[(usize, char)], rtl: bool, hits: &mut Vec<Hit>) {
                 hits,
                 first,
                 last,
-                "Many invisible characters in a short span can hide encoded data.".to_owned(),
+                crate::shield::Message::InvisibleText.text().to_owned(),
             );
         }
     }

@@ -7,52 +7,97 @@ const fn bucket(word: &[u8], mask: usize) -> usize {
     (first + (word.len() & mask) * 7) & mask
 }
 
-// Three common ASCII characters fit in 15 bits. The high bit distinguishes
-// a pair of packed bytes from a literal. Unicode tables keep their UTF-8 bytes.
-const fn symbol(b: u8) -> u8 {
-    match b {
-        b'a'..=b'z' => b - b'a',
-        b'-' => 26,
-        b'_' => 27,
-        b'.' => 28,
-        b':' => 29,
-        b'/' => 30,
-        b' ' => 31,
-        _ => 255,
-    }
-}
-
-const fn encode(word: &[u8], out: &mut [u8; 255]) -> usize {
+// Codes 0..=13 take one nibble. Code 14 selects the next 16 characters.
+// Code 15 introduces a literal byte. A final 15 by itself pads an odd length.
+const LETTERS: &[u8; 30] = b"etaoirnlscpdm-ufghbxkyvwqjz _/";
+const CODES: [u8; 256] = {
+    let mut codes = [u8::MAX; 256];
     let mut i = 0;
-    let mut n = 0;
-    while i < word.len() {
-        if i + 2 < word.len() {
-            let a = symbol(word[i]);
-            let b = symbol(word[i + 1]);
-            let c = symbol(word[i + 2]);
-            if (a | b | c) < 32 {
-                out[n] = 128 | (a << 2) | (b >> 3);
-                out[n + 1] = (b << 5) | c;
-                i += 3;
-                n += 2;
-                continue;
-            }
-        }
-        out[n] = word[i];
+    while i < LETTERS.len() {
+        codes[LETTERS[i] as usize] = i as u8;
         i += 1;
-        n += 1;
     }
-    n
+    codes
+};
+
+const fn encoded_len(word: &[u8]) -> usize {
+    let mut nibbles = 0usize;
+    let mut i = 0;
+    while i < word.len() {
+        nibbles += match CODES[word[i] as usize] {
+            0..=13 => 1,
+            14..=29 => 2,
+            _ => 3,
+        };
+        i += 1;
+    }
+    nibbles.div_ceil(2)
 }
 
-// The high nibble of the header gives the number of length bits in an
-// entry. Zero selects separate length and arm bytes. The low nibble
-// gives log2 of the bucket count plus 9 for packed ASCII tables.
+const fn encode(data: &mut [u8], start: usize, word: &[u8]) {
+    let mut at = start;
+    let mut pending = 0u16;
+    let mut bits = 0;
+    let mut i = 0;
+    while i < word.len() {
+        let (value, width) = match CODES[word[i] as usize] {
+            code @ 0..=13 => (code as u16, 4),
+            code @ 14..=29 => (14 | ((code as u16 - 14) << 4), 8),
+            _ => (15 | ((word[i] as u16) << 4), 12),
+        };
+        pending |= value << bits;
+        bits += width;
+        while bits >= 8 {
+            data[at] = pending as u8;
+            at += 1;
+            bits -= 8;
+            pending >>= 8;
+        }
+        i += 1;
+    }
+    if bits != 0 {
+        data[at] = pending as u8 | 0xf0;
+    }
+}
+
+const fn nibble(data: &[u8], index: usize) -> u8 {
+    (data[index / 2] >> ((index & 1) * 4)) & 15
+}
+
+const fn matches_encoded(data: &[u8], start: usize, len: usize, word: &[u8]) -> bool {
+    let mut at = start * 2;
+    let end = at + len * 2;
+    let mut i = 0;
+    while i < word.len() && at < end {
+        let code = nibble(data, at);
+        at += 1;
+        let byte = match code {
+            0..=13 => LETTERS[code as usize],
+            14 => {
+                at += 1;
+                LETTERS[14 + nibble(data, at - 1) as usize]
+            }
+            _ if at == end => return false,
+            _ => {
+                at += 2;
+                nibble(data, at - 2) | (nibble(data, at - 1) << 4)
+            }
+        };
+        if word[i] != byte {
+            return false;
+        }
+        i += 1;
+    }
+    i == word.len() && (at == end || (at + 1 == end && nibble(data, at) == 15))
+}
+
+// The header stores the encoding flag, the number of length bits in each
+// tag (zero for separate length and arm bytes), and log2 of the bucket count.
 struct Layout {
     buckets: usize,
-    ascii: bool,
     length_bits: u8,
     size: usize,
+    encoded: bool,
 }
 
 const fn index_end(buckets: usize) -> usize {
@@ -64,11 +109,11 @@ const fn index_end(buckets: usize) -> usize {
 }
 
 const fn layout(groups: Groups) -> Layout {
+    let mut packed = 0;
+    let mut max_packed = 0;
     let mut count = 0;
     let mut bytes = 0;
     let mut longest = 0;
-    let mut encoded = 0;
-    let mut ascii = true;
     let mut i = 0;
     while i < groups.len() {
         let mut j = 0;
@@ -78,9 +123,11 @@ const fn layout(groups: Groups) -> Layout {
             if len > longest {
                 longest = len;
             }
-            let word = groups[i][j].as_bytes();
-            ascii = ascii && word.is_ascii();
-            encoded += encode(word, &mut [0; 255]);
+            let n = encoded_len(groups[i][j].as_bytes());
+            packed += n;
+            if n > max_packed {
+                max_packed = n;
+            }
             bytes += len;
             count += 1usize;
             j += 1;
@@ -88,14 +135,15 @@ const fn layout(groups: Groups) -> Layout {
         i += 1;
     }
     let buckets = (count / 4).next_power_of_two();
-    let bits = (usize::BITS - longest.leading_zeros()) as u8;
-    let compact = bits != 0 && groups.len() <= 1 << (8 - bits);
-    let ascii = ascii && buckets <= 64 && encoded < bytes;
-    if ascii {
-        bytes = encoded;
+    let encoded = packed < bytes && max_packed <= longest;
+    if encoded {
+        bytes = packed;
+        longest = max_packed;
     }
+    let bits = (usize::BITS - longest.leading_zeros()) as u8;
+    let compact = bits != 0 && bits < 8 && groups.len() <= 1 << (8 - bits);
     Layout {
-        ascii,
+        encoded,
         buckets,
         length_bits: if compact { bits } else { 0 },
         size: index_end(buckets) + bytes + count * if compact { 1 } else { 2 },
@@ -118,17 +166,14 @@ impl<const N: usize> Packed<N> {
 
 pub const fn pack<const N: usize>(groups: Groups) -> Packed<N> {
     let Layout {
-        ascii,
+        encoded,
         buckets,
         length_bits,
         size,
     } = layout(groups);
     assert!(groups.len() <= 255 && buckets <= 256 && N <= 65535 && N == size);
     let mut data = [0; N];
-    data[0] = length_bits << 4 | buckets.trailing_zeros() as u8;
-    if ascii {
-        data[0] += 9;
-    }
+    data[0] = (encoded as u8) << 7 | length_bits << 4 | buckets.trailing_zeros() as u8;
     let mut pos = index_end(buckets);
     let mut slot = 0;
     loop {
@@ -146,13 +191,11 @@ pub const fn pack<const N: usize>(groups: Groups) -> Packed<N> {
             while j < groups[i].len() {
                 let word = groups[i][j].as_bytes();
                 if bucket(word, buckets - 1) == slot {
-                    let mut buf = [0; 255];
-                    let len = if ascii {
-                        encode(word, &mut buf)
+                    let len = if encoded {
+                        encoded_len(word)
                     } else {
                         word.len()
                     };
-                    let bytes = if ascii { &buf as &[u8] } else { word };
                     if length_bits == 0 {
                         data[pos] = len as u8;
                         data[pos + 1] = i as u8;
@@ -161,12 +204,16 @@ pub const fn pack<const N: usize>(groups: Groups) -> Packed<N> {
                         data[pos] = ((i << length_bits) | len) as u8;
                         pos += 1;
                     }
-                    let mut k = 0;
-                    while k < len {
-                        data[pos] = bytes[k];
-                        pos += 1;
-                        k += 1;
+                    if encoded {
+                        encode(&mut data, pos, word);
+                    } else {
+                        let mut k = 0;
+                        while k < len {
+                            data[pos + k] = word[k];
+                            k += 1;
+                        }
                     }
+                    pos += len;
                 }
                 j += 1;
             }
@@ -182,10 +229,8 @@ impl Names {
     pub const fn lookup(&self, word: &str) -> u8 {
         let data = self.0;
         let word = word.as_bytes();
-        let bits = data[0] >> 4;
-        let log = data[0] & 15;
-        let ascii = log >= 9;
-        let mask = (1 << if ascii { log - 9 } else { log }) - 1;
+        let bits = (data[0] >> 4) & 7;
+        let mask = (1 << (data[0] & 15)) - 1;
         let (mut pos, end) = if mask == 0 {
             (1, data.len())
         } else {
@@ -193,16 +238,6 @@ impl Names {
             let start = u16::from_le_bytes([data[offset], data[offset + 1]]);
             let end = u16::from_le_bytes([data[offset + 2], data[offset + 3]]);
             (start as usize, end as usize)
-        };
-        let mut buf = [0; 255];
-        let (word, word_len) = if ascii {
-            if word.len() > 255 || !word.is_ascii() {
-                return u8::MAX;
-            }
-            let len = encode(word, &mut buf);
-            (&buf as &[u8], len)
-        } else {
-            (word, word.len())
         };
         while pos < end {
             let tag = data[pos] as usize;
@@ -213,7 +248,11 @@ impl Names {
                 pos += 1;
                 (tag & ((1 << bits) - 1), (tag >> bits) as u8)
             };
-            if len == word_len {
+            if data[0] & 0x80 != 0 {
+                if matches_encoded(data, pos, len, word) {
+                    return arm;
+                }
+            } else if len == word.len() {
                 let mut i = 0;
                 while i < len && data[pos + i] == word[i] {
                     i += 1;
@@ -269,6 +308,39 @@ macro_rules! is_name {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn encoded_names_preserve_case_literals_and_padding() {
+        const WORDS: &[&str] = &[
+            "",
+            "table",
+            "tables",
+            "table:",
+            "tableÉ",
+            "table\0",
+            "table𐀀",
+            "abcdefghijklmnopqrstuvwxyz",
+            "table_1",
+        ];
+        const GROUPS: &[&[&str]] = &[WORDS];
+        assert!(super::layout(GROUPS).encoded);
+        for name in WORDS.iter().copied().chain([
+            "t",
+            "tab",
+            "tabl",
+            "tableé",
+            "Table",
+            "table_10",
+            "table\0x",
+            "table𐀁",
+        ]) {
+            assert_eq!(
+                crate::is_name!(name, in WORDS),
+                WORDS.contains(&name),
+                "{name:?}"
+            );
+        }
+    }
+
     #[test]
     fn packed_names_keep_literal_bytes_and_match_only_complete_words() {
         const NAMES: &[&str] = &[

@@ -55,6 +55,8 @@ mod md5;
 pub mod meta_context;
 mod nfc;
 mod packed;
+#[doc(hidden)]
+pub mod png;
 mod schemes;
 #[rustfmt::skip]
 mod nfc_tables;

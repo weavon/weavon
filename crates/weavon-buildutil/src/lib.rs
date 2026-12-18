@@ -2,6 +2,9 @@
 
 #![forbid(unsafe_code)]
 
+mod lzma;
+pub use lzma::lzma_compress;
+
 use std::io::{self, Write};
 use std::num::NonZeroU64;
 

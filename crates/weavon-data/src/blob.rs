@@ -3,7 +3,7 @@
 use std::io::{self, Read};
 use std::sync::OnceLock;
 
-static BLOB: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/data.zlib"));
+static BLOB: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/data.lzma"));
 
 include!(concat!(env!("OUT_DIR"), "/data-index.rs"));
 
@@ -39,15 +39,10 @@ pub(crate) fn text(slot: usize) -> &'static str {
         let &(first, last, len, _) = GROUPS.get(group)?;
         let cell = cache.get(group)?;
         let text = cell.get_or_init(|| {
-            let mut text = String::with_capacity(len as usize);
-            if let Some(stream) = BLOB.get(first as usize..last as usize)
-                && flate2::read::ZlibDecoder::new(stream)
-                    .read_to_string(&mut text)
-                    .is_ok()
-            {
-                return text;
-            }
-            String::new()
+            BLOB.get(first as usize..last as usize)
+                .and_then(|stream| crate::lzma_decompress_prefix(stream, len as usize))
+                .and_then(|bytes| String::from_utf8(bytes).ok())
+                .unwrap_or_default()
         });
         text.get(start as usize..end as usize)
     };

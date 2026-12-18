@@ -13,12 +13,10 @@
 
 use std::sync::OnceLock;
 
-use crate::blob::inflate_zlib;
-
 mod office;
 pub use office::{OFFICE_FONTS, OFFICE_GROUP, OFFICE_PACK_LICENSE, OfficeFont, office_font};
 
-static FONTS_BUNDLE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/fonts-bundle.zlib"));
+static FONTS_BUNDLE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/fonts-bundle.lzma"));
 
 struct FontBundle {
     items: [Vec<u8>; 4],
@@ -578,7 +576,7 @@ fn decode_bundle(raw: &[u8]) -> Option<[Vec<u8>; 4]> {
 fn bundle() -> &'static FontBundle {
     static CELL: OnceLock<FontBundle> = OnceLock::new();
     CELL.get_or_init(|| {
-        let raw = inflate_zlib(FONTS_BUNDLE).unwrap_or_default();
+        let raw = crate::lzma_decompress_prefix(FONTS_BUNDLE, usize::MAX).unwrap_or_default();
         let items = decode_bundle(&raw).unwrap_or_default();
         FontBundle { items }
     })

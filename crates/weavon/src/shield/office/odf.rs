@@ -191,7 +191,7 @@ impl Walker<'_, '_> {
                         ShieldSeverity::High,
                         &self.site,
                         local,
-                        "The document holds a script or an event macro, which can run code when a program opens it.".to_owned(),
+                        crate::shield::Message::DocumentScript.text().to_owned(),
                     );
                 }
             }

@@ -1,5 +1,5 @@
 //! Clean-room LZMA1 encoder (fixed lc=2, lp=0, pb=0).
-//! Decoded by `lzma_decompress_prefix` in `src/registry/lzma.rs`.
+//! Decoded by `weavon_data::lzma_decompress_prefix`.
 
 use std::io;
 use std::ops::ControlFlow;
@@ -464,7 +464,8 @@ impl PriceTable {
     }
 }
 
-pub(super) fn lzma_compress(raw: &[u8], optimal: bool) -> io::Result<Vec<u8>> {
+/// Compresses one block of embedded data. Debug builds use the faster greedy encoder.
+pub fn lzma_compress(raw: &[u8]) -> io::Result<Vec<u8>> {
     let n = raw.len();
     let len_u32 = u32::try_from(n).map_err(io::Error::other)?;
     let mut out = Vec::with_capacity(n / 3 + 4);
@@ -474,7 +475,7 @@ pub(super) fn lzma_compress(raw: &[u8], optimal: bool) -> io::Result<Vec<u8>> {
     }
 
     let mut rc = RangeEnc::new(n / 3);
-    if optimal {
+    if std::env::var("OPT_LEVEL").is_ok_and(|level| level != "0") {
         compress_optimal(raw, &mut rc);
     } else {
         compress_greedy(raw, &mut rc);

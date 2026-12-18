@@ -138,6 +138,21 @@ impl<'a> Archive<'a> {
         })
     }
 
+    /// Returns the final ZIP comment if it is present and nonempty.
+    #[doc(hidden)]
+    pub fn comment(&self) -> Option<&'a [u8]> {
+        let (mut cursor, first) = eocd_start(self.bytes);
+        while let Some(pos) = next_eocd(self.bytes, &mut cursor, first) {
+            if ends_file(self.bytes, pos) {
+                return self
+                    .bytes
+                    .get(pos + super::EOCD_LEN..)
+                    .filter(|text| !text.is_empty());
+            }
+        }
+        None
+    }
+
     /// Returns the total number of entries in the archive.
     pub fn len(&self) -> usize {
         self.entries.len()

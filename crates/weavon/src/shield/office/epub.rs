@@ -24,7 +24,9 @@ pub(super) fn scan(sink: &mut Sink<'_>, package: &mut Package<'_>) {
     let Some(rootfile) = rootfile.filter(|name| package.has(name)) else {
         sink.incomplete(
             &Site::part("META-INF/container.xml"),
-            "The EPUB package names no package document that the scan can read.".to_owned(),
+            crate::shield::Message::MissingEpubDocument
+                .text()
+                .to_owned(),
         );
         return;
     };
@@ -142,7 +144,7 @@ fn check_encryption(sink: &mut Sink<'_>, package: &mut Package<'_>) {
     if entries == 0 || encrypted {
         sink.incomplete(
             &Site::part(NAME),
-            "The EPUB package holds encrypted parts, so the scan could not read them.".to_owned(),
+            crate::shield::Message::EncryptedEpub.text().to_owned(),
         );
     }
 }

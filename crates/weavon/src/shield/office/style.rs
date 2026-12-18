@@ -101,10 +101,7 @@ impl Styles {
             }
         }
         if too_deep {
-            sink.incomplete(
-                site,
-                "The style chain is longer than the nesting limit, so the scan did not read the oldest styles.".to_owned(),
-            );
+            sink.incomplete(site, crate::shield::Message::StyleChain.text().to_owned());
         }
     }
 

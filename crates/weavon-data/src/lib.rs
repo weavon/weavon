@@ -11,6 +11,9 @@
 #![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 mod blob;
+mod lzma;
+#[doc(hidden)]
+pub use lzma::lzma_decompress_prefix;
 pub mod cold;
 pub mod csl;
 pub mod fonts;

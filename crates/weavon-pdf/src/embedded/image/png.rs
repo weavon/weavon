@@ -747,67 +747,13 @@ pub(super) fn unfilter(
     previous: Option<&[u8]>,
     step: usize,
 ) -> std::result::Result<(), Failure> {
-    let above = |index: usize| {
-        previous
-            .and_then(|row| row.get(index).copied())
-            .unwrap_or(0)
-    };
-    match filter {
-        0 => {}
-        1 => {
-            for index in step..current.len() {
-                current[index] = current[index].wrapping_add(current[index - step]);
-            }
-        }
-        2 => {
-            if let Some(row) = previous {
-                for (value, up) in current.iter_mut().zip(row) {
-                    *value = value.wrapping_add(*up);
-                }
-            }
-        }
-        3 => {
-            for index in 0..current.len() {
-                let left = if index >= step {
-                    current[index - step]
-                } else {
-                    0
-                };
-                let mean = (u16::from(left) + u16::from(above(index))) / 2;
-                current[index] = current[index].wrapping_add(mean as u8);
-            }
-        }
-        4 => {
-            for index in 0..current.len() {
-                let (left, corner) = if index >= step {
-                    (current[index - step], above(index - step))
-                } else {
-                    (0, 0)
-                };
-                current[index] = current[index].wrapping_add(paeth(left, above(index), corner));
-            }
-        }
-        _ => {
-            return skip(weavon_ast::join_text!(
-                "the PNG file has the unknown row filter ",
-                filter
-            ));
-        }
-    }
-    Ok(())
-}
-
-pub(super) fn paeth(left: u8, above: u8, corner: u8) -> u8 {
-    let estimate = i16::from(left) + i16::from(above) - i16::from(corner);
-    let to_left = (estimate - i16::from(left)).abs();
-    let to_above = (estimate - i16::from(above)).abs();
-    let to_corner = (estimate - i16::from(corner)).abs();
-    if to_left <= to_above && to_left <= to_corner {
-        left
-    } else if to_above <= to_corner {
-        above
+    if weavon_core::shared::png::unfilter(filter, current, previous, step) {
+        Ok(())
     } else {
-        corner
+        skip(weavon_ast::join_text!(
+            "the PNG file has the unknown row filter ",
+            filter
+        ))
     }
 }
 

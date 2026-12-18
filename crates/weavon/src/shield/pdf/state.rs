@@ -29,7 +29,7 @@ pub(super) enum BlendMode {
 
 impl BlendMode {
     pub(super) fn named(name: &str) -> Option<Self> {
-        Some(match name {
+        Some(weavon_ast::match_name! { name,
             "Normal" | "Compatible" => Self::Normal,
             "Multiply" => Self::Multiply,
             "Screen" => Self::Screen,
@@ -147,7 +147,11 @@ fn set_lum(c: Rgb, l: f32) -> Rgb {
 fn set_sat(c: Rgb, s: f32) -> Rgb {
     let mut ch = [c.red, c.green, c.blue];
     let mut order = [0usize, 1, 2];
-    order.sort_by(|&a, &b| ch[a].total_cmp(&ch[b]));
+    for (a, b) in [(0, 1), (1, 2), (0, 1)] {
+        if ch[order[a]].total_cmp(&ch[order[b]]).is_gt() {
+            order.swap(a, b);
+        }
+    }
     let [lo, mid, hi] = order;
     if ch[hi] > ch[lo] {
         ch[mid] = (ch[mid] - ch[lo]) * s / (ch[hi] - ch[lo]);

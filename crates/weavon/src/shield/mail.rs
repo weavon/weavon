@@ -403,7 +403,7 @@ impl Reader<'_, '_> {
         if variants.len() > 4 {
             self.sink.incomplete(
                 &site,
-                "The mail entity declares more Content-Type headers than the limit.".to_owned(),
+                crate::shield::Message::ContentTypeLimit.text().to_owned(),
             );
             variants.truncate(4);
         }

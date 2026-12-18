@@ -161,7 +161,7 @@ pub(super) fn page(document: &Document<'_>, sink: &mut Sink<'_>, page: &Page<'_>
     if missing {
         sink.incomplete(
             site,
-            "The page names a content stream that the scan could not read.".to_owned(),
+            crate::shield::Message::MissingPageStream.text().to_owned(),
         );
     }
     let mut interpreter = Interpreter::new(document, sink, site, page.visible_box);

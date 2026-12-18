@@ -395,7 +395,7 @@ impl Slide<'_, '_> {
             self.budget.spent = true;
             self.sink.incomplete(
                 &self.site,
-                "The presentation has more shapes than the scan compares, so the scan did not check which shapes cover the rest of the text.".to_owned(),
+                crate::shield::Message::ShapeLimit.text().to_owned(),
             );
         }
         found

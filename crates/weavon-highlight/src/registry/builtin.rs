@@ -1,9 +1,9 @@
 use std::sync::OnceLock;
 
-use super::lzma::lzma_decompress_prefix;
 use super::{BUILTIN_COUNT, HOT_PREFIX_LEN, INDEX_RAW_LEN};
 use crate::clean;
 use crate::syntax::Syntax;
+use weavon_core::lzma_decompress_prefix;
 
 /// The solid LZMA1 stream of compact binary syntax definitions, ordered with
 /// common languages first so early-stop prefix decoding stays sub-millisecond.

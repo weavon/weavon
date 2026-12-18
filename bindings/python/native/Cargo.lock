@@ -699,6 +699,7 @@ name = "weavon-highlight"
 version = "0.3.1"
 dependencies = [
  "weavon-ast",
+ "weavon-buildutil",
  "weavon-core",
  "weavon-highlight-core",
 ]

@@ -11,7 +11,6 @@
 
 use std::io::Read;
 use std::rc::Rc;
-use weavon_ast::slicing::CopyExt as _;
 
 use flate2::read::{DeflateDecoder, ZlibDecoder};
 
@@ -153,59 +152,12 @@ fn predict(data: Vec<u8>, parms: Option<&Dict>) -> FilterResult {
 }
 
 fn png(data: &[u8], pixel_bytes: usize, row_len: usize) -> Vec<u8> {
-    // A row is never longer than the data, so the buffers stay small.
-    let row_len = row_len.min(data.len());
-    let mut out = Vec::new();
-    let mut previous = vec![0u8; row_len];
-    let mut row = vec![0u8; row_len];
-    for chunk in data.chunks(row_len + 1) {
-        let Some((&filter, source)) = chunk.split_first() else {
-            break;
-        };
-        let count = source.len();
-        for (index, &src_byte) in source.iter().enumerate() {
-            let left = index
-                .checked_sub(pixel_bytes)
-                .and_then(|j| row.get(j).copied())
-                .unwrap_or(0);
-            let up = previous.get(index).copied().unwrap_or(0);
-            let corner = index
-                .checked_sub(pixel_bytes)
-                .and_then(|j| previous.get(j).copied())
-                .unwrap_or(0);
-            let predicted = match filter {
-                1 => left,
-                2 => up,
-                3 => ((u16::from(left) + u16::from(up)) / 2) as u8,
-                4 => paeth(left, up, corner),
-                _ => 0,
-            };
-            if let Some(slot) = row.get_mut(index) {
-                *slot = src_byte.wrapping_add(predicted);
-            }
-        }
-        if let Some(r) = row.get(..count) {
-            out.extend_from_slice(r);
-            if let Some(p) = previous.get_mut(..count) {
-                p.copy_all(r);
-            }
-        }
+    let mut out = Vec::with_capacity(data.len());
+    for row in data.chunks(row_len.min(data.len()) + 1) {
+        // The reader accepts incomplete final rows and treats unknown filters as raw bytes.
+        weavon_core::shared::png::append_row(&mut out, row, row_len, pixel_bytes);
     }
     out
-}
-
-fn paeth(left: u8, up: u8, corner: u8) -> u8 {
-    let estimate = i16::from(left) + i16::from(up) - i16::from(corner);
-    let to_left = (estimate - i16::from(left)).abs();
-    let to_up = (estimate - i16::from(up)).abs();
-    let to_corner = (estimate - i16::from(corner)).abs();
-    if to_left <= to_up && to_left <= to_corner {
-        left
-    } else if to_up <= to_corner {
-        up
-    } else {
-        corner
-    }
 }
 
 fn tiff(mut data: Vec<u8>, colors: usize, bits: usize, row_len: usize) -> FilterResult {

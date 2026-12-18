@@ -40,15 +40,15 @@ pub(super) fn scan_metadata(document: &Document<'_>, sink: &mut Sink<'_>, depth:
     let mut seen = HashSet::new();
     for (number, object) in xfas {
         if let Object::Stream(_, start, _) = object
-            && seen.insert((number, *start))
+            && seen.insert((number as usize, *start))
         {
             xfa_stream(document, sink, number, object);
         }
     }
-    let mut seen_files = HashSet::new();
+    seen.clear();
     for (number, object) in files {
         if let Object::Stream(_, start, _) = object
-            && seen_files.insert((number, *start))
+            && seen.insert((number as usize, *start))
         {
             embedded_file(document, sink, number, object, depth);
         }
@@ -92,7 +92,7 @@ fn collect_xfa<'b>(
     if missing {
         sink.incomplete(
             &super::object_site(owner),
-            "The PDF has an XFA form stream that the scan could not read.".to_owned(),
+            crate::shield::Message::XfaStream.text().to_owned(),
         );
     }
 }
@@ -110,11 +110,7 @@ fn xfa_stream(document: &Document<'_>, sink: &mut Sink<'_>, number: u32, object:
         .filter(|text| !text.contains('\0'));
     match text {
         Some(text) => markup::scan(sink, text, TextKind::Html, &site),
-        None => sink.incomplete(
-            &site,
-            "The PDF has an XFA form stream that is not UTF-8 text, so the scan could not read it."
-                .to_owned(),
-        ),
+        None => sink.incomplete(&site, crate::shield::Message::XfaBinary.text().to_owned()),
     }
 }
 
@@ -133,11 +129,7 @@ fn embedded_file(
         if depth < MAX_EMBEDDED_DEPTH {
             scan_depth(sink, &data, depth + 1, None);
         } else {
-            sink.incomplete(
-                &site,
-                "The PDF embeds another PDF deeper than the limit, so the scan did not read it."
-                    .to_owned(),
-            );
+            sink.incomplete(&site, crate::shield::Message::PdfDepth.text().to_owned());
         }
         return;
     }
@@ -147,8 +139,7 @@ fn embedded_file(
         } else {
             sink.incomplete(
                 &site,
-                "The PDF embeds an archive deeper than the limit, so the scan did not read it."
-                    .to_owned(),
+                crate::shield::Message::ArchiveDepth.text().to_owned(),
             );
         }
         return;

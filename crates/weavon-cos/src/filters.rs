@@ -297,48 +297,15 @@ fn png(
     for group in data.chunks(group_len(row_len + 1)) {
         limits.check()?;
         for row in group.chunks_exact(row_len + 1) {
-            let (kind, raw) = (row[0], &row[1..]);
-            let start = out.len();
-            out.extend_from_slice(raw);
-            for i in start..out.len() {
-                let column = i - start;
-                let left = if column >= bpp { out[i - bpp] } else { 0 };
-                let up = if start > 0 { out[i - row_len] } else { 0 };
-                let up_left = if start > 0 && column >= bpp {
-                    out[i - row_len - bpp]
-                } else {
-                    0
-                };
-                let base = match kind {
-                    0 => 0,
-                    1 => left,
-                    2 => up,
-                    3 => ((u16::from(left) + u16::from(up)) / 2) as u8,
-                    4 => paeth(left, up, up_left),
-                    _ => {
-                        return Err(CosError::malformed(
-                            offset,
-                            "a PNG predictor row has a type above 4",
-                        ));
-                    }
-                };
-                out[i] = out[i].wrapping_add(base);
+            if !weavon_core::shared::png::append_row(&mut out, row, row_len, bpp) {
+                return Err(CosError::malformed(
+                    offset,
+                    "a PNG predictor row has a type above 4",
+                ));
             }
         }
     }
     Ok(out)
-}
-
-fn paeth(left: u8, up: u8, up_left: u8) -> u8 {
-    let estimate = i16::from(left) + i16::from(up) - i16::from(up_left);
-    let distance = |value: u8| (estimate - i16::from(value)).abs();
-    if distance(left) <= distance(up) && distance(left) <= distance(up_left) {
-        left
-    } else if distance(up) <= distance(up_left) {
-        up
-    } else {
-        up_left
-    }
 }
 
 fn tiff(
