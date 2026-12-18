@@ -781,6 +781,21 @@ impl<'a, 'b> Converter<'a, 'b> {
             matches!(it, BodyItem::Para(p) if is_caption_style(&p.style_names) || p.has_seq_any)
         });
         let blocks = self.build_blocks(items, false, true)?;
+        if self.context.capture_scene() {
+            let text = weavon_core::shared::stringify_blocks(&blocks);
+            let address = weavon_ast::join_text!(scope.path, "#txbxContent-", content.id());
+            let file = self
+                .context
+                .source_map_mut()
+                .add_file(address, text.as_str());
+            self.context.emit_diagnostic(
+                weavon_core::Diagnostic::warning(
+                    "W_LAYOUT_UNSUPPORTED",
+                    "The PDF places the text box in the document flow.",
+                )
+                .with_span(weavon_core::ByteSpan::new(file, 0, text.len() as u32)),
+            );
+        }
         if is_cap {
             extra.caption_blocks.extend(blocks);
         } else {

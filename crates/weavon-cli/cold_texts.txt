@@ -93,7 +93,6 @@ Options:
 Usage:
   weavon [OPTIONS] [FILES]
   weavon COMMAND [ARGS]
-  weavon help [COMMAND]
 
 Quick start:
   weavon notes.md -s -o notes.html               Convert Markdown to a complete HTML page
@@ -149,6 +148,8 @@ or 'weavon help COMMAND' (or 'weavon COMMAND --help') for command help.
   --pdf-append=FILE                    Append PDF pages after output (repeatable)
   --pdf-watermark=TEXT                 Stamp a diagonal watermark across PDF pages
   --pdf-bates=SPEC                     Stamp sequential Bates numbers on PDF pages
+  --overlay                            Mark defects on PNG pages and write a JSON file
+  --contact-sheet                      Tile the pages in one PNG file
   --pdf-check[=STANDARD]               Check PDF/A-2u and PDF/UA-1 compliance (pdfa-2u|pdfa-2b|pdfua-1|all)
   --docx-live-fields                   Emit live Word REF/SEQ and Zotero citation fields
   --math-svg                           Render TeX math to inline SVG in HTML output (or --math-method=svg)
@@ -410,6 +411,7 @@ Key service level objectives appear in @tbl:slo.
 Usage:
   weavon check [OPTIONS] [FILE]
   weavon check --evidence BUNDLE [--verify-key PATH]
+  weavon check --preflight FILE [--json] [--overlay DIR_OR_PNG] [--contact-sheet]
 
 Options:
   -f, --from FORMAT          Input format (inferred from extension if omitted)
@@ -419,6 +421,9 @@ Options:
   --signing-key PATH         Ed25519 seed file (default is a new random key)
   --verify-key PATH          Require this Ed25519 public key when verifying
                              Key files hold 32 bytes or 64 lowercase hex digits.
+  --preflight                Check page layout, fonts, and images
+  --overlay DIR_OR_PNG       Mark defects at 144 dpi and write PNG.json
+  --contact-sheet            Tile the marked pages in one PNG file
   --checks LIST              Comma list of lint, audit, fonts, pdf, and injection
                              (default: fonts, or pdf for a PDF file)
   --format FMT               Output format: human, json, or sarif (default: human)

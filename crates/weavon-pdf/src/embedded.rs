@@ -21,7 +21,7 @@ mod font_index;
 mod html;
 mod hyphen;
 mod image;
-mod image_decode;
+pub(crate) mod image_decode;
 mod inline_html;
 mod knuth_plass;
 mod latex_boundary;

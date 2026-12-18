@@ -214,7 +214,12 @@ impl Subcommand {
     /// Returns the subcommand of a hidden old name (ADR 0001 rule 5) and the
     /// option that the old name puts before its arguments.
     pub fn from_alias(name: &str) -> Option<(Self, &'static str)> {
-        (name == "scan").then_some((Subcommand::Check, "--checks=injection"))
+        let flag = match name {
+            "scan" => "--checks=injection",
+            "preflight" => "--preflight",
+            _ => return None,
+        };
+        Some((Subcommand::Check, flag))
     }
 
     pub(crate) fn usage(self) -> &'static str {

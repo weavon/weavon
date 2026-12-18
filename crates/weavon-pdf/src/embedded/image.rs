@@ -372,7 +372,12 @@ impl ImageStore {
     /// the PDF must show the alt text. A failed image gives the warning
     /// `W_PDF_IMAGE_FALLBACK` one time for each URL. Returns an error only
     /// when the conversion must stop.
-    pub(super) fn load(&mut self, context: &mut Context, url: &str) -> Result<Option<usize>> {
+    pub(super) fn load(
+        &mut self,
+        context: &mut Context,
+        url: &str,
+        alt: &str,
+    ) -> Result<Option<usize>> {
         // A long data URI keys the cache by its digest, so the cache does
         // not keep a second copy of the image.
         let key = if url.len() > 1024 {
@@ -429,12 +434,12 @@ impl ImageStore {
                     } else {
                         "Check that the image path exists and is readable, or pass --resource-path."
                     };
-                    warn_fallback(context, url, &reason, help.to_owned());
+                    warn_fallback(context, url, alt, &reason, help.to_owned());
                     None
                 }
                 FailureKind::Skip(reason) => {
                     let help = "Use a JPEG, PNG, GIF, WebP or SVG image within the size limits.";
-                    warn_fallback(context, url, &reason, help.to_owned());
+                    warn_fallback(context, url, alt, &reason, help.to_owned());
                     None
                 }
                 FailureKind::Budget(reason) => {
@@ -447,7 +452,7 @@ impl ImageStore {
                     } else {
                         "Use smaller or fewer images.".to_owned()
                     };
-                    warn_fallback(context, url, &reason, help);
+                    warn_fallback(context, url, alt, &reason, help);
                     None
                 }
             },
@@ -751,17 +756,22 @@ fn decode(
 }
 
 /// Gives the warning `W_PDF_IMAGE_FALLBACK` for the image at `url`.
-fn warn_fallback(context: &mut Context, url: &str, reason: &str, help: String) {
-    context.emit_diagnostic(
-        Diagnostic::warning(
-            "W_PDF_IMAGE_FALLBACK",
-            format!(
-                "The embedded PDF engine cannot show the image {}: {reason}. The PDF shows the alt text.",
-                short_url(url)
-            ),
-        )
-        .with_help(help),
-    );
+fn warn_fallback(context: &mut Context, url: &str, alt: &str, reason: &str, help: String) {
+    let url = short_url(url);
+    let mut diagnostic = Diagnostic::warning(
+        "W_PDF_IMAGE_FALLBACK",
+        format!(
+            "The embedded PDF engine cannot show the image {url}: {reason}. The PDF shows the alt text."
+        ),
+    )
+    .with_help(help);
+    if !alt.is_empty() {
+        let label = weavon_ast::join_text!("[", alt, "]");
+        let length = label.len() as u32;
+        let file = context.source_map_mut().add_file(url, label);
+        diagnostic.primary = Some(weavon_core::ByteSpan::new(file, 0, length));
+    }
+    context.emit_diagnostic(diagnostic);
 }
 
 /// Returns a URL for a message: a data URI shows only its media type.

@@ -922,7 +922,7 @@ impl<'d> Layout<'d, '_> {
         url: &str,
         style: &RunStyle,
     ) -> Result<Option<ImagePiece>> {
-        let Some(index) = self.images.load(self.ctx, url)? else {
+        let Some(index) = self.images.load(self.ctx, url, alt)? else {
             return Ok(None);
         };
         let (_, content_w) = self.content_box();

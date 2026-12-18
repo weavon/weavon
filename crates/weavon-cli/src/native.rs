@@ -187,6 +187,10 @@ pub struct NativeSettings {
     pub pdf_watermark: Option<String>,
     /// `--pdf-bates=SPEC` stamps sequential Bates numbers (e.g. `CASE-000001`) on every page.
     pub pdf_bates: Option<String>,
+    /// Mark layout findings on PNG output.
+    pub overlay: bool,
+    /// Tile the pages in a single PNG file.
+    pub contact_sheet: bool,
     /// `--pdf-check[=pdfa-2u|pdfa-2b|pdfua-1|all]` runs built-in PDF compliance checks.
     pub pdf_check: Option<PdfCheckTarget>,
     /// True when `--pdf-check=<STANDARD>` was passed explicitly (rather than bare `--pdf-check`).
@@ -542,6 +546,8 @@ pub fn apply(native: &mut NativeSettings, action: &NativeAction) -> Result<()> {
             }
             native.pdf_bates = Some(value.trim().to_owned());
         },
+        "overlay" => native.overlay = true,
+        "contact-sheet" => native.contact_sheet = true,
         "pdf-check" => {
             let (standard, explicit) = match action.value.as_deref() {
                 None => (

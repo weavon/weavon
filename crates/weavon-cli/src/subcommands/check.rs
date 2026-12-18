@@ -1,4 +1,6 @@
-//! The rules of this command are in ADR 0001 rule 17 (docs/adr/0001-commands.md).
+//! The rules of this command are in ADR 0001 rules 17 and 18 (docs/adr/0001-commands.md).
+
+pub(crate) mod preflight;
 
 mod evidence;
 
@@ -20,7 +22,7 @@ use super::lint::{self, Lint};
 use crate::convert::RunHooks;
 use crate::settings::{Settings, VarValue};
 
-const KNOWN: &str = "from to checks evidence signing-key verify-key format diagnostics fail-on sandbox data-dir variable metadata help";
+const KNOWN: &str = "from to checks preflight overlay contact-sheet evidence signing-key verify-key format diagnostics fail-on sandbox data-dir variable metadata help";
 
 const LINT: u8 = 1;
 const AUDIT: u8 = 2;
@@ -71,16 +73,20 @@ impl FailOn {
             }).map_err(Into::into)
     }
 
+    fn severity(diagnostic: &Diagnostic) -> u8 {
+        match diagnostic.severity {
+            Severity::Error => ERROR,
+            Severity::Warning => WARNING,
+            Severity::Info | Severity::Hint => NOTE,
+        }
+    }
+
     fn fails(self, report: &Report) -> bool {
         let diagnostics = report
             .diagnostics
             .iter()
             .flat_map(|(diagnostics, _)| diagnostics)
-            .map(|diagnostic| match diagnostic.severity {
-                Severity::Error => ERROR,
-                Severity::Warning => WARNING,
-                Severity::Info | Severity::Hint => NOTE,
-            });
+            .map(Self::severity);
         let events = report
             .loss
             .iter()
@@ -156,6 +162,8 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     let mut format = DiagnosticFormat::Human;
     let mut fail_on = FailOn::ERROR;
     let mut checks = None;
+    let mut preflight = false;
+    let mut overlay = None;
     let mut input = None;
     let mut bundle = None;
     let mut signing_key = None;
@@ -165,6 +173,15 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
             Arg::Option(name, value) => weavon::ast::match_name! { name,
                 "-f" | "--from" => settings.from = Some(args.value(name, value)?),
                 "-t" | "--to" => settings.to = Some(args.value(name, value)?),
+                "--preflight" => {
+                    args.flag(name, value)?;
+                    preflight = true;
+                },
+                "--overlay" => overlay = Some(args.value(name, value)?),
+                "--contact-sheet" => {
+                    args.flag(name, value)?;
+                    settings.native.contact_sheet = true;
+                },
                 "--evidence" => bundle = Some(args.text(name, value)?),
                 "--signing-key" => signing_key = Some(args.text(name, value)?),
                 "--verify-key" => verify_key = Some(args.text(name, value)?),
@@ -209,6 +226,16 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         }
     }
 
+    if !preflight && (overlay.is_some() || settings.native.contact_sheet) {
+        return Err(option_error(
+            "--overlay and --contact-sheet need --preflight.".to_owned(),
+        ));
+    }
+    if preflight && (checks.is_some() || bundle.is_some()) {
+        return Err(option_error(
+            "Use --preflight without --checks or --evidence.".to_owned(),
+        ));
+    }
     if signing_key.is_some() && (bundle.is_none() || input.is_none()) {
         return Err(crate::opt_err(
             "--signing-key needs --evidence BUNDLE FILE.",
@@ -223,6 +250,9 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         ));
     }
     let input = input.unwrap_or_else(|| "-".to_owned());
+    if preflight {
+        return preflight::check(settings, input, format, fail_on, overlay);
+    }
     let stdin = is_stdin(Some(&input));
     let pdf_input = !stdin
         && input
@@ -370,6 +400,7 @@ fn pdf_findings(bytes: &[u8]) -> Vec<Diagnostic> {
 
 #[derive(Default)]
 pub(super) struct Conversion {
+    sources: SourceMap,
     diagnostics: Vec<Diagnostic>,
     output: Option<Vec<u8>>,
     pub(super) loss: Option<LossReport>,
@@ -390,18 +421,20 @@ pub(super) fn convert(
     let thread = std::thread::Builder::new()
         .stack_size(crate::CONVERSION_STACK_BYTES)
         .spawn(move || -> Result<Conversion> {
+            let mut sources = SourceMap::new();
             let mut output = None;
             let mut diagnostics = Vec::new();
             let mut loss = None;
             let hooks = RunHooks {
                 preloaded,
                 output: Some(&mut output),
-                diagnostics: Some(&mut diagnostics),
+                diagnostics: Some((&mut diagnostics, &mut sources)),
                 loss_report: wants_loss.then_some(&mut loss),
                 ..RunHooks::default()
             };
             crate::convert::run_with(settings, vec![input], hooks)?;
             Ok(Conversion {
+                sources,
                 diagnostics,
                 output,
                 loss: wants_loss.then(|| loss.unwrap_or_default()),

@@ -72,7 +72,7 @@ impl JsonMode {
                     args.push("--json".to_owned());
                     None
                 }
-                "check" | "audit" | "extract" => Some("--format=json"),
+                "check" | "preflight" | "audit" | "extract" => Some("--format=json"),
                 "lint" => Some("--diagnostics=json"),
                 _ => None,
             };
@@ -85,7 +85,7 @@ impl JsonMode {
         if status == 1
             && matches!(
                 args.first().map(String::as_str),
-                Some("check" | "lint" | "audit")
+                Some("check" | "preflight" | "lint" | "audit")
             )
         {
             write_error(&weavon::error::ErrorRecord::new(

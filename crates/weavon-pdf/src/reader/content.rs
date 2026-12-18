@@ -302,19 +302,20 @@ pub(crate) fn interpret_items(
     budget: &mut Budget,
     page: &Page,
     page_to_display: Transform2D,
-    visible: Rect,
+    visible: Option<Rect>,
     max_output: usize,
-) -> Result<(PageContent, Vec<PageItem>)> {
-    let geometry = Geometry::new(page_to_display, max_output);
+) -> Result<(PageContent, Vec<PageItem>, Vec<usize>)> {
+    let mut geometry = Geometry::new(page_to_display, max_output);
+    geometry.preflight = visible.is_none();
     let mut interpreter = Interpreter::new(document, cache, budget, Some(geometry));
-    interpreter.state.clip = Some(visible);
+    interpreter.state.clip = visible.or_else(|| Rect::new(-1e12, -1e12, 1e12, 1e12));
     interpreter.run_page(page)?;
     interpreter.document.check_deadline()?;
-    let items = interpreter
+    let (items, substitutes) = interpreter
         .geometry
-        .map(|geometry| geometry.items)
+        .map(|geometry| (geometry.items, geometry.substitutes))
         .unwrap_or_default();
-    Ok((interpreter.out, items))
+    Ok((interpreter.out, items, substitutes))
 }
 
 impl<'d, 'a> Interpreter<'d, 'a> {

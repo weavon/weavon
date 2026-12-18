@@ -799,6 +799,7 @@ dependencies = [
  "weavon-lua",
  "weavon-native",
  "weavon-office",
+ "weavon-pages",
  "weavon-pdf",
  "weavon-server",
  "weavon-tabular",

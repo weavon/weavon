@@ -196,6 +196,7 @@ pub(crate) struct Font {
     pub(crate) italic: bool,
     pub(crate) monospace: bool,
     pub(crate) name: Rc<str>,
+    pub(crate) needs_substitute: bool,
     pub(crate) ascent: f64,
     pub(crate) descent: f64,
 }
@@ -232,6 +233,7 @@ impl Font {
             italic: false,
             monospace: false,
             name: Rc::from("Helvetica"),
+            needs_substitute: true,
             ascent: EM_ASCENT,
             descent: EM_DESCENT,
         }
@@ -311,6 +313,14 @@ impl Font {
             bold,
             italic,
             monospace,
+            needs_substitute: subtype != "Type3"
+                && !["FontFile", "FontFile2", "FontFile3"]
+                    .iter()
+                    .any(|key| descriptor.get(key).is_some())
+                && !matches!(
+                    base_font.split('-').next(),
+                    Some("Helvetica" | "Times" | "Courier" | "Symbol" | "ZapfDingbats")
+                ),
             name: Rc::from(
                 dict.get("BaseFont")
                     .or_else(|| dict.get("Name"))

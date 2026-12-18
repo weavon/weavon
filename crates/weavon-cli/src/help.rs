@@ -1,6 +1,5 @@
 //! `weavon help [COMMAND | --all]` in native mode.
 
-use crate::subcommands::Subcommand;
 use std::fmt::Write as _;
 use weavon::ast::json::JsonWriter;
 use weavon::ast::slicing::SliceExt as _;
@@ -104,10 +103,6 @@ pub(crate) fn json(topic: Option<&str>) -> Result<i32> {
                         command(w, name, summary);
                     }
                 });
-                if topic == Some("check") {
-                    found = true;
-                    command(w, "check", Subcommand::Check.summary());
-                }
             });
         });
         w.field("exit_codes", |w| {
@@ -140,7 +135,7 @@ fn command(w: &mut JsonWriter, name: &str, summary: &str) {
     let usage = match name {
         "convert" => local(LOCAL_CONVERT_HELP),
         "server" => cold::get(cold::CLI_LIB_NATIVE_SERVER_HELP),
-        _ => Subcommand::from_name(name).map_or("", Subcommand::usage),
+        _ => subcommands::Subcommand::from_name(name).map_or("", subcommands::Subcommand::usage),
     };
     let (arguments, example) = cold::lookup(cold::CLI_EXAMPLES, name)
         .and_then(|s| s.split_once('\t'))

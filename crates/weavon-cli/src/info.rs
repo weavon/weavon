@@ -316,6 +316,7 @@ pub(crate) fn commands(visit: &mut dyn FnMut(&str, &str, &str)) {
         (
             "  Check and compare:\n",
             &[
+                S::Check,
                 S::Lint,
                 S::Fmt,
                 S::Diff,

@@ -1,3 +1,5 @@
+mod pixels;
+
 use std::iter::FusedIterator;
 
 use weavon_ast::Block;
@@ -250,7 +252,23 @@ impl<'a> PdfPages<'a> {
         Some(number)
     }
 
-    fn read(&mut self, number: PageNumber) -> PdfResult<Page> {
+    /// Read the next page before the crop removes off-page content.
+    /// The second result lists the indices of runs that need a substitute font.
+    /// A missing image has zero dimensions. This operation skips the summary.
+    ///
+    /// # Errors
+    ///
+    /// Returns a page read error or a resource limit error.
+    pub fn next_for_preflight(&mut self) -> Result<Option<(Page, Vec<usize>)>> {
+        let Some(number) = self.next_number() else {
+            return Ok(None);
+        };
+        let page = self.read(number, true);
+        self.done |= page.is_err();
+        Ok(Some(page?))
+    }
+
+    fn read(&mut self, number: PageNumber, preflight: bool) -> PdfResult<(Page, Vec<usize>)> {
         self.document.check_deadline()?;
         let index = number.get() as usize - 1;
         let page = self.document.page(&self.nodes[index])?;
@@ -268,13 +286,13 @@ impl<'a> PdfPages<'a> {
         let page_to_display = Transform2D::new([unit as f32, 0.0, 0.0, unit as f32, 0.0, 0.0])
             .and_then(|scale| scale.multiply(boxes.pdf_to_display_transform()))
             .ok_or_else(no_size)?;
-        let (content, items) = content::interpret_items(
+        let (content, items, substitutes) = content::interpret_items(
             &mut self.document,
             &mut self.cache,
             &mut self.budget,
             &page,
             page_to_display,
-            visible,
+            (!preflight).then_some(visible),
             usize::try_from(self.context.limits.max_output_size).unwrap_or(usize::MAX),
         )?;
         if content.skipped_streams > 0 {
@@ -294,7 +312,7 @@ impl<'a> PdfPages<'a> {
         self.document.trim_cache();
         let mut out = Page::new(number, boxes);
         out.items = items;
-        Ok(out)
+        Ok((out, substitutes))
     }
 }
 
@@ -303,7 +321,10 @@ impl Iterator for PdfPages<'_> {
 
     fn next(&mut self) -> Option<Result<Page>> {
         let number = self.next_number()?;
-        let page = self.read(number).map_err(Into::into);
+        let page = self
+            .read(number, false)
+            .map(|(page, _)| page)
+            .map_err(Into::into);
         match &page {
             Ok(page) => self.summary.observe(page),
             Err(_) => self.done = true,

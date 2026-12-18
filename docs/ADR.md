@@ -1275,15 +1275,15 @@ and the [local licence](../third_party/licences/typst-codex.txt).
   `"s"`, the cold code costs size. At `"z"`, the hot code costs speed.
 - **Decision.** Move the hot code or the cold code of a mixed crate into a
   separate internal crate, and give each crate the level that fits its code.
-  1. Eight `*-core` crates hold hot code and compile at `opt-level = "s"`.
-     They are `weavon-ast-core`, `weavon-layout-core`,
-     `weavon-highlight-core`, `weavon-html-core`, `weavon-latex-core`,
+  1. Eight `*-core` crates hold frequently used code. The distribution
+     builds `weavon-ast-core`, `weavon-highlight-core`, `weavon-html-core`,
      `weavon-latex-reader-core`, `weavon-markdown-core`, and
-     `weavon-tagsoup-core`.
-  2. Two `*-cold` crates hold cold code and compile at `opt-level = "z"`.
-     They are `weavon-commonmark-cold` and `weavon-html-reader-cold`. Their
-     parent crates, `weavon-commonmark` and `weavon-html-reader`, stay at
-     `opt-level = "s"`.
+     `weavon-tagsoup-core` at `opt-level = "s"`. The layout and LaTeX
+     writer crates `weavon-layout-core` and `weavon-latex-core` use
+     `opt-level = "z"` to limit the size of the program.
+  2. The `weavon-commonmark-cold` and `weavon-html-reader-cold` crates
+     hold code that runs less often. Both use `opt-level = "z"`.
+     The CommonMark reader uses `"s"`. The HTML reader uses `"z"`.
   3. The `[profile.dist.package.*]` tables of the root `Cargo.toml` set the
      levels.
   4. The workspace pins each split crate with an exact version requirement,

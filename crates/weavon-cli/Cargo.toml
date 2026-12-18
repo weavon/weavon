@@ -78,7 +78,7 @@ default = ["lua", "server"]
 lua = ["dep:weavon-lua", "weavon-server?/lua"]
 server = ["dep:weavon-server"]
 next = ["weavon/next"]
-pdf-edit = ["weavon-cos/document", "dep:weavon-font"]
+pdf-edit = ["weavon-cos/document"]
 # `index`, `grep`, `read`, `build DIR --to vault`, `inspect DIR --citations`
 # and `extract --schema`.
 index = ["dep:weavon-index"]
@@ -96,12 +96,13 @@ weavon-citeproc = { workspace = true }
 weavon-cos = { path = "../weavon-cos", version = "0.3.1", default-features = false }
 weavon-data = { workspace = true }
 weavon-docx = { workspace = true }
-weavon-font = { workspace = true, optional = true }
+weavon-font = { workspace = true }
 weavon-highlight = { workspace = true }
 weavon-index = { workspace = true, optional = true }
 weavon-layout = { workspace = true }
 weavon-native = { workspace = true }
 weavon-office = { workspace = true }
+weavon-pages = { workspace = true }
 weavon-pdf = { workspace = true }
 weavon-server = { workspace = true, optional = true }
 weavon-tabular = { workspace = true }

@@ -200,25 +200,7 @@
     },
     {
       "path": "Cargo.toml",
-      "text": "# For `weavon-highlight`, `\"s\"` adds 98 KB and makes the tokenizer about 35%",
-      "class": "not-a-fact",
-      "reason": "source code, header, or tool constant, limit, or example"
-    },
-    {
-      "path": "Cargo.toml",
-      "text": "# Most crates are compiled with `opt-level = \"z\"` for size. The 10 crates on",
-      "class": "not-a-fact",
-      "reason": "source code, header, or tool constant, limit, or example"
-    },
-    {
-      "path": "Cargo.toml",
       "text": "# drops from 1,952,445 to 1,798,658 bytes (-154 KB), while 100 KB of Markdown",
-      "class": "not-a-fact",
-      "reason": "source code, header, or tool constant, limit, or example"
-    },
-    {
-      "path": "Cargo.toml",
-      "text": "# highlighting, LaTeX) use `opt-level = \"s\"` (saving ~1.7 MB over",
       "class": "not-a-fact",
       "reason": "source code, header, or tool constant, limit, or example"
     },

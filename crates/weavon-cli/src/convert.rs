@@ -360,6 +360,9 @@ pub(crate) fn run_native(settings: Box<Settings>, positional: Vec<String>) -> Re
     let result =
         match crate::memory::limit_conversion(settings.native.max_memory, settings.native.json)? {
             Some(code) => Ok(code),
+            None if crate::subcommands::check::preflight::wants_png(&settings) => {
+                crate::subcommands::check::preflight::png(*settings, positional)
+            }
             None => run_once(*settings, positional).map(|()| 0),
         };
     if let Some(progress) = progress {
@@ -419,7 +422,7 @@ pub(crate) struct RunHooks<'a> {
     pub loss_report: Option<&'a mut Option<weavon::audit::LossReport>>,
     /// Collects all structured diagnostics emitted during conversion (used by
     /// `weavon check`).
-    pub diagnostics: Option<&'a mut Vec<weavon::Diagnostic>>,
+    pub diagnostics: Option<(&'a mut Vec<weavon::Diagnostic>, &'a mut weavon::SourceMap)>,
     /// Optional content-addressed persistent build cache (used by `weavon build`).
     pub persistent_cache: Option<std::sync::Arc<weavon::cache::PersistentCache>>,
     /// Optional composite SHA-256 hash of build-level dependencies (config, CSS,
@@ -569,9 +572,6 @@ pub(crate) fn run_with(
             None => emit_loss_report(&report, format, &settings.native)?,
         }
     }
-    if let Some(slot) = diagnostics {
-        slot.extend(context.diagnostics().iter().cloned());
-    }
     match result {
         Ok(Converted::Streamed) => Ok(()),
         Ok(converted) => {
@@ -611,6 +611,10 @@ pub(crate) fn run_with(
                 }
             }
             let mut converted = finalized?;
+            if let Some((slot, sources)) = diagnostics {
+                slot.extend(context.diagnostics().iter().cloned());
+                *sources = std::mem::take(context.source_map_mut());
+            }
             if let Some(slot) = output {
                 if let Converted::Bytes(bytes) | Converted::ChunkedHtml(bytes) = converted {
                     *slot = Some(bytes);
