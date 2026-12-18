@@ -25,9 +25,16 @@ struct Param {
 #[derive(Clone, Copy)]
 enum Kind {
     Text,
-    Document { noun: &'static str },
+    Document(InputKind),
     Integer,
     Boolean,
+}
+
+#[derive(Clone, Copy)]
+enum InputKind {
+    Document,
+    Text,
+    Bibliography,
 }
 
 #[derive(Clone, Copy)]
@@ -120,10 +127,10 @@ const fn text(name: &'static str) -> Param {
     }
 }
 
-const fn document(name: &'static str, noun: &'static str) -> Param {
+const fn document(name: &'static str, input: InputKind) -> Param {
     Param {
         name,
-        kind: Kind::Document { noun },
+        kind: Kind::Document(input),
         required: false,
     }
 }
@@ -151,7 +158,7 @@ const fn required(param: Param) -> Param {
     }
 }
 
-const INPUT: Param = document("input", "document");
+const INPUT: Param = document("input", InputKind::Document);
 const PATH: Param = text("path");
 const FROM: Param = text("from");
 const TO: Param = text("to");
@@ -191,8 +198,8 @@ const TOOLS: &[Tool] = &[
         name: "edit",
         params: &[
             required(PATH),
-            required(document("old", "text")),
-            required(document("new", "text")),
+            required(document("old", InputKind::Text)),
+            required(document("new", InputKind::Text)),
             text("output"),
             boolean("in_place"),
             text("expect_sha256"),
@@ -259,8 +266,8 @@ const UNLISTED: &[Tool] = &[
     Tool {
         name: "diff",
         params: &[
-            required(document("old", "document")),
-            required(document("new", "document")),
+            required(document("old", InputKind::Document)),
+            required(document("new", InputKind::Document)),
             FROM,
             TO,
         ],
@@ -291,7 +298,7 @@ const UNLISTED: &[Tool] = &[
             INPUT,
             PATH,
             FROM,
-            document("bibliography", "bibliography"),
+            document("bibliography", InputKind::Bibliography),
             text("mode"),
         ],
         schema: "weavon.mcp.resolve_citations",
@@ -313,7 +320,7 @@ pub(super) fn list(version: ProtocolVersion) -> String {
 impl Kind {
     fn name(self) -> &'static str {
         match self {
-            Kind::Text | Kind::Document { .. } => "string",
+            Kind::Text | Kind::Document(_) => "string",
             Kind::Integer => "integer",
             Kind::Boolean => "boolean",
         }
@@ -321,7 +328,7 @@ impl Kind {
 
     fn accepts(self, value: JsonValue<'_>) -> bool {
         match self {
-            Kind::Text | Kind::Document { .. } => value.as_str().is_some(),
+            Kind::Text | Kind::Document(_) => value.as_str().is_some(),
             Kind::Boolean => value.as_bool().is_some(),
             Kind::Integer => value
                 .as_u64()
@@ -430,7 +437,7 @@ impl Tool {
     fn check_documents(&self, a: Args<'_>, cx: &Context) -> Result<(), ToolError> {
         let max_input = cx.limits.max_input_size;
         for param in self.params {
-            let (Kind::Document { noun }, Some(value)) = (param.kind, a.str(param.name)) else {
+            let (Kind::Document(input), Some(value)) = (param.kind, a.str(param.name)) else {
                 continue;
             };
             let size = if param.name == "input" && binary_input(a) {
@@ -439,6 +446,11 @@ impl Tool {
                 value.len()
             };
             if u64::try_from(size).unwrap_or(u64::MAX) > max_input {
+                let noun = match input {
+                    InputKind::Document => "document",
+                    InputKind::Text => "text",
+                    InputKind::Bibliography => "bibliography",
+                };
                 return Err(ToolError::limit(too_large(noun, max_input, max_input)));
             }
         }
@@ -1096,7 +1108,7 @@ mod tests {
         let documents = |tool: &Tool| -> Vec<&str> {
             tool.params
                 .iter()
-                .filter(|param| matches!(param.kind, Kind::Document { .. }))
+                .filter(|param| matches!(param.kind, Kind::Document(_)))
                 .map(|param| param.name)
                 .collect()
         };
