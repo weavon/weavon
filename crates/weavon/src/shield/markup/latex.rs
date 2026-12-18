@@ -203,19 +203,21 @@ impl<'t> Walker<'t> {
     fn comment(&mut self, at: usize) -> usize {
         let line_end = self.line_end(at);
         let text_start = at + 1;
+        let line = self.text.get(text_start..line_end).unwrap_or("");
+        let end = text_start + line.trim_end_matches('\r').len();
         match self.regions.last_mut() {
-            Some((Region::Comment, _, end, body))
+            Some((Region::Comment, _, last_end, body))
                 if self
                     .text
-                    .get(*end..at)
+                    .get(*last_end..at)
                     .is_some_and(|gap| gap.trim().is_empty()) =>
             {
-                *end = line_end;
-                body.1 = line_end;
+                *last_end = end;
+                body.1 = end;
             }
             _ => self
                 .regions
-                .push((Region::Comment, at, line_end, (text_start, line_end))),
+                .push((Region::Comment, at, end, (text_start, end))),
         }
         line_end
     }
