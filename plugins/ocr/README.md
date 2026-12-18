@@ -10,7 +10,7 @@ This folder is its own Cargo workspace. The root `Cargo.toml` and its `Cargo.loc
 weavon extract scan.pdf --ocr "weavon-ocr --pack PACK_DIR" -o scan.md
 ```
 
-Weavon writes each scanned page to the standard input of `weavon-ocr` as a one-page PDF file. The program writes the page as Pandoc JSON on standard output. [`docs/NATIVE_FEATURES.md`](../../docs/NATIVE_FEATURES.md) tells how `weavon extract --ocr` works.
+Weavon sends each selected scan to `weavon-ocr` as a one-page PDF. For two or more scans, Weavon tries one `--batch` command. If the batch fails, Weavon sends each scan separately. The program writes one Pandoc JSON document per page. [`docs/NATIVE_FEATURES.md`](../../docs/NATIVE_FEATURES.md) tells how `weavon extract --ocr` works.
 
 ## Command line
 
