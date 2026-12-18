@@ -18,6 +18,32 @@ pub(crate) mod cold_tables {
 
     include!(concat!(env!("OUT_DIR"), "/cold_tables.rs"));
 
+    pub(crate) struct FontList(Range<usize>);
+
+    impl FontList {
+        pub(crate) fn names(self) -> &'static [&'static str] {
+            static NAMES: OnceLock<Vec<&str>> = OnceLock::new();
+            NAMES
+                .get_or_init(|| text(FONT_NAMES).split_terminator('\0').collect())
+                .get(self.0)
+                .unwrap_or_default()
+        }
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn font_names_retain_the_order_of_each_list() {
+        mod source {
+            include!("../data/font_names.rs");
+        }
+        let mut start = 0;
+        for &(key, names) in source::LISTS {
+            let end = start + names.len();
+            assert_eq!(FontList(start..end).names(), names, "{key}");
+            start = end;
+        }
+    }
+
     const BLOB: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/cold_tables.zlib"));
 
     #[inline(never)]

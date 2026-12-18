@@ -21,6 +21,11 @@ messages! {
     UnreadAttachment = "The PDF has an attached file that the scan cannot read.";
     PageDepth = "The page tree nests deeper than the limit, so the scan did not read the deepest pages.";
     NoPages = "The PDF has no page tree that the scan can read, so the scan did not read the page text.";
+    ContentDepth = "The arrays or dictionaries of the content nest deeper than the limit, so the scan did not read the deepest ones.";
+    PaintLimit = "The page has more paints than the scan compares, so the scan did not check which paints hide the rest of the text.";
+    FormDepth = "The forms of the page nest too deep, so the scan did not read the deepest form.";
+    FormLimit = "The page draws more forms than the limit, so the scan did not read the rest of the forms.";
+    FontLimit = "A font maps more character codes than the limit, so the scan did not read the rest of its map.";
     MailLimit = "The message exceeds the limit for the number or depth of mail parts.";
     NoBoundary = "The multipart message has no boundary.";
     MailSize = "The mail part exceeds the size limit.";

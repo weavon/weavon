@@ -384,139 +384,29 @@ fn file_hint_for_class(name: &str, lang: CjkLang, class: FontClass) -> Option<us
 /// fonts (such as Times or Georgia).
 fn class_file_hints(lang: CjkLang, class: FontClass) -> &'static [&'static str] {
     match (lang, class) {
-        (CjkLang::ChineseSimplified, FontClass::Sans) => &[
-            "msyh",
-            "stheiti",
-            "heiti",
-            "simhei",
-            "dengxian",
-            "deng",
-            "pingfang",
-            "hiragino sans gb",
-            "hiraginosansgb",
-            "wqy-microhei",
-            "wqy-zenhei",
-            "wqy",
-            "notosanssc",
-            "notosanscjk",
-            "sourcehansans",
-            "arial unicode",
-        ],
-        (CjkLang::ChineseSimplified, FontClass::Serif) => &[
-            "songti",
-            "simsun",
-            "nsimsun",
-            "stsong",
-            "fangsong",
-            "notoserifsc",
-            "notoserifcjk",
-            "sourcehanserif",
-            "uming",
-            "kaiti",
-            "ukai",
-        ],
-        (CjkLang::ChineseTraditional, FontClass::Sans) => &[
-            "msjh",
-            "stheiti",
-            "heiti",
-            "pingfang",
-            "wqy-microhei",
-            "wqy-zenhei",
-            "wqy",
-            "notosanstc",
-            "notosanscjk",
-            "sourcehansans",
-            "hiragino sans gb",
-            "hiraginosansgb",
-            "arial unicode",
-        ],
-        (CjkLang::ChineseTraditional, FontClass::Serif) => &[
-            "songti",
-            "mingliu",
-            "pmingliu",
-            "stsong",
-            "uming",
-            "notoseriftc",
-            "notoserifcjk",
-            "sourcehanserif",
-            "kaiti",
-            "ukai",
-        ],
-        (CjkLang::Japanese, FontClass::Sans) => &[
-            "meiryo",
-            "yugoth",
-            "yu gothic",
-            "msgothic",
-            "ms p gothic",
-            "ヒラギノ角ゴシック",
-            "hiragino sans",
-            "hiragino kaku",
-            "ipag",
-            "osaka",
-            "takao",
-            "notosansjp",
-            "notosanscjk",
-            "sourcehansans",
-            "ヒラギノ丸ゴ",
-            "arial unicode",
-        ],
-        (CjkLang::Japanese, FontClass::Serif) => &[
-            "yumin",
-            "yu mincho",
-            "msmincho",
-            "ms p mincho",
-            "ヒラギノ明朝",
-            "hiragino mincho",
-            "ipam",
-            "notoserifjp",
-            "notoserifcjk",
-            "sourcehanserif",
-        ],
-        (CjkLang::Korean, FontClass::Sans) => &[
-            "malgun",
-            "applegothic",
-            "applesdgothic",
-            "gulim",
-            "dotum",
-            "nanumgothic",
-            "nanum",
-            "notosanskr",
-            "notosanscjk",
-            "sourcehansans",
-            "arial unicode",
-        ],
-        (CjkLang::Korean, FontClass::Serif) => &[
-            "applemyungjo",
-            "myungjo",
-            "myeongjo",
-            "batang",
-            "nanummyeongjo",
-            "gungsuh",
-            "notoserifkr",
-            "notoserifcjk",
-            "sourcehanserif",
-        ],
+        (CjkLang::ChineseSimplified, FontClass::Sans) => {
+            crate::cold_tables::FONT_CHINESE_SIMPLIFIED_SANS.names()
+        }
+        (CjkLang::ChineseSimplified, FontClass::Serif) => {
+            crate::cold_tables::FONT_CHINESE_SIMPLIFIED_SERIF.names()
+        }
+        (CjkLang::ChineseTraditional, FontClass::Sans) => {
+            crate::cold_tables::FONT_CHINESE_TRADITIONAL_SANS.names()
+        }
+        (CjkLang::ChineseTraditional, FontClass::Serif) => {
+            crate::cold_tables::FONT_CHINESE_TRADITIONAL_SERIF.names()
+        }
+        (CjkLang::Japanese, FontClass::Sans) => crate::cold_tables::FONT_JAPANESE_SANS.names(),
+        (CjkLang::Japanese, FontClass::Serif) => crate::cold_tables::FONT_JAPANESE_SERIF.names(),
+        (CjkLang::Korean, FontClass::Sans) => crate::cold_tables::FONT_KOREAN_SANS.names(),
+        (CjkLang::Korean, FontClass::Serif) => crate::cold_tables::FONT_KOREAN_SERIF.names(),
     }
 }
 
 /// Returns the non-regular style penalty of `name` for regular-face discovery.
 fn style_penalty(name: &str) -> usize {
-    const STYLES: &[&str] = &[
-        "bold",
-        "italic",
-        "oblique",
-        "light",
-        "thin",
-        "black",
-        "heavy",
-        "semibold",
-        "medium",
-        "extended",
-        "condensed",
-        "-vf",
-        "variable",
-    ];
-    let mut penalty = STYLES.iter().filter(|style| name.contains(*style)).count();
+    let styles = crate::cold_tables::FONT_STYLES.names();
+    let mut penalty = styles.iter().filter(|style| name.contains(*style)).count();
     // Prefer `STHeiti Medium.ttc` (weight 400) over `STHeiti Light.ttc` (weight 300).
     if name.contains("light") || name.contains("thin") {
         penalty += 1;
@@ -548,11 +438,9 @@ fn style_penalty(name: &str) -> usize {
     }
     // Several Windows families mark the style with one trailing letter,
     // for example `YuGothR.ttc` (regular) and `YuGothM.ttc` (medium).
-    const LETTER_STYLES: &[&str] = &[
-        "deng", "simsun", "msyh", "msjh", "malgun", "yugoth", "gulim", "batang", "dotum",
-    ];
+    let letter_styles = crate::cold_tables::FONT_LETTER_STYLES.names();
     if let Some((stem, _)) = name.rsplit_once('.')
-        && let Some(family) = LETTER_STYLES
+        && let Some(family) = letter_styles
             .iter()
             .find(|family| stem.starts_with(**family))
     {
@@ -607,10 +495,8 @@ fn bold_style_penalty(name: &str) -> Option<usize> {
         {
             return Some(2);
         }
-        const LETTER_STYLES: &[&str] = &[
-            "deng", "simsun", "msyh", "msjh", "malgun", "yugoth", "gulim", "batang", "dotum",
-        ];
-        if let Some(family) = LETTER_STYLES
+        let letter_styles = crate::cold_tables::FONT_LETTER_STYLES.names();
+        if let Some(family) = letter_styles
             .iter()
             .find(|family| stem.starts_with(**family))
         {

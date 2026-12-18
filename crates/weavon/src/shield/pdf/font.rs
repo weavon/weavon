@@ -3,6 +3,7 @@
 //! (clauses 9.6.2 and 9.7.4.3).
 
 use std::collections::HashMap;
+use weavon_ast::SortCold as _;
 
 use crate::shield::{Sink, Site};
 
@@ -42,7 +43,8 @@ impl Font {
         })
     }
 
-    pub(super) fn decode(&self, bytes: &[u8]) -> String {
+    pub(super) fn decode(&self, bytes: &[u8]) -> (String, Option<f64>) {
+        let mut advance = Some(0.0);
         let mut out = String::new();
         for code in self.codes(bytes) {
             match self.map.get(&code) {
@@ -51,25 +53,17 @@ impl Font {
                 None if self.wide => {}
                 None => out.push(crate::shield::windows_1252(u8::try_from(code).unwrap_or(0))),
             }
-        }
-        out
-    }
-
-    /// Returns the advance of the glyphs of `bytes` in ems, or `None` when
-    /// the font gives no width for a glyph.
-    pub(super) fn advance(&self, bytes: &[u8]) -> Option<f64> {
-        let mut total = 0.0;
-        for code in self.codes(bytes) {
+            let Some(total) = advance else { continue };
             let index = self.widths.partition_point(|&(_, high, _)| high < code);
             let width = self
                 .widths
                 .get(index)
                 .filter(|&&(low, _, _)| low <= code)
                 .map(|&(_, _, width)| width)
-                .or(self.default_width)?;
-            total += width / 1000.0;
+                .or(self.default_width);
+            advance = width.map(|w| total + w / 1000.0);
         }
-        Some(total)
+        (out, advance)
     }
 }
 
@@ -114,10 +108,7 @@ pub(super) fn load(
                 entries.used += font.map.len();
                 if full && !entries.capped {
                     entries.capped = true;
-                    sink.incomplete(
-                        site,
-                        "A font maps more character codes than the limit, so the scan did not read the rest of its map.".to_owned(),
-                    );
+                    sink.incomplete(site, super::Message::FontLimit.text().to_owned());
                 }
             }
         }
@@ -190,7 +181,7 @@ fn widths(document: &Document<'_>, dict: &Dict, composite: bool, font: &mut Font
             .and_then(Object::number)
             .filter(|_| !font.widths.is_empty());
     }
-    font.widths.sort_unstable_by_key(|&(low, _, _)| low);
+    font.widths.sort_cold_by_key(|&(low, _, _)| low);
 }
 
 fn push_width(font: &mut Font, low: u32, high: u32, width: f64) {
@@ -246,17 +237,8 @@ fn component_text(name: &str) -> Option<String> {
         && hex.len() % 4 == 0
         && hex.bytes().all(|byte| byte.is_ascii_hexdigit())
     {
-        let units: Vec<u16> = hex
-            .as_bytes()
-            .chunks(4)
-            .filter_map(|digits| std::str::from_utf8(digits).ok())
-            .filter_map(|digits| u16::from_str_radix(digits, 16).ok())
-            .collect();
-        return Some(
-            char::decode_utf16(units)
-                .map(|unit| unit.unwrap_or(char::REPLACEMENT_CHARACTER))
-                .collect(),
-        );
+        let (bytes, _) = super::filter::ascii_hex(hex.as_bytes(), hex.len());
+        return Some(utf16(&bytes));
     }
     if let Some(hex) = name.strip_prefix('u')
         && (4..=6).contains(&hex.len())
@@ -346,7 +328,7 @@ fn cmap(data: &[u8], map: &mut HashMap<u32, String>, limit: usize) -> bool {
     full
 }
 
-fn utf16(bytes: &[u8]) -> String {
+pub(super) fn utf16(bytes: &[u8]) -> String {
     let units = bytes.chunks(2).map(|pair| {
         pair.iter()
             .fold(0u16, |unit, &byte| unit << 8 | u16::from(byte))

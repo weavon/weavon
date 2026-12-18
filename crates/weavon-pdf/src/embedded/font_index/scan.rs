@@ -211,53 +211,17 @@ pub(super) fn classify_indexed_face(
     // Additional script-specific serif markers (Arabic Naskh/Geeza, Indic MT,
     // Hebrew Frank/David, STIX math/text, DejaVu Serif, Liberation Serif).
     for name in [&lower_fam, &lower_ps] {
-        if [
-            "naskh",
-            "amiri",
-            "al nile",
-            "alnile",
-            "devanagarimt",
-            "devanagari mt",
-            "itfdevanagari",
-            "stix",
-            "david",
-            "frank",
-            "sylfaen",
-            "mshtakan",
-            "angsana",
-            "cordia",
-            "browallia",
-            "freeserif",
-        ]
-        .iter()
-        .any(|tok| name.contains(tok))
+        if crate::cold_tables::FONT_SCRIPT_SERIF
+            .names()
+            .iter()
+            .any(|tok| name.contains(tok))
         {
             return IndexedClass::Serif;
         }
-        if [
-            "kohinoor",
-            "sangam",
-            "thonburi",
-            "ayuthaya",
-            "krungthep",
-            "sathu",
-            "silom",
-            "sukhumvit",
-            "damascus",
-            "sfarabic",
-            "sfhebrew",
-            "sfarmenian",
-            "sfgeorgian",
-            "tahoma",
-            "segoe",
-            "calibri",
-            "dejavu sans",
-            "liberation sans",
-            "freesans",
-            "geneva",
-        ]
-        .iter()
-        .any(|tok| name.contains(tok))
+        if crate::cold_tables::FONT_SCRIPT_SANS
+            .names()
+            .iter()
+            .any(|tok| name.contains(tok))
         {
             return IndexedClass::Sans;
         }
@@ -269,56 +233,17 @@ pub(super) fn classify_indexed_face(
 }
 
 pub(super) fn is_pan_unicode_name(lower: &str) -> bool {
-    [
-        "arial unicode",
-        "arialunicode",
-        "unifont",
-        "code2000",
-        "symbola",
-        "apple symbols",
-        "applesymbols",
-        "noto sans symbols",
-        "notosanssymbols",
-        "seguisym",
-    ]
-    .iter()
-    .any(|tok| lower.contains(tok))
+    crate::cold_tables::FONT_PAN_UNICODE
+        .names()
+        .iter()
+        .any(|tok| lower.contains(tok))
 }
 
 pub(super) fn is_ornamental_or_calligraphic(lower: &str) -> bool {
-    [
-        "nastaliq",
-        "nastaleeq",
-        "thuluth",
-        "kufi",
-        "ruqaa",
-        "diwan",
-        "mishafi",
-        "farah",
-        "waseem",
-        "sana",
-        "muna",
-        "papyrus",
-        "zapfino",
-        "snell",
-        "chalk",
-        "marker",
-        "bradley",
-        "trattatello",
-        "luminari",
-        "herculanum",
-        "braille",
-        "wingdings",
-        "webdings",
-        "keyboard",
-        "comic",
-        "party",
-        "savoye",
-        "signpainter",
-        "noteworthy",
-    ]
-    .iter()
-    .any(|tok| lower.contains(tok))
+    crate::cold_tables::FONT_ORNAMENTAL
+        .names()
+        .iter()
+        .any(|tok| lower.contains(tok))
 }
 
 /// Curated clean text-family preference score for `script` (`0..=50` for
@@ -341,7 +266,9 @@ pub(super) fn script_preference(
     {
         return u16::try_from(score).unwrap_or(50);
     }
-    preferred_families(script, body_class)
+    let preferred = preferred_families(script, body_class);
+    preferred
+        .iter()
         .position(|tok| lower_fam.contains(tok) || lower_ps.contains(tok))
         .map_or(500, |pos| u16::try_from(pos).unwrap_or(50))
 }

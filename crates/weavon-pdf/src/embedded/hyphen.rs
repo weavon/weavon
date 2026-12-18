@@ -2,16 +2,11 @@
 //!
 //! The pattern table ([`PATTERNS`]) stores 11 audited, strictly permissive
 //! languages from `hyphenation/tex-hyphen` (MIT, BSD-3-Clause, or Kuiken/Knuth
-//! all-permissive notice), front-coded and zlib-compressed independently so
-//! each language decompresses lazily on first use.
+//! all-permissive notice). The build script packs the patterns together.
+//! The PDF engine builds each language trie on first use.
 
-use std::io::Read as _;
 use std::sync::OnceLock;
 
-use flate2::read::ZlibDecoder;
-
-/// The indexed compressed pattern archive built by
-/// `crates/weavon-pdf/tools/build_hyphen_patterns.py`.
 const PATTERNS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/patterns.bin"));
 
 /// The magic prefix of [`PATTERNS`].
@@ -358,94 +353,48 @@ struct BuildNode {
     values: Vec<(u8, u8)>,
 }
 
-/// Shared decompressed solid buffer for version-2 pattern archives.
 static SOLID_RAW: OnceLock<Option<Vec<u8>>> = OnceLock::new();
+
+fn language_data(code: &str) -> Option<(usize, usize, &'static [u8])> {
+    if PATTERNS.get(..4)? != MAGIC || *PATTERNS.get(4)? != 4 {
+        return None;
+    }
+    let header_end = 8 + usize::from(*PATTERNS.get(5)?) * 20;
+    let entry = PATTERNS
+        .get(8..header_end)?
+        .as_chunks::<20>()
+        .0
+        .iter()
+        .find(|entry| {
+            let id = &entry[..8];
+            &id[..id.iter().position(|&b| b == 0).unwrap_or(8)] == code.as_bytes()
+        })?;
+    let offset = u32::from_le_bytes(entry[12..16].try_into().ok()?) as usize;
+    let len = u32::from_le_bytes(entry[16..20].try_into().ok()?) as usize;
+    let solid = SOLID_RAW
+        .get_or_init(|| weavon_core::decompress_bwt(&PATTERNS[header_end..]))
+        .as_ref()?;
+    let data = solid.get(offset..offset.checked_add(len)?)?;
+    Some((usize::from(entry[8]), usize::from(entry[9]), data))
+}
 
 /// Decodes one language entry from [`PATTERNS`] and compiles its trie.
 fn load_table(code: &str) -> Option<HyphenTable> {
-    if PATTERNS.len() < 8 || &PATTERNS[..4] != MAGIC || !matches!(PATTERNS[4], 1..=3) {
-        return None;
-    }
-    let version = PATTERNS[4];
-    let count = usize::from(PATTERNS[5]);
-    let header_end = 8usize.checked_add(count.checked_mul(20)?)?;
-    if PATTERNS.len() < header_end {
-        return None;
-    }
-
-    let mut entry = None;
-    for i in 0..count {
-        let base = 8 + i * 20;
-        let id_bytes = &PATTERNS[base..base + 8];
-        let id_end = id_bytes.iter().position(|&b| b == 0).unwrap_or(8);
-        let id = std::str::from_utf8(&id_bytes[..id_end]).ok()?;
-        if id == code {
-            let left_min = usize::from(PATTERNS[base + 8]);
-            let right_min = usize::from(PATTERNS[base + 9]);
-            let offset = u32::from_le_bytes([
-                PATTERNS[base + 12],
-                PATTERNS[base + 13],
-                PATTERNS[base + 14],
-                PATTERNS[base + 15],
-            ]) as usize;
-            let len = u32::from_le_bytes([
-                PATTERNS[base + 16],
-                PATTERNS[base + 17],
-                PATTERNS[base + 18],
-                PATTERNS[base + 19],
-            ]) as usize;
-            entry = Some((left_min, right_min, offset, len));
-            break;
-        }
-    }
-    let (left_min, right_min, offset, len) = entry?;
-    let end = offset.checked_add(len)?;
-    let owned_raw;
-    let raw: &[u8] = if version == 3 {
-        let solid = SOLID_RAW
-            .get_or_init(|| {
-                weavon_core::decompress_bwt(PATTERNS.get(header_end..).unwrap_or_default())
-            })
-            .as_ref()?;
-        solid.get(offset..end)?
-    } else if version == 2 {
-        let solid = SOLID_RAW
-            .get_or_init(|| {
-                let mut decoder = ZlibDecoder::new(PATTERNS.get(header_end..).unwrap_or_default());
-                let mut buf = Vec::new();
-                decoder.read_to_end(&mut buf).ok()?;
-                Some(buf)
-            })
-            .as_ref()?;
-        solid.get(offset..end)?
-    } else {
-        let compressed = PATTERNS.get(offset..end)?;
-        let mut decoder = ZlibDecoder::new(compressed);
-        let mut buf = Vec::new();
-        decoder.read_to_end(&mut buf).ok()?;
-        owned_raw = buf;
-        &owned_raw
-    };
-
+    let (left_min, right_min, raw) = language_data(code)?;
     let mut builder: Vec<BuildNode> = vec![BuildNode::default()];
     let mut prev: Vec<u8> = Vec::new();
     let mut pos = 0usize;
 
-    // Decode front-coded patterns until 255 sentinel.
-    while let Some(&lcp) = raw.get(pos) {
+    while let Some(&remove) = raw.get(pos) {
         pos += 1;
-        if lcp == 255 {
+        if remove == 255 {
             break;
         }
-        let lcp = usize::from(lcp);
-        if lcp > prev.len() {
-            return None;
-        }
         let rest = raw.get(pos..)?;
-        let nul = rest.iter().position(|&b| b == 0)?;
-        prev.truncate(lcp);
-        prev.extend_from_slice(rest.get(..nul)?);
-        pos += nul + 1;
+        let len = rest.iter().position(|&b| !(32..255).contains(&b))?;
+        prev.truncate(prev.len().checked_sub(usize::from(remove))?);
+        prev.extend_from_slice(rest.get(..len)?);
+        pos += len;
         let pat = std::str::from_utf8(&prev).ok()?;
         insert_pattern(&mut builder, pat);
     }
@@ -559,6 +508,50 @@ fn insert_pattern(nodes: &mut Vec<BuildNode>, pat: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn packed_languages_match_every_source_pattern_and_exception() -> std::io::Result<()> {
+        use std::io::Read as _;
+        let original = include_bytes!("hyphen_data/patterns.bin");
+        assert_eq!(original[5], PATTERNS[5]);
+        for entry in original[8..]
+            .as_chunks::<20>()
+            .0
+            .iter()
+            .take(usize::from(original[5]))
+        {
+            let code = std::str::from_utf8(&entry[..8])
+                .unwrap()
+                .trim_end_matches('\0');
+            let (left, right, mut packed) = language_data(code).unwrap();
+            assert_eq!(
+                (left, right),
+                (usize::from(entry[8]), usize::from(entry[9]))
+            );
+            let start = u32::from_le_bytes(entry[12..16].try_into().unwrap()) as usize;
+            let len = u32::from_le_bytes(entry[16..20].try_into().unwrap()) as usize;
+            let mut source = Vec::new();
+            flate2::read::ZlibDecoder::new(&original[start..start + len])
+                .read_to_end(&mut source)?;
+            let mut previous = 0;
+            let mut decoded = Vec::new();
+            while packed[0] != 255 {
+                let prefix = previous - usize::from(packed[0]);
+                decoded.push(u8::try_from(prefix).unwrap());
+                let end = packed[1..]
+                    .iter()
+                    .position(|&b| !(32..255).contains(&b))
+                    .unwrap();
+                decoded.extend_from_slice(&packed[1..1 + end]);
+                decoded.push(0);
+                previous = prefix + end;
+                packed = &packed[1 + end..];
+            }
+            decoded.extend_from_slice(packed);
+            assert_eq!(decoded, source, "{code}");
+        }
+        Ok(())
+    }
 
     fn hyphenated(word: &str, lang: HyphenLang) -> String {
         let (clean, soft) = strip_soft_hyphens(word);

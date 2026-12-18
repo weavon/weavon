@@ -1,6 +1,6 @@
 //! Default visibility of optional content (ISO 32000-1, clause 8.11).
 
-use std::collections::HashMap;
+use std::collections::HashSet;
 
 use super::Document;
 use super::lex::{Dict, Object, get};
@@ -8,7 +8,7 @@ use super::lex::{Dict, Object, get};
 #[derive(Default)]
 pub(super) struct Layers {
     base_hidden: bool,
-    groups: HashMap<u32, bool>,
+    exceptions: HashSet<u32>,
 }
 
 impl Layers {
@@ -22,13 +22,17 @@ impl Layers {
         };
         let mut layers = Self {
             base_hidden: document.value(config, "BaseState").and_then(Object::name) == Some("OFF"),
-            groups: HashMap::new(),
+            exceptions: HashSet::new(),
         };
         for (key, hidden) in [("ON", false), ("OFF", true)] {
             if let Some(Object::Array(groups)) = document.value(config, key) {
                 for group in groups {
                     if let Object::Ref(number) = group {
-                        layers.groups.insert(*number, hidden);
+                        if hidden == layers.base_hidden {
+                            layers.exceptions.remove(number);
+                        } else {
+                            layers.exceptions.insert(*number);
+                        }
                     }
                 }
             }
@@ -38,7 +42,7 @@ impl Layers {
 
     fn hidden(&self, reference: &Object) -> bool {
         match reference {
-            Object::Ref(number) => self.groups.get(number).copied().unwrap_or(self.base_hidden),
+            Object::Ref(number) => self.base_hidden != self.exceptions.contains(number),
             _ => self.base_hidden,
         }
     }

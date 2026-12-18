@@ -132,9 +132,35 @@ impl Paint {
 /// form with its own resources has its own scope, so its font `/F1` is not
 /// the font `/F1` of the page.
 #[derive(Default)]
-struct Scope {
-    fonts: HashMap<String, Rc<Font>>,
-    spaces: HashMap<String, Space>,
+struct Scope<'r> {
+    resources: Option<&'r Dict>,
+    fonts: Cache<Rc<Font>>,
+    spaces: Cache<Space>,
+}
+
+struct Cache<T> {
+    names: HashMap<String, usize>,
+    values: Vec<T>,
+}
+
+impl<T> Default for Cache<T> {
+    fn default() -> Self {
+        Self {
+            names: HashMap::new(),
+            values: Vec::new(),
+        }
+    }
+}
+
+impl<T> Cache<T> {
+    fn get(&self, name: &str) -> Option<&T> {
+        self.values.get(*self.names.get(name)?)
+    }
+
+    fn insert(&mut self, name: &str, value: T) {
+        self.names.insert(name.to_owned(), self.values.len());
+        self.values.push(value);
+    }
 }
 
 struct Interpreter<'d, 'a, 's, 'o> {
@@ -152,7 +178,6 @@ struct Interpreter<'d, 'a, 's, 'o> {
     last_end: Option<(Matrix, bool)>,
     paints: Vec<(Area, Paint)>,
     path: Option<Area>,
-    scopes: Vec<Scope>,
     plain: Rc<Font>,
     hidden: bool,
     forms: Vec<u32>,
@@ -170,10 +195,10 @@ struct Notes {
 }
 
 pub(super) fn page(document: &Document<'_>, sink: &mut Sink<'_>, page: &Page<'_>, site: &Site) {
-    let streams: Vec<&Object> = match page.contents().map(|contents| document.resolve(contents)) {
-        Some(Object::Array(items)) => items.iter().collect(),
-        Some(stream @ Object::Stream(..)) => vec![stream],
-        _ => Vec::new(),
+    let streams = match page.contents().map(|contents| document.resolve(contents)) {
+        Some(Object::Array(items)) => items.as_slice(),
+        Some(stream @ Object::Stream(..)) => std::slice::from_ref(stream),
+        _ => &[],
     };
     let mut data = Vec::new();
     for stream in streams {
@@ -263,7 +288,6 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
             last_end: None,
             paints: Vec::new(),
             path: None,
-            scopes: Vec::new(),
             plain: Rc::new(Font::plain()),
             hidden: false,
             forms: Vec::new(),
@@ -278,7 +302,10 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
         let mut operands: Vec<Object> = Vec::new();
         let inherited = self.hidden;
         let mut layers = super::layers::MarkedContent::default();
-        self.scopes.push(Scope::default());
+        let mut scope = Scope {
+            resources,
+            ..Scope::default()
+        };
         while let Some(token) = lexer.token() {
             match token {
                 Token::Object(object) => {
@@ -292,20 +319,17 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
                     if operator == "BI" {
                         self.inline_image(&mut lexer);
                     } else {
-                        self.operator(operator, &operands, resources, depth);
+                        self.operator(operator, &operands, &mut scope, depth);
                     }
                     operands.clear();
                 }
             }
         }
         self.hidden = inherited;
-        self.scopes.pop();
         if lexer.too_deep && !self.noted.nesting {
             self.noted.nesting = true;
-            self.sink.incomplete(
-                self.site,
-                "The arrays or dictionaries of the content nest deeper than the limit, so the scan did not read the deepest ones.".to_owned(),
-            );
+            self.sink
+                .incomplete(self.site, super::Message::ContentDepth.text().to_owned());
         }
         self.text.comments.extend(
             lexer
@@ -321,10 +345,8 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
         self.checks = self.checks.saturating_sub(checked);
         if stopped && !self.noted.checks {
             self.noted.checks = true;
-            self.sink.incomplete(
-                self.site,
-                "The page has more paints than the scan compares, so the scan did not check which paints hide the rest of the text.".to_owned(),
-            );
+            self.sink
+                .incomplete(self.site, super::Message::PaintLimit.text().to_owned());
         }
     }
 
@@ -455,42 +477,62 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
         &mut self,
         operator: &str,
         operands: &[Object],
-        resources: Option<&Dict>,
+        scope: &mut Scope<'_>,
         depth: usize,
     ) {
-        let numbers: Vec<f64> = operands.iter().filter_map(Object::number).collect();
-        if self.set_color(operator, operands, &numbers, resources) {
-            return;
+        let mut matrix = [0.0; 6];
+        let mut count = 0;
+        for n in operands.iter().filter_map(Object::number) {
+            if let Some(slot) = matrix.get_mut(count) {
+                *slot = n;
+            }
+            count += 1;
         }
-        let number = |index: usize| numbers.get(index).copied().unwrap_or(0.0);
-        let matrix = || {
-            [
-                number(0),
-                number(1),
-                number(2),
-                number(3),
-                number(4),
-                number(5),
-            ]
-        };
-        match operator {
+        let numbers = matrix.get(..count).unwrap_or(&matrix);
+        let stroke = operator
+            .as_bytes()
+            .first()
+            .is_some_and(u8::is_ascii_uppercase);
+        weavon_ast::match_name! { operator,
+            "g" | "G" => self.set_color(stroke, Space::Device(Base::Gray), numbers),
+            "rg" | "RG" => self.set_color(stroke, Space::Device(Base::Rgb), numbers),
+            "k" | "K" => self.set_color(stroke, Space::Device(Base::Cmyk), numbers),
+            "sc" | "scn" | "SC" | "SCN" => {
+                let (space, color) = self.color_state(stroke);
+                *color = if operands.iter().any(|operand| matches!(operand, Object::Name(_))) {
+                    None
+                } else {
+                    space.color(numbers)
+                };
+            },
+            "cs" | "CS" => {
+                let new_space = operands.first().and_then(Object::name)
+                    .map_or(Space::Other, |name| self.space(name, scope));
+                let (space, color) = self.color_state(stroke);
+                *color = new_space.initial();
+                *space = new_space;
+            },
             "q" => {
                 if self.stack.len() < 256 {
                     self.stack.push(self.state.clone());
                 }
-            }
+            },
             "Q" => {
                 if let Some(state) = self.stack.pop() {
                     self.state = state;
                 }
-            }
-            "cm" if numbers.len() == 6 => self.state.ctm = multiply(matrix(), self.state.ctm),
+            },
+            "cm" => {
+                if count == 6 {
+                    self.state.ctm = multiply(matrix, self.state.ctm);
+                }
+            },
             "re" => {
                 let area = [
-                    number(0),
-                    number(1),
-                    number(0) + number(2),
-                    number(1) + number(3),
+                    matrix[0],
+                    matrix[1],
+                    matrix[0] + matrix[2],
+                    matrix[1] + matrix[3],
                 ];
                 let area = [
                     area[0].min(area[2]),
@@ -499,24 +541,24 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
                     area[1].max(area[3]),
                 ];
                 self.extend_path(transform_area(self.state.ctm, area));
-            }
+            },
             "m" | "l" => self.extend_path(transform_area(
                 self.state.ctm,
-                [number(0), number(1), number(0), number(1)],
+                [matrix[0], matrix[1], matrix[0], matrix[1]],
             )),
             "c" => {
                 for pair in [(0, 1), (2, 3), (4, 5)] {
                     self.extend_path(transform_area(
                         self.state.ctm,
                         [
-                            number(pair.0),
-                            number(pair.1),
-                            number(pair.0),
-                            number(pair.1),
+                            matrix[pair.0],
+                            matrix[pair.1],
+                            matrix[pair.0],
+                            matrix[pair.1],
                         ],
                     ));
                 }
-            }
+            },
             "f" | "F" | "f*" | "B" | "B*" | "b" | "b*" => {
                 if let Some(area) = self.path.take()
                     && !self.hidden
@@ -529,7 +571,7 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
                     };
                     self.paints.push((area, paint));
                 }
-            }
+            },
             "S" | "s" | "n" => self.path = None,
             "W" | "W*" => {
                 if let Some(area) = self.path {
@@ -543,52 +585,54 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
                         None => area,
                     });
                 }
-            }
-            "gs" => self.ext_state(operands, resources),
+            },
+            "gs" => self.ext_state(operands, scope.resources),
             "BT" => {
                 self.text_matrix = IDENTITY;
                 self.line_matrix = IDENTITY;
                 self.last_end = None;
-            }
+            },
             "ET" => self.text.separate("\n"),
             "Tf" => {
-                self.state.size = number(0);
+                self.state.size = matrix[0];
                 self.state.font = operands
                     .first()
                     .and_then(Object::name)
-                    .map(|name| self.font(name, resources));
-            }
+                    .map(|name| self.font(name, scope));
+            },
             "Tr" => {
                 self.state.render =
-                    u8::try_from(super::lex::whole(number(0)).unwrap_or(0).min(7)).unwrap_or(0)
-            }
-            "Tc" => self.state.char_space = number(0),
-            "Tw" => self.state.word_space = number(0),
-            "Tz" => self.state.scale = number(0) / 100.0,
-            "TL" => self.state.leading = number(0),
-            "Ts" => self.state.rise = number(0),
-            "Td" => self.next_line(number(0), number(1)),
+                    u8::try_from(super::lex::whole(matrix[0]).unwrap_or(0).min(7)).unwrap_or(0)
+            },
+            "Tc" => self.state.char_space = matrix[0],
+            "Tw" => self.state.word_space = matrix[0],
+            "Tz" => self.state.scale = matrix[0] / 100.0,
+            "TL" => self.state.leading = matrix[0],
+            "Ts" => self.state.rise = matrix[0],
+            "Td" => self.next_line(matrix[0], matrix[1]),
             "TD" => {
-                self.state.leading = -number(1);
-                self.next_line(number(0), number(1));
-            }
+                self.state.leading = -matrix[1];
+                self.next_line(matrix[0], matrix[1]);
+            },
             "T*" => self.next_line(0.0, -self.state.leading),
-            "Tm" if numbers.len() == 6 => {
-                self.text_matrix = matrix();
-                self.line_matrix = self.text_matrix;
-                self.reposition();
-            }
+            "Tm" => {
+                if count == 6 {
+                    self.text_matrix = matrix;
+                    self.line_matrix = matrix;
+                    self.reposition();
+                }
+            },
             "Tj" => self.show_operand(operands.first()),
             "'" => {
                 self.next_line(0.0, -self.state.leading);
                 self.show_operand(operands.first());
-            }
+            },
             "\"" => {
-                self.state.word_space = number(0);
-                self.state.char_space = number(1);
+                self.state.word_space = matrix[0];
+                self.state.char_space = matrix[1];
                 self.next_line(0.0, -self.state.leading);
                 self.show_operand(operands.get(2));
-            }
+            },
             "TJ" => {
                 for item in operands.first().and_then(Object::array).unwrap_or(&[]) {
                     match item {
@@ -604,9 +648,9 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
                         _ => {}
                     }
                 }
-            }
-            "Do" => self.draw(operands, resources, depth),
-            "BDC" | "DP" => self.marked(operands, resources),
+            },
+            "Do" => self.draw(operands, scope.resources, depth),
+            "BDC" | "DP" => self.marked(operands, scope.resources),
             _ => {}
         }
     }
@@ -690,77 +734,26 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
         }
     }
 
-    /// Sets the color of a color operator, or returns `false` for another
-    /// operator. An operator in lowercase sets the fill color, and the same
-    /// operator in uppercase sets the stroke color (ISO 32000-1, clause 8.6.8).
-    fn set_color(
-        &mut self,
-        operator: &str,
-        operands: &[Object],
-        numbers: &[f64],
-        resources: Option<&Dict>,
-    ) -> bool {
-        let stroke = operator.starts_with(|c: char| c.is_ascii_uppercase());
-        let current = if stroke {
-            &self.state.stroke_space
-        } else {
-            &self.state.fill_space
-        };
-        let (space, color) = weavon_ast::match_name! { operator,
-            "g" | "G" => {
-                let space = Space::Device(Base::Gray);
-                let color = space.color(numbers);
-                (space, color)
-            },
-            "rg" | "RG" => {
-                let space = Space::Device(Base::Rgb);
-                let color = space.color(numbers);
-                (space, color)
-            },
-            "k" | "K" => {
-                let space = Space::Device(Base::Cmyk);
-                let color = space.color(numbers);
-                (space, color)
-            },
-            "sc" | "scn" | "SC" | "SCN" => {
-                let color = if operands
-                    .iter()
-                    .any(|operand| matches!(operand, Object::Name(_)))
-                {
-                    None
-                } else {
-                    current.color(numbers)
-                };
-                (current.clone(), color)
-            },
-            "cs" | "CS" => {
-                let space = operands
-                    .first()
-                    .and_then(Object::name)
-                    .map_or(Space::Other, |name| self.space(name, resources));
-                let color = space.initial();
-                (space, color)
-            },
-            _ => return false,
-        };
+    fn color_state(&mut self, stroke: bool) -> (&mut Space, &mut Option<Rgb>) {
         if stroke {
-            self.state.stroke_space = space;
-            self.state.stroke = color;
+            (&mut self.state.stroke_space, &mut self.state.stroke)
         } else {
-            self.state.fill_space = space;
-            self.state.fill = color;
+            (&mut self.state.fill_space, &mut self.state.fill)
         }
-        true
     }
 
-    fn space(&mut self, name: &str, resources: Option<&Dict>) -> Space {
-        if let Some(space) = self.scopes.last().and_then(|scope| scope.spaces.get(name)) {
+    fn set_color(&mut self, stroke: bool, new_space: Space, numbers: &[f64]) {
+        let (space, color) = self.color_state(stroke);
+        *color = new_space.color(numbers);
+        *space = new_space;
+    }
+
+    fn space(&mut self, name: &str, scope: &mut Scope<'_>) -> Space {
+        if let Some(space) = scope.spaces.get(name) {
             return space.clone();
         }
-        let space = space::read(self.document, self.sink, self.site, resources, name);
-        if let Some(scope) = self.scopes.last_mut() {
-            scope.spaces.insert(name.to_owned(), space.clone());
-        }
+        let space = space::read(self.document, self.sink, self.site, scope.resources, name);
+        scope.spaces.insert(name, space.clone());
         space
     }
 
@@ -773,7 +766,7 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
         if !font.readable {
             return;
         }
-        let decoded = font.decode(bytes);
+        let (decoded, widths) = font.decode(bytes);
         let matrix = multiply(self.text_matrix, self.state.ctm);
         let origin = apply(matrix, 0.0, self.state.rise);
         let glyphs = (if font.wide {
@@ -782,7 +775,6 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
             bytes.len()
         }) as f64;
         let spaces = bytes.iter().filter(|&&byte| byte == b' ').count() as f64;
-        let widths = font.advance(bytes);
         let estimated = widths.is_none();
         let advance = (widths.unwrap_or(glyphs * 0.5) * self.state.size
             + glyphs * self.state.char_space
@@ -834,11 +826,12 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
     /// Returns the font that `name` names in the resources. A font object
     /// gets one load for the whole document, and a font that the resources
     /// hold directly gets one load for each content stream.
-    fn font(&mut self, name: &str, resources: Option<&Dict>) -> Rc<Font> {
-        if let Some(font) = self.scopes.last().and_then(|scope| scope.fonts.get(name)) {
+    fn font(&mut self, name: &str, scope: &mut Scope<'_>) -> Rc<Font> {
+        if let Some(font) = scope.fonts.get(name) {
             return Rc::clone(font);
         }
-        let entry = resources
+        let entry = scope
+            .resources
             .and_then(|resources| self.document.resolve_dict(get(resources, "Font")))
             .and_then(|group| get(group, name));
         let number = match entry {
@@ -878,9 +871,7 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
             }
             (None, _) => Rc::clone(&self.plain),
         };
-        if let Some(scope) = self.scopes.last_mut() {
-            scope.fonts.insert(name.to_owned(), Rc::clone(&font));
-        }
+        scope.fonts.insert(name, Rc::clone(&font));
         font
     }
 
@@ -916,21 +907,16 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
             return;
         }
         if depth >= self.document.max_depth || self.forms.contains(&number) {
-            self.sink.incomplete(
-                self.site,
-                "The forms of the page nest too deep, so the scan did not read the deepest form."
-                    .to_owned(),
-            );
+            self.sink
+                .incomplete(self.site, super::Message::FormDepth.text().to_owned());
             return;
         }
         let left = self.document.forms_left.get();
         if self.forms_drawn >= MAX_PAGE_FORMS || left == 0 {
             if !self.noted.forms {
                 self.noted.forms = true;
-                self.sink.incomplete(
-                    self.site,
-                    "The page draws more forms than the limit, so the scan did not read the rest of the forms.".to_owned(),
-                );
+                self.sink
+                    .incomplete(self.site, super::Message::FormLimit.text().to_owned());
             }
             return;
         }

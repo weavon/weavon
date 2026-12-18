@@ -24,19 +24,15 @@ impl Base {
         }
     }
 
-    fn color(self, values: &[f32]) -> Rgb {
-        let value = |index: usize| values.get(index).copied().unwrap_or(0.0);
+    fn color(self, [a, b, c, black]: [f32; 4]) -> Rgb {
         match self {
-            Base::Gray => Rgb::new(value(0), value(0), value(0)),
-            Base::Rgb => Rgb::new(value(0), value(1), value(2)),
-            Base::Cmyk => {
-                let black = value(3);
-                Rgb::new(
-                    (1.0 - value(0)) * (1.0 - black),
-                    (1.0 - value(1)) * (1.0 - black),
-                    (1.0 - value(2)) * (1.0 - black),
-                )
-            }
+            Base::Gray => Rgb::new(a, a, a),
+            Base::Rgb => Rgb::new(a, b, c),
+            Base::Cmyk => Rgb::new(
+                (1.0 - a) * (1.0 - black),
+                (1.0 - b) * (1.0 - black),
+                (1.0 - c) * (1.0 - black),
+            ),
         }
     }
 }
@@ -59,22 +55,31 @@ pub(super) enum Space {
 impl Space {
     /// Returns the color of the components `values` in this space.
     pub(super) fn color(&self, values: &[f64]) -> Option<Rgb> {
-        let values: Vec<f32> = values.iter().map(|&value| value as f32).collect();
+        let first = || values.first().map(|&value| value as f32);
         match self {
-            Space::Device(base) => (values.len() >= base.count()).then(|| base.color(&values)),
-            Space::Lab => values.first().map(|lightness| {
+            Space::Device(base) => {
+                let mut components = [0.0; 4];
+                for (target, &value) in components.iter_mut().zip(values.get(..base.count())?) {
+                    *target = value as f32;
+                }
+                Some(base.color(components))
+            }
+            Space::Lab => first().map(|lightness| {
                 let level = lightness / 100.0;
                 Rgb::new(level, level, level)
             }),
             Space::Indexed(base, table) => {
-                let index = super::lex::whole(f64::from(values.first()?.round()))?;
+                let index = super::lex::whole(f64::from(first()?.round()))?;
                 let start = index.checked_mul(base.count())?;
                 let bytes = table.get(start..start.checked_add(base.count())?)?;
-                let values: Vec<f32> = bytes.iter().map(|&byte| f32::from(byte) / 255.0).collect();
-                Some(base.color(&values))
+                let mut components = [0.0; 4];
+                for (target, &byte) in components.iter_mut().zip(bytes) {
+                    *target = f32::from(byte) / 255.0;
+                }
+                Some(base.color(components))
             }
             Space::Nothing => Some(Rgb::WHITE.with_alpha(0.0)),
-            Space::All => values.first().map(|tint| {
+            Space::All => first().map(|tint| {
                 let level = 1.0 - tint;
                 Rgb::new(level, level, level)
             }),

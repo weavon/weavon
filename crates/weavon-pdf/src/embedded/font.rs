@@ -291,66 +291,17 @@ pub(super) fn classify_font_name(name: &str) -> Option<FontClass> {
     if lower.contains("sans") {
         return Some(FontClass::Sans);
     }
-    if [
-        "serif",
-        "song",
-        "ming",
-        "mincho",
-        "hiramin",
-        "myungjo",
-        "myeongjo",
-        "batang",
-        "gungsuh",
-        "fangsong",
-        "kaiti",
-        "ukai",
-        "uming",
-        "times",
-        "georgia",
-        "garamond",
-        "palatino",
-        "baskerville",
-        "charter",
-        "cambria",
-        "hoefler",
-        "iowan",
-        "cochin",
-        "didot",
-        "newyork",
-        "new york",
-    ]
-    .iter()
-    .any(|tok| lower.contains(tok))
+    if crate::cold_tables::FONT_SERIF_MARKERS
+        .names()
+        .iter()
+        .any(|tok| lower.contains(tok))
     {
         return Some(FontClass::Serif);
     }
-    if [
-        "heiti",
-        "hei",
-        "gothic",
-        "kaku",
-        "maru",
-        "pingfang",
-        "yahei",
-        "jhenghei",
-        "meiryo",
-        "gulim",
-        "dotum",
-        "malgun",
-        "dengxian",
-        "osaka",
-        "kosugi",
-        "arimo",
-        "helvetica",
-        "arial",
-        "inter",
-        "roboto",
-        "avenir",
-        "optima",
-        "sfpro",
-    ]
-    .iter()
-    .any(|tok| lower.contains(tok))
+    if crate::cold_tables::FONT_SANS_MARKERS
+        .names()
+        .iter()
+        .any(|tok| lower.contains(tok))
     {
         return Some(FontClass::Sans);
     }
