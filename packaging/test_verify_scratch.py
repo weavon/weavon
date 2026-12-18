@@ -125,6 +125,17 @@ class DockerfileTest(unittest.TestCase):
         kept = dockerfile(("COPY [\"passwd\", \"/etc/passwd\"]", "WORKDIR /data\nCOPY notes.txt ."))
         self.assertEqual(V.dockerfile_problems(kept), [])
 
+    def test_a_copy_with_parents_writes_each_source_path_after_the_pivot(self):
+        kept = dockerfile(("COPY [\"passwd\", \"/etc/passwd\"]", "COPY --from=build --parents /out/./tmp /"))
+        self.assertEqual(V.dockerfile_problems(kept), [])
+        cases = (
+            ("COPY --from=build --parents /out/tmp /", "line 9: COPY writes /out/tmp, which is not an allowed path"),
+            ("COPY --from=build --parents /out/./tmp /stage/./bin/sh /", "line 9: COPY writes /bin/sh, which is not an allowed path"),
+        )
+        for copy, problem in cases:
+            with self.subTest(copy):
+                self.assertIn(problem, V.dockerfile_problems(dockerfile(("COPY [\"passwd\", \"/etc/passwd\"]", copy))))
+
     def test_only_the_final_stage_counts(self):
         self.assertNotIn("RUN", " ".join(V.dockerfile_problems(SCRATCH)))
 

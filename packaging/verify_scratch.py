@@ -6,11 +6,11 @@ usage: verify_scratch.py [--dockerfile FILE] [--binary FILE]
 
 Without --trace-cmd, the script checks the final stage of the Dockerfile and
 the package manifests. The final stage must start FROM scratch, run no
-program, copy only to the paths of weavon, its data, the CA certificates and
-the user files, run as a user other than root, and start weavon. Each manifest
-in packaging/ must belong to a channel, and update_manifests.py must write a
-new release into it. --binary also checks that an ELF program has no dynamic
-loader, so FROM scratch can run it.
+program, copy only to the paths of weavon, its data, /tmp, the CA
+certificates and the user files, run as a user other than root, and start
+weavon. Each manifest in packaging/ must belong to a channel, and
+update_manifests.py must write a new release into it. --binary also checks
+that an ELF program has no dynamic loader, so FROM scratch can run it.
 
 --trace-cmd runs COMMAND under strace -f and fails when the command makes a
 spawn call or a network call. A spawn call is fork, vfork, clone or clone3
@@ -48,7 +48,7 @@ FORBIDDEN = {
     "ADD": "can download a file",
     "ONBUILD": "adds a step to a later build",
 }
-ALLOWED_DIRS = ("/usr/local/bin", "/usr/share/doc/weavon", "/data", "/etc/ssl/certs")
+ALLOWED_DIRS = ("/usr/local/bin", "/usr/share/doc/weavon", "/data", "/tmp", "/etc/ssl/certs")
 ALLOWED_FILES = ("/etc/passwd", "/etc/group")
 ROOT_USERS = ("root", "0")
 
@@ -96,6 +96,15 @@ def exec_form(value: str) -> list[str] | None:
     return parsed if isinstance(parsed, list) and all(isinstance(part, str) for part in parsed) else None
 
 
+def copy_targets(words: list[str], workdir: str) -> list[str]:
+    """With --parents, each source keeps its path after a /./ pivot."""
+    *sources, destination = [word for word in words if not word.startswith("--")]
+    target = destination if destination.startswith("/") else str(PurePosixPath(workdir, destination))
+    if "--parents" not in words:
+        return [target]
+    return [str(PurePosixPath(target, source.split("/./", 1)[-1].lstrip("/"))) for source in sources]
+
+
 def dockerfile_problems(text: str) -> list[str]:
     stage = final_stage(instructions(text))
     if not stage:
@@ -110,10 +119,8 @@ def dockerfile_problems(text: str) -> list[str]:
         elif step.keyword == "WORKDIR":
             workdir = str(PurePosixPath(workdir, step.value))
         elif step.keyword == "COPY":
-            destination = (exec_form(step.value) or step.value.split())[-1]
-            target = destination if destination.startswith("/") else str(PurePosixPath(workdir, destination))
-            if not allowed(target):
-                problems.append(f"{where} writes {target}, which is not an allowed path")
+            problems += [f"{where} writes {target}, which is not an allowed path"
+                         for target in copy_targets(exec_form(step.value) or step.value.split(), workdir) if not allowed(target)]
         elif step.keyword == "USER":
             user = step
         elif step.keyword == "ENTRYPOINT":

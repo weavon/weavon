@@ -353,18 +353,25 @@ class ContainerTest(unittest.TestCase):
         toolchain = (ROOT / "rust-toolchain.toml").read_text(encoding="utf-8")
         self.assertEqual(self.arg("RUST_VERSION"), re.search(r'channel = "([^"]+)"', toolchain)[1])
 
-    def test_release_archives_exist_for_both_platforms(self):
+    def test_both_platforms_use_the_static_musl_program(self):
         targets = release_targets()
-        for arch, target in (("amd64", "x86_64-unknown-linux-gnu"), ("arm64", "aarch64-unknown-linux-gnu")):
-            self.assertIn(f"{arch}) target={target} ;;", self.dockerfile)
+        for arch, target in (("amd64", "x86_64-unknown-linux-musl"), ("arm64", "aarch64-unknown-linux-musl")):
+            self.assertEqual(self.dockerfile.count(f"{arch}) target={target} ;;"), 2)
             self.assertIn(target, targets)
+        self.assertIn('cargo build --locked --profile dist-lib --target "$target"', self.dockerfile)
+        self.assertIn('cp "target/$target/dist-lib/weavon" /out/bin/weavon', self.dockerfile)
         self.assertIn('name="weavon-$WEAVON_VERSION-$target"', self.dockerfile)
         self.assertIn('sha256sum -c "$name.tar.gz.sha256"', self.dockerfile)
         self.assertIn("FROM --platform=$BUILDPLATFORM", self.dockerfile)
 
     def test_runtime_image(self):
+        check = subprocess.run([sys.executable, "-B", str(PACKAGING_DIR / "verify_scratch.py"), "--dockerfile", str(DOCKERFILE)],
+                               capture_output=True, text=True)
+        self.assertIn("ok dockerfile\n", check.stdout)
         final = self.dockerfile.rsplit("\nFROM ", 1)[1]
-        self.assertTrue(final.startswith("gcr.io/distroless/cc-debian12:nonroot"))
+        self.assertTrue(final.startswith("scratch\n"))
+        self.assertEqual(self.dockerfile.count("chmod 1777 /out/tmp"), 2)
+        self.assertIn("COPY --from=binary --parents /out/./tmp /", final)
         self.assertIn('ENTRYPOINT ["weavon"]', final)
         self.assertIn("WORKDIR /data", final)
         self.assertRegex(final, r"\nUSER 65532:65532\n")
