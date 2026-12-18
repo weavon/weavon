@@ -9,8 +9,9 @@
 //! [`ShieldReport`].
 //!
 //! The scan reads HTML, Markdown, LaTeX, reStructuredText, AsciiDoc, Org,
-//! RTF, plain text, PDF and, with the `format-office` or `format-html`
-//! feature, DOCX, PPTX, XLSX, ODF and EPUB packages.
+//! RTF, plain text, PDF and mail messages in `.eml` and `.mbox` files.
+//! With the `format-office` or `format-html` feature, the scan also reads
+//! DOCX, PPTX, XLSX, ODF and EPUB packages.
 //!
 //! A report is [`ShieldVerdict::Clean`] only when the scan read each part
 //! of the document and found nothing. When a part stays unread, for example
@@ -35,13 +36,13 @@
 mod color;
 mod envelope;
 mod intent;
+mod mail;
 mod markup;
 mod office;
 mod pdf;
 mod render;
 mod rules;
 mod sink;
-mod stages;
 mod tables;
 mod unicode;
 
@@ -55,11 +56,9 @@ use weavon_core::revision::Sha256Digest;
 use weavon_core::{ByteSpan, Diagnostic, DiagnosticEntry, DiagnosticFix, FileId, FormatId, Limits};
 
 pub use envelope::{EnvelopeMeta, EnvelopeOutput, UntrustedEnvelope};
-pub use stages::ScanStages;
 
 use markup::TextKind;
 use sink::{Sink, Site};
-use stages::Stage;
 
 /// The result of a scan.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -421,18 +420,20 @@ impl ShieldReport {
 /// The scan does no input and output and has no clock, so it gives the same
 /// report for the same bytes and options on each platform.
 pub fn scan(input: &ShieldInput<'_>, options: &ShieldOptions) -> ShieldReport {
-    scan_with_stages(input, options, &ScanStages::ALL)
+    scan_document(input, options, pdf::scan)
 }
 
-/// Scans one document with the stages `stages` only. A part that needs a
-/// stage that is not in `stages` gives a `W_SHIELD_INCOMPLETE` finding.
 #[doc(hidden)]
-pub fn scan_with_stages(
+pub fn scan_with_stages(input: &ShieldInput<'_>, options: &ShieldOptions) -> ShieldReport {
+    scan_document(input, options, pdf::partial)
+}
+
+fn scan_document(
     input: &ShieldInput<'_>,
     options: &ShieldOptions,
-    stages: &ScanStages,
+    pdf: fn(&mut Sink<'_>, &[u8]),
 ) -> ShieldReport {
-    let mut sink = Sink::new(options, stages);
+    let mut sink = Sink::new(options, pdf);
     let archive = zip_span(input.bytes);
     let kinds = detect(input, archive.is_some());
     let size = u64::try_from(input.bytes.len()).unwrap_or(u64::MAX);
@@ -449,25 +450,9 @@ pub fn scan_with_stages(
             .iter()
             .any(|kind| matches!(kind, DocumentKind::Text(_)));
         for &kind in &kinds {
-            match kind {
-                DocumentKind::Pdf => {
-                    match stages.pdf_structure {
-                        Some(scan) => scan(&mut sink, input.bytes),
-                        None => sink.missing(Stage::PdfStructure, &Site::default()),
-                    }
-                    if !read_as_text {
-                        text_after_pdf(&mut sink, input.bytes, archive.clone());
-                    }
-                }
-                DocumentKind::Package => match stages.office {
-                    Some(formats) => formats.scan(&mut sink, input.bytes),
-                    None => sink.missing(Stage::Office, &Site::default()),
-                },
-                DocumentKind::Text(text_kind) => scan_text(&mut sink, input.bytes, text_kind, 0),
-                DocumentKind::Binary => sink.incomplete(
-                    &Site::default(),
-                    "The input is binary data in a format that the scan cannot read.".to_owned(),
-                ),
+            read(&mut sink, input.bytes, kind, &Site::default(), Some(0));
+            if kind == DocumentKind::Pdf && !read_as_text {
+                text_after_pdf(&mut sink, input.bytes, archive.clone());
             }
         }
     }
@@ -488,14 +473,29 @@ pub fn scan_with_stages(
     }
 }
 
-fn scan_text(sink: &mut Sink<'_>, bytes: &[u8], kind: TextKind, offset: usize) {
-    let text = decode_lossy(bytes);
-    let base = if text.as_bytes() == bytes {
-        Site::span(offset, offset + text.len())
-    } else {
-        Site::default()
-    };
-    markup::scan(sink, &text, kind, &base);
+/// Reads `bytes` as a document of the kind `kind`. The text of `bytes`
+/// starts at `offset` in the input, or is not in the input with `None`.
+fn read(sink: &mut Sink<'_>, bytes: &[u8], kind: DocumentKind, site: &Site, offset: Option<usize>) {
+    match kind {
+        DocumentKind::Pdf => (sink.pdf)(sink, bytes),
+        DocumentKind::Package => office::scan(sink, bytes),
+        DocumentKind::Mail => mail::scan(sink, bytes, offset),
+        DocumentKind::Text(text_kind) => {
+            let text = decode_lossy(bytes);
+            let base = match offset {
+                Some(start) if text.as_bytes() == bytes => Site {
+                    span: Some((start, start + text.len())),
+                    ..site.clone()
+                },
+                _ => site.clone(),
+            };
+            markup::scan(sink, &text, text_kind, &base);
+        }
+        DocumentKind::Binary => sink.incomplete(
+            site,
+            "The input is binary data in a format that the scan cannot read.".to_owned(),
+        ),
+    }
 }
 
 /// Reads the bytes after the last `%%EOF` of a PDF as text. The PDF file
@@ -533,7 +533,13 @@ fn text_after_pdf(sink: &mut Sink<'_>, bytes: &[u8], archive: Option<Range<usize
             continue;
         }
         let kind = markup::sniff(&decode_lossy(rest));
-        scan_text(sink, rest, kind, from);
+        read(
+            sink,
+            rest,
+            DocumentKind::Text(kind),
+            &Site::default(),
+            Some(from),
+        );
     }
 }
 
@@ -589,6 +595,7 @@ fn full_locator(source: Option<&str>, part: &str) -> Option<String> {
 enum DocumentKind {
     Pdf,
     Package,
+    Mail,
     Text(TextKind),
     Binary,
 }
@@ -597,8 +604,11 @@ impl DocumentKind {
     fn name(self, hint: Option<FormatId>) -> &'static str {
         match (self, hint) {
             (DocumentKind::Pdf, _) => FormatId::Pdf.as_str(),
-            (DocumentKind::Package | DocumentKind::Text(_), Some(format)) => format.as_str(),
+            (DocumentKind::Package | DocumentKind::Mail | DocumentKind::Text(_), Some(format)) => {
+                format.as_str()
+            }
             (DocumentKind::Package, None) => "package",
+            (DocumentKind::Mail, None) => "eml",
             (DocumentKind::Text(kind), None) => kind.name(),
             (DocumentKind::Binary, _) => "binary",
         }
@@ -672,12 +682,14 @@ fn detect(input: &ShieldInput<'_>, has_archive: bool) -> Vec<DocumentKind> {
     let bytes = input.bytes;
     let zip = bytes.starts_with(b"PK\x03\x04") || bytes.starts_with(b"PK\x05\x06");
     let pdf = find(bytes.get(..1024).unwrap_or(bytes), b"%PDF-");
-    let declared = input.format.or_else(|| {
-        input
-            .source_name
-            .and_then(|name| name.rsplit_once('.'))
-            .and_then(|(_, extension)| format_of_extension(&extension.to_ascii_lowercase()))
-    });
+    let extension = input
+        .source_name
+        .and_then(|name| name.rsplit_once('.'))
+        .map(|(_, extension)| extension.to_ascii_lowercase());
+    let mail = matches!(extension.as_deref(), Some("eml" | "mbox"));
+    let declared = input
+        .format
+        .or_else(|| format_of_extension(extension.as_deref()?));
     let declared = declared.map(DocumentKind::from_format);
     let mut kinds = Vec::new();
     if input.format.is_some() {
@@ -693,6 +705,9 @@ fn detect(input: &ShieldInput<'_>, has_archive: bool) -> Vec<DocumentKind> {
     let text = matches!(declared, Some(DocumentKind::Text(_)));
     let plain = declared == Some(DocumentKind::Text(TextKind::Plain));
     let sniffed = || {
+        if mail || mail::sniff(bytes) {
+            return DocumentKind::Mail;
+        }
         DocumentKind::Text(markup::sniff(&decode_lossy(
             bytes.get(..64 * 1024).unwrap_or(bytes),
         )))

@@ -7,7 +7,6 @@ mod rtf;
 use weavon_core::shared::{named_entity, numeric_entity};
 
 use super::rules::{self, Rule};
-use super::stages::Stage;
 use super::{ShieldSeverity, Sink, Site, windows_1252};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -110,66 +109,20 @@ pub(crate) fn sniff(text: &str) -> TextKind {
     TextKind::Markdown
 }
 
-pub(crate) type TextScan = fn(&mut Sink<'_>, &str, TextKind, &Site);
-
-#[derive(Clone, Copy)]
-pub(crate) struct Html {
-    pub(crate) document: fn(&mut Sink<'_>, &str, html::Mode, &Site),
-    #[cfg(any(feature = "format-html", feature = "format-office"))]
-    pub(crate) scan: fn(&mut Sink<'_>, &str, html::Mode, &css::Sheet, &Site),
-    #[cfg(any(feature = "format-html", feature = "format-office"))]
-    pub(crate) add_sheet: Option<fn(&mut css::Sheet, &str)>,
-}
-
-impl Html {
-    pub(crate) const STAGE: Html = Html {
-        document: |sink, text, mode, base| {
-            html::scan::<css::Sheet>(sink, text, mode, None, base);
-        },
-        #[cfg(any(feature = "format-html", feature = "format-office"))]
-        scan: |sink, text, mode, sheet, base| html::scan(sink, text, mode, Some(sheet), base),
-        #[cfg(any(feature = "format-html", feature = "format-office"))]
-        add_sheet: Some(css::Sheet::add),
-    };
-
-    pub(crate) const WITHOUT_CASCADE: Html = Html {
-        document: |sink, text, mode, base| {
-            html::scan::<html::NoCascade>(sink, text, mode, None, base);
-        },
-        #[cfg(any(feature = "format-html", feature = "format-office"))]
-        scan: |sink, text, mode, _, base| {
-            html::scan::<html::NoCascade>(sink, text, mode, None, base);
-        },
-        #[cfg(any(feature = "format-html", feature = "format-office"))]
-        add_sheet: None,
-    };
-}
-
 pub(crate) fn scan(sink: &mut Sink<'_>, text: &str, kind: TextKind, base: &Site) {
     sink.unicode(base, text);
     match kind {
-        TextKind::Html => match sink.stages.markup_html_css {
-            Some(html) => (html.document)(sink, text, html::Mode::Html, base),
-            None => sink.missing(Stage::MarkupHtmlCss, base),
-        },
-        TextKind::Latex | TextKind::Rtf => match sink.stages.markup_latex_rtf {
-            Some(scan) => scan(sink, text, kind, base),
-            None => sink.missing(Stage::MarkupLatexRtf, base),
-        },
+        TextKind::Html => html::scan(sink, text, html::Mode::Html, None, base),
+        TextKind::Latex => latex::scan(sink, text, base),
+        TextKind::Rtf => rtf::scan(sink, text, base),
         TextKind::Plain => visible_paragraphs(sink, base, text),
-        TextKind::Markdown => match sink.stages.markup_markdown {
-            Some(scan) => scan(sink, text, base),
-            None => sink.missing(Stage::MarkupMarkdown, base),
-        },
-        TextKind::Rst | TextKind::Asciidoc | TextKind::Org => match sink.stages.markup_basic {
-            Some(scan) => scan(sink, text, kind, base),
-            None => sink.missing(Stage::MarkupBasic, base),
-        },
+        TextKind::Markdown => markdown::scan(sink, text, base),
+        TextKind::Rst | TextKind::Asciidoc | TextKind::Org => basic(sink, text, kind, base),
     }
     role_tokens_hidden_by_markup(sink, base, text);
 }
 
-pub(crate) fn basic(sink: &mut Sink<'_>, text: &str, kind: TextKind, base: &Site) {
+fn basic(sink: &mut Sink<'_>, text: &str, kind: TextKind, base: &Site) {
     let comments = match kind {
         TextKind::Rst => rst_comments,
         TextKind::Asciidoc => asciidoc_comments,
@@ -182,13 +135,6 @@ pub(crate) fn basic(sink: &mut Sink<'_>, text: &str, kind: TextKind, base: &Site
     let comments = comments(text);
     hidden_ranges(sink, base, text, rules::MARKUP_COMMENT, &comments);
     visible_paragraphs(sink, base, &mask(text, &comments));
-}
-
-pub(crate) fn latex_rtf(sink: &mut Sink<'_>, text: &str, kind: TextKind, base: &Site) {
-    match kind {
-        TextKind::Rtf => rtf::scan(sink, text, base),
-        _ => latex::scan(sink, text, base),
-    }
 }
 
 fn role_tokens_hidden_by_markup(sink: &mut Sink<'_>, base: &Site, text: &str) {

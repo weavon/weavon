@@ -1,12 +1,9 @@
 use weavon_ast::SortCold as _;
 
 use crate::shield::rules;
-use crate::shield::stages::Stage;
 use crate::shield::{Sink, Site};
 
-use super::{
-    VisibleBlock, check_url, decode_entities, hidden_entities, html, lines_with_offsets, mask,
-};
+use super::{VisibleBlock, check_url, decode_entities, html, lines_with_offsets, mask};
 
 use std::collections::{HashMap, HashSet};
 
@@ -28,51 +25,7 @@ pub(crate) fn scan(sink: &mut Sink<'_>, text: &str, base: &Site) {
     definitions(sink, &masked, base, &mut hidden);
     links(sink, &masked, base, &mut hidden);
     let rest = mask(&masked, &hidden);
-    match sink.stages.markup_html_css {
-        Some(stage) => (stage.document)(sink, &rest, html::Mode::Markdown, base),
-        None => without_html_stage(sink, &rest, base),
-    }
-}
-
-fn without_html_stage(sink: &mut Sink<'_>, rest: &str, base: &Site) {
-    let mut block = VisibleBlock::default();
-    let mut at = 0;
-    while let Some(part) = rest.get(at..).filter(|part| !part.is_empty()) {
-        let len = match part.strip_prefix("<!--") {
-            Some(body) => {
-                let (body, len) = body.find("-->").map_or((body, part.len()), |close| {
-                    (body.get(..close).unwrap_or(""), close + "<!---->".len())
-                });
-                hidden_entities(sink, rules::MD_HIDDEN, &base.sub(at, at + len), body);
-                len
-            }
-            None => {
-                if starts_raw_html(part) {
-                    sink.missing(Stage::MarkupHtmlCss, base);
-                }
-                let skip = usize::from(part.starts_with('<'));
-                let len = part
-                    .get(skip..)
-                    .and_then(|after| after.find('<'))
-                    .map_or(part.len(), |offset| skip + offset);
-                text(sink, base, &mut block, at, part.get(..len).unwrap_or(""));
-                len
-            }
-        };
-        at += len;
-    }
-    block.flush(sink, base);
-}
-
-fn starts_raw_html(part: &str) -> bool {
-    let bytes = part.as_bytes();
-    bytes.first() == Some(&b'<')
-        && match bytes.get(1) {
-            Some(b'!' | b'?') => true,
-            Some(b'/') => bytes.get(2).is_some_and(u8::is_ascii_alphabetic),
-            Some(byte) => byte.is_ascii_alphabetic(),
-            None => false,
-        }
+    html::scan(sink, &rest, html::Mode::Markdown, None, base);
 }
 
 pub(super) fn text(

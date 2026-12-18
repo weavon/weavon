@@ -1,67 +1,13 @@
 use crate::shield::rules::{self, Rule};
-use crate::shield::stages::Stage;
 use crate::shield::{ShieldSeverity, Sink, Site};
 
-use super::css::Style;
+use super::css::{Paint, Sheet};
 use super::{VisibleBlock, Words, check_url, decode_entities, hidden_entities, markdown};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Mode {
     Html,
     Markdown,
-}
-
-pub(crate) trait Cascade: Sized {
-    type Paint: Copy;
-
-    fn page(sheets: Option<&Self>, sink: &mut Sink<'_>, text: &str, base: &Site) -> Self;
-
-    fn style_of(
-        &mut self,
-        sheets: Option<&Self>,
-        sink: &mut Sink<'_>,
-        base: &Site,
-        tag: &Tag<'_>,
-    ) -> Style;
-
-    fn paint(
-        sink: &mut Sink<'_>,
-        base: &Site,
-        style: &Style,
-        parent: Option<Self::Paint>,
-    ) -> Painted<Self::Paint>;
-}
-
-pub(crate) struct Painted<P> {
-    pub(crate) paint: P,
-    pub(crate) hidden_by_color: bool,
-}
-
-pub(crate) struct NoCascade;
-
-impl Cascade for NoCascade {
-    type Paint = ();
-
-    fn page(_: Option<&Self>, sink: &mut Sink<'_>, text: &str, base: &Site) -> Self {
-        if find_ci(text, 0, "<", "style").is_some() {
-            sink.missing(Stage::MarkupHtmlCss, base);
-        }
-        NoCascade
-    }
-
-    fn style_of(&mut self, _: Option<&Self>, _: &mut Sink<'_>, _: &Site, _: &Tag<'_>) -> Style {
-        Style::default()
-    }
-
-    fn paint(sink: &mut Sink<'_>, base: &Site, style: &Style, _: Option<()>) -> Painted<()> {
-        if style.paints() {
-            sink.missing(Stage::MarkupHtmlCss, base);
-        }
-        Painted {
-            paint: (),
-            hidden_by_color: false,
-        }
-    }
 }
 
 enum Token<'t> {
@@ -303,9 +249,9 @@ fn parse_tag(text: &str, start: usize) -> Tag<'_> {
     }
 }
 
-struct Frame<P> {
+struct Frame {
     name: String,
-    paint: P,
+    paint: Paint,
 }
 
 struct Hidden {
@@ -319,27 +265,27 @@ const MAX_DEPTH: usize = 512;
 
 const TOO_DEEP: &str = "The elements nest more than 512 levels deep, so the scan did not read the style of the deeper elements.";
 
-struct Walker<'s, 'o, 'b, C: Cascade> {
+struct Walker<'s, 'o, 'b> {
     sink: &'s mut Sink<'o>,
     base: &'b Site,
     mode: Mode,
-    sheets: Option<&'b C>,
-    page: C,
-    stack: Vec<Frame<C::Paint>>,
+    sheets: Option<&'b Sheet>,
+    page: Sheet,
+    stack: Vec<Frame>,
     hidden: Option<Hidden>,
     block: VisibleBlock,
     script: bool,
     too_deep: bool,
 }
 
-pub(crate) fn scan<C: Cascade>(
+pub(crate) fn scan(
     sink: &mut Sink<'_>,
     text: &str,
     mode: Mode,
-    sheets: Option<&C>,
+    sheets: Option<&Sheet>,
     base: &Site,
 ) {
-    let page = C::page(sheets, sink, text, base);
+    let page = Sheet::page(sheets, sink, text, base);
     let mut walker = Walker {
         sink,
         base,
@@ -368,7 +314,7 @@ pub(crate) fn scan<C: Cascade>(
     walker.flush();
 }
 
-impl<C: Cascade> Walker<'_, '_, '_, C> {
+impl Walker<'_, '_, '_> {
     fn token(&mut self, token: Token<'_>) {
         match token {
             Token::Comment { start, end, body } => {
@@ -507,10 +453,7 @@ impl<C: Cascade> Walker<'_, '_, '_, C> {
             style.add(&decode_entities(inline));
         }
         let parent = self.stack.last().map(|frame| frame.paint);
-        let Painted {
-            paint,
-            hidden_by_color,
-        } = C::paint(self.sink, self.base, &style, parent);
+        let (paint, hidden_by_color) = Sheet::paint(&style, parent);
         self.stack.push(Frame {
             name: tag.name.clone(),
             paint,

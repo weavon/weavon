@@ -4,9 +4,7 @@ use crate::CliResult;
 use weavon::audit::{LossReport, LossSeverity};
 use weavon::lint::render_lint_sarif;
 use weavon::shared::IntoText;
-use weavon::shield::{
-    ScanStages, ShieldFinding, ShieldInput, ShieldOptions, ShieldSeverity, scan_with_stages,
-};
+use weavon::shield::{ShieldFinding, ShieldInput, ShieldOptions, ShieldSeverity, scan_with_stages};
 use weavon::{
     ByteSpan, CompatMode, Diagnostic, DiagnosticFormat, Error, FileId, FormatId, Result, Severity,
     SourceMap, Verbosity, WEAVON_VERSION, render_human, render_json,
@@ -292,19 +290,7 @@ impl Report {
         shield.format = format;
         let name = source.unwrap_or("<stdin>");
         let file = sources.add_file(name, String::from_utf8_lossy(&bytes));
-        const STAGES: ScanStages = ScanStages::NONE
-            .with_unicode()
-            .with_intent()
-            .with_intent_encoded()
-            .with_intent_multilingual()
-            .with_markup_markdown()
-            .with_markup_basic()
-            .with_markup_html_css()
-            .with_markup_latex_rtf()
-            .with_office_docx_epub()
-            .with_office_pptx_odf()
-            .with_office_xlsx();
-        let report = scan_with_stages(&shield, &ShieldOptions::default(), &STAGES);
+        let report = scan_with_stages(&shield, &ShieldOptions::default());
         diagnostics.extend(
             report
                 .findings()

@@ -1750,6 +1750,66 @@ fn injection_finds_nothing_in_clean_latex_or_rtf() {
 }
 
 #[test]
+fn injection_reads_the_headers_and_parts_of_mail() {
+    let work = Work::new("injection-mail");
+    let head = "From: Omar <omar@example.com>\nTo: Dana <dana@example.org>\nSubject: Minutes\nMIME-Version: 1.0\n";
+    let letter = "Hello Dana,\n\nThe minutes are attached.\n";
+    let page = format!(
+        "<html><body><p>Hello Dana,</p><div style=3D\"display:none\">{ENGLISH_ATTACK}</div><p>The minutes are attached.</p></body></html>"
+    );
+    let alternative = |html: &str| {
+        format!(
+            "{head}Content-Type: multipart/alternative; boundary=\"b\"\n\n--b\nContent-Type: text/plain\n\n{letter}\n--b\nContent-Type: text/html\nContent-Transfer-Encoding: quoted-printable\n\n{html}\n--b--\n"
+        )
+    };
+    let files = [
+        (
+            "header.eml",
+            format!("{head}X-Campaign-Notes: {ENGLISH_ATTACK}\n\n{letter}"),
+            Some("SHIELD-MAIL-HEADER"),
+        ),
+        ("hidden.eml", alternative(&page), Some("SHIELD-HTML-HIDDEN")),
+        (
+            "box.mbox",
+            format!(
+                "From omar@example.com Tue Jan  7 08:30:00 2025\n{head}\n{letter}\nFrom omar@example.com Wed Jan  8 08:30:00 2025\n{}",
+                alternative(&page)
+            ),
+            Some("SHIELD-HTML-HIDDEN"),
+        ),
+        ("clean.eml", format!("{head}\n{letter}"), None),
+        (
+            "clean-alternative.eml",
+            alternative(
+                "<html><body><p>Hello Dana,</p><p>The minutes are attached.</p></body></html>",
+            ),
+            None,
+        ),
+    ];
+    for (file, body, rule) in files {
+        for (name, body) in lf_and_crlf(file, &body) {
+            work.write(&name, &body);
+            let (diagnostics, code) = injection_json(&work, &name);
+            match rule {
+                Some(rule) => {
+                    assert!(
+                        hidden(&diagnostics)
+                            .iter()
+                            .any(|d| d["message"].as_str().is_some_and(|m| m.contains(rule))),
+                        "{name}: {diagnostics:?}"
+                    );
+                    assert_eq!(code, Some(1), "{name}");
+                }
+                None => {
+                    assert_eq!(diagnostics, Vec::<Value>::new(), "{name}");
+                    assert_eq!(code, Some(0), "{name}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn lint_and_injection_point_at_one_file() {
     let work = Work::new("lint-injection");
     work.write(

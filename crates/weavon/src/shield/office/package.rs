@@ -5,14 +5,9 @@ use weavon_archive::zip::{Archive, ArchiveLimits};
 
 use crate::shield::markup::{self, Words, check_url};
 use crate::shield::rules::{self, Rule};
-use crate::shield::stages::Stage;
 use crate::shield::{ShieldSeverity, Sink, Site, decode_lossy};
 
-use super::Formats;
-
-pub(super) type MainScan = fn(&mut Sink<'_>, &mut Package<'_>, &str, &XmlElement);
-
-pub(super) type PackageScan = fn(&mut Sink<'_>, &mut Package<'_>);
+use super::{docx, epub, odf, pptx, xlsx};
 
 /// A ZIP package. The part names of an OPC package are not case sensitive
 /// (ECMA-376 Part 2, clause 6.2.2.3, rule `[M1.12]`), so each lookup
@@ -294,7 +289,7 @@ const MAIN_PARTS: [&str; 3] = [
     "xl/workbook.xml",
 ];
 
-pub(super) fn scan(sink: &mut Sink<'_>, bytes: &[u8], formats: Formats) {
+pub(crate) fn scan(sink: &mut Sink<'_>, bytes: &[u8]) {
     let archive = match Archive::open(bytes, ArchiveLimits::from_limits(&sink.options.limits)) {
         Ok(archive) => archive,
         Err(error) => {
@@ -331,28 +326,14 @@ pub(super) fn scan(sink: &mut Sink<'_>, bytes: &[u8], formats: Formats) {
     };
     let mimetype = package.text(sink, "mimetype").unwrap_or_default();
     let mimetype = mimetype.trim();
-    let mut known = office_open_xml(sink, &mut package, formats);
-    let packages = [
-        (
-            mimetype.starts_with("application/epub") || package.has("META-INF/container.xml"),
-            formats.epub,
-            Stage::OfficeDocxEpub,
-        ),
-        (
-            mimetype.starts_with("application/vnd.oasis.opendocument")
-                || package.has("content.xml"),
-            formats.odf,
-            Stage::OfficePptxOdf,
-        ),
-    ];
-    for (found, scan, stage) in packages {
-        if found {
-            known = true;
-            match scan {
-                Some(scan) => scan(sink, &mut package),
-                None => sink.missing(stage, &Site::default()),
-            }
-        }
+    let mut known = office_open_xml(sink, &mut package);
+    if mimetype.starts_with("application/epub") || package.has("META-INF/container.xml") {
+        known = true;
+        epub::scan(sink, &mut package);
+    }
+    if mimetype.starts_with("application/vnd.oasis.opendocument") || package.has("content.xml") {
+        known = true;
+        odf::scan(sink, &mut package);
     }
     if !known {
         other(sink, &mut package);
@@ -363,7 +344,7 @@ pub(super) fn scan(sink: &mut Sink<'_>, bytes: &[u8], formats: Formats) {
 /// relationship `officeDocument` names the main part, and the root element of
 /// the part tells its format. The scan also reads the usual main part names,
 /// so one package that holds the parts of more than one format gets each scan.
-fn office_open_xml(sink: &mut Sink<'_>, package: &mut Package<'_>, formats: Formats) -> bool {
+fn office_open_xml(sink: &mut Sink<'_>, package: &mut Package<'_>) -> bool {
     let mut mains = related(sink, package, "", &["officeDocument"]);
     union(&mut mains, MAIN_PARTS.map(str::to_owned).to_vec());
     let mut stored = Vec::new();
@@ -380,18 +361,11 @@ fn office_open_xml(sink: &mut Sink<'_>, package: &mut Package<'_>, formats: Form
         let Some(root) = package.xml(sink, main) else {
             continue;
         };
-        let (scan, stage) = weavon_ast::match_name! { root.name.local.as_str(),
-            "document" => (formats.docx, Stage::OfficeDocxEpub),
-            "presentation" => (formats.pptx, Stage::OfficePptxOdf),
-            "workbook" => (formats.xlsx, Stage::OfficeXlsx),
-            _ => {
-                part_text(sink, main, &root);
-                continue;
-            }
-        };
-        match scan {
-            Some(scan) => scan(sink, package, main, &root),
-            None => sink.missing(stage, &Site::part(main)),
+        weavon_ast::match_name! { root.name.local.as_str(),
+            "document" => docx::scan(sink, package, main, &root),
+            "presentation" => pptx::scan(sink, package, main, &root),
+            "workbook" => xlsx::scan(sink, package, main, &root),
+            _ => part_text(sink, main, &root),
         }
     }
     unread_parts(sink, package, stored);

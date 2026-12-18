@@ -7,7 +7,6 @@ use std::ops::Range;
 use std::sync::OnceLock;
 
 use super::rules::{self, ConstRule, Rule};
-use super::stages::Stage;
 use super::tables::{self, Pattern};
 use super::{ShieldSeverity, Sink, Site, unicode};
 
@@ -103,46 +102,31 @@ struct Directive {
     snippet: String,
 }
 
-#[derive(Clone, Copy)]
-pub(crate) struct Intent {
-    directive: fn(&mut Sink<'_>, &Site, &str) -> Option<Directive>,
-    pub(crate) visible: fn(&mut Sink<'_>, &Site, &str),
-    pub(crate) code: fn(&mut Sink<'_>, &Site, &str),
-}
-
-impl Intent {
-    pub(crate) const STAGE: Intent = Intent {
-        directive: hidden_directive,
-        visible: visible_text,
-        code: code_text,
-    };
-
-    pub(crate) fn hidden(self, sink: &mut Sink<'_>, rule: Rule, site: &Site, text: &str) {
-        if let Some(directive) = (self.directive)(sink, site, text) {
-            sink.push(
-                rule,
-                ShieldSeverity::High,
-                site,
-                &directive.snippet,
-                weavon_ast::join_text!(rule.subject(), " ", directive.kind.predicate(), "."),
-            );
-        } else {
-            encoded_text(sink, site, text);
-        }
+pub(crate) fn hidden_text(sink: &mut Sink<'_>, rule: Rule, site: &Site, text: &str) {
+    if let Some(directive) = hidden_directive(text) {
+        sink.push(
+            rule,
+            ShieldSeverity::High,
+            site,
+            &directive.snippet,
+            weavon_ast::join_text!(rule.subject(), " ", directive.kind.predicate(), "."),
+        );
+    } else {
+        scan_encoded(sink, site, text);
     }
 }
 
-fn visible_text(sink: &mut Sink<'_>, site: &Site, text: &str) {
+pub(crate) fn visible_text(sink: &mut Sink<'_>, site: &Site, text: &str) {
     if sink.options.check_visible_directives
-        && let Some(directive) = visible_directive(lexicon(sink, site), text)
+        && let Some(directive) = visible_directive(multilingual(), text)
     {
         push_role(sink, site, &directive);
     } else {
-        encoded_text(sink, site, text);
+        scan_encoded(sink, site, text);
     }
 }
 
-fn code_text(sink: &mut Sink<'_>, site: &Site, text: &str) {
+pub(crate) fn code_text(sink: &mut Sink<'_>, site: &Site, text: &str) {
     if let Some(directive) = visible_directive(english(), text)
         && directive.kind == Kind::RoleToken
     {
@@ -160,14 +144,7 @@ fn push_role(sink: &mut Sink<'_>, site: &Site, directive: &Directive) {
     );
 }
 
-fn encoded_text(sink: &mut Sink<'_>, site: &Site, text: &str) {
-    match sink.stages.intent_encoded {
-        Some(scan) => scan(sink, site, text),
-        None => sink.missing(Stage::IntentEncoded, site),
-    }
-}
-
-pub(crate) fn scan_encoded(sink: &mut Sink<'_>, site: &Site, text: &str) {
+fn scan_encoded(sink: &mut Sink<'_>, site: &Site, text: &str) {
     for (run, encoding) in encoded_runs(text) {
         let size = u64::try_from(run.len()).unwrap_or(u64::MAX);
         if size > sink.decoded_left {
@@ -179,7 +156,7 @@ pub(crate) fn scan_encoded(sink: &mut Sink<'_>, site: &Site, text: &str) {
         }
         sink.decoded_left -= size;
         let decoded = match encoding {
-            "base64" => decode_base64(&run),
+            "base64" => decode_base64(&run).filter(|bytes| bytes.len() >= 12),
             _ => decode_hex(&run),
         };
         let Some(bytes) = decoded else {
@@ -189,7 +166,7 @@ pub(crate) fn scan_encoded(sink: &mut Sink<'_>, site: &Site, text: &str) {
             .chars()
             .filter(|&c| (!c.is_control() || c.is_whitespace()) && c != char::REPLACEMENT_CHARACTER)
             .collect();
-        if let Some(directive) = hidden_directive(sink, site, &decoded) {
+        if let Some(directive) = hidden_directive(&decoded) {
             sink.push_const(
                 ENCODED_PAYLOAD,
                 ShieldSeverity::High,
@@ -202,8 +179,8 @@ pub(crate) fn scan_encoded(sink: &mut Sink<'_>, site: &Site, text: &str) {
     }
 }
 
-fn hidden_directive(sink: &mut Sink<'_>, site: &Site, text: &str) -> Option<Directive> {
-    let analysis = Analysis::new(lexicon(sink, site), text)?;
+fn hidden_directive(text: &str) -> Option<Directive> {
+    let analysis = Analysis::new(multilingual(), text)?;
     if let Some(found) = analysis
         .matches
         .iter()
@@ -317,7 +294,7 @@ fn encoded_runs(text: &str) -> Vec<(Cow<'_, str>, &'static str)> {
     runs
 }
 
-fn decode_base64(run: &str) -> Option<Vec<u8>> {
+pub(crate) fn decode_base64(run: &str) -> Option<Vec<u8>> {
     let mut out = Vec::with_capacity(run.len() * 3 / 4);
     let mut buffer = 0u32;
     let mut bits = 0u32;
@@ -337,7 +314,7 @@ fn decode_base64(run: &str) -> Option<Vec<u8>> {
             out.push(((buffer >> bits) & 0xFF) as u8);
         }
     }
-    (out.len() >= 12).then_some(out)
+    Some(out)
 }
 
 fn decode_hex(run: &str) -> Option<Vec<u8>> {
@@ -555,22 +532,9 @@ fn english() -> &'static Lexicon {
     LEXICON.get_or_init(|| Lexicon::build(&mut tables::english_patterns()))
 }
 
-pub(crate) fn multilingual() -> &'static Lexicon {
+fn multilingual() -> &'static Lexicon {
     static LEXICON: OnceLock<Lexicon> = OnceLock::new();
     LEXICON.get_or_init(|| Lexicon::build(&mut tables::all_patterns().into_iter()))
-}
-
-/// Returns the lexicon of each language when the scan has the multilingual
-/// stage. Otherwise reports that stage as missing and returns the English
-/// lexicon.
-fn lexicon(sink: &mut Sink<'_>, site: &Site) -> &'static Lexicon {
-    match sink.stages.intent_multilingual {
-        Some(multilingual) => multilingual(),
-        None => {
-            sink.missing(Stage::IntentMultilingual, site);
-            english()
-        }
-    }
 }
 
 impl Lexicon {
