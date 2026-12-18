@@ -2,6 +2,7 @@ mod content;
 mod filter;
 mod font;
 mod geometry;
+mod layers;
 mod lex;
 mod space;
 mod xmp;
@@ -106,6 +107,7 @@ struct Document<'a> {
     fonts: RefCell<HashMap<u32, Rc<font::Font>>>,
     entries: RefCell<font::Entries>,
     forms_left: Cell<usize>,
+    layers: layers::Layers,
 }
 
 pub(crate) fn scan(sink: &mut Sink<'_>, bytes: &[u8]) {
@@ -151,6 +153,7 @@ impl<'a> Document<'a> {
                 capped: false,
             }),
             forms_left: Cell::new(MAX_DOCUMENT_FORMS),
+            layers: layers::Layers::default(),
         };
         let mut at = 0;
         let mut lines = CommentLines::default();
@@ -224,6 +227,7 @@ impl<'a> Document<'a> {
         document.order_objects();
         document.read_trailers();
         document.object_streams(sink);
+        document.layers = layers::Layers::read(&document);
         if document.too_deep {
             sink.incomplete(&Site::default(), Message::ObjectDepth.text().to_owned());
         }
@@ -652,15 +656,18 @@ impl<'a> Document<'a> {
         }
     }
 
-    fn pages(&self, sink: &mut Sink<'_>) {
-        let catalog = self.resolve_dict(self.trailer("Root")).or_else(|| {
+    fn catalog(&self) -> Option<&Dict> {
+        self.resolve_dict(self.trailer("Root")).or_else(|| {
             self.order
                 .iter()
                 .map(|&(_, index)| &self.revisions.at(index).object)
                 .filter_map(Object::dict)
                 .find(|dict| get(dict, "Type").and_then(Object::name) == Some("Catalog"))
-        });
-        let root = catalog.and_then(|catalog| get(catalog, "Pages"));
+        })
+    }
+
+    fn pages(&self, sink: &mut Sink<'_>) {
+        let root = self.catalog().and_then(|catalog| get(catalog, "Pages"));
         let mut pages = Vec::new();
         let mut seen = HashSet::new();
         let mut too_deep = false;
@@ -761,7 +768,9 @@ impl<'a> Document<'a> {
                 .unwrap_or(0);
             let tiny = rect(self, get(dict, "Rect"))
                 .is_none_or(|[x1, y1, x2, y2]| x2 - x1 < 1.0 || y2 - y1 < 1.0);
-            let hidden = flags & (ANNOTATION_HIDDEN | ANNOTATION_NO_VIEW) != 0 || tiny;
+            let hidden = flags & (ANNOTATION_HIDDEN | ANNOTATION_NO_VIEW) != 0
+                || tiny
+                || self.hidden_layer(get(dict, "OC"));
             let Some(appearances) = self.resolve_dict(get(dict, "AP")) else {
                 continue;
             };

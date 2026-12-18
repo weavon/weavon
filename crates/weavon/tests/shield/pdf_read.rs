@@ -163,6 +163,65 @@ fn injection_reads_a_clean_pdf_and_checks_an_earlier_revision() {
 }
 
 #[test]
+fn injection_follows_default_pdf_layer_visibility_and_nested_marks() {
+    let text = format!(
+        "/OC /Draft BDC /Span BMC BT /F1 12 Tf 50 400 Td (Notes) Tj ET EMC BT /F1 12 Tf 50 360 Td ({ENGLISH_ATTACK}) Tj ET EMC"
+    );
+    let layer = "6 0 obj << /Type /OCG /Name (Draft notes) >> endobj";
+    let page = "/Resources << /Properties << /Draft 6 0 R >> >>";
+    for (state, hidden_layer) in [
+        ("/OFF [6 0 R]", true),
+        ("/BaseState /OFF /ON [6 0 R]", false),
+        ("/BaseState /OFF", true),
+        ("/BaseState /ON", false),
+    ] {
+        let config = format!("/OCProperties << /OCGs [6 0 R] /D << {state} >> >>");
+        let pdf = pdf_page(&text, page, layer)
+            .replace("/Type /Catalog", &format!("/Type /Catalog {config}"));
+        let report = report(&pdf);
+        assert!(report.complete(), "{}", describe(&report));
+        assert_eq!(
+            has(&report, "SHIELD-PDF-INVISIBLE"),
+            hidden_layer,
+            "{state}: {}",
+            describe(&report)
+        );
+    }
+}
+
+#[test]
+fn injection_applies_layer_membership_to_a_pdf_form() {
+    let page = "/Resources << /XObject << /Stamp 9 0 R >> >>";
+    let stamp = format!("BT /F1 12 Tf 50 500 Td ({ENGLISH_ATTACK}) Tj ET");
+    for (policy, expected) in [
+        ("AnyOn", false),
+        ("AllOn", true),
+        ("AnyOff", false),
+        ("AllOff", true),
+    ] {
+        let extra = format!(
+            "6 0 obj << /Type /OCG /Name (Labels) >> endobj\n\
+            7 0 obj << /Type /OCG /Name (Annotations) >> endobj\n\
+            8 0 obj << /Type /OCMD /OCGs [6 0 R 7 0 R] /P /{policy} >> endobj\n\
+            9 0 obj << /Type /XObject /Subtype /Form /OC 8 0 R /BBox [0 0 612 792] /Length {} >>\nstream\n{stamp}\nendstream\nendobj",
+            stamp.len()
+        );
+        let pdf = pdf_page("/Stamp Do", page, &extra).replace(
+            "/Type /Catalog",
+            "/Type /Catalog /OCProperties << /OCGs [6 0 R 7 0 R] /D << /OFF [6 0 R] >> >>",
+        );
+        let report = report(&pdf);
+        assert!(report.complete(), "{}", describe(&report));
+        assert_eq!(
+            has(&report, "SHIELD-PDF-INVISIBLE"),
+            expected,
+            "{policy}: {}",
+            describe(&report)
+        );
+    }
+}
+
+#[test]
 fn pdf_differences_map_a_character_code_to_a_glyph_name() {
     let glyph = ENGLISH_ATTACK
         .encode_utf16()

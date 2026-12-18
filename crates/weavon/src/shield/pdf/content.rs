@@ -154,6 +154,7 @@ struct Interpreter<'d, 'a, 's, 'o> {
     path: Option<Area>,
     scopes: Vec<Scope>,
     plain: Rc<Font>,
+    hidden: bool,
     forms: Vec<u32>,
     forms_drawn: usize,
     checks: usize,
@@ -215,12 +216,8 @@ pub(super) fn form_text(
         .dict()
         .and_then(|dict| document.resolve_dict(get(dict, "Resources")))
         .or(page.resources);
-    let mut interpreter = Interpreter::new(
-        document,
-        sink,
-        site,
-        [f64::MIN, f64::MIN, f64::MAX, f64::MAX],
-    );
+    let area = [f64::MIN, f64::MIN, f64::MAX, f64::MAX];
+    let mut interpreter = Interpreter::new(document, sink, site, area);
     interpreter.run(&data, resources, 0);
     interpreter.occlude();
     let text = interpreter.text;
@@ -244,12 +241,8 @@ pub(super) fn loose_text(
     let resources = stream
         .dict()
         .and_then(|dict| document.resolve_dict(get(dict, "Resources")));
-    let mut interpreter = Interpreter::new(
-        document,
-        sink,
-        site,
-        [f64::MIN, f64::MIN, f64::MAX, f64::MAX],
-    );
+    let area = [f64::MIN, f64::MIN, f64::MAX, f64::MAX];
+    let mut interpreter = Interpreter::new(document, sink, site, area);
     interpreter.run(&data, resources, 0);
     let text = interpreter.text;
     [text.visible, text.invisible, text.outside].join("\n")
@@ -272,6 +265,7 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
             path: None,
             scopes: Vec::new(),
             plain: Rc::new(Font::plain()),
+            hidden: false,
             forms: Vec::new(),
             forms_drawn: 0,
             checks: AREA_CHECKS,
@@ -282,6 +276,8 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
     fn run(&mut self, data: &[u8], resources: Option<&Dict>, depth: usize) {
         let mut lexer = Lexer::new(data, 0, self.document.max_depth);
         let mut operands: Vec<Object> = Vec::new();
+        let inherited = self.hidden;
+        let mut layers = super::layers::MarkedContent::default();
         self.scopes.push(Scope::default());
         while let Some(token) = lexer.token() {
             match token {
@@ -291,6 +287,8 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
                     }
                 }
                 Token::Keyword(operator) => {
+                    self.hidden =
+                        inherited || layers.hidden(self.document, operator, &operands, resources);
                     if operator == "BI" {
                         self.inline_image(&mut lexer);
                     } else {
@@ -300,6 +298,7 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
                 }
             }
         }
+        self.hidden = inherited;
         self.scopes.pop();
         if lexer.too_deep && !self.noted.nesting {
             self.noted.nesting = true;
@@ -447,7 +446,9 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
             }
             at = found + 2;
         }
-        self.paints.push(paint);
+        if !self.hidden {
+            self.paints.push(paint);
+        }
     }
 
     fn operator(
@@ -517,7 +518,9 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
                 }
             }
             "f" | "F" | "f*" | "B" | "B*" | "b" | "b*" => {
-                if let Some(area) = self.path.take() {
+                if let Some(area) = self.path.take()
+                    && !self.hidden
+                {
                     let paint = match self.state.fill {
                         Some(color) if self.state.fill_alpha >= 0.9 && color.alpha >= 0.9 => {
                             Paint::Color(color)
@@ -624,23 +627,19 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
         let Some(name) = operands.first().and_then(Object::name) else {
             return;
         };
-        let Some(state) = self
-            .resource(resources, "ExtGState", name)
-            .and_then(|state| state.dict().cloned())
+        let Some(states) = resources.and_then(|r| self.document.resolve_dict(get(r, "ExtGState")))
         else {
             return;
         };
-        if let Some(alpha) = self.document.value(&state, "ca").and_then(Object::number) {
+        let Some(state) = self.document.resolve_dict(get(states, name)) else {
+            return;
+        };
+        if let Some(alpha) = self.document.value(state, "ca").and_then(Object::number) {
             self.state.fill_alpha = alpha;
         }
-        if let Some(alpha) = self.document.value(&state, "CA").and_then(Object::number) {
+        if let Some(alpha) = self.document.value(state, "CA").and_then(Object::number) {
             self.state.stroke_alpha = alpha;
         }
-    }
-
-    fn resource(&self, resources: Option<&Dict>, kind: &str, name: &str) -> Option<Object> {
-        let group = self.document.resolve_dict(get(resources?, kind))?;
-        get(group, name).map(|value| self.document.resolve(value).clone())
     }
 
     fn next_line(&mut self, x: f64, y: f64) {
@@ -809,7 +808,8 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
         let clipped = self.state.clip.is_some_and(|clip| {
             clip[2] - clip[0] < 0.5 || clip[3] - clip[1] < 0.5 || mostly_outside(clip, &points)
         });
-        let invisible = (matches!(self.state.render, RENDER_INVISIBLE | RENDER_CLIP) && !scanned)
+        let invisible = self.hidden
+            || (matches!(self.state.render, RENDER_INVISIBLE | RENDER_CLIP) && !scanned)
             || alpha < 0.1
             || height.min(width) <= 1.5
             || blends
@@ -905,7 +905,11 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
         let Some(dict) = object.dict() else {
             return;
         };
+        let hidden = self.hidden || self.document.hidden_layer(get(dict, "OC"));
         if self.document.value(dict, "Subtype").and_then(Object::name) != Some("Form") {
+            if hidden {
+                return;
+            }
             let size = |key: &str| self.document.value(dict, key).and_then(Object::number);
             let paint = self.image_paint(size("Width"), size("Height"));
             self.paints.push(paint);
@@ -958,9 +962,11 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
             self.last_end,
         );
         self.state.ctm = multiply(matrix, self.state.ctm);
+        let previous = std::mem::replace(&mut self.hidden, hidden);
         self.forms.push(number);
         self.run(&data, inner, depth + 1);
         self.forms.pop();
+        self.hidden = previous;
         (
             self.state,
             self.text_matrix,
@@ -970,17 +976,12 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
     }
 
     fn marked(&mut self, operands: &[Object], resources: Option<&Dict>) {
-        let properties = match operands.get(1) {
-            Some(Object::Dict(dict)) => Some(dict.clone()),
-            Some(Object::Name(name)) => self
-                .resource(resources, "Properties", name)
-                .and_then(|properties| properties.dict().cloned()),
-            _ => None,
-        };
+        let properties = self
+            .document
+            .resolve_dict(self.document.properties(resources, operands));
         for key in ["ActualText", "Alt", "E"] {
-            if let Some(Object::String(value)) = properties
-                .as_ref()
-                .and_then(|dict| self.document.value(dict, key))
+            if let Some(Object::String(value)) =
+                properties.and_then(|dict| self.document.value(dict, key))
             {
                 self.text.replacement.push(text_string(value));
             }
