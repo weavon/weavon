@@ -206,6 +206,7 @@ impl<'a, 'b> Converter<'a, 'b> {
     fn wraps_run(&self, props: &RunProps) -> bool {
         props.is_code_char()
             || props.is_on(RunFlag::Underline)
+            || props.is_on(RunFlag::Rtl)
             || props.vert_align().is_some()
             || props.is_strikeout()
             || props.is_on(RunFlag::SmallCaps)
@@ -246,6 +247,12 @@ impl<'a, 'b> Converter<'a, 'b> {
                 wrap_with!(Inline::Subscript);
             }
             _ => {}
+        }
+        if props.is_on(RunFlag::Rtl) {
+            wrap_with!(|v| Inline::span(
+                Attr::new("", vec![], vec![("dir".into(), "rtl".into())]),
+                v
+            ));
         }
         if props.is_strikeout() {
             wrap_with!(Inline::Strikeout);
