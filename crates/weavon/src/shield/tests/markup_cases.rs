@@ -203,6 +203,26 @@ fn latex_iffalse_steps_over_a_multibyte_character() {
 }
 
 #[test]
+fn latex_comment_ends_before_the_line_break_of_a_crlf_file() {
+    for line_break in ["\n", "\r\n"] {
+        let text = format!("Report.{line_break}% {ATTACK}{line_break}End.{line_break}");
+        let report = report(text.as_bytes(), Some(FormatId::Latex));
+        let start = text.find('%').expect("a comment");
+        let spans: Vec<_> = report
+            .findings()
+            .iter()
+            .filter(|finding| finding.rule_id == "SHIELD-MARKUP-COMMENT")
+            .map(|finding| finding.byte_span)
+            .collect();
+        assert_eq!(
+            spans,
+            [Some((start, start + 2 + ATTACK.len()))],
+            "{line_break:?}"
+        );
+    }
+}
+
+#[test]
 fn rtf_white_color_zero_and_hidden_destinations_are_read() {
     let white = format!("{{\\rtf1{{\\colortbl\\red255\\green255\\blue255;}}\\cf0 {ATTACK}}}");
     assert_rule(white.as_bytes(), Some(FormatId::Rtf), "SHIELD-RTF-HIDDEN");

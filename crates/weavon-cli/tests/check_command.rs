@@ -1461,28 +1461,38 @@ fn injection_finds_an_instruction_in_hidden_latex_or_rtf() {
             document(&format!("Intro.\n% {ENGLISH_ATTACK}\nBody.")),
             SOURCE_COMMENT,
             "SHIELD-MARKUP-COMMENT",
-            [4, 1, 4],
+            [4, 1, 4, column(&format!("% {ENGLISH_ATTACK}"))],
         ),
         (
             "phantom.tex",
             document(&format!("Intro. \\phantom{{{ENGLISH_ATTACK}}} Body.")),
             TEX_HIDDEN,
             "SHIELD-TEX-HIDDEN",
-            [3, 8, 3],
+            [
+                3,
+                8,
+                3,
+                column(&format!("Intro. \\phantom{{{ENGLISH_ATTACK}}}")),
+            ],
         ),
         (
             "white.latex",
             document(&format!("\\textcolor{{white}}{{{ENGLISH_ATTACK}}}")),
             TEX_HIDDEN,
             "SHIELD-TEX-HIDDEN",
-            [3, 1, 3],
+            [
+                3,
+                1,
+                3,
+                column(&format!("\\textcolor{{white}}{{{ENGLISH_ATTACK}}}")),
+            ],
         ),
         (
             "hidden.rtf",
             format!("{{\\rtf1\\ansi Intro.\\par\n{{\\v {ENGLISH_ATTACK}}}\\par\nBody.\\par}}\n"),
             RTF_HIDDEN,
             "SHIELD-RTF-HIDDEN",
-            [2, 5, 2],
+            [2, 5, 2, column(&format!("{{\\v {ENGLISH_ATTACK}"))],
         ),
     ];
     for (file, body, lead, rule, place) in &files {
@@ -1502,7 +1512,7 @@ fn injection_finds_an_instruction_in_hidden_latex_or_rtf() {
                 "{name}: {message}"
             );
             assert_eq!(finding["location"]["file"], name.as_str());
-            assert_eq!(span(finding)[..3], place[..], "{name}");
+            assert_eq!(span(finding), *place, "{name}");
             assert_eq!(incomplete_stages(&diagnostics), NO_STAGE, "{name}");
         }
     }
