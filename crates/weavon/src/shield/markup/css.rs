@@ -157,9 +157,7 @@ impl Style {
             || length(TextIndent) <= -999.0
             || transform_hides(value(Transform))
             || function_hides("scale", value(Scale))
-            || ["inset(50%", "inset(100%", "circle(0"]
-                .iter()
-                .any(|shape| value(ClipPath).contains(shape))
+            || clip_path_hides(value(ClipPath))
             || clip.starts_with("rect(0000")
             || clip.starts_with("rect(1111")
     }
@@ -260,6 +258,63 @@ fn tiny_factor(factor: Option<f32>) -> bool {
     factor.is_some_and(|factor| factor.abs() <= 0.05)
 }
 
+/// Tells if a basic shape of `clip-path` has no area (CSS Shapes 1,
+/// clause 3.1). An `inset()` hides when its top and bottom, or its left and
+/// right, meet or overlap.
+fn clip_path_hides(value: &str) -> bool {
+    let Some((name, rest)) = value.split_once('(') else {
+        return false;
+    };
+    let mut tokens = Vec::new();
+    for token in arguments(rest.split(')').next().unwrap_or("")) {
+        match token {
+            "nonzero" | "evenodd" => {}
+            "at" | "round" => break,
+            token => tokens.push(token),
+        }
+    }
+    let size = |index: usize| {
+        let token = tokens.get(index)?;
+        pixels(token).or_else(|| fraction(token))
+    };
+    let side = |index: usize| {
+        tokens
+            .get(index)
+            .or_else(|| tokens.get(index & 1))
+            .or_else(|| tokens.first())
+            .and_then(|token| token.strip_suffix('%'))
+            .and_then(number)
+            .unwrap_or(0.0)
+    };
+    match arguments(name).last().unwrap_or("") {
+        "circle" | "ellipse" => (0..tokens.len()).any(|index| size(index) == Some(0.0)),
+        "inset" => side(0) + side(2) >= 100.0 || side(1) + side(3) >= 100.0,
+        "polygon" => {
+            let corners = tokens.len() / 2;
+            let mut twice_area = 0.0;
+            for index in 0..corners {
+                let next = (index + 1) % corners;
+                let (Some(ax), Some(ay), Some(bx), Some(by)) = (
+                    size(index * 2),
+                    size(index * 2 + 1),
+                    size(next * 2),
+                    size(next * 2 + 1),
+                ) else {
+                    return false;
+                };
+                twice_area += ax * by - bx * ay;
+            }
+            twice_area.abs() < 1e-6
+        }
+        _ => false,
+    }
+}
+
+fn arguments(text: &str) -> impl Iterator<Item = &str> {
+    text.split(|c: char| c == ',' || c.is_whitespace())
+        .filter(|argument| !argument.is_empty())
+}
+
 /// Reads each function of a `transform` value and returns `true` when one
 /// scales the text to almost nothing or moves it far off the page.
 fn transform_hides(value: &str) -> bool {
@@ -278,10 +333,7 @@ fn transform_hides(value: &str) -> bool {
 fn function_hides(name: &str, arguments: &str) -> bool {
     let mut factors = [None; 4];
     let mut far = false;
-    let arguments = arguments
-        .split(|c: char| c == ',' || c.is_whitespace())
-        .filter(|argument| !argument.is_empty());
-    for (index, argument) in arguments.enumerate() {
+    for (index, argument) in self::arguments(arguments).enumerate() {
         if let Some(factor) = factors.get_mut(index) {
             *factor = fraction(argument);
         }
