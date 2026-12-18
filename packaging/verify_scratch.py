@@ -8,7 +8,7 @@ Without --trace-cmd, the script checks the final stage of the Dockerfile and
 the package manifests. The final stage must start FROM scratch, run no
 program, copy only to the paths of weavon, its data, /tmp, the CA
 certificates and the user files, run as a user other than root, and start
-weavon. Each manifest in packaging/ must belong to a channel, and
+weavon. Each package manager manifest must belong to a channel, and
 update_manifests.py must write a new release into it. --binary also checks
 that an ELF program has no dynamic loader, so FROM scratch can run it.
 
@@ -97,7 +97,6 @@ def exec_form(value: str) -> list[str] | None:
 
 
 def copy_targets(words: list[str], workdir: str) -> list[str]:
-    """With --parents, each source keeps its path after a /./ pivot."""
     *sources, destination = [word for word in words if not word.startswith("--")]
     target = destination if destination.startswith("/") else str(PurePosixPath(workdir, destination))
     if "--parents" not in words:
@@ -176,7 +175,8 @@ CHANNELS = (
     Channel("rpm", release_step="cargo generate-rpm"),
     Channel("aur", ("aur/PKGBUILD",)),
 )
-TOOLS = ("update_manifests.py", "verify_scratch.py", "test_verify_scratch.py", "linux/install-check.sh")
+TOOLS = {"update_manifests.py", "verify_scratch.py", "test_verify_scratch.py", "linux/install-check.sh"}
+MCP_FILES = {"mcp/README.md", "mcp/docker-catalog.yaml", "mcp/server.json", "mcp/test_mcp_manifests.py"}
 BREW_CORE = "homebrew-core/weavon.rb"
 NEXT_RELEASE = (99, 0, 0)
 
@@ -195,7 +195,7 @@ def manifest_problems(packaging: Path, channels: tuple[Channel, ...], release: s
     named = {name for channel in channels for name in channel.manifests}
     present = {path.relative_to(packaging).as_posix() for path in packaging.rglob("*") if path.is_file() and "__pycache__" not in path.parts}
     updated = rewritten(packaging, named)
-    problems = [f"packaging/{name} belongs to no channel" for name in sorted(present - named - set(TOOLS))]
+    problems = [f"packaging/{name} belongs to no channel" for name in sorted(present - named - TOOLS - MCP_FILES)]
     for channel in channels:
         if channel.release_step:
             if channel.release_step not in release:
