@@ -409,10 +409,12 @@ Key service level objectives appear in @tbl:slo.
 
 Usage:
   weavon check [OPTIONS] [FILE]
+  weavon check --evidence BUNDLE
 
 Options:
   -f, --from FORMAT          Input format (inferred from extension if omitted)
   -t, --to FORMAT            Target format to check against (default: pdf)
+  --evidence BUNDLE          Verify a signed ZIP file and show its public key
   --checks LIST              Comma list of lint, audit, fonts, pdf, and injection
                              (default: fonts, or pdf for a PDF file)
   --format FMT               Output format: human, json, or sarif (default: human)

@@ -3,13 +3,15 @@
 #![allow(clippy::expect_used, reason = "a broken fixture stops the test")]
 
 mod child_stdin;
+mod eol;
+#[path = "check/evidence.rs"]
+mod evidence;
 
 use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
 
 use serde_json::Value;
 
-mod eol;
 #[path = "check_command/pdf.rs"]
 mod pdf;
 

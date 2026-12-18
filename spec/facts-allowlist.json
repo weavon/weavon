@@ -1,6 +1,12 @@
 {
   "entries": [
     {
+      "path": "docs/NATIVE_FEATURES.md",
+      "text": "The input limit is 64 MiB. The record limit is 8 MiB and 1,048,576 JSON values.",
+      "class": "not-a-fact",
+      "reason": "Fixed input and record limits of the evidence format."
+    },
+    {
       "path": "tools/check_ooxml_package.py",
       "text": "The tool reads no entry above 64 MiB and no entry above 1 MiB with a",
       "class": "not-a-fact",

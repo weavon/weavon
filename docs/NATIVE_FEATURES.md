@@ -760,6 +760,22 @@ Common CLI flags fall into three groups.
 - Conversion and PDF styling (`-f`, `-t`, `--pdf-engine`, `--pdf-preset`, `--pdf-standard`, `--template`, `--css`, and `-s`).
 - Execution and reporting (`-j`, `--keep-going`, `--dry-run`, `--sandbox`, and `--json`).
 
+### Signed evidence with `weavon check`
+
+Run `weavon check --evidence report.zip` to verify the signature, source digest, and ZIP structure.
+Exit code 0 means that the bundle is intact. A changed bundle gives exit code 1.
+Verification does not run the checks again.
+Compare the Ed25519 public key that the command prints with a key from a trusted source.
+Anyone can replace the entire bundle and sign it with a different key.
+
+The ZIP file contains three uncompressed entries in this order.
+
+- `source/NAME` contains the original bytes. Weavon uses the file name without its directory, or `input` for an unsafe name.
+- `record.json` contains the schema `weavon.check.evidence`, version 1, the source name, its SHA-256 digest, a Unix timestamp, and the JSON findings. An audit adds the loss report. If you set `SOURCE_DATE_EPOCH`, the timestamp is zero.
+- `signature.txt` contains the Base64 encoding of the 32-byte public key followed by the 64-byte signature. Ed25519 signs the UTF-8 text `weavon.check.evidence.v1`, one zero byte, and the exact record bytes. The signed name and digest bind the source to the record.
+
+The input limit is 64 MiB. The record limit is 8 MiB and 1,048,576 JSON values.
+
 ### `weavon audit`
 
 `weavon audit` reports elements that a target format drops, degrades, or flattens, with optional source locations (exact when the input reader records spans, approximate when inferred, or absent when no span is available). You can also emit the same report during a normal conversion with `--loss-report` (`human`, `json`, or `sarif`) and `--loss-report-file=PATH`.

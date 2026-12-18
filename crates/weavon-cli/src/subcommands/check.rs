@@ -1,5 +1,7 @@
 //! The rules of this command are in ADR 0001 rule 17 (docs/adr/0001-commands.md).
 
+mod evidence;
+
 use crate::CliResult;
 use weavon::audit::{LossReport, LossSeverity};
 use weavon::lint::render_lint_sarif;
@@ -17,7 +19,7 @@ use crate::convert::RunHooks;
 use crate::settings::{Settings, VarValue};
 
 const KNOWN: &str =
-    "from to checks format diagnostics fail-on sandbox data-dir variable metadata help";
+    "from to checks evidence format diagnostics fail-on sandbox data-dir variable metadata help";
 
 const LINT: u8 = 1;
 const AUDIT: u8 = 2;
@@ -154,11 +156,13 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     let mut fail_on = FailOn::ERROR;
     let mut checks = None;
     let mut input = None;
+    let mut bundle = None;
     while let Some(arg) = args.next_arg() {
         match arg {
             Arg::Option(name, value) => weavon::ast::match_name! { name.as_str(),
                 "-f" | "--from" => settings.from = Some(args.value(&name, value)?),
                 "-t" | "--to" => settings.to = Some(args.value(&name, value)?),
+                "--evidence" => bundle = Some(args.value(&name, value)?),
                 "--checks" => checks = Some(parse_checks(&args.value(&name, value)?)?),
                 "--format" | "--diagnostics" => {
                     let value = args.value(&name, value)?;
@@ -209,6 +213,12 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         }
     }
 
+    if let Some(path) = bundle {
+        if input.is_some() {
+            return Err(crate::opt_err("Omit FILE to verify a bundle."));
+        }
+        return evidence::verify(&path);
+    }
     let input = input.unwrap_or_else(|| "-".to_owned());
     let stdin = is_stdin(Some(&input));
     let pdf_input = !stdin
