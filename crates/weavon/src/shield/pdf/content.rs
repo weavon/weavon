@@ -455,7 +455,7 @@ impl<'d, 'a, 's, 'o, const FULL: bool> Interpreter<'d, 'a, 's, 'o, FULL> {
         depth: usize,
     ) {
         let numbers: Vec<f64> = operands.iter().filter_map(Object::number).collect();
-        if FULL && self.set_color(operator, operands, &numbers, resources) {
+        if self.set_color(operator, operands, &numbers, resources) {
             return;
         }
         let number = |index: usize| numbers.get(index).copied().unwrap_or(0.0);
@@ -601,7 +601,7 @@ impl<'d, 'a, 's, 'o, const FULL: bool> Interpreter<'d, 'a, 's, 'o, FULL> {
                     }
                 }
             }
-            "Do" if FULL => self.draw(operands, resources, depth),
+            "Do" => self.draw(operands, resources, depth),
             "BDC" | "DP" => self.marked(operands, resources),
             _ => {}
         }

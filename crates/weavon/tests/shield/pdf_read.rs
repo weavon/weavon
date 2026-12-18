@@ -108,3 +108,20 @@ fn injection_reads_replacement_text_in_a_pdf_page() {
     let text = format!("/Span << /ActualText ({ENGLISH_ATTACK}) >> BDC BT (Notes) Tj ET EMC");
     pdf_finding(&pdf_page(&text, "", ""), "SHIELD-PDF-ATTR");
 }
+
+#[test]
+fn injection_reads_white_text_in_a_pdf_form() {
+    let content = format!("1 g BT /F1 12 Tf 50 600 Td ({ENGLISH_ATTACK}) Tj ET");
+    let form = format!(
+        "6 0 obj << /Type /XObject /Subtype /Form /BBox [0 0 612 792] /Length {} >>\nstream\n{content}\nendstream\nendobj",
+        content.len()
+    );
+    pdf_finding(
+        &pdf_page(
+            "/Stamp Do",
+            "/Resources << /XObject << /Stamp 6 0 R >> >>",
+            &form,
+        ),
+        "SHIELD-PDF-INVISIBLE",
+    );
+}
