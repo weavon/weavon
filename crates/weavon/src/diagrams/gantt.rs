@@ -524,6 +524,18 @@ fn weekday_of(days: i64) -> usize {
     ((days.rem_euclid(7) + EPOCH_WEEKDAY) % 7) as usize
 }
 
+/// Returns the ISO 8601 week-based year and the week number of a day.
+///
+/// A week belongs to the year of its Thursday, so 2024-12-30 is in
+/// 2025-W01 and 2021-01-01 is in 2020-W53.
+fn iso_week(days: i64) -> (i64, i64) {
+    let monday_weekday = (weekday_of(days) + 6) % 7;
+    let thursday = days - monday_weekday as i64 + 3;
+    let (iso_year, _, _) = civil_from_days(thursday);
+    let week = (thursday - days_from_civil(iso_year, 1, 1)) / 7 + 1;
+    (iso_year, week)
+}
+
 const MIDNIGHT: &str = "12:00:00 AM";
 
 fn month_name(month: u32) -> &'static str {
@@ -571,6 +583,7 @@ pub(crate) fn format_axis_day(format: &str, days: i64) -> String {
     let weekday = weekday_of(days);
     let monday_weekday = (weekday + 6) % 7;
     let day_of_year = days - days_from_civil(year, 1, 1) + 1;
+    let (iso_year, iso_week) = iso_week(days);
     let mut out = String::with_capacity(format.len() + 8);
     let mut chars = format.chars();
     while let Some(c) = chars.next() {
@@ -601,6 +614,13 @@ pub(crate) fn format_axis_day(format: &str, days: i64) -> String {
                 "{:02}",
                 (day_of_year + 6 - monday_weekday as i64) / 7
             )),
+            'G' => out.push_str(&format!("{iso_year:04}")),
+            'g' => out.push_str(&format!("{:02}", iso_year.rem_euclid(100))),
+            'V' => out.push_str(&format!("{iso_week:02}")),
+            // `%Z` is the time zone of the moment, and a civil day has none.
+            // The zone of the machine would change the output bytes between
+            // machines, so it stays literal.
+            'Z' => out.push_str("%Z"),
             'x' => out.push_str(&format!("{month}/{day}/{year}")),
             'c' => out.push_str(&format!("{month}/{day}/{year}, {MIDNIGHT}")),
             's' => out.push_str(&format!("{}", days * 86_400)),

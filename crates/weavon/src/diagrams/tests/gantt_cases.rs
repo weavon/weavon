@@ -368,13 +368,27 @@ fn gantt_axis_formatter_writes_a_percent_for_a_double_percent() {
 #[test]
 fn gantt_axis_formatter_writes_each_specifier_at_midnight() {
     let monday_2024_01_01 = 19_723;
-    let format =
-        "%a|%A|%b|%B|%c|%d|%e|%f|%H|%I|%j|%k|%l|%L|%m|%M|%p|%q|%Q|%s|%S|%u|%U|%w|%W|%x|%X|%y|%Y|%Z";
+    let format = "%a|%A|%b|%B|%c|%d|%e|%f|%H|%I|%j|%k|%l|%L|%m|%M|%p|%q|%Q|%s|%S|%u|%U|%w|%W|%x|%X|%y|%Y|%G|%g|%V|%Z";
     assert_eq!(
         gantt::format_axis_day(format, monday_2024_01_01),
         "Mon|Monday|Jan|January|1/1/2024, 12:00:00 AM|01| 1|000000|00|12|001| 0|12|000|01|00|AM|1|\
-         1704067200000|1704067200|00|1|00|1|01|1/1/2024|12:00:00 AM|24|2024|%Z"
+         1704067200000|1704067200|00|1|00|1|01|1/1/2024|12:00:00 AM|24|2024|2024|24|01|%Z"
     );
+}
+
+#[test]
+fn gantt_axis_iso_week_crosses_the_year() {
+    // The week belongs to the year of its Thursday, as ISO 8601 says.
+    for (days, date, week) in [
+        (20_087, "2024-12-30", "2025-W01"),
+        (18_628, "2021-01-01", "2020-W53"),
+        (18_631, "2021-01-04", "2021-W01"),
+        (20_454, "2026-01-01", "2026-W01"),
+    ] {
+        assert_eq!(gantt::format_axis_day("%Y-%m-%d", days), date);
+        assert_eq!(gantt::format_axis_day("%G-W%V", days), week);
+        assert_eq!(gantt::format_axis_day("%g", days), &week[2..4]);
+    }
 }
 
 #[test]
