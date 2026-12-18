@@ -545,5 +545,9 @@ fn text_wrapping(body: &str, name_len: usize) -> bool {
     true
 }
 
+mod split;
+
+pub(super) use split::Markup;
+
 #[cfg(test)]
 mod tests;

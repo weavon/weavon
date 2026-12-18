@@ -530,7 +530,7 @@ impl<'p> Source<'p> {
     }
 }
 
-fn push_text(prefix: &str, text: &str, out: &mut String) {
+pub(super) fn push_text(prefix: &str, text: &str, out: &mut String) {
     for (line_at, line) in text.split('\n').enumerate() {
         if line_at > 0 {
             out.push_str(&format!("<{prefix}br/>"));

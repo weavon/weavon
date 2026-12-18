@@ -19,6 +19,10 @@ impl Sink for Output<'_> {
         self.bytes.extend_from_slice(bytes);
         Ok(())
     }
+
+    fn check_fits(&self, _: usize) -> Result<(), DocxEditError> {
+        Ok(())
+    }
 }
 
 fn paragraphs(part: &str) -> Vec<Range<usize>> {
@@ -171,6 +175,14 @@ impl Sink for Limited {
             .ok_or_else(|| DocxEditError::verify(None, "the sink is full"))?;
         self.bytes.extend_from_slice(bytes);
         Ok(())
+    }
+
+    fn check_fits(&self, len: usize) -> Result<(), DocxEditError> {
+        if len <= self.left {
+            Ok(())
+        } else {
+            Err(DocxEditError::verify(None, "the sink is full"))
+        }
     }
 }
 

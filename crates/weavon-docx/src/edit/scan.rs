@@ -11,6 +11,10 @@ const WORD_URIS: [&str; 2] = [
 const COMPATIBILITY_URI: &str = "http://schemas.openxmlformats.org/markup-compatibility/2006";
 const WORD_2010_URI: &str = "http://schemas.microsoft.com/office/word/2010/wordml";
 
+/// The largest `w:id` that an edit writes. Office reads the `ST_DecimalNumber`
+/// of a `w:id` as an `xsd:int`, a signed 32-bit number (MS-OE376).
+pub(super) const MAX_ANNOTATION_ID: u32 = 0x7FFF_FFFF;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Namespace {
     Word,
@@ -74,6 +78,7 @@ pub(super) struct Node {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(super) struct PartTree {
     pub(super) nodes: Vec<Node>,
+    pub(super) annotation_ids: Vec<u32>,
 }
 
 impl PartTree {
@@ -145,6 +150,16 @@ pub(super) fn scan_part(part: &[u8]) -> Result<PartTree, ScanError> {
                 let (qname, _) = xml_scan::split_name(body);
                 let outer = bindings.len();
                 let attributes = bind(body, body_start, qname, &mut bindings)?;
+                tree.annotation_ids.extend(
+                    attributes
+                        .iter()
+                        .filter(|attribute| {
+                            attribute.name.contains(':')
+                                && resolve(&bindings, attribute.name) == (Namespace::Word, "id")
+                        })
+                        .filter_map(|attribute| attribute.value.parse::<u32>().ok())
+                        .filter(|&id| id <= MAX_ANNOTATION_ID),
+                );
                 let (namespace, local) = resolve(&bindings, qname);
                 let skipped = matches!(
                     (namespace, local),
