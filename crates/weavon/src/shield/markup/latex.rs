@@ -1,6 +1,8 @@
 use std::cell::Cell;
 use std::collections::HashMap;
 
+use weavon_ast::SortCold as _;
+
 use crate::shield::color::{Rgb, parse_css, parse_hex};
 use crate::shield::rules::{self, Rule};
 use crate::shield::{Sink, Site};
@@ -107,7 +109,7 @@ pub(super) fn scan(sink: &mut Sink<'_>, text: &str, base: &Site) {
         }
         covered.push((*start, *end));
     }
-    covered.sort_unstable();
+    covered.sort_cold();
     visible_paragraphs(sink, base, &mask(text, &covered));
 }
 

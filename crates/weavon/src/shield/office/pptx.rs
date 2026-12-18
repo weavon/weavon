@@ -6,8 +6,8 @@ use crate::shield::rules;
 use crate::shield::{Sink, Site};
 
 use super::package::{
-    Package, PartKind, alternative_text, check_part, paragraph_text, parts, related, report,
-    target_of, union,
+    Package, PartKind, alternative_text, branches, check_part, children, has_text, paragraph_text,
+    parts, related, report, target_of, union,
 };
 use super::style::{Look, TINY_POINTS};
 
@@ -209,11 +209,9 @@ pub(super) fn scan(sink: &mut Sink<'_>, package: &mut Package<'_>, main: &str, r
     let size = pair(root.child_local("sldSz"), "cx", "cy");
     let relationships = package.relationships(sink, main);
     let mut sources = vec![main.to_owned()];
-    if let Some(list) = root.child_local("sldIdLst") {
-        for slide in list.children_local("sldId") {
-            if let Some(target) = target_of(&relationships, slide) {
-                sources.push(target);
-            }
+    for slide in children(root, "sldIdLst", "sldId") {
+        if let Some(target) = target_of(&relationships, slide) {
+            sources.push(target);
         }
     }
     union(&mut sources, package.names("ppt/slides/slide", ".xml"));
@@ -312,12 +310,7 @@ impl Slide<'_, '_> {
                 },
                 "sp" | "pic" | "graphicFrame" | "cxnSp" => self.shape(element, transform),
                 "AlternateContent" => {
-                    let shown = element
-                        .child_local("Choice")
-                        .or_else(|| element.child_local("Fallback"));
-                    for branch in element.elements() {
-                        let hidden =
-                            usize::from(!shown.is_some_and(|shown| std::ptr::eq(shown, branch)));
+                    for (branch, hidden) in branches(element) {
                         self.fallback += hidden;
                         self.tree(branch, transform);
                         self.fallback -= hidden;
@@ -416,7 +409,7 @@ impl Slide<'_, '_> {
                 &self.site,
                 &shape.hidden,
             );
-            if !shape.visible.chars().any(char::is_alphanumeric) {
+            if !has_text(&shape.visible) {
                 continue;
             }
             let covered = shape.rect.is_some_and(|rect| {

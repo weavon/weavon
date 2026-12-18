@@ -165,8 +165,9 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
                 "--format" | "--diagnostics" => {
                     let value = args.value(&name, value)?;
                     format = DiagnosticFormat::parse(&value).ok_or_else(|| {
-                        option_error(format!(
-                            "weavon check: unknown {name} value '{value}'. The values are human, json and sarif."
+                        option_error(weavon::ast::join_text!(
+                            "weavon check: unknown ", name, " value '", value,
+                            "'. The values are human, json and sarif."
                         ))
                     })?;
                 },
@@ -291,7 +292,7 @@ impl Report {
         shield.format = format;
         let name = source.unwrap_or("<stdin>");
         let file = sources.add_file(name, String::from_utf8_lossy(&bytes));
-        let stages = ScanStages::NONE
+        const STAGES: ScanStages = ScanStages::NONE
             .with_unicode()
             .with_intent()
             .with_intent_encoded()
@@ -303,7 +304,7 @@ impl Report {
             .with_office_docx_epub()
             .with_office_pptx_odf()
             .with_office_xlsx();
-        let report = scan_with_stages(&shield, &ShieldOptions::default(), &stages);
+        let report = scan_with_stages(&shield, &ShieldOptions::default(), &STAGES);
         diagnostics.extend(
             report
                 .findings()

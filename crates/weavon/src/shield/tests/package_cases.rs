@@ -358,6 +358,27 @@ fn xlsx_transparent_fonts_and_blank_formats_hide_cells() {
 }
 
 #[test]
+fn xlsx_uses_the_last_format_with_the_same_id() {
+    let text = format!("<si><t>{ATTACK}</t></si>");
+    for (first, last, hidden) in [("General", ";;;", true), (";;;", "General", false)] {
+        let styles = format!(
+            r#"<numFmts><numFmt numFmtId="164" formatCode="{first}"/>
+            <numFmt numFmtId="165" formatCode="General"/>
+            <numFmt numFmtId="164" formatCode="{last}"/></numFmts>
+            <cellXfs><xf numFmtId="164"/></cellXfs>"#
+        );
+        let sheet = xlsx(&text, &styles, 0, Vec::new());
+        let result = report(&sheet, None);
+        assert_eq!(
+            rules_of(&result).contains(&"SHIELD-OFFICE-HIDDEN"),
+            hidden,
+            "{}",
+            result.render_human()
+        );
+    }
+}
+
+#[test]
 fn xlsx_drawing_shape_with_white_text_is_hidden() {
     let drawing = format!(
         "<xdr:wsDr xmlns:xdr=\"http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing\" xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\"><xdr:twoCellAnchor><xdr:sp><xdr:txBody><a:bodyPr/><a:p><a:r><a:rPr><a:solidFill><a:srgbClr val=\"FFFFFF\"/></a:solidFill></a:rPr><a:t>{ATTACK}</a:t></a:r></a:p></xdr:txBody></xdr:sp></xdr:twoCellAnchor></xdr:wsDr>"

@@ -3,7 +3,7 @@ use crate::shield::markup::html::Mode;
 use crate::shield::rules;
 use crate::shield::{ShieldSeverity, Sink, Site};
 
-use super::package::{Package, leaves, macro_part, paragraph_text, report, resolve};
+use super::package::{Package, children, leaves, macro_part, paragraph_text, report, resolve};
 
 struct Item {
     name: String,
@@ -40,21 +40,13 @@ pub(super) fn scan(sink: &mut Sink<'_>, package: &mut Package<'_>) {
     }
     let folder = rootfile.rsplit_once('/').map_or("", |(folder, _)| folder);
     let mut non_linear = Vec::new();
-    for itemref in opf
-        .child_local("spine")
-        .into_iter()
-        .flat_map(|spine| spine.children_local("itemref"))
-    {
+    for itemref in children(&opf, "spine", "itemref") {
         if itemref.attr_unqualified("linear") == Some("no") {
             non_linear.extend(itemref.attr_unqualified("idref"));
         }
     }
     let mut items = Vec::new();
-    for item in opf
-        .child_local("manifest")
-        .into_iter()
-        .flat_map(|manifest| manifest.children_local("item"))
-    {
+    for item in children(&opf, "manifest", "item") {
         let Some(href) = item.attr_unqualified("href") else {
             continue;
         };

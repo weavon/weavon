@@ -5,7 +5,9 @@ use crate::shield::markup::Words;
 use crate::shield::rules::{self, Rule};
 use crate::shield::{Sink, Site};
 
-use super::package::{Package, PartKind, alternative_text, first_part, leaves, parts, report};
+use super::package::{
+    Package, PartKind, alternative_text, branches, first_part, leaves, parts, report,
+};
 use super::style::{Look, Styles, TINY_POINTS};
 
 const HIGHLIGHTS: Words = Words(
@@ -246,12 +248,7 @@ impl Walker<'_, '_> {
                 }
             },
             "AlternateContent" => {
-                let shown = element
-                    .child_local("Choice")
-                    .or_else(|| element.child_local("Fallback"));
-                for branch in element.elements() {
-                    let hidden =
-                        usize::from(!shown.is_some_and(|shown| std::ptr::eq(shown, branch)));
+                for (branch, hidden) in branches(element) {
                     self.fallback += hidden;
                     self.children(branch);
                     self.fallback -= hidden;

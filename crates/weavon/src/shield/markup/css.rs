@@ -1,5 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
+use weavon_ast::SortCold as _;
+
 use crate::shield::color::{Rgb, Shade, parse_css, without_important};
 use crate::shield::{Sink, Site};
 
@@ -636,7 +638,9 @@ impl Sheet {
                 candidates.extend_from_slice(bucket);
             }
         }
-        candidates.sort_unstable();
+        if !candidates.is_sorted() {
+            candidates.sort_cold();
+        }
         debug_assert!(
             candidates.is_sorted_by(|before, after| before < after),
             "an element meets each rule once"
