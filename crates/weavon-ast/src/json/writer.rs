@@ -396,20 +396,30 @@ impl JsonWriter {
         self
     }
 
+    #[inline(never)]
+    fn begin_container(&mut self, open: char) -> bool {
+        self.out.push(open);
+        self.depth += 1;
+        std::mem::take(&mut self.needs_comma)
+    }
+
+    #[inline(never)]
+    fn end_container(&mut self, close: char, prev_comma: bool, complete: bool) {
+        let had_items = std::mem::replace(&mut self.needs_comma, prev_comma);
+        self.depth -= 1;
+        if complete {
+            if self.indent > 0 && had_items {
+                self.newline_indent();
+            }
+            self.out.push(close);
+        }
+    }
+
     /// Writes a JSON object `{ ... }`.
     pub fn object(&mut self, body: impl FnOnce(&mut Self)) -> &mut Self {
-        self.out.push('{');
-        let prev_comma = self.needs_comma;
-        self.needs_comma = false;
-        self.depth += 1;
+        let prev_comma = self.begin_container('{');
         body(self);
-        let had_items = self.needs_comma;
-        self.depth -= 1;
-        if self.indent > 0 && had_items {
-            self.newline_indent();
-        }
-        self.out.push('}');
-        self.needs_comma = prev_comma;
+        self.end_container('}', prev_comma, true);
         self
     }
 
@@ -418,36 +428,18 @@ impl JsonWriter {
         &mut self,
         body: impl FnOnce(&mut Self) -> Result<(), E>,
     ) -> Result<&mut Self, E> {
-        self.out.push('{');
-        let prev_comma = self.needs_comma;
-        self.needs_comma = false;
-        self.depth += 1;
+        let prev_comma = self.begin_container('{');
         let result = body(self);
-        let had_items = self.needs_comma;
-        self.depth -= 1;
-        self.needs_comma = prev_comma;
+        self.end_container('}', prev_comma, result.is_ok());
         result?;
-        if self.indent > 0 && had_items {
-            self.newline_indent();
-        }
-        self.out.push('}');
         Ok(self)
     }
 
     /// Writes a JSON array `[ ... ]`.
     pub fn array(&mut self, body: impl FnOnce(&mut Self)) -> &mut Self {
-        self.out.push('[');
-        let prev_comma = self.needs_comma;
-        self.needs_comma = false;
-        self.depth += 1;
+        let prev_comma = self.begin_container('[');
         body(self);
-        let had_items = self.needs_comma;
-        self.depth -= 1;
-        if self.indent > 0 && had_items {
-            self.newline_indent();
-        }
-        self.out.push(']');
-        self.needs_comma = prev_comma;
+        self.end_container(']', prev_comma, true);
         self
     }
 
@@ -456,19 +448,10 @@ impl JsonWriter {
         &mut self,
         body: impl FnOnce(&mut Self) -> Result<(), E>,
     ) -> Result<&mut Self, E> {
-        self.out.push('[');
-        let prev_comma = self.needs_comma;
-        self.needs_comma = false;
-        self.depth += 1;
+        let prev_comma = self.begin_container('[');
         let result = body(self);
-        let had_items = self.needs_comma;
-        self.depth -= 1;
-        self.needs_comma = prev_comma;
+        self.end_container(']', prev_comma, result.is_ok());
         result?;
-        if self.indent > 0 && had_items {
-            self.newline_indent();
-        }
-        self.out.push(']');
         Ok(self)
     }
 
@@ -752,6 +735,25 @@ mod tests {
         let mut plain = JsonWriter::new();
         plain.value(tape.root());
         assert_eq!(plain.as_str(), tape.root().to_compact_json());
+    }
+
+    #[test]
+    fn failed_nested_containers_restore_depth_without_closing() {
+        let mut w = JsonWriter::pretty(2);
+        let result = w.try_array(|w| {
+            w.item_str("first");
+            w.try_item(|w| {
+                w.try_object(|w| {
+                    w.field_bool("ok", false);
+                    Err("stop")
+                })?;
+                Ok::<(), &str>(())
+            })?;
+            Ok::<(), &str>(())
+        });
+        assert_eq!(result.unwrap_err(), "stop");
+        assert_eq!(w.depth(), 0);
+        assert_eq!(w.as_str(), "[\n  \"first\",\n  {\n    \"ok\": false");
     }
 
     #[test]
