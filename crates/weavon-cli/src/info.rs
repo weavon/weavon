@@ -309,7 +309,16 @@ fn push_grouped_commands(text: &mut String) {
         ("", &[S::Build, S::Watch, S::Preview, S::Merge]),
         (
             "  Check and compare:\n",
-            &[S::Lint, S::Fmt, S::Diff, S::Audit, S::Inspect, S::Pdf],
+            &[
+                S::Lint,
+                S::Fmt,
+                S::Diff,
+                S::Audit,
+                S::Inspect,
+                S::Pdf,
+                #[cfg(feature = "office-edit")]
+                S::Edit,
+            ],
         ),
         (
             "  AI and retrieval:\n",
@@ -566,7 +575,8 @@ mod tests {
         assert!(native.starts_with("Weavon converts documents"), "{native}");
         let search_group_lines = if cfg!(feature = "index") { 4 } else { 0 };
         assert!(
-            native.lines().count() <= 46 + search_group_lines,
+            native.lines().count()
+                <= 46 + search_group_lines + usize::from(cfg!(feature = "office-edit")),
             "concise native --help should stay compact, got {} lines:\n{native}",
             native.lines().count()
         );

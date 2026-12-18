@@ -13,6 +13,17 @@ mod completions;
 mod diff;
 mod doctor;
 mod document;
+#[cfg(feature = "office-edit")]
+mod edit;
+#[cfg(not(feature = "office-edit"))]
+mod edit {
+    pub(super) const SUMMARY: &str = "Edit Office files in office-edit builds";
+    pub(super) const USAGE: &str = "Usage: weavon edit OPERATION FILE [--FIELD VALUE]...\nBuild with the office-edit feature to edit DOCX, XLSX and PPTX files.\n";
+
+    pub(super) fn run(_: &[String]) -> weavon::Result<i32> {
+        Err(weavon::Error::Option(USAGE.into()))
+    }
+}
 mod extract;
 mod fmt;
 mod font_archive;
@@ -87,6 +98,8 @@ pub enum Subcommand {
     Grep,
     /// `weavon read`: a document or one part of it in a token limit.
     Read,
+    /// `weavon edit` edits DOCX, XLSX and PPTX files with the `office-edit` feature.
+    Edit,
 }
 
 /// The `server` command. The program dispatches it before the other
@@ -95,7 +108,7 @@ pub(crate) const SERVER: (&str, &str) = ("server", "Run the HTTP conversion serv
 
 impl Subcommand {
     /// Each subcommand.
-    pub const ALL: [Subcommand; 25] = [
+    pub const ALL: [Subcommand; 26] = [
         Subcommand::Init,
         Subcommand::Build,
         Subcommand::Watch,
@@ -121,6 +134,7 @@ impl Subcommand {
         Subcommand::Index,
         Subcommand::Grep,
         Subcommand::Read,
+        Subcommand::Edit,
     ];
 
     /// Returns the word of the subcommand.
@@ -151,14 +165,17 @@ impl Subcommand {
             Subcommand::Index => "index",
             Subcommand::Grep => "grep",
             Subcommand::Read => "read",
+            Subcommand::Edit => "edit",
         }
     }
 
     /// Returns the one-line summary of the subcommand for `--help` and the
     /// completion scripts.
     pub fn summary(self) -> &'static str {
-        if self == Self::Pdf {
-            return pdf::SUMMARY;
+        match self {
+            Self::Pdf => return pdf::SUMMARY,
+            Self::Edit => return edit::SUMMARY,
+            _ => {}
         }
         if let Some(summary) = index::summary(self) {
             return summary;
@@ -208,6 +225,7 @@ impl Subcommand {
             Subcommand::Index => index::usage(index::Job::Index),
             Subcommand::Grep => index::usage(index::Job::Grep),
             Subcommand::Read => index::usage(index::Job::Read),
+            Subcommand::Edit => edit::USAGE,
         }
     }
 }
@@ -259,5 +277,6 @@ pub fn run(command: Subcommand, arguments: &[String]) -> Result<i32> {
         Subcommand::Index => index::run(index::Job::Index, arguments),
         Subcommand::Grep => index::run(index::Job::Grep, arguments),
         Subcommand::Read => index::run(index::Job::Read, arguments),
+        Subcommand::Edit => edit::run(arguments),
     }
 }
