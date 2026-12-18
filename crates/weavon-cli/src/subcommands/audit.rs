@@ -71,7 +71,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     let input = input.unwrap_or_else(|| "-".to_owned());
     Report {
         diagnostics: None,
-        loss: convert(settings, input)?.loss,
+        loss: convert(settings, input, None)?.loss,
     }
     .write(format, fail_on)
 }

@@ -336,6 +336,15 @@ pub fn resolve_mode_with_origin(
         };
         explicit = Some(parse_mode(&value, "--compat")?);
     }
+    if explicit.is_some()
+        && rest.first().is_some_and(|command| command == "check")
+        && rest
+            .iter()
+            .take_while(|arg| *arg != "--")
+            .any(|arg| arg == "--evidence" || arg.starts_with("--evidence="))
+    {
+        return Err(crate::opt_err("Cannot combine --evidence with --compat."));
+    }
     let env_non_empty = env_value.filter(|value| !value.is_empty());
     let from_explicit = explicit.is_some() || env_non_empty.is_some();
     let mode = match (explicit, env_non_empty) {

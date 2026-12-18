@@ -2,6 +2,8 @@
 
 mod evidence;
 
+use std::borrow::Cow;
+
 use crate::CliResult;
 use weavon::audit::{LossReport, LossSeverity};
 use weavon::lint::render_lint_sarif;
@@ -18,8 +20,7 @@ use super::lint::{self, Lint};
 use crate::convert::RunHooks;
 use crate::settings::{Settings, VarValue};
 
-const KNOWN: &str =
-    "from to checks evidence format diagnostics fail-on sandbox data-dir variable metadata help";
+const KNOWN: &str = "from to checks evidence signing-key verify-key format diagnostics fail-on sandbox data-dir variable metadata help";
 
 const LINT: u8 = 1;
 const AUDIT: u8 = 2;
@@ -157,12 +158,16 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     let mut checks = None;
     let mut input = None;
     let mut bundle = None;
+    let mut signing_key = None;
+    let mut verify_key = None;
     while let Some(arg) = args.next_arg() {
         match arg {
             Arg::Option(name, value) => weavon::ast::match_name! { name.as_str(),
                 "-f" | "--from" => settings.from = Some(args.value(&name, value)?),
                 "-t" | "--to" => settings.to = Some(args.value(&name, value)?),
                 "--evidence" => bundle = Some(args.value(&name, value)?),
+                "--signing-key" => signing_key = Some(args.value(&name, value)?),
+                "--verify-key" => verify_key = Some(args.value(&name, value)?),
                 "--checks" => checks = Some(parse_checks(&args.value(&name, value)?)?),
                 "--format" | "--diagnostics" => {
                     let value = args.value(&name, value)?;
@@ -213,11 +218,18 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         }
     }
 
-    if let Some(path) = bundle {
-        if input.is_some() {
-            return Err(crate::opt_err("Omit FILE to verify a bundle."));
-        }
-        return evidence::verify(&path);
+    if signing_key.is_some() && (bundle.is_none() || input.is_none()) {
+        return Err(crate::opt_err(
+            "--signing-key needs --evidence BUNDLE FILE.",
+        ));
+    }
+    if let (Some(path), None) = (&bundle, &input) {
+        return evidence::verify(path, verify_key.as_deref());
+    }
+    if verify_key.is_some() {
+        return Err(crate::opt_err(
+            "Use --verify-key with --evidence BUNDLE without an input file.",
+        ));
     }
     let input = input.unwrap_or_else(|| "-".to_owned());
     let stdin = is_stdin(Some(&input));
@@ -240,12 +252,24 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         ));
     }
 
+    if let Some(path) = &signing_key
+        && !stdin
+        && crate::convert::same_file(input.as_ref(), path.as_ref())
+    {
+        return Err(crate::opt_err("The signing key cannot be the input file."));
+    }
+    let snapshot = if bundle.is_some() {
+        let mut context = native_context();
+        context.limits.max_input_size = evidence::MAX_SOURCE as u64;
+        Some(read_bytes(Some(&input), &mut context)?)
+    } else {
+        None
+    };
     let (mut diagnostics, mut sources) = if checks & LINT != 0 {
-        lint::findings(Lint::of_check(
-            settings.from.clone(),
-            input.clone(),
-            settings.sandbox,
-        ))?
+        lint::findings(
+            Lint::of_check(settings.from.clone(), input.clone(), settings.sandbox),
+            snapshot.as_deref(),
+        )?
     } else {
         (Vec::new(), SourceMap::new())
     };
@@ -253,7 +277,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         settings.native.loss_report = Some(format);
     }
     let conversion = if converts {
-        convert(settings, input.clone())?
+        convert(settings, input.clone(), snapshot.clone())?
     } else {
         Conversion::default()
     };
@@ -263,28 +287,36 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
             diagnostic
         }));
     }
+    let read = || -> Result<Cow<'_, [u8]>> {
+        match &snapshot {
+            Some(bytes) => Ok(Cow::Borrowed(bytes)),
+            None => read_bytes(Some(&input), &mut native_context()).map(Cow::Owned),
+        }
+    };
     if checks & PDF != 0 {
         let bytes = match conversion.output {
-            Some(bytes) if !pdf_input => bytes,
-            _ => read_bytes(Some(&input), &mut native_context())?,
+            Some(bytes) if !pdf_input => Cow::Owned(bytes),
+            _ => read()?,
         };
         diagnostics.extend(pdf_findings(&bytes));
     }
     if checks & INJECTION != 0 {
-        let bytes = read_bytes(Some(&input), &mut native_context())?;
         Report::injection(
-            bytes,
+            read()?.into_owned(),
             (!stdin).then_some(input.as_str()),
             None,
             &mut sources,
             &mut diagnostics,
         );
     }
-    Report {
+    let report = Report {
         diagnostics: (checks & !AUDIT != 0).then_some((diagnostics, sources)),
         loss: conversion.loss,
+    };
+    if let (Some(path), Some(bytes)) = (bundle, snapshot) {
+        evidence::write(&path, signing_key.as_deref(), &input, &bytes, &report)?;
     }
-    .write(format, fail_on)
+    report.write(format, fail_on)
 }
 
 impl Report {
@@ -352,7 +384,11 @@ pub(super) struct Conversion {
     pub(super) loss: Option<LossReport>,
 }
 
-pub(super) fn convert(mut settings: Settings, input: String) -> CliResult<Conversion> {
+pub(super) fn convert(
+    mut settings: Settings,
+    input: String,
+    preloaded: Option<Vec<u8>>,
+) -> CliResult<Conversion> {
     settings.native.mode = CompatMode::Native;
     settings.output_file = Some("-".to_owned());
     settings.verbosity = Verbosity::Error;
@@ -367,6 +403,7 @@ pub(super) fn convert(mut settings: Settings, input: String) -> CliResult<Conver
             let mut diagnostics = Vec::new();
             let mut loss = None;
             let hooks = RunHooks {
+                preloaded,
                 output: Some(&mut output),
                 diagnostics: Some(&mut diagnostics),
                 loss_report: wants_loss.then_some(&mut loss),

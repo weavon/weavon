@@ -398,6 +398,7 @@ pub(crate) type PostProcessHook<'a> = &'a mut dyn FnMut(&mut Pandoc, &mut Contex
 /// The extra parts of a run for the native subcommands `build` and `watch`.
 #[derive(Default)]
 pub(crate) struct RunHooks<'a> {
+    pub preloaded: Option<Vec<u8>>,
     /// Gets the document as the writer gets it, after the filters and the
     /// native steps.
     pub capture: Option<&'a mut Option<Pandoc>>,
@@ -429,6 +430,7 @@ pub(crate) struct RunHooks<'a> {
 /// What [`convert`] collects for the caller besides the output.
 #[derive(Default)]
 struct Captures<'a> {
+    preloaded: Option<Vec<u8>>,
     /// Gets the document as the writer gets it.
     doc: Option<&'a mut Option<Pandoc>>,
     /// Gets the loss events of the reader and the document tree, and the
@@ -460,6 +462,7 @@ pub(crate) fn run_with(
     hooks: RunHooks<'_>,
 ) -> Result<()> {
     let RunHooks {
+        preloaded,
         capture,
         post_process,
         output,
@@ -513,6 +516,7 @@ pub(crate) fn run_with(
     let mut single = pipeline::SharedRead::single(&context);
     let mut input_digest = None;
     let captures = Captures {
+        preloaded,
         doc: capture,
         loss: loss_format.map(|_| &mut loss),
         shared: rule.is_some().then_some(&mut single),
@@ -788,7 +792,7 @@ fn overwrite_error(flag: &str, file: &str, role: &str) -> Error {
 }
 
 /// Returns `true` when two paths name the same file.
-fn same_file(a: &Path, b: &Path) -> bool {
+pub(crate) fn same_file(a: &Path, b: &Path) -> bool {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;

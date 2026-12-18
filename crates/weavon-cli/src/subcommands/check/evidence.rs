@@ -1,22 +1,56 @@
+use std::io;
 use std::path::Path;
 
-use weavon::Result;
-use weavon::ast::json::JsonTape;
-use weavon::pack::{PublicKey, Signature};
+use weavon::ast::json::{JsonTape, JsonWriter};
+use weavon::pack::{PublicKey, Signature, SigningKey};
+use weavon::revision::Sha256Digest;
+use weavon::{DiagnosticFormat, Host, Result, WEAVON_VERSION, render_json};
 use weavon_archive::media::{base64_decode, base64_encode};
 use weavon_archive::zip::ArchiveWriter;
 
 use super::super::document::note;
+use super::Report;
 
 const DOMAIN: &[u8] = b"weavon.check.evidence.v1\0";
 const SCHEMA: &str = "weavon.check.evidence";
-const MAX_SOURCE: usize = 64 << 20;
+pub(super) const MAX_SOURCE: usize = 64 << 20;
 const MAX_RECORD: usize = 8 << 20;
 const MAX_BUNDLE: usize = MAX_SOURCE + MAX_RECORD + 1024;
 const MAX_VALUES: usize = 1 << 20;
 
 fn safe_name(name: &str) -> bool {
     name.len() <= 255 && !name.contains("..") && weavon::is_safe_media_segment(name)
+}
+
+fn record(name: &str, source: &[u8], report: &Report) -> String {
+    let mut json = JsonWriter::new();
+    json.object(|out| {
+        out.field_str("schema", SCHEMA)
+            .field_u64("version", 1)
+            .field_str("source", name)
+            .field_str("sha256", &weavon::shared::sha256_hex(source))
+            .field_i64(
+                "timestamp",
+                if std::env::var_os("SOURCE_DATE_EPOCH").is_some() {
+                    0
+                } else {
+                    weavon::NativeHost.current_time().unix_seconds
+                },
+            );
+        if let Some((diagnostics, sources)) = &report.diagnostics {
+            out.field_raw("findings", render_json(diagnostics, sources).trim_end());
+        } else {
+            out.field_raw("findings", "[]");
+        }
+        if let Some(loss) = &report.loss {
+            out.field_raw(
+                "audit",
+                loss.render(DiagnosticFormat::Json, false, WEAVON_VERSION)
+                    .trim_end(),
+            );
+        }
+    });
+    json.into_string()
 }
 
 fn archive(
@@ -35,6 +69,63 @@ fn archive(
     zip.write_stored("signature.txt", base64_encode(&seal).as_bytes())
         .ok()?;
     zip.finish().ok()
+}
+
+fn key_bytes(path: &str) -> Result<[u8; 32]> {
+    let mut data = weavon::read_regular_nofollow_file(Path::new(path), Some(66))
+        .map_err(|e| weavon::error::io_error(path, "readFile", &e))?;
+    let key = data.as_slice().try_into().ok().or_else(|| {
+        let hex = std::str::from_utf8(&data).ok()?.trim_end();
+        Some(*hex.parse::<Sha256Digest>().ok()?.as_bytes())
+    });
+    data.fill(0);
+    std::hint::black_box(&data);
+    key.ok_or_else(|| {
+        crate::opt_err("Give an Ed25519 key file with 32 bytes or 64 lowercase hexadecimal digits.")
+    })
+}
+
+pub(super) fn write(
+    path: &str,
+    key: Option<&str>,
+    input: &str,
+    source: &[u8],
+    report: &Report,
+) -> Result<()> {
+    let name = Path::new(input)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .filter(|n| safe_name(n))
+        .unwrap_or("input");
+    let record = record(name, source, report);
+    if record.len() > MAX_RECORD
+        || JsonTape::parse_with_max_values(record.as_bytes(), MAX_VALUES).is_err()
+    {
+        return Err(crate::io_err(
+            "The findings exceed the evidence record limits.",
+        ));
+    }
+    let mut seed = [0; 32];
+    if let Some(file) = key {
+        seed = key_bytes(file)?;
+    } else {
+        getrandom::fill(&mut seed)
+            .map_err(|_| crate::io_err("Cannot generate an Ed25519 signing key."))?;
+    }
+    let key = SigningKey::from_seed(seed);
+    seed.fill(0);
+    std::hint::black_box(&seed);
+    let signature = key.sign_with_domain(DOMAIN, record.as_bytes());
+    let bytes = archive(
+        name,
+        source,
+        record.as_bytes(),
+        key.public_key(),
+        &signature,
+    )
+    .ok_or_else(|| crate::io_err("Cannot create the evidence bundle."))?;
+    publish(Path::new(path), &bytes)
+        .map_err(|e| weavon::error::io_error(path, "write evidence", &e))
 }
 
 fn member<'a>(bytes: &mut &'a [u8], max: usize) -> Option<(&'a str, &'a [u8])> {
@@ -83,50 +174,120 @@ fn verify_bytes(bytes: &[u8]) -> Option<PublicKey> {
     .then_some(key)
 }
 
-pub(super) fn verify(path: &str) -> Result<i32> {
+pub(super) fn verify(path: &str, pin: Option<&str>) -> Result<i32> {
     let bytes = weavon::read_regular_nofollow_file(Path::new(path), Some(MAX_BUNDLE))
         .map_err(|e| weavon::error::io_error(path, "readFile", &e))?;
     let Some(signer) = verify_bytes(&bytes) else {
         note("The evidence bundle is invalid or has changed.");
         return Ok(1);
     };
+    if let Some(file) = pin
+        && signer.as_bytes() != &key_bytes(file)?
+    {
+        note("The evidence signer does not match --verify-key.");
+        return Ok(1);
+    }
     note(&format!(
         "The evidence bundle is intact. Ed25519 public key {signer}"
     ));
     Ok(0)
 }
 
+#[cfg(unix)]
+fn publish(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    use nix::fcntl::{AtFlags, OFlag, open, openat};
+    use nix::sys::stat::Mode;
+    use nix::unistd::{UnlinkatFlags, linkat, unlinkat};
+    use std::io::Write;
+
+    let name = path.file_name().ok_or(io::ErrorKind::InvalidInput)?;
+    let dir_flags = OFlag::O_RDONLY | OFlag::O_DIRECTORY | OFlag::O_CLOEXEC | OFlag::O_NOFOLLOW;
+    let mut dir = open(".", dir_flags, Mode::empty())?;
+    for part in path
+        .parent()
+        .ok_or(io::ErrorKind::InvalidInput)?
+        .components()
+    {
+        dir = openat(&dir, part.as_os_str(), dir_flags, Mode::empty())?;
+    }
+    let tmp = format!(".weavon-evidence-{}", std::process::id());
+    let flags =
+        OFlag::O_WRONLY | OFlag::O_CREAT | OFlag::O_EXCL | OFlag::O_CLOEXEC | OFlag::O_NOFOLLOW;
+    let mut file = std::fs::File::from(openat(
+        &dir,
+        tmp.as_str(),
+        flags,
+        Mode::from_bits_truncate(0o600),
+    )?);
+    let result = file.write_all(bytes).and_then(|()| {
+        linkat(&dir, tmp.as_str(), &dir, name, AtFlags::empty()).map_err(io::Error::from)
+    });
+    unlinkat(&dir, tmp.as_str(), UnlinkatFlags::NoRemoveDir)?;
+    result
+}
+
+#[cfg(not(unix))]
+fn publish(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    use std::io::Write;
+    let absolute = std::path::absolute(path)?;
+    let parents = absolute.ancestors().skip(1).collect::<Vec<_>>();
+    #[cfg(windows)]
+    let mut dirs = Vec::new();
+    for part in parents.into_iter().rev() {
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+            const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+            const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+            const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+            let dir = std::fs::OpenOptions::new()
+                .read(true)
+                .share_mode(3)
+                .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+                .open(part)?;
+            if dir.metadata()?.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+                return Err(io::ErrorKind::InvalidInput.into());
+            }
+            dirs.push(dir);
+        }
+        #[cfg(not(windows))]
+        if std::fs::symlink_metadata(part)?.is_symlink() {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+    }
+    let path = absolute.as_path();
+    let tmp = path.with_file_name(format!(".weavon-evidence-{}", std::process::id()));
+    let mut file = std::fs::File::create_new(&tmp)?;
+    let result = file
+        .write_all(bytes)
+        .and_then(|()| std::fs::hard_link(&tmp, path));
+    drop(file);
+    std::fs::remove_file(tmp)?;
+    result
+}
+
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::expect_used, reason = "a broken fixture stops the test")]
     use super::*;
-    use weavon::ast::json::JsonWriter;
-    use weavon::pack::SigningKey;
     use weavon_archive::zip::{Archive, ArchiveLimits};
-
-    fn record(name: &str, source: &[u8]) -> String {
-        let mut json = JsonWriter::new();
-        json.object(|out| {
-            out.field_str("schema", "weavon.check.evidence")
-                .field_u64("version", 1)
-                .field_str("source", name)
-                .field_str("sha256", &weavon::shared::sha256_hex(source))
-                .field_i64("timestamp", 0)
-                .field_raw("findings", "[]");
-        });
-        json.into_string()
-    }
 
     fn signed(name: &str, source: &[u8], body: &[u8], key: &SigningKey) -> Vec<u8> {
         let signature = key.sign_with_domain(DOMAIN, body);
         archive(name, source, body, key.public_key(), &signature).expect("an evidence ZIP")
     }
 
+    fn empty_report() -> Report {
+        Report {
+            diagnostics: None,
+            loss: None,
+        }
+    }
+
     #[test]
     fn check_evidence_rejects_a_change_at_every_byte_and_after_the_end() {
         let key = SigningKey::from_seed([7; 32]);
         let source = b"Hello.\r\n";
-        let body = record("a.md", source);
+        let body = record("a.md", source, &empty_report());
         let mut bytes = signed("a.md", source, body.as_bytes(), &key);
         assert_eq!(verify_bytes(&bytes), Some(key.public_key()));
         for at in 0..bytes.len() {
@@ -141,7 +302,7 @@ mod tests {
     #[test]
     fn check_evidence_requires_the_digest_name_and_signature_even_with_valid_zip_checksums() {
         let key = SigningKey::from_seed([8; 32]);
-        let body = record("a.md", b"abc");
+        let body = record("a.md", b"abc", &empty_report());
         let body = body.as_bytes();
         let valid = signed("a.md", b"abc", body, &key);
         assert_eq!(verify_bytes(&valid), Some(key.public_key()));
@@ -152,7 +313,7 @@ mod tests {
         let forged = archive("a.md", b"abc", body, key.public_key(), &wrong).expect("a ZIP");
         assert!(verify_bytes(&forged).is_none());
         for name in ["../a.md", "..\\a.md", "C:a.md", "a/b.md", "a..md", "NUL"] {
-            let body = record(name, b"abc");
+            let body = record(name, b"abc", &empty_report());
             assert!(verify_bytes(&signed(name, b"abc", body.as_bytes(), &key)).is_none());
         }
     }
@@ -162,7 +323,7 @@ mod tests {
     -> std::result::Result<(), weavon_archive::zip::ArchiveError> {
         let key = SigningKey::from_seed([9; 32]);
         let source = vec![0; 2 << 20];
-        let body = record("a.md", &source);
+        let body = record("a.md", &source, &empty_report());
         let valid = signed("a.md", &source, body.as_bytes(), &key);
         let zip = Archive::open(&valid, ArchiveLimits::default())?;
         let seal = zip.raw_entry(2)?.data();

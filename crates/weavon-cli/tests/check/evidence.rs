@@ -1,4 +1,193 @@
-use super::Work;
+use super::{Value, Work, assert_same, text};
+
+#[test]
+fn check_evidence_has_the_source_and_the_report_even_on_exit_one() {
+    use weavon_archive::zip::{Archive, ArchiveLimits};
+    let work = Work::new("evidence");
+    let args = [
+        "check",
+        "--checks",
+        "injection",
+        "--format",
+        "json",
+        "injected.html",
+    ];
+    let plain = work.run(&args);
+    assert_eq!(plain.status.code(), Some(1));
+    let mut with = args.to_vec();
+    with.extend(["--evidence", "proof.zip"]);
+    let written = work.run(&with);
+    assert_same(&plain, &written, "the bundle does not change the check");
+    let verified = work.run(&["check", "--evidence", "proof.zip"]);
+    assert_eq!(
+        verified.status.code(),
+        Some(0),
+        "{}",
+        text(&verified.stderr)
+    );
+    assert!(text(&verified.stderr).contains("intact"));
+    for args in [
+        &["check", "--compat=native", "--evidence=proof.zip"][..],
+        &["--compat", "weavon", "check", "--evidence", "proof.zip"],
+        &["--compat=pandoc", "check", "--evidence=proof.zip"],
+    ] {
+        let rejected = work.run(args);
+        assert!(!rejected.status.success());
+        assert!(text(&rejected.stderr).contains("--compat"));
+    }
+    let bytes = std::fs::read(work.0.join("proof.zip")).expect("the bundle");
+    let mut zip = Archive::open(&bytes, ArchiveLimits::default()).expect("a ZIP");
+    assert_eq!(
+        zip.entry_names(),
+        ["source/injected.html", "record.json", "signature.txt"]
+    );
+    let source = std::fs::read(work.0.join("injected.html")).expect("input");
+    assert_eq!(zip.read_index(0).expect("source"), source);
+    let body: Value = serde_json::from_slice(&zip.read_index(1).expect("record")).expect("JSON");
+    assert_eq!(body["schema"], "weavon.check.evidence");
+    assert_eq!(body["version"], 1);
+    assert_eq!(body["source"], "injected.html");
+    assert_eq!(body["sha256"], weavon::shared::sha256_hex(&source));
+    assert_eq!(
+        body["findings"],
+        serde_json::from_slice::<Value>(&plain.stdout).expect("diagnostics")
+    );
+    let mut appended = bytes;
+    appended.push(0);
+    std::fs::write(work.0.join("changed.zip"), appended).expect("write changed bundle");
+    assert_eq!(work.code(&["check", "--evidence", "changed.zip"]), 1);
+}
+
+#[test]
+fn check_evidence_pins_the_signer_and_repeats_with_a_fixed_epoch() {
+    let work = Work::new("evidence-pin");
+    let key = weavon::pack::SigningKey::from_seed([42; 32]);
+    std::fs::write(work.0.join("seed"), [42; 32]).expect("seed");
+    work.write("public", &format!("{}\n", key.public_key()));
+    work.write(
+        "wrong",
+        &weavon::pack::SigningKey::from_seed([41; 32])
+            .public_key()
+            .to_string(),
+    );
+    let inputs = [
+        "check",
+        "--format=json",
+        "--checks=lint,audit,injection",
+        "--to=plain",
+        "--fail-on=never",
+        "both.md",
+    ];
+    let expected = work.run(&inputs);
+    for name in ["a.zip", "b.zip"] {
+        let mut args = inputs.to_vec();
+        args.extend(["--signing-key=seed", "--evidence", name]);
+        let actual = work.command(&args, "", |c| {
+            c.env("SOURCE_DATE_EPOCH", "123");
+        });
+        assert_same(&expected, &actual, "the signed report");
+        assert_eq!(actual.status.code(), Some(0));
+        assert_eq!(
+            work.code(&["check", "--evidence", name, "--verify-key=public"]),
+            0
+        );
+        assert_eq!(
+            work.code(&["check", "--verify-key", "wrong", "--evidence", name]),
+            1
+        );
+    }
+    let a = std::fs::read(work.0.join("a.zip")).expect("first bundle");
+    assert_eq!(
+        a,
+        std::fs::read(work.0.join("b.zip")).expect("second bundle")
+    );
+    let mut zip = weavon_archive::zip::Archive::open(&a, Default::default()).expect("ZIP");
+    let record: Value = serde_json::from_slice(&zip.read_index(1).expect("record")).expect("JSON");
+    assert_eq!(record["timestamp"], 0);
+    let reports: Vec<Value> = serde_json::Deserializer::from_slice(&expected.stdout)
+        .into_iter()
+        .collect::<Result<_, _>>()
+        .expect("reports");
+    assert_eq!(
+        reports,
+        [record["findings"].clone(), record["audit"].clone()]
+    );
+}
+
+#[test]
+fn check_evidence_refuses_unsafe_destinations_and_invalid_arguments() {
+    let work = Work::new("evidence-options");
+    work.write("target", "keep");
+    work.write("bad-key", "short");
+    work.write("seed", &"a".repeat(32));
+    for args in [
+        &[
+            "check",
+            "--compat=pandoc",
+            "--evidence",
+            "new.zip",
+            "both.md",
+        ][..],
+        &[
+            "--compat=pandoc",
+            "check",
+            "--evidence",
+            "new.zip",
+            "both.md",
+        ],
+        &[
+            "check",
+            "--evidence=new.zip",
+            "--signing-key=bad-key",
+            "both.md",
+        ],
+        &["check", "--signing-key=bad-key", "both.md"],
+        &[
+            "check",
+            "--signing-key=seed",
+            "--checks=injection",
+            "--evidence=new.zip",
+            "seed",
+        ],
+        &["check", "--verify-key=bad-key", "both.md"],
+        &[
+            "check",
+            "--evidence=new.zip",
+            "--verify-key=bad-key",
+            "both.md",
+        ],
+        &["check", "--evidence=new.zip", "--signing-key=bad-key"],
+        &[
+            "check",
+            "--checks=injection",
+            "--evidence=target",
+            "both.md",
+        ],
+    ] {
+        assert_ne!(work.code(args), 0, "{args:?}");
+    }
+    assert!(!work.0.join("new.zip").exists());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+        symlink("target", work.0.join("link")).expect("link");
+        symlink(".", work.0.join("dir")).expect("parent link");
+        symlink("new.zip", work.0.join("dangling")).expect("dangling link");
+        for name in ["link", "dir/new.zip", "dangling"] {
+            assert_ne!(
+                work.code(&["check", "--checks=injection", "--evidence", name, "both.md"]),
+                0
+            );
+        }
+        assert!(work.0.join("link").is_symlink());
+        assert!(work.0.join("dangling").is_symlink());
+        assert!(!work.0.join("new.zip").exists());
+    }
+    assert_eq!(
+        std::fs::read(work.0.join("target")).expect("target"),
+        b"keep"
+    );
+}
 
 #[test]
 fn check_evidence_rejects_duplicate_members_and_oversized_archives() {
@@ -19,4 +208,47 @@ fn check_evidence_rejects_duplicate_members_and_oversized_archives() {
     let rejected = work.run(&["check", "--evidence=huge.zip"]);
     assert_ne!(rejected.status.code().expect("exit code"), 0);
     assert!(!rejected.stderr.is_empty());
+}
+
+#[test]
+fn check_evidence_uses_a_safe_name_and_a_new_key_for_each_bundle() {
+    let work = Work::new("evidence-keys");
+    work.write("a..md", "body");
+    let mut signers = Vec::new();
+    for name in ["one.zip", "two.zip"] {
+        assert_eq!(
+            work.code(&["check", "--checks=injection", "--evidence", name, "a..md"]),
+            0
+        );
+        let result = work.run(&["check", "--evidence", name]);
+        assert!(result.status.success());
+        signers.push(result.stderr);
+        let data = std::fs::read(work.0.join(name)).expect("bundle");
+        let zip = weavon_archive::zip::Archive::open(&data, Default::default()).expect("ZIP");
+        assert_eq!(zip.entry_names()[0], "source/input");
+    }
+    assert_ne!(signers[0], signers[1]);
+}
+
+#[test]
+fn check_evidence_keeps_the_bytes_read_from_standard_input() {
+    let work = Work::new("evidence-stdin");
+    let input = "# Title\r\n\r\nBody.\r\n";
+    let args = [
+        "check",
+        "--checks=audit",
+        "--format=json",
+        "--to=plain",
+        "--fail-on=never",
+        "-",
+    ];
+    let plain = work.command(&args, input, |_| {});
+    let mut args = args.to_vec();
+    args.extend(["--evidence", "proof.zip"]);
+    let signed = work.command(&args, input, |_| {});
+    assert_same(&plain, &signed, "audit with standard input");
+    assert_eq!(work.code(&["check", "--evidence", "proof.zip"]), 0);
+    let bytes = std::fs::read(work.0.join("proof.zip")).expect("bundle");
+    let mut zip = weavon_archive::zip::Archive::open(&bytes, Default::default()).expect("ZIP");
+    assert_eq!(zip.read_index(0).expect("source"), input.as_bytes());
 }

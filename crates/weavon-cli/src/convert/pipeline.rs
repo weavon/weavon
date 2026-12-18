@@ -61,7 +61,7 @@ struct ReaderSetup {
     reader: InputReader,
     reader_options: ReaderOptions,
     clipped_page: Option<clipper::ClippedPage>,
-    stdin_bytes: Option<Vec<u8>>,
+    preloaded: Option<RawInput>,
 }
 
 /// The writer of one conversion and the files that `prepare_writer` read
@@ -205,6 +205,7 @@ pub(super) fn convert_with_cache(
     build_dep_hash: Option<&str>,
 ) -> Result<Converted> {
     let Captures {
+        preloaded,
         doc: capture,
         loss,
         mut shared,
@@ -239,13 +240,13 @@ pub(super) fn convert_with_cache(
             .filter(|_| !settings.sandbox && mode.is_native() && loss.is_none()),
         build_dep_hash,
     };
-    let (format, reader_setup) = resolve_formats(&job, context)?;
+    let (format, reader_setup) = resolve_formats(&job, context, preloaded)?;
     let ReaderSetup {
         from,
         mut reader,
         mut reader_options,
         clipped_page,
-        stdin_bytes,
+        preloaded,
     } = reader_setup;
     let mut setup = prepare_writer(&job, &format, &mut reader_options, context)?;
     configure_run(settings, &format, loss.as_deref_mut(), context)?;
@@ -291,7 +292,7 @@ pub(super) fn convert_with_cache(
                 reader_options: &reader_options,
                 setup: &mut setup,
                 clipped_page,
-                stdin_bytes,
+                preloaded,
                 apply_east_asian,
                 json_passthrough: shared.as_ref().is_none_or(|shared| shared.last),
                 input_digest,
@@ -388,6 +389,7 @@ pub(super) fn convert_with_cache(
 fn resolve_formats<'a>(
     job: &Job<'a>,
     context: &mut Context,
+    preloaded: Option<Vec<u8>>,
 ) -> Result<(FormatPlan<'a>, ReaderSetup)> {
     let Job {
         settings,
@@ -420,29 +422,50 @@ fn resolve_formats<'a>(
     // Native mode clips a single http(s) URL with no `-f`, and reads standard
     // input with no `-f` first to sniff the format from its bytes (ADR 34 item 6).
     let mut clipped_page = None;
-    let mut stdin_bytes = None;
-    let from = match &settings.from {
-        Some(from) => from.clone(),
-        None if mode.is_native()
-            && !settings.sandbox
-            && inputs.len() == 1
-            && is_http_url(&inputs[0]) =>
+    let mut preloaded = match (preloaded, inputs) {
+        (None, _) => None,
+        (Some(bytes), [name]) => Some(RawInput {
+            name: if name == "-" {
+                String::new()
+            } else {
+                name.clone()
+            },
+            bytes,
+            content_type: None,
+        }),
+        (Some(_), _) => return Err(Error::ShouldNeverHappen("Expected one input file.".into())),
+    };
+    let from = match (&settings.from, &preloaded) {
+        (Some(from), _) => from.clone(),
+        (None, Some(input)) => {
+            weavon::formats::native_input_format(&input.name, &input.bytes)?.to_owned()
+        }
+        (None, None)
+            if mode.is_native()
+                && !settings.sandbox
+                && inputs.len() == 1
+                && is_http_url(&inputs[0]) =>
         {
             let page = clipper::fetch_page(&inputs[0], context)?;
             let format = page.format.clone();
             clipped_page = Some(page);
             format
         }
-        None if mode.is_native() && (inputs.is_empty() || inputs == ["-"]) => {
+        (None, None) if mode.is_native() && (inputs.is_empty() || inputs == ["-"]) => {
             let bytes = input::read_stdin_limited(context.limits.max_input_size)?;
             let format = weavon::formats::native_input_format("", &bytes)?.to_owned();
-            stdin_bytes = Some(bytes);
+            preloaded = Some(RawInput {
+                name: String::new(),
+                bytes,
+                content_type: None,
+            });
             format
         }
-        None if mode.is_native()
-            && inputs
-                .iter()
-                .all(|path| weavon::formats::native_extension_format(path).is_none()) =>
+        (None, None)
+            if mode.is_native()
+                && inputs
+                    .iter()
+                    .all(|path| weavon::formats::native_extension_format(path).is_none()) =>
         {
             let limit = usize::try_from(context.limits.max_input_size).unwrap_or(usize::MAX);
             let first = inputs
@@ -460,7 +483,7 @@ fn resolve_formats<'a>(
                 None => guess_format(inputs, "markdown", context),
             }
         }
-        None => guess_format(inputs, "markdown", context),
+        (None, None) => guess_format(inputs, "markdown", context),
     };
     if context.state.source_url.is_none()
         && let Some(first_url) = inputs.first().filter(|p| is_http_url(p))
@@ -533,7 +556,7 @@ fn resolve_formats<'a>(
         reader,
         reader_options,
         clipped_page,
-        stdin_bytes,
+        preloaded,
     };
     Ok((format, reader_setup))
 }

@@ -130,7 +130,10 @@ impl Lint {
     }
 }
 
-pub(super) fn findings(lint: Lint) -> Result<(Vec<Diagnostic>, SourceMap)> {
+pub(super) fn findings(
+    lint: Lint,
+    snapshot: Option<&[u8]>,
+) -> Result<(Vec<Diagnostic>, SourceMap)> {
     let Lint {
         from,
         mut disabled,
@@ -176,13 +179,20 @@ pub(super) fn findings(lint: Lint) -> Result<(Vec<Diagnostic>, SourceMap)> {
             from: from.clone(),
             ..LoadOptions::default()
         };
-        let bytes = read_bytes(Some(input), &mut context)?;
+        let raw;
+        let bytes = match snapshot {
+            Some(bytes) => bytes,
+            None => {
+                raw = read_bytes(Some(input), &mut context)?;
+                &raw
+            }
+        };
         let file_name = if is_stdin(Some(input)) {
             ""
         } else {
             input.as_str()
         };
-        match load_bytes(&bytes, file_name, &load_options, &mut context) {
+        match load_bytes(bytes, file_name, &load_options, &mut context) {
             Ok(loaded) => {
                 let ids = collect_document_ids(&loaded.doc);
                 prepared.push(PreparedInput::Loaded {
@@ -193,7 +203,7 @@ pub(super) fn findings(lint: Lint) -> Result<(Vec<Diagnostic>, SourceMap)> {
                 });
             }
             Err(err @ weavon::Error::Parse(_)) => {
-                let text = String::from_utf8_lossy(&bytes).into_owned();
+                let text = String::from_utf8_lossy(bytes).into_owned();
                 prepared.push(PreparedInput::ParseError {
                     input: input.clone(),
                     text,
@@ -298,7 +308,7 @@ pub(super) fn findings(lint: Lint) -> Result<(Vec<Diagnostic>, SourceMap)> {
 pub(super) fn run(arguments: &[String]) -> Result<i32> {
     let (format, fail_on, lint) = Lint::parse(arguments)?;
     Report {
-        diagnostics: Some(findings(lint)?),
+        diagnostics: Some(findings(lint, None)?),
         loss: None,
     }
     .write(format, fail_on)

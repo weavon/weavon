@@ -396,6 +396,7 @@ fn convert_one(
         };
     let mut bytes = None;
     let hooks = crate::convert::RunHooks {
+        preloaded: None,
         capture,
         post_process,
         output: (!matches!(target_format.parse(), Ok(weavon::FormatId::Chunkedhtml)))

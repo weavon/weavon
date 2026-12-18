@@ -372,13 +372,8 @@ pub(super) fn fetch_input_url(
 }
 
 /// Reads the input files (local files, standard input, or HTTP(S) URLs).
-/// An empty list or `-` is standard input. `stdin_bytes` holds standard input
-/// when the caller read it before.
-pub(super) fn read_inputs(
-    inputs: &[String],
-    mut stdin_bytes: Option<Vec<u8>>,
-    context: &mut Context,
-) -> Result<Vec<RawInput>> {
+/// An empty list or `-` is standard input.
+pub(super) fn read_inputs(inputs: &[String], context: &mut Context) -> Result<Vec<RawInput>> {
     let mut stdin_used = false;
     let mut out = Vec::new();
     let max_bytes = context.limits.max_input_size;
@@ -396,13 +391,9 @@ pub(super) fn read_inputs(
                 ));
             }
             stdin_used = true;
-            let bytes = match stdin_bytes.take() {
-                Some(bytes) => bytes,
-                None => read_stdin_limited(max_bytes)?,
-            };
             out.push(RawInput {
                 name: String::new(),
-                bytes,
+                bytes: read_stdin_limited(max_bytes)?,
                 content_type: None,
             });
         } else if super::is_http_url(&path) {
@@ -843,7 +834,7 @@ mod limit_tests {
         host.files.insert("big.md".into(), vec![b'x'; 64]);
         let mut ctx = Context::new(Box::new(host));
         ctx.limits.max_input_size = 16;
-        let err = read_inputs(&["big.md".to_owned()], None, &mut ctx).unwrap_err();
+        let err = read_inputs(&["big.md".to_owned()], &mut ctx).unwrap_err();
         assert!(err.to_string().contains("16 bytes"), "{err}");
     }
 

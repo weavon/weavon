@@ -9,7 +9,7 @@ pub(super) struct ReadRequest<'r> {
     pub(super) reader_options: &'r ReaderOptions,
     pub(super) setup: &'r mut WriterSetup,
     pub(super) clipped_page: Option<clipper::ClippedPage>,
-    pub(super) stdin_bytes: Option<Vec<u8>>,
+    pub(super) preloaded: Option<RawInput>,
     pub(super) apply_east_asian: bool,
     pub(super) json_passthrough: bool,
     pub(super) input_digest: Option<&'r mut Option<Sha256Digest>>,
@@ -79,7 +79,7 @@ pub(super) fn read_document(
         reader_options,
         setup,
         clipped_page,
-        stdin_bytes,
+        preloaded,
         apply_east_asian,
         json_passthrough,
         input_digest,
@@ -118,7 +118,7 @@ pub(super) fn read_document(
         }
         parsed
     } else if let Some(pc) = active_cache.filter(|_| {
-        stdin_bytes.is_none()
+        preloaded.is_none()
             && reader.is_builtin()
             && !needs_source_layout
             && !inputs.iter().any(|p| is_http_url(p))
@@ -142,7 +142,10 @@ pub(super) fn read_document(
             context,
         )?
     } else {
-        let raw = read_inputs(inputs, stdin_bytes, context)?;
+        let raw = match preloaded {
+            Some(input) => vec![input],
+            None => read_inputs(inputs, context)?,
+        };
         if let Some(slot) = input_digest {
             let mut hasher = weavon::shared::Sha256Hasher::new();
             for item in &raw {
