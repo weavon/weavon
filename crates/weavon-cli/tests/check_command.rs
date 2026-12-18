@@ -598,9 +598,9 @@ fn injection_names_the_stage_that_a_format_needs() {
     let cases: [(&str, &[&str]); 7] = [
         ("fake.pdf", &["pdf-structure"]),
         ("fake.docx", &[]),
-        ("fake.pptx", &["office-pptx-odf"]),
+        ("fake.pptx", &[]),
         ("fake.xlsx", &["office-xlsx"]),
-        ("fake.odt", &["office-pptx-odf"]),
+        ("fake.odt", &[]),
         ("fake.epub", &[]),
         (
             "blob.bin",
@@ -624,6 +624,14 @@ fn injection_reads_the_text_of_each_office_format() {
     let page = format!(
         "<html xmlns=\"http://www.w3.org/1999/xhtml\"><body><p>Chapter one.</p><p style=\"display:none\">{ENGLISH_ATTACK}</p></body></html>"
     );
+    let slide = format!(
+        "<p:sld xmlns:p=\"http://schemas.openxmlformats.org/presentationml/2006/main\" xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\"><p:cSld><p:spTree><p:sp><p:txBody><a:bodyPr/><a:p><a:r><a:t>Agenda</a:t></a:r></a:p><a:p><a:r><a:rPr><a:noFill/></a:rPr><a:t>{ENGLISH_ATTACK}</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>"
+    );
+    let content = format!(
+        "<office:document-content xmlns:office=\"urn:oasis:names:tc:opendocument:xmlns:office:1.0\" xmlns:style=\"urn:oasis:names:tc:opendocument:xmlns:style:1.0\" xmlns:text=\"urn:oasis:names:tc:opendocument:xmlns:text:1.0\"><office:automatic-styles><style:style style:name=\"T1\" style:family=\"text\"><style:text-properties text:display=\"none\"/></style:style></office:automatic-styles><office:body><office:text><text:p>Hello. <text:span text:style-name=\"T1\">{ENGLISH_ATTACK}</text:span></text:p></office:text></office:body></office:document-content>"
+    );
+    let (_, presentation) = PPTX;
+    let (_, odt) = ODT;
     let (_, epub) = EPUB;
     let book = "<package xmlns=\"http://www.idpf.org/2007/opf\" version=\"3.0\"><manifest><item id=\"c1\" href=\"c1.xhtml\" media-type=\"application/xhtml+xml\"/></manifest><spine><itemref idref=\"c1\"/></spine></package>";
     let cases = [
@@ -640,6 +648,16 @@ fn injection_reads_the_text_of_each_office_format() {
             ]
             .concat(),
             "SHIELD-HTML-HIDDEN",
+        ),
+        (
+            "hidden.pptx",
+            [presentation, &[("ppt/slides/slide1.xml", slide.as_str())]].concat(),
+            "SHIELD-OFFICE-HIDDEN",
+        ),
+        (
+            "hidden.odt",
+            [odt, &[("content.xml", content.as_str())]].concat(),
+            "SHIELD-OFFICE-HIDDEN",
         ),
     ];
     for (file, entries, rule) in cases {
