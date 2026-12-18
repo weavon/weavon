@@ -331,7 +331,18 @@ fn native_help_leads_with_the_quick_start_and_compat_help_is_unchanged() {
     let quick = native.stdout.find("Quick start:").expect("a quick start");
     let commands = native.stdout.find("Commands:").expect("a command list");
     assert!(quick < commands);
-    assert!(native.stdout.lines().count() <= 46, "{}", native.stdout);
+    let edit_lines = native
+        .stdout
+        .lines()
+        .filter(|line| line.starts_with("    edit "))
+        .count();
+    assert_eq!(edit_lines, usize::from(cfg!(feature = "office-edit")));
+    let search_group_lines = if cfg!(feature = "index") { 4 } else { 0 };
+    assert!(
+        native.stdout.lines().count() <= 46 + search_group_lines + edit_lines,
+        "{}",
+        native.stdout
+    );
     let native_stdout = native.stdout.replace("\r\n", "\n");
     for line in [
         "  weavon notes.md -s -o notes.html",

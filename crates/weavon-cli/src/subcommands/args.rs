@@ -3,7 +3,10 @@
 //! An option is `--name`, `--name=VALUE`, `--name VALUE`, `-x`, `-xVALUE`
 //! or `-x VALUE`. `--` ends the options, and `-` is standard input.
 
-use weavon::{Error, Result, did_you_mean};
+use crate::CliResult;
+use weavon::ast::slicing::SliceExt as _;
+use weavon::shared::IntoText;
+use weavon::{Error, did_you_mean};
 
 /// One argument.
 pub(super) enum Arg {
@@ -52,7 +55,7 @@ impl<'a> Args<'a> {
                 None => Arg::Option(arg.clone(), None),
             });
         }
-        let mut chars = arg[1..].chars();
+        let mut chars = arg.at(1..).chars();
         let short = chars.next().map(String::from).unwrap_or_default();
         let tail = chars.as_str();
         Some(Arg::Option(
@@ -63,7 +66,7 @@ impl<'a> Args<'a> {
 
     /// Returns the value of an option: the inline value, else the next
     /// argument.
-    pub(super) fn value(&mut self, name: &str, inline: Option<String>) -> Result<String> {
+    pub(super) fn value(&mut self, name: &str, inline: Option<String>) -> CliResult<String> {
         match inline {
             Some(value) => Ok(value),
             None => self.rest.next().cloned().ok_or_else(|| {
@@ -71,29 +74,34 @@ impl<'a> Args<'a> {
                     "weavon {}: option `{name}' requires an argument",
                     self.command
                 ))
+                .into()
             }),
         }
     }
 
     /// Returns the value of an option as a whole number.
-    pub(super) fn number(&mut self, name: &str, inline: Option<String>) -> Result<usize> {
+    pub(super) fn number(&mut self, name: &str, inline: Option<String>) -> CliResult<usize> {
         let value = self.value(name, inline)?;
-        value.parse().map_err(|_| {
-            crate::opt_err_fmt(format_args!(
-                "weavon {}: option `{name}' needs a whole number, not '{value}'",
-                self.command
-            ))
-        })
+        value
+            .parse()
+            .map_err(|_| {
+                crate::opt_err_fmt(format_args!(
+                    "weavon {}: option `{name}' needs a whole number, not '{value}'",
+                    self.command
+                ))
+            })
+            .map_err(Into::into)
     }
 
     /// Checks that a flag has no value.
-    pub(super) fn flag(&self, name: &str, inline: Option<String>) -> Result<()> {
+    pub(super) fn flag(&self, name: &str, inline: Option<String>) -> CliResult<()> {
         match inline {
             None => Ok(()),
             Some(_) => Err(crate::opt_err_fmt(format_args!(
                 "weavon {}: option `{name}' doesn't allow an argument",
                 self.command
-            ))),
+            ))
+            .into()),
         }
     }
 
@@ -107,11 +115,12 @@ impl<'a> Args<'a> {
         {
             message.push_str(&weavon_data::concat3("\nDid you mean '--", near, "'?"));
         }
-        message.push_str(&format!(
-            "\nTry weavon {} --help for more information.",
-            self.command
+        message.push_str(&weavon::ast::join_text!(
+            "\nTry weavon ",
+            self.command,
+            " --help for more information."
         ));
-        Error::Option(message.into())
+        Error::Option(message.into_text())
     }
 
     /// Returns the error for an extra input.

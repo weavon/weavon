@@ -1,12 +1,16 @@
 //! Tables: simple, pipe, multiline and grid tables, and the HTML form.
 
+use weavon_ast::slicing::EditExt as _;
+use weavon_ast::slicing::SliceExt as _;
+use weavon_core::shared::{IntoText, text_from};
 mod grid;
 
 use grid::grid_span_lines;
 use weavon_ast::SortCold as _;
 
+use crate::Result;
 use weavon_ast::{Alignment, Attr, Block, Cell, ColWidth, Inline, Row, Table, Text};
-use weavon_core::{Extension, LogMessage, Result};
+use weavon_core::{Extension, LogMessage};
 use weavon_layout::{
     Doc, blankline, cblock, chomp, cr, empty, lblock, literal, nest, nowrap, rblock, real_length,
     vfill,
@@ -68,7 +72,7 @@ fn grid(table: &Table) -> Grid<'_> {
     let head = if head_rows.is_empty() {
         None
     } else {
-        Some(head_rows.remove(0))
+        Some(head_rows.remove_at(0))
     };
     Grid {
         aligns,
@@ -127,7 +131,7 @@ fn layout(table: &Table, columns: usize) -> Layout<'_> {
             let r = start + offset;
             let mut c = 0;
             for cell in &row.cells {
-                while out.owner[r].get(c).is_some_and(Option::is_some) {
+                while out.owner.at(r).get(c).is_some_and(Option::is_some) {
                     c += 1;
                 }
                 if c >= columns {
@@ -135,7 +139,7 @@ fn layout(table: &Table, columns: usize) -> Layout<'_> {
                 }
                 let limit = if c < *row_head { *row_head } else { columns };
                 let wanted = usize::try_from(cell.col_span).unwrap_or(1).max(1);
-                let cols = out.owner[r][c..limit]
+                let cols = out.owner.at(r)[c..limit]
                     .iter()
                     .take(wanted)
                     .take_while(|o| o.is_none())
@@ -143,8 +147,8 @@ fn layout(table: &Table, columns: usize) -> Layout<'_> {
                 let span_rows = usize::try_from(cell.row_span).unwrap_or(1).max(1);
                 let span_rows = span_rows.min(rows.len() - offset);
                 let index = out.cells.len();
-                for line in &mut out.owner[r..r + span_rows] {
-                    for slot in &mut line[c..c + cols] {
+                for line in out.owner.at_mut(r..r + span_rows) {
+                    for slot in line.at_mut(c..c + cols) {
                         slot.get_or_insert(index);
                     }
                 }
@@ -178,7 +182,7 @@ impl<'t> Layout<'t> {
             .map(|(r, line)| {
                 line.iter()
                     .enumerate()
-                    .map(|(c, slot)| match slot.map(|i| &self.cells[i]) {
+                    .map(|(c, slot)| match slot.map(|i| self.cells.at(i)) {
                         Some(p) if p.row == r && p.col == c => p.cell,
                         _ => blank,
                     })
@@ -203,8 +207,8 @@ impl<'t> Layout<'t> {
 
     /// Returns `true` when two positions belong to one cell.
     fn same(&self, row: usize, a: usize, b: usize) -> bool {
-        let line = &self.owner[row];
-        line[a].is_some() && line[a] == line[b]
+        let line = self.owner.at(row);
+        line.at(a).is_some() && line.copy_at(a) == line.copy_at(b)
     }
 }
 
@@ -263,8 +267,8 @@ pub fn render_grid_table<'t>(
     header_rule: bool,
     max_table_cells: usize,
     output_limit: usize,
-    mut render_cell: impl FnMut(&'t Cell) -> Result<Doc>,
-) -> Result<Text> {
+    mut render_cell: impl FnMut(&'t Cell) -> weavon_core::Result<Doc>,
+) -> weavon_core::Result<Text> {
     let column_count = table.col_specs.len();
     if column_count == 0 {
         return Ok(Text::default());
@@ -293,7 +297,8 @@ pub fn render_grid_table<'t>(
         header_rule,
         output_limit,
     )
-    .map(|lines| lines.join("\n").into())
+    .map(|lines| lines.join("\n").into_text())
+    .map_err(Into::into)
 }
 
 /// The plain-text table forms.
@@ -431,7 +436,7 @@ impl W<'_> {
                 .sum::<usize>()
             + table.foot.rows.len();
         if rows.saturating_mul(columns) > self.max_table_cells {
-            return Err(crate::table_size_error());
+            return Err(crate::table_size_error().into());
         }
         let placed = layout(table, columns);
         let many_heads = table.head.rows.len() > 1;
@@ -607,7 +612,7 @@ impl W<'_> {
     fn table_placeholder(&mut self, block: &Block, caption_doc: Doc) -> Doc {
         let depth = self.max_depth.saturating_sub(self.depth);
         let message = if crate::deeper_than(std::slice::from_ref(block), depth) {
-            "...".into()
+            "...".into_text()
         } else {
             weavon_native::show_block(block, depth)
         };
@@ -907,7 +912,7 @@ impl W<'_> {
         };
         let make_row = |cells: &[Doc]| -> Text {
             if columns == 0 {
-                return Text::from("||");
+                return text_from("||");
             }
             let mut row = literal("|");
             for index in 0..columns {
@@ -929,18 +934,18 @@ impl W<'_> {
                 }
                 row += literal("|");
             }
-            row.render(None).into()
+            row.render(None).into_text()
         };
         let mut sep = if columns == 0 {
-            Text::from("||")
+            text_from("||")
         } else {
-            Text::from("|")
+            text_from("|")
         };
         for (index, width) in sep_widths.iter().enumerate() {
             let cell = match align_of(index) {
-                Alignment::AlignLeft => format!(":{}", "-".repeat(width + 1)),
-                Alignment::AlignRight => format!("{}:", "-".repeat(width + 1)),
-                Alignment::AlignCenter => format!(":{}:", "-".repeat(*width)),
+                Alignment::AlignLeft => weavon_ast::join_text!(":", "-".repeat(width + 1)),
+                Alignment::AlignRight => weavon_ast::join_text!("-".repeat(width + 1), ":"),
+                Alignment::AlignCenter => weavon_ast::join_text!(":", "-".repeat(*width), ":"),
                 Alignment::AlignDefault => "-".repeat(width + 2),
             };
             sep.push_str(&cell);
@@ -965,7 +970,7 @@ fn pad_text(align: Alignment, width: usize, text: &str) -> Text {
             format!("{}{text}{}", " ".repeat(left), " ".repeat(gap - left)).into()
         }
         Alignment::AlignLeft | Alignment::AlignDefault => {
-            format!("{text}{}", " ".repeat(gap)).into()
+            format!("{text}{}", " ".repeat(gap)).into_text()
         }
     }
 }

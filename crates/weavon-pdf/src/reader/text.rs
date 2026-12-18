@@ -1,7 +1,10 @@
 //! Text helpers: PDF text strings, the joining of text runs into inlines
 //! and the inline clean-up.
 
+use weavon_ast::slicing::EditExt as _;
+use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Attr, Inline};
+use weavon_core::shared::IntoText;
 
 use super::content::TextRun;
 use super::encoding::pdf_doc;
@@ -12,7 +15,7 @@ pub(crate) fn text_string(bytes: &[u8]) -> String {
     if let Some(rest) = bytes.strip_prefix(&[0xFE, 0xFF]) {
         let units = rest
             .chunks(2)
-            .map(|pair| u16::from_be_bytes([pair[0], *pair.get(1).unwrap_or(&0)]));
+            .map(|pair| u16::from_be_bytes([pair.copy_at(0), *pair.get(1).unwrap_or(&0)]));
         return char::decode_utf16(units)
             .map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER))
             .collect();
@@ -155,7 +158,8 @@ fn should_preserve_compound_hyphen(first: &str, second: &str) -> bool {
     if stem_lower == "anti" && next_word.starts_with('i') {
         return true;
     }
-    if stem_lower == "user" && !matches!(next_word.as_str(), "name" | "names" | "land") {
+    if stem_lower == "user" && !weavon_ast::is_name!(next_word.as_str(), "name" | "names" | "land")
+    {
         return true;
     }
     crate::cold_tables::text(crate::cold_tables::COMPOUND_PREFIXES)
@@ -303,7 +307,7 @@ fn styled(out: &mut Vec<Inline>, style: Style, text: &str) {
         out.push(Inline::Space);
     }
     if style.monospace {
-        let code = Inline::code(Attr::default(), core.into());
+        let code = Inline::code(Attr::default(), core.into_text());
         if style.superscript {
             out.push(Inline::Superscript(vec![code]));
         } else {
@@ -350,7 +354,7 @@ pub(crate) fn clean(inlines: Vec<Inline>) -> Vec<Inline> {
         out.pop();
     }
     if matches!(out.first(), Some(Inline::Space)) {
-        out.remove(0);
+        out.remove_at(0);
     }
     out
 }

@@ -1,4 +1,6 @@
 use super::*;
+use weavon_ast::slicing::EditExt as _;
+use weavon_core::shared::{IntoText, text_from};
 
 /// The commands that define macros for `latex_macros`.
 const DEFINITIONS: &[&str] = &[
@@ -131,7 +133,7 @@ pub(in super::super) fn raw_tex_commands(
     crate::step(parsed.len());
     let (end, raw_len) = crate::raw_tex::block_commands(&parsed)?;
     // The raw TeX is a part of the text; it keeps the line breaks.
-    let raw = Text::new(joined.get(..raw_len)?);
+    let raw = text_from(joined.get(..raw_len)?);
     let before = joined.get(..end)?;
     let line = before.matches('\n').count();
     let col = end - before.rfind('\n').map_or(0, |k| k + 1);
@@ -304,7 +306,7 @@ fn arguments_after(line: &str) -> Arguments {
     let definer_start = definer.trim_end_matches(char::is_alphabetic);
     let definer_name = definer.get(definer_start.len()..).unwrap_or("");
     if definer_start.ends_with('\\')
-        && !matches!(definer_name, "def" | "gdef" | "edef" | "xdef" | "let")
+        && !weavon_ast::is_name!(definer_name, "def" | "gdef" | "edef" | "xdef" | "let")
         && DEFINITIONS.iter().any(|d| d.get(1..) == Some(definer_name))
     {
         Arguments::AfterLineBreak
@@ -454,16 +456,16 @@ impl Cold<'_> {
             return Ok(Some(used));
         }
         while out.len() == start + 1 {
-            let Some(more) = self.raw_tex_unit(&lines[used..], out)? else {
+            let Some(more) = self.raw_tex_unit(lines.at(used..), out)? else {
                 break;
             };
             used += more;
-            let [Block::RawBlock(first), Block::RawBlock(second), ..] = &mut out[start..] else {
+            let [Block::RawBlock(first), Block::RawBlock(second), ..] = out.at_mut(start..) else {
                 break;
             };
             first.1.push('\n');
             first.1.push_str(&second.1);
-            out.remove(start + 1);
+            out.remove_at(start + 1);
         }
         Ok(Some(used))
     }
@@ -539,9 +541,9 @@ impl Cold<'_> {
         };
         let line_text = |k: usize| lines.get(k).map_or("", Ln::t);
         let raw = if j == 0 {
-            Text::new(first.t().get(open..close_at).unwrap_or(""))
+            text_from(first.t().get(open..close_at).unwrap_or(""))
         } else {
-            let mut raw = Text::new(first.t().get(open..).unwrap_or(""));
+            let mut raw = text_from(first.t().get(open..).unwrap_or(""));
             for k in 1..j {
                 crate::step(1);
                 raw.push('\n');
@@ -569,7 +571,7 @@ impl Cold<'_> {
         let macros = block && self.ext(Extension::LatexMacros);
         let texts = &mut self.cold_state_mut().graphicspath_texts;
         if raw.contains("graphicspath") || (macros && !texts.is_empty()) {
-            texts.push(raw.into());
+            texts.push(raw.into_text());
         }
     }
 
@@ -588,7 +590,7 @@ impl Cold<'_> {
     /// Expands the macros of the raw TeX read so far.
     pub(crate) fn expand_math(&mut self, math: &str) -> Text {
         if !self.ext(Extension::LatexMacros) {
-            return Text::new(math);
+            return text_from(math);
         }
         self.cold_state_mut().macros.expand_math(math)
     }
@@ -598,7 +600,7 @@ impl Cold<'_> {
         if self.ext(Extension::LatexMacros) {
             self.cold_state_mut().macros.expand_inline(text)
         } else {
-            text.into()
+            text.into_text()
         }
     }
 

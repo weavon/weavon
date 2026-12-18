@@ -1,4 +1,5 @@
 use super::*;
+use weavon_core::shared::{IntoText, text_from};
 
 impl<'a, 'c> Cold<'_, 'a, 'c> {
     pub(super) fn reference_command(
@@ -12,7 +13,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 let url = self.argument_text()?;
                 let url = unescape(&self.expand_text(url)?, URL_ESCAPES);
                 out.push(Inline::link(
-                    Attr::new("", vec!["uri".into()], vec![]),
+                    Attr::new("", vec!["uri".into_text()], vec![]),
                     vec![Inline::Str(url.clone())],
                     Target::new(url, ""),
                 ));
@@ -25,7 +26,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 let target = if name == "hyperref" {
                     if let Some(label) = self.bracket_tokens() {
                         self.require_link_text()?;
-                        format!("#{}", self.tokens_text(&label))
+                        weavon_ast::join_text!("#", self.tokens_text(&label))
                     } else {
                         let url = self.argument_text()?;
                         self.as_ref().require_group_arg(true, true)?;
@@ -39,7 +40,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                     let label = self.argument_text()?;
                     if name == "hyperlink" {
                         self.require_text_argument()?;
-                        format!("#{label}")
+                        weavon_ast::join_text!("#", label)
                     } else {
                         self.require_link_text()?;
                         label.into_string()
@@ -76,7 +77,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                     self.section_numbers.push((label.clone(), num));
                 }
                 out.push(Inline::span(
-                    Attr::new(label.clone(), vec![], vec![("label".into(), label)]),
+                    Attr::new(label.clone(), vec![], vec![("label".into_text(), label)]),
                     vec![],
                 ));
             }
@@ -104,8 +105,8 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                         "",
                         vec![],
                         vec![
-                            ("reference-type".into(), Text::new(kind)),
-                            ("reference".into(), label),
+                            ("reference-type".into_text(), text_from(kind)),
+                            ("reference".into_text(), label),
                         ],
                     ),
                     vec![Inline::Str(display)],
@@ -141,13 +142,13 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                     }
                 }
                 let mut attr = Attr::default();
-                let mut alt = Text::from("image");
+                let mut alt = text_from("image");
                 for (key, value) in options.iter().flat_map(|text| key_value_options(text)) {
-                    match key {
-                        "width" | "height" => attr
-                            .attributes
-                            .push((weavon_ast::Text::new(key), dimension(value))),
-                        "alt" => alt = weavon_ast::Text::new(value),
+                    weavon_ast::match_name! { key,
+                        "width" | "height" => {
+                            attr.attributes.push((text_from(key), dimension(value)))
+                        },
+                        "alt" => alt = text_from(value),
                         _ => {}
                     }
                 }
@@ -199,7 +200,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         style.push_str(property);
         style.push_str(": ");
         style.push_str(&value);
-        Ok(Attr::new("", vec![], vec![("style".into(), style)]))
+        Ok(Attr::new("", vec![], vec![("style".into_text(), style)]))
     }
 
     /// A citation command. With `star_not_in_raw`, a star is not part of
@@ -312,7 +313,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             global_suffix.filter(|s| !s.is_empty()),
             citations.last_mut(),
         ) {
-            last.suffix.push(Inline::Str(",".into()));
+            last.suffix.push(Inline::Str(",".into_text()));
             last.suffix.push(Inline::Space);
             last.suffix.extend(suffix);
         }
@@ -323,7 +324,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         if name == "footcites" {
             out.push(Inline::Note(vec![Block::Para(vec![
                 cite,
-                Inline::Str(".".into()),
+                Inline::Str(".".into_text()),
             ])]));
         } else {
             out.push(cite);
@@ -431,7 +432,9 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 | Kind::Sup => {
                     if let Some(tok) = self.peek_raw() {
                         let shown = self.tok_first_text(tok);
-                        return Err(self.error_at(tok, &format!("unexpected {shown}")));
+                        return Err(
+                            self.error_at(tok, &weavon_ast::join_text!("unexpected ", shown))
+                        );
                     }
                 }
                 _ => {
@@ -551,7 +554,7 @@ pub(super) fn section_reference(attr: &Attr, numbers: &HashMap<Text, Text>) -> O
             .find(|(name, _)| name == key)
             .map(|(_, value)| value)
     };
-    if !matches!(
+    if !weavon_ast::is_name!(
         value("reference-type")?.as_str(),
         "ref" | "ref+label" | "ref+Label"
     ) {
@@ -572,10 +575,10 @@ pub(super) enum Star {
 }
 
 pub(super) fn citation_star(name: &str) -> Star {
-    match name {
+    weavon_ast::match_name! { name,
         "cite" | "Cite" | "parencite" | "Parencite" | "autocite" | "Autocite" => {
             Star::SuppressAuthor
-        }
+        },
         "textcite" | "Textcite" | "citeauthor" | "citeyear" => Star::NotInRaw,
         _ => Star::Kept,
     }
@@ -586,12 +589,12 @@ pub(super) fn citation_mode(name: &str) -> Option<CitationMode> {
     if !matches!(name.as_bytes().first(), Some(b'c' | b'C')) && !name.ends_with("cite") {
         return None;
     }
-    Some(match name {
+    Some(weavon_ast::match_name! { name,
         "cite" | "citep" | "citealp" | "parencite" | "autocite" | "Cite" | "Parencite"
         | "Autocite" => CitationMode::NormalCitation,
         "citet" | "citealt" | "textcite" | "Textcite" | "Citet" | "Citep" | "citeauthor" => {
             CitationMode::AuthorInText
-        }
+        },
         "citeyear" | "citeyearpar" => CitationMode::SuppressAuthor,
         _ => return None,
     })
@@ -603,7 +606,7 @@ pub(super) fn multi_citation_mode(name: &str) -> Option<CitationMode> {
     if !name.ends_with("cites") && name != "Cites" {
         return None;
     }
-    Some(match name {
+    Some(weavon_ast::match_name! { name,
         "cites" | "Cites" | "parencites" | "Parencites" | "autocites" | "Autocites"
         | "supercites" | "footcites" => CitationMode::NormalCitation,
         "textcites" | "Textcites" => CitationMode::AuthorInText,

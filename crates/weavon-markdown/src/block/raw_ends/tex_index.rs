@@ -1,4 +1,6 @@
 use super::*;
+use weavon_ast::slicing::SliceExt as _;
+use weavon_core::shared::text_from;
 
 /// A `\begin{name}` or an `\end{name}` in a line.
 #[derive(Clone, Debug)]
@@ -150,7 +152,7 @@ impl TexIndex {
                 match item {
                     TexItem::Comment(k) => comments.entry(j).or_default().push(off + k),
                     TexItem::Mark { at, begin, name } => {
-                        let name = Text::new(name);
+                        let name = text_from(name);
                         by_name.entry(name.clone()).or_default().push(marks.len());
                         if !begin {
                             end_lines.entry(name.clone()).or_default().push(j);
@@ -167,10 +169,10 @@ impl TexIndex {
         }
         let mut next_blank = vec![lines.len(); lines.len() + 1];
         for (j, line) in lines.iter().enumerate().rev() {
-            next_blank[j] = if line.is_blank() {
+            *next_blank.at_mut(j) = if line.is_blank() {
                 j
             } else {
-                next_blank[j + 1]
+                next_blank.copy_at(j + 1)
             };
         }
         let group_mins = MinTree::new(group_sums.get(1..).unwrap_or(&[]));

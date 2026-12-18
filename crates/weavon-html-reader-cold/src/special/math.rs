@@ -1,4 +1,5 @@
 use super::*;
+use weavon_core::shared::text_from;
 
 /// The math delimiter kinds: `$`, `$$`, then `(` and `[` with one and with two
 /// backslashes.
@@ -47,14 +48,14 @@ pub(super) const MATH_ENVIRONMENTS: &[&str] = &[
 fn trim_math(body: &str) -> Text {
     let body = body.trim_start();
     let mut end = body.len();
-    while let Some(c) = body[..end].chars().next_back() {
-        let before = body[..end - c.len_utf8()].chars().next_back();
+    while let Some(c) = body.at(..end).chars().next_back() {
+        let before = body.at(..end - c.len_utf8()).chars().next_back();
         if !c.is_whitespace() || before == Some('\\') {
             break;
         }
         end -= c.len_utf8();
     }
-    Text::new(&body[..end])
+    text_from(body.at(..end))
 }
 
 impl Special {

@@ -1,11 +1,13 @@
 use super::*;
+use weavon_ast::slicing::SliceExt as _;
+use weavon_core::shared::{IntoText, text_from};
 
 impl<'a, 'c> Cold<'_, 'a, 'c> {
     pub(super) fn measurement(&mut self, name: &str, out: &mut Inlines) -> R<()> {
         let options = self
             .bracket_tokens()
             .map_or_else(Text::default, |tokens| self.tokens_text(&tokens));
-        let per_symbol = matches!(name, "si" | "unit" | "SIlist" | "qtylist")
+        let per_symbol = weavon_ast::is_name!(name, "si" | "unit" | "SIlist" | "qtylist")
             && key_value_options(&options)
                 .any(|(key, value)| key == "per-mode" && value == "symbol");
         if name == "ang" {
@@ -20,7 +22,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             return Ok(());
         }
         let mut values = Vec::new();
-        let count = match name {
+        let count = weavon_ast::match_name! { name,
             "si" | "unit" => 0,
             "SIrange" | "qtyrange" | "numrange" => 2,
             _ => 1,
@@ -192,7 +194,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         let tok_text = self.tok_first_text(tok);
         let unit = tok_text.trim_start_matches(|c: char| c.is_ascii_digit());
         !(!integer && unit == tok_text)
-            && matches!(
+            && weavon_ast::is_name!(
                 unit,
                 "pt" | "pc" | "in" | "bp" | "cm" | "mm" | "dd" | "cc" | "sp" | "em" | "ex" | "mu"
             )
@@ -235,7 +237,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         let tok_text = self.tok_first_text(tok);
         let unit = tok_text.trim_start_matches(|c: char| c.is_ascii_digit());
         if (!integer && unit == tok_text)
-            || !matches!(
+            || !weavon_ast::is_name!(
                 unit,
                 "pt" | "pc" | "in" | "bp" | "cm" | "mm" | "dd" | "cc" | "sp" | "em" | "ex" | "mu"
             )
@@ -281,7 +283,7 @@ fn append_measurement_factor(out: &mut Inlines, value: &str) {
     } else if exponent.is_some() && base.parse::<f64>().is_ok() {
         let normalized = base.replace('-', "−");
         if let Some(fraction) = normalized.strip_prefix("−.") {
-            out.push_str(&format!("−0.{fraction}"));
+            out.push_str(&weavon_ast::join_text!("−0.", fraction));
         } else {
             if normalized.starts_with('.') {
                 out.push_str("0");
@@ -308,8 +310,8 @@ fn append_measurement_factor(out: &mut Inlines, value: &str) {
 
 fn split_measurement_exponent(value: &str) -> (&str, Option<i64>) {
     if let Some(pos) = value.rfind(['e', 'E']) {
-        let before = value[..pos].trim_end();
-        let after = value[pos + 1..].trim();
+        let before = value.at(..pos).trim_end();
+        let after = value.at(pos + 1..).trim();
         if !before.is_empty()
             && !before.ends_with('\\')
             && let Ok(exp) = after.parse::<i64>()
@@ -331,9 +333,9 @@ fn format_uncertainty(value: u64, places: usize) -> String {
     if digits.len() > places {
         let split = digits.len() - places;
         let mut out = String::with_capacity(digits.len() + 1);
-        out.push_str(&digits[..split]);
+        out.push_str(digits.at(..split));
         out.push('.');
-        out.push_str(&digits[split..]);
+        out.push_str(digits.at(split..));
         let trimmed = out.trim_end_matches('0').trim_end_matches('.');
         return trimmed.to_owned();
     }
@@ -405,9 +407,9 @@ fn append_measurement_unit(
         }
         let per = next(&mut tokens, "per");
         let power = if next(&mut tokens, "square") {
-            Some("2".into())
+            Some("2".into_text())
         } else if next(&mut tokens, "cubic") {
-            Some("3".into())
+            Some("3".into_text())
         } else if next(&mut tokens, "raisetothe") {
             Some(unit_power(&mut tokens, input, pool))
         } else {
@@ -441,9 +443,9 @@ fn append_measurement_unit(
         }
         let power = power.or_else(|| {
             if next(&mut tokens, "squared") {
-                Some("2".into())
+                Some("2".into_text())
             } else if next(&mut tokens, "cubed") {
-                Some("3".into())
+                Some("3".into_text())
             } else if next(&mut tokens, "tothe") {
                 Some(unit_power(&mut tokens, input, pool))
             } else {
@@ -457,7 +459,7 @@ fn append_measurement_unit(
         }
         out.push_str(&unit);
         let inverse = per && !first && !per_symbol;
-        if let Some(power) = power.or_else(|| inverse.then(|| Text::new("1"))) {
+        if let Some(power) = power.or_else(|| inverse.then(|| text_from("1"))) {
             let mut value =
                 Text::with_capacity(power.len() + usize::from(inverse) * '−'.len_utf8());
             if inverse {
@@ -480,7 +482,7 @@ fn unit_power<'a>(
     if tokens.next_if(|tok| tok.kind() == Kind::Open).is_none() {
         return tokens
             .next()
-            .map_or_else(Text::default, |tok| Text::new(tok.text(input, pool)));
+            .map_or_else(Text::default, |tok| text_from(tok.text(input, pool)));
     }
     let mut depth = 1usize;
     let mut power = Text::default();
@@ -502,7 +504,7 @@ fn unit_power<'a>(
 
 fn unit_prefix(tok: &Tok, input: &str, pool: &TextPool) -> Option<&'static str> {
     let name = tok.word(input, pool)?;
-    Some(match name {
+    Some(weavon_ast::match_name! { name,
         "yocto" => "y",
         "zepto" => "z",
         "atto" => "a",
@@ -527,7 +529,7 @@ fn unit_prefix(tok: &Tok, input: &str, pool: &TextPool) -> Option<&'static str> 
 }
 
 fn unit_symbol(name: &str) -> &'static str {
-    match name {
+    weavon_ast::match_name! { name,
         "metre" | "meter" | "m" => "m",
         "ms" => "ms",
         "gram" => "g",

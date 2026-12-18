@@ -1,4 +1,5 @@
 use super::*;
+use weavon_core::shared::{IntoText, text_from};
 
 /// Splits the text of a bracketed citation at each `;` that does not end an
 /// HTML character reference.
@@ -15,7 +16,7 @@ pub fn split_citations(label: &str) -> Vec<&str> {
             !name.is_empty()
                 && name.len() <= 32
                 && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '#')
-                && entity_at(&format!("&{name};")).is_some()
+                && entity_at(&weavon_ast::join_text!("&", name, ";")).is_some()
         });
         if !is_entity {
             parts.push(before);
@@ -35,7 +36,7 @@ pub fn cite_key(s: &str) -> Option<(Text, usize)> {
         if key.is_empty() || key.contains(char::is_whitespace) {
             return None;
         }
-        return Some((Text::new(key), close + 3));
+        return Some((text_from(key), close + 3));
     }
     let bytes = rest.as_bytes();
     let &b0 = bytes.first()?;
@@ -88,7 +89,7 @@ pub fn cite_key(s: &str) -> Option<(Text, usize)> {
                 break;
             }
         }
-        return Some((rest.get(..len)?.into(), len + 1));
+        return Some((rest.get(..len)?.into_text(), len + 1));
     }
     cite_key_unicode(rest)
 }
@@ -116,7 +117,7 @@ fn cite_key_unicode(rest: &str) -> Option<(Text, usize)> {
             break;
         }
     }
-    Some((rest.get(..len)?.into(), len + 1))
+    Some((rest.get(..len)?.into_text(), len + 1))
 }
 
 /// Tells whether `text` has a `[` that no later `]` closes, outside escapes.
@@ -183,7 +184,7 @@ impl Inl<'_, '_> {
             for text in [prefix_str, suffix_text] {
                 if text.contains(['*', '_']) {
                     let number = self.p.note_number;
-                    let _ = self.sub(&format!("{text}]"), false);
+                    let _ = self.sub(&weavon_ast::join_text!(text, "]"), false);
                     self.p.note_number = number;
                 }
             }
@@ -242,7 +243,7 @@ impl Inl<'_, '_> {
             for text in [prefix_str, suffix_text] {
                 if text.contains(['*', '_']) {
                     let number = self.p.note_number;
-                    let _ = self.sub(&format!("{text}]"), false);
+                    let _ = self.sub(&weavon_ast::join_text!(text, "]"), false);
                     self.p.note_number = number;
                 }
             }
@@ -278,7 +279,7 @@ impl Inl<'_, '_> {
         }
         let mut out = self.sub(t, false);
         if t.starts_with([' ', '\n']) && !matches!(out.first(), Some(Inline::Space)) {
-            out.insert(0, Inline::Space);
+            out.insert_at(0, Inline::Space);
         }
         out
     }

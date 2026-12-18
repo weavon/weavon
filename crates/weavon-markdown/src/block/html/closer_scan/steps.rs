@@ -1,4 +1,6 @@
 use super::*;
+use weavon_ast::slicing::EditExt as _;
+use weavon_core::shared::text_from;
 
 impl<'a> CloserScan<'a> {
     #[inline(always)]
@@ -204,7 +206,7 @@ impl<'a> CloserScan<'a> {
                 let res = cdata_end(line.lines, from, enclosing);
                 st.cdata = Some(CdataSearch {
                     from,
-                    enclosing: Text::new(enclosing),
+                    enclosing: text_from(enclosing),
                     answer: res,
                 });
                 res
@@ -310,7 +312,7 @@ impl<'a> CloserScan<'a> {
                 text.push_str(l.t());
             }
             let cut = text.len() - line.lines.get(body.0).map_or(0, |l| l.t().len()) + body.1;
-            text.truncate(cut);
+            text.truncate_at(cut);
             crate::step(text.len());
             std::borrow::Cow::Owned(text)
         } else {

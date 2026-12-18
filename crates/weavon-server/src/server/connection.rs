@@ -3,6 +3,7 @@ use std::net::{Shutdown, TcpStream};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::Ordering;
 use std::time::Instant;
+use weavon_ast::slicing::SliceExt as _;
 
 use weavon_core::CancelToken;
 
@@ -255,7 +256,11 @@ fn serve_request<'a>(
     let mut request = match reader.head(shared.allow_inline_lua) {
         Ok(request) => request,
         Err(error) => {
-            if let Some(status) = error.status(native) {
+            let status = match error {
+                ReadError::NullTarget if shared.ui.is_some() => Some(404),
+                _ => error.status(native),
+            };
+            if let Some(status) = status {
                 respond(status);
                 let response = if error == ReadError::LuaHeaderLimit {
                     v1::lua_header_too_large()
@@ -301,6 +306,13 @@ fn serve_request<'a>(
             || shared.ready(),
             shared.cors(&request),
         )
+        .or_else(|| {
+            shared.ui.as_ref()?.route(
+                &request,
+                shared.limits.max_response_bytes,
+                shared.cors(&request),
+            )
+        })
     {
         respond(response.status);
         return send_reply(
@@ -497,7 +509,7 @@ fn drain_unread_body(mut stream: &TcpStream) {
             break;
         }
         let chunk = bytes_left.min(buffer.len());
-        match stream.read(&mut buffer[..chunk]) {
+        match stream.read(buffer.at_mut(..chunk)) {
             Ok(0) | Err(_) => break,
             Ok(bytes) => bytes_left -= bytes,
         }

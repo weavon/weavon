@@ -1,4 +1,6 @@
 use super::*;
+use weavon_ast::slicing::EditExt as _;
+use weavon_core::shared::{IntoText, text_from};
 
 impl<'a> Parser<'a> {
     /// Reads blocks to the end of the input.
@@ -80,7 +82,7 @@ impl<'a> Parser<'a> {
                 "footnote" | "rearnote" => Some(Self::epub_note),
                 "footnotes" | "rearnotes" => Some(Self::epub_notes_division),
                 "toc" => Some(Self::epub_contents),
-                _ if matches!(name, "section" | "aside" | "nav" | "article")
+                _ if weavon_ast::is_name!(name, "section" | "aside" | "nav" | "article")
                     && kinds.contains("chapter") =>
                 {
                     Some(Self::epub_chapter)
@@ -228,7 +230,7 @@ impl<'a> Parser<'a> {
         raw.push_str("</iframe>");
         let position = self.position(end.min(self.tokens.tokens.len() - 1));
         self.logs
-            .push((start, LogMessage::SkippedContent(Text::new(&raw), position)));
+            .push((start, LogMessage::SkippedContent(text_from(&raw), position)));
         self.pos = (end + 1).min(self.tokens.tokens.len());
     }
 
@@ -381,9 +383,10 @@ impl<'a> Parser<'a> {
             return self.endnotes(name, attr, out);
         }
         match name {
-            "section" | "header" | "aside" => attr.classes.insert(0, weavon_ast::Text::new(name)),
+            "section" | "header" | "aside" => attr.classes.insert(0, text_from(name)),
             "main" if attr.get("role").is_none() => {
-                attr.attributes.insert(0, ("role".into(), "main".into()));
+                attr.attributes
+                    .insert_at(0, ("role".into_text(), "main".into_text()));
             }
             _ => {}
         }
@@ -405,7 +408,7 @@ impl<'a> Parser<'a> {
         let Some(CompactTokenView::Open(name, attr_range)) = self.peek() else {
             return Err(Stop::Fail);
         };
-        let id = Text::new(attribute(&self.clean_attrs(attr_range), "id").unwrap_or_default());
+        let id = text_from(attribute(&self.clean_attrs(attr_range), "id").unwrap_or_default());
         let first = self.heading_ends.len();
         let refs_before = self.note_refs;
         let content = self.blocks_in(name)?;
@@ -509,7 +512,7 @@ impl<'a> Parser<'a> {
                 let headings = parser.heading_ends.len();
                 match token {
                     CompactTokenView::Open("li", attr_range) => {
-                        let id = Text::new(
+                        let id = text_from(
                             attribute(&parser.clean_attrs(attr_range), "id").unwrap_or_default(),
                         );
                         let refs_before = parser.note_refs;
@@ -591,9 +594,8 @@ impl<'a> Parser<'a> {
             .get(key)
             .and_then(|index| self.meta.get_mut(*index));
         let Some(entry) = known else {
-            self.meta_index
-                .insert(weavon_ast::Text::new(key), self.meta.len());
-            self.meta.push((weavon_ast::Text::new(key), value));
+            self.meta_index.insert(text_from(key), self.meta.len());
+            self.meta.push((text_from(key), value));
             return;
         };
         if replace {
@@ -654,7 +656,7 @@ impl<'a> Parser<'a> {
                                     // The close tag of a block: the title has no value.
                                     Some(CompactTokenView::Close(name))
                                         if is_block_name(name)
-                                            && !matches!(
+                                            && !weavon_ast::is_name!(
                                                 name,
                                                 "title" | "script" | "style" | "?xml"
                                             ) =>

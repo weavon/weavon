@@ -1,4 +1,6 @@
 use super::*;
+use weavon_ast::slicing::SliceExt as _;
+use weavon_core::shared::text_from;
 
 #[inline(always)]
 fn next_accepted(
@@ -77,7 +79,7 @@ impl<'s> Inl<'_, 's> {
         if from >= limit {
             return None;
         }
-        let region = &bytes[from..limit];
+        let region = bytes.at(from..limit);
         let found = match kind {
             Find::Char(c) if c.is_ascii() => {
                 let target = c as u8;
@@ -231,7 +233,7 @@ impl<'s> Inl<'_, 's> {
         tables
             .borrow_mut()
             .patterns
-            .insert(Text::new(pat), (from, result));
+            .insert(text_from(pat), (from, result));
         result
     }
 }

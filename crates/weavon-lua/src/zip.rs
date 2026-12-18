@@ -1,6 +1,7 @@
 //! ZIP archive operations for Lua.
 
 use std::path::{Component, Path};
+use weavon_core::shared::text_from;
 
 use mlua::{AnyUserData, Lua, Table, UserData, UserDataFields, Value};
 use weavon_archive::{
@@ -312,9 +313,9 @@ struct FileEntry {
 fn read_file(context: &mut Context, source: &str, location: &str) -> Peek<FileEntry> {
     let kind = context.host().path_kind(source, false).map_err(thrown)?;
     if kind == PathKind::Missing {
-        return Err(thrown(format!(
-            "{}: getSymbolicLinkStatus: does not exist (No such file or directory)",
-            source
+        return Err(thrown(weavon_ast::join_text!(
+            source,
+            ": getSymbolicLinkStatus: does not exist (No such file or directory)"
         )));
     }
     let directory = kind == PathKind::Directory;
@@ -335,7 +336,7 @@ fn read_file(context: &mut Context, source: &str, location: &str) -> Peek<FileEn
         .join("/");
     let is_abs = source.starts_with('/') || Path::new(source).is_absolute();
     if !location.is_empty() && !is_abs {
-        path = format!("{}/{}", location.trim_end_matches('/'), path);
+        path = weavon_ast::join_text!(location.trim_end_matches('/'), "/", path);
     }
     if directory && !path.ends_with('/') {
         path.push('/');
@@ -410,11 +411,11 @@ fn read_paths(host: &Host, call: &Call) -> Peek<Value> {
                         "/"
                     };
                     let joined = if path == "/" || path == "\\" {
-                        format!("{path}{child}")
+                        weavon_ast::join_text!(path, child)
                     } else {
                         format!("{}{sep}{child}", path.trim_end_matches(['/', '\\']))
                     };
-                    weavon_ast::Text::new(&joined)
+                    text_from(&joined)
                 }));
             }
             files.push(file);

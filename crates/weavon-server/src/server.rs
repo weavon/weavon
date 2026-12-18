@@ -6,6 +6,8 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
+use weavon_ast::slicing::CopyExt as _;
+use weavon_ast::slicing::SliceExt as _;
 
 use weavon::memory::MemoryLimit;
 use weavon_core::{CancelToken, CompatMode, Error, Result};
@@ -175,6 +177,7 @@ struct Shared {
     limits: ServerLimits,
     compat: CompatMode,
     allow_inline_lua: bool,
+    ui: Option<routes::ui::Directory>,
     cors_allow_origins: Vec<String>,
     /// Set when the server listens on a loopback address.
     loopback: bool,
@@ -195,9 +198,15 @@ impl Shared {
         config: &ServerConfig,
         pool: Option<Arc<Pool>>,
         loopback: bool,
-    ) -> Self {
-        Self {
+    ) -> io::Result<Self> {
+        Ok(Self {
             limits,
+            ui: config
+                .ui
+                .as_deref()
+                .filter(|_| config.compat.is_native())
+                .map(routes::ui::Directory::open)
+                .transpose()?,
             compat: config.compat,
             allow_inline_lua: config.compat.is_native() && config.allow_inline_lua_filters,
             cors_allow_origins: config.cors_allow_origins.clone(),
@@ -208,7 +217,7 @@ impl Shared {
             active: AtomicUsize::new(0),
             keep_alive: AtomicUsize::new(0),
             pool,
-        }
+        })
     }
 
     fn cors(&self, request: &Request) -> Cors<'_> {
@@ -221,7 +230,10 @@ impl Shared {
         if !self.compat.is_native() {
             return None;
         }
-        crate::http::refusal(request, &self.cors_allow_origins, self.loopback)
+        match crate::http::refusal(request, &self.cors_allow_origins, self.loopback) {
+            Some(Refusal::Origin) if self.ui.is_some() && routes::ui::same_origin(request) => None,
+            refusal => refusal,
+        }
     }
 
     fn timeout_status(&self) -> u16 {
@@ -289,7 +301,7 @@ impl Service {
                 Some(Arc::new(pool))
             }
         };
-        let shared = Arc::new(Shared::new(limits, config, pool.clone(), loopback));
+        let shared = Arc::new(Shared::new(limits, config, pool.clone(), loopback)?);
         let is_native = config.compat.is_native();
         let timed_out = http::timeout_status(is_native);
         let (conversions, preparation) = match pool {
@@ -418,7 +430,9 @@ impl Service {
                     {
                         let mut initial = [0_u8; 32];
                         let initial_len = prefix.len().min(initial.len());
-                        initial[..initial_len].copy_from_slice(&prefix[..initial_len]);
+                        initial
+                            .at_mut(..initial_len)
+                            .copy_all(&prefix[..initial_len]);
                         let probe = HealthProbe {
                             connection,
                             initial,
@@ -503,7 +517,7 @@ impl Service {
                             Ok(n) => {
                                 self.dispatch_ready(
                                     Connection::new(stream, deadline, accepted),
-                                    &prefix[..n],
+                                    prefix.at(..n),
                                     connections,
                                 )?;
                             }
@@ -553,7 +567,7 @@ impl Service {
                             made_progress = true;
                             self.dispatch_ready(
                                 Connection::new(entry.stream, entry.deadline, entry.accepted),
-                                &prefix[..n],
+                                prefix.at(..n),
                                 connections,
                             )?;
                         }
@@ -634,7 +648,7 @@ fn probe_healthz_stream(stream: &TcpStream, initial: &[u8], stopping: &AtomicBoo
         match stream.peek(&mut buf) {
             Ok(0) => return false,
             Ok(n) => {
-                let slice = &buf[..n];
+                let slice = buf.at(..n);
                 if is_healthz_probe(slice) {
                     return true;
                 }
@@ -666,7 +680,7 @@ struct HealthProbe {
 }
 
 fn serve_health_probe(probe: HealthProbe, shared: &Shared) {
-    let initial = &probe.initial[..probe.initial_len];
+    let initial = probe.initial.at(..probe.initial_len);
     if probe_healthz_stream(&probe.connection.stream, initial, &shared.stopping) {
         serve_health_connection(probe.connection, shared);
     } else {
@@ -766,7 +780,7 @@ impl<T: Send + 'static> Workers<T> {
             let receiver = Arc::clone(&receiver);
             let run = Arc::clone(&run);
             let task = crate::spawn_boxed(
-                Some(format!("{}-{}", name, index)),
+                Some(weavon_ast::join_text!(name, "-", index)),
                 Some(stack_size),
                 Box::new(move || {
                     while let Some(job) = receive(&receiver) {
@@ -954,7 +968,8 @@ mod tests {
             &ServerConfig::default(),
             None,
             false,
-        );
+        )
+        .unwrap();
         let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
         client
@@ -985,7 +1000,8 @@ mod tests {
             &ServerConfig::default(),
             None,
             false,
-        );
+        )
+        .unwrap();
         let places: Vec<_> = (0..MAX_KEEP_ALIVE)
             .map(|_| shared.reserve_keep_alive())
             .collect();
@@ -1014,7 +1030,8 @@ mod tests {
             &ServerConfig::default(),
             None,
             false,
-        );
+        )
+        .unwrap();
         let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
         client
@@ -1082,7 +1099,8 @@ mod tests {
             &ServerConfig::default().with_compat(CompatMode::Native),
             None,
             false,
-        );
+        )
+        .unwrap();
         let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
         client

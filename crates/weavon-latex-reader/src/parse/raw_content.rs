@@ -1,4 +1,6 @@
 use super::*;
+use weavon_ast::slicing::SliceExt as _;
+use weavon_core::shared::{IntoText, text_from};
 
 impl<'a, 'c> Cold<'_, 'a, 'c> {
     pub(super) fn verbatim(&mut self, name: &str) -> Option<Block> {
@@ -17,7 +19,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         let body = trimmed.strip_prefix('\n').unwrap_or(body);
         let end = body.trim_end_matches([' ', '\t']);
         let body = end.strip_suffix('\n').unwrap_or(body);
-        Some(Block::code_block(attr, weavon_ast::Text::new(body)))
+        Some(Block::code_block(attr, text_from(body)))
     }
 
     /// Consumes an unknown command after its name was peeked: the name, a
@@ -99,7 +101,9 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         let (current, value) = self.flag_assignment(self.tok_word(self.peek_raw()?)?)?;
         self.take_raw(consumed);
         self.take_raw_while(consumed, |tok| tok.kind() == Kind::Space);
-        Some(Text::from(format!(r"\def\if{current}{{\if{value}}}")))
+        Some(weavon_core::shared::text_owned(format!(
+            r"\def\if{current}{{\if{value}}}"
+        )))
     }
 
     /// A macro definition as raw TeX, when `latex_macros` is off.
@@ -253,7 +257,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             self.unknown_command_tokens(&mut consumed);
             if raw_tex {
                 let raw = self.stop_record();
-                let command = &consumed[first..];
+                let command = consumed.at(first..);
                 let raw = if command
                     .iter()
                     .skip(1)
@@ -343,7 +347,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
 
 /// The options of `lstlisting` (`[language=X]`) and of `minted` (`{X}`) at
 pub(super) fn listing_extension(path: &str) -> Option<&'static str> {
-    match std::path::Path::new(path).extension()?.to_str()? {
+    weavon_ast::match_name! { std::path::Path::new(path).extension()?.to_str()?,
         "tex" | "ltx" => Some("latex"),
         "py" => Some("python"),
         "rs" => Some("rust"),
@@ -357,12 +361,16 @@ pub(super) fn listing_extension(path: &str) -> Option<&'static str> {
 pub(super) fn code_attributes<'a>(name: &str, body: &'a str) -> (Attr, &'a str) {
     if name == "code" {
         return (
-            Attr::new("", vec!["haskell".into(), "literate".into()], vec![]),
+            Attr::new(
+                "",
+                vec!["haskell".into_text(), "literate".into_text()],
+                vec![],
+            ),
             body,
         );
     }
     let mut attr = Attr::default();
-    if !matches!(name, "Verbatim" | "lstlisting" | "minted") {
+    if !weavon_ast::is_name!(name, "Verbatim" | "lstlisting" | "minted") {
         return (attr, body);
     }
     let mut body = body;
@@ -373,10 +381,10 @@ pub(super) fn code_attributes<'a>(name: &str, body: &'a str) -> (Attr, &'a str) 
             match (name, key, value) {
                 ("lstlisting", "language", _) => attr.classes.push(listings_language(value)),
                 ("Verbatim" | "lstlisting", "numbers", "left") => {
-                    attr.classes.insert(0, "numberLines".into());
+                    attr.classes.insert(0, "numberLines".into_text());
                 }
                 ("minted", "linenos", "true") => minted_number_lines = true,
-                ("lstlisting", "label", _) => attr.id = weavon_ast::Text::new(value),
+                ("lstlisting", "label", _) => attr.id = text_from(value),
                 _ => {}
             }
             let attr_key = if key == "firstnumber" {
@@ -384,10 +392,8 @@ pub(super) fn code_attributes<'a>(name: &str, body: &'a str) -> (Attr, &'a str) 
             } else {
                 key
             };
-            attr.attributes.push((
-                weavon_ast::Text::new(attr_key),
-                weavon_ast::Text::new(value),
-            ));
+            attr.attributes
+                .push((text_from(attr_key), text_from(value)));
         }
     }
     if name == "minted"
@@ -397,10 +403,10 @@ pub(super) fn code_attributes<'a>(name: &str, body: &'a str) -> (Attr, &'a str) 
             .and_then(|rest| rest.split_once('}'))
     {
         body = rest;
-        attr.classes.push(weavon_ast::Text::new(language.trim()));
+        attr.classes.push(text_from(language.trim()));
     }
     if minted_number_lines {
-        attr.classes.push("numberLines".into());
+        attr.classes.push("numberLines".into_text());
     }
     (attr, body)
 }
@@ -418,7 +424,7 @@ fn split_balanced_bracket(text: &str) -> Option<(&str, &str)> {
             '\\' => escaped = true,
             '{' => brace_depth += 1,
             '}' => brace_depth = brace_depth.saturating_sub(1),
-            ']' if brace_depth == 0 => return Some((&inner[..offset], &inner[offset + 1..])),
+            ']' if brace_depth == 0 => return Some((inner.at(..offset), inner.at(offset + 1..))),
             _ => {}
         }
     }

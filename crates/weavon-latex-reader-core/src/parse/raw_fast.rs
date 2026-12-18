@@ -2,6 +2,8 @@
 
 use super::*;
 use weavon_ast::Block;
+use weavon_ast::slicing::SliceExt as _;
+use weavon_core::shared::text_from;
 
 impl<'a, 'c> Parser<'a, 'c> {
     pub fn unknown_inline(&mut self, source: &str, out: &mut Inlines) -> R<()> {
@@ -52,9 +54,9 @@ impl<'a, 'c> Parser<'a, 'c> {
                 let end_pos = self.position;
                 if raw_tex || (self.field.is_none() && self.context.records_info()) {
                     let raw = if end_pos == start_pos {
-                        Text::new(source)
-                    } else if self.tokens[start_pos].span.is_source()
-                        && self.tokens[end_pos - 1].span.is_source()
+                        text_from(source)
+                    } else if self.tokens.at(start_pos).span.is_source()
+                        && self.tokens.at(end_pos - 1).span.is_source()
                     {
                         let first = self.tokens[start_pos];
                         let last = self.tokens[end_pos - 1];
@@ -72,21 +74,22 @@ impl<'a, 'c> Parser<'a, 'c> {
                                     .as_ptr(),
                                 source.as_ptr(),
                             ) || &self.input
-                                [self.tokens[start_pos - 1].span.byte_start()..rest_start]
+                                [self.tokens.at(start_pos - 1).span.byte_start()..rest_start]
                                 == source)
                         {
-                            Text::new(
-                                &self.input[self.tokens[start_pos - 1].span.byte_start()..rest_end],
+                            text_from(
+                                self.input
+                                    .at(self.tokens.at(start_pos - 1).span.byte_start()..rest_end),
                             )
                         } else {
-                            let rest = &self.input[rest_start..rest_end];
+                            let rest = self.input.at(rest_start..rest_end);
                             let mut s = Text::with_capacity(source.len() + rest.len());
                             s.push_str(source);
                             s.push_str(rest);
                             s
                         }
                     } else {
-                        let rest = self.tokens_text(&self.tokens[start_pos..end_pos]);
+                        let rest = self.tokens_text(self.tokens.at(start_pos..end_pos));
                         let mut s = Text::with_capacity(source.len() + rest.len());
                         s.push_str(source);
                         s.push_str(&rest);
@@ -175,7 +178,8 @@ impl<'a, 'c> Parser<'a, 'c> {
         self.last_depth > 0
             && !matches!(self.last_origin, Some(Origin::Included))
             && source.len() > 1
-            && source[1..]
+            && source
+                .at(1..)
                 .chars()
                 .all(|ch| ch.is_alphabetic() || ch == '@')
             && self
@@ -228,7 +232,7 @@ impl<'a, 'c> Parser<'a, 'c> {
                 if !closed {
                     if pos > start_pos {
                         if self.spans.is_some() {
-                            let last = tokens[pos - 1];
+                            let last = tokens.copy_at(pos - 1);
                             if last.depth == 0 && last.span.is_source() {
                                 self.source_end = last.span.byte_start() + last.span.len();
                             }
@@ -246,7 +250,7 @@ impl<'a, 'c> Parser<'a, 'c> {
         }
         if pos > start_pos {
             if self.spans.is_some() {
-                let last = tokens[pos - 1];
+                let last = tokens.copy_at(pos - 1);
                 if last.depth == 0 && last.span.is_source() {
                     self.source_end = last.span.byte_start() + last.span.len();
                 }
@@ -581,7 +585,7 @@ pub(super) fn may_start_raw_dimension(
 }
 
 fn is_raw_dimension_unit(unit: &str) -> bool {
-    matches!(
+    weavon_ast::is_name!(
         unit,
         "pt" | "pc" | "in" | "bp" | "cm" | "mm" | "dd" | "cc" | "sp" | "em" | "ex" | "mu" | "px"
     )

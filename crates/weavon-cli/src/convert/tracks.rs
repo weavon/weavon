@@ -1,6 +1,7 @@
 use weavon::Text;
 use weavon::ast::walk::query_inlines;
 use weavon::ast::{Attr, Caption, Row};
+use weavon::shared::IntoText;
 
 use super::*;
 use crate::opts::{Opt, Parsed};
@@ -27,7 +28,7 @@ impl Step {
         let (keep, name) = value
             .strip_prefix('-')
             .map_or((true, value), |name| (false, name));
-        let track = match name {
+        let track = weavon::ast::match_name! { name,
             "body" => Track::Body,
             "notes" => Track::Notes,
             "comments" => Track::Comments,
@@ -153,7 +154,7 @@ impl NodeTracks {
 
     fn tag(&mut self, attr: &Attr) {
         if let Some(lang) = attr.get("lang") {
-            self.lang = Some(lang.into());
+            self.lang = Some(lang.into_text());
         }
     }
 }

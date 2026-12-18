@@ -1,4 +1,5 @@
 use super::*;
+use weavon_ast::slicing::SliceExt as _;
 
 /// Returns the distinct Chinese and Japanese characters of each run of CJK
 /// text in `text`, for runs with more than one such character. A letter of a
@@ -7,7 +8,9 @@ pub(super) fn cjk_runs(text: &str) -> Vec<String> {
     let mut runs: Vec<String> = Vec::new();
     let mut run: Vec<char> = Vec::new();
     let mut flush = |run: &mut Vec<char>| {
-        run.sort_unstable();
+        if !run.is_sorted() {
+            run.sort_cold();
+        }
         run.dedup();
         if run.len() > 1 {
             runs.push(run.iter().collect());
@@ -146,7 +149,7 @@ pub(in super::super) fn discover_for_uncovered_clusters(
     let mut uncovered: Vec<String> = Vec::new();
     let mut seen_clusters: HashSet<&str> = HashSet::new();
     for range in grapheme_clusters(&norm) {
-        let cluster = &norm[range];
+        let cluster = norm.at(range);
         if cluster.trim().is_empty() || !seen_clusters.insert(cluster) {
             continue;
         }

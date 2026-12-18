@@ -1,8 +1,11 @@
 use std::sync::Arc;
+use weavon_ast::slicing::SliceExt as _;
+use weavon_core::shared::{IntoText, text_from};
 
+use crate::Result;
 use weavon_ast::json::{JsonWriter, parse_value};
 use weavon_ast::{Attr, Citation, Inline, MetaValue, Text};
-use weavon_core::{Error, Result};
+use weavon_core::Error;
 
 use super::Converter;
 use super::formatting::{normalize_inline_list, tokenize_text_preserving_edges};
@@ -39,8 +42,14 @@ impl<'a, 'b> Converter<'a, 'b> {
         let max_depth = self.context.limits.max_nesting_depth;
         if field_depth > max_depth {
             return Err(Error::Parse(
-                format!("DOCX field nesting exceeded limit of {max_depth} levels").into(),
-            ));
+                weavon_ast::join_text!(
+                    "DOCX field nesting exceeded limit of ",
+                    max_depth,
+                    " levels"
+                )
+                .into_text(),
+            )
+            .into());
         }
         // Without any fields anywhere in `items` (including inside links and
         // tracked spans), each item stays as it is.
@@ -56,9 +65,14 @@ impl<'a, 'b> Converter<'a, 'b> {
                 RawInline::FldBegin => {
                     if stack.len() >= max_depth {
                         return Err(Error::Parse(
-                            format!("DOCX field nesting exceeded limit of {max_depth} levels")
-                                .into(),
-                        ));
+                            weavon_ast::join_text!(
+                                "DOCX field nesting exceeded limit of ",
+                                max_depth,
+                                " levels"
+                            )
+                            .into_text(),
+                        )
+                        .into());
                     }
                     stack.push(ActiveFieldSlot {
                         instr: String::new(),
@@ -177,7 +191,7 @@ impl<'a, 'b> Converter<'a, 'b> {
             {
                 self.has_hash_links = true;
                 vec![RawInline::Link {
-                    target: format!("#{anchor}").into(),
+                    target: format!("#{anchor}").into_text(),
                     title: Text::default(),
                     items: result,
                 }]
@@ -194,13 +208,13 @@ impl<'a, 'b> Converter<'a, 'b> {
         }
 
         if upper.starts_with("XE ") {
-            let args = split_field_args(trimmed[3..].trim());
+            let args = split_field_args(trimmed.at(3..).trim());
             if let Some(entry) = args.first() {
                 return vec![RawInline::Inline(Inline::span(
                     Attr::new(
                         "",
-                        vec!["indexref".into()],
-                        vec![("entry".into(), entry.clone())],
+                        vec!["indexref".into_text()],
+                        vec![("entry".into_text(), entry.clone())],
                     ),
                     Vec::new(),
                 ))];
@@ -275,8 +289,8 @@ impl<'a, 'b> Converter<'a, 'b> {
         let Some(shadow) = &mut self.shadow else {
             let attr = Attr::new(
                 "",
-                vec!["word-field".into()],
-                vec![("instruction".into(), instruction.into())],
+                vec!["word-field".into_text()],
+                vec![("instruction".into_text(), instruction.into_text())],
             );
             return RawInline::Inline(Inline::span(attr, content));
         };
@@ -285,12 +299,12 @@ impl<'a, 'b> Converter<'a, 'b> {
         } else {
             &mut shadow.live_fields
         };
-        let key = format!(
-            "{}-{}",
+        let key = weavon_ast::join_text!(
             if zotero { "zotero" } else { "field" },
+            "-",
             fields.len() + 1
         );
-        fields.insert(key.as_str().into(), Arc::from(instruction));
+        fields.insert(key.as_str().into_text(), Arc::from(instruction));
         RawInline::Inline(Inline::span(
             crate::shadow::field_attr(&key, instruction),
             content,
@@ -373,15 +387,15 @@ impl<'a, 'b> Converter<'a, 'b> {
                     && !uris.is_empty()
                 {
                     map.insert(
-                        csl::URIS_KEY.into(),
+                        csl::URIS_KEY.into_text(),
                         MetaValue::MetaList(
                             uris.iter()
-                                .map(|uri| MetaValue::MetaString(uri.as_str().into()))
+                                .map(|uri| MetaValue::MetaString(uri.as_str().into_text()))
                                 .collect(),
                         ),
                     );
                 }
-                self.references.insert(Text::new(&r.id), meta);
+                self.references.insert(text_from(&r.id), meta);
             }
         }
     }
@@ -393,17 +407,17 @@ impl<'a, 'b> Converter<'a, 'b> {
             return;
         }
         let mut map = std::collections::BTreeMap::new();
-        map.insert("id".into(), MetaValue::MetaString(id.into()));
+        map.insert("id".into_text(), MetaValue::MetaString(id.into_text()));
         map.insert(
-            csl::URIS_KEY.into(),
+            csl::URIS_KEY.into_text(),
             MetaValue::MetaList(
                 uris.iter()
-                    .map(|uri| MetaValue::MetaString(uri.as_str().into()))
+                    .map(|uri| MetaValue::MetaString(uri.as_str().into_text()))
                     .collect(),
             ),
         );
         self.references
-            .insert(Text::new(id), MetaValue::MetaMap(map));
+            .insert(text_from(id), MetaValue::MetaMap(map));
     }
 }
 
@@ -413,7 +427,7 @@ impl<'a, 'b> Converter<'a, 'b> {
 fn pandoc_suffix(item: &csl::Item) -> Vec<Inline> {
     let mut inlines = Vec::new();
     if let Some(locator) = &item.locator {
-        inlines.push(Inline::Str(",".into()));
+        inlines.push(Inline::Str(",".into_text()));
         inlines.push(Inline::Space);
         if let Some(label) = &item.label {
             inlines.extend(tokenize_text_preserving_edges(label));
@@ -491,7 +505,7 @@ pub(super) fn is_caption_label(instr: &str) -> bool {
 }
 
 fn parse_hyperlink_instr(instr: &str) -> Option<(Text, Text)> {
-    let rest = instr.trim()[9..].trim();
+    let rest = instr.trim().at(9..).trim();
     let tokens = split_field_args(rest);
     let mut url: Option<Text> = None;
     let mut anchor: Option<Text> = None;
@@ -519,7 +533,7 @@ fn parse_hyperlink_instr(instr: &str) -> Option<(Text, Text)> {
             }
             other => {
                 if url.is_none() {
-                    url = Some(Text::new(other));
+                    url = Some(text_from(other));
                 }
             }
         }

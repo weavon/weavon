@@ -1,4 +1,5 @@
 use super::*;
+use weavon_core::shared::text_from;
 
 impl<'a> Parser<'a> {
     /// Fast path for `<tag>text</tag>` avoiding `nested`/`ends`/`inline` loop
@@ -115,7 +116,7 @@ impl<'a> Parser<'a> {
         } else {
             // An XML declaration is a processing instruction here, and the
             // close tag of a `style` or `script` element is raw HTML.
-            !is_block_name(name) || matches!(name, "?xml" | "style" | "script")
+            !is_block_name(name) || weavon_ast::is_name!(name, "?xml" | "style" | "script")
         }
     }
 
@@ -155,12 +156,12 @@ impl<'a> Parser<'a> {
             "sub" => self.wrapped(name, out, Inline::Subscript),
             "sup" => self.wrapped(name, out, Inline::Superscript),
             "small" => {
-                let attr = Attr::new("", vec![weavon_ast::Text::new(name)], Vec::new());
+                let attr = Attr::new("", vec![text_from(name)], Vec::new());
                 self.wrapped(name, out, |content| Inline::span(attr, content))
             }
             "mark" | "kbd" | "dfn" | "abbr" => {
                 let mut attr = to_attr(&self.clean_attrs(attr_range));
-                attr.classes.insert(0, weavon_ast::Text::new(name));
+                attr.classes.insert(0, text_from(name));
                 let content = self.inlines_or_stop(name)?;
                 let exact = self.finish_inlines(content);
                 out.push(Inline::span(attr, exact));
@@ -171,7 +172,7 @@ impl<'a> Parser<'a> {
                 let mut content = self.inlines_in(name)?;
                 match direction {
                     Some(direction) => {
-                        let pair = (Text::new("dir"), direction);
+                        let pair = (text_from("dir"), direction);
                         let attr = Attr::new("", Vec::new(), vec![pair]);
                         let exact = self.finish_inlines(content);
                         out.push(Inline::span(attr, exact));
@@ -245,7 +246,7 @@ impl<'a> Parser<'a> {
                 ..XmlOptions::default()
             };
             let doc = self.xml_budget.parse(source, options).ok()?;
-            mathml_to_tex(&doc.root, self.xml_budget.limits.max_depth).map(|s| Text::new(&s))
+            mathml_to_tex(&doc.root, self.xml_budget.limits.max_depth).map(|s| text_from(&s))
         })?;
         let kind = if self.raw_attr(attr_range, "display") == Some("block") {
             MathType::DisplayMath
@@ -275,7 +276,7 @@ impl<'a> Parser<'a> {
         }
         let owned_attrs = self
             .raw_attrs_iter(attr_range)
-            .map(|(k, v)| (Text::new(k), Text::new(v)))
+            .map(|(k, v)| (text_from(k), text_from(v)))
             .collect();
         Some(Inline::span(
             Attr::new("", vec![Text::new("math")], owned_attrs),
@@ -412,19 +413,19 @@ impl<'a> Parser<'a> {
         let mut name_attr = None;
         let mut has_other_attrs = false;
         for &(k, v) in clean.as_slice() {
-            match k {
+            weavon_ast::match_name! { k,
                 "role" => {
                     role = Some(v);
                     has_other_attrs = true;
-                }
+                },
                 "epub:type" => {
                     epub_type = Some(v);
                     has_other_attrs = true;
-                }
+                },
                 "type" => {
                     type_attr = Some(v);
                     has_other_attrs = true;
-                }
+                },
                 "href" => href = Some(v),
                 "title" => title = Some(v),
                 "name" => name_attr = Some(v),
@@ -444,7 +445,7 @@ impl<'a> Parser<'a> {
             if let Some(cnt) = self.note_ref_counts.get_mut(id) {
                 *cnt = cnt.saturating_add(1);
             } else {
-                self.note_ref_counts.insert(Text::new(id), 1);
+                self.note_ref_counts.insert(text_from(id), 1);
             }
             out.push(Inline::raw_inline(Format::new(NOTE_REF_FORMAT), reference));
             return Ok(());
@@ -462,7 +463,7 @@ impl<'a> Parser<'a> {
             if attr.id.is_empty()
                 && let Some(n) = name_attr
             {
-                attr.id = weavon_ast::Text::new(n);
+                attr.id = text_from(n);
             }
             attr
         };
@@ -560,7 +561,7 @@ impl<'a> Parser<'a> {
                 self.pos += 3;
                 #[cfg(test)]
                 CODIFY_VISITS.with(|visits| visits.set(visits.get() + 1));
-                out.push(Inline::code(Attr::default(), Text::new(text)));
+                out.push(Inline::code(Attr::default(), text_from(text)));
                 return Ok(());
             }
         }
@@ -678,7 +679,7 @@ impl<'a> Parser<'a> {
         let fixed_width = full
             .classes
             .iter()
-            .any(|class| matches!(class.as_str(), "fa-fw" | "fa-w-14" | "fa-w-16"));
+            .any(|class| weavon_ast::is_name!(class.as_str(), "fa-fw" | "fa-w-14" | "fa-w-16"));
         let width = if fixed_width {
             vec![(Text::new("width"), Text::new("1em"))]
         } else {
@@ -698,7 +699,7 @@ impl<'a> Parser<'a> {
             match (view, next) {
                 (CompactTokenView::Open(name, attrs), Some(CompactTokenView::Close(close)))
                     if close == name
-                        && matches!(
+                        && weavon_ast::is_name!(
                             name,
                             "br" | "col" | "hr" | "img" | "link" | "meta" | "path" | "rect" | "use"
                         ) =>
@@ -729,7 +730,7 @@ impl<'a> Parser<'a> {
             raw.push_str("</svg>");
         }
         self.pos = end;
-        let mut url = Text::new("data:image/svg+xml;base64,");
+        let mut url = text_from("data:image/svg+xml;base64,");
         base64_into(raw.as_bytes(), &mut url);
         out.push(Inline::image(attr, Vec::new(), Target::new(url, "")));
         Ok(())
@@ -745,7 +746,7 @@ impl<'a> Parser<'a> {
             .is_some_and(|kind| kind.contains("mode=display"));
         let end = self.raw_element_end("script");
         let text = match self.view_at(self.pos + 1) {
-            Some(CompactTokenView::Text(text)) if end > self.pos + 1 => Text::new(text.trim()),
+            Some(CompactTokenView::Text(text)) if end > self.pos + 1 => text_from(text.trim()),
             _ => Text::default(),
         };
         self.pos = end;
@@ -855,7 +856,7 @@ enum MathHelper {
 impl MathHelper {
     fn of(classes: &[Text]) -> Option<Self> {
         let dropped = |class: &Text| {
-            matches!(
+            weavon_ast::is_name!(
                 class.as_str(),
                 "MathJax_Preview" | "MathJax_CHTML" | "mjx-chtml"
             )

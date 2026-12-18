@@ -1,4 +1,6 @@
 use super::*;
+use weavon_ast::slicing::SliceExt as _;
+use weavon_core::shared::{IntoText, text_from};
 
 impl<'a, 'b> Converter<'a, 'b> {
     fn render_fast_runs<'s>(
@@ -80,7 +82,7 @@ impl<'a, 'b> Converter<'a, 'b> {
                                 bailed = true;
                                 break;
                             }
-                            scratch.push(Inline::code(Attr::default(), run_text.into()));
+                            scratch.push(Inline::code(Attr::default(), run_text.into_text()));
                             has_non_ws = true;
                             prev_is_fmt = false;
                         }
@@ -95,7 +97,7 @@ impl<'a, 'b> Converter<'a, 'b> {
                     }
                 }
                 FastRun::Hyperlink(link_idx) => {
-                    let link = text.links[link_idx as usize];
+                    let link = text.links.copy_at(link_idx as usize);
                     let Some(inline) = self.fast_link(link, text, doc_rels, mode.keep_styles)
                     else {
                         bailed = true;
@@ -110,7 +112,7 @@ impl<'a, 'b> Converter<'a, 'b> {
                     prev_is_fmt = false;
                 }
                 FastRun::OMath { start, end } => {
-                    let body = &text.source[start as usize..end as usize];
+                    let body = text.source.at(start as usize..end as usize);
                     let tex = omml_fast_runs_to_tex(body);
                     scratch.push(Inline::Math(MathType::InlineMath, tex));
                     has_non_ws = true;
@@ -141,7 +143,7 @@ impl<'a, 'b> Converter<'a, 'b> {
                         self.has_anchors = true;
                         self.anchor_count += 1;
                         scratch.push(Inline::span(
-                            Attr::new(name, vec!["anchor".into()], vec![]),
+                            Attr::new(name, vec!["anchor".into_text()], vec![]),
                             Vec::new(),
                         ));
                         has_non_ws = true;
@@ -292,8 +294,8 @@ impl<'a, 'b> Converter<'a, 'b> {
 
         for (r_idx, row) in rows.iter().enumerate() {
             let mut out_cells = Vec::with_capacity(num_cols);
-            for cell in &cells[row.cell_start as usize..row.cell_end as usize] {
-                let cell_runs = &runs[cell.run_start as usize..cell.run_end as usize];
+            for cell in cells.at(row.cell_start as usize..row.cell_end as usize) {
+                let cell_runs = runs.at(cell.run_start as usize..cell.run_end as usize);
                 let Some((mut inlines, _)) = self.render_fast_runs(
                     cell_runs,
                     text,
@@ -338,7 +340,7 @@ impl<'a, 'b> Converter<'a, 'b> {
             } else {
                 0
             })
-            .map(|r| &cells[r.cell_start as usize..r.cell_end as usize]);
+            .map(|r| cells.at(r.cell_start as usize..r.cell_end as usize));
         let grid_widths = if table.grid_widths_valid {
             grid_widths
         } else {
@@ -465,7 +467,7 @@ impl<'a, 'b> Converter<'a, 'b> {
                 }
                 let block_idx = blocks.len();
                 for name in deferred_heading_bms {
-                    self.heading_bookmarks.push((block_idx, Text::from(name)));
+                    self.heading_bookmarks.push((block_idx, text_from(name)));
                 }
                 blocks.push(Block::header(
                     level,
@@ -567,7 +569,7 @@ impl<'a, 'b> Converter<'a, 'b> {
                 Some((false, route))
             } else {
                 let sid = style_id.unwrap_or_default();
-                let names = StyleNames::from_vec(vec![Text::from(sid)]);
+                let names = StyleNames::from_vec(vec![text_from(sid)]);
                 if is_caption_style(&names) {
                     return None;
                 }
@@ -630,7 +632,7 @@ impl<'a, 'b> Converter<'a, 'b> {
         let fp = view.para;
         if fp.has_num_pr {
             props.num_pr = Some(crate::styles::NumPr {
-                num_id: Text::from(view.text.slice(fp.num_id_start, fp.num_id_len)),
+                num_id: text_from(view.text.slice(fp.num_id_start, fp.num_id_len)),
                 ilvl: fp.ilvl,
             });
         } else if props.num_pr.is_none()
@@ -638,7 +640,7 @@ impl<'a, 'b> Converter<'a, 'b> {
             && let Some((nid, ilvl)) = self.numbering.by_style_id(sid)
         {
             props.num_pr = Some(crate::styles::NumPr {
-                num_id: Text::from(nid),
+                num_id: text_from(nid),
                 ilvl,
             });
         }
@@ -709,8 +711,9 @@ fn fast_col_specs(
     num_cols: usize,
     page_width: f64,
 ) -> Vec<weavon_ast::ColSpec> {
-    let align_of =
-        |c_idx: usize| body_cells.map_or(weavon_ast::Alignment::AlignDefault, |bc| bc[c_idx].align);
+    let align_of = |c_idx: usize| {
+        body_cells.map_or(weavon_ast::Alignment::AlignDefault, |bc| bc.at(c_idx).align)
+    };
     if grid_widths.is_empty() {
         return (0..num_cols)
             .map(|c_idx| weavon_ast::ColSpec {

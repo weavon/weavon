@@ -1,4 +1,6 @@
 use super::*;
+use weavon_ast::slicing::SliceExt as _;
+use weavon_core::shared::{IntoText, text_from};
 
 impl<'a, 'c> Cold<'_, 'a, 'c> {
     /// Handles a command that makes a block. Returns false for other commands.
@@ -73,7 +75,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             let title = self.argument_inlines_untrimmed()?;
             self.heading(6, None, title, blocks)?;
             if let Some(Block::Header(b)) = blocks.last_mut() {
-                b.1.classes.push("unlisted".into());
+                b.1.classes.push("unlisted".into_text());
             }
             return Ok(true);
         }
@@ -276,20 +278,20 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         if names.is_empty() {
             self.meta
                 .0
-                .entry("bibliography".into())
+                .entry("bibliography".into_text())
                 .or_insert_with(|| MetaValue::MetaList(Vec::new()));
         } else {
             for entry in names.trim_end_matches(',').split(',').map(str::trim) {
                 let filename = if entry.is_empty() {
-                    Text::new(".bib")
+                    text_from(".bib")
                 } else {
                     let path = std::path::Path::new(entry).with_extension("bib");
-                    Text::new(path.to_string_lossy().as_ref())
+                    text_from(path.to_string_lossy().as_ref())
                 };
                 let value = MetaValue::MetaInlines(vec![Inline::Str(filename)]);
                 self.meta
                     .0
-                    .entry("bibliography".into())
+                    .entry("bibliography".into_text())
                     .and_modify(|entries| {
                         if let MetaValue::MetaList(entries) = entries {
                             entries.push(value.clone());
@@ -306,7 +308,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         let mut content = self.argument_blocks()?;
         content.extend(self.argument_blocks()?);
         blocks.push(Block::div(
-            Attr::new("", vec![name.into()], vec![]),
+            Attr::new("", vec![name.into_text()], vec![]),
             content,
         ));
         Ok(true)
@@ -408,11 +410,11 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             .bracket_tokens()
             .map_or_else(Text::default, |tokens| self.tokens_text(&tokens));
         let path = self.argument_text()?;
-        let mut attr = code_attributes("lstlisting", &format!("[{options}]")).0;
+        let mut attr = code_attributes("lstlisting", &weavon_ast::join_text!("[", options, "]")).0;
         if attr.classes.is_empty()
             && let Some(class) = listing_extension(&path)
         {
-            attr.classes.push(class.into());
+            attr.classes.push(class.into_text());
         }
         let limit = usize::try_from(self.context.limits.max_input_size).unwrap_or(usize::MAX);
         let text = self.file_contents.get(&path).cloned().or_else(|| {
@@ -424,7 +426,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         if let Some(text) = text {
             blocks.push(Block::code_block(
                 attr,
-                text.trim_end_matches(['\r', '\n']).into(),
+                text.trim_end_matches(['\r', '\n']).into_text(),
             ));
         } else {
             let pos = self.position_of_next();
@@ -599,7 +601,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         self.titlecase_exclusions = self
             .argument_text()?
             .split(',')
-            .map(|word| Text::from(word.trim().to_lowercase()))
+            .map(|word| weavon_core::shared::text_owned(word.trim().to_lowercase()))
             .collect();
         Ok(true)
     }
@@ -712,7 +714,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
 
     pub(super) fn append_meta(&mut self, name: &str, value: MetaValue) {
         use std::collections::btree_map::Entry;
-        match self.meta.0.entry(name.into()) {
+        match self.meta.0.entry(name.into_text()) {
             Entry::Vacant(entry) => {
                 entry.insert(value);
             }
@@ -738,7 +740,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     ) -> R<()> {
         let mut attr = Attr::default();
         if section.is_none_or(|section| section.star) {
-            attr.classes.push("unnumbered".into());
+            attr.classes.push("unnumbered".into_text());
         }
         let number = section.and_then(|section| self.sections.count(section));
         self.skip_blank();
@@ -793,9 +795,9 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         let name = argument.trim();
         let pos = self.position_of_next();
         let path = if std::path::Path::new(name).extension().is_some() {
-            Text::new(name)
+            text_from(name)
         } else {
-            let mut p = Text::new(name);
+            let mut p = text_from(name);
             p.push_str(".tex");
             p
         };
@@ -829,16 +831,17 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         if subfile
             && let Some(begin) = tokens.iter().enumerate().find_map(|(index, tok)| {
                 tok.is_word("begin", &text, &temp_pool)
-                    .then(|| after_document(&tokens[index + 1..], &text, &temp_pool))
+                    .then(|| after_document(tokens.at(index + 1..), &text, &temp_pool))
                     .flatten()
                     .map(|length| index + 1 + length)
             })
         {
-            let end = tokens[begin..]
+            let end = tokens
+                .at(begin..)
                 .iter()
                 .rposition(|tok| tok.is_word("end", &text, &temp_pool))
                 .filter(|&index| {
-                    after_document(&tokens[begin + index + 1..], &text, &temp_pool).is_some()
+                    after_document(tokens.at(begin + index + 1..), &text, &temp_pool).is_some()
                 })
                 .map_or(tokens.len(), |index| begin + index);
             tokens.truncate(end);
@@ -890,7 +893,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
 pub(super) fn trim_number(value: f64) -> Text {
     let text = format!("{value:.6}");
     let text = text.trim_end_matches('0').trim_end_matches('.');
-    weavon_ast::Text::new(text)
+    text_from(text)
 }
 
 impl Cold<'_, '_, '_> {

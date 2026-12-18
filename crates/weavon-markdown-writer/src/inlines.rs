@@ -1,7 +1,11 @@
 //! Inline elements.
 
+use crate::Result;
+use weavon_ast::slicing::EditExt as _;
+use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Attr, Citation, CitationMode, Format, Inline, MathType, QuoteType, Target, Text};
-use weavon_core::{Extension, FormatId, LogMessage, Result, WrapOption};
+use weavon_core::shared::{IntoText, text_from};
+use weavon_core::{Extension, FormatId, LogMessage, WrapOption};
 use weavon_layout::{Doc, blankline, cr, empty, literal, space};
 
 use crate::escape::is_interrupting_marker;
@@ -98,13 +102,13 @@ impl W<'_> {
                     .replace('\n', "&#10;")
                     .replace('\r', "&#13;")
                     .replace('\t', "&#9;");
-                parts.push(format!("id=\"{value}\""));
+                parts.push(weavon_ast::join_text!("id=\"", value, "\""));
             } else {
-                parts.push(format!("#{id}"));
+                parts.push(weavon_ast::join_text!("#", id));
             }
         }
         for class in attr.classes.iter().filter(|class| !class.is_empty()) {
-            parts.push(format!(".{class}"));
+            parts.push(weavon_ast::join_text!(".", class));
         }
         for (key, value) in &attr.attributes {
             parts.push(format!(
@@ -117,7 +121,7 @@ impl W<'_> {
 
     /// Returns the attributes in the brace form `{#id .class key="value"}`.
     pub(crate) fn attr_text(&self, attr: &Attr) -> Text {
-        format!("{{{}}}", self.attr_parts(attr).join(" ")).into()
+        format!("{{{}}}", self.attr_parts(attr).join(" ")).into_text()
     }
 
     /// The brace form of attributes, with a line break permitted between parts.
@@ -250,7 +254,7 @@ impl W<'_> {
                 Inline::Space | Inline::SoftBreak if self.in_script => literal("\\ "),
                 Inline::Space | Inline::SoftBreak => space(),
                 Inline::LineBreak => self.line_break(),
-                other => self.inline(other, &inlines[index + 1..])?,
+                other => self.inline(other, inlines.at(index + 1..))?,
             };
             // Pandoc separates math from a following digit or empty text
             // with an HTML comment in each form of the math, also when it
@@ -288,8 +292,8 @@ impl W<'_> {
             && matches!(next, Some(Inline::Link(..) | Inline::Span(..)))
             && escaped.ends_with('!')
         {
-            let prefix = &escaped[..escaped.len() - 1];
-            escaped = format!("{prefix}\\!").into();
+            let prefix = escaped.at(..escaped.len() - 1);
+            escaped = weavon_ast::join_text!(prefix, "\\!").into_text();
         }
         literal(escaped)
     }
@@ -303,7 +307,7 @@ impl W<'_> {
         } else {
             self.messages
                 .push(LogMessage::InlineNotRendered(weavon_native::show_inline(
-                    &Inline::raw_inline(Format::new("html"), "<!-- -->".into()),
+                    &Inline::raw_inline(Format::new("html"), "<!-- -->".into_text()),
                     self.max_depth,
                 )));
             doc
@@ -459,7 +463,7 @@ impl W<'_> {
             // The copy of a deeper tree could overflow the stack.
             let room = self.max_depth.saturating_sub(self.depth);
             if crate::deeper_than(blocks, room) {
-                return Err(crate::depth_error());
+                return Err(crate::depth_error().into());
             }
             #[cfg(test)]
             {
@@ -509,7 +513,7 @@ impl W<'_> {
             return std::borrow::Cow::Borrowed(attr);
         }
         let mut out = attr.clone();
-        out.id = format!("{}{}", self.opts.identifier_prefix, attr.id).into();
+        out.id = weavon_ast::join_text!(self.opts.identifier_prefix, attr.id).into_text();
         std::borrow::Cow::Owned(out)
     }
 
@@ -563,7 +567,7 @@ impl W<'_> {
                     + literal("```")
                     + blankline()
             } else {
-                literal(format!("`{text}`$"))
+                literal(weavon_ast::join_text!("`", text, "`$"))
             });
         }
         let text = if display { text } else { text.trim() };
@@ -581,13 +585,23 @@ impl W<'_> {
                 let text = text.trim_matches('\n');
                 cr() + literal("``` math") + cr() + literal(text) + cr() + literal("```") + cr()
             }
-            (Some(Extension::TexMathGfm), false) => literal(format!("$`{text}`$")),
-            (Some(Extension::TexMathDollars), true) => literal(format!("$${text}$$")),
-            (Some(Extension::TexMathDollars), false) => literal(format!("${text}$")),
-            (Some(Extension::TexMathSingleBackslash), true) => literal(format!("\\[{text}\\]")),
-            (Some(Extension::TexMathSingleBackslash), false) => literal(format!("\\({text}\\)")),
-            (Some(_), true) => literal(format!("\\\\[{text}\\\\]")),
-            (Some(_), false) => literal(format!("\\\\({text}\\\\)")),
+            (Some(Extension::TexMathGfm), false) => {
+                literal(weavon_ast::join_text!("$`", text, "`$"))
+            }
+            (Some(Extension::TexMathDollars), true) => {
+                literal(weavon_ast::join_text!("$$", text, "$$"))
+            }
+            (Some(Extension::TexMathDollars), false) => {
+                literal(weavon_ast::join_text!("$", text, "$"))
+            }
+            (Some(Extension::TexMathSingleBackslash), true) => {
+                literal(weavon_ast::join_text!("\\[", text, "\\]"))
+            }
+            (Some(Extension::TexMathSingleBackslash), false) => {
+                literal(weavon_ast::join_text!("\\(", text, "\\)"))
+            }
+            (Some(_), true) => literal(weavon_ast::join_text!("\\\\[", text, "\\\\]")),
+            (Some(_), false) => literal(weavon_ast::join_text!("\\\\(", text, "\\\\)")),
         })
     }
 
@@ -600,11 +614,13 @@ impl W<'_> {
             Ok(inlines) => inlines,
             Err(error) => {
                 self.messages.push(LogMessage::CouldNotConvertTexMath(
-                    Text::from(tex),
-                    error.detail(tex).into(),
+                    text_from(tex),
+                    error.detail(tex).into_text(),
                 ));
                 let delimiter = if display { "$$" } else { "$" };
-                vec![Inline::Str(format!("{delimiter}{tex}{delimiter}").into())]
+                vec![Inline::Str(
+                    format!("{delimiter}{tex}{delimiter}").into_text(),
+                )]
             }
         };
         let outer_math = std::mem::replace(&mut self.in_math, !display);
@@ -737,7 +753,7 @@ impl W<'_> {
         };
         match form {
             SpanForm::Span(class) => {
-                let attr = Attr::new("", vec![class.into()], Vec::new());
+                let attr = Attr::new("", vec![class.into_text()], Vec::new());
                 self.span(&attr, content)
             }
             SpanForm::Delimited(open, close) => {
@@ -763,7 +779,9 @@ impl W<'_> {
         let before_notes = self.note_count;
         let before_messages = self.messages.len();
         let first = self.delimited(content, "*", "*")?;
-        let added_math_warn = self.messages[before_messages..]
+        let added_math_warn = self
+            .messages
+            .at(before_messages..)
             .iter()
             .any(|m| matches!(m, LogMessage::CouldNotConvertTexMath(..)));
         if (self.note_count != before_notes || added_math_warn)
@@ -774,7 +792,7 @@ impl W<'_> {
             self.image_label_repeats += 1;
             let messages = self.messages.len();
             let second = self.delimited(content, "*", "*");
-            let repeated_messages = self.messages.split_off(messages);
+            let repeated_messages = self.messages.split_from(messages);
             self.messages
                 .extend(repeated_messages.into_iter().filter(|message| {
                     !matches!(
@@ -841,7 +859,7 @@ impl W<'_> {
             if self.has(Extension::Emoji)
                 && let Some(name) = attr.get("data-emoji")
             {
-                return Ok(literal(format!(":{name}:")));
+                return Ok(literal(weavon_ast::join_text!(":", name, ":")));
             }
             return self.inline_list(content, false);
         }

@@ -1,4 +1,5 @@
 use super::*;
+use weavon_core::shared::text_from;
 
 pub(super) fn grid_span_lines(
     g: &Grid<'_>,
@@ -14,7 +15,7 @@ pub(super) fn grid_span_lines(
         return Ok(Vec::new());
     }
     if columns == 0 {
-        return Ok(vec![Text::from("|  |"); l.owner.len()]);
+        return Ok(vec![text_from("|  |"); l.owner.len()]);
     }
     let widths = span_column_widths(g, l, docs, line_columns, no_wrap);
     if widths
@@ -23,7 +24,7 @@ pub(super) fn grid_span_lines(
         .fold(1usize, |total, width| total.saturating_add(width + 3))
         > output_limit
     {
-        return Err(crate::table_size_error());
+        return Err(crate::table_size_error().into());
     }
     let texts: Vec<Vec<Text>> = l
         .cells
@@ -48,11 +49,11 @@ pub(super) fn grid_span_lines(
         .copied()
         .unwrap_or(Alignment::AlignDefault)
     {
-        Alignment::AlignLeft => align_left[start] = true,
-        Alignment::AlignRight => align_right[end] = true,
+        Alignment::AlignLeft => *align_left.at_mut(start) = true,
+        Alignment::AlignRight => *align_right.at_mut(end) = true,
         Alignment::AlignCenter => {
-            align_left[start] = true;
-            align_right[end] = true;
+            *align_left.at_mut(start) = true;
+            *align_right.at_mut(end) = true;
         }
         Alignment::AlignDefault => {}
     };
@@ -107,8 +108,8 @@ fn span_column_widths(
     for placed in &l.cells {
         if placed.cols > 1 {
             let span = placed.col..placed.col + placed.cols;
-            if room(g.widths[span.clone()].iter().sum()) > 0 {
-                for flag in &mut has_explicit[span] {
+            if room(g.widths.at(span.clone()).iter().sum()) > 0 {
+                for flag in has_explicit.at_mut(span) {
                     *flag = true;
                 }
             }
@@ -154,7 +155,7 @@ fn span_column_widths(
                 } else {
                     doc.min_offset().max(1)
                 };
-                room(g.widths[span.clone()].iter().sum()).max(min_w)
+                room(g.widths.at(span.clone()).iter().sum()).max(min_w)
             } else {
                 doc.offset().max(1)
             };
@@ -170,20 +171,20 @@ fn span_column_widths(
     }
     if relative {
         let (defaults, explicit): (Vec<usize>, Vec<usize>) =
-            (0..columns).partition(|&c| !has_explicit[c]);
+            (0..columns).partition(|&c| !has_explicit.copy_at(c));
         if !defaults.is_empty() {
             if no_wrap {
                 for &c in &defaults {
                     widths[c] = widths[c].max(default_nat[c]);
                 }
             } else {
-                let used: usize = explicit.iter().map(|&c| widths[c]).sum();
+                let used: usize = explicit.iter().map(|&c| widths.copy_at(c)).sum();
                 let left = line_columns
                     .saturating_sub(3 * columns + 1)
                     .saturating_sub(used);
-                let wanted: Vec<usize> = defaults.iter().map(|&i| default_nat[i]).collect();
+                let wanted: Vec<usize> = defaults.iter().map(|&i| default_nat.copy_at(i)).collect();
                 for (&c, fitted) in defaults.iter().zip(fit_widths(&wanted, left)) {
-                    widths[c] = fitted.max(default_min[c]);
+                    *widths.at_mut(c) = fitted.max(default_min.copy_at(c));
                 }
             }
         }
@@ -193,7 +194,7 @@ fn span_column_widths(
         for (placed, doc) in l.cells.iter().zip(docs) {
             let width = doc.min_offset().max(1);
             let share = width / placed.cols + width % placed.cols;
-            for slot in &mut widths[placed.col..placed.col + placed.cols] {
+            for slot in widths.at_mut(placed.col..placed.col + placed.cols) {
                 *slot = (*slot).max(share);
             }
         }
@@ -222,7 +223,7 @@ struct SpanTable<'a> {
 }
 
 fn span_width(widths: &[usize], p: &Placed<'_>) -> usize {
-    widths[p.col..p.col + p.cols].iter().sum::<usize>() + 3 * (p.cols - 1)
+    widths.at(p.col..p.col + p.cols).iter().sum::<usize>() + 3 * (p.cols - 1)
 }
 
 impl SpanTable<'_> {
@@ -238,9 +239,9 @@ impl SpanTable<'_> {
         let columns = self.widths.len();
         let owner = |c: usize| {
             let row = above.or(below)?;
-            let index = l.owner[row][c]?;
+            let index = l.owner.at(row)[c]?;
             let shown = match (above, below) {
-                (Some(a), Some(b)) => l.owner[a][c] == l.owner[b][c],
+                (Some(a), Some(b)) => l.owner.at(a)[c] == l.owner.at(b)[c],
                 _ => above == below,
             };
             shown.then_some(index)
@@ -256,7 +257,7 @@ impl SpanTable<'_> {
                 } else {
                     let before = owner(c - 1);
                     let edge = if aligns {
-                        self.top_edge[c]
+                        self.top_edge.copy_at(c)
                     } else {
                         vertical(above, c) || vertical(below, c)
                     };
@@ -269,13 +270,13 @@ impl SpanTable<'_> {
             };
             match shown {
                 Some(index) => {
-                    let p = &l.cells[index];
+                    let p = l.cells.at(index);
                     out.push(junction(false));
                     let text = self.texts[index]
                         .get(y - self.tops[p.row])
                         .map_or("", Text::as_str);
                     let raw_width = span_width(self.widths, p);
-                    let width = if raw_width == 0 && !self.docs[index].is_empty() {
+                    let width = if raw_width == 0 && !self.docs.at(index).is_empty() {
                         1
                     } else {
                         raw_width
@@ -287,18 +288,18 @@ impl SpanTable<'_> {
                 }
                 None => {
                     out.push(if fill == ' ' { '|' } else { junction(true) });
-                    let left = if aligns && self.align_left[c] {
+                    let left = if aligns && self.align_left.copy_at(c) {
                         ':'
                     } else {
                         fill
                     };
-                    let right = if aligns && self.align_right[c] {
+                    let right = if aligns && self.align_right.copy_at(c) {
                         ':'
                     } else {
                         fill
                     };
                     out.push(left);
-                    out.extend(std::iter::repeat_n(fill, self.widths[c]));
+                    out.extend(std::iter::repeat_n(fill, self.widths.copy_at(c)));
                     out.push(right);
                     c += 1;
                 }
@@ -347,12 +348,12 @@ fn span_rows(
     ))?;
     for (r, &height) in heights.iter().enumerate() {
         for k in 0..height {
-            push_line(table.span_border(table.tops[r] + k, Some(r), Some(r), ' ', false))?;
+            push_line(table.span_border(table.tops.copy_at(r) + k, Some(r), Some(r), ' ', false))?;
         }
         let below = (r + 1 < rows).then_some(r + 1);
         let aligns = header_rule && r + 1 == l.head_rows;
         push_line(table.span_border(
-            table.tops[r] + height,
+            table.tops.copy_at(r) + height,
             Some(r),
             below,
             fill_after(r),
@@ -370,17 +371,17 @@ impl W<'_> {
         let is_foot = |p: &Placed<'_>| l.foot_start.is_some_and(|f| p.row >= f);
         for (index, placed) in l.cells.iter().enumerate() {
             if placed.row < l.head_rows {
-                docs[index] = Some(self.cell_doc(placed.cell)?);
+                *docs.at_mut(index) = Some(self.cell_doc(placed.cell)?);
             }
         }
         for (index, placed) in l.cells.iter().enumerate() {
             if is_foot(placed) {
-                docs[index] = Some(self.cell_doc(placed.cell)?);
+                *docs.at_mut(index) = Some(self.cell_doc(placed.cell)?);
             }
         }
         for (index, placed) in l.cells.iter().enumerate() {
             if placed.row >= l.head_rows && !is_foot(placed) {
-                docs[index] = Some(self.cell_doc(placed.cell)?);
+                *docs.at_mut(index) = Some(self.cell_doc(placed.cell)?);
             }
         }
         let docs: Vec<Doc> = docs.into_iter().map(Option::unwrap_or_default).collect();
@@ -408,7 +409,7 @@ impl W<'_> {
         }
         let foot_start = g.foot_start.unwrap_or(g.body.len());
         let mut foot_rows = Vec::with_capacity(g.body.len().saturating_sub(foot_start));
-        for row in &g.body[foot_start..] {
+        for row in g.body.at(foot_start..) {
             let mut cells = Vec::new();
             for cell in row {
                 cells.push(self.cell_doc(cell)?);
@@ -416,7 +417,7 @@ impl W<'_> {
             foot_rows.push(cells);
         }
         let mut body = Vec::with_capacity(g.body.len());
-        for row in &g.body[..foot_start] {
+        for row in g.body.at(..foot_start) {
             let mut cells = Vec::new();
             for cell in row {
                 cells.push(self.cell_doc(cell)?);
@@ -434,7 +435,7 @@ impl W<'_> {
         let columns = g.aligns.len();
         if columns == 0 {
             let count = usize::from(g.head.is_some()) + g.body.len();
-            return Ok(vec![Text::from("|  |"); count]);
+            return Ok(vec![text_from("|  |"); count]);
         }
         let docs = self.grid_cell_docs(g)?;
         let no_wrap = matches!(self.opts.wrap_text, weavon_core::WrapOption::WrapNone)
@@ -497,7 +498,7 @@ impl W<'_> {
         });
         let (head, body) = Self::rows_lines(&docs, Some(&widths), true);
         let border = |fill: char, aligns: bool| -> Text {
-            let mut out = Text::from("+");
+            let mut out = text_from("+");
             for (index, width) in widths.iter().enumerate() {
                 let align = g
                     .aligns
@@ -521,7 +522,7 @@ impl W<'_> {
             let height = cells.iter().map(Vec::len).max().unwrap_or(0).max(1);
             (0..height)
                 .map(|line| {
-                    let mut out = Text::from("|");
+                    let mut out = text_from("|");
                     for index in 0..columns {
                         let raw_width = widths.get(index).copied().unwrap_or(1);
                         let non_empty = row_docs.get(index).is_some_and(|doc| !doc.is_empty());
@@ -534,9 +535,10 @@ impl W<'_> {
                             .get(index)
                             .and_then(|c| c.get(line))
                             .map_or("", Text::as_str);
-                        out.push_str(&format!(
-                            " {} |",
-                            pad_text(Alignment::AlignLeft, width, text)
+                        out.push_str(&weavon_ast::join_text!(
+                            " ",
+                            pad_text(Alignment::AlignLeft, width, text),
+                            " |"
                         ));
                     }
                     out

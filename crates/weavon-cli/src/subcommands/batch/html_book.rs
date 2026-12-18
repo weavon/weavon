@@ -2,13 +2,15 @@
 
 use super::links::next_unique_heading_id;
 use super::*;
+use crate::CliResult;
+use weavon::shared::IntoText;
 
 pub(super) fn load_cached_template(
     custom_path: Option<&str>,
     format: &str,
     cache: &Arc<BatchCache>,
     max_depth: usize,
-) -> Result<weavon_templates::Template> {
+) -> CliResult<weavon_templates::Template> {
     let mut no_partials = |name: &str| -> Result<String> {
         let data_key = weavon_data::concat2("templates/", name.rsplit('/').next().unwrap_or(name));
         weavon_data::data_file(&data_key)
@@ -61,7 +63,7 @@ pub(super) fn load_book_syntax_definitions(
     target: &TargetConfig,
     config: &ResolvedConfig,
     ctx: &mut Context,
-) -> Result<Vec<weavon::LoadedFile>> {
+) -> CliResult<Vec<weavon::LoadedFile>> {
     let mut paths: Vec<&str> = Vec::new();
     for path in config
         .syntax_definitions
@@ -75,7 +77,7 @@ pub(super) fn load_book_syntax_definitions(
     if paths.is_empty() {
         return Ok(Vec::new());
     }
-    crate::convert::read_syntax_definition_paths(paths.into_iter(), ctx)
+    crate::convert::read_syntax_definition_paths(paths.into_iter(), ctx).map_err(Into::into)
 }
 
 /// Returns the section number of each numbered heading by its identifier,
@@ -83,9 +85,9 @@ pub(super) fn load_book_syntax_definitions(
 fn section_numbers(
     blocks: &[Block],
     max_depth: usize,
-) -> Result<HashMap<weavon::ast::Text, weavon::ast::Text>> {
+) -> CliResult<HashMap<weavon::ast::Text, weavon::ast::Text>> {
     let sections = weavon::shared::sections::make_sections(blocks.to_vec(), true, None, max_depth)?;
-    let mut entries = weavon::shared::toc::toc_entries(&sections, &|id| id.into(), max_depth)?;
+    let mut entries = weavon::shared::toc::toc_entries(&sections, &|id| id.into_text(), max_depth)?;
     let mut numbers = HashMap::new();
     while let Some(entry) = entries.pop() {
         if let Some(number) = entry.number.filter(|number| !number.is_empty()) {
@@ -129,7 +131,7 @@ pub(super) fn render_html_book(
     cache: &Arc<BatchCache>,
     syntax_definitions: Vec<weavon::LoadedFile>,
     ctx: &mut Context,
-) -> Result<()> {
+) -> CliResult<()> {
     let target = &plan.target;
     // Ensure every heading has a unique non-empty anchor id.
     let mut used_ids: HashSet<String> = HashSet::new();
@@ -139,7 +141,7 @@ pub(super) fn render_html_book(
             let (level, attr, inlines) = &mut **h;
             let text = stringify(inlines).into_string();
             let (_, id) = next_unique_heading_id(&attr.id, &text, &mut used_ids);
-            attr.id = id.as_str().into();
+            attr.id = id.as_str().into_text();
             if *level <= 3 {
                 toc_entries.push((*level, id, text));
             }
@@ -174,13 +176,14 @@ pub(super) fn render_html_book(
     let mut book_blocks = Vec::with_capacity(doc.blocks.len() + chapter_slices.len() * 2);
     for (idx, slice) in chapter_slices.iter().enumerate() {
         book_blocks.push(Block::RawBlock(Box::new((
-            weavon::ast::Format("html".into()),
-            format!("<section class=\"chapter\" id=\"chapter-{}\">", idx + 1).into(),
+            weavon::ast::Format("html".into_text()),
+            weavon::ast::join_text!("<section class=\"chapter\" id=\"chapter-", idx + 1, "\">")
+                .into_text(),
         ))));
         book_blocks.extend(slice.iter().cloned());
         book_blocks.push(Block::RawBlock(Box::new((
-            weavon::ast::Format("html".into()),
-            "</section>".into(),
+            weavon::ast::Format("html".into_text()),
+            "</section>".into_text(),
         ))));
     }
     let assembled_book = Pandoc {
@@ -192,9 +195,7 @@ pub(super) fn render_html_book(
         Output::Binary(b) => String::from_utf8_lossy(&b).into_owned(),
     };
     if body_html.len() as u64 > ctx.limits.max_output_size {
-        return Err(crate::app_err(
-            "The HTML book body exceeds the output limit.",
-        ));
+        return Err(crate::app_err("The HTML book body exceeds the output limit.").into());
     }
 
     let include_toc = target.toc.or(config.toc).unwrap_or(true);
@@ -315,7 +316,7 @@ pub(super) fn render_html_book(
     if let (Some(search_path), Some(json)) = (&plan.search_path, &search_json) {
         write_bytes_atomic(search_path, json.as_bytes())?;
     }
-    write_bytes_atomic(&plan.output_path, rendered.as_bytes())
+    write_bytes_atomic(&plan.output_path, rendered.as_bytes()).map_err(Into::into)
 }
 
 /// Escapes every case-insensitive `</style` sequence so inline CSS injected
@@ -326,8 +327,8 @@ pub(super) fn escape_css_for_style_tag(css: &str) -> String {
     let mut i = 0usize;
     let mut copied = 0usize;
     while i + 7 <= bytes.len() {
-        if &bytes[i..i + 2] == b"</" && bytes[i + 2..i + 7].eq_ignore_ascii_case(b"style") {
-            out.push_str(&css[copied..i]);
+        if bytes.at(i..i + 2) == b"</" && bytes.at(i + 2..i + 7).eq_ignore_ascii_case(b"style") {
+            out.push_str(css.at(copied..i));
             out.push_str("<\\/");
             i += 2;
             copied = i;
@@ -335,7 +336,7 @@ pub(super) fn escape_css_for_style_tag(css: &str) -> String {
             i += 1;
         }
     }
-    out.push_str(&css[copied..]);
+    out.push_str(css.at(copied..));
     out
 }
 
@@ -391,7 +392,7 @@ fn split_chapters(blocks: &[Block]) -> Vec<&[Block]> {
     let mut slices = Vec::with_capacity(starts.len());
     let mut prev = 0usize;
     for &start in &starts[1..] {
-        slices.push(&blocks[prev..start]);
+        slices.push(blocks.at(prev..start));
         prev = start;
     }
     slices.push(&blocks[prev..]);
@@ -539,7 +540,7 @@ pub(super) fn text_words(text: &str) -> Vec<Inline> {
         if !out.is_empty() {
             out.push(Inline::Space);
         }
-        out.push(Inline::Str(word.into()));
+        out.push(Inline::Str(word.into_text()));
     }
     out
 }
@@ -562,7 +563,7 @@ fn bcp47_script(lang: &str) -> Option<&str> {
 }
 
 fn is_rtl_script(script: &str) -> bool {
-    matches!(
+    weavon::ast::is_name!(
         script.to_ascii_lowercase().as_str(),
         "arab"
             | "aran"
@@ -607,7 +608,7 @@ pub(super) fn is_rtl_language(lang: &str) -> bool {
         return is_rtl_script(script);
     }
     let primary = lang.split(['-', '_']).next().unwrap_or("");
-    matches!(
+    weavon::ast::is_name!(
         primary.to_ascii_lowercase().as_str(),
         "ar" | "he" | "iw" | "fa" | "ur" | "ps" | "yi" | "dv" | "ug" | "syr"
     )

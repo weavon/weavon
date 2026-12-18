@@ -1,4 +1,6 @@
 use super::*;
+use weavon_ast::slicing::EditExt as _;
+use weavon_ast::slicing::SliceExt as _;
 
 impl Fonts {
     /// `true` when a run of CJK text selects one face for the full run.
@@ -30,7 +32,9 @@ impl Fonts {
         let css_len = self.css_stack(font).map_or(0, |pair| pair.css_len);
         let (stack, order) = self.stack_for(font, false);
         let mut chars: Vec<char> = run.chars().filter(|&c| is_han_run_char(c)).collect();
-        chars.sort_unstable();
+        if !chars.is_sorted() {
+            chars.sort_cold();
+        }
         chars.dedup();
         let mut default_pos: Option<usize> = None;
         let mut one_face = true;
@@ -98,7 +102,7 @@ impl Fonts {
                 && from > first
             {
                 let index = order.remove(from);
-                order.insert(first, index);
+                order.insert_at(first, index);
             }
             let mut stack = FontStack::new();
             for &index in &order {
@@ -149,7 +153,7 @@ impl Fonts {
             (2, true, false) => "F6".to_owned(),
             _ => {
                 self.extra_names += 1;
-                format!("F{}", 6 + self.extra_names)
+                weavon_ast::join_text!("F", 6 + self.extra_names)
             }
         };
         self.variants.push(Variant {
@@ -473,7 +477,7 @@ impl Fonts {
             .get_mut(face_idx)
             .filter(|face| face.scale == 1.0)?;
         match face_entry.used.get(&GlyphId(gid)) {
-            Some(first) if first.len() != 1 || first[0] != c => return None,
+            Some(first) if first.len() != 1 || first.copy_at(0) != c => return None,
             Some(_) => {}
             None => {
                 face_entry.used.insert(GlyphId(gid), vec![c]);

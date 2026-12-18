@@ -1,5 +1,7 @@
 //! Main DOCX-to-Pandoc AST conversion pipeline.
 
+use weavon_ast::slicing::EditExt as _;
+use weavon_core::shared::{IntoText, text_from};
 mod blocks;
 mod body_stream;
 mod document;
@@ -16,12 +18,13 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
 use std::sync::Arc;
 
+use crate::Result;
 use weavon_archive::opc::resolve_target;
 use weavon_archive::xml::{XmlBudget, XmlError, XmlParseError};
 use weavon_archive::zip::{Archive, ArchiveError, ArchiveLimits, ArchiveOpenError};
 use weavon_ast::{Attr, Block, Inline, MathType, MetaValue, Pandoc, Table, Target, Text};
 use weavon_core::{
-    Context, Error, Extension, OfficeFamily, OfficeShadow, ReaderOptions, Result, SourcePackage,
+    Context, Error, Extension, OfficeFamily, OfficeShadow, ReaderOptions, SourcePackage,
     TrackChanges,
 };
 use weavon_scene::tree::PandocCell;
@@ -64,7 +67,7 @@ fn relationship_base(main_part: &str, native: bool) -> String {
     if native {
         main_part.to_owned()
     } else {
-        format!("word/{}", main_part.rsplit('/').next().unwrap_or(main_part))
+        weavon_ast::join_text!("word/", main_part.rsplit('/').next().unwrap_or(main_part))
     }
 }
 
@@ -73,15 +76,17 @@ pub(crate) fn read_docx(
     bytes: &[u8],
     options: &ReaderOptions,
     context: &mut Context,
-) -> Result<Pandoc> {
+) -> weavon_core::Result<Pandoc> {
     if bytes.len() as u64 > context.limits.max_input_size {
         return Err(Error::Parse(
-            format!(
-                "DOCX input size {} exceeds limit of {} bytes",
+            weavon_ast::join_text!(
+                "DOCX input size ",
                 bytes.len(),
-                context.limits.max_input_size
+                " exceeds limit of ",
+                context.limits.max_input_size,
+                " bytes"
             )
-            .into(),
+            .into_text(),
         ));
     }
 
@@ -108,7 +113,7 @@ pub(crate) fn read_docx(
     let main_bytes = archive
         .read(&main_part)
         .map_err(map_read_error)?
-        .ok_or_else(|| Error::Some(DOC_ERROR.into()))?;
+        .ok_or_else(|| Error::Some(DOC_ERROR.into_text()))?;
 
     let native_features = native || options.native_features;
     // Accept and reject modes must regenerate revision-bearing documents.
@@ -166,7 +171,7 @@ pub(crate) fn read_docx(
     )
     .map_err(|err| match err {
         StreamError::Xml(xml_err) => map_xml_error(xml_err),
-        StreamError::App(app_err) => app_err,
+        StreamError::App(app_err) => app_err.into(),
     })?;
     let BodyStream {
         mut raw_items,
@@ -177,7 +182,7 @@ pub(crate) fn read_docx(
         ..
     } = stream;
     if !found_body {
-        return Err(Error::Some(DOC_ERROR.into()));
+        return Err(Error::Some(DOC_ERROR.into_text()));
     }
     drop(doc_rels);
     let mut provenance = collect.then(Vec::new);
@@ -277,12 +282,12 @@ fn strip_caption_separator(inlines: &mut Vec<Inline>) {
         return;
     };
     if rest.is_empty() {
-        inlines.remove(start);
+        inlines.remove_at(start);
         if matches!(inlines.get(start), Some(Inline::Space)) {
-            inlines.remove(start);
+            inlines.remove_at(start);
         }
     } else {
-        *text = rest.into();
+        *text = rest.into_text();
     }
 }
 
@@ -656,12 +661,14 @@ impl<'a, 'b> Converter<'a, 'b> {
     ) -> Result<Vec<BodyItem>> {
         if self.depth > self.context.limits.max_nesting_depth {
             return Err(Error::Parse(
-                format!(
-                    "DOCX nesting exceeded limit of {} levels",
-                    self.context.limits.max_nesting_depth
+                weavon_ast::join_text!(
+                    "DOCX nesting exceeded limit of ",
+                    self.context.limits.max_nesting_depth,
+                    " levels"
                 )
-                .into(),
-            ));
+                .into_text(),
+            )
+            .into());
         }
         if self.in_expanded_note_or_comment() {
             self.charge_expanded_node()?;
@@ -770,7 +777,7 @@ impl<'a, 'b> Converter<'a, 'b> {
             && let Some((nid, ilvl)) = self.numbering.by_style_id(sid)
         {
             props.num_pr = Some(crate::styles::NumPr {
-                num_id: Text::from(nid),
+                num_id: text_from(nid),
                 ilvl,
             });
         }
@@ -873,7 +880,7 @@ impl<'a, 'b> Converter<'a, 'b> {
         resolved.clear();
         self.raw_scratch = resolved;
         self.run_atoms.truncate(atom_start);
-        self.run_text_buf.truncate(text_start);
+        self.run_text_buf.truncate_at(text_start);
         if label_end.is_some() && native {
             strip_caption_separator(&mut inlines);
         }

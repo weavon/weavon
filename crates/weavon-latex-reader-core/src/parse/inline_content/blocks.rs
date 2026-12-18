@@ -1,4 +1,5 @@
 use super::*;
+use weavon_core::shared::text_from;
 
 impl<'a, 'c> Parser<'a, 'c> {
     pub fn blocks(&mut self, end: End) -> R<Vec<Block>> {
@@ -247,7 +248,7 @@ impl<'a, 'c> Parser<'a, 'c> {
                         parser.skip_options()?;
                         let inner = parser.blocks(End::Environment(&environment))?;
                         blocks.push(Block::div(
-                            Attr::new("", vec![Text::new(&*environment)], vec![]),
+                            Attr::new("", vec![text_from(&environment)], vec![]),
                             inner,
                         ));
                         if parser.peek_raw().is_none() {
@@ -307,7 +308,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             )?;
             return Ok(LoopStep::Continue);
         }
-        if !matches!(
+        if !weavon_ast::is_name!(
             &*word,
             "emph" | "textbf" | "textit" | "texttt" | "href" | "url" | "cite" | "footnote"
         ) && (self.cold.block_command)(self, &word, blocks)?

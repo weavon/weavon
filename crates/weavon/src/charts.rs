@@ -9,6 +9,7 @@
 //! Malformed specifications, unsupported chart types, or blocked external
 //! sources emit a `W_CHART_UNSUPPORTED` warning and leave the code block intact.
 
+use weavon_core::shared::IntoText;
 mod data;
 mod parse;
 mod render;
@@ -124,8 +125,10 @@ pub fn render_chart_svg(
     context: &mut Context,
 ) -> std::result::Result<String, String> {
     if source.len() > MAX_SOURCE {
-        return Err(format!(
-            "the chart source has more than {MAX_SOURCE} bytes (the source limit)"
+        return Err(weavon_ast::join_text!(
+            "the chart source has more than ",
+            MAX_SOURCE,
+            " bytes (the source limit)"
         ));
     }
     let parsed = parse::parse_spec(source, options)?;
@@ -151,7 +154,7 @@ pub fn render_chart_svg(
 /// Returns the media bag path for a rendered chart SVG.
 pub fn media_path(key: &str) -> String {
     let prefix: String = key.chars().take(12).collect();
-    format!("media/chart-{prefix}.svg")
+    weavon_ast::join_text!("media/chart-", prefix, ".svg")
 }
 
 /// Replaces each `chart` / `weavon-chart` code block in `doc` with its vector SVG.
@@ -215,7 +218,7 @@ pub fn expand_charts(
                 stats.unsupported += 1;
                 let mut diagnostic = Diagnostic::warning(
                     "W_CHART_UNSUPPORTED",
-                    format!("the {kind} block is not drawn: {message}"),
+                    weavon_ast::join_text!("the ", kind, " block is not drawn: ", message),
                 )
                 .with_help("the code block stays as it is");
                 if let Some(span) = span {
@@ -266,28 +269,28 @@ fn chart_block(
 ) -> Block {
     let url = match output {
         DiagramOutput::InlineSvg => {
-            let raw = Block::raw_block(Format("html".into()), svg.into());
+            let raw = Block::raw_block(Format("html".into_text()), svg.into_text());
             if attr.id.is_empty() {
                 return raw;
             }
             return Block::div(
                 Attr {
                     id: attr.id.clone(),
-                    classes: vec!["chart".into()],
+                    classes: vec!["chart".into_text()],
                     attributes: Vec::new(),
                 },
                 vec![raw],
             );
         }
         DiagramOutput::DataUriImage => {
-            format!("data:image/svg+xml;base64,{}", base64(svg.as_bytes()))
+            weavon_ast::join_text!("data:image/svg+xml;base64,", base64(svg.as_bytes()))
         }
         DiagramOutput::MediaBagSvg => {
             let path = media_path(key);
             context.media.insert(
                 path.clone(),
                 MediaItem {
-                    mime_type: "image/svg+xml".into(),
+                    mime_type: "image/svg+xml".into_text(),
                     contents: svg.into_bytes(),
                 },
             );
@@ -298,7 +301,10 @@ fn chart_block(
         .attributes
         .iter()
         .find(|(k, _)| k == "alt")
-        .map_or_else(|| format!("{kind} chart"), |(_, v)| v.to_string());
+        .map_or_else(
+            || weavon_ast::join_text!(kind, " chart"),
+            |(_, v)| v.to_string(),
+        );
     Block::Para(vec![Inline::image(
         Attr {
             id: attr.id.clone(),
@@ -307,7 +313,7 @@ fn chart_block(
         },
         words(&alt),
         Target {
-            url: url.into(),
+            url: url.into_text(),
             title: Default::default(),
         },
     )])

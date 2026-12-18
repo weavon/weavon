@@ -75,7 +75,7 @@ pub(super) fn invalid() -> Error {
 }
 
 fn allowed(command: &str) -> &'static [&'static str] {
-    match command {
+    weavon::ast::match_name! { command,
         "rotate" | "crop" => &["--output", "--expect-sha256", "--in-place", "--pages"],
         "fill" => &[
             "--output",
@@ -273,11 +273,15 @@ pub(super) fn run(args: &[String]) -> Result<i32> {
     }
     match job.dest {
         Destination::Copy(_) => {
+            #[cfg(unix)]
+            super::super::copy_access_mode(input, &staged.0)
+                .map_err(io(input, "setPermissions"))?;
             fs::hard_link(&staged.0, dest).map_err(io(dest, "createFileLink"))?
         }
         Destination::Replace(hash) => {
             let _lock = TempFile::lock(input)?;
-            let undo = input.with_extension(format!("{}.undo", hash.to_ascii_lowercase()));
+            let undo =
+                input.with_extension(weavon::ast::join_text!(hash.to_ascii_lowercase(), ".undo"));
             let backup = TempFile::write(&undo, &sources[0].0)?;
             if read(&backup.0, sources[0].0.len())? != sources[0].0 {
                 return Err(invalid());
@@ -293,10 +297,17 @@ pub(super) fn run(args: &[String]) -> Result<i32> {
             if read(input, sources[0].0.len())? != sources[0].0 {
                 return Err(failed("The source changed before replacement."));
             }
+            #[cfg(unix)]
+            super::super::copy_access_mode(input, &staged.0)
+                .map_err(io(input, "setPermissions"))?;
             fs::rename(&staged.0, input).map_err(io(input, "renameFile"))?;
             sync_parent(input)?;
             if matches!(job.op, Edit::Redact(_)) {
-                let note = format!("The undo copy {} keeps the removed text.\n", undo.display());
+                let note = weavon::ast::join_text!(
+                    "The undo copy ",
+                    undo.display(),
+                    " keeps the removed text.\n"
+                );
                 let _ = crate::stderr::text(&note);
             }
         }
@@ -312,9 +323,7 @@ fn write(op: &Edit<'_>, docs: &[CosDoc<'_>], out: &mut Vec<u8>) -> Result<()> {
         Edit::Info(key, text) => set_info(doc, &[(*key, Some(text))], out),
         Edit::Extract(range) => extract_pages(doc, range, out),
         Edit::Reorder(range) => reorder_pages(doc, range, out),
-        Edit::Merge => {
-            merge_documents(&docs.iter().collect::<Vec<_>>(), &limits(false), out)
-        }
+        Edit::Merge => merge_documents(&docs.iter().collect::<Vec<_>>(), &limits(false), out),
         Edit::Repair => repair_document(doc, out),
         Edit::Fill { values, flatten } => {
             let values = forms::resolve(doc, values)?;
@@ -332,10 +341,12 @@ fn write(op: &Edit<'_>, docs: &[CosDoc<'_>], out: &mut Vec<u8>) -> Result<()> {
             if stats.unchecked != 0 {
                 let streams = match stats.unchecked {
                     1 => "1 stream".to_owned(),
-                    n => format!("{n} streams"),
+                    n => weavon::ast::join_text!(n, " streams"),
                 };
-                return Err(failed(format!(
-                    "The redaction could not read {streams}, so a term can remain in the file. Nothing was written."
+                return Err(failed(weavon::ast::join_text!(
+                    "The redaction could not read ",
+                    streams,
+                    ", so a term can remain in the file. Nothing was written."
                 )));
             }
             Ok(())
@@ -392,10 +403,12 @@ impl TempFile {
         let path = input.with_file_name(name);
         match Self::create(path.clone()) {
             Ok((lock, _)) => Ok(lock),
-            Err(e) if e.kind() == ErrorKind::AlreadyExists => Err(failed(format!(
-                "Another in-place edit of {} is running. If no edit runs, delete {}.",
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => Err(failed(weavon::ast::join_text!(
+                "Another in-place edit of ",
                 input.display(),
-                path.display()
+                " is running. If no edit runs, delete ",
+                path.display(),
+                "."
             ))),
             Err(e) => Err(io(&path, "withFile")(e)),
         }

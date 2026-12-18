@@ -1,4 +1,5 @@
 use super::*;
+use weavon_core::shared::{IntoText, text_from};
 
 impl<'a, 'c> Cold<'_, 'a, 'c> {
     fn blocks_of(&mut self, tokens: Vec<Tok>) -> R<Vec<Block>> {
@@ -107,12 +108,18 @@ impl<'a, 'c> ColdRef<'_, 'a, 'c> {
                     match graphics_option_misfit(tokens.clone(), |tok| self.ends_input(tok)) {
                         Some(Misfit::Token(tok)) => {
                             let shown = self.tok_first_text(tok);
-                            return Err(self.error_at(tok, &format!("unexpected {shown}")));
+                            return Err(
+                                self.error_at(tok, &weavon_ast::join_text!("unexpected ", shown))
+                            );
                         }
                         Some(Misfit::KeyStart(tok)) => {
                             let (line, column) = self.tok_position(tok);
-                            let message = format!(
-                                "unexpected Tok (line {line}, column {column}) Symbol \"=\""
+                            let message = weavon_ast::join_text!(
+                                "unexpected Tok (line ",
+                                line,
+                                ", column ",
+                                column,
+                                ") Symbol \"=\""
                             );
                             return self.stop_at(line, column + 1, &message);
                         }
@@ -209,16 +216,16 @@ impl<'a, 'c> ColdRef<'_, 'a, 'c> {
         }
         let tok_text = self.tok_first_text(tok);
         let mut shown = match tok.kind() {
-            Kind::Newline | Kind::Par => Text::from("\n"),
-            Kind::Comment => tok_text.trim_end_matches('\n').into(),
-            _ => weavon_ast::Text::new(tok_text),
+            Kind::Newline | Kind::Par => text_from("\n"),
+            Kind::Comment => tok_text.trim_end_matches('\n').into_text(),
+            _ => text_from(tok_text),
         };
         if kind(tok) == Kind::Word
             && let Some(space) = tokens.next().filter(|next| next.kind() == Kind::Space)
         {
             shown.push_str(self.tok_text(space));
         }
-        Err(self.error_at(tok, &format!("unexpected {shown}")))
+        Err(self.error_at(tok, &weavon_ast::join_text!("unexpected ", shown)))
     }
 
     /// Checks that a subsequent required `{...}` group argument follows.
@@ -258,16 +265,16 @@ impl<'a, 'c> ColdRef<'_, 'a, 'c> {
         }
         let tok_text = self.tok_first_text(tok);
         let mut shown = match tok.kind() {
-            Kind::Newline | Kind::Par => Text::from("\n"),
-            Kind::Comment => tok_text.trim_end_matches('\n').into(),
-            _ => weavon_ast::Text::new(tok_text),
+            Kind::Newline | Kind::Par => text_from("\n"),
+            Kind::Comment => tok_text.trim_end_matches('\n').into_text(),
+            _ => text_from(tok_text),
         };
         if tok.kind() == Kind::Word
             && let Some(space) = tokens.next().filter(|next| next.kind() == Kind::Space)
         {
             shown.push_str(self.tok_text(space));
         }
-        Err(self.error_at(tok, &format!("unexpected {shown}")))
+        Err(self.error_at(tok, &weavon_ast::join_text!("unexpected ", shown)))
     }
 
     /// True when `tok` is a macro or a conditional that the parser expands.

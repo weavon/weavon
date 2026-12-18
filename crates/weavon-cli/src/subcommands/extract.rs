@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 
 use std::time::{Duration, Instant};
+use weavon::shared::IntoText;
 
 use weavon::ast::json::{JsonWriter, value_to_json};
 use weavon::ast::{Block, Inline, Pandoc, Row, Text, walk};
@@ -36,7 +37,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         match arg {
             Arg::Positional(path) if input.is_none() => input = Some(path),
             Arg::Positional(path) => return Err(args.extra(&path)),
-            Arg::Option(name, value) => match name.as_str() {
+            Arg::Option(name, value) => weavon::ast::match_name! { name.as_str(),
                 "-f" | "--from" => load.from = Some(args.value(&name, value)?),
                 "-o" | "--output" => output = Some(args.value(&name, value)?),
                 "-t" | "--to" | "--format" => format = args.value(&name, value)?,
@@ -47,13 +48,13 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
                 "--ocr-max-pages" => ocr_max_pages = Some(args.number(&name, value)?),
                 "--clean" | "--main-content" | "--allow-network" | "--envelope" => {
                     args.flag(&name, value)?;
-                    match name.as_str() {
+                    weavon::ast::match_name! { name.as_str(),
                         "--clean" => load.clean = true,
                         "--main-content" => load.main_content = true,
                         "--envelope" => envelope = true,
                         _ => allow_network = true,
                     }
-                }
+                },
                 _ => return Err(args.unknown(&name)),
             },
         }
@@ -294,24 +295,32 @@ impl PdfPageFallback for Ocr<'_> {
         let input = match copy_pdf_page(self.bytes, number, &context) {
             Ok(input) => input,
             Err(error) => {
-                note(&format!("Warning: OCR skipped page {number}. {error}"));
+                note(&weavon::ast::join_text!(
+                    "Warning: OCR skipped page ",
+                    number,
+                    ". ",
+                    error
+                ));
                 return None;
             }
         };
         self.pages_left -= 1;
         let environment = [
-            ("WEAVON_OCR_PAGE".into(), Some(number.to_string().into())),
             (
-                "WEAVON_OCR_WIDTH_PT".into(),
-                Some(page.width_pt.to_string().into()),
+                "WEAVON_OCR_PAGE".into_text(),
+                Some(number.to_string().into_text()),
             ),
             (
-                "WEAVON_OCR_HEIGHT_PT".into(),
-                Some(page.height_pt.to_string().into()),
+                "WEAVON_OCR_WIDTH_PT".into_text(),
+                Some(page.width_pt.to_string().into_text()),
             ),
             (
-                "WEAVON_OCR_IMAGE_COUNT".into(),
-                Some(page.image_count.to_string().into()),
+                "WEAVON_OCR_HEIGHT_PT".into_text(),
+                Some(page.height_pt.to_string().into_text()),
+            ),
+            (
+                "WEAVON_OCR_IMAGE_COUNT".into_text(),
+                Some(page.image_count.to_string().into_text()),
             ),
         ];
         let request = ProcessRequest {
@@ -330,7 +339,12 @@ impl PdfPageFallback for Ocr<'_> {
         ) {
             Ok(result) => result,
             Err(error) => {
-                note(&format!("Warning: OCR failed on page {number}. {error}"));
+                note(&weavon::ast::join_text!(
+                    "Warning: OCR failed on page ",
+                    number,
+                    ". ",
+                    error
+                ));
                 return None;
             }
         };
@@ -342,16 +356,21 @@ impl PdfPageFallback for Ocr<'_> {
             return None;
         }
         let Ok(text) = String::from_utf8(result.stdout) else {
-            note(&format!(
-                "Warning: OCR returned invalid UTF-8 on page {number}."
+            note(&weavon::ast::join_text!(
+                "Warning: OCR returned invalid UTF-8 on page ",
+                number,
+                "."
             ));
             return None;
         };
         match ocr_blocks(&text, &mut context) {
             Ok(blocks) => (!blocks.is_empty()).then_some(blocks),
             Err(error) => {
-                note(&format!(
-                    "Warning: Weavon cannot read the OCR output of page {number}. {error}"
+                note(&weavon::ast::join_text!(
+                    "Warning: Weavon cannot read the OCR output of page ",
+                    number,
+                    ". ",
+                    error
                 ));
                 None
             }
@@ -364,13 +383,13 @@ fn ocr_blocks(text: &str, context: &mut Context) -> Result<Vec<Block>> {
     let mode = CompatMode::Native;
     let mut read = |format: &str| {
         let reader = formats::text_reader_with_mode(format, mode)
-            .ok_or_else(|| Error::UnknownReader(format.into()))?;
+            .ok_or_else(|| Error::UnknownReader(format.into_text()))?;
         let mut options = ReaderOptions::default();
         options.extensions =
             formats::format_spec_with_mode(format, mode).extensions_with_mode(mode)?;
         let sources = Sources(vec![Source {
             name: Text::default(),
-            text: text.as_str().into(),
+            text: text.as_str().into_text(),
         }]);
         reader.read(&sources, &options, context)
     };
@@ -384,7 +403,7 @@ fn ocr_blocks(text: &str, context: &mut Context) -> Result<Vec<Block>> {
 
 fn command_words(command: &str) -> Result<Vec<Text>> {
     if std::path::Path::new(command).is_file() {
-        return Ok(vec![command.into()]);
+        return Ok(vec![command.into_text()]);
     }
     let mut words = Vec::new();
     let mut word = String::new();
@@ -399,7 +418,7 @@ fn command_words(command: &str) -> Result<Vec<Text>> {
             (_, Some(end)) if ch == end => quote = None,
             (_, None) if ch.is_whitespace() => {
                 if started {
-                    words.push(std::mem::take(&mut word).into());
+                    words.push(std::mem::take(&mut word).into_text());
                     started = false;
                 }
                 continue;
@@ -409,7 +428,7 @@ fn command_words(command: &str) -> Result<Vec<Text>> {
         started = true;
     }
     if started {
-        words.push(word.into());
+        words.push(word.into_text());
     }
     if quote.is_some() || words.first().is_none_or(Text::is_empty) {
         return Err(invalid());
@@ -428,7 +447,7 @@ fn markdown(doc: &Pandoc, writer_name: &str, clean: bool, context: &mut Context)
     };
     let mode = CompatMode::Native;
     let writer = formats::writer_with_mode(writer_name, mode)
-        .ok_or_else(|| Error::UnknownWriter(writer_name.into()))?;
+        .ok_or_else(|| Error::UnknownWriter(writer_name.into_text()))?;
     let mut options = WriterOptions::default();
     options.extensions =
         formats::format_spec_with_mode(writer_name, mode).extensions_with_mode(mode)?;

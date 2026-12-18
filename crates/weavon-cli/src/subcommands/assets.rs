@@ -15,6 +15,8 @@
 //! Strict image-dimension (`MAX_IMAGE_DIM`, `MAX_IMAGE_PIXELS`) and byte-size
 //! (`MAX_ASSET_INPUT_BYTES`) budgets protect against image bombs and OOMs.
 
+use weavon::ast::slicing::SliceExt as _;
+use weavon::shared::{IntoText, text_from};
 mod image;
 
 use std::collections::HashSet;
@@ -231,10 +233,9 @@ impl AssetOptimizer {
         let digest = sha256_hex(&original_bytes);
 
         let emitted = {
-            let mut guard = self
-                .state
-                .lock()
-                .map_err(|_| Error::ShouldNeverHappen("asset optimizer lock poisoned".into()))?;
+            let mut guard = self.state.lock().map_err(|_| {
+                Error::ShouldNeverHappen("asset optimizer lock poisoned".into_text())
+            })?;
             guard.stats.references += 1;
             guard.stats.bytes_before = guard.stats.bytes_before.saturating_add(before_len);
 
@@ -248,7 +249,7 @@ impl AssetOptimizer {
                 else {
                     return Ok(None);
                 };
-                let short_hash = &digest[..16.min(digest.len())];
+                let short_hash = digest.at(..16.min(digest.len()));
                 let file_name = weavon_data::concat3(short_hash, ".", out_ext);
                 self.emit_asset_confined(&file_name, &optimized)?;
 
@@ -278,9 +279,9 @@ impl AssetOptimizer {
         let full_asset_path = resolved_assets_dir.join(&emitted.file_name);
         let rel_url = relative_posix_path(&resolved_out_dir, &full_asset_path);
         context.media.insert(
-            Text::from(rel_url.as_str()),
+            text_from(rel_url.as_str()),
             MediaItem {
-                mime_type: Text::from(emitted.mime),
+                mime_type: text_from(emitted.mime),
                 contents: emitted.bytes,
             },
         );
@@ -475,12 +476,12 @@ fn relative_posix_path(from_dir: &Path, to_file: &Path) -> String {
         .take_while(|(a, b)| a == b)
         .count();
     let mut parts: Vec<String> = Vec::new();
-    for comp in &from_comps[common..] {
+    for comp in from_comps.at(common..) {
         if matches!(comp, Component::Normal(_)) {
             parts.push("..".to_owned());
         }
     }
-    for comp in &to_comps[common..] {
+    for comp in to_comps.at(common..) {
         if let Component::Normal(seg) = comp {
             parts.push(seg.to_string_lossy().into_owned());
         }

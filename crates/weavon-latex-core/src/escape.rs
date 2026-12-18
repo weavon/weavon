@@ -1,6 +1,9 @@
 //! Escaping of text for LaTeX output.
 
 use std::borrow::Cow;
+use weavon_ast::slicing::SliceExt as _;
+
+use weavon_ast::ucd::{GeneralCategory, general_category_15_1};
 
 /// The context of a string. Each context has its own escaping rules.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -87,8 +90,8 @@ pub fn escape_into(
                 plain += 1;
             }
             if plain > 0 {
-                out.push_str(&rest[..plain]);
-                chars = rest[plain..].chars();
+                out.push_str(rest.at(..plain));
+                chars = rest.at(plain..).chars();
             }
         }
         let Some(c) = chars.next() else { break };
@@ -173,11 +176,11 @@ fn escape_url_into(input: &str, out: &mut String) {
             b'\\' => "/",
             _ => continue,
         };
-        out.push_str(&input[start..i]);
+        out.push_str(input.at(start..i));
         out.push_str(replacement);
         start = i + 1;
     }
-    out.push_str(&input[start..]);
+    out.push_str(input.at(start..));
 }
 
 /// Borrows `input` when it needs neither URI percent-encoding nor LaTeX URL
@@ -243,8 +246,8 @@ pub fn escape_code_cow<'a>(
                 plain += 1;
             }
             if plain > 0 {
-                buf.push_str(&rest[..plain]);
-                chars = rest[plain..].chars();
+                buf.push_str(rest.at(..plain));
+                chars = rest.at(plain..).chars();
             }
         }
         let Some(c) = chars.next() else { break };
@@ -408,8 +411,9 @@ fn latin_decomposition(c: char) -> Option<(char, char)> {
     })
 }
 
-/// Writes a control word. In text, a following letter needs a space and a
-/// following space or the end of the string needs `{}`.
+/// Writes a control word. In text, a following letter of Unicode 15.1 needs
+/// a space, and a following space or the end of the string needs `{}`. A
+/// no-break space is not a space here, because it becomes `~` or `\,`.
 fn command(out: &mut String, name: &str, next: Option<char>, always_braces: bool) {
     out.push_str(name);
     if always_braces {
@@ -417,11 +421,16 @@ fn command(out: &mut String, name: &str, next: Option<char>, always_braces: bool
         return;
     }
     match next {
-        Some(c) if c.is_alphabetic() => out.push(' '),
+        Some(c) if general_category_15_1(c).is_letter() => out.push(' '),
         None => out.push_str("{}"),
-        Some(c) if c.is_whitespace() => out.push_str("{}"),
+        Some(c) if is_space(c) && !matches!(c, '\u{a0}' | '\u{202f}') => out.push_str("{}"),
         Some(_) => {}
     }
+}
+
+/// The `isSpace` function of GHC: the controls from tab to carriage return, and Zs.
+fn is_space(c: char) -> bool {
+    matches!(c, '\t'..='\r') || general_category_15_1(c) == GeneralCategory::Space
 }
 
 fn quote(out: &mut String, ligature: &str, next: Option<char>) {
@@ -444,13 +453,13 @@ pub fn escape_uri(input: &str) -> String {
 pub fn escape_uri_cow(input: &str) -> Cow<'_, str> {
     let needs_escape = input
         .chars()
-        .any(|c| c.is_whitespace() || "<>|\"{}[]^`".contains(c));
+        .any(|c| is_space(c) || "<>|\"{}[]^`".contains(c));
     if !needs_escape {
         return Cow::Borrowed(input);
     }
     let mut out = String::with_capacity(input.len() + 8);
     for c in input.chars() {
-        if c.is_whitespace() || "<>|\"{}[]^`".contains(c) {
+        if is_space(c) || "<>|\"{}[]^`".contains(c) {
             let mut buffer = [0u8; 4];
             for byte in c.encode_utf8(&mut buffer).bytes() {
                 const HEX: &[u8; 16] = b"0123456789ABCDEF";

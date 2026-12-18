@@ -3,6 +3,9 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::sync::Arc;
+use weavon_ast::slicing::CellExt as _;
+use weavon_ast::slicing::SliceExt as _;
+use weavon_core::shared::text_from;
 
 use weavon_ast::{Alignment, Text};
 
@@ -262,10 +265,10 @@ impl StyleSheet {
                 v == "1" || v.eq_ignore_ascii_case("true") || v.eq_ignore_ascii_case("on")
             });
             if is_default && kind == "paragraph" && sheet.default_para_style.is_none() {
-                sheet.default_para_style = Some(Text::from(id));
+                sheet.default_para_style = Some(text_from(id));
             }
             sheet.styles.insert(
-                Text::from(id),
+                text_from(id),
                 StyleDef {
                     name: Arc::from(name),
                     based_on,
@@ -280,21 +283,21 @@ impl StyleSheet {
     /// Resolves `id` on demand, reusing cached reusable parents and enforcing
     /// cumulative step and entry budgets, and invokes `f` with the result.
     fn with_resolved<R>(&self, id: &str, f: impl FnOnce(Option<&ResolvedStyle>) -> R) -> R {
-        if let Some(entry) = self.cache.borrow().get_cached(id) {
+        if let Some(entry) = self.cache.read_ref().get_cached(id) {
             return f(Some(entry));
         }
         if !self.styles.contains_key(id) {
             return f(None);
         }
         let uncached = self.resolve_uncached(id);
-        if let Some(entry) = self.cache.borrow().get_cached(id) {
+        if let Some(entry) = self.cache.read_ref().get_cached(id) {
             return f(Some(entry));
         }
         f(uncached.as_ref())
     }
 
     fn resolve_uncached(&self, id: &str) -> Option<ResolvedStyle> {
-        let mut cache = self.cache.borrow_mut();
+        let mut cache = self.cache.write_ref();
         if cache.index.contains_key(id) {
             return None;
         }
@@ -310,7 +313,7 @@ impl StyleSheet {
 
         while let Some(cur_id) = cur {
             if let Some(&idx) = cache.index.get(cur_id) {
-                let cached = &cache.entries[idx];
+                let cached = cache.entries.at(idx);
                 if cached.reusable && walked.len() + cached.depth <= MAX_STYLE_CHAIN {
                     base_parent = Some(cached.clone());
                 } else {
@@ -347,7 +350,7 @@ impl StyleSheet {
             for (idx, (style_id, def)) in walked.into_iter().rev().enumerate() {
                 let resolved = extend_resolved(style_id, def, parent.as_ref());
                 if idx >= skip_caching && cache.index.len() < self.entry_budget {
-                    cache.insert_cached(Text::from(style_id), resolved.clone());
+                    cache.insert_cached(text_from(style_id), resolved.clone());
                     parent = Some(resolved);
                 } else {
                     last_built = Some(resolved);
@@ -384,7 +387,7 @@ impl StyleSheet {
         }
         let resolved = build_resolved_from_chain(id, &chain);
         if cache.index.len() < self.entry_budget {
-            cache.insert_cached(Text::from(id), resolved);
+            cache.insert_cached(text_from(id), resolved);
             None
         } else {
             Some(resolved)
@@ -431,7 +434,7 @@ impl StyleSheet {
                     )
                 } else {
                     let names = if style_id.is_some() {
-                        StyleNames::from_vec(vec![Text::from(id)])
+                        StyleNames::from_vec(vec![text_from(id)])
                     } else {
                         StyleNames::new()
                     };
@@ -472,7 +475,7 @@ impl StyleSheet {
                     )
                 } else {
                     let names = if direct_style_id.is_some() {
-                        StyleNames::from_vec(vec![Text::from(id)])
+                        StyleNames::from_vec(vec![text_from(id)])
                     } else {
                         StyleNames::new()
                     };
@@ -562,7 +565,7 @@ impl StyleSheet {
                     out.style = Some(Arc::new(RunStyle {
                         style_id: Some(Arc::clone(&sid)),
                         style_name: Some(sid),
-                        style_names: StyleNames::from_vec(vec![Text::from(style_id)]),
+                        style_names: StyleNames::from_vec(vec![text_from(style_id)]),
                         ..RunStyle::default()
                     }));
                 }
@@ -627,12 +630,12 @@ pub(crate) fn is_code_char_style(name: &str) -> bool {
 /// Strips a case-insensitive heading prefix (`heading `, `heading`, `título `,
 /// `überschrift `, `titre `) without allocating a lowercased string.
 fn strip_heading_prefix(name: &str) -> Option<&str> {
-    if name.len() >= 7 && name.is_char_boundary(7) && name[..7].eq_ignore_ascii_case("heading") {
-        let rest = &name[7..];
+    if name.len() >= 7 && name.is_char_boundary(7) && name.at(..7).eq_ignore_ascii_case("heading") {
+        let rest = name.at(7..);
         return Some(rest.strip_prefix(' ').unwrap_or(rest));
     }
-    if name.len() >= 6 && name.is_char_boundary(6) && name[..6].eq_ignore_ascii_case("titre ") {
-        return Some(&name[6..]);
+    if name.len() >= 6 && name.is_char_boundary(6) && name.at(..6).eq_ignore_ascii_case("titre ") {
+        return Some(name.at(6..));
     }
     if !name.is_ascii() {
         let lower = name.to_ascii_lowercase();
@@ -640,7 +643,7 @@ fn strip_heading_prefix(name: &str) -> Option<&str> {
             .strip_prefix("título ")
             .or_else(|| lower.strip_prefix("überschrift "))
         {
-            return Some(&name[name.len() - rest.len()..]);
+            return Some(name.at(name.len() - rest.len()..));
         }
     }
     None

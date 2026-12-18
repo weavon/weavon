@@ -134,7 +134,7 @@
     },
     {
       "path": ".github/workflows/docker.yml",
-      "text": "echo \"::error::the release $TAG has no Linux archives after 90 minutes.\"",
+      "text": "echo \"::error::the release $TAG still lacks a musl archive or checksum after 90 minutes.\"",
       "class": "not-a-fact",
       "reason": "workflow or verification timeout constant (90 minutes)"
     },
@@ -961,22 +961,10 @@
       "reason": "source code, header, or tool constant, limit, or example"
     },
     {
-      "path": "crates/weavon-citeproc/tools/document_cases.py",
-      "text": "filter of the oracle (Pandoc 3.14). For each case: the identifier, the",
-      "class": "record",
-      "reason": "Pandoc 3.14 oracle compatibility note, kept as a record when branch fix/pandoc-3.14-proof merged"
-    },
-    {
       "path": "crates/weavon-citeproc/tools/record_parse_errors.py",
       "text": "at a time with a time limit of 60 seconds, and writes EXIT and RESULT again.",
       "class": "not-a-fact",
       "reason": "tool, binding, or test timeout, repetition count, or diagnostic wording (60 seconds)"
-    },
-    {
-      "path": "crates/weavon-citeproc/tools/wave10_engine.py",
-      "text": "\"\"\"Record synthetic Wave 10 citation filter replays with Pandoc 3.14.",
-      "class": "record",
-      "reason": "Pandoc 3.14 oracle compatibility note, kept as a record when branch fix/pandoc-3.14-proof merged"
     },
     {
       "path": "crates/weavon-cli/build.rs",
@@ -1988,9 +1976,15 @@
     },
     {
       "path": "crates/weavon-html/tools/oracle_tests.py",
-      "text": "\"//! Unit tests with expected texts and warnings from Pandoc 3.14.\",",
-      "class": "record",
-      "reason": "source code, header, or tool constant, limit, or example"
+      "text": "(\"i_html_24_reduced_tree_45\", [Pa(Note(Pa(Note({\"t\": \"LineBlock\", \"c\": [[Code([\"1a\", [], [[\"role\", \"50%\"], [\"role\", \"v\"]]], \"c\")]]}))))], {\"columns\": 40}, \"html\"),",
+      "class": "not-a-fact",
+      "reason": "reduced synthetic oracle test fixture attribute value"
+    },
+    {
+      "path": "crates/weavon-html/tools/oracle_tests.py",
+      "text": "(\"i_html_24_reduced_tree_277\", [Pa(Note(Pa(Note(Pa(Code([\"x y\", [], [[\"data-x\", \"10\"], [\"data-x\", \"50%\"]]], \"c\")))),",
+      "class": "not-a-fact",
+      "reason": "reduced synthetic oracle test fixture attribute value"
     },
     {
       "path": "crates/weavon-html/tools/oracle_tests.py",

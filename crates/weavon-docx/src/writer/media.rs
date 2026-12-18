@@ -1,7 +1,10 @@
 use std::collections::BTreeMap;
 use std::fmt::Write;
 use std::path::Path;
+use weavon_ast::slicing::SliceExt as _;
+use weavon_core::shared::{IntoText, text_from};
 
+use crate::Result;
 use weavon_archive::image::{ImageSize, image_size};
 use weavon_archive::media::{
     OCTET_STREAM, decode_data_uri, decode_percent_bytes, extension_for_mime, image_size_and_mime,
@@ -11,7 +14,7 @@ use weavon_archive::mime;
 use weavon_ast::walk::query_inlines;
 use weavon_ast::{Attr, Inline, Pandoc, Target, Text};
 use weavon_core::shared::{is_haskell_space, stringify};
-use weavon_core::{Context, Diagnostic, Error, LogMessage, PathKind, ProcessRequest, Result};
+use weavon_core::{Context, Diagnostic, Error, LogMessage, PathKind, ProcessRequest};
 use weavon_vector::SvgLimits;
 
 use super::Renderer;
@@ -164,16 +167,16 @@ impl Renderer<'_> {
                 Some(Fetched::Failed(FetchFail::InvalidScheme)) => {
                     LogMessage::CouldNotFetchResource(
                         target.url.clone(),
-                        format!(
-                            "{}\nReplacing image with description.",
-                            weavon_core::invalid_scheme_message(&target.url)
+                        weavon_ast::join_text!(
+                            weavon_core::invalid_scheme_message(&target.url),
+                            "\nReplacing image with description."
                         )
-                        .into(),
+                        .into_text(),
                     )
                 }
                 _ => LogMessage::CouldNotFetchResource(
                     target.url.clone(),
-                    "replacing image with description".into(),
+                    "replacing image with description".into_text(),
                 ),
             };
             self.context.report(message);
@@ -225,15 +228,15 @@ impl Renderer<'_> {
                     match fail {
                         FetchFail::InvalidScheme => LogMessage::CouldNotFetchResource(
                             source.clone(),
-                            format!(
-                                "{}\nReplacing image with description.",
-                                weavon_core::invalid_scheme_message(&source)
+                            weavon_ast::join_text!(
+                                weavon_core::invalid_scheme_message(&source),
+                                "\nReplacing image with description."
                             )
-                            .into(),
+                            .into_text(),
                         ),
                         FetchFail::Missing => LogMessage::CouldNotFetchResource(
                             source,
-                            "replacing image with description".into(),
+                            "replacing image with description".into_text(),
                         ),
                     }
                 };
@@ -249,14 +252,14 @@ impl Renderer<'_> {
     /// Converts an SVG image to PNG with `rsvg-convert`, as <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->
     /// does, and passes its standard error through.
     fn rsvg(&mut self, source: &str, svg: &[u8]) -> Option<Vec<u8>> {
-        let dpi = Text::from(self.options.dpi.to_string());
+        let dpi = weavon_core::shared::text_owned(self.options.dpi.to_string());
         let arguments = [
-            "-f".into(),
-            "png".into(),
-            "-a".into(),
-            "--dpi-x".into(),
+            "-f".into_text(),
+            "png".into_text(),
+            "-a".into_text(),
+            "--dpi-x".into_text(),
             dpi.clone(),
-            "--dpi-y".into(),
+            "--dpi-y".into_text(),
             dpi,
         ];
         let limit = self.context.limits.max_resource_size;
@@ -283,12 +286,16 @@ impl Renderer<'_> {
             )
             .to_owned(),
             Err(error) => {
-                format!("\"check that rsvg-convert is in path.\\nrsvg-convert: {error}\"")
+                weavon_ast::join_text!(
+                    "\"check that rsvg-convert is in path.\\nrsvg-convert: ",
+                    error,
+                    "\""
+                )
             }
         };
         self.context.report(LogMessage::CouldNotConvertImage(
-            source.into(),
-            detail.into(),
+            source.into_text(),
+            detail.into_text(),
         ));
         None
     }
@@ -328,13 +335,13 @@ impl Renderer<'_> {
     /// Returns the part name of a new media file. A name that the reference
     /// document already uses takes the next id.
     fn media_target(&mut self, id: u64, extension: &str) -> String {
-        let mut target = format!("media/rId{id}.{extension}");
+        let mut target = weavon_ast::join_text!("media/rId", id, ".", extension);
         while self
             .inherited_parts
             .contains(&weavon_data::concat2("word/", &target))
         {
             let suffix = self.id();
-            target = format!("media/rId{suffix}.{extension}");
+            target = weavon_ast::join_text!("media/rId", suffix, ".", extension);
         }
         target
     }
@@ -388,8 +395,8 @@ impl Renderer<'_> {
             copy = SvgCopy::Missing;
             match weavon_vector::svg_to_png(&bytes, SVG_RASTER_SCALE, &SvgLimits::default()) {
                 Err(error) => self.context.report(LogMessage::CouldNotConvertImage(
-                    source.into(),
-                    error.to_string().into(),
+                    source.into_text(),
+                    error.to_string().into_text(),
                 )),
                 Ok((png, width, height, unsupported)) => {
                     if !unsupported.is_empty() {
@@ -491,7 +498,7 @@ fn fetch(
     }
     if source.starts_with("data:") {
         let (mime, bytes) = decode_data_uri(source, limit).ok_or(FetchFail::Missing)?;
-        return Ok((bytes, Some(weavon_ast::Text::new(&mime))));
+        return Ok((bytes, Some(text_from(&mime))));
     }
     if is_web_url(source) {
         return fetch_url(context, source, limit).map_err(|_| FetchFail::Missing);
@@ -514,8 +521,8 @@ fn fetch(
         .read_file_limited(&path, limit as usize)
         .map_err(|_| FetchFail::Missing)?;
     context.report(LogMessage::LoadedResource(
-        weavon_ast::Text::new(source),
-        weavon_ast::Text::new(&path),
+        text_from(source),
+        text_from(&path),
     ));
     let declared = mime::by_path(resource.mime_source(source, mode)).map(weavon_ast::Text::new);
     Ok((bytes, declared))
@@ -613,8 +620,8 @@ fn inches(value: &str, dpi: f64, max: f64) -> Option<f64> {
     let split = value
         .find(|ch: char| !ch.is_ascii_digit() && ch != '.')
         .unwrap_or(value.len());
-    let number = value[..split].parse::<f64>().ok()?;
-    let factor = match value[split..].trim() {
+    let number = value.at(..split).parse::<f64>().ok()?;
+    let factor = weavon_ast::match_name! { value[split..].trim(),
         "in" => 1.0,
         "cm" => 1.0 / 2.54,
         "mm" => 1.0 / 25.4,
@@ -743,8 +750,9 @@ impl Dimension {
             return None;
         }
         let mut end = integer;
-        if value[end..].starts_with('.') {
-            let fraction = value[end + 1..]
+        if value.at(end..).starts_with('.') {
+            let fraction = value
+                .at(end + 1..)
                 .bytes()
                 .take_while(u8::is_ascii_digit)
                 .count();
@@ -752,18 +760,20 @@ impl Dimension {
                 end += 1 + fraction;
             }
         }
-        let number = value[..end].parse::<f64>().ok()?;
-        Some(match value[end..].trim_start_matches(is_haskell_space) {
-            "" | "px" => Self::Pixel(number.floor()),
-            "in" => Self::Inch(number),
-            "cm" => Self::Centimeter(number),
-            "mm" => Self::Millimeter(number),
-            "pt" => Self::Point(number),
-            "pc" => Self::Pica(number),
-            "em" => Self::Em(number),
-            "%" => Self::Percent(number),
-            _ => return None,
-        })
+        let number = value.at(..end).parse::<f64>().ok()?;
+        Some(
+            weavon_ast::match_name! { value[end..].trim_start_matches(is_haskell_space),
+                "" | "px" => Self::Pixel(number.floor()),
+                "in" => Self::Inch(number),
+                "cm" => Self::Centimeter(number),
+                "mm" => Self::Millimeter(number),
+                "pt" => Self::Point(number),
+                "pc" => Self::Pica(number),
+                "em" => Self::Em(number),
+                "%" => Self::Percent(number),
+                _ => return None,
+            },
+        )
     }
 
     /// Returns an absolute length in points at `dpi` pixels per inch;
@@ -860,21 +870,25 @@ fn show_fl(value: f64) -> Option<f64> {
                 break;
             }
             index -= 1;
-            if kept[index] == 9 {
-                kept[index] = 0;
+            if kept.copy_at(index) == 9 {
+                *kept.at_mut(index) = 0;
             } else {
-                kept[index] += 1;
+                *kept.at_mut(index) += 1;
                 break;
             }
         }
     }
     let split = kept.len() - usize::try_from(DECIMALS).ok()?;
-    let mut number: String = kept[..split].iter().map(|d| char::from(b'0' + d)).collect();
+    let mut number: String = kept
+        .at(..split)
+        .iter()
+        .map(|d| char::from(b'0' + d))
+        .collect();
     if number.is_empty() {
         number.push('0');
     }
     number.push('.');
-    number.extend(kept[split..].iter().map(|d| char::from(b'0' + d)));
+    number.extend(kept.at(split..).iter().map(|d| char::from(b'0' + d)));
     number.parse().ok()
 }
 
@@ -955,9 +969,11 @@ pub(super) fn fetch_url(
     let response = context.host().fetch_url(source, &headers)?;
     if response.0.len() as u64 > limit {
         return Err(Error::Http {
-            url: weavon_ast::Text::new(source),
-            message: format!("The response exceeds the limit of {limit} bytes.").into(),
-        });
+            url: text_from(source),
+            message: weavon_ast::join_text!("The response exceeds the limit of ", limit, " bytes.")
+                .into_text(),
+        }
+        .into());
     }
     Ok(response)
 }

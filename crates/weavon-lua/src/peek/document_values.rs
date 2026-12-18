@@ -3,6 +3,7 @@ use weavon_ast::{
     Alignment, Attr, CitationMode, ColSpec, ColWidth, Format, ListAttributes, ListNumberDelim,
     ListNumberStyle, MathType, Meta, MetaValue, Pandoc, QuoteType, Text,
 };
+use weavon_core::shared::IntoText;
 
 use super::{
     Cx, Peek, PeekError, all_choices, depth_message, haskell_type_name, is_none_or_nil,
@@ -54,7 +55,7 @@ impl Cx<'_> {
         if let Some((_, class)) = pairs.iter().find(|(key, _)| key == "class") {
             for class in class.split_whitespace() {
                 self.charge(1, class.len())?;
-                attr.classes.push(class.into());
+                attr.classes.push(class.into_text());
             }
         }
         attr.attributes = pairs
@@ -74,8 +75,8 @@ impl Cx<'_> {
                 _ => Err(mismatch("Attr", value)),
             },
             Value::Table(table) => self.attr_table(value, table),
-            other => Err(PeekError::failure(format!(
-                "Cannot get Attr from {}",
+            other => Err(PeekError::failure(weavon_ast::join_text!(
+                "Cannot get Attr from ",
                 haskell_type_name(other)
             ))),
         };
@@ -106,19 +107,21 @@ impl Cx<'_> {
                 .map_err(PeekError::thrown)
             }
             other if is_none_or_nil(other) => Ok(Attr::default()),
-            other => Err(PeekError::throw(format!(
-                "Cannot create Attr from {}",
+            other => Err(PeekError::throw(weavon_ast::join_text!(
+                "Cannot create Attr from ",
                 haskell_type_name(other)
             ))),
         }
     }
 
     pub(crate) fn citation_mode(&self, value: &Value) -> Peek<CitationMode> {
-        self.read(value, |name| match name {
-            "AuthorInText" => Some(CitationMode::AuthorInText),
-            "SuppressAuthor" => Some(CitationMode::SuppressAuthor),
-            "NormalCitation" => Some(CitationMode::NormalCitation),
-            _ => None,
+        self.read(value, |name| {
+            weavon_ast::match_name! { name,
+                "AuthorInText" => Some(CitationMode::AuthorInText),
+                "SuppressAuthor" => Some(CitationMode::SuppressAuthor),
+                "NormalCitation" => Some(CitationMode::NormalCitation),
+                _ => None,
+            }
         })
     }
 
@@ -139,35 +142,41 @@ impl Cx<'_> {
     }
 
     pub(crate) fn alignment(&self, value: &Value) -> Peek<Alignment> {
-        self.read(value, |name| match name {
-            "AlignLeft" => Some(Alignment::AlignLeft),
-            "AlignRight" => Some(Alignment::AlignRight),
-            "AlignCenter" => Some(Alignment::AlignCenter),
-            "AlignDefault" => Some(Alignment::AlignDefault),
-            _ => None,
+        self.read(value, |name| {
+            weavon_ast::match_name! { name,
+                "AlignLeft" => Some(Alignment::AlignLeft),
+                "AlignRight" => Some(Alignment::AlignRight),
+                "AlignCenter" => Some(Alignment::AlignCenter),
+                "AlignDefault" => Some(Alignment::AlignDefault),
+                _ => None,
+            }
         })
     }
 
     pub(crate) fn number_style(&self, value: &Value) -> Peek<ListNumberStyle> {
-        self.read(value, |name| match name {
-            "DefaultStyle" => Some(ListNumberStyle::DefaultStyle),
-            "Example" => Some(ListNumberStyle::Example),
-            "Decimal" => Some(ListNumberStyle::Decimal),
-            "LowerRoman" => Some(ListNumberStyle::LowerRoman),
-            "UpperRoman" => Some(ListNumberStyle::UpperRoman),
-            "LowerAlpha" => Some(ListNumberStyle::LowerAlpha),
-            "UpperAlpha" => Some(ListNumberStyle::UpperAlpha),
-            _ => None,
+        self.read(value, |name| {
+            weavon_ast::match_name! { name,
+                "DefaultStyle" => Some(ListNumberStyle::DefaultStyle),
+                "Example" => Some(ListNumberStyle::Example),
+                "Decimal" => Some(ListNumberStyle::Decimal),
+                "LowerRoman" => Some(ListNumberStyle::LowerRoman),
+                "UpperRoman" => Some(ListNumberStyle::UpperRoman),
+                "LowerAlpha" => Some(ListNumberStyle::LowerAlpha),
+                "UpperAlpha" => Some(ListNumberStyle::UpperAlpha),
+                _ => None,
+            }
         })
     }
 
     pub(crate) fn number_delim(&self, value: &Value) -> Peek<ListNumberDelim> {
-        self.read(value, |name| match name {
-            "DefaultDelim" => Some(ListNumberDelim::DefaultDelim),
-            "Period" => Some(ListNumberDelim::Period),
-            "OneParen" => Some(ListNumberDelim::OneParen),
-            "TwoParens" => Some(ListNumberDelim::TwoParens),
-            _ => None,
+        self.read(value, |name| {
+            weavon_ast::match_name! { name,
+                "DefaultDelim" => Some(ListNumberDelim::DefaultDelim),
+                "Period" => Some(ListNumberDelim::Period),
+                "OneParen" => Some(ListNumberDelim::OneParen),
+                "TwoParens" => Some(ListNumberDelim::TwoParens),
+                _ => None,
+            }
         })
     }
 
@@ -364,12 +373,12 @@ impl Cx<'_> {
             Value::Integer(number) => {
                 let text = number.to_string();
                 self.charge(1, text.len())?;
-                Ok(SMetaValue::MetaString(text.into()))
+                Ok(SMetaValue::MetaString(text.into_text()))
             }
             Value::Number(number) => {
                 let text = weavon_ast::json::show_double(*number);
                 self.charge(1, text.len())?;
-                Ok(SMetaValue::MetaString(text.into()))
+                Ok(SMetaValue::MetaString(text.into_text()))
             }
             Value::UserData(_) => or_else(
                 self.sinline(value)

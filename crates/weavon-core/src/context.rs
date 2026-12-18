@@ -693,14 +693,18 @@ impl Context {
     }
 
     /// Matches the records of a recorder to the finished blocks and puts
-    /// the result in the span table. `None` does nothing.
+    /// the result in the span table. `None` does nothing. When the cancel
+    /// token or the deadline stops the match, the span table is empty and
+    /// the next call to [`Context::check_deadline`] returns the error.
     pub fn store_spans(
         &mut self,
         recorder: Option<crate::SpanRecorder>,
         blocks: &[weavon_ast::Block],
     ) {
         if let Some(recorder) = recorder {
-            self.inner.span_table = recorder.finish(blocks);
+            self.inner.span_table = recorder
+                .finish_with_check(blocks, &mut || self.check_deadline().is_ok())
+                .unwrap_or_default();
         }
     }
 
@@ -965,10 +969,11 @@ impl Context {
 
     /// Reads a file and reports a failure as a Pandoc input and output error.
     pub fn read_file(&mut self, path: &str) -> Result<Vec<u8>> {
-        self.inner
-            .host
-            .read_file(path)
-            .map_err(|error| Error::Io(crate::shared::text_owned(format!("{path}: {error}"))))
+        self.inner.host.read_file(path).map_err(|error| {
+            Error::Io(crate::shared::text_owned(weavon_ast::join_text!(
+                path, ": ", error
+            )))
+        })
     }
 
     /// Reads a file of at most `max_bytes` bytes, as
@@ -978,6 +983,10 @@ impl Context {
         self.inner
             .host
             .read_file_limited(path, max_bytes)
-            .map_err(|error| Error::Io(crate::shared::text_owned(format!("{path}: {error}"))))
+            .map_err(|error| {
+                Error::Io(crate::shared::text_owned(weavon_ast::join_text!(
+                    path, ": ", error
+                )))
+            })
     }
 }

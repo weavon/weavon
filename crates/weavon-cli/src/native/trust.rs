@@ -11,6 +11,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
+use weavon::shared::IntoText;
 
 use weavon::ast::SortCold as _;
 use weavon::config::{ExtendedConfig, FormatValue, ProjectFile, ScriptKind};
@@ -90,14 +91,14 @@ fn read_scripts(
                 }
             }
             None if script.kind == ScriptKind::JsonFilter => continue,
-            None => return Err(format!("{} does not exist", script.path)),
+            None => return Err(weavon::ast::join_text!(script.path, " does not exist")),
         };
         let bytes = host
             .read_regular_file(&file, Some(MAX_SCRIPT_BYTES))
-            .map_err(|error| format!("cannot read {file}: {error}"))?;
+            .map_err(|error| weavon::ast::join_text!("cannot read ", file, ": ", error))?;
         let canonical = host
             .canonical_path(&file)
-            .map_err(|error| format!("cannot read {file}: {error}"))?
+            .map_err(|error| weavon::ast::join_text!("cannot read ", file, ": ", error))?
             .as_str()
             .to_owned();
         out.push(ReadScript {
@@ -134,15 +135,20 @@ fn start_file(
 ) -> Result<String, StartRefusal> {
     let program = request.program;
     if program.contains(['/', '\\']) {
-        let cwd = host
-            .working_directory()
-            .map_err(|error| StartRefusal::Refused(format!("cannot check {program}: {error}")))?;
+        let cwd = host.working_directory().map_err(|error| {
+            StartRefusal::Refused(weavon::ast::join_text!(
+                "cannot check ",
+                program,
+                ": ",
+                error
+            ))
+        })?;
         let folder = match request.working_directory {
             Some(folder) => PathStyle::HOST.absolute(folder, cwd.as_str()),
             None => cwd.as_str().to_owned(),
         };
         let file = PathStyle::HOST.absolute(program, &folder);
-        let exe = format!("{file}.exe");
+        let exe = weavon::ast::join_text!(file, ".exe");
         return Ok(
             if cfg!(windows) && !host.file_exists(&file) && host.file_exists(&exe) {
                 exe
@@ -164,8 +170,9 @@ fn start_file(
             .unwrap_or_default(),
     };
     weavon::find_on_absolute_path(program, &path_variable, host).ok_or_else(|| {
-        StartRefusal::NotFound(format!(
-            "{program} is in no folder of the PATH with an absolute path"
+        StartRefusal::NotFound(weavon::ast::join_text!(
+            program,
+            " is in no folder of the PATH with an absolute path"
         ))
     })
 }
@@ -201,10 +208,10 @@ fn read_started_programs(
         };
         let bytes = host
             .read_regular_file(&file, Some(MAX_SCRIPT_BYTES))
-            .map_err(|error| format!("cannot read {file}: {error}"))?;
+            .map_err(|error| weavon::ast::join_text!("cannot read ", file, ": ", error))?;
         let canonical = host
             .canonical_path(&file)
-            .map_err(|error| format!("cannot read {file}: {error}"))?
+            .map_err(|error| weavon::ast::join_text!("cannot read ", file, ": ", error))?
             .as_str()
             .to_owned();
         out.push(ReadScript {
@@ -269,7 +276,12 @@ impl TrustedScripts {
             .canonical_path(file)
             .map_err(|error| match error.kind() {
                 std::io::ErrorKind::NotFound => StartRefusal::NotFound(error.to_string()),
-                _ => StartRefusal::Refused(format!("cannot check {file}: {error}")),
+                _ => StartRefusal::Refused(weavon::ast::join_text!(
+                    "cannot check ",
+                    file,
+                    ": ",
+                    error
+                )),
             })?;
         let refused = StartRefusal::Refused;
         match self.programs.get(canonical.as_str()) {
@@ -284,13 +296,15 @@ impl TrustedScripts {
                 if same {
                     Ok(())
                 } else {
-                    Err(refused(format!(
-                        "{file} changed after 'weavon trust'. Run 'weavon trust' to trust the new version."
+                    Err(refused(weavon::ast::join_text!(
+                        file,
+                        " changed after 'weavon trust'. Run 'weavon trust' to trust the new version."
                     )))
                 }
             }
-            None if in_project(file, &self.project, host) => Err(refused(format!(
-                "{file} is in the folder of a trusted weavon.yaml, and 'weavon trust' did not record it. 'weavon trust' records each filter, interpreter and PDF engine of weavon.yaml."
+            None if in_project(file, &self.project, host) => Err(refused(weavon::ast::join_text!(
+                file,
+                " is in the folder of a trusted weavon.yaml, and 'weavon trust' did not record it. 'weavon trust' records each filter, interpreter and PDF engine of weavon.yaml."
             ))),
             None => Ok(()),
         }
@@ -305,7 +319,7 @@ impl weavon::StartGuard for TrustedScripts {
         let host = &mut weavon::NativeHost;
         let file = start_file(request, host)?;
         self.check_program(&file, None, host)?;
-        Ok(file.into())
+        Ok(file.into_text())
     }
 
     fn contents(&self, path: &str, contents: &[u8]) -> Result<(), StartRefusal> {
@@ -362,7 +376,7 @@ impl LuaGuard {
             return true;
         };
         let (folder, name) = style.parent(&opened);
-        let in_folder = match name {
+        let in_folder = weavon::ast::match_name! { name,
             "" | "." | ".." => None,
             _ => host
                 .canonical_path(folder)
@@ -388,13 +402,22 @@ impl LuaGuard {
             return GuardDecision::Outside;
         }
         let Some(opened) = opened_path(path, host) else {
-            return GuardDecision::Refuse(format!(
-                "cannot check {path}, because the working folder cannot be read"
+            return GuardDecision::Refuse(weavon::ast::join_text!(
+                "cannot check ",
+                path,
+                ", because the working folder cannot be read"
             ));
         };
         let bytes = match host.read_regular_file(&opened, Some(MAX_SCRIPT_BYTES)) {
             Ok(bytes) => bytes,
-            Err(error) => return GuardDecision::Refuse(format!("cannot open {path}: {error}")),
+            Err(error) => {
+                return GuardDecision::Refuse(weavon::ast::join_text!(
+                    "cannot open ",
+                    path,
+                    ": ",
+                    error
+                ));
+            }
         };
         let recorded = host
             .canonical_path(&opened)
@@ -402,11 +425,13 @@ impl LuaGuard {
             .and_then(|key| self.files.get(key.as_str()));
         match recorded {
             Some(digest) if *digest == Sha256::of(&bytes) => GuardDecision::Load(bytes),
-            Some(_) => GuardDecision::Refuse(format!(
-                "{path} changed after 'weavon trust'. Check the change, then run 'weavon trust'."
+            Some(_) => GuardDecision::Refuse(weavon::ast::join_text!(
+                path,
+                " changed after 'weavon trust'. Check the change, then run 'weavon trust'."
             )),
-            None => GuardDecision::Refuse(format!(
-                "{path} is in the folder of a trusted weavon.yaml, and 'weavon trust' did not record it. Check the file, then run 'weavon trust'."
+            None => GuardDecision::Refuse(weavon::ast::join_text!(
+                path,
+                " is in the folder of a trusted weavon.yaml, and 'weavon trust' did not record it. Check the file, then run 'weavon trust'."
             )),
         }
     }
@@ -478,20 +503,16 @@ pub fn check(
         .map(|cwd| cwd.as_str().to_owned())
         .unwrap_or_default();
     if record.config.sha256 != Sha256::of(&file.bytes) {
-        return Err(Refusal::Changed(format!(
-            "{} changed after 'weavon trust'",
-            style.shown_on(&file.path, &cwd, host)
+        return Err(Refusal::Changed(weavon::ast::join_text!(
+            style.shown_on(&file.path, &cwd, host),
+            " changed after 'weavon trust'"
         )));
     }
     let project = style.parent(&canonical).0.to_owned();
-    let named = config
-        .clone()
-        .split()
-        .1
-        .local_scripts()
-        .iter()
-        .map(|script| script.path.to_owned())
-        .collect();
+    let mut named = BTreeSet::new();
+    for script in config.clone().split().1.local_scripts() {
+        named.insert(script.path.to_owned());
+    }
     let scripts = read_scripts(config, folders, &project, host).map_err(Refusal::Changed)?;
     let mut lua = BTreeMap::new();
     let mut roots = vec![
@@ -507,15 +528,15 @@ pub fn check(
         match entry {
             Some(entry) if entry.sha256 == digest => {}
             Some(_) => {
-                return Err(Refusal::Changed(format!(
-                    "{} changed after 'weavon trust'",
-                    style.shown_on(&script.file, &cwd, host)
+                return Err(Refusal::Changed(weavon::ast::join_text!(
+                    style.shown_on(&script.file, &cwd, host),
+                    " changed after 'weavon trust'"
                 )));
             }
             None => {
-                return Err(Refusal::Changed(format!(
-                    "{} is not a script that 'weavon trust' recorded",
-                    style.shown_on(&script.file, &cwd, host)
+                return Err(Refusal::Changed(weavon::ast::join_text!(
+                    style.shown_on(&script.file, &cwd, host),
+                    " is not a script that 'weavon trust' recorded"
                 )));
             }
         }
@@ -531,25 +552,22 @@ pub fn check(
             );
         }
     }
-    let files = record
-        .lua
-        .iter()
-        .map(|entry| (entry.path.clone(), entry.sha256.clone()))
-        .collect();
-    let programs = record
-        .scripts
-        .iter()
-        .map(|entry| (entry.path.clone(), entry.sha256.clone()))
-        .collect();
     let identity = weavon::shared::sha256(record.to_text().as_bytes());
+    let digests = |entries: Vec<Entry>| {
+        let mut by_path = BTreeMap::new();
+        for entry in entries {
+            by_path.insert(entry.path, entry.sha256);
+        }
+        by_path
+    };
     Ok(Arc::new(TrustedScripts {
         lua,
         named,
         project,
-        programs,
+        programs: digests(record.scripts),
         guard: LuaGuard {
             roots,
-            files,
+            files: digests(record.lua),
             identity,
         },
     }))

@@ -20,6 +20,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import ci_changes  # noqa: E402
 import gate  # noqa: E402
 import test_linux_packages  # noqa: E402
 
@@ -378,12 +379,91 @@ class WorkflowAuditTests(GateTestCase):
                 reason = self._audit_with(rel, lambda t: t.replace("Fetch the annotated release tag", "Fetch the tag"))
                 self.assertIn("must run the step 'Fetch the annotated release tag' before the gate step", reason)
 
+    def test_ci_filters_only_rust_jobs(self) -> None:
+        workflow = (gate.ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        data = gate.workflow_audit.workflow_yaml.loads(workflow)
+        self.assertEqual(data["on"]["push"], {"branches": ["main"], "tags": ["v*"]})
+        jobs = data["jobs"]
+        self.assertNotIn("needs", jobs["check"])
+        self.assertNotIn("if", jobs["check"])
+        self.assertEqual(jobs["linux-packages"]["needs"], "dist-check")
+        self.assertEqual(jobs["changes"]["outputs"]["rust"], "${{ steps.paths.outputs.rust || 'true' }}")
+        self.assertEqual(jobs["changes"]["steps"][-1]["run"], 'python3 -I scripts/ci_changes.py >> "$GITHUB_OUTPUT"')
+        for name in ("platform", "musl", "plugin-packs", "dist-check", "msrv", "semver", "bindings"):
+            with self.subTest(job=name):
+                condition = jobs[name]["if"]
+                self.assertIn("!cancelled()", condition)
+                self.assertIn("needs.changes.result != 'success' || needs.changes.outputs.rust != 'false'", condition)
+                self.assertEqual("needs.check.result == 'success'" in condition, name == "platform")
+                self.assertEqual(jobs[name]["needs"], ["changes", "check"] if name == "platform" else "changes")
+
+    def test_rust_job_paths(self) -> None:
+        for paths in [
+            ["docs/guide.md"], ["tools/site/build_site.py", "site/index.html"],
+            ["packaging/homebrew/weavon.rb", "recipes/example.md"],
+            ["docs/recipes/example.md", "tools/recipes/run_recipes.py"],
+            ["README.md", "CHANGELOG.md", "AGENTS.md", "changelog.d/fix.md"],
+            [".claude/skills/verify/SKILL.md", "skills/weavon/SKILL.md", "devcontainer-feature/install.sh", "Dockerfile"],
+            [".github/workflows/docker.yml", "scripts/ci_retry.py"],
+            ["spec/proof/a.json", "spec/facts-allowlist.json", "spec/commonmark-spec.json"],
+            ["spec/pandoc-testsuite.json", "spec/pandoc-testsuite-baseline.json"],
+        ]:
+            with self.subTest(paths=paths):
+                self.assertFalse(ci_changes.needs_rust(paths))
+        self.assertTrue(ci_changes.needs_rust([]))
+        for path in (
+            "crates/weavon-core/src/lib.rs", "Cargo.lock", "Cargo.toml", "rust-toolchain.toml",
+            ".cargo/config.toml", "bindings/python/pyproject.toml", "plugins/packs/Cargo.lock",
+            "spec/size-budgets.json", "scripts/gate.py", ".github/workflows/ci.yml",
+            ".github/workflows/pages.yml", ".github/workflows/release.yml", "conformance/expected/md.json", "unknown",
+            "docs-not/guide.md", "tools/example.rs", "tools/a/Cargo.toml", "docs/a/.cargo/config",
+            "tools/measure/dist_build.py", "site/install.ps1", "packaging/linux/install-check.sh",
+        ):
+            with self.subTest(path=path):
+                self.assertTrue(ci_changes.needs_rust([path]))
+                self.assertTrue(ci_changes.needs_rust(["docs/guide.md", path]))
+
+    def test_platform_runner_routing(self) -> None:
+        workflow = (gate.ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        job = gate.workflow_audit.workflow_yaml.loads(workflow)["jobs"]["platform"]
+        self.assertNotIn("name", job)
+        self.assertEqual(job["strategy"]["matrix"], {"runner": ["ubuntu-22.04", "macos-15", "windows-latest"]})
+        repo = "weavon/weavon"
+        mac = "macos-15"
+        labels = ["self-hosted", "m5max-tart"]
+        expression = " ".join(job["runs-on"].split())
+        self.assertEqual(
+            expression,
+            "${{ matrix.runner == 'macos-15' && github.repository == 'weavon/weavon' && "
+            "vars.USE_M5MAX_MACOS_RUNNER == 'true' && (github.event_name == 'push' || "
+            "github.event.pull_request.head.repo.full_name == 'weavon/weavon') && "
+            """fromJSON('["self-hosted","m5max-tart"]') || matrix.runner }}""",
+        )
+
+        for runner, base, enabled, event, head, expected in [
+            (mac, repo, "true", "pull_request", repo, labels),
+            (mac, repo, "true", "push", "", labels),
+            (mac, repo, "true", "pull_request", "MedicV2/weavon", mac),
+            (mac, repo, "true", "pull_request", "VimWei/weavon", mac),
+            (mac, repo, "false", "pull_request", repo, mac),
+            (mac, repo, "", "pull_request", repo, mac),
+            ("ubuntu-22.04", repo, "true", "pull_request", repo, "ubuntu-22.04"),
+            ("windows-latest", repo, "true", "pull_request", repo, "windows-latest"),
+            (mac, "MedicV2/weavon", "true", "push", "", mac),
+        ]:
+            with self.subTest(runner=runner, base=base, enabled=enabled, event=event, head=head):
+                selected = (
+                    runner == mac and base == repo and enabled == "true"
+                    and (event == "push" or head == repo) and labels or runner
+                )
+                self.assertEqual(selected, expected)
+
     def test_planted_fault_macos_job_that_does_not_wait_for_check_fails(self) -> None:
-        reason = self._audit_with(".github/workflows/ci.yml", lambda t: t.replace("    needs: [check]\n", "", 1))
+        reason = self._audit_with(".github/workflows/ci.yml", lambda t: t.replace("    needs: [changes, check]\n", "", 1))
         self.assertIn("a macOS job must have `needs: [check]`", reason)
         reason = self._audit_with(
             ".github/workflows/ci.yml",
-            lambda t: t.replace("    needs: [check]\n", "    needs: [check]\n    if: github.event_name == 'push'\n", 1),
+            lambda t: t.replace("needs.check.result == 'success'", "github.event_name == 'push'", 1),
         )
         self.assertIn("a macOS job must not have `if:`", reason)
 
@@ -966,9 +1046,23 @@ class DocsOnlyPullRequestTests(GateTestCase):
         with mock.patch.dict(os.environ, {"GITHUB_EVENT_NAME": event}):
             return {check.name for check in gate.CHECKS if check.not_for and check.not_for(ctx)}
 
+    def test_ci_uses_both_sides_of_a_rename_and_defaults_to_all_jobs(self) -> None:
+        with contextlib.chdir(self.root):
+            self.change("docs/guide.md")
+            self.assertFalse(ci_changes.run_rust_jobs("pull_request", "origin/main", "HEAD"))
+            for event in ("push", "workflow_dispatch", "merge_group"):
+                self.assertTrue(ci_changes.run_rust_jobs(event, "origin/main", "HEAD"))
+            self.assertTrue(ci_changes.run_rust_jobs("pull_request", "HEAD", "HEAD"))
+            self.assertTrue(ci_changes.run_rust_jobs("pull_request", "missing", "HEAD"))
+            self.git("mv", "crates/a/src/lib.rs", "docs/example.md")
+            self.commit("rename")
+            self.assertTrue(ci_changes.run_rust_jobs("pull_request", "origin/main", "HEAD"))
+
     def test_a_docs_and_site_pull_request_does_not_run_the_platform_rust_checks(self) -> None:
         self.change("docs/guide.md", "site/index.html", "changelog.d/fix.md")
         self.assertEqual(self.not_applicable(), self.RUST_CHECKS)
+        with mock.patch.dict(os.environ, {"WEAVON_FULL_PLATFORM": "1"}):
+            self.assertEqual(self.not_applicable(), set())
 
     def test_a_change_outside_the_docs_folders_runs_each_platform_check(self) -> None:
         for name in ("README.md", "crates/a/src/lib.rs", "docs-not/a.md"):
@@ -1162,7 +1256,7 @@ class CargoSemverChecksTests(GateTestCase):
         self.assertEqual(argv[:3], ["cargo", "semver-checks", "check-release"])
         packages = [argv[i + 1] for i, arg in enumerate(argv) if arg == "--package"]
         self.assertEqual(packages, ["weavon", "weavon-ast", "weavon-core", "weavon-c"])
-        self.assertEqual(argv[argv.index("--baseline-version") + 1], "0.3.0")
+        self.assertEqual(argv[argv.index("--baseline-version") + 1], "0.3.1")
         self.assertEqual(argv[argv.index("--release-type") + 1], "minor")
 
     def test_baseline_is_a_published_release_of_the_current_release_line(self) -> None:
@@ -1247,12 +1341,50 @@ class SiteAssetsAndSizeLedgerTests(GateTestCase):
         with mock.patch.object(
             gate,
             "run_cmd",
-            side_effect=[(0, "")] * (len(gate.EXPECTED_WEAVON_FEATURES) + 3)
+            side_effect=[(0, "")] * (len(gate.EXPECTED_WEAVON_FEATURES) + 4)
             + [(0, "weavon-cli v0.3.0\n└── weavon-lua v0.3.0\n")],
         ):
             reason = gate.check_cargo_features(gate.GateContext(root=gate.ROOT, profile="ci"))
             reason = self.assertFails(reason)
             self.assertIn("weavon-lua", reason)
+
+    @planted_fault("cargo-features")
+    def test_cargo_features_runs_the_pdf_edit_tests_of_the_cli(self) -> None:
+        cli = tomllib.loads((gate.ROOT / "crates/weavon-cli/Cargo.toml").read_text(encoding="utf-8"))
+        self.assertIn("pdf-edit", cli["features"])
+        self.assertTrue((gate.ROOT / "crates/weavon-cli/tests/pdf_ops.rs").is_file())
+        pdf_edit = "cargo test --locked -p weavon-cli --features pdf-edit --test pdf_ops"
+        with mock.patch.object(gate, "run_cmd", side_effect=lambda argv, *_, **__: (101 if " ".join(argv) == pdf_edit else 0, "")):
+            reason = self.assertFails(gate.check_cargo_features(gate.GateContext(root=gate.ROOT, profile="ci")))
+        self.assertIn(f"feature check failed: {pdf_edit} (exit 101)", reason)
+
+    @planted_fault("packaging-scratch")
+    def test_packaging_scratch_fails_on_a_runtime_image_that_is_not_scratch(self) -> None:
+        check = gate.CHECKS_BY_NAME["packaging-scratch"]
+        with tempfile.TemporaryDirectory(prefix="weavon-scratch-") as tmp:
+            root = Path(tmp)
+            shutil.copytree(gate.ROOT / "packaging", root / "packaging", ignore=shutil.ignore_patterns("__pycache__"))
+            (root / ".github/workflows").mkdir(parents=True)
+            shutil.copy2(gate.ROOT / ".github/workflows/release.yml", root / ".github/workflows/release.yml")
+            dockerfile = (gate.ROOT / "Dockerfile").read_text(encoding="utf-8")
+            (root / "Dockerfile").write_text(dockerfile, encoding="utf-8")
+            self.assertPasses(check.run(gate.GateContext(root=root, profile="ci", log_path=root / "log")))
+            (root / "Dockerfile").write_text(dockerfile.replace("\nFROM scratch\n", "\nFROM debian:12-slim\n"), encoding="utf-8")
+            reason = self.assertFails(check.run(gate.GateContext(root=root, profile="ci", log_path=root / "log")))
+            self.assertIn("exit code 1", reason)
+            self.assertIn("the final stage starts FROM debian:12-slim, not FROM scratch", (root / "log").read_text(encoding="utf-8"))
+
+    @planted_fault("proof-receipts")
+    def test_proof_receipts_fails_on_a_receipt_that_fails_the_check(self) -> None:
+        check = gate.CHECKS_BY_NAME["proof-receipts"]
+        with tempfile.TemporaryDirectory(prefix="weavon-proof-") as tmp:
+            root = Path(tmp)
+            self.assertPasses(check.run(gate.GateContext(root=gate.ROOT, profile="ci", log_path=root / "log")))
+            script = root / "tools/site/collect_proof.py"
+            script.parent.mkdir(parents=True)
+            script.write_text("import sys\nprint('fail eval-shield.json: stale')\nsys.exit(1)\n", encoding="utf-8")
+            reason = self.assertFails(check.run(gate.GateContext(root=root, profile="ci", log_path=root / "log")))
+            self.assertIn("exit code 1", reason)
 
     @planted_fault("docs-fmt")
     def test_docs_fmt_fails_on_unformatted_canonical_doc(self) -> None:
@@ -1832,6 +1964,8 @@ class MockedCommandPlantedFaultTests(GateTestCase):
         builds: list[tuple[Path, list[str]]] = []
 
         def run(argv, ctx, *, cwd=None, env=None, capture=False):
+            if argv[0] == "bash" and Path(argv[1]).name == "sign_arm64.sh":
+                argv = argv[3:]
             if argv[:2] != ["cargo", "build"]:
                 return real_run(argv, ctx, cwd=cwd, env=env, capture=capture)
             builds.append((Path(cwd), argv))
@@ -2317,6 +2451,18 @@ class RepositoryPlantedFaultTests(GateTestCase):
             )
             reason = self.assertFails(gate.check_tool_tests(gate.GateContext(root=root, profile="ci", log_path=root / "log")))
         self.assertIn("tools/demo", reason)
+
+    @planted_fault("tool-tests")
+    def test_planted_fault_failing_packaging_test(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="weavon-tools-") as tmp:
+            root = Path(tmp)
+            (root / "packaging").mkdir()
+            (root / "packaging/test_demo.py").write_text(
+                "import unittest\nclass T(unittest.TestCase):\n    def test_planted(self):\n        self.fail('planted')\n",
+                encoding="utf-8",
+            )
+            reason = self.assertFails(gate.check_tool_tests(gate.GateContext(root=root, profile="ci", log_path=root / "log")))
+        self.assertIn("packaging", reason)
 
     @planted_fault("tool-tests")
     def test_planted_fault_failing_crate_tool_test(self) -> None:

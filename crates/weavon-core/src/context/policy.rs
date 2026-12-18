@@ -1,5 +1,6 @@
 //! A capability policy and a host that applies it (ADR 30).
 
+use crate::shared::text_from;
 use std::collections::BTreeSet;
 use std::io;
 use std::net::IpAddr;
@@ -276,12 +277,12 @@ fn ensure_regular_dyn(inner: &mut dyn Host, canonical: &str) -> io::Result<()> {
     match kind {
         Ok(PathKind::Missing) => Err(io::Error::new(
             io::ErrorKind::NotFound,
-            format!("{canonical}: does not exist"),
+            weavon_ast::join_text!(canonical, ": does not exist"),
         )),
         Ok(PathKind::Directory) => Err(io::Error::from(io::ErrorKind::IsADirectory)),
         Ok(_) => Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            format!("{canonical}: not a regular file"),
+            weavon_ast::join_text!(canonical, ": not a regular file"),
         )),
         Err(error) if error.kind() == io::ErrorKind::Unsupported => Ok(()),
         Err(error) => Err(error),
@@ -319,8 +320,8 @@ fn check_url(policy: &CapabilityPolicy, url: &str) -> Result<()> {
         Ok(())
     } else {
         Err(Error::Http {
-            url: Text::from(url),
-            message: Text::from("the capability policy does not permit this fetch"),
+            url: text_from(url),
+            message: text_from("the capability policy does not permit this fetch"),
         })
     }
 }
@@ -334,8 +335,8 @@ fn fetch_dyn(
 ) -> Result<FetchResponse> {
     if !inner.supports_single_hop_fetch() {
         return Err(Error::Http {
-            url: Text::from(request.url),
-            message: Text::from("the capability policy cannot check the redirects of this host"),
+            url: text_from(request.url),
+            message: text_from("the capability policy cannot check the redirects of this host"),
         });
     }
     super::net::follow_redirects(
@@ -372,7 +373,11 @@ fn ensure_writable_regular_dyn(inner: &mut dyn Host, path: &str) -> io::Result<(
 fn denied(subject: &str, what: &str) -> io::Error {
     io::Error::new(
         io::ErrorKind::PermissionDenied,
-        format!("{subject}: the capability policy does not permit this {what}"),
+        weavon_ast::join_text!(
+            subject,
+            ": the capability policy does not permit this ",
+            what
+        ),
     )
 }
 
@@ -742,7 +747,7 @@ impl<H: Host> Host for PolicyHost<H> {
         if !is_plain_file_name(template) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
-                format!("{template}: the template is not a plain file name"),
+                weavon_ast::join_text!(template, ": the template is not a plain file name"),
             ));
         }
         let probe = Path::new(parent).join(template);

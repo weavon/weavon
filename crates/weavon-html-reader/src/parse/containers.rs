@@ -1,4 +1,5 @@
 use super::*;
+use weavon_core::shared::text_from;
 
 impl<'a> Parser<'a> {
     /// A `div` with the class `line-block`: lines that `br` elements separate.
@@ -73,7 +74,7 @@ impl<'a> Parser<'a> {
         let mut attr = to_attr(&clean);
         for class in &mut attr.classes {
             if let Some(language) = class.strip_prefix("language-") {
-                *class = weavon_ast::Text::new(language);
+                *class = text_from(language);
             }
         }
         let end = self.element_end("pre");
@@ -185,7 +186,7 @@ impl<'a> Parser<'a> {
         if attr_range.is_empty() {
             return Ok(content);
         }
-        let id = Text::new(attribute(&self.clean_attrs(attr_range), "id").unwrap_or_default());
+        let id = text_from(attribute(&self.clean_attrs(attr_range), "id").unwrap_or_default());
         if id.is_empty() {
             return Ok(content);
         }
@@ -376,7 +377,7 @@ impl<'a> Parser<'a> {
         if self.next_definition_part.is_empty() {
             let tokens = &self.tokens.tokens;
             let scan_end = self.pos.saturating_add(16).min(tokens.len());
-            for (offset, tok) in tokens[self.pos..scan_end].iter().enumerate() {
+            for (offset, tok) in tokens.at(self.pos..scan_end).iter().enumerate() {
                 let is_part = match tok.kind() {
                     CompactKind::Open => {
                         matches!(self.tokens.resolve(self.input, tok.text), "dt" | "dd")
@@ -425,13 +426,15 @@ fn list_attributes(clean: &[(&str, &str)]) -> ListAttributes {
     let start = attribute(clean, "start")
         .and_then(read_integer)
         .unwrap_or(1);
-    let from_type = attribute(clean, "type").and_then(|kind| match kind {
-        "1" => Some(ListNumberStyle::Decimal),
-        "a" => Some(ListNumberStyle::LowerAlpha),
-        "A" => Some(ListNumberStyle::UpperAlpha),
-        "i" => Some(ListNumberStyle::LowerRoman),
-        "I" => Some(ListNumberStyle::UpperRoman),
-        _ => None,
+    let from_type = attribute(clean, "type").and_then(|kind| {
+        weavon_ast::match_name! { kind,
+            "1" => Some(ListNumberStyle::Decimal),
+            "a" => Some(ListNumberStyle::LowerAlpha),
+            "A" => Some(ListNumberStyle::UpperAlpha),
+            "i" => Some(ListNumberStyle::LowerRoman),
+            "I" => Some(ListNumberStyle::UpperRoman),
+            _ => None,
+        }
     });
     let from_class = || {
         attribute(clean, "class")
@@ -458,7 +461,7 @@ fn list_attributes(clean: &[(&str, &str)]) -> ListAttributes {
 }
 
 fn style_from_name(name: &str) -> Option<ListNumberStyle> {
-    match name {
+    weavon_ast::match_name! { name,
         "decimal" => Some(ListNumberStyle::Decimal),
         "lower-alpha" => Some(ListNumberStyle::LowerAlpha),
         "upper-alpha" => Some(ListNumberStyle::UpperAlpha),

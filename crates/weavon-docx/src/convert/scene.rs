@@ -1,3 +1,4 @@
+use weavon_core::shared::IntoText;
 mod list;
 mod props;
 mod table;
@@ -193,15 +194,15 @@ impl SceneFill {
             return;
         }
         for child in parent.elements().filter(|c| ns.in_w(*c)) {
-            match child.local() {
+            weavon_ast::match_name! { child.local(),
                 "p" => {
                     let para = self.body_para(ns, child, rels, rels_part);
                     found.push(para);
-                }
+                },
                 "tbl" => found.push(None),
                 "sdt" | "sdtContent" | "customXml" => {
                     self.nested_paras(ns, child, rels, rels_part, found, depth + 1);
-                }
+                },
                 _ => {}
             }
         }
@@ -313,11 +314,11 @@ impl SceneFill {
             return;
         }
         for child in parent.elements().filter(|c| ns.in_w(*c)) {
-            match child.local() {
+            weavon_ast::match_name! { child.local(),
                 "p" => found.extend(self.para(ns, child, story)),
                 "sdt" | "sdtContent" | "customXml" => {
                     self.story_paras(ns, child, story, found, depth + 1);
-                }
+                },
                 _ => {}
             }
         }
@@ -387,7 +388,7 @@ impl SceneFill {
             .next_label(num, usize::from(level), &self.theme)?;
         let def = self.lists.defs.get(self.lists.nums.get(num)?.def)?;
         props.over(&def.levels.get(usize::from(level))?.para);
-        Some(ListMark::new(ListRef::new(list, at), text.into()))
+        Some(ListMark::new(ListRef::new(list, at), text.into_text()))
     }
 
     /// The scene list of the list `num`. The first call adds its definition.
@@ -405,7 +406,7 @@ impl SceneFill {
             let (Ok(para), Some(run)) = (para, self.run_format(&level.run)) else {
                 break;
             };
-            let mut def = LevelDef::new(level.pattern.as_str().into(), run, para);
+            let mut def = LevelDef::new(level.pattern.as_str().into_text(), run, para);
             (def.start, def.number_format) = (level.start, level.format.clone());
             def.suffix = level.suffix;
             defs.push(def);
@@ -429,7 +430,7 @@ impl SceneFill {
     fn format(&mut self, props: &RunProps) -> std::result::Result<RunFormat, SceneError> {
         let mut format = props.format();
         if let Some(name) = props.latin_font(&self.theme) {
-            format.fonts.ascii = Some(self.b.font(FontFace::new(name.into()))?);
+            format.fonts.ascii = Some(self.b.font(FontFace::new(name.into_text()))?);
         }
         Ok(format)
     }
@@ -473,7 +474,7 @@ impl SceneFill {
                     let instruction = child.attr_w(ns.w_uri, "instr").unwrap_or_default();
                     let kind = field_kind(instruction);
                     let begin = RunKind::FieldBegin {
-                        instruction: instruction.into(),
+                        instruction: instruction.into_text(),
                         kind,
                     };
                     runs.push(Run::new(begin, format));
@@ -508,7 +509,9 @@ impl SceneFill {
             return;
         };
         for child in r.elements().filter(|c| ns.in_w(*c)) {
-            let text = |text: &str| RunKind::Text { text: text.into() };
+            let text = |text: &str| RunKind::Text {
+                text: text.into_text(),
+            };
             let kind = match child.local() {
                 "t" => text(&child.text_cow()),
                 "delText" if self.keeps_deleted_runs => text(&child.text_cow()),
@@ -529,7 +532,7 @@ impl SceneFill {
                     Some("begin") => {
                         fields.push(runs.len());
                         RunKind::FieldBegin {
-                            instruction: "".into(),
+                            instruction: "".into_text(),
                             kind: FieldKind::Other,
                         }
                     }
@@ -550,7 +553,7 @@ impl SceneFill {
                         let mut joined = instruction.to_string();
                         joined.push_str(&child.text_cow());
                         *kind = field_kind(&joined);
-                        *instruction = joined.into();
+                        *instruction = joined.into_text();
                     }
                     continue;
                 }
@@ -686,7 +689,7 @@ fn leaf_paths(block: &Block, path: TreePath, out: &mut Vec<TreePath>, depth: usi
 
 fn field_kind(instruction: &str) -> FieldKind {
     let name = instruction.split_whitespace().next().unwrap_or_default();
-    match name.to_ascii_uppercase().as_str() {
+    weavon_ast::match_name! { name.to_ascii_uppercase().as_str(),
         "PAGE" => FieldKind::Page,
         "NUMPAGES" => FieldKind::NumPages,
         "SECTIONPAGES" => FieldKind::SectionPages,

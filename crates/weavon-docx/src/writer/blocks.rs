@@ -1,7 +1,9 @@
 use std::fmt::Write;
+use weavon_ast::slicing::SliceExt as _;
 
+use crate::Result;
 use weavon_ast::{Attr, Block, Inline, ListAttributes, MathType};
-use weavon_core::{Extension, Result};
+use weavon_core::Extension;
 
 use super::inlines::Run;
 use super::numbering::Marker;
@@ -332,7 +334,11 @@ impl Renderer<'_> {
             },
             ..flow
         };
-        self.open_paragraph(out, &mut flow, Some(&format!("Heading{level}")));
+        self.open_paragraph(
+            out,
+            &mut flow,
+            Some(&weavon_ast::join_text!("Heading", level)),
+        );
         let bookmark = self.bookmark(out, &attr.id);
         if self.options.number_sections && !attr.has_class("unnumbered") {
             self.headings[level - 1] = self.headings[level - 1].saturating_add(1);
@@ -385,7 +391,7 @@ impl Renderer<'_> {
         let mut start = 0;
         for (index, inline) in inlines.iter().enumerate() {
             if matches!(inline, Inline::Math(MathType::DisplayMath, _)) {
-                if let Some(text) = trim_breaks(&inlines[start..index]) {
+                if let Some(text) = trim_breaks(inlines.at(start..index)) {
                     self.first = true;
                     self.paragraph(out, text, flow, depth)?;
                 }
@@ -403,7 +409,7 @@ impl Renderer<'_> {
         if start == 0 {
             self.paragraph(out, inlines, flow, depth)?;
         } else {
-            if let Some(text) = trim_breaks(&inlines[start..]) {
+            if let Some(text) = trim_breaks(inlines.at(start..)) {
                 self.paragraph(out, text, flow, depth)?;
             }
             self.first = true;
@@ -613,7 +619,7 @@ fn trim_breaks(inlines: &[Inline]) -> Option<&[Inline]> {
     let space = |inline: &Inline| matches!(inline, Inline::Space | Inline::SoftBreak);
     let start = inlines.iter().position(|inline| !space(inline))?;
     let end = inlines.iter().rposition(|inline| !space(inline))?;
-    Some(&inlines[start..=end])
+    Some(inlines.at(start..=end))
 }
 
 fn task(blocks: &[Block]) -> Option<(bool, &[Inline])> {

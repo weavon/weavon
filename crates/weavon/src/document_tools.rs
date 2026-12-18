@@ -9,6 +9,8 @@
 
 use std::ops::Range;
 use std::path::Path;
+use weavon_ast::slicing::SliceExt as _;
+use weavon_core::shared::IntoText;
 
 use weavon_ast::json::JsonWriter;
 use weavon_ast::source::NodePath;
@@ -24,7 +26,8 @@ use weavon_core::{
 use crate::WEAVON_VERSION;
 use crate::formats;
 use crate::pipeline::read_bytes;
-use crate::rag::estimate_tokens;
+pub use crate::rag::upper_token_estimate;
+use crate::rag::upper_token_estimate_with_check;
 use crate::shield::{EnvelopeMeta, UntrustedEnvelope};
 
 /// The source name of an input that has no name.
@@ -171,9 +174,10 @@ impl AddressedDocument {
         let count = self.doc.blocks.len();
         let block = match part {
             _ if !self.addressable => {
-                return Err(ExtractError::Address(format!(
-                    "a {} document has no block addresses; read it with no `address`",
-                    self.format
+                return Err(ExtractError::Address(weavon_ast::join_text!(
+                    "a ",
+                    self.format,
+                    " document has no block addresses; read it with no `address`"
                 )));
             }
             Part::DocBlock { block } => block.get(),
@@ -188,8 +192,11 @@ impl AddressedDocument {
             _ if count == 0 => Err(ExtractError::Address(
                 "the document has no blocks".to_owned(),
             )),
-            _ => Err(ExtractError::Address(format!(
-                "the document has no block b{block}; its blocks are b1 to b{count}"
+            _ => Err(ExtractError::Address(weavon_ast::join_text!(
+                "the document has no block b",
+                block,
+                "; its blocks are b1 to b",
+                count
             ))),
         }
     }
@@ -285,9 +292,10 @@ impl AddressedDocument {
             .filter(|_| address.is_some_and(|address| address.contains('#')))
             && Path::new(named.path()) != Path::new(source)
         {
-            return Err(ExtractError::Address(format!(
-                "the address `{}` names another file",
-                address.unwrap_or_default()
+            return Err(ExtractError::Address(weavon_ast::join_text!(
+                "the address `",
+                address.unwrap_or_default(),
+                "` names another file"
             )));
         }
         let (text, address) = match &locator {
@@ -300,8 +308,11 @@ impl AddressedDocument {
                 None => (markdown(&self.doc, cx)?, Some(source.to_owned())),
             },
         };
-        let Capped { text, truncated } = cap_tokens(&text, tokens);
-        let estimate = upper_token_estimate(text);
+        let Capped {
+            text,
+            truncated,
+            estimate,
+        } = cap_tokens(&text, tokens, &mut || cx.check_deadline())?;
         let text = if envelope {
             let mut meta = EnvelopeMeta::unscanned(&[]);
             meta.source_sha256 = self.revision.digest;
@@ -366,9 +377,10 @@ impl AddressedDocument {
             }
             if diagnostic.help.is_some() || diagnostic.suggestion.is_some() {
                 let text = diagnostic.help.clone().unwrap_or_else(|| {
-                    format!(
-                        "Use `{}`.",
-                        diagnostic.suggestion.as_deref().unwrap_or_default()
+                    weavon_ast::join_text!(
+                        "Use `",
+                        diagnostic.suggestion.as_deref().unwrap_or_default(),
+                        "`."
                     )
                 });
                 w.field("fix", |w| {
@@ -389,7 +401,7 @@ pub fn revision(source: &str, bytes: &[u8]) -> Revision {
     Revision::new(
         source,
         Sha256Digest::of(bytes),
-        AnalysisId::new(format!("weavon-{WEAVON_VERSION}/blocks")),
+        AnalysisId::new(weavon_ast::join_text!("weavon-", WEAVON_VERSION, "/blocks")),
     )
 }
 
@@ -414,10 +426,15 @@ pub fn locate(address: &str) -> Result<Locator, ExtractError> {
     let text = if address.contains('#') {
         address.to_owned()
     } else {
-        format!("{UNNAMED_SOURCE}#{address}")
+        weavon_ast::join_text!(UNNAMED_SOURCE, "#", address)
     };
     text.parse().map_err(|error: LocatorError| {
-        ExtractError::Address(format!("the address `{address}` is not valid. {error}"))
+        ExtractError::Address(weavon_ast::join_text!(
+            "the address `",
+            address,
+            "` is not valid. ",
+            error
+        ))
     })
 }
 
@@ -430,7 +447,7 @@ fn address_field(w: &mut JsonWriter, address: Option<&str>) {
 fn markdown(doc: &Pandoc, cx: &mut Context) -> Result<String, Error> {
     let spec = formats::format_spec_with_mode("llm-markdown", CompatMode::Native);
     let writer = formats::writer_with_mode(&spec.name, CompatMode::Native)
-        .ok_or_else(|| Error::UnknownWriter("llm-markdown".into()))?;
+        .ok_or_else(|| Error::UnknownWriter("llm-markdown".into_text()))?;
     let mut options = WriterOptions::default();
     options.extensions = spec.extensions_with_mode(CompatMode::Native)?;
     options.native_features = true;
@@ -451,39 +468,27 @@ fn plain(inlines: &Vec<Inline>) -> String {
     out
 }
 
-/// Returns an estimate of the tokens of `text` that is at least the estimate
-/// of a word tokenizer.
-pub fn upper_token_estimate(text: &str) -> usize {
-    let mut words_and_marks = 0;
-    let mut in_word = false;
-    for c in text.chars() {
-        let word = c.is_ascii_alphanumeric();
-        words_and_marks += match c {
-            _ if word => usize::from(!in_word),
-            _ if c.is_whitespace() => 0,
-            _ if c.is_ascii() => 1,
-            _ => c.len_utf8() - 1,
-        };
-        in_word = word;
-    }
-    text.len()
-        .div_ceil(4)
-        .max(words_and_marks)
-        .max(estimate_tokens(text))
-}
-
 #[derive(Debug, PartialEq)]
 struct Capped<'t> {
     text: &'t str,
     truncated: bool,
+    estimate: usize,
 }
 
-fn cap_tokens(text: &str, cap: usize) -> Capped<'_> {
-    if upper_token_estimate(text) <= cap {
-        return Capped {
-            text,
-            truncated: false,
-        };
+fn cap_tokens<'t, E>(
+    text: &'t str,
+    cap: usize,
+    check: &mut dyn FnMut() -> Result<(), E>,
+) -> Result<Capped<'t>, E> {
+    if text.len().div_ceil(4) <= cap {
+        let estimate = upper_token_estimate_with_check(text, check)?;
+        if estimate <= cap {
+            return Ok(Capped {
+                text,
+                truncated: false,
+                estimate,
+            });
+        }
     }
     let start = |end: usize| {
         let end = (0..=end)
@@ -498,7 +503,7 @@ fn cap_tokens(text: &str, cap: usize) -> Capped<'_> {
     );
     while over - fits > 1 {
         let middle = fits + (over - fits) / 2;
-        if upper_token_estimate(start(middle)) <= cap {
+        if upper_token_estimate_with_check(start(middle), check)? <= cap {
             fits = middle;
         } else {
             over = middle;
@@ -506,24 +511,34 @@ fn cap_tokens(text: &str, cap: usize) -> Capped<'_> {
     }
     let start = start(fits);
     let cut = match start.rfind([' ', '\n']) {
-        Some(end) if !start[..end].trim_end().is_empty() => &start[..end],
+        Some(end) if !start.at(..end).trim_end().is_empty() => start.at(..end),
         _ => start,
     };
-    Capped {
-        text: cut.trim_end(),
+    let text = cut.trim_end();
+    Ok(Capped {
+        text,
         truncated: true,
-    }
+        estimate: upper_token_estimate_with_check(text, check)?,
+    })
 }
 
 #[cfg(test)]
 mod tests {
+    use std::convert::Infallible;
+
     use super::*;
+
+    fn capped(text: &str, cap: usize) -> Capped<'_> {
+        let Ok(capped) = cap_tokens(text, cap, &mut || Ok::<_, Infallible>(()));
+        capped
+    }
 
     #[test]
     fn cap_tokens_keeps_a_start_of_the_text_within_the_cap() {
         let cut = |text| Capped {
             text,
             truncated: true,
+            estimate: upper_token_estimate(text),
         };
         let texts = [
             String::new(),
@@ -541,8 +556,10 @@ mod tests {
                 let Capped {
                     text: start,
                     truncated,
-                } = cap_tokens(text, cap);
+                    estimate,
+                } = capped(text, cap);
                 assert!(text.starts_with(start), "{cap}");
+                assert_eq!(estimate, upper_token_estimate(start), "{cap}");
                 assert_eq!(truncated, upper_token_estimate(text) > cap, "{cap}");
                 if truncated {
                     assert!(upper_token_estimate(start) <= cap, "{cap}: {start}");
@@ -552,15 +569,41 @@ mod tests {
                 }
             }
         }
-        assert_eq!(cap_tokens("one two three four", 3), cut("one two"));
-        assert_eq!(cap_tokens("one\r\ntwo\r\nthree four", 3), cut("one\r\ntwo"));
-        assert_eq!(cap_tokens("🙂a", 3), cut("🙂"));
-        assert_eq!(cap_tokens("東aa", 2), cut("東"));
+        assert_eq!(capped("one two three four", 3), cut("one two"));
+        assert_eq!(capped("one\r\ntwo\r\nthree four", 3), cut("one\r\ntwo"));
+        assert_eq!(capped("🙂a", 3), cut("🙂"));
+        assert_eq!(capped("東aa", 2), cut("東"));
         let spaced = format!(" {}", "x".repeat(50));
-        assert_eq!(cap_tokens(&spaced, 5), cut(&spaced[..20]));
+        assert_eq!(capped(&spaced, 5), cut(&spaced[..20]));
         for (text, at_least) in [("東京都", 3), ("🙂🙂", 4), ("привет мир", 3)] {
             assert!(upper_token_estimate(text) >= at_least, "{text}");
         }
+    }
+
+    #[test]
+    fn a_check_that_fails_in_a_long_text_stops_cap_tokens() {
+        let text = "word ".repeat(200_000);
+        let mut calls = 0;
+        let mut check = || {
+            calls += 1;
+            if calls < 5 { Ok(()) } else { Err("stop") }
+        };
+        assert_eq!(cap_tokens(&text, usize::MAX, &mut check), Err("stop"));
+    }
+
+    #[test]
+    fn a_cancel_stops_extract() {
+        let mut cx = Context::pure();
+        let document =
+            AddressedDocument::read(b"Text.\n", None, None, false, false, &mut cx).unwrap();
+        let token = weavon_core::CancelToken::new();
+        token.cancel();
+        cx.set_cancel_token(Some(token));
+        let extracted = document.extract(None, usize::MAX, false, &mut cx);
+        assert!(matches!(
+            extracted,
+            Err(ExtractError::Write(Error::Cancelled))
+        ));
     }
 
     #[test]

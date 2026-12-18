@@ -8,6 +8,10 @@
 
 #![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
+use weavon_ast::slicing::CellExt as _;
+use weavon_ast::slicing::SliceExt as _;
+
+use weavon_core::shared::{IntoText, text_from};
 mod blocks;
 mod caption;
 #[cfg(test)]
@@ -37,9 +41,11 @@ use std::time::Instant;
 use weavon_ast::{Attr, Block, Inline, Pandoc, Target, Text};
 use weavon_core::{
     CancelToken, Context, Error, Extension, Extensions, FormatId, LogMessage, ReferenceLocation,
-    Result, WrapOption, Writer, WriterOptions,
+    WrapOption, Writer, WriterOptions,
 };
 use weavon_layout::{Doc, Parts, Stream, blankline, cr, empty, hang, literal, nest, space};
+
+type Result<T> = std::result::Result<T, weavon_core::error::BoxError>;
 
 /// The syntax family of an output format.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -105,12 +111,12 @@ pub fn write_round_trip_markdown(
     doc: &Pandoc,
     options: &WriterOptions,
     context: &mut Context,
-) -> Result<Text> {
+) -> weavon_core::Result<Text> {
     let mut w = W::for_context(options, Variant::Markdown, context);
     w.round_trip = true;
     let mut out = Stream::new(line_width_for(options, Variant::Markdown));
     w.document(&doc.blocks, &mut out)?;
-    let body = out.finish().into();
+    let body = out.finish().into_text();
     for message in std::mem::take(&mut w.messages) {
         context.report(message);
     }
@@ -123,7 +129,7 @@ fn write(
     options: &WriterOptions,
     context: &mut Context,
     variant: Variant,
-) -> Result<Text> {
+) -> weavon_core::Result<Text> {
     write_dialect(doc, options, context, variant, Dialect::Standard)
 }
 
@@ -135,7 +141,7 @@ pub(crate) fn write_dialect(
     context: &mut Context,
     variant: Variant,
     dialect: Dialect,
-) -> Result<Text> {
+) -> weavon_core::Result<Text> {
     let mut w = W::for_context(options, variant, context);
     w.dialect = dialect;
     let blocks = match doc.blocks.split_last() {
@@ -161,7 +167,7 @@ pub(crate) fn write_dialect(
                 out.push(front_matter + blankline());
             }
             w.document(blocks, &mut out)?;
-            out.finish().into()
+            out.finish().into_text()
         }
     };
     for message in std::mem::take(&mut w.messages) {
@@ -256,14 +262,14 @@ impl HashIndex {
         if len == 0 {
             return None;
         }
-        let mut idx = self.heads[(hash as usize) & (len - 1)];
+        let mut idx = self.heads.copy_at((hash as usize) & (len - 1));
         while idx != EMPTY_SLOT {
             #[cfg(test)]
             self.probes.set(self.probes.get() + 1);
-            if self.hashes[idx] == hash && matches(idx) {
+            if self.hashes.copy_at(idx) == hash && matches(idx) {
                 return Some(idx);
             }
-            idx = self.next[idx];
+            idx = self.next.copy_at(idx);
         }
         None
     }
@@ -275,10 +281,10 @@ impl HashIndex {
             self.rehash(new_cap);
         }
         let bucket = (hash as usize) & (self.heads.len() - 1);
-        let prev_head = self.heads[bucket];
+        let prev_head = self.heads.copy_at(bucket);
         self.next.push(prev_head);
         self.hashes.push(hash);
-        self.heads[bucket] = id;
+        *self.heads.at_mut(bucket) = id;
     }
 
     fn rehash(&mut self, new_cap: usize) {
@@ -287,8 +293,8 @@ impl HashIndex {
         let mask = new_cap - 1;
         for (id, &hash) in self.hashes.iter().enumerate() {
             let bucket = (hash as usize) & mask;
-            self.next[id] = self.heads[bucket];
-            self.heads[bucket] = id;
+            *self.next.at_mut(id) = self.heads.copy_at(bucket);
+            *self.heads.at_mut(bucket) = id;
         }
     }
 
@@ -455,9 +461,9 @@ impl<'a> W<'a> {
 
     pub(crate) fn check_deadline(&self) -> Result<()> {
         if self.cancel.as_ref().is_some_and(CancelToken::is_cancelled) {
-            return Err(Error::Cancelled);
+            return Err(Error::Cancelled.into());
         }
-        Context::check_deadline_at(self.deadline)
+        Context::check_deadline_at(self.deadline).map_err(Into::into)
     }
 
     pub(crate) fn has(&self, extension: Extension) -> bool {
@@ -496,7 +502,7 @@ impl<'a> W<'a> {
     pub(crate) fn enter(&mut self) -> Result<()> {
         self.depth += 1;
         if self.depth > self.max_depth {
-            return Err(depth_error());
+            return Err(depth_error().into());
         }
         Ok(())
     }
@@ -506,7 +512,10 @@ impl<'a> W<'a> {
     }
 
     /// Converts the metadata with this writer, without the variables.
-    fn meta_context(&mut self, meta: &weavon_ast::Meta) -> Result<weavon_templates::Context> {
+    fn meta_context(
+        &mut self,
+        meta: &weavon_ast::Meta,
+    ) -> weavon_core::Result<weavon_templates::Context> {
         let max_depth = self.max_depth;
         let writer = std::cell::RefCell::new(&mut *self);
         weavon_core::shared::meta_context::meta_to_context(
@@ -514,14 +523,20 @@ impl<'a> W<'a> {
             &weavon_templates::Context::new(),
             max_depth,
             &mut |blocks| {
-                let mut w = writer.borrow_mut();
+                let mut w = writer.write_ref();
                 match w.opts.reference_location {
                     ReferenceLocation::EndOfBlock => w.meta_blocks_end_of_block(blocks),
                     ReferenceLocation::EndOfSection => w.meta_blocks_end_of_section(blocks),
                     ReferenceLocation::EndOfDocument => w.block_list(blocks),
                 }
+                .map_err(Into::into)
             },
-            &mut |inlines| writer.borrow_mut().inline_list(inlines, false),
+            &mut |inlines| {
+                writer
+                    .write_ref()
+                    .inline_list(inlines, false)
+                    .map_err(Into::into)
+            },
         )
     }
 
@@ -710,7 +725,7 @@ impl<'a> W<'a> {
                 None => copy.next().map(Vec::as_slice),
                 Some(key) => outer.iter().rev().find(|(k, _)| *k == key).map(|(_, b)| *b),
             };
-            let blocks = blocks.ok_or_else(|| Error::App(Text::from("A waiting note is lost")))?;
+            let blocks = blocks.ok_or_else(|| Error::App(text_from("A waiting note is lost")))?;
             items.push((blocks, state));
         }
         let mut inner: Vec<(usize, &[Block])> = Vec::new();
@@ -835,7 +850,7 @@ impl<'a> W<'a> {
     }
 
     fn reference_line(&self, reference: &LinkRef) -> Doc {
-        let label = format!("[{}]:", reference.label);
+        let label = weavon_ast::join_text!("[", reference.label, "]:");
         // The destination goes to the next line only when the last line of the
         // label fills the line (the references have an indent of 2).
         let last_line = label.rsplit('\n').next().unwrap_or("");
@@ -844,7 +859,7 @@ impl<'a> W<'a> {
         let url_str = url_text(&reference.target.url);
         let mut body = literal(url_str.clone());
         if !reference.target.title.is_empty() {
-            body += space() + literal(format!("\"{}\"", reference.target.title));
+            body += space() + literal(weavon_ast::join_text!("\"", reference.target.title, "\""));
         }
         let mut line = if full {
             literal(label) + cr() + nest(2, body)
@@ -1050,14 +1065,14 @@ pub(crate) fn note_key(note: &Inline) -> usize {
 
 /// The error for a document that is deeper than the nesting limit.
 pub(crate) fn depth_error() -> Error {
-    Error::App(Text::from(
+    Error::App(text_from(
         "The document is nested too deeply for the Markdown writer",
     ))
 }
 
 /// The error for a table with more grid positions than the table-cell limit.
 pub(crate) fn table_size_error() -> Error {
-    Error::App(Text::from(
+    Error::App(text_from(
         "A table has more cells than the Markdown writer allows",
     ))
 }
@@ -1065,8 +1080,8 @@ pub(crate) fn table_size_error() -> Error {
 /// Writes a URL for a link destination.
 pub(crate) fn url_text(url: &str) -> Text {
     if url.contains(crate::inlines::is_haskell_space) {
-        format!("<{url}>").into()
+        weavon_ast::join_text!("<", url, ">").into_text()
     } else {
-        Text::new(url)
+        text_from(url)
     }
 }

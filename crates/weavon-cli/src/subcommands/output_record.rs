@@ -15,13 +15,14 @@
 //! line (the build stopped between the write and the line) is refused with
 //! its own reason until the user removes or replaces it.
 
+use crate::CliResult;
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 use std::io::Write as _;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
+use weavon::ast::slicing::SliceExt as _;
 
-use weavon::Result;
 use weavon::ast::SortCold as _;
 
 use super::batch::{resolve_real_path, write_bytes_atomic};
@@ -131,18 +132,16 @@ impl OutputRecord {
     }
 
     /// Returns the state of `path`, which must be in the output folder.
-    pub(super) fn state_of(&self, path: &Path) -> Result<Existing> {
+    pub(super) fn state_of(&self, path: &Path) -> CliResult<Existing> {
         let meta = match std::fs::symlink_metadata(path) {
             Ok(meta) => meta,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 return Ok(Existing::Missing);
             }
             Err(error) => {
-                return Err(weavon::error::io_error(
-                    &path.to_string_lossy(),
-                    "metadata",
-                    &error,
-                ));
+                return Err(
+                    weavon::error::io_error(&path.to_string_lossy(), "metadata", &error).into(),
+                );
             }
         };
         if meta.file_type().is_symlink() {
@@ -175,7 +174,7 @@ impl OutputRecord {
         planned: &[PathBuf],
         protected_inputs: &[PathBuf],
         force: bool,
-    ) -> Result<()> {
+    ) -> CliResult<()> {
         let holds_source = protected_inputs.iter().any(|input| {
             resolve_real_path(input)
                 .unwrap_or_else(|_| input.clone())
@@ -191,7 +190,8 @@ impl OutputRecord {
                     return Err(crate::opt_err_fmt(format_args!(
                         "weavon build: cannot overwrite directory '{}'",
                         path.display()
-                    )));
+                    ))
+                    .into());
                 }
                 Existing::Untracked | Existing::Changed | Existing::Interrupted if force => {}
                 Existing::Untracked if can_adopt_legacy => adopted = true,
@@ -199,13 +199,15 @@ impl OutputRecord {
             }
         }
         if !refused.is_empty() {
-            return Err(self.refusal(&refused));
+            return Err(self.refusal(&refused).into());
         }
         if self.damaged_lines > 0 {
-            note(&format!(
-                "[WARNING] weavon build: ignoring {} line(s) of '{}' that Weavon cannot read",
+            note(&weavon::ast::join_text!(
+                "[WARNING] weavon build: ignoring ",
                 self.damaged_lines,
-                self.root.join(RECORD_FILE).display()
+                " line(s) of '",
+                self.root.join(RECORD_FILE).display(),
+                "' that Weavon cannot read"
             ));
         }
         if adopted {
@@ -263,7 +265,7 @@ impl OutputRecord {
     /// that `rule` selects. A file that changed after Weavon wrote it stays,
     /// and the record stops listing it. A folder that the removal empties is
     /// removed.
-    pub(super) fn prune(&mut self, planned: &[PathBuf], rule: Prune) -> Result<()> {
+    pub(super) fn prune(&mut self, planned: &[PathBuf], rule: Prune) -> CliResult<()> {
         let planned: HashSet<String> = planned
             .iter()
             .filter_map(|path| self.relative(path))
@@ -320,9 +322,10 @@ impl OutputRecord {
             ));
         }
         for path in kept {
-            note(&format!(
-                "kept '{}' because it changed after Weavon wrote it; Weavon no longer tracks this file",
-                self.root.join(path).display()
+            note(&weavon::ast::join_text!(
+                "kept '",
+                self.root.join(path).display(),
+                "' because it changed after Weavon wrote it; Weavon no longer tracks this file"
             ));
         }
         Ok(())
@@ -331,7 +334,7 @@ impl OutputRecord {
     /// Lists the planned outputs in the pending file before the first write.
     /// Lists the planned outputs in the pending file before the first write,
     /// and opens the file for the hash lines of the writes.
-    pub(super) fn begin(&self, planned: &[PathBuf]) -> Result<Journal> {
+    pub(super) fn begin(&self, planned: &[PathBuf]) -> CliResult<Journal> {
         let mut body = String::new();
         for path in planned {
             if let Some(rel) = self.relative(path) {
@@ -398,15 +401,15 @@ impl OutputRecord {
         paths.sort_cold();
         let body: String = paths
             .iter()
-            .map(|rel| format!("{}\n", escape(rel)))
+            .map(|rel| weavon::ast::join_text!(escape(rel), "\n"))
             .collect();
         let _ = write_bytes_atomic(&pending, body.as_bytes());
     }
 
-    fn save(&self) -> Result<()> {
+    fn save(&self) -> CliResult<()> {
         let record = self.root.join(RECORD_FILE);
         if std::fs::symlink_metadata(&record).is_ok_and(|meta| meta.file_type().is_symlink()) {
-            return Err(crate::opt_err("the record is a symbolic link"));
+            return Err(crate::opt_err("the record is a symbolic link").into());
         }
         let mut entries: Vec<&Entry> = self.entries.values().collect();
         entries.sort_cold_by(|a, b| a.path.cmp(&b.path));
@@ -420,7 +423,7 @@ impl OutputRecord {
                 entry.source.as_deref().map(escape).unwrap_or_default()
             );
         }
-        write_bytes_atomic(&record, body.as_bytes())
+        write_bytes_atomic(&record, body.as_bytes()).map_err(Into::into)
     }
 
     fn source_is_gone(&self, entry: &Entry) -> bool {
@@ -553,10 +556,12 @@ pub(super) fn recover_interrupted_build(root: &Path) {
     record.interrupted = interrupted;
     record.finish();
     if recovered > 0 {
-        note(&format!(
-            "recorded {} in '{}' that an interrupted build wrote",
+        note(&weavon::ast::join_text!(
+            "recorded ",
             count_files(recovered),
-            root.display()
+            " in '",
+            root.display(),
+            "' that an interrupted build wrote"
         ));
     }
 }
@@ -576,7 +581,7 @@ fn count_files(count: usize) -> String {
     if count == 1 {
         "1 file".to_owned()
     } else {
-        format!("{count} files")
+        weavon::ast::join_text!(count, " files")
     }
 }
 
@@ -657,7 +662,8 @@ pub(crate) fn relative_from(root: &Path, target: &Path) -> String {
     }
     let mut parts: Vec<String> = vec!["..".to_owned(); root_parts.len() - common];
     parts.extend(
-        target_parts[common..]
+        target_parts
+            .at(common..)
             .iter()
             .map(|part| part.as_os_str().to_string_lossy().into_owned()),
     );
@@ -682,16 +688,16 @@ fn unescape(text: &str) -> Option<String> {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(at) = rest.find('%') {
-        out.push_str(&rest[..at]);
+        out.push_str(rest.at(..at));
         let code = rest.get(at + 1..at + 3)?;
-        out.push(match code {
+        out.push(weavon::ast::match_name! { code,
             "25" => '%',
             "09" => '\t',
             "0A" => '\n',
             "0D" => '\r',
             _ => return None,
         });
-        rest = &rest[at + 3..];
+        rest = rest.at(at + 3..);
     }
     out.push_str(rest);
     Some(out)

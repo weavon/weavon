@@ -25,6 +25,7 @@
 //! assert_eq!(edits, [Edit::Same, Edit::Old, Edit::Same, Edit::New]);
 //! ```
 
+use crate::slicing::SliceExt as _;
 use std::collections::hash_map::DefaultHasher;
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
@@ -90,6 +91,15 @@ impl<'c> Budget<'c> {
         }
     }
 
+    /// Calls the check now, unless the budget is stopped. Returns `false`
+    /// when the budget is stopped.
+    pub fn poll(&mut self) -> bool {
+        if !self.stopped && !(self.check)() {
+            self.stopped = true;
+        }
+        !self.stopped
+    }
+
     /// `true` after the check returned `false`.
     pub fn stopped(&self) -> bool {
         self.stopped
@@ -144,7 +154,7 @@ pub fn myers(
     let mut work = 0usize;
     let row = |trace: &[u32], d: usize, k: isize| -> usize {
         let index = d * d + usize::try_from(k + d as isize).unwrap_or(0);
-        trace[index] as usize
+        trace.copy_at(index) as usize
     };
     let mut end = None;
     'search: for d in 0..=max_d {
@@ -173,7 +183,7 @@ pub fn myers(
             if work > limits.max_work || !budget.spend(1) {
                 return None;
             }
-            trace[d * d + (k + di) as usize] = u32::try_from(x).ok()?;
+            *trace.at_mut(d * d + (k + di) as usize) = u32::try_from(x).ok()?;
             if x >= n && y >= m {
                 end = Some(d);
                 break 'search;

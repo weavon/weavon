@@ -13,11 +13,14 @@
 
 use std::collections::HashSet;
 use std::fmt::Write;
+use weavon_ast::slicing::SliceExt as _;
+use weavon_core::shared::IntoText;
 
+use crate::Result;
 use weavon_ast::callout::{Callout, CalloutKind};
 use weavon_ast::diff::{DELETION_CLASS, INSERTION_CLASS};
 use weavon_ast::{Attr, Block, Inline};
-use weavon_core::{Diagnostic, Result};
+use weavon_core::Diagnostic;
 
 use super::Renderer;
 use super::blocks::Flow;
@@ -421,7 +424,7 @@ impl Renderer<'_> {
         let title = callout
             .title
             .clone()
-            .unwrap_or_else(|| callout.kind.title().into());
+            .unwrap_or_else(|| callout.kind.title().into_text());
         let title_run = title_flow.run.strong();
         self.tracked(&mut cell, |_, cell| {
             title_run.text(cell, &title);
@@ -556,7 +559,7 @@ fn xsd_date_time(value: &str) -> Option<String> {
         .is_none_or(|digits| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()));
     let valid_zone = match zone.as_bytes() {
         [] | [b'Z'] => true,
-        [b'+' | b'-', ..] => fields(&zone[1..], ':', &[2, 2])
+        [b'+' | b'-', ..] => fields(zone.at(1..), ':', &[2, 2])
             .is_some_and(|[hours, minutes, ..]| (hours, minutes) <= (14, 0) && minutes < 60),
         _ => false,
     };

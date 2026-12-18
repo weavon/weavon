@@ -11,6 +11,7 @@
 
 use weavon_ast::{Attr, Text};
 use weavon_core::FormatId;
+use weavon_core::shared::IntoText;
 use weavon_tagsoup::{TokenKind, tokenize};
 
 /// Returns `true` for a raw format that is HTML.
@@ -55,8 +56,8 @@ pub(super) enum Event {
 }
 
 fn classify(name: &str, attrs: &[(Text, Text)]) -> Option<Tag> {
-    let class = |name: &str| Tag::Span(Attr::new("", vec![name.into()], vec![]));
-    Some(match name {
+    let class = |name: &str| Tag::Span(Attr::new("", vec![name.into_text()], vec![]));
+    Some(weavon_ast::match_name! { name,
         "sup" => Tag::Sup,
         "sub" => Tag::Sub,
         "u" | "ins" => Tag::Underline,
@@ -77,12 +78,12 @@ fn classify(name: &str, attrs: &[(Text, Text)]) -> Option<Tag> {
                     "class" => attr
                         .classes
                         .extend(value.split_whitespace().map(Text::from)),
-                    "style" => attr.attributes.push(("style".into(), value.clone())),
+                    "style" => attr.attributes.push(("style".into_text(), value.clone())),
                     _ => {}
                 }
             }
             Tag::Span(attr)
-        }
+        },
         _ => return None,
     })
 }
@@ -95,7 +96,7 @@ pub(super) fn is_style_tag(name: &str) -> bool {
 /// Returns `true` for an element whose content a PDF never shows, such as
 /// `<script>`.
 pub(super) fn is_inert(name: &str) -> bool {
-    matches!(
+    weavon_ast::is_name!(
         name,
         "script" | "style" | "template" | "iframe" | "svg" | "math" | "head" | "title"
     )

@@ -9,6 +9,7 @@ use weavon_ast::{
     Attr, Block, Caption, Cell, Citation, Inline, Meta, MetaValue, Pandoc, Row, Table, TableBody,
     TableFoot, TableHead,
 };
+use weavon_core::shared::IntoText;
 use weavon_native::{show_block, show_inline};
 
 use crate::object::Node;
@@ -23,7 +24,7 @@ fn between(text: &str, prefix: &str, suffix: &str) -> String {
 
 pub(crate) fn show_text(text: &str, max_depth: usize) -> String {
     between(
-        &show_inline(&Inline::Str(text.to_string().into()), max_depth),
+        &show_inline(&Inline::Str(text.to_string().into_text()), max_depth),
         "Str ",
         "",
     )
@@ -40,7 +41,7 @@ pub(crate) fn show_inlines(inlines: &[Inline], max_depth: usize) -> String {
         .iter()
         .map(|x| show_inline(x, max_depth).into_string())
         .collect();
-    format!("[{}]", items.join(","))
+    weavon_ast::join_text!("[", items.join(","), "]")
 }
 
 /// Shows a list of blocks.
@@ -49,7 +50,7 @@ pub(crate) fn show_blocks(blocks: &[Block], max_depth: usize) -> String {
         .iter()
         .map(|x| show_block(x, max_depth).into_string())
         .collect();
-    format!("[{}]", items.join(","))
+    weavon_ast::join_text!("[", items.join(","), "]")
 }
 
 fn show_table(table: Table, max_depth: usize) -> String {
@@ -68,7 +69,7 @@ fn show_head(head: &TableHead, max_depth: usize) -> String {
     between(
         &show_table(table, max_depth),
         TABLE_START,
-        &format!(") [] ({EMPTY_FOOT})"),
+        &weavon_ast::join_text!(") [] (", EMPTY_FOOT, ")"),
     )
 }
 
@@ -79,7 +80,7 @@ fn show_foot(foot: &TableFoot, max_depth: usize) -> String {
     };
     between(
         &show_table(table, max_depth),
-        &format!("{TABLE_START}{EMPTY_HEAD}) [] ("),
+        &weavon_ast::join_text!(TABLE_START, "", EMPTY_HEAD, ") [] ("),
         ")",
     )
 }
@@ -91,8 +92,8 @@ fn show_body(body: &TableBody, max_depth: usize) -> String {
     };
     between(
         &show_table(table, max_depth),
-        &format!("{TABLE_START}{EMPTY_HEAD}) ["),
-        &format!("] ({EMPTY_FOOT})"),
+        &weavon_ast::join_text!(TABLE_START, "", EMPTY_HEAD, ") ["),
+        &weavon_ast::join_text!("] (", EMPTY_FOOT, ")"),
     )
 }
 
@@ -139,29 +140,35 @@ fn show_meta_value(value: &MetaValue, max_depth: usize, depth: usize) -> String 
             let items: Vec<String> = map
                 .iter()
                 .map(|(key, item)| {
-                    format!(
-                        "({},{})",
+                    weavon_ast::join_text!(
+                        "(",
                         show_text(key, max_depth),
-                        show_meta_value(item, max_depth, depth + 1)
+                        ",",
+                        show_meta_value(item, max_depth, depth + 1),
+                        ")"
                     )
                 })
                 .collect();
-            format!("MetaMap (fromList [{}])", items.join(","))
+            weavon_ast::join_text!("MetaMap (fromList [", items.join(","), "])")
         }
         MetaValue::MetaList(list) => {
             let items: Vec<String> = list
                 .iter()
                 .map(|item| show_meta_value(item, max_depth, depth + 1))
                 .collect();
-            format!("MetaList [{}]", items.join(","))
+            weavon_ast::join_text!("MetaList [", items.join(","), "]")
         }
         MetaValue::MetaBool(true) => "MetaBool True".to_string(),
         MetaValue::MetaBool(false) => "MetaBool False".to_string(),
-        MetaValue::MetaString(text) => format!("MetaString {}", show_text(text, max_depth)),
-        MetaValue::MetaInlines(inlines) => {
-            format!("MetaInlines {}", show_inlines(inlines, max_depth))
+        MetaValue::MetaString(text) => {
+            weavon_ast::join_text!("MetaString ", show_text(text, max_depth))
         }
-        MetaValue::MetaBlocks(blocks) => format!("MetaBlocks {}", show_blocks(blocks, max_depth)),
+        MetaValue::MetaInlines(inlines) => {
+            weavon_ast::join_text!("MetaInlines ", show_inlines(inlines, max_depth))
+        }
+        MetaValue::MetaBlocks(blocks) => {
+            weavon_ast::join_text!("MetaBlocks ", show_blocks(blocks, max_depth))
+        }
     }
 }
 
@@ -170,10 +177,12 @@ fn show_meta(meta: &Meta, max_depth: usize) -> String {
         .0
         .iter()
         .map(|(key, item)| {
-            format!(
-                "({},{})",
+            weavon_ast::join_text!(
+                "(",
                 show_text(key, max_depth),
-                show_meta_value(item, max_depth, 1)
+                ",",
+                show_meta_value(item, max_depth, 1),
+                ")"
             )
         })
         .collect();
@@ -181,9 +190,10 @@ fn show_meta(meta: &Meta, max_depth: usize) -> String {
 }
 
 fn show_pandoc(doc: &Pandoc, max_depth: usize) -> String {
-    format!(
-        "Pandoc ({}) {}",
+    weavon_ast::join_text!(
+        "Pandoc (",
         show_meta(&doc.meta, max_depth),
+        ") ",
         show_blocks(&doc.blocks, max_depth)
     )
 }

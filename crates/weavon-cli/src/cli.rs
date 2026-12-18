@@ -1,5 +1,8 @@
 //! The application of the command-line options to the settings.
 
+use crate::CliResult;
+use weavon::ast::slicing::SliceExt as _;
+use weavon::shared::IntoText;
 #[cfg(test)]
 mod tests;
 
@@ -87,17 +90,18 @@ pub trait Environment {
     fn apply_defaults(&mut self, settings: &mut Settings, name: &str) -> Result<()>;
 }
 
-fn option_error(text: impl AsRef<str>) -> Error {
-    crate::opt_err(text.as_ref())
+fn option_error(text: impl AsRef<str>) -> weavon::error::BoxError {
+    crate::opt_err(text.as_ref()).into()
 }
 
-fn bool_arg(opt: Opt, value: Option<&str>) -> Result<bool> {
+fn bool_arg(opt: Opt, value: Option<&str>) -> CliResult<bool> {
     match value.map(str::to_ascii_lowercase).as_deref() {
         None | Some("true") => Ok(true),
         Some("false") => Ok(false),
-        Some(_) => Err(option_error(format!(
-            "Argument of {} must be either true or false",
-            opt.spellings()
+        Some(_) => Err(option_error(weavon::ast::join_text!(
+            "Argument of ",
+            opt.spellings(),
+            " must be either true or false"
         ))),
     }
 }
@@ -124,11 +128,11 @@ pub fn read_int(text: &str) -> Option<i64> {
         None => false,
     };
     let (radix, digits_start) = match rest.get(..2) {
-        Some("0x" | "0X") if rest[2..].starts_with(|c: char| c.is_ascii_hexdigit()) => (16, 2),
-        Some("0o" | "0O") if rest[2..].starts_with(|c: char| c.is_digit(8)) => (8, 2),
+        Some("0x" | "0X") if rest.at(2..).starts_with(|c: char| c.is_ascii_hexdigit()) => (16, 2),
+        Some("0o" | "0O") if rest.at(2..).starts_with(|c: char| c.is_digit(8)) => (8, 2),
         _ => (10, 0),
     };
-    rest = &rest[digits_start..];
+    rest = rest.at(digits_start..);
     let end = rest
         .find(|c: char| !c.is_digit(radix))
         .unwrap_or(rest.len());
@@ -136,12 +140,12 @@ pub fn read_int(text: &str) -> Option<i64> {
         return None;
     }
     let mut value: u64 = 0;
-    for digit in rest[..end].chars().filter_map(|c| c.to_digit(radix)) {
+    for digit in rest.at(..end).chars().filter_map(|c| c.to_digit(radix)) {
         value = value
             .wrapping_mul(u64::from(radix))
             .wrapping_add(u64::from(digit));
     }
-    rest = rest[end..].trim_start();
+    rest = rest.at(end..).trim_start();
     for _ in 0..open {
         rest = rest.strip_prefix(')')?.trim_start();
     }
@@ -157,30 +161,35 @@ pub fn read_int(text: &str) -> Option<i64> {
     })
 }
 
-fn int_in(value: &str, range: std::ops::RangeInclusive<i64>, message: &str) -> Result<i64> {
+fn int_in(value: &str, range: std::ops::RangeInclusive<i64>, message: &str) -> CliResult<i64> {
     read_int(value)
         .filter(|n| range.contains(n))
         .ok_or_else(|| option_error(message))
 }
 
-fn positive(opt: Opt, value: &str) -> Result<i64> {
-    let message = format!(
-        "Argument of --{} must be a number greater than 0",
-        opt.def().first_long()
+fn positive(opt: Opt, value: &str) -> CliResult<i64> {
+    let message = weavon::ast::join_text!(
+        "Argument of --",
+        opt.def().first_long(),
+        " must be a number greater than 0"
     );
     int_in(value, 1..=i64::MAX, &message)
 }
 
 fn deprecated(env: &mut dyn Environment, old: &str, new: &str) {
-    env.warn(&format!(
-        "[WARNING] Deprecated: --{old}. Use {new} instead.\n"
+    env.warn(&weavon::ast::join_text!(
+        "[WARNING] Deprecated: --",
+        old,
+        ". Use ",
+        new,
+        " instead.\n"
     ));
 }
 
 /// Splits `KEY=VALUE` or `KEY:VALUE` at the first separator.
 pub fn split_key_value(text: &str) -> (&str, Option<&str>) {
     match text.find(['=', ':']) {
-        Some(index) => (&text[..index], Some(&text[index + 1..])),
+        Some(index) => (text.at(..index), Some(text.at(index + 1..))),
         None => (text, None),
     }
 }
@@ -192,7 +201,7 @@ pub fn metadata_value(value: Option<&str>) -> MetaValue {
         Some(text) => match text.to_ascii_lowercase().as_str() {
             "true" => MetaValue::MetaBool(true),
             "false" => MetaValue::MetaBool(false),
-            _ => MetaValue::MetaString(text.into()),
+            _ => MetaValue::MetaString(text.into_text()),
         },
     }
 }
@@ -202,7 +211,7 @@ pub fn metadata_value(value: Option<&str>) -> MetaValue {
 fn default_math_url(method: &str) -> weavon::ast::Text {
     HtmlMathMethod::default_url(method)
         .unwrap_or_default()
-        .into()
+        .into_text()
 }
 
 /// The native names of [`HtmlMathMethod::MathSvg`] in `--math-method` and in
@@ -218,7 +227,7 @@ pub fn math_method(text: &str) -> Result<HtmlMathMethod> {
 /// Parses `--math-method`, accepting `mathsvg` and `svg` in native mode.
 pub(crate) fn math_method_with_mode(text: &str, native: bool) -> Result<HtmlMathMethod> {
     let (name, url) = match text.split_once(':') {
-        Some((name, url)) => (name, url.into()),
+        Some((name, url)) => (name, url.into_text()),
         None => (text, default_math_url(text)),
     };
     Ok(match name {
@@ -230,15 +239,20 @@ pub(crate) fn math_method_with_mode(text: &str, native: bool) -> Result<HtmlMath
         "gladtex" => HtmlMathMethod::GladTex,
         MATH_SVG | MATH_SVG_ALIAS if native && text == name => HtmlMathMethod::MathSvg,
         _ => {
-            return Err(option_error(if native {
-                format!(
-                    "Unknown math-method '{text}'.  Expected one of: plain, mathml, webtex, mathjax, katex, gladtex, mathsvg, svg."
+            let message = if native {
+                weavon::ast::join_text!(
+                    "Unknown math-method '",
+                    text,
+                    "'.  Expected one of: plain, mathml, webtex, mathjax, katex, gladtex, mathsvg, svg."
                 )
             } else {
-                format!(
-                    "Unknown math-method '{text}'.  Expected one of: plain, mathml, webtex, mathjax, katex, gladtex."
+                weavon::ast::join_text!(
+                    "Unknown math-method '",
+                    text,
+                    "'.  Expected one of: plain, mathml, webtex, mathjax, katex, gladtex."
                 )
-            }));
+            };
+            return Err(crate::opt_err(&message));
         }
     })
 }
@@ -523,11 +537,16 @@ fn variable(arg: &str) -> (String, VarValue) {
     (key.to_owned(), value)
 }
 
-fn variable_json(arg: &str) -> Result<(String, VarValue)> {
+fn variable_json(arg: &str) -> CliResult<(String, VarValue)> {
     let (key, value) = match split_key_value(arg) {
         (key, Some(text)) => {
             let json = parse_json(text).map_err(|message| {
-                option_error(format!("Could not parse '{text}' as JSON:\n{message}"))
+                option_error(weavon::ast::join_text!(
+                    "Could not parse '",
+                    text,
+                    "' as JSON:\n",
+                    message
+                ))
             })?;
             (key, VarValue::Json(json))
         }
@@ -536,8 +555,8 @@ fn variable_json(arg: &str) -> Result<(String, VarValue)> {
     Ok((key.to_owned(), value))
 }
 
-fn wrap_option(arg: &str) -> Result<WrapOption> {
-    Ok(match arg {
+fn wrap_option(arg: &str) -> CliResult<WrapOption> {
+    Ok(weavon::ast::match_name! { arg,
         "auto" => WrapOption::WrapAuto,
         "none" => WrapOption::WrapNone,
         "preserve" => WrapOption::WrapPreserve,
@@ -545,7 +564,7 @@ fn wrap_option(arg: &str) -> Result<WrapOption> {
     })
 }
 
-fn apply_number_offset(s: &mut Settings, arg: &str) -> Result<()> {
+fn apply_number_offset(s: &mut Settings, arg: &str) -> CliResult<()> {
     // Pandoc reads `[ARG]` as a list, so an empty argument is an empty list.
     let mut offsets = Vec::new();
     if !arg.trim().is_empty() {
@@ -561,8 +580,8 @@ fn apply_number_offset(s: &mut Settings, arg: &str) -> Result<()> {
     Ok(())
 }
 
-fn top_level_division(arg: &str) -> Result<TopLevelDivision> {
-    Ok(match arg {
+fn top_level_division(arg: &str) -> CliResult<TopLevelDivision> {
+    Ok(weavon::ast::match_name! { arg,
         "section" => TopLevelDivision::TopLevelSection,
         "chapter" => TopLevelDivision::TopLevelChapter,
         "part" => TopLevelDivision::TopLevelPart,
@@ -575,20 +594,22 @@ fn top_level_division(arg: &str) -> Result<TopLevelDivision> {
     })
 }
 
-fn eol(arg: &str) -> Result<Eol> {
-    Ok(match arg.to_ascii_lowercase().as_str() {
-        "crlf" => Eol::Crlf,
-        "lf" => Eol::Lf,
-        "native" => Eol::Native,
-        _ => {
-            return Err(option_error(
-                "Argument of --eol must be crlf, lf, or native",
-            ));
-        }
-    })
+fn eol(arg: &str) -> CliResult<Eol> {
+    Ok(
+        weavon::ast::match_name! { arg.to_ascii_lowercase().as_str(),
+            "crlf" => Eol::Crlf,
+            "lf" => Eol::Lf,
+            "native" => Eol::Native,
+            _ => {
+                return Err(option_error(
+                    "Argument of --eol must be crlf, lf, or native",
+                ));
+            }
+        },
+    )
 }
 
-fn pdf_engine(arg: &str, native: bool) -> Result<String> {
+fn pdf_engine(arg: &str, native: bool) -> CliResult<String> {
     // Native mode also accepts the built-in engine. Compat mode
     // gives the error of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> for it.
     let embedded = native && arg == weavon_pdf::EMBEDDED_ENGINE;
@@ -603,7 +624,7 @@ fn pdf_engine(arg: &str, native: bool) -> Result<String> {
                         "Argument of --pdf-engine must be one of\n\t{}\n{rest}",
                         weavon_pdf::EMBEDDED_ENGINE
                     )
-                    .into(),
+                    .into_text(),
                 )
             } else {
                 err
@@ -617,7 +638,7 @@ fn apply_self_contained(
     s: &mut Settings,
     value: Option<&str>,
     env: &mut dyn Environment,
-) -> Result<()> {
+) -> CliResult<()> {
     deprecated(env, "self-contained", "--embed-resources --standalone");
     let on = bool_arg(Opt::SelfContained, value)?;
     s.embed_resources = on;
@@ -646,13 +667,13 @@ fn code_classes(arg: &str) -> Vec<String> {
         .collect()
 }
 
-fn shift_heading_level_by(arg: &str) -> Result<i64> {
+fn shift_heading_level_by(arg: &str) -> CliResult<i64> {
     read_int(arg)
         .ok_or_else(|| option_error("Argument of --shift-heading-level-by must be an integer"))
 }
 
-fn track_changes(arg: &str) -> Result<TrackChanges> {
-    Ok(match arg {
+fn track_changes(arg: &str) -> CliResult<TrackChanges> {
+    Ok(weavon::ast::match_name! { arg,
         "accept" => TrackChanges::AcceptChanges,
         "reject" => TrackChanges::RejectChanges,
         "all" => TrackChanges::AllChanges,
@@ -664,8 +685,8 @@ fn track_changes(arg: &str) -> Result<TrackChanges> {
     })
 }
 
-fn reference_location(arg: &str) -> Result<ReferenceLocation> {
-    Ok(match arg {
+fn reference_location(arg: &str) -> CliResult<ReferenceLocation> {
+    Ok(weavon::ast::match_name! { arg,
         "block" => ReferenceLocation::EndOfBlock,
         "section" => ReferenceLocation::EndOfSection,
         "document" => ReferenceLocation::EndOfDocument,
@@ -677,7 +698,7 @@ fn reference_location(arg: &str) -> Result<ReferenceLocation> {
     })
 }
 
-fn setext_headings(arg: &str) -> Result<bool> {
+fn setext_headings(arg: &str) -> CliResult<bool> {
     Ok(match arg {
         "setext" => true,
         "atx" => false,
@@ -689,7 +710,11 @@ fn setext_headings(arg: &str) -> Result<bool> {
     })
 }
 
-fn apply_listings(s: &mut Settings, value: Option<&str>, env: &mut dyn Environment) -> Result<()> {
+fn apply_listings(
+    s: &mut Settings,
+    value: Option<&str>,
+    env: &mut dyn Environment,
+) -> CliResult<()> {
     deprecated(env, "listings", "--syntax-highlighting=idiomatic");
     if bool_arg(Opt::Listings, value)? {
         s.syntax_highlighting = "idiomatic".to_owned();
@@ -697,7 +722,7 @@ fn apply_listings(s: &mut Settings, value: Option<&str>, env: &mut dyn Environme
     Ok(())
 }
 
-fn slide_level(arg: &str) -> Result<i64> {
+fn slide_level(arg: &str) -> CliResult<i64> {
     int_in(
         arg,
         0..=6,
@@ -705,8 +730,8 @@ fn slide_level(arg: &str) -> Result<i64> {
     )
 }
 
-fn email_obfuscation(arg: &str) -> Result<ObfuscationMethod> {
-    Ok(match arg {
+fn email_obfuscation(arg: &str) -> CliResult<ObfuscationMethod> {
+    Ok(weavon::ast::match_name! { arg,
         "references" => ObfuscationMethod::ReferenceObfuscation,
         "javascript" => ObfuscationMethod::JavascriptObfuscation,
         "none" => ObfuscationMethod::NoObfuscation,
@@ -724,8 +749,8 @@ fn apply_title_prefix(s: &mut Settings, arg: &str) {
     s.standalone = true;
 }
 
-fn ipynb_output(arg: &str) -> Result<IpynbOutput> {
-    Ok(match arg {
+fn ipynb_output(arg: &str) -> CliResult<IpynbOutput> {
+    Ok(weavon::ast::match_name! { arg,
         "all" => IpynbOutput::All,
         "none" => IpynbOutput::None,
         "best" => IpynbOutput::Best,
@@ -741,12 +766,12 @@ fn apply_citation_abbreviations(s: &mut Settings, arg: &str) {
     s.citation_abbreviations_options.push(arg.to_owned());
     s.metadata.push((
         "citation-abbreviations".to_owned(),
-        MetaValue::MetaString(arg.into()),
+        MetaValue::MetaString(arg.into_text()),
     ));
 }
 
-fn completion_shell(arg: &str) -> Result<Shell> {
-    Ok(match arg {
+fn completion_shell(arg: &str) -> CliResult<Shell> {
+    Ok(weavon::ast::match_name! { arg,
         "bash" => Shell::Bash,
         "zsh" => Shell::Zsh,
         "fish" => Shell::Fish,
@@ -769,21 +794,23 @@ pub fn filter_for(path: &str) -> Filter {
     }
 }
 
-fn caption(opt: Opt, arg: &str) -> Result<CaptionPosition> {
+fn caption(opt: Opt, arg: &str) -> CliResult<CaptionPosition> {
     match arg {
         "above" => Ok(CaptionPosition::CaptionAbove),
         "below" => Ok(CaptionPosition::CaptionBelow),
-        _ => Err(option_error(format!(
-            "Argument of --{} must be above or below",
-            opt.def().first_long()
+        _ => Err(option_error(weavon::ast::join_text!(
+            "Argument of --",
+            opt.def().first_long(),
+            " must be above or below"
         ))),
     }
 }
 
-fn split_level(opt: Opt, arg: &str) -> Result<i64> {
-    let message = format!(
-        "Argument of --{} must be a number between 1 and 6",
-        opt.def().first_long()
+fn split_level(opt: Opt, arg: &str) -> CliResult<i64> {
+    let message = weavon::ast::join_text!(
+        "Argument of --",
+        opt.def().first_long(),
+        " must be a number between 1 and 6"
     );
     int_in(arg, 1..=6, &message)
 }

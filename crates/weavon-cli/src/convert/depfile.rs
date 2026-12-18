@@ -2,6 +2,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeSet, HashSet};
 use std::io;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use weavon::shared::IntoText;
 
 use weavon::ast::{Meta, Text};
 use weavon::{
@@ -270,7 +271,8 @@ fn escape(path: &str, target: bool, windows: bool, out: &mut String) -> Result<(
     let name = slashed.rsplit('/').next().unwrap_or_default();
     let special = name.len() > 1
         && name.starts_with('.')
-        && name[1..]
+        && name
+            .at(1..)
             .bytes()
             .all(|b| b.is_ascii_uppercase() || b == b'_');
     if path.is_empty()
@@ -322,7 +324,7 @@ fn escape(path: &str, target: bool, windows: bool, out: &mut String) -> Result<(
 fn unwritable(path: &str) -> Error {
     Error::Option(
         format!("weavon: --depfile cannot write the path {path:?}, because GNU Make reads this name in another way.")
-            .into(),
+            .into_text(),
     )
 }
 
@@ -432,7 +434,7 @@ impl<H: Host> Host for RecordingHost<H> {
 impl weavon_pdf::PdfHost for RecordingHost<weavon::NativeHost> {
     fn create_new_file(&mut self, path: &str, contents: &[u8]) -> io::Result<()> {
         self.inner.create_new_file(path, contents)?;
-        self.temporary.push(path.into());
+        self.temporary.push(path.into_text());
         Ok(())
     }
 }

@@ -1,6 +1,7 @@
 //! Path checks and the atomic file write of the batch.
 
 use super::*;
+use crate::CliResult;
 
 static ATOMIC_TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -57,7 +58,10 @@ pub(in crate::subcommands) fn resolve_real_path(path: &Path) -> std::io::Result<
                         if symlinks > MAX_SYMLINKS {
                             return Err(std::io::Error::new(
                                 std::io::ErrorKind::InvalidInput,
-                                format!("{}: too many levels of symbolic links", path.display()),
+                                weavon::ast::join_text!(
+                                    path.display(),
+                                    ": too many levels of symbolic links"
+                                ),
                             ));
                         }
                         let target = std::fs::read_link(&resolved)?;
@@ -132,7 +136,7 @@ pub(super) fn validate_book_input_paths(
     config: &ResolvedConfig,
     chapters: &[String],
     targets: &[TargetConfig],
-) -> Result<Vec<PathBuf>> {
+) -> CliResult<Vec<PathBuf>> {
     let mut canonical_inputs = Vec::new();
     if let Some(cfg_path) = &config.config_path
         && let Ok(real) = resolve_real_path(Path::new(cfg_path))

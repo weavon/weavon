@@ -1,14 +1,17 @@
 use std::borrow::Cow;
 use std::cell::OnceCell;
 use std::collections::HashMap;
+use weavon_ast::slicing::SliceExt as _;
+use weavon_core::shared::{IntoText, text_from};
 
+use crate::Result;
 use weavon_archive::media::{OCTET_STREAM, image_size_and_mime};
 use weavon_archive::mime;
 use weavon_archive::opc::{Relationship, media_name, rels_part_for, resolve_target};
 use weavon_archive::xml::{XmlBudget, XmlParseError};
 use weavon_archive::zip::ArchiveError;
 use weavon_ast::{Attr, Block, Inline, Target, Text};
-use weavon_core::{Error, MediaItem, Result, TrackChanges};
+use weavon_core::{Error, MediaItem, TrackChanges};
 
 use super::blocks::is_caption_style;
 use super::document::trim_all_block_edges;
@@ -88,9 +91,9 @@ fn parse_relationship_el(el: ElemRef<'_>) -> Option<Relationship> {
         }
     }
     Some(Relationship {
-        id: Text::from(id?),
-        kind: Text::from(kind?),
-        target: Text::from(target?),
+        id: text_from(id?),
+        kind: text_from(kind?),
+        target: text_from(target?),
         external,
     })
 }
@@ -130,7 +133,7 @@ pub(super) fn main_child_part(
     if native {
         rels.find_internal_target(main_part, kind)
     } else {
-        Some(format!("word{kind}.xml"))
+        Some(weavon_ast::join_text!("word", kind, ".xml"))
     }
 }
 
@@ -221,7 +224,7 @@ pub(super) fn load_notes_part(
     let mut count = 0usize;
     for el in ns.w_children(doc.root(), elem_local) {
         if let Some(ty) = ns.w_attr(el, "type")
-            && matches!(
+            && weavon_ast::is_name!(
                 ty,
                 "separator" | "continuationSeparator" | "continuationNotice"
             )
@@ -234,9 +237,9 @@ pub(super) fn load_notes_part(
                 if idx >= dense_notes.len() {
                     dense_notes.resize(idx + 1, NOTE_EMPTY);
                 }
-                dense_notes[idx] = el.id();
+                *dense_notes.at_mut(idx) = el.id();
             } else {
-                notes.insert(Text::from(id), el.id());
+                notes.insert(text_from(id), el.id());
             }
         }
     }
@@ -294,10 +297,10 @@ pub(super) fn load_comments_part(
         let Some(id) = ns.w_attr(el, "id") else {
             continue;
         };
-        let author = Text::new(ns.w_attr(el, "author").unwrap_or(""));
-        let date = Text::new(ns.w_attr(el, "date").unwrap_or(""));
+        let author = text_from(ns.w_attr(el, "author").unwrap_or(""));
+        let date = text_from(ns.w_attr(el, "date").unwrap_or(""));
         comments.insert(
-            Text::from(id),
+            text_from(id),
             CommentDef {
                 author,
                 date,
@@ -335,12 +338,14 @@ impl<'a, 'b> Converter<'a, 'b> {
         self.expanded_nodes_used = self.expanded_nodes_used.saturating_add(1);
         if self.expanded_nodes_used > self.max_expanded_nodes {
             return Err(Error::Parse(
-                format!(
-                    "DOCX note/comment expansion exceeded limit of {} nodes",
-                    self.max_expanded_nodes
+                weavon_ast::join_text!(
+                    "DOCX note/comment expansion exceeded limit of ",
+                    self.max_expanded_nodes,
+                    " nodes"
                 )
-                .into(),
-            ));
+                .into_text(),
+            )
+            .into());
         }
         Ok(())
     }
@@ -362,12 +367,14 @@ impl<'a, 'b> Converter<'a, 'b> {
                 .saturating_add(text.len() as u64);
             if self.expanded_text_bytes_used > self.max_expanded_text_bytes {
                 return Err(Error::Parse(
-                    format!(
-                        "DOCX note/comment expansion exceeded limit of {} text bytes",
-                        self.max_expanded_text_bytes
+                    weavon_ast::join_text!(
+                        "DOCX note/comment expansion exceeded limit of ",
+                        self.max_expanded_text_bytes,
+                        " text bytes"
                     )
-                    .into(),
-                ));
+                    .into_text(),
+                )
+                .into());
             }
         }
         Ok(())
@@ -395,7 +402,7 @@ impl<'a, 'b> Converter<'a, 'b> {
             return Ok(fast_note);
         }
 
-        self.active_notes[kind as usize].push(Text::from(id));
+        self.active_notes[kind as usize].push(text_from(id));
         let outer_moved_text = std::mem::take(&mut self.moved_mark_text);
         let parsed = self.parse_body_children(
             note_el,
@@ -569,15 +576,15 @@ impl<'a, 'b> Converter<'a, 'b> {
         let author = comment.author.clone();
         let date = comment.date.clone();
         let content = self.expand_comment(id)?;
-        let mut pairs = vec![("comment-id".into(), Text::from(id))];
+        let mut pairs = vec![("comment-id".into_text(), text_from(id))];
         if !author.is_empty() {
-            pairs.push(("author".into(), author));
+            pairs.push(("author".into_text(), author));
         }
         if !date.is_empty() {
-            pairs.push(("date".into(), date));
+            pairs.push(("date".into_text(), date));
         }
         Ok(Some(Inline::span(
-            Attr::new("", vec!["comment-start".into()], pairs),
+            Attr::new("", vec!["comment-start".into_text()], pairs),
             content,
         )))
     }
@@ -593,8 +600,8 @@ impl<'a, 'b> Converter<'a, 'b> {
             Inline::span(
                 Attr::new(
                     "",
-                    vec!["comment-end".into()],
-                    vec![("comment-id".into(), Text::from(id))],
+                    vec!["comment-end".into_text()],
+                    vec![("comment-id".into_text(), text_from(id))],
                 ),
                 Vec::new(),
             )
@@ -614,7 +621,7 @@ impl<'a, 'b> Converter<'a, 'b> {
             return Ok(Vec::new());
         };
 
-        self.active_comments.insert(Text::from(id));
+        self.active_comments.insert(text_from(id));
         let res = self.parse_body_children(
             doc.elem(comment.element),
             &comments.ns,
@@ -711,7 +718,7 @@ impl<'a, 'b> Converter<'a, 'b> {
                     Inline::link(
                         Attr::default(),
                         vec![img],
-                        Target::new(Text::from(rel.target), ""),
+                        Target::new(text_from(rel.target), ""),
                     )
                 } else {
                     img
@@ -758,7 +765,7 @@ impl<'a, 'b> Converter<'a, 'b> {
             }
             let start = stack.len();
             stack.extend(el.elements());
-            stack[start..].reverse();
+            stack.at_mut(start..).reverse();
         }
         Ok(())
     }
@@ -800,10 +807,10 @@ impl<'a, 'b> Converter<'a, 'b> {
         };
         let mut kvs = Vec::new();
         if let Some(w) = width {
-            kvs.push(("width".into(), w));
+            kvs.push(("width".into_text(), w));
         }
         if let Some(h) = height {
-            kvs.push(("height".into(), h));
+            kvs.push(("height".into_text(), h));
         }
         let alt = tokenize_plain_inlines(descr);
 
@@ -811,7 +818,7 @@ impl<'a, 'b> Converter<'a, 'b> {
             return Ok(Some(Inline::image(
                 Attr::new("", vec![], kvs),
                 alt,
-                Target::new(Text::from(rel.target), title),
+                Target::new(text_from(rel.target), title),
             )));
         }
 
@@ -835,7 +842,7 @@ impl<'a, 'b> Converter<'a, 'b> {
             }
             Err(err) => {
                 self.media_cache.insert(resolved, None);
-                return Err(map_read_error(err));
+                return Err(map_read_error(err).into());
             }
         };
         // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> names the type from the extension of the part.
@@ -845,7 +852,7 @@ impl<'a, 'b> Converter<'a, 'b> {
             mime::by_path(&resolved)
         };
         let key = media_name(&resolved, "word/", &bytes);
-        let mime_type = Text::from(mime.unwrap_or(OCTET_STREAM));
+        let mime_type = text_from(mime.unwrap_or(OCTET_STREAM));
         self.context.media.insert(
             key.clone(),
             MediaItem {
@@ -907,7 +914,7 @@ fn find_blip_rids<'a>(el: ElemRef<'a>, ns: &DocxNs) -> [Option<&'a str>; 2] {
         }
         let start = stack.len();
         stack.extend(cur.elements().filter(|&c| !ns.is_wps(c, "txbx")));
-        stack[start..].reverse();
+        stack.at_mut(start..).reverse();
     }
     [None, None]
 }
@@ -923,7 +930,7 @@ fn find_txbx_content<'a>(el: ElemRef<'a>, ns: &DocxNs) -> Option<ElemRef<'a>> {
         }
         let start = stack.len();
         stack.extend(cur.elements());
-        stack[start..].reverse();
+        stack.at_mut(start..).reverse();
     }
     None
 }

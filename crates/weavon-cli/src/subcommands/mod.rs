@@ -13,10 +13,22 @@ mod completions;
 mod diff;
 mod doctor;
 mod document;
+#[cfg(feature = "office-edit")]
+mod edit;
+#[cfg(not(feature = "office-edit"))]
+mod edit {
+    pub(super) const SUMMARY: &str = "Edit Office files in office-edit builds";
+    pub(super) const USAGE: &str = "Usage: weavon edit OPERATION FILE [--FIELD VALUE]...\nBuild with the office-edit feature to edit DOCX, XLSX and PPTX files.\n";
+
+    pub(super) fn run(_: &[String]) -> weavon::Result<i32> {
+        Err(weavon::Error::Option(USAGE.into()))
+    }
+}
 mod extract;
 mod fmt;
 mod font_archive;
 mod git_setup;
+mod index;
 mod init;
 mod inspect;
 mod lint;
@@ -32,6 +44,22 @@ mod trust;
 mod watch;
 
 use weavon::Result;
+
+#[cfg(all(unix, any(feature = "office-edit", feature = "pdf-edit")))]
+fn copy_access_mode(input: &std::path::Path, staged: &std::path::Path) -> std::io::Result<()> {
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
+
+    let metadata = fs::symlink_metadata(input)?;
+    if !metadata.is_file() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "The input is not a regular file.",
+        ));
+    }
+    let mode = metadata.permissions().mode() & 0o777;
+    fs::set_permissions(staged, fs::Permissions::from_mode(mode))
+}
 
 /// A native subcommand.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -80,6 +108,14 @@ pub enum Subcommand {
     Trust,
     /// `weavon pdf` inspects files and edits them with the `pdf-edit` feature.
     Pdf,
+    /// `weavon index`: the search index of a folder.
+    Index,
+    /// `weavon grep`: a search of a folder or of its index.
+    Grep,
+    /// `weavon read`: a document or one part of it in a token limit.
+    Read,
+    /// `weavon edit` edits DOCX, XLSX and PPTX files with the `office-edit` feature.
+    Edit,
 }
 
 /// The `server` command. The program dispatches it before the other
@@ -88,7 +124,7 @@ pub(crate) const SERVER: (&str, &str) = ("server", "Run the HTTP conversion serv
 
 impl Subcommand {
     /// Each subcommand.
-    pub const ALL: [Subcommand; 22] = [
+    pub const ALL: [Subcommand; 26] = [
         Subcommand::Init,
         Subcommand::Build,
         Subcommand::Watch,
@@ -111,7 +147,15 @@ impl Subcommand {
         Subcommand::Check,
         Subcommand::Trust,
         Subcommand::Pdf,
+        Subcommand::Index,
+        Subcommand::Grep,
+        Subcommand::Read,
+        Subcommand::Edit,
     ];
+
+    pub(crate) fn hidden(self) -> bool {
+        self == Self::Edit && !cfg!(feature = "office-edit")
+    }
 
     /// Returns the word of the subcommand.
     pub fn name(self) -> &'static str {
@@ -138,14 +182,23 @@ impl Subcommand {
             Subcommand::Check => "check",
             Subcommand::Trust => "trust",
             Subcommand::Pdf => "pdf",
+            Subcommand::Index => "index",
+            Subcommand::Grep => "grep",
+            Subcommand::Read => "read",
+            Subcommand::Edit => "edit",
         }
     }
 
     /// Returns the one-line summary of the subcommand for `--help` and the
     /// completion scripts.
     pub fn summary(self) -> &'static str {
-        if self == Self::Pdf {
-            return pdf::SUMMARY;
+        match self {
+            Self::Pdf => return pdf::SUMMARY,
+            Self::Edit => return edit::SUMMARY,
+            _ => {}
+        }
+        if let Some(summary) = index::summary(self) {
+            return summary;
         }
         crate::cold_text::get(crate::cold_text::SUBCOMMAND_SUMMARIES)
             .lines()
@@ -189,6 +242,10 @@ impl Subcommand {
             Subcommand::Check => ct::local(ct::LOCAL_USAGE_CHECK),
             Subcommand::Trust => ct::local(ct::LOCAL_USAGE_TRUST),
             Subcommand::Pdf => pdf::USAGE,
+            Subcommand::Index => index::usage(index::Job::Index),
+            Subcommand::Grep => index::usage(index::Job::Grep),
+            Subcommand::Read => index::usage(index::Job::Read),
+            Subcommand::Edit => edit::USAGE,
         }
     }
 }
@@ -201,13 +258,18 @@ impl Subcommand {
 /// A bad option gives [`weavon::Error::Option`]. A read, conversion or
 /// write error stops the subcommand.
 pub fn run(command: Subcommand, arguments: &[String]) -> Result<i32> {
+    let job = index::option_job(command, arguments);
     let help = arguments
         .iter()
         .take_while(|arg| *arg != "--")
         .any(|arg| arg == "-h" || arg == "--help");
     if help {
-        crate::write_stdout(command.usage().as_bytes())?;
+        let usage = job.map_or_else(|| command.usage(), index::usage);
+        crate::write_stdout(usage.as_bytes())?;
         return Ok(0);
+    }
+    if let Some(job) = job {
+        return index::run(job, arguments);
     }
     match command {
         Subcommand::Init => init::run(arguments),
@@ -232,5 +294,26 @@ pub fn run(command: Subcommand, arguments: &[String]) -> Result<i32> {
         Subcommand::Check => check::run(arguments),
         Subcommand::Trust => trust::run(arguments),
         Subcommand::Pdf => pdf::run(arguments),
+        Subcommand::Index => index::run(index::Job::Index, arguments),
+        Subcommand::Grep => index::run(index::Job::Grep, arguments),
+        Subcommand::Read => index::run(index::Job::Read, arguments),
+        Subcommand::Edit => edit::run(arguments),
     }
+}
+
+#[cfg(all(test, unix, any(feature = "office-edit", feature = "pdf-edit")))]
+#[test]
+fn access_mode_rejects_a_symbolic_link_to_a_regular_file() -> std::io::Result<()> {
+    use std::fs;
+    use std::os::unix::fs::symlink;
+
+    let file = std::env::temp_dir().join(format!("weavon-mode-{}", std::process::id()));
+    let link = file.with_extension("link");
+    fs::File::create_new(&file)?;
+    symlink(&file, &link)?;
+    let result = copy_access_mode(&link, &file);
+    fs::remove_file(link)?;
+    fs::remove_file(file)?;
+    assert!(result.is_err());
+    Ok(())
 }

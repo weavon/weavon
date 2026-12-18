@@ -15,6 +15,7 @@
 //! path of the prepared tree back to the original node, and each
 //! [`HtmlEffect`] names the original raw node.
 
+use weavon_core::shared::IntoText;
 mod blocks;
 mod inlines;
 mod origins;
@@ -316,14 +317,15 @@ fn attribute<'t>(token: &'t Token, name: &str) -> Option<&'t str> {
 fn attr_of(token: &Token, keys: &[&str]) -> Attr {
     let mut attr = Attr::default();
     if let Some(id) = attribute(token, "id") {
-        attr.id = id.trim().into();
+        attr.id = id.trim().into_text();
     }
     if let Some(class) = attribute(token, "class") {
         attr.classes = class.split_ascii_whitespace().map(Text::from).collect();
     }
     for key in keys {
         if let Some(value) = attribute(token, key) {
-            attr.attributes.push(((*key).into(), value.into()));
+            attr.attributes
+                .push(((*key).into_text(), value.into_text()));
         }
     }
     attr
@@ -424,7 +426,7 @@ impl Sequence {
         let text = raw.text.get(token.bytes.clone())?;
         Some(Inline::raw_inline(
             weavon_ast::Format(raw.format.clone()),
-            text.into(),
+            text.into_text(),
         ))
     }
 }
@@ -469,9 +471,10 @@ impl<'c> Converter<'c> {
     fn add_cells(&mut self, count: usize) -> PdfResult<()> {
         self.cells = self.cells.saturating_add(count);
         if self.cells > self.context.limits.max_table_cells {
-            return Err(pdf_err(format!(
-                "The raw HTML tables have more than {} cells.",
-                self.context.limits.max_table_cells
+            return Err(pdf_err(weavon_ast::join_text!(
+                "The raw HTML tables have more than ",
+                self.context.limits.max_table_cells,
+                " cells."
             )));
         }
         Ok(())
@@ -481,9 +484,10 @@ impl<'c> Converter<'c> {
     fn scan(&mut self, text: &str, block: bool) -> PdfResult<Scan> {
         let size = u64::try_from(text.len()).unwrap_or(u64::MAX);
         self.raw_budget = self.raw_budget.checked_sub(size).ok_or_else(|| {
-            pdf_err(format!(
-                "The raw HTML of the document is larger than {} bytes.",
-                self.context.limits.max_input_size
+            pdf_err(weavon_ast::join_text!(
+                "The raw HTML of the document is larger than ",
+                self.context.limits.max_input_size,
+                " bytes."
             ))
         })?;
         let tokens = tokenize(text);
@@ -796,7 +800,7 @@ fn words(text: &str, out: &mut Vec<Inline>) {
             out.push(Inline::Space);
             space = false;
         }
-        out.push(Inline::Str(word.into()));
+        out.push(Inline::Str(word.into_text()));
     }
     if space {
         out.push(Inline::Space);

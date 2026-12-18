@@ -1,5 +1,8 @@
 use super::*;
+use weavon_ast::slicing::EditExt as _;
+use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::read_as_int as decimal_wrapping;
+use weavon_core::shared::{IntoText, text_from};
 
 /// The longest pending macro expansion that an environment with a
 /// fallback copies, so that the copies stay linear in the input.
@@ -388,7 +391,9 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 walk_inlines_mut(&mut content, |inline| {
                     let replacement = match inline {
                         Inline::Str(text) => Inline::code(Attr::default(), std::mem::take(text)),
-                        Inline::Space => Inline::raw_inline(Format::new("latex"), "\\ ".into()),
+                        Inline::Space => {
+                            Inline::raw_inline(Format::new("latex"), "\\ ".into_text())
+                        }
                         Inline::SoftBreak => Inline::LineBreak,
                         _ => return,
                     };
@@ -403,7 +408,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     fn list_environment(&mut self, name: &str, blocks: &mut Vec<Block>, in_item: bool) -> R<()> {
         match self.list(name, in_item) {
             Ok(Block::Div(..)) if self.raw_tex() => {
-                return Err(Stop::Unexpected("Expected list items".into()));
+                return Err(Stop::Unexpected("Expected list items".into_text()));
             }
             Ok(list) => blocks.push(list),
             Err(Stop::NestedDocument) => {
@@ -423,7 +428,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     fn proof(&mut self, name: &str) -> R<Block> {
         let mut heading = Inlines(
             self.before_group(|parser| parser.bracket_inlines())?
-                .unwrap_or_else(|| vec![Inline::Str("Proof".into())]),
+                .unwrap_or_else(|| vec![Inline::Str("Proof".into_text())]),
         );
         heading.push_str(".");
         let mut content = self.blocks(End::Environment(name))?;
@@ -435,16 +440,16 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             intro.append(first);
             *first = intro;
         } else {
-            content.insert(0, Block::Para(intro));
+            content.insert_at(0, Block::Para(intro));
         }
-        let qed = Inline::Str("\u{a0}◻".into());
+        let qed = Inline::Str("\u{a0}◻".into_text());
         if let Some(Block::Para(last)) = content.last_mut() {
             last.push(qed);
         } else {
             content.push(Block::Para(vec![qed]));
         }
         Ok(Block::div(
-            Attr::new("", vec![name.into()], vec![]),
+            Attr::new("", vec![name.into_text()], vec![]),
             content,
         ))
     }
@@ -478,7 +483,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         }
         let content = self.blocks(End::Environment(name))?;
         blocks.push(Block::div(
-            Attr::new("", vec![weavon_ast::Text::new(name)], vec![]),
+            Attr::new("", vec![text_from(name)], vec![]),
             content,
         ));
         self.close_environment(name)
@@ -597,7 +602,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 let mut gap = self.scan().peekable();
                 skip_option_gap(&mut gap, usize::MAX);
                 if gap.peek().is_some_and(|tok| tok.kind() == Kind::Par) {
-                    return Err(Stop::Unexpected("Expected description term".into()));
+                    return Err(Stop::Unexpected("Expected description term".into_text()));
                 }
             }
             if name == "description" && term.is_none() {
@@ -628,7 +633,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             let mut content = lead;
             content.extend(items.into_iter().flatten());
             return Ok(Block::div(
-                Attr::new("", vec![weavon_ast::Text::new(name)], vec![]),
+                Attr::new("", vec![text_from(name)], vec![]),
                 content,
             ));
         }
@@ -667,14 +672,15 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             }
             texts.push(self.argument_text()?);
         }
-        let counter_ok = texts[0]
+        let counter_ok = texts
+            .at(0)
             .strip_prefix("enum")
             .is_some_and(|rest| rest.chars().all(|c| matches!(c, 'i' | 'v')));
         if !counter_ok {
             return Ok(Counter::Other);
         }
         Ok(Counter::Enum(
-            decimal_wrapping(texts[1].trim()).map(|value| value.wrapping_add(1)),
+            decimal_wrapping(texts.at(1).trim()).map(|value| value.wrapping_add(1)),
         ))
     }
 
@@ -714,11 +720,9 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         } else {
             text.trim_start_matches('\n').trim_end()
         };
-        let math = match name {
-            "math" => Inline::Math(MathType::InlineMath, weavon_ast::Text::new(text)),
-            "displaymath" | "subequations" => {
-                Inline::Math(MathType::DisplayMath, weavon_ast::Text::new(text))
-            }
+        let math = weavon_ast::match_name! { name,
+            "math" => Inline::Math(MathType::InlineMath, text_from(text)),
+            "displaymath" | "subequations" => Inline::Math(MathType::DisplayMath, text_from(text)),
             _ => {
                 let mut content =
                     Text::with_capacity("\\begin{}\n\n\\end{}".len() + name.len() * 2 + text.len());
@@ -752,7 +756,7 @@ fn list_label(label: &str) -> (ListNumberStyle, ListNumberDelim) {
     } else {
         return default;
     };
-    let style = match number {
+    let style = weavon_ast::match_name! { number,
         "1" => ListNumberStyle::Decimal,
         "a" => ListNumberStyle::LowerAlpha,
         "A" => ListNumberStyle::UpperAlpha,
@@ -963,7 +967,7 @@ impl<'a, 'c> ColdRef<'_, 'a, 'c> {
             if self.is_block_token(tok, self.tokens.get(at + 1..).unwrap_or_default().iter()) {
                 after = u32::try_from(at).unwrap_or(u32::MAX);
             }
-            next[at] = after;
+            *next.at_mut(at) = after;
         }
         next
     }

@@ -1,9 +1,13 @@
 //! Turns the block tree into Pandoc blocks and parses the inline content.
 
+use weavon_ast::slicing::CellExt as _;
+use weavon_ast::slicing::EditExt as _;
+use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{
     Alignment, Attr, Block, Caption, Cell, ColSpec, ColWidth, Format, Inline, ListAttributes,
     ListNumberDelim, ListNumberStyle, Row, Table, TableBody, TableFoot, TableHead, Text,
 };
+use weavon_core::shared::{IntoText, text_from};
 
 use crate::attrs;
 use crate::blocks::{
@@ -68,7 +72,7 @@ pub(crate) fn convert(tree: &mut Tree<'_>, config: &Config, spans: Option<&Spans
     };
     // A note body moves to its reference, so its spans do not describe the
     // place of the note in the tree.
-    let before_notes = spans.map(|s| s.recorder.borrow().mark());
+    let before_notes = spans.map(|s| s.recorder.read_ref().mark());
     if config.footnotes {
         let mut labels: Vec<(String, usize)> = Vec::new();
         for index in note_indices {
@@ -95,7 +99,7 @@ pub(crate) fn convert(tree: &mut Tree<'_>, config: &Config, spans: Option<&Spans
         converter.current_note = None;
     }
     if let (Some(spans), Some(mark)) = (spans, before_notes) {
-        spans.recorder.borrow_mut().truncate(mark);
+        spans.recorder.write_ref().truncate(mark);
     }
     if config.auto_identifiers || config.implicit_refs {
         converter.assign_heading_ids(&root);
@@ -192,7 +196,7 @@ impl Converter<'_> {
                 node.id().to_owned()
             };
             if self.config.implicit_refs {
-                let label = Text::from(crate::scan::normalize_label_cow(content.trim()).as_ref());
+                let label = text_from(crate::scan::normalize_label_cow(content.trim()).as_ref());
                 if !label.is_empty() {
                     pending_implicit.push((label, id));
                 }
@@ -336,7 +340,7 @@ impl Converter<'_> {
                 }
                 spans.record(weavon_core::NodeKind::of_block(block), span);
             }
-            let node = &mut self.nodes[index];
+            let node = self.nodes.at_mut(index);
             let source = self.config.sourcepos.then(|| node.source.take()).flatten();
             let block_attrs = node.block_attrs.take();
             for block in out.iter_mut().skip(before) {
@@ -344,7 +348,7 @@ impl Converter<'_> {
                     let rendered = source.render();
                     if let Block::Header(b) = block {
                         b.1.attributes
-                            .push(("data-pos".into(), weavon_ast::Text::new(&rendered)));
+                            .push(("data-pos".into(), text_from(&rendered)));
                     } else {
                         add_block_attrs(&vec![("data-pos".to_owned(), rendered)], block);
                     }
@@ -483,7 +487,7 @@ impl Converter<'_> {
             .take()
             .map_or_else(Attr::default, |b| *b);
         if let Some(id) = self.heading_ids.get(&index) {
-            attr.id = weavon_ast::Text::new(id);
+            attr.id = text_from(id);
         }
         Block::header(level, attr, inlines)
     }
@@ -496,11 +500,11 @@ impl Converter<'_> {
         let Kind::CodeBlock(ci) = self.nodes[index].kind else {
             return None;
         };
-        let code = &self.code_blocks[ci];
+        let code = self.code_blocks.at(ci);
         Some(if code.fenced {
             self.fenced_code(&code.info, text)
         } else {
-            Block::code_block(Attr::default(), weavon_ast::Text::new(text))
+            Block::code_block(Attr::default(), text_from(text))
         })
     }
 
@@ -557,7 +561,7 @@ impl Converter<'_> {
                         inlines.insert(0, Inline::Space);
                         inlines.insert(0, mark);
                     }
-                    _ => blocks.insert(0, Block::Plain(vec![mark])),
+                    _ => blocks.insert_at(0, Block::Plain(vec![mark])),
                 }
             }
             items.push(blocks);
@@ -678,36 +682,33 @@ impl Converter<'_> {
                     crate::scan::unescape(info.get(..lang_end).unwrap_or("").trim().as_bytes());
                 let mut attr = Attr::default();
                 if !lang.is_empty() {
-                    attr.classes.push(weavon_ast::Text::new(&lang));
+                    attr.classes.push(text_from(&lang));
                 }
-                return Block::code_block(attrs::merge(pairs, attr), weavon_ast::Text::new(text));
+                return Block::code_block(attrs::merge(pairs, attr), text_from(text));
             }
         }
         let info = crate::scan::unescape_str(info);
         let lang_end = info.find(char::is_whitespace).unwrap_or(info.len());
-        let lang = &info[..lang_end];
+        let lang = info.at(..lang_end);
         let classes = if lang.is_empty() {
             Vec::new()
         } else {
-            vec![weavon_ast::Text::new(lang)]
+            vec![text_from(lang)]
         };
         if self.config.math_gfm && classes.first().is_some_and(|c| c == "math") {
             return Block::Para(vec![Inline::Math(
                 weavon_ast::MathType::DisplayMath,
-                weavon_ast::Text::new(text),
+                text_from(text),
             )]);
         }
-        Block::code_block(
-            Attr::new("", classes, Vec::new()),
-            weavon_ast::Text::new(text),
-        )
+        Block::code_block(Attr::new("", classes, Vec::new()), text_from(text))
     }
 
     fn alert(&mut self, marker: &str, children: &[usize], depth: usize) -> Option<Block> {
         let title = crate::blocks::alert_title(marker)?;
         let mut blocks = vec![Block::div(
             Attr::new("", vec!["title".into()], Vec::new()),
-            vec![Block::Para(vec![Inline::Str(title.into())])],
+            vec![Block::Para(vec![Inline::Str(title.into_text())])],
         )];
         blocks.extend(self.blocks(children, depth + 1));
         Some(Block::div(

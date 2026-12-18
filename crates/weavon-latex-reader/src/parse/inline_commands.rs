@@ -1,4 +1,6 @@
 use super::*;
+use weavon_ast::slicing::SliceExt as _;
+use weavon_core::shared::{IntoText, text_from};
 
 mod classify;
 mod glue;
@@ -25,7 +27,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         {
             let star_is_a_mode = citation_mode(name).is_some()
                 || multi_citation_mode(name).is_some()
-                || matches!(name, "enquote" | "foreignquote" | "hyphenquote")
+                || weavon_ast::is_name!(name, "enquote" | "foreignquote" | "hyphenquote")
                 || self.native_features && name == "nocite";
             if !is_latex_unknown_command(name, self.native_features)
                 && !star_is_a_mode
@@ -35,7 +37,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 self.skip_word_spaces();
             }
         }
-        match name {
+        weavon_ast::match_name! { name,
             "emph" | "textit" | "textsl" => self.wrapped_command(Inline::Emph, true, out),
             "textbf" => self.wrapped_command(Inline::Strong, true, out),
             "underline" | "uline" | "ul" => self.wrapped_command(Inline::Underline, false, out),
@@ -44,18 +46,23 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             "textsuperscript" => self.wrapped_command(Inline::Superscript, true, out),
             "textsubscript" => self.wrapped_command(Inline::Subscript, true, out),
             "textsf" => self.wrapped_command(
-                |content| Inline::span(Attr::new("", vec!["sans-serif".into()], vec![]), content),
+                |content| {
+                    Inline::span(
+                        Attr::new("", vec!["sans-serif".into_text()], vec![]),
+                        content,
+                    )
+                },
                 true,
                 out,
             ),
             "textrm" => self.wrapped_command(
-                |content| Inline::span(Attr::new("", vec!["roman".into()], vec![]), content),
+                |content| Inline::span(Attr::new("", vec!["roman".into_text()], vec![]), content),
                 true,
                 out,
             ),
             "em" | "it" | "itshape" | "sl" | "slshape" => {
                 self.declaration(until, out, Inline::Emph)
-            }
+            },
             "bf" | "bfseries" => self.declaration(until, out, Inline::Strong),
             "scshape" => self.declaration(until, out, Inline::SmallCaps),
             "small" | "footnotesize" | "large" | "Large" | "tiny" | "scriptsize" | "normalsize"
@@ -64,11 +71,11 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             | "LaTeX" | "TeX" | "ldots" | "dots" | "vdots" | "newline" | "NeedsTeXFormat"
             | "nohyphens" | "textnhtt" | "nhttfamily" => {
                 self.text_command(name, source, out, until)
-            }
+            },
             "url" | "nolinkurl" | "hyperlink" | "hypertarget" | "hyperref" | "href" | "label"
             | "ref" | "vref" | "eqref" | "autoref" | "cref" | "Cref" | "includegraphics" => {
                 self.reference_command(name, source, out)
-            }
+            },
             "enquote" | "foreignquote" | "hyphenquote" => self.quoted_argument(name, out),
             "textcolor" | "colorbox" | "MakeUppercase" | "uppercase" | "MakeLowercase"
             | "lowercase" | "MakeTitlecase" | "NoCaseChange" | "SI" | "qty" | "si" | "unit"
@@ -91,7 +98,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 let text = self.argument_inlines_untrimmed()?;
                 let class = if name == "hl" { "mark" } else { name };
                 out.push(Inline::span(
-                    Attr::new("", vec![class.into()], vec![]),
+                    Attr::new("", vec![class.into_text()], vec![]),
                     text,
                 ));
                 Ok(())
@@ -101,7 +108,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 let initial = self.argument_inlines_untrimmed()?;
                 let text = self.argument_inlines_untrimmed()?;
                 out.push(Inline::span(
-                    Attr::new("", vec!["lettrine".into()], vec![]),
+                    Attr::new("", vec!["lettrine".into_text()], vec![]),
                     initial,
                 ));
                 out.push(Inline::SmallCaps(text));
@@ -228,7 +235,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 };
                 let content = self.argument_inlines_untrimmed()?;
                 out.push(Inline::span(
-                    Attr::new("", vec![class.into()], vec![]),
+                    Attr::new("", vec![class.into_text()], vec![]),
                     content,
                 ));
             }
@@ -267,7 +274,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 self.require_text_argument()?;
                 let mut content = self.argument_inlines_untrimmed()?;
                 walk_inlines_mut(&mut content, |inline| match inline {
-                    Inline::Space | Inline::SoftBreak => *inline = Inline::Str(NBSP.into()),
+                    Inline::Space | Inline::SoftBreak => *inline = Inline::Str(NBSP.into_text()),
                     Inline::LineBreak => *inline = Inline::Str(Text::default()),
                     _ => {}
                 });
@@ -330,8 +337,8 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                     "",
                     vec![],
                     vec![
-                        ("acronym-label".into(), label),
-                        ("acronym-form".into(), form.into()),
+                        ("acronym-label".into_text(), label),
+                        ("acronym-form".into_text(), form.into_text()),
                     ],
                 );
                 out.push(Inline::span(attr, vec![Inline::Str(display)]));
@@ -370,9 +377,9 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                                 first = false;
                             }
                         } else if upper {
-                            *text = Text::from(text.as_str().to_uppercase());
+                            *text = weavon_core::shared::text_owned(text.as_str().to_uppercase());
                         } else {
-                            *text = Text::from(text.as_str().to_lowercase());
+                            *text = weavon_core::shared::text_owned(text.as_str().to_lowercase());
                         }
                     },
                     self.case_depth == 0,
@@ -385,7 +392,11 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                     out.append(Inlines(content));
                 } else {
                     out.push(Inline::span(
-                        Attr::new("", vec![], vec![(CASE_PROTECTION.into(), Text::default())]),
+                        Attr::new(
+                            "",
+                            vec![],
+                            vec![(CASE_PROTECTION.into_text(), Text::default())],
+                        ),
                         content,
                     ));
                 }
@@ -394,7 +405,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             | "qtyrange" | "numlist" | "numrange" => self.measurement(name, out)?,
             "ensuremath" => {
                 let text = self.argument_text()?;
-                out.push(Inline::Math(MathType::InlineMath, text.trim().into()));
+                out.push(Inline::Math(MathType::InlineMath, text.trim().into_text()));
             }
             _ => return Err(self.stuck("has no semantic command handler")),
         }
@@ -483,7 +494,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             .map_or_else(Text::default, |tokens| self.tokens_text(&tokens));
         let content = self.argument_blocks()?;
         if let Some(&index) = self.footnote_marks.get(&key) {
-            self.footnote_text[index] = Some(content);
+            *self.footnote_text.at_mut(index) = Some(content);
         }
         Ok(())
     }
@@ -516,7 +527,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             .map_or_else(Text::default, |tokens| self.tokens_text(&tokens));
         let content = self.argument_blocks()?;
         if let Some(&index) = self.footnote_marks.get(&key) {
-            self.footnote_text[index] = Some(content);
+            *self.footnote_text.at_mut(index) = Some(content);
         } else {
             let index = self.footnote_text.len();
             self.footnote_text.push(Some(content));
@@ -591,7 +602,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         };
         inlines.append(cite);
         self.meta
-            .insert(Text::from("nocite"), MetaValue::MetaInlines(inlines.0));
+            .insert(text_from("nocite"), MetaValue::MetaInlines(inlines.0));
         Ok(())
     }
 
@@ -616,7 +627,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
 
     fn ifdim_command(&mut self, source: &str, out: &mut Inlines) -> R<()> {
         self.skip_word_spaces();
-        let mut raw = Text::from(source);
+        let mut raw = text_from(source);
         let mut rounds = Rounds::default();
         loop {
             self.round(&mut rounds)?;
@@ -715,7 +726,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                     None => self.ends_inside("unexpected ()"),
                     Some(tok) => {
                         let shown = self.tok_first_text(tok);
-                        Err(self.error_at(tok, &format!("unexpected {shown}")))
+                        Err(self.error_at(tok, &weavon_ast::join_text!("unexpected ", shown)))
                     }
                 };
             }
@@ -771,7 +782,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                         Kind::Newline | Kind::Par => "\n",
                         _ => self.tok_first_text(tok),
                     };
-                    return Err(self.error_at(tok, &format!("unexpected {shown}")));
+                    return Err(self.error_at(tok, &weavon_ast::join_text!("unexpected ", shown)));
                 }
                 None => return self.ends_inside("unexpected ()"),
             }
@@ -789,7 +800,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             Some(tok) => {
                 let first = self.tok_first_text(tok);
                 if first.chars().next().is_some_and(char::is_alphanumeric) {
-                    Err(self.error_at(tok, &format!("unexpected {first}")))
+                    Err(self.error_at(tok, &weavon_ast::join_text!("unexpected ", first)))
                 } else {
                     self.ends_inside("unexpected end of input")
                 }
@@ -878,7 +889,7 @@ fn acronym_form(name: &str) -> Option<&'static str> {
     if !matches!(name.as_bytes().first(), Some(b'a' | b'A' | b'g' | b'G')) {
         return None;
     }
-    Some(match name {
+    Some(weavon_ast::match_name! { name,
         "gls" | "Gls" | "ac" => "singular+short",
         "glspl" | "Glspl" | "acp" => "plural+short",
         "glsdesc" | "Glsdesc" | "acrlong" | "Acrlong" => "singular+long",

@@ -2,6 +2,7 @@
 
 use std::cell::Cell;
 use std::rc::Rc;
+use weavon_core::shared::IntoText;
 
 use mlua::{Lua, Table, UserData, UserDataFields, Value};
 use weavon_ast::{Inline, MetaValue};
@@ -179,8 +180,8 @@ pub(crate) fn call(call: &Call, name: &str) -> Peek<Value> {
             }
             Ok(Value::Table(table))
         }
-        other => Err(PeekError::throw(format!(
-            "internal error: unknown function pandoc.template.{}",
+        other => Err(PeekError::throw(weavon_ast::join_text!(
+            "internal error: unknown function pandoc.template.",
             other
         ))),
     }
@@ -227,7 +228,7 @@ pub(crate) fn file(call: &Call, host: &mut Context) -> Peek<Value> {
         ) {
             return Ok(push::text(cx.lua, "")?);
         }
-        format!("default.{}", template_format(&name))
+        weavon_ast::join_text!("default.", template_format(&name))
     } else {
         if let Some(text) = read_text(host, &name, limit)? {
             return Ok(push::text(cx.lua, &text)?);
@@ -273,24 +274,27 @@ fn read_text(host: &mut Context, path: &str, limit: usize) -> Peek<Option<String
             .map(|text| Some(text.trim_start_matches('\u{feff}').replace('\r', "")))
             .map_err(|error| PeekError::throw(error.to_string())),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(PeekError::throw(format!(
-            "Could not read template {}: {}",
-            path, error
+        Err(error) => Err(PeekError::throw(weavon_ast::join_text!(
+            "Could not read template ",
+            path,
+            ": ",
+            error
         ))),
     }
 }
 
 fn data_template(host: &mut Context, name: &str, limit: usize) -> Peek<String> {
-    let path = format!("templates/{}", name);
+    let path = weavon_ast::join_text!("templates/", name);
     let dirs: Vec<String> = host.state.all_data_dirs().map(ToOwned::to_owned).collect();
     for directory in dirs {
-        let file = format!("{}/{}", directory, path);
+        let file = weavon_ast::join_text!(directory, "/", path);
         if let Some(text) = read_text(host, &file, limit)? {
             return Ok(text);
         }
     }
-    let text = builtin_template(name)
-        .ok_or_else(|| PeekError::throw(Error::CouldNotFindDataFile(path.into()).to_string()))?;
+    let text = builtin_template(name).ok_or_else(|| {
+        PeekError::throw(Error::CouldNotFindDataFile(path.into_text()).to_string())
+    })?;
     if text.len() > limit {
         return Err(PeekError::throw(
             "template source exceeded size limit".into(),
@@ -306,7 +310,7 @@ fn builtin_template(name: &str) -> Option<&'static str> {
     if name == "LICENSE" {
         return None;
     }
-    let bytes = weavon_data::data_file(&format!("templates/{}", name))?;
+    let bytes = weavon_data::data_file(&weavon_ast::join_text!("templates/", name))?;
     std::str::from_utf8(bytes).ok()
 }
 
@@ -341,7 +345,10 @@ fn compile(
         cx.max_depth,
         &mut |partial| {
             let Some(context) = context.as_deref_mut() else {
-                return Err(format!("Could not find template partial {}", partial));
+                return Err(weavon_ast::join_text!(
+                    "Could not find template partial ",
+                    partial
+                ));
             };
             let name = partial.rsplit('/').next().unwrap_or(partial);
             let local = if path.is_some() {
@@ -435,9 +442,10 @@ pub(crate) fn context_table(lua: &Lua) -> mlua::Result<Table> {
 fn meta_value(cx: &Cx, value: MetaValue, blocks: &Value, inlines: &Value) -> Peek<Value> {
     let render = |callback: &Value, value: Value| -> Peek<Value> {
         let Value::Function(callback) = callback else {
-            return Err(PeekError::throw(format!(
-                "attempt to call a {} value",
-                crate::peek::lua_type_name(callback)
+            return Err(PeekError::throw(weavon_ast::join_text!(
+                "attempt to call a ",
+                crate::peek::lua_type_name(callback),
+                " value"
             )));
         };
         let rendered = callback.call::<Value>(value)?;

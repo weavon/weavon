@@ -1,4 +1,6 @@
 use super::*;
+use weavon_ast::slicing::SliceExt as _;
+use weavon_core::shared::{IntoText, text_from};
 
 impl<'a, 'c> Cold<'_, 'a, 'c> {
     pub(super) fn tabular_environment(&mut self, name: &str, blocks: &mut Vec<Block>) -> R<()> {
@@ -9,7 +11,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             self.skip_spaces();
             if !self.peek_raw().is_some_and(|tok| tok.kind() == Kind::Open) {
                 return Err(Stop::Unexpected(
-                    "Expected table column specification".into(),
+                    "Expected table column specification".into_text(),
                 ));
             }
         }
@@ -56,7 +58,8 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             ..Attr::default()
         };
         if let Some(placement) = placement {
-            attr.attributes.push(("latex-placement".into(), placement));
+            attr.attributes
+                .push(("latex-placement".into_text(), placement));
         }
         let caption = match float.caption {
             Some((short, long)) => Caption {
@@ -115,7 +118,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             *count += floats;
             let count = *count;
             self.section_numbers
-                .push((label.into(), theorem::numbered(chapter, count)));
+                .push((label.into_text(), theorem::numbered(chapter, count)));
         }
     }
 
@@ -203,7 +206,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                     cells.push(Cell {
                         content: vec![Block::Para(vec![Inline::Math(
                             MathType::InlineMath,
-                            text.trim().into(),
+                            text.trim().into_text(),
                         )])],
                         ..Cell::default()
                     });
@@ -211,16 +214,16 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                     cells.push(self.cell(tokens)?);
                 }
             }
-            if is_longtable && is_caption_row && cells[0].content.is_empty() {
+            if is_longtable && is_caption_row && cells.at(0).content.is_empty() {
                 continue;
             }
-            if !rule && rows.is_empty() && empty_candidate && cells[0].content.is_empty() {
+            if !rule && rows.is_empty() && empty_candidate && cells.at(0).content.is_empty() {
                 continue;
             }
             rows.push(cells);
         }
         if rows.iter().any(|cells| cells.len() > columns) {
-            return Err(Stop::Unexpected(Text::from(
+            return Err(Stop::Unexpected(text_from(
                 "a row has more cells than the table has columns",
             )));
         }
@@ -289,7 +292,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                         self.bracket_tokens();
                         if !starred
                             && cells.len() == 1
-                            && cells[0].is_empty()
+                            && cells.at(0).is_empty()
                             && self.peek_raw().is_some_and(|tok| tok.kind() == Kind::Open)
                         {
                             continue;
@@ -312,7 +315,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                     self.bracket_tokens();
                     if !starred
                         && cells.len() == 1
-                        && cells[0].is_empty()
+                        && cells.at(0).is_empty()
                         && self.peek_raw().is_some_and(|tok| tok.kind() == Kind::Open)
                     {
                         continue;
@@ -506,12 +509,12 @@ fn fit_section(rows: Vec<Vec<Cell>>, columns: usize, simple: bool) -> Vec<Row> {
             let raw_span = usize::try_from(cell.col_span.max(1))
                 .unwrap_or(1)
                 .min(columns - col);
-            if occupied[col] > 0 {
+            if occupied.copy_at(col) > 0 {
                 col += raw_span;
                 continue;
             }
             let mut span = 1usize;
-            while span < raw_span && occupied[col + span] == 0 {
+            while span < raw_span && occupied.copy_at(col + span) == 0 {
                 span += 1;
             }
             let row_span = usize::try_from(cell.row_span.max(1))
@@ -520,7 +523,7 @@ fn fit_section(rows: Vec<Vec<Cell>>, columns: usize, simple: bool) -> Vec<Row> {
             cell.col_span = i64::try_from(span).unwrap_or(1);
             cell.row_span = i64::try_from(row_span).unwrap_or(1);
             if row_span > 1 {
-                for slot in &mut next_occupied[col..col + span] {
+                for slot in next_occupied.at_mut(col..col + span) {
                     *slot = (*slot).max(row_span - 1);
                 }
             }

@@ -65,12 +65,12 @@ pub(in super::super) fn never_a_section(attr: &Attr) -> bool {
 
 /// Returns `true` for a `csl-no-*` class.
 pub(in super::super) fn is_csl_style_class(class: &str) -> bool {
-    matches!(class, "csl-no-emph" | "csl-no-strong" | "csl-no-smallcaps")
+    weavon_ast::is_name!(class, "csl-no-emph" | "csl-no-strong" | "csl-no-smallcaps")
 }
 
 /// Returns `true` for a CSL class that makes a span a `div`.
 pub(in super::super) fn is_csl_block_class(class: &str) -> bool {
-    matches!(
+    weavon_ast::is_name!(
         class,
         "csl-block" | "csl-left-margin" | "csl-right-inline" | "csl-indent"
     )
@@ -130,20 +130,32 @@ impl Html<'_> {
                 && self.section_spans(content).first() == Some(&content.len())
         };
         if wrapper_value(attr) == Some("1") && (content.len() == 1 || one_section()) {
-            let attrs = self.wrapper_attrs(attr, extra);
-            if sections {
-                return self.section_units(content, None, depth, "\n", &attrs);
-            }
-            return match content {
-                [child] if self.block_present(child) => self.block_with(child, depth, attrs),
-                [child] => {
-                    self.report_skipped_block(child);
-                    Ok(())
+            // Pandoc computes the attributes of the wrapper after its block,
+            // so their warnings come after those of the block.
+            let (attrs, later) = self.warn_later(|w| w.wrapper_attrs(attr, extra));
+            let written = if sections {
+                self.enter(depth).and_then(|depth| {
+                    let spans = self.section_spans(content);
+                    match self.section_unit(content, &spans, 0) {
+                        Some(unit) => self.unit_at_level(unit, depth, &attrs),
+                        None => Ok(()),
+                    }
+                })
+            } else {
+                match content {
+                    [child] if self.block_present(child) => self
+                        .enter(depth)
+                        .and_then(|depth| self.block_at_level(child, depth, attrs)),
+                    [child] => {
+                        self.report_skipped_block(child);
+                        Ok(())
+                    }
+                    _ => Ok(()),
                 }
-                _ => Ok(()),
             };
+            self.report_later(later);
+            return written;
         }
-        let outer = self.block_level;
         let notes = self.slides.is_some() && attr.has_class("notes");
         if notes && !self.html5() {
             return Ok(());
@@ -154,9 +166,6 @@ impl Html<'_> {
         if let Some((name, attrs)) = &element {
             self.open(name, attrs);
             self.out.newline();
-        }
-        if !attr.has_class("section") {
-            self.block_level += 1;
         }
         let outer_plain = self.plain_paragraphs;
         self.plain_paragraphs = outer_plain || has_div_rule(attr, DivRule::Entry);
@@ -184,7 +193,6 @@ impl Html<'_> {
             (false, false) => self.lines(content, depth, separator, &[]),
         };
         self.toc_hidden = hidden;
-        self.block_level = outer;
         self.plain_paragraphs = outer_plain;
         self.pop_incremental();
         body?;
@@ -209,9 +217,15 @@ impl Html<'_> {
         extra: Attrs,
     ) -> Result<()> {
         let kind = callout.kind.as_str();
-        let mut classes = vec![Text::from("callout"), format!("callout-{kind}").into()];
+        let mut classes = vec![
+            weavon_core::shared::text_from("callout"),
+            format!("callout-{kind}").into(),
+        ];
         classes.extend(callout.extra_classes.iter().cloned());
-        let mut pairs = vec![(Text::from("data-callout"), Text::from(kind))];
+        let mut pairs = vec![(
+            weavon_core::shared::text_from("data-callout"),
+            weavon_core::shared::text_from(kind),
+        )];
         pairs.extend(callout.extra_attrs.iter().cloned());
         // The attributes come after the content in Pandoc, and so do their warnings.
         let (mut attrs, later) =
@@ -242,8 +256,6 @@ impl Html<'_> {
             }
         };
         self.out.newline();
-        let outer = self.block_level;
-        self.block_level += 1;
         // The headings of a callout are not in the table of contents.
         let hidden = self.toc_hidden;
         if self.options.table_of_contents && self.options.template.is_some() {
@@ -252,7 +264,6 @@ impl Html<'_> {
         let body_class = [("class".to_owned(), "callout-body".to_owned())];
         let body = self.block_element("div", &body_class, |w| w.lines(content, depth, "\n", &[]));
         self.toc_hidden = hidden;
-        self.block_level = outer;
         body?;
         self.out.newline();
         self.close(name);
@@ -334,17 +345,21 @@ impl Html<'_> {
         if has_div_rule(attr, DivRule::Column) {
             let (widths, mut rest): (Vec<_>, Vec<_>) =
                 pairs.into_iter().partition(|(key, _)| key == "width");
-            rest.extend(
-                widths
-                    .into_iter()
-                    .map(|(_, value)| (Text::from("style"), format!("width:{value};").into())),
-            );
+            rest.extend(widths.into_iter().map(|(_, value)| {
+                (
+                    weavon_core::shared::text_from("style"),
+                    weavon_ast::join_text!("width:", value, ";").into(),
+                )
+            }));
             pairs = rest;
         }
         if self.html5() {
             for (rule, role) in [(DivRule::BibBody, "list"), (DivRule::Entry, "listitem")] {
                 if has_div_rule(attr, rule) {
-                    pairs.push((Text::from("role"), Text::from(role)));
+                    pairs.push((
+                        weavon_core::shared::text_from("role"),
+                        weavon_core::shared::text_from(role),
+                    ));
                 }
             }
         }

@@ -13,7 +13,7 @@ first.
 | [Citations](CITATIONS.md) | Built-in citation data, style and locale selection, and optional upstream CSL files |
 | [HTTP and CGI server](SERVER.md) | `weavon server` and `pandoc-server` routes, limits, and production panic profiles |
 | [Integrations](INTEGRATIONS.md) | How to use Weavon with GitHub Actions, Homebrew, Scoop, Docker, pre-commit, editors, Quarto, Python, and Node.js |
-| [Recipes](recipes/README.md) | Tested ways to do one job with `weavon`: a hot folder, device profiles, code tangle, an RSS digest, a finance workbook, writing tools, and clipboard and calendar tools |
+| [Recipes](recipes/README.md) | Tested ways to do one job with `weavon`: a hot folder, device profiles, code tangle, an RSS digest, a finance workbook, writing tools, clipboard and calendar tools, printed sheets, and redacted disclosures |
 | [Changelog](../CHANGELOG.md) | Changes by release |
 | [Security policy](../SECURITY.md) | Vulnerability reporting, response times, and security boundaries |
 | [Governance](../GOVERNANCE.md) | Roles, decisions, and maintainer rules |
@@ -94,12 +94,17 @@ first.
 
 | Path | Purpose |
 | --- | --- |
+| [`docker/`](../docker/sandbox/README.md) | Agent sandbox and GitHub Actions runner Dockerfiles |
+| [`devcontainer-feature/`](../devcontainer-feature/weavon/README.md) | Install Weavon in a Linux development container |
+| [`packaging/mcp/`](../packaging/mcp/README.md) | MCP Registry and Docker MCP Catalog manifests |
+| [`skills/`](../skills/weavon/SKILL.md) | How an agent uses the CLI and MCP tools |
 | [`packaging/homebrew/weavon.rb`](../packaging/homebrew/weavon.rb) | Homebrew formula for the `weavon/homebrew-tap` repository, with macOS and Linux archives for Arm and Intel |
 | [`packaging/homebrew-core/weavon.rb`](../packaging/homebrew-core/weavon.rb) | Source-build Homebrew formula for submission to `homebrew-core` |
 | [`packaging/scoop/weavon.json`](../packaging/scoop/weavon.json) | Scoop manifest for the 64-bit Windows archive |
 | [`packaging/winget/`](../packaging/winget/) | WinGet manifests (`Weavon.Weavon`) for the 64-bit Windows archive |
+| [`packaging/aur/PKGBUILD`](../packaging/aur/PKGBUILD) | Arch User Repository (AUR) package for the static musl binaries |
 | [`packaging/linux/install-check.sh`](../packaging/linux/install-check.sh) | Installs a `.deb` package with `apt` or an `.rpm` package with `dnf` on a clean Debian, Ubuntu or Fedora system, then checks the package, `weavon --version` and one conversion |
-| [`packaging/update_manifests.py`](../packaging/update_manifests.py) | Writes the version and the SHA-256 values of a release into the Homebrew and Scoop manifests from the `SHA256SUMS.txt` file of the GitHub Release |
+| [`packaging/update_manifests.py`](../packaging/update_manifests.py) | Updates the Homebrew tap, Scoop, WinGet and AUR manifests. Use `--source-sha256` to update Homebrew core. |
 
 ### Tools
 
@@ -129,8 +134,10 @@ first.
 | `tools/math-parity/` | Writers of the golden files for the math parity tests |
 | `tools/recipes/` | The scripts, Lua filters, and defaults files of the [recipes](recipes/README.md), the tests of each recipe (`tests/`), and the runner `run_recipes.py` that the `recipes` gate profile and `.github/workflows/recipes.yml` run |
 | `tools/evals/` | The Office edit gate, the PDF edit gate, and the agent benchmark, which measure an editor and an agent ([`README.md`](../tools/evals/README.md)) |
+| `tools/grounding/` | Citation previews, labelled PDFs, review queues, and chunk and table exports ([`README.md`](../tools/grounding/README.md)) |
 | `tools/same_behaviour/` | The kit that `scripts/same-behaviour.sh` runs to prove that a commit keeps the behaviour of Weavon ([`README.md`](../tools/same_behaviour/README.md)) |
 | `tools/mime-table/` | Writes the MIME table of `weavon-archive` (`crates/weavon-archive/data/mime.tsv`) from runs of the Pandoc oracle |
+| `tools/web/` | [Local document toolkit](../tools/web/README.md) for the HTTP server and WebAssembly |
 | `tools/site/` | Site generator (`build_site.py`, with `--check` for CI), the dashboard data check (`check_dashboard.py`), and the IndexNow notifier |
 | `tools/fetch-csl-locales.sh` | Installs the optional upstream CSL style and locale files into a data directory |
 | `tools/icc_gen.py` | Writes the small sRGB ICC profile that the PDF writer embeds |

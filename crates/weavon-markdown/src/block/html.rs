@@ -1,4 +1,6 @@
 use super::*;
+use weavon_ast::slicing::SliceExt as _;
+use weavon_core::shared::text_from;
 
 mod closer_scan;
 
@@ -318,7 +320,7 @@ impl ColdRef<'_> {
         // the start, so a text with neither needs no scan.
         let tag_after_start = || {
             text.match_indices('<')
-                .any(|(i, _)| i > 0 && is_mid_line_block_tag(&text[i..]))
+                .any(|(i, _)| i > 0 && is_mid_line_block_tag(text.at(i..)))
         };
         if !tex && !(html && tag_after_start()) {
             return None;
@@ -348,8 +350,8 @@ impl ColdRef<'_> {
             while offsets.get(j + 1).is_some_and(|start| *start <= i) {
                 j += 1;
             }
-            let here = (j, i - offsets[j]);
-            let absolute = |(line, byte): (usize, usize)| offsets[line] + byte;
+            let here = (j, i - offsets.copy_at(j));
+            let absolute = |(line, byte): (usize, usize)| offsets.copy_at(line) + byte;
             if let Some(end) = tokens.end(view, here, self.token_rules(true)) {
                 i = absolute(end);
                 continue;
@@ -451,7 +453,7 @@ impl Cold<'_> {
     ) -> Option<(usize, usize)> {
         let first = lines.first()?;
         let name = scan.name;
-        let key = |line: &Ln| (line.src_id(), line.text_start(), Text::new(name));
+        let key = |line: &Ln| (line.src_id(), line.text_start(), text_from(name));
         let cached = self
             .cold_state()
             .html_close
@@ -498,7 +500,7 @@ impl Cold<'_> {
                     let k = (
                         opener.src_id(),
                         opener.off.get() + open_pos,
-                        Text::new(name),
+                        text_from(name),
                     );
                     cs.html_close.insert(k, (value, rest));
                 }

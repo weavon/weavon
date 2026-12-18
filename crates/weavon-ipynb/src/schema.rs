@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use weavon_core::shared::IntoText;
 
 use weavon_ast::sort::SortCold;
 use weavon_ast::{
@@ -59,7 +60,7 @@ impl<'a> IntoIterator for Object<'a> {
 }
 
 pub(crate) fn decoding(message: &str) -> Error {
-    Error::IpynbDecoding(message.into())
+    Error::IpynbDecoding(message.into_text())
 }
 
 pub(crate) fn invalid() -> Error {
@@ -173,11 +174,11 @@ pub(crate) fn metadata(root: JsonValue<'_>, budget: &mut usize) -> Result<MetaVa
                 }
                 JsonKind::String(text) => {
                     charge(budget, text.len())?;
-                    MetaValue::MetaString(text.into())
+                    MetaValue::MetaString(text.into_text())
                 }
                 JsonKind::Bool(flag) => MetaValue::MetaBool(flag),
                 JsonKind::Number(source) => {
-                    MetaValue::MetaString(number(source, NumberFormat::Meta, budget)?.into())
+                    MetaValue::MetaString(number(source, NumberFormat::Meta, budget)?.into_text())
                 }
                 JsonKind::Null => MetaValue::MetaString(Default::default()),
             };
@@ -196,7 +197,7 @@ pub(crate) fn metadata(root: JsonValue<'_>, budget: &mut usize) -> Result<MetaVa
         };
         match container {
             Container::Object(fields) => {
-                fields.insert(key.ok_or_else(invalid)?.into(), built);
+                fields.insert(key.ok_or_else(invalid)?.into_text(), built);
             }
             Container::Array(values) => values.push(built),
         }
@@ -275,7 +276,7 @@ fn number(source: &str, mode: NumberFormat, budget: &mut usize) -> Result<String
         .ok()
         .and_then(|n| n.checked_sub(fraction.len() as i64))
         .ok_or_else(budget_error)?;
-    let digits = format!("{whole}{fraction}");
+    let digits = weavon_ast::join_text!(whole, fraction);
     let digits = digits.trim_start_matches('0');
     if digits.is_empty() {
         let integer = match mode {
@@ -302,7 +303,7 @@ fn number(source: &str, mode: NumberFormat, budget: &mut usize) -> Result<String
     if integer {
         let point = usize::try_from(point).map_err(|_| budget_error())?;
         charge(budget, point.saturating_add(sign.len()))?;
-        let mut result = format!("{sign}{significant}");
+        let mut result = weavon_ast::join_text!(sign, significant);
         result.extend(std::iter::repeat_n('0', point - count));
         return Ok(result);
     }

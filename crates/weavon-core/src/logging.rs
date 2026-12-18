@@ -1,3 +1,4 @@
+use crate::shared::IntoText;
 use std::fmt;
 
 use weavon_ast::Text;
@@ -197,7 +198,7 @@ impl LogMessage {
     pub fn resource_not_found(source: &str, name: &str) -> Self {
         let mut detail = String::from("PandocResourceNotFound ");
         detail.push_str(&crate::shared::show_string(name));
-        LogMessage::CouldNotFetchResource(source.into(), detail.into())
+        LogMessage::CouldNotFetchResource(source.into_text(), detail.into_text())
     }
 
     /// The warning for a resource `source` whose fetch failed with a Pandoc
@@ -207,7 +208,7 @@ impl LogMessage {
         detail.push_str(&crate::shared::show_string(url));
         detail.push(' ');
         detail.push_str(&crate::shared::show_string(message));
-        LogMessage::CouldNotFetchResource(source.into(), detail.into())
+        LogMessage::CouldNotFetchResource(source.into_text(), detail.into_text())
     }
 
     /// Returns the level of the message.
@@ -433,7 +434,7 @@ impl LogMessage {
     /// message is indented by two spaces. The result ends with a newline.
     pub fn render(&self) -> Text {
         let text = self.text();
-        let mut out = format!("[{}] ", self.level().label());
+        let mut out = weavon_ast::join_text!("[", self.level().label(), "] ");
         for (index, line) in text.split('\n').enumerate() {
             if index > 0 {
                 out.push_str("\n  ");

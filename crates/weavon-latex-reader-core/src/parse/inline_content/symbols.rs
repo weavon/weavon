@@ -1,4 +1,5 @@
 use super::*;
+use weavon_core::shared::text_from;
 
 pub fn letter_symbol(name: &str) -> Option<&'static str> {
     let bytes = name.as_bytes();
@@ -30,7 +31,7 @@ pub fn letter_symbol(name: &str) -> Option<&'static str> {
     ) {
         return None;
     }
-    Some(match name {
+    Some(weavon_ast::match_name! { name,
         "ss" => "\u{df}",
         "o" => "\u{f8}",
         "O" => "\u{d8}",
@@ -255,7 +256,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             }
         }
         text.truncate(text.trim_end().len().max(escaped_space_end));
-        Ok(weavon_ast::Text::new(text.trim_start()))
+        Ok(text_from(text.trim_start()))
     }
 
     pub fn accent(&mut self, accent: char, out: &mut Inlines) -> R<()> {
@@ -349,7 +350,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             }
             return Ok(());
         };
-        out.push_str(&nfc(&format!("{base}{combining}")));
+        out.push_str(&nfc(&weavon_ast::join_text!(base, combining)));
         out.push_str(chars.as_str());
         Ok(())
     }

@@ -1,6 +1,8 @@
 //! Keeps the tables of a document as pipe tables or as their grid table source.
 
 use std::collections::HashMap;
+use weavon_ast::slicing::SliceExt as _;
+use weavon_core::shared::IntoText;
 
 use weavon_ast::source::NodePath;
 use weavon_ast::walk::{walk_blocks_mut, walk_inlines_mut};
@@ -48,7 +50,8 @@ fn is_grid_table_source(slice: &str) -> bool {
         trimmed.len() >= 3
             && trimmed.starts_with('+')
             && trimmed.ends_with('+')
-            && trimmed[1..trimmed.len() - 1]
+            && trimmed
+                .at(1..trimmed.len() - 1)
                 .bytes()
                 .all(|b| matches!(b, b'-' | b'=' | b'+' | b':'))
     })
@@ -172,7 +175,7 @@ fn strip_grid_table_prefixes(raw: &str, quote_depth: usize) -> String {
         if min_indent > 0 {
             for line in &mut lines[1..] {
                 if line.len() >= min_indent {
-                    *line = &line[min_indent..];
+                    *line = line.at(min_indent..);
                 }
             }
         }
@@ -380,7 +383,7 @@ impl PipeTablePass<'_> {
         }
         let preserved = strip_grid_table_prefixes(raw, quote_depth);
         if self.reads_as(&preserved, matches)? {
-            *block = Block::raw_block(Format::new("markdown"), preserved.into());
+            *block = Block::raw_block(Format::new("markdown"), preserved.into_text());
             return Ok(());
         }
         // Raw preservation failed (for example, the table contains
@@ -417,7 +420,7 @@ impl PipeTablePass<'_> {
         }
         *block = Block::raw_block(
             Format::new("markdown"),
-            ref_written.trim_end_matches('\n').into(),
+            ref_written.trim_end_matches('\n').into_text(),
         );
         Ok(true)
     }
@@ -469,7 +472,7 @@ impl PipeTablePass<'_> {
         if self.reads_as(&wide_written, matches)? {
             *block = Block::raw_block(
                 Format::new("markdown"),
-                wide_written.trim_end_matches('\n').into(),
+                wide_written.trim_end_matches('\n').into_text(),
             );
             self.rebalanced.push(ordinal);
         }

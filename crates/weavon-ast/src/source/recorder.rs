@@ -1,4 +1,6 @@
-use super::{NodeKind, NodePath, NodeRef, SourceMap, SourceSpan};
+use super::{NodeKind, NodePath, NodeRef, Poll, SourceMap, SourceSpan};
+use crate::slicing::EditExt as _;
+use crate::slicing::SliceExt as _;
 use crate::{Block, Inline, Pandoc};
 
 /// One record of a [`SpanRecorder`].
@@ -80,10 +82,10 @@ impl SpanRecorder {
     pub fn record(&mut self, kind: NodeKind, span: SourceSpan) {
         self.count += 1;
         let mut first = self.roots.len();
-        while first > self.floor && span.contains_span(self.roots[first - 1].span) {
+        while first > self.floor && span.contains_span(self.roots.at(first - 1).span) {
             first -= 1;
         }
-        let children = self.roots.split_off(first);
+        let children = self.roots.split_from(first);
         let record = Record {
             kind,
             span,
@@ -143,11 +145,23 @@ impl SpanRecorder {
     /// Matches the records to the nodes of a finished tree and returns the
     /// spans by node path.
     pub fn finish(self, blocks: &[Block]) -> SourceMap {
+        self.finish_with_check(blocks, &mut || true)
+            .unwrap_or_default()
+    }
+
+    /// Matches the records like [`SpanRecorder::finish`] and calls `check`
+    /// while it works. Returns `None` when `check` returns `false`.
+    pub fn finish_with_check(
+        self,
+        blocks: &[Block],
+        check: &mut dyn FnMut() -> bool,
+    ) -> Option<SourceMap> {
         let mut map = SourceMap::new();
         let nodes: Vec<NodeRef<'_>> = blocks.iter().map(NodeRef::Block).collect();
         let mut path = NodePath::root();
-        align(&self.roots, &nodes, &mut path, &mut map);
-        map
+        let mut poll = Poll::new(usize::MAX, check);
+        align(&self.roots, &nodes, &mut path, &mut map, &mut poll);
+        (!poll.budget.stopped()).then_some(map)
     }
 
     /// Matches the records to a finished document.
@@ -176,16 +190,16 @@ fn insert_sorted(list: &mut Vec<Record>, mut record: Record) {
     }
     // The records after the place that the new span holds become children.
     let mut end = at;
-    while end < list.len() && record.span.contains_span(list[end].span) {
+    while end < list.len() && record.span.contains_span(list.at(end).span) {
         end += 1;
     }
-    let first = if at > 0 && record.span.contains_span(list[at - 1].span) {
+    let first = if at > 0 && record.span.contains_span(list.at(at - 1).span) {
         at - 1
     } else {
         at
     };
     record.children = list.drain(first..end).collect();
-    list.insert(first, record);
+    list.insert_at(first, record);
 }
 
 /// Puts a record into the deepest last descendant of `parent` that holds
@@ -293,7 +307,13 @@ impl PartKinds {
     }
 }
 
-fn align(records: &[Record], nodes: &[NodeRef<'_>], path: &mut NodePath, map: &mut SourceMap) {
+fn align(
+    records: &[Record],
+    nodes: &[NodeRef<'_>],
+    path: &mut NodePath,
+    map: &mut SourceMap,
+    poll: &mut Poll<'_>,
+) {
     if records.is_empty() || nodes.is_empty() {
         return;
     }
@@ -304,6 +324,9 @@ fn align(records: &[Record], nodes: &[NodeRef<'_>], path: &mut NodePath, map: &m
     let records = flatten_records(records, &|kind| node_parts.has(kind));
     let mut cursor = 0;
     for record in records {
+        if !poll.keep_going() {
+            return;
+        }
         // Inline records are sparse (a reader can record only links and
         // code), so they look at each later inline of the parent.
         let window = if record.kind.is_inline() {
@@ -324,7 +347,7 @@ fn align(records: &[Record], nodes: &[NodeRef<'_>], path: &mut NodePath, map: &m
         let depth = path.0.len();
         path.0.extend_from_slice(&target.steps);
         map.insert(path.clone(), target.node.kind(), record.span);
-        align(&record.children, &target.node.children(), path, map);
+        align(&record.children, &target.node.children(), path, map, poll);
         path.0.truncate(depth);
     }
 }

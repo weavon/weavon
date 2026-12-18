@@ -15,7 +15,9 @@
 //! [`normalize_date`] gives the `YYYY-MM-DD` form of a date for fields such
 //! as `date-meta`.
 
+use crate::shared::IntoText;
 use std::cell::RefCell;
+use weavon_ast::slicing::CellExt as _;
 
 use weavon_ast::{Block, Inline, Meta, MetaValue};
 use weavon_layout::Doc;
@@ -61,7 +63,7 @@ struct Converter<'a> {
 impl Converter<'_> {
     fn value(&mut self, value: &MetaValue, depth: usize) -> Result<Val> {
         if depth >= self.max_depth {
-            return Err(Error::App("The metadata is nested too deeply.".into()));
+            return Err(Error::App("The metadata is nested too deeply.".into_text()));
         }
         Ok(match value {
             MetaValue::MetaMap(map) => {
@@ -99,7 +101,7 @@ impl Converter<'_> {
 
 fn keep_error(result: Result<Doc>, error: &RefCell<Option<Error>>) -> Doc {
     result.unwrap_or_else(|e| {
-        error.borrow_mut().get_or_insert(e);
+        error.write_ref().get_or_insert(e);
         Doc::default()
     })
 }
@@ -146,7 +148,7 @@ pub fn check_variable_depth(variables: &TemplateContext, max_depth: usize) -> Re
     while let Some((value, depth)) = pending.pop() {
         if depth > max_depth {
             return Err(Error::App(
-                "The template variables are nested too deeply.".into(),
+                "The template variables are nested too deeply.".into_text(),
             ));
         }
         match value {

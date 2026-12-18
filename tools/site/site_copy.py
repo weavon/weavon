@@ -236,7 +236,7 @@ BETTER_PANDOC = {
     ("watch", "Hot-reload preview", "weavon preview notes.md --open", "Updates HTML, slides, or PDF live in your browser on every edit.", "./weavon-lsp.html"),
     ("diff", "Lossless Office diff", "weavon diff OLD NEW", "Lossless DOCX and PPTX round-trip, `--track-changes=accept|reject|all`, and PDF redlines.", "./docx-diff-tracked-changes.html"),
     ("shield", "Extract and redact", "weavon redact doc.docx", "Extracts docs, URLs, and OCR PDFs, and scrubs PII, secrets, and EXIF, PNG, or GIF metadata.", "./markitdown-alternative.html"),
-    ("plug", "MCP and LSP servers", "weavon mcp / weavon lsp", "Exposes eight document tools to AI agents and real-time diagnostics to editors.", "./weavon-mcp.html"),
+    ("plug", "MCP and LSP servers", "weavon mcp / weavon lsp", "Exposes six document tools to AI agents and real-time diagnostics to editors.", "./weavon-mcp.html"),
 ], "features bento")}
 </section>
 <section id="quality" aria-labelledby="quality-title">
@@ -259,7 +259,7 @@ BETTER_PANDOC = {
 <!--steps-->
 </section>
 {_related([
-    ("./weavon-mcp.html", "Weavon MCP server", "Give AI coding agents eight sandboxed document tools."),
+    ("./weavon-mcp.html", "Weavon MCP server", "Give AI coding agents six document tools."),
     ("./weavon-lsp.html", "Weavon LSP and preview", "Editor diagnostics, outline, hover, and live browser preview."),
     ("./docx-diff-tracked-changes.html", "Word DOCX diff", "Compare versions and export native tracked changes."),
 ])}""",
@@ -640,7 +640,7 @@ LLM_RAG = {
 </section>
 {_related([
     ("./markitdown-alternative.html", "MarkItDown alternative", "Compare Weavon extract and redact against Python stacks."),
-    ("./weavon-mcp.html", "Weavon MCP server", "Expose extract and chunk directly to AI coding agents."),
+    ("./weavon-mcp.html", "Weavon MCP server", "Let agents search and read selected parts of a document."),
     ("./pdf-to-markdown-rust.html", "PDF to Markdown", "How the XY-cut multi-column PDF reader and OCR hook work."),
 ])}""",
     "howto": {
@@ -708,7 +708,7 @@ PDF_NO_LATEX = {
 {_related([
     ("./embedded-pdf.html", "Embedded PDF reference", "Full feature list, PDF presets, font packs, and known limits."),
     ("./pandoc-wasm-browser.html", "Browser WebAssembly", "Export Markdown to PDF 1.7 completely client-side."),
-    ("./install.html", "Install Weavon", "One-line binary install and distroless Docker image."),
+    ("./install.html", "Install Weavon", "Install the binary or use the Docker image built from scratch."),
 ])}""",
     "howto": {
         "name": "Convert Markdown to PDF without LaTeX",
@@ -718,7 +718,7 @@ PDF_NO_LATEX = {
         "steps": [
             {"id": "step-install", "name": "Install Weavon", "text": f"Install a prebuilt archive with one shell command. The v{RB} archives are {RELEASE_ARCHIVE_RANGE} compressed.", "code": INSTALL_SH},
             {"id": "step-convert", "name": "Write PDF directly", "text": "Pass `--pdf-engine=embedded` and a preset to render PDF 1.7 in pure Rust.", "code": "weavon report.md --pdf-engine=embedded --pdf-preset=report -o report.pdf"},
-            {"id": "step-docker", "name": "Run in CI or Docker", "text": "Use the distroless container image with no TeX layer and deterministic timestamps.", "code": 'SOURCE_DATE_EPOCH=1700000000 docker run --rm -v "$PWD:/data" \\\n  ghcr.io/weavon/weavon report.md --pdf-engine=embedded -o report.pdf'},
+            {"id": "step-docker", "name": "Run in CI or Docker", "text": "The container image uses a static musl binary and starts FROM scratch. You do not need TeX.", "code": 'SOURCE_DATE_EPOCH=1700000000 docker run --rm -v "$PWD:/data" \\\n  ghcr.io/weavon/weavon report.md --pdf-engine=embedded -o report.pdf'},
         ],
     },
     "faqs": [
@@ -896,7 +896,7 @@ curl --data-binary @paper.md "http://localhost:3030/v1/convert?to=pdf" -o paper.
 <!--steps-->
 </section>
 {_related([
-    ("./weavon-mcp.html", "Weavon MCP server", "Serve eight sandboxed document tools over stdio or Streamable HTTP."),
+    ("./weavon-mcp.html", "Weavon MCP server", "Serve six document tools over stdio or Streamable HTTP."),
     ("./pandoc-lua-filters-rust.html", "Lua and WASM filters", "How sandboxed Lua 5.4 and WASM filters execute safely."),
     ("./dashboard.html", "Compatibility report", "Inspect the [[server_deliberate]] deliberate server matrix differences."),
 ])}""",
@@ -1004,7 +1004,7 @@ pypandoc.convert_file("report.md", "pdf", outputfile="report.pdf")</code></pre>
 </section>
 <section id="node" aria-labelledby="node-title">
 <h2 id="node-title">Node.js with WebAssembly, optional N-API, and Vite</h2>
-<p class="prose">The npm package bundles WebAssembly (Markdown, HTML, JSON, plain text, and PDF) for Node.js 22 or later. Use the CLI or optional N-API addon for all formats and mid-flight cancellation.</p>
+<p class="prose">The npm package bundles WebAssembly (Markdown, HTML, JSON, plain text, and PDF) for Node.js 22 or later, and a cancel stops an async call in its worker thread. Use the CLI or optional N-API addon for all formats.</p>
 <pre><code>import {{ loadWeavon, walk, strong }} from "weavon";
 
 const weavon = await loadWeavon();
@@ -1046,7 +1046,7 @@ export default {{ plugins: [weavonPlugin()] }};</code></pre>
     "faqs": [
         ("How does Weavon replace pypandoc?", "`weavon.compat` provides `convert_text`, `convert_file`, `get_pandoc_version`, `get_pandoc_formats`, and `get_pandoc_path` with no `pandoc` binary. `extra_args` accepts `-s`/`--standalone` (HTML and binary outputs), `--toc`, `--mathml`, `--mathjax`, `--katex`, `--math-svg`, and `--pdf-engine=embedded`."),
         ("How do the Python native bindings work?", "The PyPI package ships `libweavon_c` via `ctypes`. When you build the optional PyO3 extension from source (`bindings/python/native`), Weavon loads it automatically with zero-copy AST traversal."),
-        ("How do the Node.js bindings work?", "The npm package bundles WebAssembly (Markdown, HTML, JSON, plain text, and PDF) for Node.js 22+ with TypeScript types. A Worker can terminate a WebAssembly job, while the optional Node-API addon (`bindings/node/native`) supplies all formats and in-flight cancellation."),
+        ("How do the Node.js bindings work?", "The npm package bundles WebAssembly (Markdown, HTML, JSON, plain text, and PDF) for Node.js 22+ with TypeScript types, and a cancel stops an async call in its `worker_threads` worker. The optional Node-API addon (`bindings/node/native`) supplies all formats."),
         ("Can I write Pandoc AST filters in Python or TypeScript?", "Yes. Both bindings provide `parse`, bottom-up `walk`, node constructors, and `render` inside your host process."),
     ],
 }
@@ -1226,7 +1226,7 @@ LLMS_TXT = f"""# Weavon
 - [DOCX to Markdown]({D.SITE_URL}/docx-to-markdown.html) covers fast Word conversion, tracked changes, lossless round-trip, and Git diffs.
 - [PDF to Markdown in Rust]({D.SITE_URL}/pdf-to-markdown-rust.html) covers structure-tree and XY-cut multi-column PDF extraction with an optional OCR hook.
 - [MarkItDown alternative]({D.SITE_URL}/markitdown-alternative.html) compares single-binary Rust extraction, chunking, and PII redaction with MarkItDown.
-- [Weavon MCP server]({D.SITE_URL}/weavon-mcp.html) gives AI agents eight sandboxed document tools over stdio and Streamable HTTP.
+- [Weavon MCP server]({D.SITE_URL}/weavon-mcp.html) gives AI agents six document tools over stdio and Streamable HTTP.
 - [Weavon LSP and preview]({D.SITE_URL}/weavon-lsp.html) covers editor diagnostics, outline, hover, completion, and live hot-reload preview.
 - [Migration guide]({D.SITE_URL}/pandoc-replacement.html) shows how to run Weavon as pandoc, and where the output can differ.
 - [Performance deep dive]({D.SITE_URL}/faster-pandoc.html) has the speed and memory results on {WHERE}.
@@ -1322,7 +1322,7 @@ The output formats are {outputs}.
 - `weavon diff OLD NEW` performs semantic block and word diffing into Word tracked changes, PDF redlines, CriticMarkup, HTML, Markdown, or JSON, alongside lossless DOCX and PPTX round-trip (`--track-changes=accept|reject|all`).
 - `weavon chunk` writes JSON Lines chunks for RAG, with `heading_path`, `markdown`, `token_estimate`, `char_count`, `block_start`, and `block_end`.
 - `weavon lint` checks 10 accessibility and DocOps rules and writes human text, JSON, or SARIF 2.1.0, and `weavon fmt` formats Markdown without changing the parsed AST.
-- `weavon mcp` runs the Model Context Protocol server over stdio or Streamable HTTP (`/mcp`) exposing `convert`, `extract`, `chunk`, `diff`, `lint`, `inspect`, `fmt`, and `resolve_citations` with `--root` and `--sandbox` controls.
+- `weavon mcp` runs the Model Context Protocol server over stdio or Streamable HTTP (`/mcp`) exposing `find`, `inspect`, `read`, `edit`, `check`, and `convert` with `--root` and `--sandbox` controls.
 - `weavon lsp` runs the Language Server Protocol server with diagnostics, outline, definitions, references, hover, completion, formatting, quick fixes, and optional `--preview`.
 - `weavon git-setup` configures Git textconv diffs for Office and PDF files.
 - `weavon merge` runs a mail merge from a template and rows of data, and `weavon audit` writes structured loss reports.

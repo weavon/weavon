@@ -1,4 +1,5 @@
 use super::*;
+use weavon_core::shared::text_from;
 
 impl<'a, 'c> Parser<'a, 'c> {
     pub(super) fn fast_list(&mut self, name: &str, blocks: &mut Vec<Block>) -> R<bool> {
@@ -115,7 +116,7 @@ impl<'a, 'c> Parser<'a, 'c> {
                 )
             }
         } else if items.is_empty() {
-            Block::div(Attr::new("", vec![Text::new(name)], vec![]), lead)
+            Block::div(Attr::new("", vec![text_from(name)], vec![]), lead)
         } else if name == "itemize" {
             Block::BulletList(items)
         } else {
@@ -200,7 +201,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             return Ok(LoopStep::Fallback);
         }
         let start = tok.span.byte_start();
-        let src = &self.input[start..start + tok.span.len()];
+        let src = self.input.at(start..start + tok.span.len());
         if !self.word_bytes_cannot_expand(src.as_bytes()) {
             return Ok(LoopStep::Fallback);
         }
@@ -275,7 +276,7 @@ impl<'a, 'c> Parser<'a, 'c> {
                     && !next_tok.frozen
                     && {
                         let s = next_tok.span.byte_start();
-                        let nsrc = &self.input[s..s + next_tok.span.len()];
+                        let nsrc = self.input.at(s..s + next_tok.span.len());
                         self.word_bytes_cannot_expand(nsrc.as_bytes())
                             && match nsrc.strip_prefix('\\') {
                                 Some("item") => true,
@@ -317,7 +318,7 @@ impl<'a, 'c> Parser<'a, 'c> {
         if let Some(&name_tok) = self.tokens.get(scan)
             && name_tok.tag() == KindTag::Word
             && let Some(def_name) = self.tok_word(&name_tok)
-            && !matches!(
+            && !weavon_ast::is_name!(
                 def_name,
                 "pandocbounded" | "pandocfootnotemark" | "pandocfootnotetext"
             )
@@ -326,7 +327,7 @@ impl<'a, 'c> Parser<'a, 'c> {
                 .get(scan + 1)
                 .is_some_and(|t| t.tag() == KindTag::Open)
         {
-            let def_name = Text::new(def_name);
+            let def_name = text_from(def_name);
             let body_start = scan + 2;
             let mut idx = body_start;
             let mut nesting = 0usize;
@@ -351,7 +352,7 @@ impl<'a, 'c> Parser<'a, 'c> {
                         parameters: 0,
                         default: None,
                         signature: None,
-                        body: std::sync::Arc::from(&self.tokens[body_start..end_idx]),
+                        body: std::sync::Arc::from(self.tokens.at(body_start..end_idx)),
                         delimiters: None,
                         from_package: self.package_end.is_some(),
                     },
@@ -392,8 +393,8 @@ impl<'a, 'c> Parser<'a, 'c> {
             let suffix_end = if scan == self.position + 1 {
                 start + tok.span.len()
             } else {
-                let first_suffix = self.tokens[self.position + 1];
-                let last_suffix = self.tokens[scan - 1];
+                let first_suffix = self.tokens.copy_at(self.position + 1);
+                let last_suffix = self.tokens.copy_at(scan - 1);
                 if first_suffix.span.is_source()
                     && last_suffix.span.is_source()
                     && first_suffix.span.byte_start() == start + tok.span.len()
@@ -404,7 +405,7 @@ impl<'a, 'c> Parser<'a, 'c> {
                 }
             };
             if self.context.records_info() {
-                let raw = Text::new(&self.input[start..suffix_end]);
+                let raw = text_from(self.input.at(start..suffix_end));
                 let (line, column) = self.offset_line_column(next.span.byte_start());
                 self.context.report(LogMessage::SkippedContent(
                     raw,

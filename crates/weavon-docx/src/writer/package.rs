@@ -1,15 +1,19 @@
+use weavon_ast::slicing::EditExt as _;
+use weavon_ast::slicing::SliceExt as _;
+use weavon_core::shared::IntoText;
 mod source;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt::Write;
 use weavon_ast::SortCold as _;
 
+use crate::Result;
 use weavon_archive::media::{is_safe_media_path, mime_from_extension};
 use weavon_archive::opc::{Relationship, parse_relationships, rels_part_for, resolve_target};
 use weavon_archive::xml::{self, XmlBudget, XmlDoc, XmlElement, XmlLimits, XmlNode, XmlOptions};
 use weavon_archive::zip::{Archive, ArchiveError, ArchiveLimits, ArchiveWriter};
 use weavon_ast::Meta;
-use weavon_core::{CompatMode, Context, Error, Result, SourcePackage, WriterOptions};
+use weavon_core::{CompatMode, Context, Error, SourcePackage, WriterOptions};
 
 pub(super) use source::{IdKind, for_each_word_id, write_source};
 
@@ -120,12 +124,13 @@ impl Reference {
             Some(if is_web_url(path) {
                 path.to_owned()
             } else {
-                resource_path(path, context).ok_or_else(|| Error::ResourceNotFound(path.into()))?
+                resource_path(path, context)
+                    .ok_or_else(|| Error::ResourceNotFound(path.into_text()))?
             })
         } else {
             data_dirs
                 .iter()
-                .map(|dir| format!("{dir}/reference.docx"))
+                .map(|dir| weavon_ast::join_text!(dir, "/reference.docx"))
                 .find(|path| is_file(context, path))
         };
         let mut reference = Self {
@@ -173,7 +178,7 @@ impl Reference {
                 .collect::<Vec<_>>();
             reference.read_parts(
                 context,
-                &mut |name, _| archive.read(name).map_err(zip_error),
+                &mut |name, _| archive.read(name).map_err(|err| zip_error(err).into()),
                 names,
             )?;
         } else if !data_dirs.is_empty() {
@@ -181,13 +186,16 @@ impl Reference {
                 context,
                 &mut |name, context| {
                     for dir in &data_dirs {
-                        let path = format!("{dir}/docx/{name}");
+                        let path = weavon_ast::join_text!(dir, "/docx/", name);
                         if is_file(context, &path) {
                             let limit = context
                                 .limits
                                 .max_resource_size
                                 .min(context.limits.max_archive_size);
-                            return context.read_file_limited(&path, to_usize(limit)).map(Some);
+                            return context
+                                .read_file_limited(&path, to_usize(limit))
+                                .map(Some)
+                                .map_err(Into::into);
                         }
                     }
                     Ok(None)
@@ -366,7 +374,7 @@ impl Reference {
             let mut out = budget.xml();
             write_pretty(&mut out, &section);
             let mut text = out.into_string()?;
-            text.truncate(text.trim_end_matches('\n').len());
+            text.truncate_at(text.trim_end_matches('\n').len());
             self.section = text;
         }
         Ok(())
@@ -383,9 +391,7 @@ impl Reference {
 
     fn copy(&mut self, name: String, bytes: Vec<u8>, context: &Context) -> Result<()> {
         if self.parts.len() >= context.limits.max_archive_entries {
-            return Err(crate::writer::parse_err(
-                "DOCX archive entry limit exceeded.",
-            ));
+            return Err(crate::writer::parse_err("DOCX archive entry limit exceeded.").into());
         }
         self.used = self
             .used
@@ -493,7 +499,7 @@ fn pandoc_page_points(root: &XmlElement) -> Option<i64> {
         }
         let start = stack.len();
         stack.extend(element.elements());
-        stack[start..].reverse();
+        stack.at_mut(start..).reverse();
     };
     let value = |tag, attr| {
         section
@@ -529,6 +535,7 @@ fn checked_target(owner: &str, target: &str) -> Result<String> {
         .filter(|path| is_safe_media_path(path))
         .ok_or_else(|| {
             crate::writer::parse_err_fmt(format_args!("Invalid DOCX relationship target: {target}"))
+                .into()
         })
 }
 
@@ -563,13 +570,14 @@ fn parse_part(bytes: &[u8], name: &str, context: &Context) -> Result<XmlDoc> {
 /// [`XmlBudget::for_document`], so native mode refuses an external entity.
 fn parse_part_with(bytes: &[u8], name: &str, budget: &XmlBudget) -> Result<XmlDoc> {
     let error = |message| Error::Xml {
-        file: weavon_data::concat3("'", &*name, "'").into(),
+        file: weavon_data::concat3("'", &*name, "'").into_text(),
         message,
     };
     let source = xml::decode_utf8(bytes).map_err(|err| error(err.format_pandoc()))?;
     budget.parse(source, XmlOptions::default()).map_err(|err| {
         err.native_refusal("DOCX reference")
             .unwrap_or_else(|| error(err.format_pandoc()))
+            .into()
     })
 }
 
@@ -587,9 +595,9 @@ fn is_kind(relation: &Relationship, kind: &str) -> bool {
 
 pub(super) fn relationship(id: u64, kind: &str, target: &str, external: bool) -> Relationship {
     Relationship {
-        id: format!("rId{id}").into(),
-        kind: weavon_data::concat3(R, "/", kind).into(),
-        target: target.into(),
+        id: weavon_ast::join_text!("rId", id).into_text(),
+        kind: weavon_data::concat3(R, "/", kind).into_text(),
+        target: target.into_text(),
         external,
     }
 }
@@ -679,16 +687,18 @@ impl Renderer<'_> {
             .iter()
             .map(|(source, image)| (image.target.as_str(), source.as_str()))
             .collect();
-        self.relations[base_rel_count..].sort_cold_by(|a, b| {
-            let key = |rel: &Relationship| {
-                // Image relationships precede hyperlinks.
-                (
-                    usize::from(rel.external),
-                    sources.get(rel.target.as_str()).copied(),
-                )
-            };
-            key(a).cmp(&key(b)).then_with(|| a.target.cmp(&b.target))
-        });
+        self.relations
+            .at_mut(base_rel_count..)
+            .sort_cold_by(|a, b| {
+                let key = |rel: &Relationship| {
+                    // Image relationships precede hyperlinks.
+                    (
+                        usize::from(rel.external),
+                        sources.get(rel.target.as_str()).copied(),
+                    )
+                };
+                key(a).cmp(&key(b)).then_with(|| a.target.cmp(&b.target))
+            });
         let budget = &self.budget;
         // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> writes the media parts in the order of their sources.
         let mut images = self.media;
@@ -703,7 +713,7 @@ impl Renderer<'_> {
             relationship(1, "officeDocument", DOC, false),
             relationship(4, "extended-properties", "docProps/app.xml", false),
             Relationship {
-                kind: "http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties".into(),
+                kind: "http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties".into_text(),
                 ..relationship(3, "core-properties", "docProps/core.xml", false)
             },
             relationship(5, "custom-properties", "docProps/custom.xml", false),
@@ -721,9 +731,7 @@ impl Renderer<'_> {
             .saturating_add(media.len())
             > max_entries
         {
-            return Err(crate::writer::parse_err(
-                "DOCX archive entry limit exceeded.",
-            ));
+            return Err(crate::writer::parse_err("DOCX archive entry limit exceeded.").into());
         }
         let mut archive = ArchiveWriter::with_input_limit(total);
         let mut write = |name: &str, bytes: &[u8]| {
@@ -927,7 +935,7 @@ fn native_settings() -> String {
 }
 
 fn fallback(name: &str) -> String {
-    match name {
+    weavon_ast::match_name! { name,
         "word/settings.xml" => format!(
             r#"{DECL}<w:settings xmlns:w="{W}"><w:footnotePr><w:footnote w:id="-1" /><w:footnote w:id="0" /></w:footnotePr></w:settings>"#
         ),

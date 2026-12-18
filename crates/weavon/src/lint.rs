@@ -22,8 +22,10 @@ mod markup;
 mod rules;
 
 use std::collections::BTreeSet;
+use std::convert::Infallible;
 
 use weavon_ast::SortCold as _;
+use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::source::{NodeKind, NodeRef, SourceSpan, for_each_node};
 use weavon_ast::{Attr, Block, Caption, Inline, MathType, Pandoc};
 use weavon_core::diagnostics::SARIF_SCHEMA;
@@ -132,15 +134,15 @@ pub fn parse_error_line_col(message: &str) -> Option<(u32, u32)> {
     let bytes = message.as_bytes();
     let mut pos = 0;
     let mut found = None;
-    while let Some(rel) = message[pos..].to_ascii_lowercase().find("line ") {
+    while let Some(rel) = message.at(pos..).to_ascii_lowercase().find("line ") {
         let start = pos + rel + 5;
-        let rest = &message[start..];
+        let rest = message.at(start..);
         let digits_len = rest.bytes().take_while(u8::is_ascii_digit).count();
         if digits_len > 0
-            && let Ok(line) = rest[..digits_len].parse::<u32>()
+            && let Ok(line) = rest.at(..digits_len).parse::<u32>()
             && line > 0
         {
-            let after_line = &rest[digits_len..];
+            let after_line = rest.at(digits_len..);
             let trimmed =
                 after_line.trim_start_matches(|c: char| c == ',' || c.is_ascii_whitespace());
             let lower = trimmed.to_ascii_lowercase();
@@ -149,9 +151,13 @@ pub fn parse_error_line_col(message: &str) -> Option<(u32, u32)> {
                 .or_else(|| lower.strip_prefix("col "))
             {
                 let offset = trimmed.len() - col_rest.len();
-                let col_str = &trimmed[offset..];
+                let col_str = trimmed.at(offset..);
                 let col_digits = col_str.bytes().take_while(u8::is_ascii_digit).count();
-                col_str[..col_digits].parse::<u32>().ok().filter(|&c| c > 0)
+                col_str
+                    .at(..col_digits)
+                    .parse::<u32>()
+                    .ok()
+                    .filter(|&c| c > 0)
             } else {
                 None
             };
@@ -416,6 +422,36 @@ pub fn lint_document(
     options: &LintOptions,
     context: &mut Context,
 ) -> Vec<Diagnostic> {
+    let Ok(findings) = lint(doc, raw_source, options, context, |_| {
+        Ok::<_, Infallible>(())
+    });
+    findings
+}
+
+/// Checks a document like [`lint_document`], but stops when the cancel
+/// token of `context` is cancelled or its deadline passes.
+///
+/// # Errors
+///
+/// Returns [`weavon_core::Error::Cancelled`] after a cancel, or
+/// [`weavon_core::Error::Timeout`] after the deadline.
+pub fn try_lint_document(
+    doc: &Pandoc,
+    raw_source: Option<&str>,
+    options: &LintOptions,
+    context: &mut Context,
+) -> weavon_core::Result<Vec<Diagnostic>> {
+    lint(doc, raw_source, options, context, Context::check_deadline)
+}
+
+fn lint<E>(
+    doc: &Pandoc,
+    raw_source: Option<&str>,
+    options: &LintOptions,
+    context: &mut Context,
+    check: impl Fn(&Context) -> Result<(), E>,
+) -> Result<Vec<Diagnostic>, E> {
+    check(context)?;
     context.report_progress(&ProgressEvent::new(Stage::Lint));
     if context.source_map().is_empty()
         && let Some(source) = raw_source
@@ -437,12 +473,18 @@ pub fn lint_document(
     let file_name = file
         .and_then(|id| context.source_map().file_name(id))
         .map(str::to_owned);
+    let mut stop = Ok(());
     let facts = collect(
         &doc.blocks,
         context.span_table(),
         context.source_map(),
         file,
+        &mut || {
+            stop = check(context);
+            stop.is_ok()
+        },
     );
+    stop?;
     let mut lint = Linter::new(options, source.as_deref(), file, file_name.as_deref());
     lint.headings(&facts);
     lint.images(&facts);
@@ -456,8 +498,10 @@ pub fn lint_document(
     lint.crossrefs(&facts);
     lint.citations(&facts);
     lint.front_matter();
-    lint.out
+    Ok(lint.out)
 }
+
+const CHECK_INTERVAL: u32 = 256;
 
 /// The parts of a document that the rules check, in document order. Each
 /// part has the source span of its node, when the reader recorded it.
@@ -484,8 +528,11 @@ fn collect(
     spans: &SpanTable,
     sources: &SourceMap,
     file: Option<FileId>,
+    check: &mut dyn FnMut() -> bool,
 ) -> Facts {
     let mut facts = Facts::default();
+    let mut nodes = 0u32;
+    let mut stopped = false;
     // A span is valid only for a node of the recorded kind: a later step
     // (a filter or a transclusion) can change the tree.
     let span_of = |path: &weavon_ast::source::NodePath, kind: NodeKind| {
@@ -493,6 +540,11 @@ fn collect(
         to_byte_span(entry.span, sources, file)
     };
     for_each_node(blocks, &mut |path, node| {
+        nodes = nodes.wrapping_add(1);
+        stopped = stopped || (nodes.is_multiple_of(CHECK_INTERVAL) && !check());
+        if stopped {
+            return false;
+        }
         let span = || span_of(path, node.kind());
         let id = |facts: &mut Facts, attr: &Attr, kind: &'static str| {
             if !attr.id.is_empty() {
@@ -585,7 +637,7 @@ fn collect(
 
 /// The key follows the citation key syntax of the Pandoc manual.
 fn crossref_key(text: &str, at: usize) -> Option<&str> {
-    let mut before = text[..at].trim_end_matches('\\').chars().rev();
+    let mut before = text.at(..at).trim_end_matches('\\').chars().rev();
     let ends_word = match before.next() {
         None => true,
         Some('-') => before
@@ -597,7 +649,7 @@ fn crossref_key(text: &str, at: usize) -> Option<&str> {
     if !ends_word {
         return None;
     }
-    let rest = &text[at + 1..];
+    let rest = text.at(at + 1..);
     let word = |c: char| c.is_alphanumeric() || c == '_';
     let mut end = 0;
     let mut chars = rest.char_indices().peekable();
@@ -611,7 +663,7 @@ fn crossref_key(text: &str, at: usize) -> Option<&str> {
             break;
         }
     }
-    let key = &rest[..end];
+    let key = rest.at(..end);
     crate::util::crossref_target(key).map(|_| key)
 }
 
