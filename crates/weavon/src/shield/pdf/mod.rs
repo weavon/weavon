@@ -112,7 +112,7 @@ pub(crate) fn scan(sink: &mut Sink<'_>, bytes: &[u8]) {
 }
 
 fn read<const FULL: bool>(sink: &mut Sink<'_>, bytes: &[u8]) {
-    let Some(document) = Document::load::<FULL>(sink, bytes) else {
+    let Some(document) = Document::load(sink, bytes) else {
         return;
     };
     document.walk(sink);
@@ -239,16 +239,14 @@ impl<'a> Document<'a> {
         self.order.sort_unstable();
     }
 
-    fn load<const FULL: bool>(sink: &mut Sink<'_>, bytes: &'a [u8]) -> Option<Self> {
+    fn load(sink: &mut Sink<'_>, bytes: &'a [u8]) -> Option<Self> {
         let mut document = Self::direct(sink, bytes)?;
         for index in 0..document.revisions.len() {
             document.index_object(index);
         }
         document.order_objects();
         document.trailers();
-        if FULL {
-            document.object_streams(sink);
-        }
+        document.object_streams(sink);
         if document.too_deep {
             sink.incomplete(
                 &Site::default(),

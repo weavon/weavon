@@ -60,3 +60,19 @@ fn injection_reads_pdf_fields_actions_and_indirect_values() {
         pdf_finding(&pdf, rule);
     }
 }
+
+#[test]
+fn injection_reads_an_updated_pdf_object_in_a_stream() {
+    let revision = format!("5 0 << /Subject ({ENGLISH_ATTACK}) >>");
+    let data = revision
+        .bytes()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<String>()
+        + ">";
+    let extra = format!(
+        "5 0 obj << /Subject (Minutes) >> endobj\n\
+        6 0 obj << /Type /ObjStm /First 4 /N 1 /Filter /ASCIIHexDecode /Length {} >>\nstream\n{data}\nendstream\nendobj",
+        data.len()
+    );
+    pdf_finding(&pdf_page("", "", &extra), "SHIELD-PDF-META");
+}
