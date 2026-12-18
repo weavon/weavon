@@ -425,7 +425,7 @@ fn write_part<'p>(
     Ok(PartEdit {
         path: part.path.clone(),
         kind: part.kind,
-        base_bytes: &part.bytes,
+        source_bytes: Some(&part.bytes),
         base,
         bytes: out.into_bytes(),
         origins,
