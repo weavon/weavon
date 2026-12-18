@@ -156,6 +156,9 @@ class ManifestTest(unittest.TestCase):
     def problems(self, *channels: V.Channel) -> list[str]:
         return V.manifest_problems(self.packaging, channels, self.release)
 
+    def test_each_channel_of_the_repository_passes(self):
+        self.assertEqual(V.manifest_problems(PACKAGING, V.CHANNELS, V.RELEASE_WORKFLOW.read_text(encoding="utf-8")), [])
+
     def test_manifests_that_update_manifests_rewrites_pass(self):
         tap = V.Channel("homebrew-tap", ("homebrew/weavon.rb",))
         scoop = V.Channel("scoop", ("scoop/weavon.json",))

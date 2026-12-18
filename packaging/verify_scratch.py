@@ -167,7 +167,7 @@ CHANNELS = (
     Channel("winget", ("winget/Weavon.Weavon.yaml", "winget/Weavon.Weavon.installer.yaml", "winget/Weavon.Weavon.locale.en-US.yaml")),
     Channel("deb", release_step="cargo deb"),
     Channel("rpm", release_step="cargo generate-rpm"),
-    Channel("aur"),
+    Channel("aur", ("aur/PKGBUILD",)),
 )
 TOOLS = ("update_manifests.py", "verify_scratch.py", "test_verify_scratch.py", "linux/install-check.sh")
 BREW_CORE = "homebrew-core/weavon.rb"
@@ -176,12 +176,11 @@ NEXT_RELEASE = (99, 0, 0)
 
 def rewritten(packaging: Path, names: set[str]) -> set[str]:
     version = ".".join(map(str, NEXT_RELEASE))
-    targets = (*update_manifests.HOMEBREW_TARGETS, update_manifests.SCOOP_TARGET)
-    sums = "".join(f"{index:064x}  {update_manifests.archive_name('v' + version, target)}\n" for index, target in enumerate(targets))
+    sums = "".join(f"{index:064x}  {update_manifests.archive_name('v' + version, target)}\n" for index, target in enumerate(update_manifests.TARGETS))
     with tempfile.TemporaryDirectory() as work:
         copy = Path(work) / "packaging"
         shutil.copytree(packaging, copy, ignore=shutil.ignore_patterns("__pycache__"))
-        update_manifests.update("v" + version, sums, copy)
+        update_manifests.update("v" + version, sums, copy, source_sha256="f" * 64, date="2099-01-01")
         return {name for name in names if (copy / name).is_file() and version in (copy / name).read_text(encoding="utf-8")}
 
 
