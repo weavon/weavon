@@ -69,7 +69,7 @@ const ELEMENT_NAMES: Words = Words(
 );
 
 impl Element {
-    const ALL: [Element; 17] = {
+    const ALL: [Element; ELEMENT_NAMES.count()] = {
         use Element::*;
         [
             Skip, Skip, Skip, Skip, Script, Script, Comment, Comment, Title, Title, HiddenText,
@@ -81,8 +81,6 @@ impl Element {
         Element::ALL.get(ELEMENT_NAMES.position(name)?).copied()
     }
 }
-
-const _: () = assert!(ELEMENT_NAMES.count() == Element::ALL.len());
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Channel {

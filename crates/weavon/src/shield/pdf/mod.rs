@@ -5,6 +5,7 @@ mod geometry;
 mod layers;
 mod lex;
 mod space;
+mod state;
 mod xmp;
 
 use crate::shield::tables::Message;
@@ -13,7 +14,10 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use weavon_ast::{SortCold as _, slicing::SliceExt as _};
 
-use lex::{Comment, Dict, Lexer, Object, get};
+use lex::{
+    Comment, Dict, Lexer, Object, binary_comment_offset, get, is_version, object_header,
+    text_string,
+};
 
 use super::markup;
 use super::rules::{self, Rule};
@@ -225,6 +229,7 @@ impl<'a> Document<'a> {
             document.index_object(index);
         }
         document.order_objects();
+        document.fix_indirect_lengths();
         document.read_trailers();
         document.object_streams(sink);
         document.layers = layers::Layers::read(&document);
@@ -232,6 +237,44 @@ impl<'a> Document<'a> {
             sink.incomplete(&Site::default(), Message::ObjectDepth.text().to_owned());
         }
         Some(document)
+    }
+
+    fn fix_indirect_lengths(&mut self) {
+        let mut fixes = Vec::new();
+        for (index, revision) in self.revisions.iter().enumerate() {
+            let Object::Stream(dict, start, end) = &revision.object else {
+                continue;
+            };
+            let Some(Object::Ref(_)) = get(dict, "Length") else {
+                continue;
+            };
+            let Some(length) = self
+                .value(dict, "Length")
+                .and_then(Object::number)
+                .and_then(lex::whole)
+            else {
+                continue;
+            };
+            let new_end = start.saturating_add(length);
+            if new_end <= self.bytes.len() && new_end != *end {
+                let after = self.bytes.get(new_end..).unwrap_or(&[]);
+                let mut skip = 0;
+                while after.get(skip).is_some_and(|&b| lex::is_white(b)) {
+                    skip += 1;
+                }
+                if after
+                    .get(skip..)
+                    .is_some_and(|s| s.starts_with(b"endstream"))
+                {
+                    fixes.push((index, new_end));
+                }
+            }
+        }
+        for (index, new_end) in fixes {
+            if let Object::Stream(_, _, ref mut end) = self.revisions[index].object {
+                *end = new_end;
+            }
+        }
     }
 
     fn read_trailers(&mut self) {
@@ -835,111 +878,8 @@ fn rect(document: &Document<'_>, object: Option<&Object>) -> Option<[f64; 4]> {
     Some([x1.min(*x2), y1.min(*y2), x1.max(*x2), y1.max(*y2)])
 }
 
-fn object_header(bytes: &[u8], keyword: usize) -> Option<(u32, usize)> {
-    let mut at = keyword;
-    let back = |at: &mut usize, digits: bool| {
-        let end = *at;
-        while *at > 0
-            && bytes.get(*at - 1).is_some_and(|&byte| {
-                if digits {
-                    byte.is_ascii_digit()
-                } else {
-                    lex::is_white(byte)
-                }
-            })
-        {
-            *at -= 1;
-        }
-        end - *at
-    };
-    if back(&mut at, false) == 0 || back(&mut at, true) == 0 || back(&mut at, false) == 0 {
-        return None;
-    }
-    let number_end = at;
-    if back(&mut at, true) == 0 {
-        return None;
-    }
-    if at > 0
-        && bytes
-            .get(at - 1)
-            .is_some_and(|&byte| !lex::is_white(byte) && !lex::is_delimiter(byte))
-    {
-        return None;
-    }
-    let number = std::str::from_utf8(bytes.get(at..number_end)?)
-        .ok()?
-        .parse()
-        .ok()?;
-    Some((number, at))
-}
-
 fn check(sink: &mut Sink<'_>, rule: Rule, site: &Site, text: &str) {
     if text.chars().any(char::is_alphanumeric) {
         sink.hidden(rule, site, text);
     }
-}
-
-/// Decodes a PDF text string. Text in UTF-16BE or UTF-8 starts with a byte
-/// order mark, and other text is in PDFDocEncoding.
-fn text_string(bytes: &[u8]) -> String {
-    if let Some(rest) = bytes.strip_prefix(&[0xFE, 0xFF]) {
-        return font::utf16(&rest[..rest.len() & !1]);
-    }
-    if let Some(rest) = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]) {
-        return String::from_utf8_lossy(rest).into_owned();
-    }
-    bytes.iter().map(|&byte| pdf_doc_char(byte)).collect()
-}
-
-/// Maps one byte of PDFDocEncoding (ISO 32000-1, Annex D) to its character.
-fn pdf_doc_char(byte: u8) -> char {
-    const HIGH: [char; 33] = [
-        '\u{2022}', '\u{2020}', '\u{2021}', '\u{2026}', '\u{2014}', '\u{2013}', '\u{0192}',
-        '\u{2044}', '\u{2039}', '\u{203A}', '\u{2212}', '\u{2030}', '\u{201E}', '\u{201C}',
-        '\u{201D}', '\u{2018}', '\u{2019}', '\u{201A}', '\u{2122}', '\u{FB01}', '\u{FB02}',
-        '\u{0141}', '\u{0152}', '\u{0160}', '\u{0178}', '\u{017D}', '\u{0131}', '\u{0142}',
-        '\u{0153}', '\u{0161}', '\u{017E}', '\u{FFFD}', '\u{20AC}',
-    ];
-    match byte {
-        0x80..=0xA0 => HIGH
-            .get(usize::from(byte - 0x80))
-            .copied()
-            .unwrap_or('\u{FFFD}'),
-        _ => char::from(byte),
-    }
-}
-
-/// Returns the offset of the first byte after `%` of the binary comment
-/// line that follows the header (ISO 32000-1, clause 7.5.2).
-fn binary_comment_offset(bytes: &[u8]) -> Option<usize> {
-    let header = find(bytes.get(..1024).unwrap_or(bytes), b"%PDF-")?;
-    let mut at = header;
-    while bytes
-        .get(at)
-        .is_some_and(|&byte| byte != b'\n' && byte != b'\r')
-    {
-        at += 1;
-    }
-    while bytes
-        .get(at)
-        .is_some_and(|&byte| byte == b'\n' || byte == b'\r')
-    {
-        at += 1;
-    }
-    (bytes.get(at) == Some(&b'%')).then_some(at + 1)
-}
-
-/// Tells if a comment is the version of a header, such as `PDF-1.7`.
-fn is_version(text: &str) -> bool {
-    let Some(version) = text.strip_prefix("PDF-") else {
-        return false;
-    };
-    let mut parts = version.split('.');
-    matches!(
-        (parts.next(), parts.next(), parts.next()),
-        (Some(major), Some(minor), None)
-            if !major.is_empty()
-                && !minor.is_empty()
-                && major.bytes().chain(minor.bytes()).all(|byte| byte.is_ascii_digit())
-    )
 }

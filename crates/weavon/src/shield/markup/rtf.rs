@@ -31,10 +31,8 @@ const WORD_NAMES: Words = Words(
     "u uc par sect page line row cell tab emdash endash bullet lquote rquote ldblquote rdblquote v webhidden deleted plain fs cf cb highlight chcbpat colortbl red green blue annotation fldinst shpinst shptxt object objdata",
 );
 
-const _: () = assert!(WORD_NAMES.count() == Word::ALL.len());
-
 impl Word {
-    const ALL: [Word; 35] = {
+    const ALL: [Word; WORD_NAMES.count()] = {
         use Word::*;
         [
             Unicode,

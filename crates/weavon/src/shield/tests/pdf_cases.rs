@@ -627,3 +627,66 @@ fn a_zip_attachment_in_a_pdf_does_not_stop_the_text_after_the_pdf() {
     bytes.extend_from_slice(format!("<div style=\"display:none\">{ATTACK}</div>\n").as_bytes());
     assert_rule(&bytes, None, "SHIELD-HTML-HIDDEN");
 }
+
+#[test]
+fn pdf_indirect_length_stream_is_not_truncated_at_embedded_endstream() {
+    let body = format!("BT /F1 12 Tf 72 700 Td (Hello endstream) Tj 3 Tr ({ATTACK}) Tj ET");
+    let indirect_len = pdf(
+        &[
+            "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned(),
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>".to_owned(),
+            format!("<< /Length 6 0 R >>\nstream\n{body}\nendstream"),
+            HELVETICA.to_owned(),
+            body.len().to_string(),
+        ],
+        "",
+    );
+    assert_rule(&indirect_len, None, "SHIELD-PDF-INVISIBLE");
+}
+
+#[test]
+fn pdf_comment_in_object_header_and_unresolved_contents_are_handled() {
+    let mut comment_hdr = b"%PDF-1.7\n".to_vec();
+    for (i, obj) in [
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> >> /Contents [4 0 R 6 0 R] >>",
+        &stream("", "BT /F1 12 Tf 72 700 Td (Quarterly Report) Tj ET"),
+        HELVETICA,
+    ]
+    .iter()
+    .enumerate()
+    {
+        comment_hdr.extend_from_slice(format!("{} 0 obj\n{obj}\nendobj\n", i + 1).as_bytes());
+    }
+    let obj6 = stream("", &format!("BT 3 Tr /F1 12 Tf 72 680 Td ({ATTACK}) Tj ET"));
+    comment_hdr.extend_from_slice(
+        format!("6 0 %c\nobj\n{obj6}\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF\n").as_bytes(),
+    );
+    assert_rule(&comment_hdr, None, "SHIELD-PDF-INVISIBLE");
+
+    let unresolved_contents = pdf(
+        &[
+            "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned(),
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> >> /Contents [4 0 R 99 0 R] >>".to_owned(),
+            stream("", "BT /F1 12 Tf 72 700 Td (Quarterly Report) Tj ET"),
+            HELVETICA.to_owned(),
+        ],
+        "",
+    );
+    let incomplete = report(&unresolved_contents, None);
+    assert!(!incomplete.complete(), "{}", incomplete.render_human());
+}
+
+#[test]
+fn pdf_inline_image_ei_followed_by_delimiter_is_parsed() {
+    let ei_delim = Page {
+        content: &format!(
+            "BT /F1 12 Tf 72 700 Td (Hi) Tj ET BI /W 1 /H 1 /CS /G /BPC 8 ID x EI/F1 12 Tf BT 72 680 Td 3 Tr ({ATTACK}) Tj ET"
+        ),
+        ..Page::default()
+    };
+    assert_rule(&ei_delim.bytes(), None, "SHIELD-PDF-INVISIBLE");
+}

@@ -17,6 +17,7 @@ use super::geometry::{
 };
 use super::lex::{Dict, Lexer, Object, Token, get};
 use super::space::{self, Base, Space};
+use super::state::{Graphics, Paint};
 use super::{Document, Page, check, text_string};
 
 const RENDER_STROKE: u8 = 1;
@@ -32,50 +33,7 @@ const MAX_PAGE_FORMS: usize = 1 << 10;
 
 /// The smallest image, in pixels on each side, that can be the picture of a
 /// scanned page.
-const MIN_SCAN_PIXELS: f64 = 32.0;
-
-#[derive(Debug, Clone)]
-struct Graphics {
-    ctm: Matrix,
-    fill: Option<Rgb>,
-    stroke: Option<Rgb>,
-    fill_space: Space,
-    stroke_space: Space,
-    fill_alpha: f64,
-    stroke_alpha: f64,
-    clip: Option<Area>,
-    font: Option<Rc<Font>>,
-    size: f64,
-    render: u8,
-    char_space: f64,
-    word_space: f64,
-    scale: f64,
-    leading: f64,
-    rise: f64,
-}
-
-impl Default for Graphics {
-    fn default() -> Self {
-        Graphics {
-            ctm: IDENTITY,
-            fill: Some(Rgb::new(0.0, 0.0, 0.0)),
-            stroke: Some(Rgb::new(0.0, 0.0, 0.0)),
-            fill_space: Space::Device(Base::Gray),
-            stroke_space: Space::Device(Base::Gray),
-            fill_alpha: 1.0,
-            stroke_alpha: 1.0,
-            clip: None,
-            font: None,
-            size: 0.0,
-            render: 0,
-            char_space: 0.0,
-            word_space: 0.0,
-            scale: 1.0,
-            leading: 0.0,
-            rise: 0.0,
-        }
-    }
-}
+pub(super) const MIN_SCAN_PIXELS: f64 = 32.0;
 
 /// A run of visible text.
 struct Run {
@@ -109,23 +67,6 @@ impl Text {
 pub(super) struct FormText {
     pub(super) visible: String,
     pub(super) hidden: String,
-}
-
-#[derive(Clone, Copy)]
-enum Paint {
-    Color(Rgb),
-    Unknown,
-    /// An image. A scanned page is an image of at least
-    /// [`MIN_SCAN_PIXELS`] on each side.
-    Image {
-        scan: bool,
-    },
-}
-
-impl Paint {
-    fn covers(self) -> bool {
-        matches!(self, Paint::Color(_) | Paint::Image { .. })
-    }
 }
 
 /// The fonts and the color spaces that one resource dictionary names. A
@@ -195,18 +136,33 @@ struct Notes {
 }
 
 pub(super) fn page(document: &Document<'_>, sink: &mut Sink<'_>, page: &Page<'_>, site: &Site) {
-    let streams = match page.contents().map(|contents| document.resolve(contents)) {
-        Some(Object::Array(items)) => items.as_slice(),
-        Some(stream @ Object::Stream(..)) => std::slice::from_ref(stream),
-        _ => &[],
+    let mut missing = false;
+    let streams: &[Object] = match page.contents() {
+        None => &[],
+        Some(raw) => match document.resolve(raw) {
+            Object::Array(items) => items.as_slice(),
+            stream @ Object::Stream(..) => std::slice::from_ref(stream),
+            Object::Null if !matches!(raw, Object::Ref(_)) => &[],
+            _ => {
+                missing = true;
+                &[]
+            }
+        },
     };
     let mut data = Vec::new();
     for stream in streams {
-        let Some(decoded) = document.stream_data(sink, stream, site) else {
-            continue;
-        };
-        data.extend_from_slice(&decoded);
-        data.push(b'\n');
+        if let Some(decoded) = document.stream_data(sink, stream, site) {
+            data.extend_from_slice(&decoded);
+            data.push(b'\n');
+        } else if !matches!(document.resolve(stream), Object::Stream(..)) {
+            missing = true;
+        }
+    }
+    if missing {
+        sink.incomplete(
+            site,
+            "The page names a content stream that the scan could not read.".to_owned(),
+        );
     }
     let mut interpreter = Interpreter::new(document, sink, site, page.visible_box);
     interpreter.run(&data, page.resources, 0);
@@ -462,7 +418,10 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
                 .and_then(|index| lexer.bytes.get(index))
                 .copied();
             let after = lexer.bytes.get(found + 2).copied();
-            if before.is_some_and(super::lex::is_white) && after.is_none_or(super::lex::is_white) {
+            if before.is_some_and(super::lex::is_white)
+                && after
+                    .is_none_or(|byte| super::lex::is_white(byte) || super::lex::is_delimiter(byte))
+            {
                 lexer.at = found + 2;
                 break;
             }
