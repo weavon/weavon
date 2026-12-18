@@ -124,7 +124,7 @@ impl<'a, 'b> Converter<'a, 'b> {
         }];
 
         // With `+styles`, Pandoc keeps the table style ID (not its name).
-        let attr = tbl_pr
+        let mut attr = tbl_pr
             .and_then(|p| ns.w_child(p, "tblStyle"))
             .and_then(|style| ns.w_attr(style, "val"))
             .filter(|_| self.keep_styles())
@@ -135,6 +135,10 @@ impl<'a, 'b> Converter<'a, 'b> {
                     vec![("custom-style".into_text(), style.into_text())],
                 )
             });
+        if native && let Some(bidi) = tbl_pr.and_then(|p| ns.w_child(p, "bidiVisual")) {
+            let dir = if ns.toggle_val(bidi) { "rtl" } else { "ltr" };
+            attr.attributes.push(("dir".into(), dir.into()));
+        }
         let table = Box::new(Table {
             attr,
             caption: Caption::default(),
