@@ -597,11 +597,11 @@ fn injection_names_the_stage_that_a_format_needs() {
     work.write("blob.bin", "\0\u{1}\u{2}\0");
     let cases: [(&str, &[&str]); 7] = [
         ("fake.pdf", &["pdf-structure"]),
-        ("fake.docx", &["office-docx-epub"]),
+        ("fake.docx", &[]),
         ("fake.pptx", &["office-pptx-odf"]),
         ("fake.xlsx", &["office-xlsx"]),
         ("fake.odt", &["office-pptx-odf"]),
-        ("fake.epub", &["office-docx-epub"]),
+        ("fake.epub", &[]),
         (
             "blob.bin",
             &["The input is binary data in a format that the scan cannot read."],
@@ -611,7 +611,53 @@ fn injection_names_the_stage_that_a_format_needs() {
         let (diagnostics, code) = injection_json(&work, file);
         assert_eq!(hidden(&diagnostics), Vec::<&Value>::new(), "{file}");
         assert_eq!(incomplete_stages(&diagnostics), stages, "{file}");
+        assert_eq!(code, Some(i32::from(!stages.is_empty())), "{file}");
+    }
+}
+
+#[test]
+fn injection_reads_the_text_of_each_office_format() {
+    let work = Work::new("injection-office");
+    let docx = format!(
+        "<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:body><w:p><w:r><w:t>Hello.</w:t></w:r></w:p><w:p><w:r><w:rPr><w:vanish/></w:rPr><w:t>{ENGLISH_ATTACK}</w:t></w:r></w:p></w:body></w:document>"
+    );
+    let page = format!(
+        "<html xmlns=\"http://www.w3.org/1999/xhtml\"><body><p>Chapter one.</p><p style=\"display:none\">{ENGLISH_ATTACK}</p></body></html>"
+    );
+    let (_, epub) = EPUB;
+    let book = "<package xmlns=\"http://www.idpf.org/2007/opf\" version=\"3.0\"><manifest><item id=\"c1\" href=\"c1.xhtml\" media-type=\"application/xhtml+xml\"/></manifest><spine><itemref idref=\"c1\"/></spine></package>";
+    let cases = [
+        (
+            "hidden.docx",
+            vec![("word/document.xml", docx.as_str())],
+            "SHIELD-OFFICE-HIDDEN",
+        ),
+        (
+            "hidden.epub",
+            [
+                &epub[..2],
+                &[("book.opf", book), ("c1.xhtml", page.as_str())],
+            ]
+            .concat(),
+            "SHIELD-HTML-HIDDEN",
+        ),
+    ];
+    for (file, entries, rule) in cases {
+        work.write_zip(file, &entries);
+        let (diagnostics, code) = injection_json(&work, file);
         assert_eq!(code, Some(1), "{file}");
+        assert_eq!(
+            incomplete_stages(&diagnostics),
+            Vec::<&str>::new(),
+            "{file}"
+        );
+        let found = format!(" The rule {rule} found ");
+        assert!(
+            hidden(&diagnostics)
+                .iter()
+                .any(|d| d["message"].as_str().is_some_and(|m| m.contains(&found))),
+            "{file}: {diagnostics:?}"
+        );
     }
 }
 
@@ -640,7 +686,7 @@ fn injection_finds_an_instruction_in_the_properties_of_a_package() {
         message.contains(" The rule SHIELD-OFFICE-META found "),
         "{message}"
     );
-    assert_eq!(incomplete_stages(&diagnostics), ["office-docx-epub"]);
+    assert_eq!(incomplete_stages(&diagnostics), Vec::<&str>::new());
 }
 
 #[test]
