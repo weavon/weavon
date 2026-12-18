@@ -137,7 +137,7 @@ struct Scope {
     spaces: HashMap<String, Space>,
 }
 
-struct Interpreter<'d, 'a, 's, 'o, const FULL: bool> {
+struct Interpreter<'d, 'a, 's, 'o> {
     document: &'d Document<'a>,
     sink: &'s mut Sink<'o>,
     site: &'s Site,
@@ -168,12 +168,7 @@ struct Notes {
     nesting: bool,
 }
 
-pub(super) fn page<const FULL: bool>(
-    document: &Document<'_>,
-    sink: &mut Sink<'_>,
-    page: &Page<'_>,
-    site: &Site,
-) {
+pub(super) fn page(document: &Document<'_>, sink: &mut Sink<'_>, page: &Page<'_>, site: &Site) {
     let streams: Vec<&Object> = match page.contents().map(|contents| document.resolve(contents)) {
         Some(Object::Array(items)) => items.iter().collect(),
         Some(stream @ Object::Stream(..)) => vec![stream],
@@ -187,7 +182,7 @@ pub(super) fn page<const FULL: bool>(
         data.extend_from_slice(&decoded);
         data.push(b'\n');
     }
-    let mut interpreter = Interpreter::<FULL>::new(document, sink, site, page.visible_box);
+    let mut interpreter = Interpreter::new(document, sink, site, page.visible_box);
     interpreter.run(&data, page.resources, 0);
     interpreter.occlude();
     let text = interpreter.text;
@@ -220,8 +215,12 @@ pub(super) fn form_text(
         .dict()
         .and_then(|dict| document.resolve_dict(get(dict, "Resources")))
         .or(page.resources);
-    let area = [f64::MIN, f64::MIN, f64::MAX, f64::MAX];
-    let mut interpreter = Interpreter::<true>::new(document, sink, site, area);
+    let mut interpreter = Interpreter::new(
+        document,
+        sink,
+        site,
+        [f64::MIN, f64::MIN, f64::MAX, f64::MAX],
+    );
     interpreter.run(&data, resources, 0);
     interpreter.occlude();
     let text = interpreter.text;
@@ -245,14 +244,18 @@ pub(super) fn loose_text(
     let resources = stream
         .dict()
         .and_then(|dict| document.resolve_dict(get(dict, "Resources")));
-    let area = [f64::MIN, f64::MIN, f64::MAX, f64::MAX];
-    let mut interpreter = Interpreter::<true>::new(document, sink, site, area);
+    let mut interpreter = Interpreter::new(
+        document,
+        sink,
+        site,
+        [f64::MIN, f64::MIN, f64::MAX, f64::MAX],
+    );
     interpreter.run(&data, resources, 0);
     let text = interpreter.text;
     [text.visible, text.invisible, text.outside].join("\n")
 }
 
-impl<'d, 'a, 's, 'o, const FULL: bool> Interpreter<'d, 'a, 's, 'o, FULL> {
+impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
     fn new(document: &'d Document<'a>, sink: &'s mut Sink<'o>, site: &'s Site, page: Area) -> Self {
         Interpreter {
             document,
@@ -847,7 +850,7 @@ impl<'d, 'a, 's, 'o, const FULL: bool> Interpreter<'d, 'a, 's, 'o, FULL> {
             (Some(font), _) => font,
             (None, Some(Object::Dict(dict) | Object::Stream(dict, _, _))) => {
                 let mut entries = self.document.entries.borrow_mut();
-                let font = Rc::new(font::load::<FULL>(
+                let font = Rc::new(font::load(
                     self.document,
                     self.sink,
                     self.site,

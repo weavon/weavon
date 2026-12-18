@@ -80,7 +80,7 @@ pub(super) struct Entries {
     pub(super) capped: bool,
 }
 
-pub(super) fn load<const FULL: bool>(
+pub(super) fn load(
     document: &Document<'_>,
     sink: &mut Sink<'_>,
     site: &Site,
@@ -102,12 +102,10 @@ pub(super) fn load<const FULL: bool>(
         widths: Vec::new(),
         default_width: None,
     };
-    if FULL && let Some(Object::Dict(encoding)) = encoding {
+    if let Some(Object::Dict(encoding)) = encoding {
         differences(document, encoding, &mut font.map);
     }
-    if FULL {
-        widths(document, dict, composite, &mut font);
-    }
+    widths(document, dict, composite, &mut font);
     match document.value(dict, "ToUnicode") {
         Some(stream @ Object::Stream(..)) => {
             if let Some(data) = document.stream_data(sink, stream, site) {

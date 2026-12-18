@@ -147,3 +147,20 @@ fn injection_decodes_a_pdf_font_map() {
         "SHIELD-PDF-INVISIBLE",
     );
 }
+
+#[test]
+fn pdf_differences_map_a_character_code_to_a_glyph_name() {
+    let glyph = ENGLISH_ATTACK
+        .encode_utf16()
+        .map(|unit| format!("{unit:04X}"))
+        .collect::<String>();
+    let font = format!(
+        "6 0 obj << /Type /Font /Subtype /Type1 /FirstChar 65 /LastChar 65 /Widths [600] /Encoding << /Differences [65 /uni{glyph}] >> >> endobj"
+    );
+    let page = pdf_page(
+        "BT /F1 12 Tf 3 Tr 50 400 Td (A) Tj ET",
+        "/Resources << /Font << /F1 6 0 R >> >>",
+        &font,
+    );
+    pdf_finding(&page, "SHIELD-PDF-INVISIBLE");
+}
