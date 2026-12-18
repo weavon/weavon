@@ -54,15 +54,31 @@ class TopologyTests(unittest.TestCase):
         self.assertEqual(machine["perflevels"][2], {"name": "Efficiency", "cores": 4})
         self.assertEqual(corpus_throughput.default_jobs(env), 10)
 
-    def test_uniform_cpu(self):
+    def test_mac_without_levels(self):
         env, machine = self.mac()
         self.assertNotIn("perflevels", machine)
-        with patch.object(os, "sched_getaffinity", return_value={1, 2}, create=True):
+        self.assertNotIn("perflevels", env)
+
+    def test_linux_affinity(self):
+        with (
+            patch.object(sys, "platform", "linux"),
+            patch.object(os, "sched_getaffinity", return_value={1, 2}, create=True),
+        ):
+            env = run.environment()
+            self.assertNotIn("perflevels", env)
             self.assertEqual(corpus_throughput.default_jobs(env), 2)
-        with patch.object(os, "cpu_count", return_value=7), patch.object(sys, "platform", "win32"):
-            with patch.object(corpus_throughput, "os", spec=["cpu_count"]):
-                self.assertEqual(corpus_throughput.default_jobs(run.environment()), 7)
-                self.assertEqual(corpus_throughput.default_jobs({"cpu_count": None}), 1)
+
+    def test_windows_cpu_count(self):
+        with (
+            patch.object(sys, "platform", "win32"),
+            patch.object(run, "os", spec=["cpu_count", "environ"]) as windows,
+            patch.object(corpus_throughput, "os", windows),
+        ):
+            windows.cpu_count.return_value = 7
+            env = run.environment()
+            self.assertEqual(env["load_average"], [])
+            self.assertEqual(corpus_throughput.default_jobs(env), 7)
+            self.assertEqual(corpus_throughput.default_jobs({"cpu_count": None}), 1)
 
     def test_report(self):
         env, _ = self.mac(("Super", 6), ("Performance", 12))
@@ -77,3 +93,6 @@ class TopologyTests(unittest.TestCase):
             path = Path(folder) / "result.json"
             path.write_text(json.dumps(data), encoding="utf-8")
             self.assertIn("Apple CPU (6 Super + 12 Performance)", report.report([path]))
+            del env["perflevels"]
+            path.write_text(json.dumps(data), encoding="utf-8")
+            self.assertIn("Apple CPU, ", report.report([path]))
