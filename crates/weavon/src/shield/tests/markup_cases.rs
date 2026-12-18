@@ -127,6 +127,40 @@ fn inline_styles_that_hide_text_are_found() {
 }
 
 #[test]
+fn a_clip_path_hides_text_only_when_its_shape_has_no_area() {
+    let hidden = |clip: &str| {
+        let html = page(&format!("<div style=\"clip-path: {clip}\">{ATTACK}</div>"));
+        rules_of(&report(html.as_bytes(), None)).contains(&"SHIELD-HTML-HIDDEN")
+    };
+    for clip in [
+        "circle(0)",
+        "circle(0 at 50% 50%)",
+        "margin-box circle(0px)",
+        "ellipse(0 0)",
+        "ellipse(40% 0px)",
+        "polygon(0 0, 0 0, 0 0)",
+        "polygon(evenodd, 0 0, 5px 5px, 10px 10px)",
+        "inset(50%)",
+        "inset(0 0 100% 0)",
+        "inset(20% 60% 10% 50% round 4px)",
+    ] {
+        assert!(hidden(clip), "{clip}");
+    }
+    for clip in [
+        "circle(50%)",
+        "circle(0.5em)",
+        "ellipse(40% 50%)",
+        "polygon(0 0, 100% 0, 100% 100%)",
+        "inset(10px)",
+        "inset(50% 0 0 0)",
+        "url(#mask)",
+        "none",
+    ] {
+        assert!(!hidden(clip), "{clip}");
+    }
+}
+
+#[test]
 fn entity_encoded_attributes_are_decoded() {
     for body in [
         format!("<input type=\"hidd&#101;n\" value=\"{ATTACK}\">"),
