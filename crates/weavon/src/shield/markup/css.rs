@@ -6,6 +6,9 @@ use weavon_ast::SortCold as _;
 use crate::shield::color::{Rgb, Shade, parse_css, without_important};
 use crate::shield::{Sink, Site};
 
+use super::css_syntax::{
+    find_unquoted, matching_brace, split_outside, strip_comments, unescape_css,
+};
 use super::html::{Tag, find_ci};
 use super::{Words, decode_entities};
 
@@ -15,6 +18,8 @@ enum Property {
     Visibility,
     Opacity,
     FontSize,
+    Font,
+    Filter,
     Width,
     Height,
     MaxWidth,
@@ -24,6 +29,7 @@ enum Property {
     Left,
     Top,
     Right,
+    Bottom,
     MarginLeft,
     TextIndent,
     Transform,
@@ -37,17 +43,19 @@ enum Property {
 }
 
 const PROPERTY_NAMES: Words = Words(
-    "display visibility opacity font-size width height max-width max-height overflow position left top right margin-left text-indent transform scale clip-path clip color background-color background-image background",
+    "display visibility opacity font-size font filter width height max-width max-height overflow position left top right bottom margin-left text-indent transform scale clip-path clip color background-color background-image background",
 );
 
 impl Property {
-    const ALL: [Property; 23] = {
+    const ALL: [Property; PROPERTY_NAMES.count()] = {
         use Property::*;
         [
             Display,
             Visibility,
             Opacity,
             FontSize,
+            Font,
+            Filter,
             Width,
             Height,
             MaxWidth,
@@ -57,6 +65,7 @@ impl Property {
             Left,
             Top,
             Right,
+            Bottom,
             MarginLeft,
             TextIndent,
             Transform,
@@ -105,12 +114,14 @@ impl Style {
     }
 
     pub(crate) fn add(&mut self, body: &str) {
-        for declaration in strip_comments(body).split(';') {
-            if let Some((property, value)) = declaration.split_once(':')
-                && let Some(known) = Property::named(property.trim())
-            {
-                let value = value.to_ascii_lowercase();
-                self.set(known, without_important(&value).to_owned());
+        let stripped = strip_comments(body);
+        for declaration in split_outside(&stripped, |c| c == ';') {
+            if let Some((property, value)) = declaration.split_once(':') {
+                let name = unescape_css(property.trim());
+                if let Some(known) = Property::named(name.trim()) {
+                    let value = unescape_css(value).to_ascii_lowercase();
+                    self.set(known, without_important(&value).to_owned());
+                }
             }
         }
     }
@@ -151,12 +162,14 @@ impl Style {
         value(Display).starts_with("none")
             || matches!(value(Visibility), "hidden" | "collapse")
             || fraction(value(Opacity)).unwrap_or(f32::NAN) <= 0.05
+            || filter_hides(value(Filter))
             || is_tiny_size(value(FontSize))
+            || font_shorthand_hides(value(Font))
             || (tiny(Width) && tiny(Height))
             || (matches!(value(Overflow), "hidden" | "clip")
                 && (tiny(Height) || tiny(Width) || tiny(MaxHeight) || tiny(MaxWidth)))
             || (matches!(value(Position), "absolute" | "fixed")
-                && (far(Left) || far(Top) || far(Right) || far(MarginLeft)))
+                && (far(Left) || far(Top) || far(Right) || far(Bottom) || far(MarginLeft)))
             || length(TextIndent) <= -999.0
             || transform_hides(value(Transform))
             || function_hides("scale", value(Scale))
@@ -280,6 +293,15 @@ fn clip_path_hides(value: &str) -> bool {
     match arguments(name).last().unwrap_or("") {
         "circle" | "ellipse" => (0..tokens.len()).any(|index| size(index) == Some(0.0)),
         "inset" => side(0) + side(2) >= 100.0 || side(1) + side(3) >= 100.0,
+        "rect" => {
+            let (Some(top), Some(right), Some(bottom), Some(left)) =
+                (size(0), size(1), size(2), size(3))
+            else {
+                return false;
+            };
+            top >= bottom || left >= right
+        }
+        "xywh" => size(2).is_some_and(|w| w <= 0.0) || size(3).is_some_and(|h| h <= 0.0),
         "polygon" => {
             let corners = tokens.len() / 2;
             let mut twice_area = 0.0;
@@ -558,9 +580,10 @@ impl Sheet {
 
     fn add_rules(&mut self, css: &str, depth: usize) {
         let mut rest = css;
-        while let Some(open) = rest.find('{') {
+        while let Some(open) = find_unquoted(rest, 0, b'{') {
             let prelude = rest.get(..open).unwrap_or("").trim();
             let Some(close) = matching_brace(rest, open) else {
+                self.incomplete = true;
                 break;
             };
             let body = rest.get(open + 1..close).unwrap_or("");
@@ -661,54 +684,19 @@ fn groups_rules(at_rule: &str) -> bool {
     }
 }
 
-fn matching_brace(text: &str, open: usize) -> Option<usize> {
-    let mut depth = 0usize;
-    for (index, byte) in text.bytes().enumerate().skip(open) {
-        match byte {
-            b'{' => depth += 1,
-            b'}' => {
-                depth = depth.checked_sub(1)?;
-                if depth == 0 {
-                    return Some(index);
-                }
-            }
-            _ => {}
-        }
-    }
-    None
+fn filter_hides(value: &str) -> bool {
+    value.split(')').any(|part| {
+        part.rsplit_once("opacity(")
+            .and_then(|(_, arg)| fraction(arg))
+            .is_some_and(|opacity| opacity <= 0.05)
+    })
 }
 
-fn strip_comments(css: &str) -> String {
-    let mut out = String::with_capacity(css.len());
-    let mut rest = css;
-    while let Some(start) = rest.find("/*") {
-        out.push_str(rest.get(..start).unwrap_or(""));
-        rest = match rest.get(start + 2..).and_then(|after| after.find("*/")) {
-            Some(end) => rest.get(start + 2 + end + 2..).unwrap_or(""),
-            None => "",
-        };
-    }
-    out.push_str(rest);
-    out
-}
-
-fn split_outside(text: &str, split: fn(char) -> bool) -> Vec<&str> {
-    let mut parts = Vec::new();
-    let mut depth = 0usize;
-    let mut start = 0;
-    for (index, c) in text.char_indices() {
-        match c {
-            '(' | '[' => depth += 1,
-            ')' | ']' => depth = depth.saturating_sub(1),
-            c if depth == 0 && split(c) => {
-                parts.push(text.get(start..index).unwrap_or(""));
-                start = index + c.len_utf8();
-            }
-            _ => {}
-        }
-    }
-    parts.push(text.get(start..).unwrap_or(""));
-    parts
+fn font_shorthand_hides(value: &str) -> bool {
+    value.split_whitespace().any(|token| {
+        let size = token.split('/').next().unwrap_or(token);
+        is_tiny_size(size)
+    })
 }
 
 fn is_name_char(c: char) -> bool {

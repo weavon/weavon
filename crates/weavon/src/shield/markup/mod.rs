@@ -1,4 +1,5 @@
 pub(crate) mod css;
+mod css_syntax;
 pub(crate) mod html;
 mod latex;
 pub(crate) mod markdown;

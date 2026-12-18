@@ -23,6 +23,7 @@ pub(crate) struct Rgb {
 
 impl Rgb {
     pub(crate) const WHITE: Rgb = Rgb::new(1.0, 1.0, 1.0);
+    pub(crate) const BLACK: Rgb = Rgb::new(0.0, 0.0, 0.0);
     pub(crate) const TRANSPARENT: Rgb = Rgb::WHITE.with_alpha(0.0);
 
     /// Returns an opaque color. A component outside 0 to 1 is clamped, as a
@@ -154,12 +155,15 @@ pub(crate) fn parse_css(value: &str) -> Option<Rgb> {
     else {
         return named(value);
     };
-    let mut arguments = [None; 4];
-    let parts = inner.split([',', ' ', '/']).filter(|part| !part.is_empty());
+    let mut arguments = [None; 5];
+    let parts = inner
+        .split(|c: char| c == ',' || c == '/' || c.is_whitespace())
+        .filter(|part| !part.is_empty());
     for (slot, part) in arguments.iter_mut().zip(parts) {
         *slot = Some(part);
     }
     let argument = |index: usize| arguments.get(index).copied().flatten();
+    let mut alpha_index = 3;
     let rgb = weavon_ast::match_name! { function,
         "rgb" | "rgba" => {
             let channel = |text: &str| -> Option<f32> {
@@ -175,11 +179,7 @@ pub(crate) fn parse_css(value: &str) -> Option<Rgb> {
             )
         },
         "hsl" | "hsla" => {
-            let hue = argument(0)?
-                .trim_end_matches("deg")
-                .trim()
-                .parse::<f32>()
-                .ok()?;
+            let hue = parse_angle(argument(0)?)?;
             let percent = |text: &str| text.trim().trim_end_matches('%').parse::<f32>().ok();
             hsl(
                 hue,
@@ -187,13 +187,126 @@ pub(crate) fn parse_css(value: &str) -> Option<Rgb> {
                 unit(percent(argument(2)?)? / 100.0),
             )
         },
+        "hwb" => {
+            let hue = parse_angle(argument(0)?)?;
+            let percent = |text: &str| text.trim().trim_end_matches('%').parse::<f32>().ok();
+            hwb(
+                hue,
+                unit(percent(argument(1)?)? / 100.0),
+                unit(percent(argument(2)?)? / 100.0),
+            )
+        },
+        "oklab" => {
+            let l = parse_unit_or_pct(argument(0)?)?;
+            let a = parse_oklab_axis(argument(1)?)?;
+            let b = parse_oklab_axis(argument(2)?)?;
+            oklab(l, a, b)
+        },
+        "oklch" => {
+            let l = parse_unit_or_pct(argument(0)?)?;
+            let c = parse_oklab_axis(argument(1)?)?;
+            let h = parse_angle(argument(2)?)?.to_radians();
+            oklab(l, c * h.cos(), c * h.sin())
+        },
+        "color" => {
+            alpha_index = 4;
+            let space = argument(0)?;
+            let r = parse_unit_or_pct(argument(1)?)?;
+            let g = parse_unit_or_pct(argument(2)?)?;
+            let b = parse_unit_or_pct(argument(3)?)?;
+            match space {
+                "srgb" => Rgb::new(r, g, b),
+                "srgb-linear" => Rgb::new(linear_to_srgb(r), linear_to_srgb(g), linear_to_srgb(b)),
+                "display-p3" => {
+                    let (rl, gl, bl) = (srgb_to_linear(r), srgb_to_linear(g), srgb_to_linear(b));
+                    Rgb::new(
+                        linear_to_srgb(1.224_940_1 * rl - 0.224_940_4 * gl),
+                        linear_to_srgb(-0.042_056_9 * rl + 1.042_057_1 * gl),
+                        linear_to_srgb(-0.019_637_6 * rl - 0.078_636_1 * gl + 1.098_273_6 * bl),
+                    )
+                }
+                _ => return None,
+            }
+        },
         _ => return None,
     };
-    let alpha = argument(3).and_then(|alpha| match alpha.trim().strip_suffix('%') {
+    let alpha = argument(alpha_index).and_then(|alpha| match alpha.trim().strip_suffix('%') {
         Some(percent) => percent.trim().parse::<f32>().ok().map(|p| p / 100.0),
         None => alpha.trim().parse::<f32>().ok(),
     });
     Some(rgb.with_alpha(alpha.unwrap_or(1.0)))
+}
+
+fn parse_angle(text: &str) -> Option<f32> {
+    let text = text.trim();
+    if let Some(v) = text.strip_suffix("deg") {
+        v.trim().parse::<f32>().ok()
+    } else if let Some(v) = text.strip_suffix("grad") {
+        v.trim().parse::<f32>().ok().map(|g| g * 0.9)
+    } else if let Some(v) = text.strip_suffix("rad") {
+        v.trim().parse::<f32>().ok().map(f32::to_degrees)
+    } else if let Some(v) = text.strip_suffix("turn") {
+        v.trim().parse::<f32>().ok().map(|t| t * 360.0)
+    } else {
+        text.parse::<f32>().ok()
+    }
+}
+
+fn parse_unit_or_pct(text: &str) -> Option<f32> {
+    let text = text.trim();
+    match text.strip_suffix('%') {
+        Some(p) => p.trim().parse::<f32>().ok().map(|v| v / 100.0),
+        None => text.parse::<f32>().ok(),
+    }
+}
+
+fn parse_oklab_axis(text: &str) -> Option<f32> {
+    let text = text.trim();
+    match text.strip_suffix('%') {
+        Some(p) => p.trim().parse::<f32>().ok().map(|v| v * 0.004),
+        None => text.parse::<f32>().ok(),
+    }
+}
+
+fn hwb(hue: f32, white: f32, black: f32) -> Rgb {
+    if white + black >= 1.0 {
+        let gray = white / (white + black);
+        return Rgb::new(gray, gray, gray);
+    }
+    let base = hsl(hue, 1.0, 0.5);
+    let scale = 1.0 - white - black;
+    Rgb::new(
+        base.red * scale + white,
+        base.green * scale + white,
+        base.blue * scale + white,
+    )
+}
+
+fn oklab(l: f32, a: f32, b: f32) -> Rgb {
+    let l_ = l + 0.396_337_78 * a + 0.215_803_76 * b;
+    let m_ = l - 0.105_561_35 * a - 0.063_854_17 * b;
+    let s_ = l - 0.089_484_18 * a - 1.291_485_5 * b;
+    let (l3, m3, s3) = (l_ * l_ * l_, m_ * m_ * m_, s_ * s_ * s_);
+    let r = 4.076_741_7 * l3 - 3.307_711_6 * m3 + 0.230_969_94 * s3;
+    let g = -1.268_438 * l3 + 2.609_757_4 * m3 - 0.341_319_38 * s3;
+    let bl = -0.004_196_1 * l3 - 0.703_418_6 * m3 + 1.707_614_7 * s3;
+    Rgb::new(linear_to_srgb(r), linear_to_srgb(g), linear_to_srgb(bl))
+}
+
+fn linear_to_srgb(c: f32) -> f32 {
+    if c <= 0.003_130_8 {
+        12.92 * c
+    } else {
+        1.055 * c.powf(1.0 / 2.4) - 0.055
+    }
+}
+
+fn srgb_to_linear(c: f32) -> f32 {
+    if c <= 0.040_45 {
+        c / 12.92
+    } else {
+        ((c + 0.055) / 1.055).powf(2.4)
+    }
 }
 
 fn hsl(hue: f32, saturation: f32, lightness: f32) -> Rgb {

@@ -125,13 +125,17 @@ impl<'t> Tokens<'t> {
             let end = self.find_from(start, "<");
             return self.text_to(start, end);
         }
-        if rest.starts_with("<!--") {
-            let body = self.body_until(start + 4, "-->");
-            return Step::Token(Token::Comment {
-                start,
-                end: self.at,
-                body,
-            });
+        if let Some(after) = rest.strip_prefix("<!--") {
+            let (end, body) = if after.starts_with('>') {
+                (start + 5, "")
+            } else if after.starts_with("->") {
+                (start + 6, "")
+            } else {
+                let body = self.body_until(start + 4, "-->");
+                (self.at, body)
+            };
+            self.at = end;
+            return Step::Token(Token::Comment { start, end, body });
         }
         if rest.starts_with("<![CDATA[") {
             let raw = self.body_until(start + 9, "]]>");
@@ -142,10 +146,25 @@ impl<'t> Tokens<'t> {
         }
         let second = rest.as_bytes().get(1).copied().unwrap_or(b' ');
         if second == b'!' || second == b'?' {
-            self.at = self
-                .find_from(start, ">")
-                .map_or(text.len(), |close| close + 1);
-            return Step::Skip;
+            let close = self.find_from(start, ">");
+            let end = close.map_or(text.len(), |at| at + 1);
+            self.at = end;
+            let body_end = close.unwrap_or(text.len());
+            let mut body = text.get(start + 2..body_end).unwrap_or("");
+            if second == b'?' {
+                body = body.strip_suffix('?').unwrap_or(body);
+            }
+            let lower_head = body.get(..8).unwrap_or(body).to_ascii_lowercase();
+            let prolog = (second == b'!'
+                && lower_head.starts_with("doctype")
+                && body.as_bytes().get(7).is_none_or(u8::is_ascii_whitespace))
+                || (second == b'?'
+                    && lower_head.starts_with("xml")
+                    && body.as_bytes().get(3).is_none_or(u8::is_ascii_whitespace));
+            if prolog || body.trim().is_empty() {
+                return Step::Skip;
+            }
+            return Step::Token(Token::Comment { start, end, body });
         }
         if second == b'/' && rest.as_bytes().get(2).is_some_and(u8::is_ascii_alphabetic) {
             let close = self.find_from(start, ">").unwrap_or(text.len());
@@ -469,7 +488,7 @@ impl Walker<'_, '_, '_> {
             || tag
                 .attribute("aria-hidden")
                 .is_some_and(|value| decode_entities(value).trim().eq_ignore_ascii_case("true"))
-            || matches!(tag.name.as_str(), "template" | "noscript");
+            || matches!(tag.name.as_str(), "template" | "noscript" | "desc");
         if style.hides() || hidden_by_color || hidden_by_markup {
             self.flush();
             self.hidden = Some(Hidden {
