@@ -80,6 +80,11 @@ impl ToolError {
         }
     }
 
+    pub(super) fn untrusted(mut self) -> Self {
+        self.untrusted = true;
+        self
+    }
+
     pub(super) fn option(message: impl Into<String>) -> Self {
         Self::new("E_OPTION", message)
     }
@@ -168,7 +173,7 @@ const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "inspect",
-        params: &[INPUT, PATH, FROM],
+        params: &[INPUT, PATH, FROM, text("address")],
         schema: "weavon.mcp.inspect",
         effect: Effect::ReadOnly,
         open_world: false,
@@ -191,6 +196,8 @@ const TOOLS: &[Tool] = &[
             text("output"),
             boolean("in_place"),
             text("expect_sha256"),
+            text("analysis_id"),
+            text("address"),
             boolean("replace_all"),
             boolean("dry_run"),
         ],
@@ -201,7 +208,7 @@ const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "check",
-        params: &[INPUT, PATH, FROM],
+        params: &[INPUT, PATH, FROM, text("checks")],
         schema: "weavon.mcp.check",
         effect: Effect::ReadOnly,
         open_world: false,
@@ -341,7 +348,10 @@ impl Tool {
         let properties: Vec<String> = self
             .params
             .iter()
-            .map(|param| format!(r#""{}":{{"type":"{}"}}"#, param.name, param.kind.name()))
+            .map(|param| match param.name {
+                "checks" => r#""checks":{"type":"string","enum":["lint","injection","all"],"default":"all"}"#.to_owned(),
+                _ => format!(r#""{}":{{"type":"{}"}}"#, param.name, param.kind.name()),
+            })
             .collect();
         let required: Vec<String> = self
             .params
@@ -592,12 +602,14 @@ fn structured(schema: &str, untrusted: bool, members: &[Part<'_>], is_error: boo
     } else {
         r#","isError":false}"#
     };
-    let size = CONTENT.len() + escaped + STRUCTURED.len() + len + end.len();
+    let meta = meta(untrusted);
+    let size = meta.len() + CONTENT.len() + escaped + STRUCTURED.len() + len + end.len();
     let mut out = String::with_capacity(size);
     out.push_str(CONTENT);
     root().for_each(|part| part.write_escaped(&mut out));
     out.push_str(STRUCTURED);
     root().for_each(|part| part.write(&mut out));
+    out.push_str(meta);
     out.push_str(end);
     debug_assert_eq!(out.len(), size);
     out
@@ -751,6 +763,20 @@ mod tests {
         let reply = session(&server, "2025-06-18", &[list_request()]).remove(0);
         for tool in reply["result"]["tools"].as_array().unwrap() {
             assert_eq!(tool["outputSchema"], json!({"type": "object"}), "{tool}");
+            let fields = &tool["inputSchema"]["properties"];
+            match tool["name"].as_str().unwrap() {
+                "check" => assert_eq!(
+                    fields["checks"],
+                    json!({"type":"string","enum":["lint","injection","all"],"default":"all"})
+                ),
+                "inspect" => assert_eq!(fields["address"]["type"], "string"),
+                "edit" => {
+                    for key in ["address", "analysis_id", "expect_sha256"] {
+                        assert_eq!(fields[key]["type"], "string");
+                    }
+                }
+                _ => {}
+            }
         }
         let reply = session(&server, "2024-11-05", &[list_request()]).remove(0);
         for tool in reply["result"]["tools"].as_array().unwrap() {
@@ -844,6 +870,7 @@ mod tests {
             assert_eq!(result["isError"], false, "{name} {args}: {result}");
             let root = &result["structuredContent"];
             assert_eq!(root["untrusted"], true, "{name}");
+            assert_eq!(result["_meta"]["untrusted"], true, "{name}");
             let schema = match *name {
                 "lint" => "weavon.diagnostics".to_owned(),
                 name => format!("weavon.mcp.{name}"),
