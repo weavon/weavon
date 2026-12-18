@@ -390,6 +390,20 @@ class ContainerTest(unittest.TestCase):
             self.assertTrue((ROOT / needed).exists(), needed)
             self.assertNotIn(needed, patterns)
 
+    def test_image_waits_for_each_musl_archive_and_checksum(self):
+        steps = self.workflow["jobs"]["image"]["steps"]
+        wait = next(step["run"] for step in steps if step.get("name") == "Wait for the Linux release archives")
+        assets = [f"weavon-{TAG}-{target}.tar.gz{suffix}"
+                  for target in release_targets() if target.endswith("-musl")
+                  for suffix in ("", ".sha256")]
+        stub = 'gh() { echo "$ASSETS"; }\nsleep() { exit 42; }\n'
+        for missing in [*assets, None]:
+            with self.subTest(missing=missing):
+                names = "\n".join(name for name in assets if name != missing)
+                result = subprocess.run(["bash", "-c", stub + wait], capture_output=True, text=True,
+                                        env=dict(os.environ, TAG=TAG, ASSETS=names, GITHUB_REPOSITORY="weavon/weavon"))
+                self.assertEqual(result.returncode, 42 if missing else 0, result.stdout + result.stderr)
+
     def test_workflow(self):
         triggers = workflow_triggers(self.workflow)
         self.assertEqual(triggers["push"], {"tags": ["v*"]})

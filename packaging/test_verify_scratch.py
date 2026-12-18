@@ -5,8 +5,10 @@ import io
 import os
 import shutil
 import struct
+import subprocess
 import tempfile
 import textwrap
+import tomllib
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -95,6 +97,49 @@ def run(*args: str) -> tuple[int, str]:
 
 
 class DockerfileTest(unittest.TestCase):
+    def test_source_stage_builds_and_stages_both_musl_targets(self):
+        steps = V.instructions((V.ROOT / "Dockerfile").read_text(encoding="utf-8"))
+        start = next(i for i, step in enumerate(steps) if step.keyword == "FROM" and step.value.endswith(" AS binary-source"))
+        end = next(i for i in range(start + 1, len(steps)) if steps[i].keyword == "FROM")
+        stage = steps[start:end]
+        self.assertEqual([s.keyword for s in stage], ["FROM", "ARG", "RUN", "WORKDIR", "COPY", "RUN"])
+        self.assertEqual(stage[0].value, "rust:${RUST_VERSION}-bookworm AS binary-source")
+        self.assertEqual(stage[1].value, "TARGETARCH")
+        self.assertIn("musl-tools", stage[2].value)
+        subprocess.run(["sh", "-n", "-c", stage[2].value], check=True)
+        self.assertEqual(stage[3].value, "/src")
+        self.assertEqual(stage[4].value, ". .")
+        self.assertEqual(steps[end].value, "binary-${WEAVON_SOURCE} AS binary")
+        stub = """
+            rustup() { test "$*" = "target add $EXPECTED"; }
+            cargo() {
+                test "$TARGET_CC" = musl-gcc
+                printf '%s\\n' "$@" > args
+                mkdir -p "target/$EXPECTED/dist-lib"
+                touch "target/$EXPECTED/dist-lib/weavon"
+            }
+        """
+        for arch, cpu in (("amd64", "x86_64"), ("arm64", "aarch64")):
+            with self.subTest(arch=arch), tempfile.TemporaryDirectory() as work:
+                target = f"{cpu}-unknown-linux-musl"
+                root = Path(work)
+                for name in ("LICENSE-MIT", "LICENSE-APACHE", "THIRD_PARTY_NOTICES.md", "third_party/licences"):
+                    (root / name).parent.mkdir(exist_ok=True)
+                    (root / name).symlink_to(V.ROOT / name)
+                subprocess.run(["sh", "-c", stub + stage[-1].value.replace("/out/", "./out/")], cwd=root,
+                               env=dict(os.environ, TARGETARCH=arch, EXPECTED=target), check=True)
+                args = (root / "args").read_text().splitlines()
+                self.assertEqual(args[:10], ["build", "--locked", "--profile", "dist-lib", "--target", target,
+                                             "-p", "weavon-cli", "--bin", "weavon"])
+                self.assertEqual(args[10::2], ["--config", "--config"])
+                config = tomllib.loads("\n".join(args[11::2]))["target"][target]
+                self.assertEqual(config["linker"], "musl-gcc")
+                self.assertIn("link-arg=-Wl,--no-dynamic-linker", config["rustflags"])
+                self.assertTrue((root / "out/bin/pandoc").samefile(root / "out/bin/weavon"))
+                self.assertTrue((root / "out/doc/licences").is_dir())
+                self.assertTrue((root / "out/data").is_dir())
+                self.assertEqual((root / "out/tmp").stat().st_mode & 0o7777, 0o1777)
+
     def test_a_scratch_image_with_only_weavon_certs_and_a_user_passes(self):
         self.assertEqual(V.dockerfile_problems(SCRATCH), [])
 
