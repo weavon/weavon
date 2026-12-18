@@ -13,6 +13,7 @@
 
 use std::collections::HashSet;
 use std::fmt::Write;
+use weavon_core::shared::IntoText;
 
 use weavon_ast::callout::{Callout, CalloutKind};
 use weavon_ast::diff::{DELETION_CLASS, INSERTION_CLASS};
@@ -421,7 +422,7 @@ impl Renderer<'_> {
         let title = callout
             .title
             .clone()
-            .unwrap_or_else(|| callout.kind.title().into());
+            .unwrap_or_else(|| callout.kind.title().into_text());
         let title_run = title_flow.run.strong();
         self.tracked(&mut cell, |_, cell| {
             title_run.text(cell, &title);

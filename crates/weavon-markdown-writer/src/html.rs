@@ -4,6 +4,7 @@
 
 use weavon_ast::{Attr, Block, Inline, Text};
 use weavon_core::shared::named_entity;
+use weavon_core::shared::text_from;
 use weavon_core::{Context, Extension, Result, WrapOption};
 use weavon_layout::{Doc, literal, space};
 
@@ -387,7 +388,7 @@ fn decode_reference(rest: &str) -> Option<(Text, usize)> {
         let semicolon = usize::from(digits[end..].starts_with(';'));
         let mut buf = [0u8; 4];
         return Some((
-            Text::new(c.encode_utf8(&mut buf)),
+            text_from(c.encode_utf8(&mut buf)),
             digits_start + end + semicolon,
         ));
     }
@@ -406,9 +407,9 @@ fn decode_reference(rest: &str) -> Option<(Text, usize)> {
     let name = &rest[..end];
     if rest[end..].starts_with(';') {
         let text = named_entity(&rest[..=end])?;
-        return Some((Text::new(text), end + 1));
+        return Some((text_from(text), end + 1));
     }
-    named_entity(name).map(|text| (Text::new(text), end))
+    named_entity(name).map(|text| (text_from(text), end))
 }
 
 #[cfg(test)]

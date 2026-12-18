@@ -2,6 +2,7 @@
 
 use super::rows::{PlannedRow, RowPlan, RowResult, handle_missing_placeholders};
 use super::*;
+use weavon::shared::IntoText;
 
 /// Shared immutable inputs passed to worker threads.
 pub(super) struct RenderShared<'a> {
@@ -182,8 +183,8 @@ fn render_and_write_row(
     let mut doc = match reader {
         Reader::Text(text_reader) => {
             let sources = Sources(vec![Source {
-                name: shared.template_name.into(),
-                text: rendered_source.as_str().into(),
+                name: shared.template_name.into_text(),
+                text: rendered_source.as_str().into_text(),
             }]);
             *ctx.source_map_mut() = SourceMap::from_sources(&sources);
             text_reader.read(&sources, &reader_options, &mut ctx)?
@@ -302,7 +303,7 @@ fn apply_field_metadata_and_variable(
         }
         MergeValue::String(s) | MergeValue::Number(s) if !s.is_empty() => {
             doc.meta
-                .insert(key, MetaValue::MetaString(s.as_str().into()));
+                .insert(key, MetaValue::MetaString(s.as_str().into_text()));
             variables.insert(key, Val::text(s.as_str()));
         }
         _ => {}
@@ -451,7 +452,7 @@ fn write_pdf_document(
     let mut variables = std::collections::BTreeMap::new();
     for (name, value) in &opts.variables.0 {
         if let Val::Simple(text) = value {
-            variables.insert(name.as_str().into(), text.render(None).into());
+            variables.insert(name.as_str().into_text(), text.render(None).into_text());
         }
     }
     weavon_pdf::make_pdf(

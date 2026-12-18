@@ -2,6 +2,7 @@
 
 #![forbid(unsafe_code)]
 
+use weavon::shared::IntoText;
 mod docx;
 mod markup;
 mod verify;
@@ -465,7 +466,7 @@ fn load_images(doc: &mut Pandoc, input: &str, context: &mut Context) {
         if let Some(path) = url.strip_prefix("./")
             && context.media.get(path).is_some()
         {
-            *url = path.into();
+            *url = path.into_text();
             return;
         }
         if crate::convert::is_http_url(url) {
@@ -489,13 +490,13 @@ fn load_images(doc: &mut Pandoc, input: &str, context: &mut Context) {
                 index += 1;
                 let name = format!("media/redacted-{index}.{ext}");
                 if context.media.get(&name).is_none() {
-                    break name.into();
+                    break name.into_text();
                 }
             };
             context.media.insert(
                 key.clone(),
                 MediaItem {
-                    mime_type: mime.into(),
+                    mime_type: mime.into_text(),
                     contents,
                 },
             );
@@ -557,7 +558,7 @@ fn embed_images(doc: &mut Pandoc, context: &Context) {
                 item.mime_type,
                 base64_encode(&item.contents)
             )
-            .into();
+            .into_text();
         }
     });
 }

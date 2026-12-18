@@ -2,6 +2,7 @@
 
 use super::links::next_unique_heading_id;
 use super::*;
+use weavon::shared::IntoText;
 
 pub(super) fn load_cached_template(
     custom_path: Option<&str>,
@@ -85,7 +86,7 @@ fn section_numbers(
     max_depth: usize,
 ) -> Result<HashMap<weavon::ast::Text, weavon::ast::Text>> {
     let sections = weavon::shared::sections::make_sections(blocks.to_vec(), true, None, max_depth)?;
-    let mut entries = weavon::shared::toc::toc_entries(&sections, &|id| id.into(), max_depth)?;
+    let mut entries = weavon::shared::toc::toc_entries(&sections, &|id| id.into_text(), max_depth)?;
     let mut numbers = HashMap::new();
     while let Some(entry) = entries.pop() {
         if let Some(number) = entry.number.filter(|number| !number.is_empty()) {
@@ -139,7 +140,7 @@ pub(super) fn render_html_book(
             let (level, attr, inlines) = &mut **h;
             let text = stringify(inlines).into_string();
             let (_, id) = next_unique_heading_id(&attr.id, &text, &mut used_ids);
-            attr.id = id.as_str().into();
+            attr.id = id.as_str().into_text();
             if *level <= 3 {
                 toc_entries.push((*level, id, text));
             }
@@ -174,13 +175,13 @@ pub(super) fn render_html_book(
     let mut book_blocks = Vec::with_capacity(doc.blocks.len() + chapter_slices.len() * 2);
     for (idx, slice) in chapter_slices.iter().enumerate() {
         book_blocks.push(Block::RawBlock(Box::new((
-            weavon::ast::Format("html".into()),
-            format!("<section class=\"chapter\" id=\"chapter-{}\">", idx + 1).into(),
+            weavon::ast::Format("html".into_text()),
+            format!("<section class=\"chapter\" id=\"chapter-{}\">", idx + 1).into_text(),
         ))));
         book_blocks.extend(slice.iter().cloned());
         book_blocks.push(Block::RawBlock(Box::new((
-            weavon::ast::Format("html".into()),
-            "</section>".into(),
+            weavon::ast::Format("html".into_text()),
+            "</section>".into_text(),
         ))));
     }
     let assembled_book = Pandoc {
@@ -539,7 +540,7 @@ pub(super) fn text_words(text: &str) -> Vec<Inline> {
         if !out.is_empty() {
             out.push(Inline::Space);
         }
-        out.push(Inline::Str(word.into()));
+        out.push(Inline::Str(word.into_text()));
     }
     out
 }

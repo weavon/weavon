@@ -1,5 +1,6 @@
 //! Main DOCX-to-Pandoc AST conversion pipeline.
 
+use weavon_core::shared::{IntoText, text_from};
 mod blocks;
 mod body_stream;
 mod document;
@@ -81,7 +82,7 @@ pub(crate) fn read_docx(
                 bytes.len(),
                 context.limits.max_input_size
             )
-            .into(),
+            .into_text(),
         ));
     }
 
@@ -108,7 +109,7 @@ pub(crate) fn read_docx(
     let main_bytes = archive
         .read(&main_part)
         .map_err(map_read_error)?
-        .ok_or_else(|| Error::Some(DOC_ERROR.into()))?;
+        .ok_or_else(|| Error::Some(DOC_ERROR.into_text()))?;
 
     let native_features = native || options.native_features;
     // Accept and reject modes must regenerate revision-bearing documents.
@@ -177,7 +178,7 @@ pub(crate) fn read_docx(
         ..
     } = stream;
     if !found_body {
-        return Err(Error::Some(DOC_ERROR.into()));
+        return Err(Error::Some(DOC_ERROR.into_text()));
     }
     drop(doc_rels);
     let mut provenance = collect.then(Vec::new);
@@ -282,7 +283,7 @@ fn strip_caption_separator(inlines: &mut Vec<Inline>) {
             inlines.remove(start);
         }
     } else {
-        *text = rest.into();
+        *text = rest.into_text();
     }
 }
 
@@ -660,7 +661,7 @@ impl<'a, 'b> Converter<'a, 'b> {
                     "DOCX nesting exceeded limit of {} levels",
                     self.context.limits.max_nesting_depth
                 )
-                .into(),
+                .into_text(),
             ));
         }
         if self.in_expanded_note_or_comment() {
@@ -770,7 +771,7 @@ impl<'a, 'b> Converter<'a, 'b> {
             && let Some((nid, ilvl)) = self.numbering.by_style_id(sid)
         {
             props.num_pr = Some(crate::styles::NumPr {
-                num_id: Text::from(nid),
+                num_id: text_from(nid),
                 ilvl,
             });
         }

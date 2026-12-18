@@ -6,6 +6,7 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+use weavon::shared::IntoText;
 
 use weavon::{Error, Result};
 
@@ -136,7 +137,7 @@ fn git_text(dir: &Path, args: &[&str], optional: bool) -> Result<Option<String>>
         return Ok(None);
     }
     Err(Error::App(
-        String::from_utf8_lossy(&stderr).trim_end().into(),
+        String::from_utf8_lossy(&stderr).trim_end().into_text(),
     ))
 }
 

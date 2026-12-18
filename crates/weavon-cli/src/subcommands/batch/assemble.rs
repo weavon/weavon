@@ -1,6 +1,7 @@
 //! The assembly of the chapters of a book into one document.
 
 use super::*;
+use weavon::shared::IntoText;
 
 pub(super) fn book_context_with_user_data(
     project_dir: &str,
@@ -29,9 +30,9 @@ pub(super) fn book_context_with_user_data(
     }
     ctx.limits.max_nesting_depth = crate::CLI_MAX_NESTING_DEPTH;
     if allow_user_data {
-        ctx.state.user_data_dir = Some(user_data_dir.into());
+        ctx.state.user_data_dir = Some(user_data_dir.into_text());
     }
-    ctx.state.resource_path = vec![project_dir.into(), ".".into()];
+    ctx.state.resource_path = vec![project_dir.into_text(), ".".into_text()];
     ctx
 }
 
@@ -145,8 +146,8 @@ pub(super) fn assemble_book(
                     Reader::Text(r) => {
                         let text = crate::convert::decode(chapter_path, &bytes, ctx)?;
                         let sources = Sources(vec![Source {
-                            name: chapter_path.as_str().into(),
-                            text: text.into(),
+                            name: chapter_path.as_str().into_text(),
+                            text: text.into_text(),
                         }]);
                         r.read(&sources, &reader_opts, ctx)?
                     }
@@ -269,7 +270,7 @@ fn image_chapter(config: &ResolvedConfig, chapter_path: &str) -> Option<Pandoc> 
     image.then(|| Pandoc {
         blocks: vec![Block::Para(vec![Inline::image(
             weavon::ast::Attr::default(),
-            vec![Inline::Str(stem.into())],
+            vec![Inline::Str(stem.into_text())],
             weavon::ast::Target::new(name, ""),
         )])],
         ..Pandoc::default()
@@ -328,22 +329,23 @@ fn apply_project_metadata(doc: &mut Pandoc, config: &ResolvedConfig) {
     }
     for (k, v) in &config.metadata {
         doc.meta
-            .insert(k.as_str(), MetaValue::MetaString(v.as_str().into()));
+            .insert(k.as_str(), MetaValue::MetaString(v.as_str().into_text()));
     }
     if !config.bibliography.is_empty() {
         let items = config
             .bibliography
             .iter()
-            .map(|b| MetaValue::MetaString(b.as_str().into()))
+            .map(|b| MetaValue::MetaString(b.as_str().into_text()))
             .collect();
         doc.meta.insert("bibliography", MetaValue::MetaList(items));
     }
     if let Some(csl) = &config.csl {
         doc.meta
-            .insert("csl", MetaValue::MetaString(csl.as_str().into()));
+            .insert("csl", MetaValue::MetaString(csl.as_str().into_text()));
     }
     if doc.meta.get("lang").is_none() {
-        doc.meta.insert("lang", MetaValue::MetaString("en".into()));
+        doc.meta
+            .insert("lang", MetaValue::MetaString("en".into_text()));
     }
 }
 
@@ -381,7 +383,11 @@ fn run_cached_citeproc(
             cache
                 .get_or_parse_keyed_with_context(path, &settings, ctx, |bytes, ctx| {
                     let decoded = crate::node::decode_text(bytes).map_err(|error| {
-                        Error::Parse(error.report(Entrance::MetadataFile { name: path }).into())
+                        Error::Parse(
+                            error
+                                .report(Entrance::MetadataFile { name: path })
+                                .into_text(),
+                        )
                     })?;
                     crate::convert::yaml_references(&decoded, path, &md_opts, ctx)
                 })

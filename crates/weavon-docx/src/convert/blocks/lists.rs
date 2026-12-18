@@ -1,4 +1,5 @@
 use super::*;
+use weavon_core::shared::{IntoText, text_from};
 
 impl<'a, 'b> Converter<'a, 'b> {
     #[inline]
@@ -25,7 +26,7 @@ impl<'a, 'b> Converter<'a, 'b> {
         let max_depth = self.context.limits.max_nesting_depth;
         if list_depth >= max_depth {
             return Err(Error::Parse(
-                format!("DOCX list nesting exceeded limit of {max_depth} levels").into(),
+                format!("DOCX list nesting exceeded limit of {max_depth} levels").into_text(),
             ));
         }
         let ListRoot {
@@ -90,7 +91,7 @@ impl<'a, 'b> Converter<'a, 'b> {
                     item_count += 1;
                     idx += 1;
                 } else {
-                    let nested_num_id = Text::from(num_id);
+                    let nested_num_id = text_from(num_id);
                     let nested_root = ListRoot {
                         num_id: &nested_num_id,
                         ilvl,
@@ -147,7 +148,7 @@ impl<'a, 'b> Converter<'a, 'b> {
                     counters
                         .entry(root_ilvl)
                         .or_default()
-                        .insert(Text::from(abstract_id), effective_start + item_count - 1);
+                        .insert(text_from(abstract_id), effective_start + item_count - 1);
                 }
                 Block::ordered_list(
                     ListAttributes {
@@ -168,7 +169,7 @@ impl<'a, 'b> Converter<'a, 'b> {
             checkbox: Some(box_sym),
         } = kind
         {
-            let mut prefixed = vec![Inline::Str(box_sym.into()), Inline::Space];
+            let mut prefixed = vec![Inline::Str(box_sym.into_text()), Inline::Space];
             prefixed.extend(inlines);
             inlines = prefixed;
         }
@@ -206,12 +207,12 @@ impl<'a, 'b> Converter<'a, 'b> {
         };
         if self.keep_styles() {
             let name = primary_style_name(&p.style_names).unwrap_or("Source Code");
-            let name_text: Text = name.into();
+            let name_text: Text = name.into_text();
             let rule = p.rule;
             let code = take_source_code_text(items, idx);
             let extra = take_extra(items, idx);
             last.push(Block::div(
-                Attr::new("", vec![], vec![("custom-style".into(), name_text)]),
+                Attr::new("", vec![], vec![("custom-style".into_text(), name_text)]),
                 vec![Block::code_block(Attr::default(), code)],
             ));
             if rule {
@@ -330,7 +331,7 @@ impl<'a, 'b> Converter<'a, 'b> {
             && !is_compact_style_name(&sn)
         {
             last.push(Block::div(
-                Attr::new("", vec![], vec![("custom-style".into(), sn)]),
+                Attr::new("", vec![], vec![("custom-style".into_text(), sn)]),
                 vec![bq],
             ));
         } else {

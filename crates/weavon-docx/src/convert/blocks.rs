@@ -1,4 +1,5 @@
 use std::ops::Range;
+use weavon_core::shared::{IntoText, text_from};
 
 use weavon_ast::{Attr, Block, Caption, Inline, ListAttributes, Text};
 use weavon_core::shared::stringify;
@@ -191,8 +192,8 @@ impl<'a, 'b> Converter<'a, 'b> {
                 blocks.push(Block::div(
                     Attr::new(
                         "",
-                        vec!["__docx_meta".into()],
-                        vec![("key".into(), meta_key.into())],
+                        vec!["__docx_meta".into_text()],
+                        vec![("key".into_text(), meta_key.into_text())],
                     ),
                     vec![Block::Para(take_inlines(merged, idx))],
                 ));
@@ -208,7 +209,7 @@ impl<'a, 'b> Converter<'a, 'b> {
             }
 
             if allow_lists && let Some((num_id, ilvl, resolved)) = self.para_list_info(p) {
-                let num_id = Text::from(num_id);
+                let num_id = text_from(num_id);
                 let root = ListRoot {
                     num_id: &num_id,
                     ilvl,
@@ -284,11 +285,11 @@ impl<'a, 'b> Converter<'a, 'b> {
         };
         if self.keep_styles() {
             let name = primary_style_name(&p.style_names).unwrap_or("Source Code");
-            let name_text: Text = name.into();
+            let name_text: Text = name.into_text();
             let rule = p.rule;
             let code = take_source_code_text(merged, idx);
             blocks.push(Block::div(
-                Attr::new("", vec![], vec![("custom-style".into(), name_text)]),
+                Attr::new("", vec![], vec![("custom-style".into_text(), name_text)]),
                 vec![Block::code_block(Attr::default(), code)],
             ));
             if rule {
@@ -376,7 +377,7 @@ impl<'a, 'b> Converter<'a, 'b> {
         }
         let attributes = if self.shadow.is_some() && custom_class.is_some() {
             primary_style_name(&p.style_names)
-                .map(|name| ("custom-style".into(), name.into()))
+                .map(|name| ("custom-style".into_text(), name.into_text()))
                 .into_iter()
                 .collect()
         } else {
@@ -478,7 +479,7 @@ impl<'a, 'b> Converter<'a, 'b> {
             && !is_compact_style_name(&sn)
         {
             blocks.push(Block::div(
-                Attr::new("", vec![], vec![("custom-style".into(), sn)]),
+                Attr::new("", vec![], vec![("custom-style".into_text(), sn)]),
                 vec![bq],
             ));
         } else {
@@ -522,7 +523,7 @@ impl<'a, 'b> Converter<'a, 'b> {
             has_definition = true;
         } else if let Some(sn) = custom_style {
             blocks.push(Block::div(
-                Attr::new("", vec![], vec![("custom-style".into(), sn)]),
+                Attr::new("", vec![], vec![("custom-style".into_text(), sn)]),
                 vec![para],
             ));
         } else {
@@ -617,7 +618,7 @@ pub(super) fn is_caption_style(names: &StyleNames) -> bool {
 /// the style name with `-` for each space.
 fn definition_class(names: &StyleNames) -> Option<Text> {
     if names.is_def_term() || names.is_def_body() {
-        primary_style_name(names).map(|name| name.replace(' ', "-").into())
+        primary_style_name(names).map(|name| name.replace(' ', "-").into_text())
     } else {
         None
     }

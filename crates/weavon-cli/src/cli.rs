@@ -1,5 +1,6 @@
 //! The application of the command-line options to the settings.
 
+use weavon::shared::IntoText;
 #[cfg(test)]
 mod tests;
 
@@ -192,7 +193,7 @@ pub fn metadata_value(value: Option<&str>) -> MetaValue {
         Some(text) => match text.to_ascii_lowercase().as_str() {
             "true" => MetaValue::MetaBool(true),
             "false" => MetaValue::MetaBool(false),
-            _ => MetaValue::MetaString(text.into()),
+            _ => MetaValue::MetaString(text.into_text()),
         },
     }
 }
@@ -202,7 +203,7 @@ pub fn metadata_value(value: Option<&str>) -> MetaValue {
 fn default_math_url(method: &str) -> weavon::ast::Text {
     HtmlMathMethod::default_url(method)
         .unwrap_or_default()
-        .into()
+        .into_text()
 }
 
 /// The native names of [`HtmlMathMethod::MathSvg`] in `--math-method` and in
@@ -218,7 +219,7 @@ pub fn math_method(text: &str) -> Result<HtmlMathMethod> {
 /// Parses `--math-method`, accepting `mathsvg` and `svg` in native mode.
 pub(crate) fn math_method_with_mode(text: &str, native: bool) -> Result<HtmlMathMethod> {
     let (name, url) = match text.split_once(':') {
-        Some((name, url)) => (name, url.into()),
+        Some((name, url)) => (name, url.into_text()),
         None => (text, default_math_url(text)),
     };
     Ok(match name {
@@ -603,7 +604,7 @@ fn pdf_engine(arg: &str, native: bool) -> Result<String> {
                         "Argument of --pdf-engine must be one of\n\t{}\n{rest}",
                         weavon_pdf::EMBEDDED_ENGINE
                     )
-                    .into(),
+                    .into_text(),
                 )
             } else {
                 err
@@ -741,7 +742,7 @@ fn apply_citation_abbreviations(s: &mut Settings, arg: &str) {
     s.citation_abbreviations_options.push(arg.to_owned());
     s.metadata.push((
         "citation-abbreviations".to_owned(),
-        MetaValue::MetaString(arg.into()),
+        MetaValue::MetaString(arg.into_text()),
     ));
 }
 

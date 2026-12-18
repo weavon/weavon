@@ -6,6 +6,7 @@
 
 use std::collections::HashSet;
 use std::ops::ControlFlow;
+use weavon::shared::IntoText;
 
 use weavon::ast::json::{JsonKind, JsonTape, JsonValue};
 use weavon::{Context, Error, Result};
@@ -590,8 +591,12 @@ fn load_yaml(bytes: &[u8], path: &str) -> Result<MergeDataset> {
         max_depth: MAX_VALUE_DEPTH,
         alias_budget: 100_000,
     };
-    let root = weavon_yaml::parse(text, limits)
-        .map_err(|err| Error::Parse(err.report(Entrance::MetadataFile { name: path }).into()))?;
+    let root = weavon_yaml::parse(text, limits).map_err(|err| {
+        Error::Parse(
+            err.report(Entrance::MetadataFile { name: path })
+                .into_text(),
+        )
+    })?;
     let mut node_budget = MAX_MERGE_CELLS;
 
     match root.resolve() {

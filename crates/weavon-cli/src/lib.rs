@@ -11,6 +11,7 @@
 //! `weavon.yaml`, "did you mean?" hints and the subcommands of
 //! [`subcommands`].
 
+use weavon::shared::IntoText;
 pub mod cli;
 mod cold_text;
 pub mod convert;
@@ -52,13 +53,13 @@ pub const CLI_MAX_NESTING_DEPTH: usize = 16_384;
 #[cold]
 #[inline(never)]
 pub(crate) fn opt_err(msg: &str) -> Error {
-    Error::Option(msg.into())
+    Error::Option(msg.into_text())
 }
 
 #[cold]
 #[inline(never)]
 pub(crate) fn opt_err_fmt(args: std::fmt::Arguments<'_>) -> Error {
-    Error::Option(std::fmt::format(args).into())
+    Error::Option(std::fmt::format(args).into_text())
 }
 
 pub(crate) use weavon::error::{app_err, app_err_fmt};
@@ -66,43 +67,43 @@ pub(crate) use weavon::error::{app_err, app_err_fmt};
 #[cold]
 #[inline(never)]
 pub(crate) fn parse_err_fmt(args: std::fmt::Arguments<'_>) -> Error {
-    Error::Parse(std::fmt::format(args).into())
+    Error::Parse(std::fmt::format(args).into_text())
 }
 
 #[cold]
 #[inline(never)]
 pub(crate) fn io_err(msg: &str) -> Error {
-    Error::Io(msg.into())
+    Error::Io(msg.into_text())
 }
 
 #[cold]
 #[inline(never)]
 pub(crate) fn io_err_fmt(args: std::fmt::Arguments<'_>) -> Error {
-    Error::Io(std::fmt::format(args).into())
+    Error::Io(std::fmt::format(args).into_text())
 }
 
 #[cold]
 #[inline(never)]
 pub(crate) fn pdf_err_fmt(args: std::fmt::Arguments<'_>) -> Error {
-    Error::Pdf(std::fmt::format(args).into())
+    Error::Pdf(std::fmt::format(args).into_text())
 }
 
 #[cold]
 #[inline(never)]
 pub(crate) fn unknown_writer_err(name: &str) -> Error {
-    Error::UnknownWriter(name.into())
+    Error::UnknownWriter(name.into_text())
 }
 
 #[cold]
 #[inline(never)]
 pub(crate) fn unknown_reader_err(name: &str) -> Error {
-    Error::UnknownReader(name.into())
+    Error::UnknownReader(name.into_text())
 }
 
 #[cold]
 #[inline(never)]
 pub(crate) fn data_file_err(name: &str) -> Error {
-    Error::CouldNotFindDataFile(name.into())
+    Error::CouldNotFindDataFile(name.into_text())
 }
 
 /// Fast path for `weavon --version` / `weavon -v` (and `pandoc --version` /
@@ -207,7 +208,7 @@ pub fn main_with_args(mut args: Vec<String>) -> i32 {
                 } else {
                     memory::child_isolation().and_then(|isolation| {
                         weavon_server::run_cgi_with_isolation(&isolation)
-                            .map_err(|error| Error::App(error.to_string().into()))
+                            .map_err(|error| Error::App(error.to_string().into_text()))
                     })
                 };
                 return server_result(result);
@@ -634,7 +635,7 @@ fn check_parsed(parsed: &opts::Parsed, mode: CompatMode) -> Result<()> {
         "Try pandoc --help for more information."
     };
     Err(Error::Option(
-        weavon_data::concat2(&message, help_hint).into(),
+        weavon_data::concat2(&message, help_hint).into_text(),
     ))
 }
 
@@ -672,7 +673,7 @@ fn check_mistyped_subcommand(positional: &[String]) -> Result<()> {
                 near,
                 "'?",
             )
-            .into(),
+            .into_text(),
         ));
     }
     Ok(())
@@ -963,7 +964,7 @@ pub fn write_stdout(bytes: &[u8]) -> Result<()> {
     match stdout.write_all(bytes).and_then(|()| stdout.flush()) {
         Ok(()) => Ok(()),
         Err(error) if error.kind() == std::io::ErrorKind::BrokenPipe => Ok(()),
-        Err(error) => Err(Error::Io(format!("<stdout>: {error}").into())),
+        Err(error) => Err(Error::Io(format!("<stdout>: {error}").into_text())),
     }
 }
 

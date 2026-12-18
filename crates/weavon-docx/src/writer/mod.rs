@@ -1,3 +1,4 @@
+use weavon_core::shared::IntoText;
 mod blocks;
 mod collab;
 mod inlines;
@@ -15,13 +16,13 @@ mod xml;
 #[cold]
 #[inline(never)]
 pub(crate) fn parse_err(msg: &str) -> weavon_core::Error {
-    weavon_core::Error::Parse(msg.into())
+    weavon_core::Error::Parse(msg.into_text())
 }
 
 #[cold]
 #[inline(never)]
 pub(crate) fn parse_err_fmt(args: std::fmt::Arguments<'_>) -> weavon_core::Error {
-    weavon_core::Error::Parse(args.to_string().into())
+    weavon_core::Error::Parse(args.to_string().into_text())
 }
 
 #[cfg(test)]
@@ -422,7 +423,9 @@ fn cross_refs(blocks: &[Block], options: &WriterOptions) -> Vec<(String, CrossRe
 impl Renderer<'_> {
     fn depth(&self, depth: usize) -> Result<()> {
         if depth >= self.context.limits.max_nesting_depth {
-            return Err(Error::Parse("DOCX content is nested too deeply.".into()));
+            return Err(Error::Parse(
+                "DOCX content is nested too deeply.".into_text(),
+            ));
         }
         self.budget.check()
     }
@@ -443,7 +446,9 @@ impl Renderer<'_> {
 
     fn relation(&mut self, id: u64, kind: &str, target: &str, external: bool) -> Result<()> {
         if self.relations.len() >= self.context.limits.max_archive_entries {
-            return Err(Error::Parse("DOCX relationship limit exceeded.".into()));
+            return Err(Error::Parse(
+                "DOCX relationship limit exceeded.".into_text(),
+            ));
         }
         self.budget.charge(target.len().saturating_add(128))?;
         self.relations
@@ -461,13 +466,15 @@ impl Renderer<'_> {
                 return Ok(id);
             }
             if links.relations.len() >= self.context.limits.max_archive_entries {
-                return Err(Error::Parse("DOCX relationship limit exceeded.".into()));
+                return Err(Error::Parse(
+                    "DOCX relationship limit exceeded.".into_text(),
+                ));
             }
             self.budget.charge(target.len().saturating_add(128))?;
             let id = links.next_id;
             links.next_id = id
                 .checked_add(1)
-                .ok_or_else(|| Error::Parse("DOCX relationship ID limit exceeded.".into()))?;
+                .ok_or_else(|| Error::Parse("DOCX relationship ID limit exceeded.".into_text()))?;
             links
                 .relations
                 .push(package::relationship(id, "hyperlink", target, true));

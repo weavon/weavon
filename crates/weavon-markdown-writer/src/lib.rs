@@ -8,6 +8,7 @@
 
 #![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
+use weavon_core::shared::{IntoText, text_from};
 mod blocks;
 mod caption;
 #[cfg(test)]
@@ -110,7 +111,7 @@ pub fn write_round_trip_markdown(
     w.round_trip = true;
     let mut out = Stream::new(line_width_for(options, Variant::Markdown));
     w.document(&doc.blocks, &mut out)?;
-    let body = out.finish().into();
+    let body = out.finish().into_text();
     for message in std::mem::take(&mut w.messages) {
         context.report(message);
     }
@@ -161,7 +162,7 @@ pub(crate) fn write_dialect(
                 out.push(front_matter + blankline());
             }
             w.document(blocks, &mut out)?;
-            out.finish().into()
+            out.finish().into_text()
         }
     };
     for message in std::mem::take(&mut w.messages) {
@@ -710,7 +711,7 @@ impl<'a> W<'a> {
                 None => copy.next().map(Vec::as_slice),
                 Some(key) => outer.iter().rev().find(|(k, _)| *k == key).map(|(_, b)| *b),
             };
-            let blocks = blocks.ok_or_else(|| Error::App(Text::from("A waiting note is lost")))?;
+            let blocks = blocks.ok_or_else(|| Error::App(text_from("A waiting note is lost")))?;
             items.push((blocks, state));
         }
         let mut inner: Vec<(usize, &[Block])> = Vec::new();
@@ -1050,14 +1051,14 @@ pub(crate) fn note_key(note: &Inline) -> usize {
 
 /// The error for a document that is deeper than the nesting limit.
 pub(crate) fn depth_error() -> Error {
-    Error::App(Text::from(
+    Error::App(text_from(
         "The document is nested too deeply for the Markdown writer",
     ))
 }
 
 /// The error for a table with more grid positions than the table-cell limit.
 pub(crate) fn table_size_error() -> Error {
-    Error::App(Text::from(
+    Error::App(text_from(
         "A table has more cells than the Markdown writer allows",
     ))
 }
@@ -1065,8 +1066,8 @@ pub(crate) fn table_size_error() -> Error {
 /// Writes a URL for a link destination.
 pub(crate) fn url_text(url: &str) -> Text {
     if url.contains(crate::inlines::is_haskell_space) {
-        format!("<{url}>").into()
+        format!("<{url}>").into_text()
     } else {
-        Text::new(url)
+        text_from(url)
     }
 }

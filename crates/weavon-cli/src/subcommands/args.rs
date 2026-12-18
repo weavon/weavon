@@ -3,6 +3,7 @@
 //! An option is `--name`, `--name=VALUE`, `--name VALUE`, `-x`, `-xVALUE`
 //! or `-x VALUE`. `--` ends the options, and `-` is standard input.
 
+use weavon::shared::IntoText;
 use weavon::{Error, Result, did_you_mean};
 
 /// One argument.
@@ -111,7 +112,7 @@ impl<'a> Args<'a> {
             "\nTry weavon {} --help for more information.",
             self.command
         ));
-        Error::Option(message.into())
+        Error::Option(message.into_text())
     }
 
     /// Returns the error for an extra input.

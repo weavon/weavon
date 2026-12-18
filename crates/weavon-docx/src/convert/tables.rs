@@ -3,6 +3,7 @@ use weavon_ast::{
     Alignment, Attr, Block, Caption, Cell, ColSpec, ColWidth, Row, Table, TableBody, TableFoot,
     TableHead,
 };
+use weavon_core::shared::IntoText;
 use weavon_core::{Error, Result};
 use weavon_scene::tree::PandocCell;
 
@@ -126,7 +127,11 @@ impl<'a, 'b> Converter<'a, 'b> {
             .and_then(|style| ns.w_attr(style, "val"))
             .filter(|_| self.keep_styles())
             .map_or_else(Attr::default, |style| {
-                Attr::new("", vec![], vec![("custom-style".into(), style.into())])
+                Attr::new(
+                    "",
+                    vec![],
+                    vec![("custom-style".into_text(), style.into_text())],
+                )
             });
         let table = Box::new(Table {
             attr,
@@ -147,7 +152,8 @@ impl<'a, 'b> Converter<'a, 'b> {
             for col in ns.w_children(grid, "gridCol") {
                 if grid_widths.len() >= max_cells {
                     return Err(Error::Parse(
-                        format!("DOCX table column count exceeded limit of {max_cells}").into(),
+                        format!("DOCX table column count exceeded limit of {max_cells}")
+                            .into_text(),
                     ));
                 }
                 let w = ns.w_attr(col, "w").and_then(parse_grid_width);
@@ -398,7 +404,7 @@ impl<'a, 'b> Converter<'a, 'b> {
                     "DOCX table cell count exceeded limit of {}",
                     self.context.limits.max_table_cells
                 )
-                .into(),
+                .into_text(),
             ));
         }
         Ok(())

@@ -6,6 +6,7 @@
 
 #![forbid(unsafe_code)]
 
+use weavon::shared::IntoText;
 mod data;
 mod paths;
 mod render;
@@ -377,7 +378,8 @@ fn read_local_file(path: &str, limit: usize, context: &mut Context) -> Result<Ve
 fn parse_format_spec(spec: &str) -> Result<FormatSpec> {
     if spec.is_empty() || spec.starts_with(['+', '-']) {
         return Err(Error::Format(
-            weavon_data::concat3("weavon merge: invalid format specification '", spec, "'.").into(),
+            weavon_data::concat3("weavon merge: invalid format specification '", spec, "'.")
+                .into_text(),
         ));
     }
     Ok(native_format_spec(spec).unwrap_or_else(|| FormatSpec::parse(spec)))

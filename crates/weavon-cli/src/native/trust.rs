@@ -11,6 +11,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
+use weavon::shared::IntoText;
 
 use weavon::ast::SortCold as _;
 use weavon::config::{ExtendedConfig, FormatValue, ProjectFile, ScriptKind};
@@ -305,7 +306,7 @@ impl weavon::StartGuard for TrustedScripts {
         let host = &mut weavon::NativeHost;
         let file = start_file(request, host)?;
         self.check_program(&file, None, host)?;
-        Ok(file.into())
+        Ok(file.into_text())
     }
 
     fn contents(&self, path: &str, contents: &[u8]) -> Result<(), StartRefusal> {

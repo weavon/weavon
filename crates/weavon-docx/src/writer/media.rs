@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 use std::fmt::Write;
 use std::path::Path;
+use weavon_core::shared::{IntoText, text_from};
 
 use weavon_archive::image::{ImageSize, image_size};
 use weavon_archive::media::{
@@ -168,12 +169,12 @@ impl Renderer<'_> {
                             "{}\nReplacing image with description.",
                             weavon_core::invalid_scheme_message(&target.url)
                         )
-                        .into(),
+                        .into_text(),
                     )
                 }
                 _ => LogMessage::CouldNotFetchResource(
                     target.url.clone(),
-                    "replacing image with description".into(),
+                    "replacing image with description".into_text(),
                 ),
             };
             self.context.report(message);
@@ -229,11 +230,11 @@ impl Renderer<'_> {
                                 "{}\nReplacing image with description.",
                                 weavon_core::invalid_scheme_message(&source)
                             )
-                            .into(),
+                            .into_text(),
                         ),
                         FetchFail::Missing => LogMessage::CouldNotFetchResource(
                             source,
-                            "replacing image with description".into(),
+                            "replacing image with description".into_text(),
                         ),
                     }
                 };
@@ -251,12 +252,12 @@ impl Renderer<'_> {
     fn rsvg(&mut self, source: &str, svg: &[u8]) -> Option<Vec<u8>> {
         let dpi = Text::from(self.options.dpi.to_string());
         let arguments = [
-            "-f".into(),
-            "png".into(),
-            "-a".into(),
-            "--dpi-x".into(),
+            "-f".into_text(),
+            "png".into_text(),
+            "-a".into_text(),
+            "--dpi-x".into_text(),
             dpi.clone(),
-            "--dpi-y".into(),
+            "--dpi-y".into_text(),
             dpi,
         ];
         let limit = self.context.limits.max_resource_size;
@@ -287,8 +288,8 @@ impl Renderer<'_> {
             }
         };
         self.context.report(LogMessage::CouldNotConvertImage(
-            source.into(),
-            detail.into(),
+            source.into_text(),
+            detail.into_text(),
         ));
         None
     }
@@ -388,8 +389,8 @@ impl Renderer<'_> {
             copy = SvgCopy::Missing;
             match weavon_vector::svg_to_png(&bytes, SVG_RASTER_SCALE, &SvgLimits::default()) {
                 Err(error) => self.context.report(LogMessage::CouldNotConvertImage(
-                    source.into(),
-                    error.to_string().into(),
+                    source.into_text(),
+                    error.to_string().into_text(),
                 )),
                 Ok((png, width, height, unsupported)) => {
                     if !unsupported.is_empty() {
@@ -491,7 +492,7 @@ fn fetch(
     }
     if source.starts_with("data:") {
         let (mime, bytes) = decode_data_uri(source, limit).ok_or(FetchFail::Missing)?;
-        return Ok((bytes, Some(weavon_ast::Text::new(&mime))));
+        return Ok((bytes, Some(text_from(&mime))));
     }
     if is_web_url(source) {
         return fetch_url(context, source, limit).map_err(|_| FetchFail::Missing);
@@ -514,8 +515,8 @@ fn fetch(
         .read_file_limited(&path, limit as usize)
         .map_err(|_| FetchFail::Missing)?;
     context.report(LogMessage::LoadedResource(
-        weavon_ast::Text::new(source),
-        weavon_ast::Text::new(&path),
+        text_from(source),
+        text_from(&path),
     ));
     let declared = mime::by_path(resource.mime_source(source, mode)).map(weavon_ast::Text::new);
     Ok((bytes, declared))
@@ -955,8 +956,8 @@ pub(super) fn fetch_url(
     let response = context.host().fetch_url(source, &headers)?;
     if response.0.len() as u64 > limit {
         return Err(Error::Http {
-            url: weavon_ast::Text::new(source),
-            message: format!("The response exceeds the limit of {limit} bytes.").into(),
+            url: text_from(source),
+            message: format!("The response exceeds the limit of {limit} bytes.").into_text(),
         });
     }
     Ok(response)

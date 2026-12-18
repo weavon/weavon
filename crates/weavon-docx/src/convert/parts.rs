@@ -1,6 +1,7 @@
 use std::borrow::Cow;
 use std::cell::OnceCell;
 use std::collections::HashMap;
+use weavon_core::shared::{IntoText, text_from};
 
 use weavon_archive::media::{OCTET_STREAM, image_size_and_mime};
 use weavon_archive::mime;
@@ -88,9 +89,9 @@ fn parse_relationship_el(el: ElemRef<'_>) -> Option<Relationship> {
         }
     }
     Some(Relationship {
-        id: Text::from(id?),
-        kind: Text::from(kind?),
-        target: Text::from(target?),
+        id: text_from(id?),
+        kind: text_from(kind?),
+        target: text_from(target?),
         external,
     })
 }
@@ -236,7 +237,7 @@ pub(super) fn load_notes_part(
                 }
                 dense_notes[idx] = el.id();
             } else {
-                notes.insert(Text::from(id), el.id());
+                notes.insert(text_from(id), el.id());
             }
         }
     }
@@ -294,10 +295,10 @@ pub(super) fn load_comments_part(
         let Some(id) = ns.w_attr(el, "id") else {
             continue;
         };
-        let author = Text::new(ns.w_attr(el, "author").unwrap_or(""));
-        let date = Text::new(ns.w_attr(el, "date").unwrap_or(""));
+        let author = text_from(ns.w_attr(el, "author").unwrap_or(""));
+        let date = text_from(ns.w_attr(el, "date").unwrap_or(""));
         comments.insert(
-            Text::from(id),
+            text_from(id),
             CommentDef {
                 author,
                 date,
@@ -339,7 +340,7 @@ impl<'a, 'b> Converter<'a, 'b> {
                     "DOCX note/comment expansion exceeded limit of {} nodes",
                     self.max_expanded_nodes
                 )
-                .into(),
+                .into_text(),
             ));
         }
         Ok(())
@@ -366,7 +367,7 @@ impl<'a, 'b> Converter<'a, 'b> {
                         "DOCX note/comment expansion exceeded limit of {} text bytes",
                         self.max_expanded_text_bytes
                     )
-                    .into(),
+                    .into_text(),
                 ));
             }
         }
@@ -395,7 +396,7 @@ impl<'a, 'b> Converter<'a, 'b> {
             return Ok(fast_note);
         }
 
-        self.active_notes[kind as usize].push(Text::from(id));
+        self.active_notes[kind as usize].push(text_from(id));
         let outer_moved_text = std::mem::take(&mut self.moved_mark_text);
         let parsed = self.parse_body_children(
             note_el,
@@ -569,15 +570,15 @@ impl<'a, 'b> Converter<'a, 'b> {
         let author = comment.author.clone();
         let date = comment.date.clone();
         let content = self.expand_comment(id)?;
-        let mut pairs = vec![("comment-id".into(), Text::from(id))];
+        let mut pairs = vec![("comment-id".into_text(), text_from(id))];
         if !author.is_empty() {
-            pairs.push(("author".into(), author));
+            pairs.push(("author".into_text(), author));
         }
         if !date.is_empty() {
-            pairs.push(("date".into(), date));
+            pairs.push(("date".into_text(), date));
         }
         Ok(Some(Inline::span(
-            Attr::new("", vec!["comment-start".into()], pairs),
+            Attr::new("", vec!["comment-start".into_text()], pairs),
             content,
         )))
     }
@@ -593,8 +594,8 @@ impl<'a, 'b> Converter<'a, 'b> {
             Inline::span(
                 Attr::new(
                     "",
-                    vec!["comment-end".into()],
-                    vec![("comment-id".into(), Text::from(id))],
+                    vec!["comment-end".into_text()],
+                    vec![("comment-id".into_text(), text_from(id))],
                 ),
                 Vec::new(),
             )
@@ -614,7 +615,7 @@ impl<'a, 'b> Converter<'a, 'b> {
             return Ok(Vec::new());
         };
 
-        self.active_comments.insert(Text::from(id));
+        self.active_comments.insert(text_from(id));
         let res = self.parse_body_children(
             doc.elem(comment.element),
             &comments.ns,
@@ -711,7 +712,7 @@ impl<'a, 'b> Converter<'a, 'b> {
                     Inline::link(
                         Attr::default(),
                         vec![img],
-                        Target::new(Text::from(rel.target), ""),
+                        Target::new(text_from(rel.target), ""),
                     )
                 } else {
                     img
@@ -800,10 +801,10 @@ impl<'a, 'b> Converter<'a, 'b> {
         };
         let mut kvs = Vec::new();
         if let Some(w) = width {
-            kvs.push(("width".into(), w));
+            kvs.push(("width".into_text(), w));
         }
         if let Some(h) = height {
-            kvs.push(("height".into(), h));
+            kvs.push(("height".into_text(), h));
         }
         let alt = tokenize_plain_inlines(descr);
 
@@ -811,7 +812,7 @@ impl<'a, 'b> Converter<'a, 'b> {
             return Ok(Some(Inline::image(
                 Attr::new("", vec![], kvs),
                 alt,
-                Target::new(Text::from(rel.target), title),
+                Target::new(text_from(rel.target), title),
             )));
         }
 
@@ -845,7 +846,7 @@ impl<'a, 'b> Converter<'a, 'b> {
             mime::by_path(&resolved)
         };
         let key = media_name(&resolved, "word/", &bytes);
-        let mime_type = Text::from(mime.unwrap_or(OCTET_STREAM));
+        let mime_type = text_from(mime.unwrap_or(OCTET_STREAM));
         self.context.media.insert(
             key.clone(),
             MediaItem {

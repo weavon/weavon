@@ -1,6 +1,7 @@
 //! The font packs of `weavon setup --fonts`.
 
 use super::*;
+use weavon::shared::IntoText;
 
 /// Maximum allowed size of a downloaded font pack file (64 MiB).
 pub(super) const MAX_FONT_PACK_BYTES: u64 = 64 << 20;
@@ -248,8 +249,8 @@ fn is_github_asset_url(url: &str) -> bool {
 /// example `198.18.0.0/15`.
 fn download_pack(pack: &FontPackSpec, host: &mut dyn Host) -> Result<Vec<u8>> {
     let http_error = |message: String| Error::Http {
-        url: pack.url.into(),
-        message: message.into(),
+        url: pack.url.into_text(),
+        message: message.into_text(),
     };
     if !host.supports_single_hop_fetch() {
         return Err(http_error(format!(
@@ -318,7 +319,7 @@ fn read_local_pack(pack: &FontPackSpec, folder: &Path) -> Result<Vec<u8>> {
         } else {
             format!("weavon setup --fonts {}: {shown}: {error}", pack.id)
         };
-        Error::App(message.into())
+        Error::App(message.into_text())
     })
 }
 

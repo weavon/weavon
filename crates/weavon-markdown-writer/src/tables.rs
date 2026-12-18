@@ -1,5 +1,6 @@
 //! Tables: simple, pipe, multiline and grid tables, and the HTML form.
 
+use weavon_core::shared::{IntoText, text_from};
 mod grid;
 
 use grid::grid_span_lines;
@@ -293,7 +294,7 @@ pub fn render_grid_table<'t>(
         header_rule,
         output_limit,
     )
-    .map(|lines| lines.join("\n").into())
+    .map(|lines| lines.join("\n").into_text())
 }
 
 /// The plain-text table forms.
@@ -607,7 +608,7 @@ impl W<'_> {
     fn table_placeholder(&mut self, block: &Block, caption_doc: Doc) -> Doc {
         let depth = self.max_depth.saturating_sub(self.depth);
         let message = if crate::deeper_than(std::slice::from_ref(block), depth) {
-            "...".into()
+            "...".into_text()
         } else {
             weavon_native::show_block(block, depth)
         };
@@ -907,7 +908,7 @@ impl W<'_> {
         };
         let make_row = |cells: &[Doc]| -> Text {
             if columns == 0 {
-                return Text::from("||");
+                return text_from("||");
             }
             let mut row = literal("|");
             for index in 0..columns {
@@ -929,12 +930,12 @@ impl W<'_> {
                 }
                 row += literal("|");
             }
-            row.render(None).into()
+            row.render(None).into_text()
         };
         let mut sep = if columns == 0 {
-            Text::from("||")
+            text_from("||")
         } else {
-            Text::from("|")
+            text_from("|")
         };
         for (index, width) in sep_widths.iter().enumerate() {
             let cell = match align_of(index) {
@@ -965,7 +966,7 @@ fn pad_text(align: Alignment, width: usize, text: &str) -> Text {
             format!("{}{text}{}", " ".repeat(left), " ".repeat(gap - left)).into()
         }
         Alignment::AlignLeft | Alignment::AlignDefault => {
-            format!("{text}{}", " ".repeat(gap)).into()
+            format!("{text}{}", " ".repeat(gap)).into_text()
         }
     }
 }

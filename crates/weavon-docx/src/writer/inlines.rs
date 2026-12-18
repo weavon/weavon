@@ -1,4 +1,5 @@
 use std::fmt::Write;
+use weavon_core::shared::{IntoText, text_from};
 
 use weavon_ast::{Attr, Citation, Inline, MathType, QuoteType, Target};
 use weavon_core::shared::stringify;
@@ -644,7 +645,7 @@ impl Renderer<'_> {
                 }
                 Err(message) => self
                     .context
-                    .report(LogMessage::CouldNotHighlight(message.into())),
+                    .report(LogMessage::CouldNotHighlight(message.into_text())),
             }
         }
         let run = run.styled(self.styles.id(Kind::Character, "VerbatimChar"));
@@ -684,8 +685,8 @@ impl Renderer<'_> {
             }
             Err(error) => {
                 self.context.report(LogMessage::CouldNotConvertTexMath(
-                    weavon_ast::Text::new(tex),
-                    error.detail(tex).into(),
+                    text_from(tex),
+                    error.detail(tex).into_text(),
                 ));
                 let delimiter = if kind == MathType::DisplayMath {
                     "$$"

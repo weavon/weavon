@@ -2,6 +2,7 @@
 
 use weavon::audit::{LossReport, LossSeverity};
 use weavon::lint::render_lint_sarif;
+use weavon::shared::IntoText;
 use weavon::shield::{
     ScanStages, ShieldFinding, ShieldInput, ShieldOptions, ShieldSeverity, scan_with_stages,
 };
@@ -122,7 +123,7 @@ impl Report {
 }
 
 fn option_error(text: String) -> Error {
-    Error::Option(text.into())
+    Error::Option(text.into_text())
 }
 
 fn bits(table: &[(&str, u8)], value: &str) -> Option<u8> {
@@ -188,9 +189,10 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
                         .split_once('=')
                         .or_else(|| raw.split_once(':'))
                         .map_or((raw.as_str(), "true"), |(k, v)| (k, v));
-                    settings
-                        .metadata
-                        .push((k.to_owned(), weavon::ast::MetaValue::MetaString(v.into())));
+                    settings.metadata.push((
+                        k.to_owned(),
+                        weavon::ast::MetaValue::MetaString(v.into_text()),
+                    ));
                 }
                 _ => return Err(args.unknown(&name)),
             },
@@ -366,10 +368,14 @@ pub(super) fn convert(mut settings: Settings, input: String) -> Result<Conversio
                 loss: wants_loss.then(|| loss.unwrap_or_default()),
             })
         })
-        .map_err(|error| Error::ShouldNeverHappen(format!("The check thread: {error}").into()))?;
-    thread
-        .join()
-        .unwrap_or_else(|_| Err(Error::ShouldNeverHappen("The check thread stopped.".into())))
+        .map_err(|error| {
+            Error::ShouldNeverHappen(format!("The check thread: {error}").into_text())
+        })?;
+    thread.join().unwrap_or_else(|_| {
+        Err(Error::ShouldNeverHappen(
+            "The check thread stopped.".into_text(),
+        ))
+    })
 }
 
 #[cfg(test)]
