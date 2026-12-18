@@ -352,7 +352,7 @@ impl Reader<'_, '_> {
                 self.sink.mail_blocks.take()
             }
             _ => {
-                for kind in detect(&ShieldInput::new(&body), zip_span(&body).is_some()) {
+                for kind in detect(&ShieldInput::new(&body), zip_span(&body).as_ref()) {
                     if kind == DocumentKind::Mail {
                         self.entity(&body, &place.child(1, offset, false), false);
                     } else {

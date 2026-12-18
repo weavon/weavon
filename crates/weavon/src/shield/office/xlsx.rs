@@ -3,11 +3,12 @@ use weavon_ast::SortCold as _;
 
 use crate::shield::color::{Rgb, parse_css, parse_hex};
 use crate::shield::rules::{self, Rule};
+use crate::shield::unicode::has_text;
 use crate::shield::{Sink, Site};
 
 use super::package::{
-    Package, PartKind, alternative_text, check_part, children, first_part, has_text,
-    paragraph_text, parts, report, target_of,
+    Package, PartKind, alternative_text, check_part, children, first_part, paragraph_text, parts,
+    report, target_of,
 };
 use super::pptx::shape_text;
 use super::style::TINY_POINTS;
@@ -224,7 +225,7 @@ pub(super) fn scan(
     if let Some(names) = workbook.child_local("definedNames") {
         for name in names.children_local("definedName") {
             let text = name.text();
-            if text.chars().any(char::is_alphabetic) {
+            if has_text(&text) {
                 sink.hidden(rules::OFFICE_ATTR, &Site::part(main), &text);
             }
         }
@@ -335,7 +336,7 @@ impl Sheet<'_> {
                 let column = column_number(reference).unwrap_or(0);
                 if let Some(formula) = cell_element.child_local("f") {
                     let formula = formula.text();
-                    if formula.chars().any(char::is_alphabetic) {
+                    if has_text(&formula) {
                         sink.hidden(
                             rules::OFFICE_ATTR,
                             &self.site(reference, reference),

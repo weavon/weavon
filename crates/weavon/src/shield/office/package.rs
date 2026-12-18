@@ -5,6 +5,7 @@ use weavon_archive::zip::{Archive, ArchiveLimits};
 
 use crate::shield::markup::{self, Words, check_url};
 use crate::shield::rules::{self, Rule};
+use crate::shield::unicode::has_text;
 use crate::shield::{ShieldSeverity, Sink, Site, decode_lossy};
 
 use super::{docx, epub, odf, pptx, xlsx};
@@ -402,10 +403,6 @@ pub(super) fn alternative_text(sink: &mut Sink<'_>, site: &Site, element: &XmlEl
     }
 }
 
-pub(super) fn has_text(text: &str) -> bool {
-    text.chars().any(char::is_alphanumeric)
-}
-
 pub(super) fn report(sink: &mut Sink<'_>, rule: Option<Rule>, site: &Site, text: &str) {
     if has_text(text) {
         match rule {
@@ -553,7 +550,7 @@ fn other(sink: &mut Sink<'_>, package: &mut Package<'_>) {
 
 pub(super) fn leaves(sink: &mut Sink<'_>, rule: Rule, site: &Site, element: &XmlElement) {
     for (_, value) in &element.attrs {
-        if value.chars().any(char::is_alphabetic) {
+        if has_text(value) {
             sink.hidden(rule, site, value);
         }
     }

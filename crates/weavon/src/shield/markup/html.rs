@@ -259,6 +259,7 @@ struct Hidden {
     start: usize,
     end: usize,
     text: String,
+    decoded: bool,
 }
 
 const MAX_DEPTH: usize = 512;
@@ -356,12 +357,14 @@ impl Walker<'_, '_, '_> {
             return;
         }
         let decoded = decode_entities(raw);
+        let changed = decoded != raw;
         if let Some(hidden) = &mut self.hidden {
             hidden.text.push_str(&decoded);
             hidden.end = start + raw.len();
+            hidden.decoded |= changed;
             return;
         }
-        if decoded != raw {
+        if changed {
             let site = self.base.sub(start, start + raw.len());
             self.sink.unicode_decoded(&site, &decoded);
         }
@@ -384,11 +387,12 @@ impl Walker<'_, '_, '_> {
 
     fn close_hidden(&mut self) {
         if let Some(hidden) = self.hidden.take() {
-            self.sink.hidden_text(
-                rules::HTML_HIDDEN,
-                &self.base.sub(hidden.start, hidden.end),
-                &hidden.text,
-            );
+            let site = self.base.sub(hidden.start, hidden.end);
+            if hidden.decoded {
+                self.sink.unicode_decoded(&site, &hidden.text);
+            }
+            self.sink
+                .hidden_text(rules::HTML_HIDDEN, &site, &hidden.text);
         }
     }
 
@@ -473,6 +477,7 @@ impl Walker<'_, '_, '_> {
                 start: tag.start,
                 end: tag.end,
                 text: String::new(),
+                decoded: false,
             });
         }
     }

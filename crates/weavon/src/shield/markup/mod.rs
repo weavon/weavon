@@ -152,16 +152,43 @@ const LINK_FORMS: &[(TextKind, &str, &str)] = &[
 
 fn light_links(sink: &mut Sink<'_>, base: &Site, text: &str, kind: TextKind) {
     for &(_, open, close) in LINK_FORMS.iter().filter(|form| form.0 == kind) {
-        for (at, _) in text.match_indices(open) {
-            let start = at + open.len();
-            let rest = text.get(start..).unwrap_or("");
-            let word = rest.split(char::is_whitespace).next().unwrap_or("");
-            if let Some(end) = word.find(close)
-                && let Some(url) = word.get(..end)
-            {
-                let site = base.sub(at, start + end + close.len());
-                check_url(sink, &site, url, "address of a link", false);
+        let mut word_at = 0;
+        while word_at < text.len() {
+            let tail = text.get(word_at..).unwrap_or("");
+            let lead = tail
+                .find(|c: char| !c.is_whitespace())
+                .unwrap_or(tail.len());
+            word_at += lead;
+            if word_at >= text.len() {
+                break;
             }
+            let rest = text.get(word_at..).unwrap_or("");
+            let len = rest.find(char::is_whitespace).unwrap_or(rest.len());
+            let word = rest.get(..len).unwrap_or("");
+            let mut cursor = 0;
+            while let Some(rel_open) = word.get(cursor..).and_then(|s| s.find(open)) {
+                let open_pos = cursor + rel_open;
+                let start = open_pos + open.len();
+                let Some(rel_close) = word.get(start..).and_then(|s| s.find(close)) else {
+                    break;
+                };
+                let end = start + rel_close;
+                if let Some(url) = word.get(start..end) {
+                    let close_end = word_at + end + close.len();
+                    let site = base.sub(word_at + open_pos, close_end);
+                    check_url(sink, &site, url, "address of a link", false);
+                    if let Some(inner) = url.rfind(open) {
+                        let inner_open = start + inner;
+                        let inner_start = inner_open + open.len();
+                        if let Some(inner_url) = word.get(inner_start..end) {
+                            let site = base.sub(word_at + inner_open, close_end);
+                            check_url(sink, &site, inner_url, "address of a link", false);
+                        }
+                    }
+                }
+                cursor = end + close.len();
+            }
+            word_at += len;
         }
     }
 }

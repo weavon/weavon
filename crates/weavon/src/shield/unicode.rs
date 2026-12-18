@@ -42,6 +42,10 @@ pub(crate) fn is_invisible(c: char) -> bool {
     )
 }
 
+pub(crate) fn has_text(text: &str) -> bool {
+    text.chars().any(|c| c.is_alphanumeric() || is_invisible(c))
+}
+
 const SNIPPET_CHARS: usize = 200;
 
 fn is_unsafe_in_a_terminal(c: char) -> bool {
@@ -456,7 +460,11 @@ fn mark_is_normal(chars: &[(usize, char)], index: usize, rtl: bool) -> bool {
     match c {
         '\u{FEFF}' => offset == 0,
         '\u{00AD}' => letters([-2, -1]) && letters([1, 2]),
-        '\u{200E}' | '\u{200F}' | '\u{061C}' => rtl,
+        '\u{200E}' | '\u{200F}' | '\u{061C}' => {
+            rtl && !both(is_latin_letter)
+                && !before.is_some_and(is_hidden_mark)
+                && !after.is_some_and(is_hidden_mark)
+        }
         '\u{115F}' | '\u{1160}' | '\u{3164}' | '\u{FFA0}' => {
             let letter = |c: char| is_hangul(c) && !is_hidden_mark(c);
             before.is_some_and(letter) || after.is_some_and(letter)
@@ -497,12 +505,12 @@ const KEYWORDS: &[&str] = &[
 ];
 
 fn hidden_marks(chars: &[(usize, char)], rtl: bool, hits: &mut Vec<Hit>) {
+    if !chars.iter().any(|&(_, c)| is_hidden_mark(c)) {
+        return;
+    }
     let suspicious: Vec<usize> = (0..chars.len())
         .filter(|&index| is_hidden_mark(chars.at(index).1) && !mark_is_normal(chars, index, rtl))
         .collect();
-    if suspicious.is_empty() {
-        return;
-    }
     let mut reported_until = 0;
     let mut report = |hits: &mut Vec<Hit>, first: usize, last: usize, message: String| {
         if chars.at(first).0 < reported_until {
@@ -545,6 +553,9 @@ fn hidden_marks(chars: &[(usize, char)], rtl: bool, hits: &mut Vec<Hit>) {
             );
         }
         run_start = run_end + 1;
+    }
+    if suspicious.is_empty() {
+        return;
     }
     for window in suspicious.windows(8) {
         let (first, last) = (window[0], window[7]);

@@ -56,6 +56,37 @@ fn unmatched_markdown_links_stay_linear() {
 }
 
 #[test]
+fn light_links_and_markdown_code_spans_stay_linear() {
+    let rst = "<".repeat(50_000);
+    let report = timed("rst light links", rst.as_bytes(), Some(FormatId::Rst));
+    assert_eq!(report.verdict(), ShieldVerdict::Clean);
+
+    let org = "[[".repeat(25_000);
+    let report = timed("org light links", org.as_bytes(), Some(FormatId::Org));
+    assert_eq!(report.verdict(), ShieldVerdict::Clean);
+
+    let adoc = "link:".repeat(10_000);
+    let report = timed(
+        "adoc light links",
+        adoc.as_bytes(),
+        Some(FormatId::Asciidoc),
+    );
+    assert_eq!(report.verdict(), ShieldVerdict::Clean);
+
+    let ticks = "`a` ".repeat(25_000);
+    let report = timed("md code spans", ticks.as_bytes(), Some(FormatId::Markdown));
+    assert_eq!(report.verdict(), ShieldVerdict::Clean);
+
+    let comments = format!("a {}", "<!--".repeat(25_000));
+    let report = timed(
+        "md unclosed comments",
+        comments.as_bytes(),
+        Some(FormatId::Markdown),
+    );
+    assert_eq!(report.verdict(), ShieldVerdict::Clean);
+}
+
+#[test]
 fn unclosed_latex_groups_stay_linear() {
     let text = "\\textcolor{red}{".repeat(50_000);
     let report = timed("latex groups", text.as_bytes(), Some(FormatId::Latex));

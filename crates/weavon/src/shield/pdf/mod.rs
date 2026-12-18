@@ -909,7 +909,7 @@ fn rect(document: &Document<'_>, object: Option<&Object>) -> Option<[f64; 4]> {
 }
 
 fn check(sink: &mut Sink<'_>, rule: Rule, site: &Site, text: &str) {
-    if text.chars().any(char::is_alphanumeric) {
+    if super::unicode::has_text(text) {
         sink.hidden(rule, site, text);
     }
 }

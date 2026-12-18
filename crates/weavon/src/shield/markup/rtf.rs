@@ -419,7 +419,7 @@ impl Reader<'_, '_, '_, '_> {
         let Some(run) = self.run.take() else {
             return;
         };
-        if !run.text.chars().any(char::is_alphanumeric) {
+        if !crate::shield::unicode::has_text(&run.text) {
             return;
         }
         let site = self.base.sub(run.start, run.end);

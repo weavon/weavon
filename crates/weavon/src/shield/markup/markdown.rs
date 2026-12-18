@@ -122,45 +122,72 @@ fn code_ranges(text: &str, metadata: usize) -> Vec<(usize, usize)> {
 fn code_spans(text: &str, start: usize, end: usize, ranges: &mut Vec<(usize, usize)>) {
     let bytes = text.as_bytes();
     let mut at = start;
+    let mut next_comment_close: Option<Option<usize>> = None;
+    let mut para_limit = 0usize;
+    let mut runs_by_len: HashMap<usize, Vec<usize>> = HashMap::new();
     while at < end {
         if bytes
             .get(at..end)
             .is_some_and(|rest| rest.starts_with(b"<!--"))
         {
-            at = text
-                .get(at + 4..end)
-                .and_then(comment_end)
-                .map_or(at + 4, |close| at + 4 + close);
+            let body = text.get(at + 4..end).unwrap_or("");
+            if body.starts_with('>') {
+                at += 5;
+            } else if body.starts_with("->") {
+                at += 6;
+            } else {
+                let need_search = match next_comment_close {
+                    None => true,
+                    Some(Some(pos)) => pos < at + 4,
+                    Some(None) => false,
+                };
+                if need_search {
+                    next_comment_close = Some(body.find("-->").map(|off| at + 4 + off));
+                }
+                at = match next_comment_close {
+                    Some(Some(pos)) => pos + 3,
+                    _ => at + 4,
+                };
+            }
             continue;
         }
         if bytes.get(at) != Some(&b'`') {
             at += 1;
             continue;
         }
-        let run = bytes
-            .get(at..end)
-            .map_or(0, |rest| rest.iter().take_while(|&&b| b == b'`').count());
-        let open_end = at + run;
-        let limit = text
-            .get(open_end..end)
-            .and_then(|rest| rest.find("\n\n"))
-            .map_or(end, |blank| open_end + blank);
-        let mut probe = open_end;
-        let mut close = None;
-        while probe < limit {
-            if bytes.get(probe) == Some(&b'`') {
-                let length = bytes
-                    .get(probe..limit)
-                    .map_or(0, |rest| rest.iter().take_while(|&&b| b == b'`').count());
-                if length == run {
-                    close = Some(probe + length);
-                    break;
+        if at >= para_limit {
+            para_limit = text
+                .get(at..end)
+                .and_then(|rest| rest.find("\n\n"))
+                .map_or(end, |blank| at + blank);
+            runs_by_len.clear();
+            let mut scan = at;
+            while scan < para_limit {
+                if bytes[scan] == b'`' {
+                    let len = bytes[scan..para_limit]
+                        .iter()
+                        .take_while(|&&b| b == b'`')
+                        .count();
+                    runs_by_len.entry(len).or_default().push(scan);
+                    scan += len;
+                } else {
+                    scan += 1;
                 }
-                probe += length;
-            } else {
-                probe += 1;
+            }
+            for offsets in runs_by_len.values_mut() {
+                offsets.reverse();
             }
         }
+        let run = bytes
+            .get(at..para_limit)
+            .map_or(0, |rest| rest.iter().take_while(|&&b| b == b'`').count());
+        let open_end = at + run;
+        let close = runs_by_len.get_mut(&run).and_then(|offsets| {
+            while offsets.last().is_some_and(|&pos| pos < open_end) {
+                offsets.pop();
+            }
+            offsets.last().map(|&pos| pos + run)
+        });
         match close {
             Some(close) => {
                 ranges.push((at, close));
@@ -169,18 +196,6 @@ fn code_spans(text: &str, start: usize, end: usize, ranges: &mut Vec<(usize, usi
             None => at = open_end,
         }
     }
-}
-
-/// Returns the end of an inline HTML comment in the text after its `<!--`
-/// (CommonMark 0.31, clause 6.6).
-fn comment_end(rest: &str) -> Option<usize> {
-    if rest.starts_with('>') {
-        return Some(1);
-    }
-    if rest.starts_with("->") {
-        return Some(2);
-    }
-    rest.find("-->").map(|at| at + 3)
 }
 
 fn metadata_end(text: &str) -> Option<usize> {

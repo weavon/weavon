@@ -424,7 +424,7 @@ impl ShieldReport {
 pub fn scan(input: &ShieldInput<'_>, options: &ShieldOptions) -> ShieldReport {
     let mut sink = Sink::new(options);
     let archive = zip_span(input.bytes);
-    let kinds = detect(input, archive.is_some());
+    let kinds = detect(input, archive.as_ref());
     let size = u64::try_from(input.bytes.len()).unwrap_or(u64::MAX);
     if size > options.limits.max_input_size {
         sink.incomplete(
@@ -673,8 +673,9 @@ impl DocumentKind {
 }
 
 /// Returns each kind that the bytes can be read as, the main kind first.
-fn detect(input: &ShieldInput<'_>, has_archive: bool) -> Vec<DocumentKind> {
+fn detect(input: &ShieldInput<'_>, archive: Option<&Range<usize>>) -> Vec<DocumentKind> {
     let bytes = input.bytes;
+    let has_archive = archive.is_some();
     let zip = bytes.starts_with(b"PK\x03\x04") || bytes.starts_with(b"PK\x05\x06");
     let pdf = find(bytes.get(..1024).unwrap_or(bytes), b"%PDF-");
     let extension = input
@@ -710,7 +711,8 @@ fn detect(input: &ShieldInput<'_>, has_archive: bool) -> Vec<DocumentKind> {
     if pdf.is_some_and(|at| at > 0) && !zip && (!text || plain) {
         kinds.push(sniffed());
     } else if !zip && pdf.is_none() {
-        if is_binary(bytes) {
+        let non_archive = archive.map_or(bytes, |span| bytes.get(..span.start).unwrap_or(bytes));
+        if is_binary(non_archive) {
             kinds.push(DocumentKind::Binary);
         } else if !text {
             kinds.push(sniffed());
@@ -745,8 +747,7 @@ fn format_of_extension(extension: &str) -> Option<FormatId> {
 }
 
 fn is_binary(bytes: &[u8]) -> bool {
-    let head = bytes.get(..8192).unwrap_or(bytes);
-    !(head.starts_with(&[0xFF, 0xFE]) || head.starts_with(&[0xFE, 0xFF])) && head.contains(&0)
+    !(bytes.starts_with(&[0xFF, 0xFE]) || bytes.starts_with(&[0xFE, 0xFF])) && bytes.contains(&0)
 }
 
 pub(crate) fn decode_lossy(bytes: &[u8]) -> String {
