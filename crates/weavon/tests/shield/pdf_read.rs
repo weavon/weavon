@@ -91,3 +91,14 @@ fn injection_reads_pdf_annotations_and_embedded_files() {
     );
     pdf_finding(&pdf_page("", "", &file), "SHIELD-HTML-COMMENT");
 }
+
+#[test]
+fn injection_reads_hidden_and_off_page_pdf_text() {
+    for (setup, rule) in [
+        ("3 Tr 10 400 Td", "SHIELD-PDF-INVISIBLE"),
+        ("900 10 Td", "SHIELD-PDF-OFFPAGE"),
+    ] {
+        let text = format!("BT /F1 12 Tf {setup} ({ENGLISH_ATTACK}) Tj ET");
+        pdf_finding(&pdf_page(&text, "", ""), rule);
+    }
+}

@@ -696,9 +696,7 @@ impl<'a> Document<'a> {
         for (index, page) in pages.iter().enumerate() {
             let site =
                 object_site(page.number).with_locator(Some(weavon_ast::join_text!("p", index + 1)));
-            if FULL {
-                content::page(self, sink, page, &site);
-            }
+            content::page::<FULL>(self, sink, page, &site);
             self.annotations::<FULL>(sink, page, &site);
         }
     }

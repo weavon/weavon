@@ -137,7 +137,7 @@ struct Scope {
     spaces: HashMap<String, Space>,
 }
 
-struct Interpreter<'d, 'a, 's, 'o> {
+struct Interpreter<'d, 'a, 's, 'o, const FULL: bool> {
     document: &'d Document<'a>,
     sink: &'s mut Sink<'o>,
     site: &'s Site,
@@ -168,7 +168,12 @@ struct Notes {
     nesting: bool,
 }
 
-pub(super) fn page(document: &Document<'_>, sink: &mut Sink<'_>, page: &Page<'_>, site: &Site) {
+pub(super) fn page<const FULL: bool>(
+    document: &Document<'_>,
+    sink: &mut Sink<'_>,
+    page: &Page<'_>,
+    site: &Site,
+) {
     let streams: Vec<&Object> = match page.contents().map(|contents| document.resolve(contents)) {
         Some(Object::Array(items)) => items.iter().collect(),
         Some(stream @ Object::Stream(..)) => vec![stream],
@@ -182,9 +187,11 @@ pub(super) fn page(document: &Document<'_>, sink: &mut Sink<'_>, page: &Page<'_>
         data.extend_from_slice(&decoded);
         data.push(b'\n');
     }
-    let mut interpreter = Interpreter::new(document, sink, site, page.visible_box);
+    let mut interpreter = Interpreter::<FULL>::new(document, sink, site, page.visible_box);
     interpreter.run(&data, page.resources, 0);
-    interpreter.occlude();
+    if FULL {
+        interpreter.occlude();
+    }
     let text = interpreter.text;
     sink.unicode(site, &text.visible);
     visible_paragraphs(sink, site, &text.visible);
@@ -215,12 +222,8 @@ pub(super) fn form_text(
         .dict()
         .and_then(|dict| document.resolve_dict(get(dict, "Resources")))
         .or(page.resources);
-    let mut interpreter = Interpreter::new(
-        document,
-        sink,
-        site,
-        [f64::MIN, f64::MIN, f64::MAX, f64::MAX],
-    );
+    let area = [f64::MIN, f64::MIN, f64::MAX, f64::MAX];
+    let mut interpreter = Interpreter::<true>::new(document, sink, site, area);
     interpreter.run(&data, resources, 0);
     interpreter.occlude();
     let text = interpreter.text;
@@ -244,18 +247,14 @@ pub(super) fn loose_text(
     let resources = stream
         .dict()
         .and_then(|dict| document.resolve_dict(get(dict, "Resources")));
-    let mut interpreter = Interpreter::new(
-        document,
-        sink,
-        site,
-        [f64::MIN, f64::MIN, f64::MAX, f64::MAX],
-    );
+    let area = [f64::MIN, f64::MIN, f64::MAX, f64::MAX];
+    let mut interpreter = Interpreter::<true>::new(document, sink, site, area);
     interpreter.run(&data, resources, 0);
     let text = interpreter.text;
     [text.visible, text.invisible, text.outside].join("\n")
 }
 
-impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
+impl<'d, 'a, 's, 'o, const FULL: bool> Interpreter<'d, 'a, 's, 'o, FULL> {
     fn new(document: &'d Document<'a>, sink: &'s mut Sink<'o>, site: &'s Site, page: Area) -> Self {
         Interpreter {
             document,
@@ -291,7 +290,7 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
                     }
                 }
                 Token::Keyword(operator) => {
-                    if operator == "BI" {
+                    if FULL && operator == "BI" {
                         self.inline_image(&mut lexer);
                     } else {
                         self.operator(operator, &operands, resources, depth);
@@ -458,7 +457,7 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
         depth: usize,
     ) {
         let numbers: Vec<f64> = operands.iter().filter_map(Object::number).collect();
-        if self.set_color(operator, operands, &numbers, resources) {
+        if FULL && self.set_color(operator, operands, &numbers, resources) {
             return;
         }
         let number = |index: usize| numbers.get(index).copied().unwrap_or(0.0);
@@ -473,18 +472,20 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
             ]
         };
         match operator {
-            "q" => {
+            "q" if FULL => {
                 if self.stack.len() < 256 {
                     self.stack.push(self.state.clone());
                 }
             }
-            "Q" => {
+            "Q" if FULL => {
                 if let Some(state) = self.stack.pop() {
                     self.state = state;
                 }
             }
-            "cm" if numbers.len() == 6 => self.state.ctm = multiply(matrix(), self.state.ctm),
-            "re" => {
+            "cm" if FULL && numbers.len() == 6 => {
+                self.state.ctm = multiply(matrix(), self.state.ctm)
+            }
+            "re" if FULL => {
                 let area = [
                     number(0),
                     number(1),
@@ -499,11 +500,11 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
                 ];
                 self.extend_path(transform_area(self.state.ctm, area));
             }
-            "m" | "l" => self.extend_path(transform_area(
+            "m" | "l" if FULL => self.extend_path(transform_area(
                 self.state.ctm,
                 [number(0), number(1), number(0), number(1)],
             )),
-            "c" => {
+            "c" if FULL => {
                 for pair in [(0, 1), (2, 3), (4, 5)] {
                     self.extend_path(transform_area(
                         self.state.ctm,
@@ -516,7 +517,7 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
                     ));
                 }
             }
-            "f" | "F" | "f*" | "B" | "B*" | "b" | "b*" => {
+            "f" | "F" | "f*" | "B" | "B*" | "b" | "b*" if FULL => {
                 if let Some(area) = self.path.take() {
                     let paint = match self.state.fill {
                         Some(color) if self.state.fill_alpha >= 0.9 && color.alpha >= 0.9 => {
@@ -527,8 +528,8 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
                     self.paints.push((area, paint));
                 }
             }
-            "S" | "s" | "n" => self.path = None,
-            "W" | "W*" => {
+            "S" | "s" | "n" if FULL => self.path = None,
+            "W" | "W*" if FULL => {
                 if let Some(area) = self.path {
                     self.state.clip = Some(match self.state.clip {
                         Some(clip) => [
@@ -541,7 +542,7 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
                     });
                 }
             }
-            "gs" => self.ext_state(operands, resources),
+            "gs" if FULL => self.ext_state(operands, resources),
             "BT" => {
                 self.text_matrix = IDENTITY;
                 self.line_matrix = IDENTITY;
@@ -550,10 +551,12 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
             "ET" => self.text.separate("\n"),
             "Tf" => {
                 self.state.size = number(0);
-                self.state.font = operands
-                    .first()
-                    .and_then(Object::name)
-                    .map(|name| self.font(name, resources));
+                if FULL {
+                    self.state.font = operands
+                        .first()
+                        .and_then(Object::name)
+                        .map(|name| self.font(name, resources));
+                }
             }
             "Tr" => {
                 self.state.render =
@@ -602,8 +605,8 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
                     }
                 }
             }
-            "Do" => self.draw(operands, resources, depth),
-            "BDC" | "DP" => self.marked(operands, resources),
+            "Do" if FULL => self.draw(operands, resources, depth),
+            "BDC" | "DP" if FULL => self.marked(operands, resources),
             _ => {}
         }
     }
@@ -799,7 +802,11 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
         } else {
             (self.state.fill, self.state.fill_alpha)
         };
-        let (top, background) = self.under(origin);
+        let (top, background) = if FULL {
+            self.under(origin)
+        } else {
+            (None, None)
+        };
         let blends = match (color, background) {
             (Some(color), Some(background)) => color.with_alpha(alpha as f32).hides_on(background),
             _ => false,
@@ -821,11 +828,13 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
         } else {
             let start = self.text.visible.len();
             self.text.visible.push_str(&decoded);
-            self.text.runs.push(Run {
-                points,
-                paints: self.paints.len(),
-                range: (start, self.text.visible.len()),
-            });
+            if FULL {
+                self.text.runs.push(Run {
+                    points,
+                    paints: self.paints.len(),
+                    range: (start, self.text.visible.len()),
+                });
+            }
         }
         self.text_matrix = after;
         self.last_end = Some((after, estimated));
