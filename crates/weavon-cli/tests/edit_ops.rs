@@ -323,6 +323,40 @@ fn an_in_place_edit_needs_the_current_sha256_and_keeps_an_undo_copy() {
     assert_eq!(work.leftovers(), Vec::<String>::new());
 }
 
+#[cfg(all(unix, feature = "office-edit"))]
+#[test]
+fn in_place_preserves_permissions_and_keeps_the_undo_copy_private() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let work = Work::new("permissions");
+    let input = work.0.join("doc.docx");
+    let hash = sha256_hex(&work.read("doc.docx"));
+    let undo = input.with_extension(format!("{hash}.undo"));
+    fs::set_permissions(&input, fs::Permissions::from_mode(0o644)).unwrap();
+
+    work.ok(&[
+        "edit",
+        "replace-text",
+        "doc.docx",
+        "--find",
+        "Net revenue",
+        "--replace",
+        "Gross revenue",
+        "--in-place",
+        "--expect-sha256",
+        &hash,
+    ]);
+
+    assert_eq!(
+        undo.metadata().unwrap().permissions().mode() & 0o7777,
+        0o600
+    );
+    assert_eq!(
+        input.metadata().unwrap().permissions().mode() & 0o7777,
+        0o644
+    );
+}
+
 #[cfg(feature = "office-edit")]
 #[test]
 fn an_in_place_edit_stops_while_another_edit_holds_the_lock() {

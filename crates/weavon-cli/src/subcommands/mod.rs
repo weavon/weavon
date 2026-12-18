@@ -44,6 +44,15 @@ mod watch;
 
 use weavon::Result;
 
+#[cfg(all(unix, any(feature = "office-edit", feature = "pdf-edit")))]
+fn copy_access_mode(input: &std::path::Path, staged: &std::path::Path) -> std::io::Result<()> {
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
+
+    let mode = input.metadata()?.permissions().mode() & 0o777;
+    fs::set_permissions(staged, fs::Permissions::from_mode(mode))
+}
+
 /// A native subcommand.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Subcommand {

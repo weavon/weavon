@@ -254,6 +254,38 @@ fn edits_preserve_bytes_and_require_a_current_revision_to_replace() {
     );
 }
 
+#[cfg(all(unix, feature = "pdf-edit"))]
+#[test]
+fn in_place_preserves_permissions_and_keeps_the_undo_copy_private() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let work = Work::new("permissions");
+    let input = work.0.join("input.pdf");
+    let hash = sha256_hex(&work.read("input.pdf"));
+    let undo = input.with_extension(format!("{hash}.undo"));
+    fs::set_permissions(&input, fs::Permissions::from_mode(0o644)).unwrap();
+
+    work.ok(&[
+        "pdf",
+        "set-info",
+        "input.pdf",
+        "Title",
+        "Changed",
+        "--in-place",
+        "--expect-sha256",
+        &hash,
+    ]);
+
+    assert_eq!(
+        undo.metadata().unwrap().permissions().mode() & 0o7777,
+        0o600
+    );
+    assert_eq!(
+        input.metadata().unwrap().permissions().mode() & 0o7777,
+        0o644
+    );
+}
+
 #[cfg(feature = "pdf-edit")]
 #[test]
 fn an_in_place_edit_stops_while_another_edit_holds_the_lock() {

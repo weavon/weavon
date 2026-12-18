@@ -60,6 +60,8 @@ fn replace(input: &Path, source: &[u8], hash: &str, staged: &TempFile) -> Result
     if read(input, source.len())? != source {
         return Err(app("The input file changed before the replacement."));
     }
+    #[cfg(unix)]
+    super::super::copy_access_mode(input, &staged.0).map_err(app)?;
     fs::rename(&staged.0, input).map_err(app)?;
     sync_parent(input)
 }
