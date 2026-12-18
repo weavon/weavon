@@ -2,6 +2,7 @@
 //! `pandoc-types` 1.23.1 (`Text.Pandoc.Builder`, BSD-3-Clause; see `NOTICE.md`).
 
 use weavon_ast::Inline;
+use weavon_core::shared::text_from;
 
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct Inlines(pub Vec<Inline>);
@@ -42,7 +43,7 @@ impl Inlines {
             last.push_str(text);
             return;
         }
-        self.0.push(Inline::Str(weavon_ast::Text::new(text)));
+        self.0.push(Inline::Str(text_from(text)));
     }
 
     #[inline]

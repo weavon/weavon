@@ -2,6 +2,7 @@
 //! `pandoc-types`, the conversion of a text token to inlines, attributes and URLs.
 
 use weavon_ast::{Attr, Inline, QuoteType, Text};
+use weavon_core::shared::text_from;
 use weavon_core::{Extension, Extensions};
 pub(crate) use weavon_html_reader_cold::special::{TextMode, read_integer, style_property};
 use weavon_tagsoup::BorrowedAttr;
@@ -233,7 +234,7 @@ pub(crate) fn plain_words_trimmed_edges(
     while i < tlen && !is_space_byte(tb[i]) {
         i += 1;
     }
-    let first_word = Inline::Str(Text::new(&trimmed[..i]));
+    let first_word = Inline::Str(text_from(&trimmed[..i]));
     if i == tlen {
         return Some((left_edge, vec![first_word], right_edge));
     }
@@ -274,7 +275,7 @@ pub(crate) fn plain_words_trimmed_edges(
         while i < tlen && !is_space_byte(tb[i]) {
             i += 1;
         }
-        out.push(Inline::Str(Text::new(&trimmed[start..i])));
+        out.push(Inline::Str(text_from(&trimmed[start..i])));
         if i >= tlen {
             break;
         }
@@ -380,7 +381,7 @@ fn split_words(text: &str, out: &mut Inlines) {
             while i < len && !is_space_byte(bytes[i]) {
                 i += 1;
             }
-            Inline::Str(weavon_ast::Text::new(&text[..i]))
+            Inline::Str(text_from(&text[..i]))
         };
         out.push(first);
     }
@@ -408,8 +409,7 @@ fn split_words(text: &str, out: &mut Inlines) {
             while i < len && !is_space_byte(bytes[i]) {
                 i += 1;
             }
-            out.0
-                .push(Inline::Str(weavon_ast::Text::new(&text[start..i])));
+            out.0.push(Inline::Str(text_from(&text[start..i])));
         }
     }
 }
@@ -645,11 +645,11 @@ pub(crate) fn to_attr_excluding(attributes: &[(&str, &str)], exclude: &[&str]) -
     let mut rest = Vec::new();
     for &(key, value) in attributes {
         match key {
-            "id" => id = Text::new(value),
+            "id" => id = text_from(value),
             "class" => {
                 if !value.is_empty() {
                     if !value.bytes().any(|b| b <= b' ' || b >= 0x80) {
-                        classes.push(Text::new(value));
+                        classes.push(text_from(value));
                     } else {
                         classes.extend(value.split_whitespace().map(Text::new));
                     }
@@ -658,12 +658,12 @@ pub(crate) fn to_attr_excluding(attributes: &[(&str, &str)], exclude: &[&str]) -
             "epub:type" => {
                 epub_types = Some(value);
                 if !exclude.contains(&key) {
-                    rest.push((Text::new(key), Text::new(value)));
+                    rest.push((Text::new(key), text_from(value)));
                 }
             }
             _ => {
                 if !exclude.contains(&key) {
-                    rest.push((Text::new(key), Text::new(value)));
+                    rest.push((text_from(key), text_from(value)));
                 }
             }
         }
@@ -686,7 +686,7 @@ pub(crate) fn escape_uri(url: &str) -> Text {
             )
     };
     if !url.bytes().any(needs_escape) {
-        return Text::new(url);
+        return text_from(url);
     }
     weavon_html_reader_cold::special::escape_uri_cold(url)
 }

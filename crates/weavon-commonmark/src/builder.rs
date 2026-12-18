@@ -1,6 +1,7 @@
 //! A list of inlines that joins neighbours as the `Inlines` monoid of `pandoc-types` does.
 
 use weavon_ast::Inline;
+use weavon_core::shared::text_from;
 
 /// Inline content under construction.
 #[derive(Debug, Default, Clone)]
@@ -147,10 +148,10 @@ impl Inlines {
                 if let Some(Inline::Str(a)) = self.0.last_mut() {
                     a.push_str(word);
                 } else {
-                    self.0.push(Inline::Str(weavon_ast::Text::new(word)));
+                    self.0.push(Inline::Str(text_from(word)));
                 }
             } else {
-                self.0.push(Inline::Str(weavon_ast::Text::new(word)));
+                self.0.push(Inline::Str(text_from(word)));
             }
             if i >= len {
                 break;

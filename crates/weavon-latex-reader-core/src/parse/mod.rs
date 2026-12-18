@@ -1,5 +1,6 @@
 //! Hot parser state, token stream, argument helpers, and inline loop.
 
+use weavon_core::shared::text_from;
 pub mod arguments;
 pub mod inline_content;
 pub mod known_words;
@@ -218,7 +219,7 @@ impl Recorders {
     }
 
     fn start(&mut self, prefix: &str) {
-        self.open.push((self.log.len(), Text::from(prefix)));
+        self.open.push((self.log.len(), text_from(prefix)));
     }
 
     fn stop(&mut self) -> Text {
@@ -852,13 +853,13 @@ impl<'a, 'c> Parser<'a, 'c> {
             Kind::Par | Kind::Newline if text.starts_with('\n') => "\n".into(),
             Kind::Word | Kind::Par => match next.filter(|next| next.kind() == Kind::Space) {
                 Some(space) => {
-                    let mut out = Text::new(text);
+                    let mut out = text_from(text);
                     out.push_str(self.tok_text(space));
                     out
                 }
-                None => Text::new(text),
+                None => text_from(text),
             },
-            _ => Text::new(text),
+            _ => text_from(text),
         }
     }
 
@@ -883,7 +884,7 @@ impl<'a, 'c> Parser<'a, 'c> {
 
     pub fn environment_name_ahead(&self) -> Option<Text> {
         self.environment_name_ahead_cow()
-            .map(|name| Text::new(&name))
+            .map(|name| text_from(&name))
     }
 
     pub fn environment_name_ahead_of_argument(&self) -> Option<std::borrow::Cow<'a, str>> {
