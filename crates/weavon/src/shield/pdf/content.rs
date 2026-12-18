@@ -168,7 +168,7 @@ struct Notes {
     nesting: bool,
 }
 
-pub(super) fn page(document: &Document<'_>, sink: &mut Sink<'_>, page: &Page, site: &Site) {
+pub(super) fn page(document: &Document<'_>, sink: &mut Sink<'_>, page: &Page<'_>, site: &Site) {
     let streams: Vec<&Object> = match page.contents().map(|contents| document.resolve(contents)) {
         Some(Object::Array(items)) => items.iter().collect(),
         Some(stream @ Object::Stream(..)) => vec![stream],
@@ -183,7 +183,7 @@ pub(super) fn page(document: &Document<'_>, sink: &mut Sink<'_>, page: &Page, si
         data.push(b'\n');
     }
     let mut interpreter = Interpreter::new(document, sink, site, page.visible_box);
-    interpreter.run(&data, page.resources.as_ref(), 0);
+    interpreter.run(&data, page.resources, 0);
     interpreter.occlude();
     let text = interpreter.text;
     sink.unicode(site, &text.visible);
@@ -202,7 +202,7 @@ pub(super) fn form_text(
     document: &Document<'_>,
     sink: &mut Sink<'_>,
     form: &Object,
-    page: &Page,
+    page: &Page<'_>,
     site: &Site,
 ) -> FormText {
     let Some(data) = document.stream_data(sink, form, site) else {
@@ -214,7 +214,7 @@ pub(super) fn form_text(
     let resources = form
         .dict()
         .and_then(|dict| document.resolve_dict(get(dict, "Resources")))
-        .or(page.resources.as_ref());
+        .or(page.resources);
     let mut interpreter = Interpreter::new(
         document,
         sink,

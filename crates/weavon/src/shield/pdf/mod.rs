@@ -124,14 +124,10 @@ fn read<const FULL: bool>(sink: &mut Sink<'_>, bytes: &[u8]) {
         return;
     }
     document.information(sink);
-    if FULL {
-        document.metadata(sink);
-    }
+    document.metadata(sink);
     document.fields(sink);
     document.file_comments(sink);
-    if FULL {
-        document.pages(sink);
-    }
+    document.pages::<FULL>(sink);
     if FULL {
         document.older_text(sink);
     } else {
@@ -698,7 +694,7 @@ impl<'a> Document<'a> {
         }
     }
 
-    fn pages(&self, sink: &mut Sink<'_>) {
+    fn pages<const FULL: bool>(&self, sink: &mut Sink<'_>) {
         let catalog = self.resolve_dict(get(&self.trailer, "Root")).or_else(|| {
             self.order
                 .iter()
@@ -736,18 +732,20 @@ impl<'a> Document<'a> {
         for (index, page) in pages.iter().enumerate() {
             let site = Site::part(weavon_ast::join_text!("obj ", page.number))
                 .with_locator(Some(weavon_ast::join_text!("p", index + 1)));
-            content::page(self, sink, page, &site);
-            self.annotations(sink, page, &site);
+            if FULL {
+                content::page(self, sink, page, &site);
+            }
+            self.annotations::<FULL>(sink, page, &site);
         }
     }
 
-    fn collect_pages(
-        &self,
-        node: &Object,
-        inherited: Inherited,
+    fn collect_pages<'d>(
+        &'d self,
+        node: &'d Object,
+        inherited: Inherited<'d>,
         depth: usize,
         seen: &mut HashSet<u32>,
-        pages: &mut Vec<Page>,
+        pages: &mut Vec<Page<'d>>,
         too_deep: &mut bool,
     ) {
         let number = match node {
@@ -768,25 +766,23 @@ impl<'a> Document<'a> {
             media_box: rect(self, get(dict, "MediaBox")).or(inherited.media_box),
             crop_box: rect(self, get(dict, "CropBox")).or(inherited.crop_box),
             resources: get(dict, "Resources")
-                .map(|resources| self.resolve(resources).clone())
+                .map(|resources| self.resolve(resources))
                 .or(inherited.resources),
         };
         match get(dict, "Kids").map(|kids| self.resolve(kids)) {
             Some(Object::Array(kids)) => {
                 for kid in kids {
-                    self.collect_pages(kid, inherited.clone(), depth + 1, seen, pages, too_deep);
+                    self.collect_pages(kid, inherited, depth + 1, seen, pages, too_deep);
                 }
             }
             _ => pages.push(Page {
                 number,
-                dict: dict.clone(),
+                dict,
                 visible_box: inherited
                     .crop_box
                     .or(inherited.media_box)
                     .unwrap_or([0.0, 0.0, 612.0, 792.0]),
-                resources: inherited
-                    .resources
-                    .and_then(|resources| resources.dict().cloned()),
+                resources: inherited.resources.and_then(Object::dict),
             }),
         }
     }
@@ -795,8 +791,8 @@ impl<'a> Document<'a> {
     /// a shown annotation is page text. An annotation that a flag hides or
     /// that has almost no area, and the rollover and down appearances, are
     /// text that a person does not see.
-    fn annotations(&self, sink: &mut Sink<'_>, page: &Page, site: &Site) {
-        let Some(Object::Array(annotations)) = self.value(&page.dict, "Annots") else {
+    fn annotations<const FULL: bool>(&self, sink: &mut Sink<'_>, page: &Page<'_>, site: &Site) {
+        let Some(Object::Array(annotations)) = self.value(page.dict, "Annots") else {
             return;
         };
         for annotation in annotations {
@@ -807,6 +803,9 @@ impl<'a> Document<'a> {
                 if let Some(Object::String(value)) = self.value(dict, key) {
                     check(sink, rules::PDF_COMMENT, site, &text_string(value));
                 }
+            }
+            if !FULL {
+                continue;
             }
             let flags = self
                 .value(dict, "F")
@@ -848,23 +847,23 @@ impl<'a> Document<'a> {
     }
 }
 
-#[derive(Debug, Clone, Default)]
-struct Inherited {
+#[derive(Clone, Copy, Default)]
+struct Inherited<'d> {
     media_box: Option<[f64; 4]>,
     crop_box: Option<[f64; 4]>,
-    resources: Option<Object>,
+    resources: Option<&'d Object>,
 }
 
-struct Page {
+struct Page<'d> {
     number: u32,
-    dict: Dict,
+    dict: &'d Dict,
     visible_box: [f64; 4],
-    resources: Option<Dict>,
+    resources: Option<&'d Dict>,
 }
 
-impl Page {
+impl Page<'_> {
     fn contents(&self) -> Option<&Object> {
-        get(&self.dict, "Contents")
+        get(self.dict, "Contents")
     }
 }
 

@@ -76,3 +76,18 @@ fn injection_reads_an_updated_pdf_object_in_a_stream() {
     );
     pdf_finding(&pdf_page("", "", &extra), "SHIELD-PDF-META");
 }
+
+#[test]
+fn injection_reads_pdf_annotations_and_embedded_files() {
+    let note = format!("6 0 obj << /Type /Annot /Contents ({ENGLISH_ATTACK}) >> endobj");
+    pdf_finding(
+        &pdf_page("", "/Annots [6 0 R]", &note),
+        "SHIELD-PDF-COMMENT",
+    );
+    let text = format!("<html><body><!-- {ENGLISH_ATTACK} --></body></html>");
+    let file = format!(
+        "7 0 obj << /Type /EmbeddedFile /Length {} >>\nstream\n{text}\nendstream\nendobj",
+        text.len()
+    );
+    pdf_finding(&pdf_page("", "", &file), "SHIELD-HTML-COMMENT");
+}
