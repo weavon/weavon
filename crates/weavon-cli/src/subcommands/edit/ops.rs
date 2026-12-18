@@ -430,8 +430,15 @@ impl<'t> Fields<'t> {
     fn cells(&self) -> Found<CellTarget> {
         let at = self.need("at")?;
         let range = match at.rsplit_once('/') {
-            Some((_, cell)) if !at.contains(':') => format!("{at}:{cell}"),
-            _ => at.to_owned(),
+            Some((sheet, cells)) => {
+                let sheet = sheet.replace('#', "%23");
+                if cells.contains(':') {
+                    format!("{sheet}/{cells}")
+                } else {
+                    format!("{sheet}/{cells}:{cells}")
+                }
+            }
+            None => at.to_owned(),
         };
         match locator_part(&range)? {
             part @ Part::Range { .. } => Ok(CellTarget::Part(part)),

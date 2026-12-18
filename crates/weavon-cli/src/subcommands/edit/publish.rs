@@ -30,6 +30,8 @@ pub(super) fn publish(
     }
     match dest {
         Destination::Copy(path) => {
+            #[cfg(unix)]
+            super::super::copy_access_mode(input, &staged.0).map_err(app)?;
             fs::hard_link(&staged.0, path).map_err(|error| match error.kind() {
                 ErrorKind::AlreadyExists => app(format!(
                     "{} exists. Use -o to select a new file.",

@@ -80,7 +80,14 @@ impl Attribution {
         &self.date
     }
 
-    pub(super) fn push_attributes(&self, prefix: &str, id: u32, out: &mut String) {
+    pub(super) fn push_attributes(
+        &self,
+        word: &super::scan::WordPrefix,
+        id: u32,
+        out: &mut String,
+    ) {
+        let prefix = &word.prefix;
+        out.push_str(&word.declaration);
         out.push_str(&format!(" {prefix}id=\"{id}\" {prefix}author=\""));
         push_attribute_value(&self.author, out);
         out.push_str(&format!("\" {prefix}date=\"{}\"", self.date));
@@ -234,7 +241,14 @@ mod tests {
         let mut out = String::new();
         Attribution::new("A \"&\"\tB\nC", "2026-12-17")
             .unwrap()
-            .push_attributes("w:", 7, &mut out);
+            .push_attributes(
+                &super::super::scan::WordPrefix {
+                    prefix: "w:".into(),
+                    declaration: String::new(),
+                },
+                7,
+                &mut out,
+            );
         assert_eq!(
             out,
             r#" w:id="7" w:author="A &quot;&amp;&quot;&#9;B&#10;C" w:date="2026-12-17T00:00:00Z""#

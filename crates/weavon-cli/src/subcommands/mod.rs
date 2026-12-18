@@ -49,7 +49,14 @@ fn copy_access_mode(input: &std::path::Path, staged: &std::path::Path) -> std::i
     use std::fs;
     use std::os::unix::fs::PermissionsExt;
 
-    let mode = input.metadata()?.permissions().mode() & 0o777;
+    let metadata = fs::symlink_metadata(input)?;
+    if !metadata.is_file() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "The input is not a regular file.",
+        ));
+    }
+    let mode = metadata.permissions().mode() & 0o777;
     fs::set_permissions(staged, fs::Permissions::from_mode(mode))
 }
 
@@ -135,6 +142,10 @@ impl Subcommand {
         Subcommand::Pdf,
         Subcommand::Edit,
     ];
+
+    pub(crate) fn hidden(self) -> bool {
+        self == Self::Edit && !cfg!(feature = "office-edit")
+    }
 
     /// Returns the word of the subcommand.
     pub fn name(self) -> &'static str {

@@ -16,7 +16,7 @@ use super::output::{Budget, Sink};
 use super::publish::{DocxEditOutput, Origin, PartEdit, publish};
 use super::replace::{EditTarget, TextEdit, check_new_text, find_matches, resolve, write_part};
 use super::runs::{Markup, comment_end, comment_start};
-use super::scan::{STRICT_WORD_URI, WORD_URI};
+use super::scan::{STRICT_WORD_URI, WORD_URI, WordPrefix};
 
 const CONTENT_TYPES: &str = "[Content_Types].xml";
 const COMMENTS_CONTENT_TYPE: &str =
@@ -155,9 +155,17 @@ impl<'a> NewCommentsPart<'a> {
         };
         let types = utf8(CONTENT_TYPES, self.types)?;
         let folder = self.main.rsplit_once('/').map_or("", |(folder, _)| folder);
-        let path = free_part_name(package, folder, types);
+        let document = parse_part(CONTENT_TYPES, types, self.limits)?;
+        let path = free_part_name(package, folder, &document);
         let file = path.rsplit('/').next().unwrap_or(&path).to_owned();
-        let entry = comment_element("w:", id, comment);
+        let entry = comment_element(
+            &WordPrefix {
+                prefix: "w:".into(),
+                declaration: String::new(),
+            },
+            id,
+            comment,
+        );
         let part = format!("{XML_DECLARATION}<w:comments xmlns:w=\"{uri}\">{entry}</w:comments>");
         let mut out = budget.part(&path, &[]);
         out.push(part.as_bytes())?;
@@ -186,7 +194,7 @@ impl<'a> NewCommentsPart<'a> {
                 out.into_bytes()
             }
             None => {
-                if !has_rels_type(types, self.rels_path, self.limits)? {
+                if !has_rels_type(&document, self.rels_path) {
                     overrides.push(format!(
                         "Default Extension=\"rels\" ContentType=\"{RELATIONSHIPS_CONTENT_TYPE}\""
                     ));
@@ -282,10 +290,9 @@ fn anchor<'p>(
                 })?;
             let source = utf8(&part.path, &part.bytes)?;
             let name = source.get(node.name.clone()).unwrap_or_default();
-            let prefix = name
-                .rsplit_once(':')
-                .map_or(String::new(), |(prefix, _)| format!("{prefix}:"));
-            let (start, end) = (comment_start(&prefix, id), comment_end(&prefix, id));
+            let prefix = name.split_once(':').map_or("", |(prefix, _)| prefix);
+            let word = part.tree.word_prefix(node.name.start, prefix);
+            let (start, end) = (comment_start(&word, id), comment_end(&word, id));
             let mut out = budget.part(&part.path, &part.bytes);
             if node.content.start == node.range.end {
                 let tag = source.get(node.range.clone()).unwrap_or_default();
@@ -361,7 +368,10 @@ fn append_comment<'p>(
 ) -> Result<PartEdit<'p>, DocxEditError> {
     let source = utf8(&part.path, &part.bytes)?;
     let root = root_of(&part.path, source)?;
-    let entry = comment_element(&root.prefix, id, comment);
+    let word = part
+        .tree
+        .word_prefix(root.start_tag.start + 1, &root.prefix);
+    let entry = comment_element(&word, id, comment);
     let mut out = budget.part(&part.path, &part.bytes);
     push_into_root(&root, source, &entry, &mut out)?;
     let base = package.paragraphs(part);
@@ -377,9 +387,10 @@ fn append_comment<'p>(
     })
 }
 
-fn comment_element(prefix: &str, id: u32, comment: &DocxComment) -> String {
+fn comment_element(word: &WordPrefix, id: u32, comment: &DocxComment) -> String {
+    let prefix = &word.prefix;
     let mut xml = format!("<{prefix}comment");
-    comment.by.push_attributes(prefix, id, &mut xml);
+    comment.by.push_attributes(word, id, &mut xml);
     xml.push_str(&format!(
         "><{prefix}p><{prefix}r><{prefix}annotationRef/></{prefix}r>"
     ));
@@ -409,8 +420,14 @@ fn new_origins(comment: &DocxComment) -> impl Iterator<Item = Origin> {
     })
 }
 
-fn free_part_name(package: &Package<'_>, folder: &str, types: &str) -> String {
-    let overrides = types.to_ascii_lowercase();
+fn free_part_name(package: &Package<'_>, folder: &str, types: &XmlDoc) -> String {
+    let overrides: BTreeSet<_> = types
+        .root
+        .elements()
+        .filter(|element| element.name.local.as_str() == "Override")
+        .filter_map(|element| element.attr_local("PartName"))
+        .map(|name| name.trim_start_matches('/').to_ascii_lowercase())
+        .collect();
     (0u32..)
         .map(|number| {
             let file = match number {
@@ -422,10 +439,7 @@ fn free_part_name(package: &Package<'_>, folder: &str, types: &str) -> String {
                 _ => format!("{folder}/{file}"),
             }
         })
-        .find(|path| {
-            !package.has_entry(path)
-                && !overrides.contains(&format!("\"/{}\"", path.to_ascii_lowercase()))
-        })
+        .find(|path| !package.has_entry(path) && !overrides.contains(&path.to_ascii_lowercase()))
         .unwrap_or_default()
 }
 
@@ -434,7 +448,20 @@ fn free_relationship_id(
     text: &str,
     limits: ArchiveLimits,
 ) -> Result<String, DocxEditError> {
-    let used: BTreeSet<String> = parse_relationships(&parse_part(path, text, limits)?)
+    let relationships = parse_relationships(&parse_part(path, text, limits)?);
+    if relationships.iter().any(|rel| {
+        matches!(
+            rel.kind.as_str(),
+            COMMENTS_RELATIONSHIP | STRICT_COMMENTS_RELATIONSHIP
+        )
+    }) {
+        return Err(DocxEditError::MalformedPart {
+            part: path.to_owned(),
+            offset: 0,
+            detail: "the comments relationship has no comments part".to_owned(),
+        });
+    }
+    let used: BTreeSet<String> = relationships
         .into_iter()
         .map(|relationship| relationship.id.to_string())
         .collect();
@@ -449,10 +476,9 @@ fn free_relationship_id(
         .unwrap_or_default())
 }
 
-fn has_rels_type(types: &str, path: &str, limits: ArchiveLimits) -> Result<bool, DocxEditError> {
+fn has_rels_type(document: &XmlDoc, path: &str) -> bool {
     let part = format!("/{path}");
-    let document = parse_part(CONTENT_TYPES, types, limits)?;
-    Ok(document
+    document
         .root
         .elements()
         .any(|element| match element.name.local.as_ref() {
@@ -463,7 +489,7 @@ fn has_rels_type(types: &str, path: &str, limits: ArchiveLimits) -> Result<bool,
                 .attr_local("PartName")
                 .is_some_and(|name| name.eq_ignore_ascii_case(&part)),
             _ => false,
-        }))
+        })
 }
 
 fn parse_part(path: &str, text: &str, limits: ArchiveLimits) -> Result<XmlDoc, DocxEditError> {

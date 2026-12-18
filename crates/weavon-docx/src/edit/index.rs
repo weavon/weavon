@@ -417,7 +417,7 @@ pub(super) fn index_part(
     let ranges: Vec<_> = nodes.iter().map(|node| node.range.clone()).collect();
     let mut paragraphs = Vec::with_capacity(nodes.len());
     for group in groups(&ranges) {
-        let runs = Runs::read(bytes, path, &group)?;
+        let runs = Runs::read(bytes, path, &tree, &group)?;
         for (at, node) in nodes
             .get(group.paragraphs.clone())
             .unwrap_or_default()

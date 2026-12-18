@@ -78,9 +78,89 @@ pub(super) struct PartTree {
     pub(super) nodes: Vec<Node>,
     pub(super) annotation_ids: Vec<u32>,
     pub(super) strict: bool,
+    scopes: Vec<Scope>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Scope {
+    start: usize,
+    end: usize,
+    parent: Option<usize>,
+    declarations: Vec<(String, String)>,
+}
+
+pub(super) struct WordPrefix {
+    pub(super) prefix: String,
+    pub(super) declaration: String,
 }
 
 impl PartTree {
+    pub(super) fn word_prefix(&self, at: usize, preferred: &str) -> WordPrefix {
+        let bindings = self.bindings(at);
+        let resolve = |prefix: &str| {
+            bindings
+                .iter()
+                .rev()
+                .find(|(p, _)| *p == prefix)
+                .map(|pair| pair.1)
+        };
+        let preferred = preferred.trim_end_matches(':');
+        let uri = match resolve(preferred) {
+            Some(uri @ (WORD_URI | STRICT_WORD_URI)) => uri,
+            _ if self.strict => STRICT_WORD_URI,
+            _ => WORD_URI,
+        };
+        let bound = std::iter::once(preferred)
+            .chain(
+                bindings
+                    .iter()
+                    .rev()
+                    .filter(|pair| pair.1 == uri)
+                    .map(|pair| pair.0),
+            )
+            .find(|p| !p.is_empty() && resolve(p) == Some(uri));
+        match bound {
+            Some(prefix) => WordPrefix {
+                prefix: format!("{prefix}:"),
+                declaration: String::new(),
+            },
+            None => {
+                let mut prefix = "w".to_owned();
+                let mut number = 0;
+                while resolve(&prefix).is_some() {
+                    number += 1;
+                    prefix = format!("w{number}");
+                }
+                WordPrefix {
+                    declaration: format!(r#" xmlns:{prefix}="{uri}""#),
+                    prefix: format!("{prefix}:"),
+                }
+            }
+        }
+    }
+
+    pub(super) fn bindings(&self, at: usize) -> Vec<(&str, &str)> {
+        let mut next = self
+            .scopes
+            .partition_point(|scope| scope.start < at)
+            .checked_sub(1);
+        let mut result = Vec::new();
+        while let Some(scope) = next.and_then(|idx| self.scopes.get(idx)) {
+            if at < scope.end {
+                result.extend(
+                    scope
+                        .declarations
+                        .iter()
+                        .rev()
+                        .map(|(p, uri)| (p.as_str(), uri.as_str())),
+                );
+            }
+            next = scope.parent;
+        }
+        result.reverse();
+        result
+    }
+
     pub(super) fn paragraphs(&self) -> impl Iterator<Item = &Node> {
         self.nodes
             .iter()
@@ -111,6 +191,7 @@ struct Open<'s> {
     start: usize,
     start_tag_end: usize,
     bindings: usize,
+    scope: Option<usize>,
     node: Option<usize>,
     skipped: bool,
 }
@@ -149,6 +230,21 @@ pub(super) fn scan_part(part: &[u8]) -> Result<PartTree, ScanError> {
                 let (qname, _) = xml_scan::split_name(body);
                 let outer = bindings.len();
                 let attributes = bind(body, body_start, qname, &mut bindings)?;
+                let mut scope = stack.last().and_then(|open| open.scope);
+                if bindings.len() > outer {
+                    tree.scopes.push(Scope {
+                        start,
+                        end,
+                        parent: scope,
+                        declarations: bindings
+                            .get(outer..)
+                            .unwrap_or_default()
+                            .iter()
+                            .map(|(p, uri)| ((*p).to_owned(), uri.to_string()))
+                            .collect(),
+                    });
+                    scope = Some(tree.scopes.len() - 1);
+                }
                 tree.strict |= bindings
                     .get(outer..)
                     .unwrap_or_default()
@@ -200,6 +296,7 @@ pub(super) fn scan_part(part: &[u8]) -> Result<PartTree, ScanError> {
                     start,
                     start_tag_end: end,
                     bindings: outer,
+                    scope,
                     node,
                     skipped,
                 };
@@ -268,6 +365,11 @@ fn close(
     open: Open<'_>,
     end_tag: Range<usize>,
 ) {
+    if bindings.len() > open.bindings
+        && let Some(scope) = open.scope.and_then(|idx| tree.scopes.get_mut(idx))
+    {
+        scope.end = end_tag.end;
+    }
     bindings.truncate(open.bindings);
     *skip_depth = skip_depth.saturating_sub(usize::from(open.skipped));
     if let Some(node) = open.node.and_then(|node| tree.nodes.get_mut(node)) {

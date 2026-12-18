@@ -7,9 +7,10 @@ use weavon_core::shared::xml_scan::{self, Attributes, Kind, Scanner};
 
 use super::super::attribution::Attribution;
 use super::super::error::DocxEditError;
-use super::super::index::FreshIds;
+use super::super::index::{FreshIds, PackagePart};
 use super::super::insert::push_text;
 use super::super::output::Sink;
+use super::super::scan::{PartTree, WordPrefix};
 use super::{Cut, Cuts, Runs, XML_SPACE, element, is_symbol};
 
 #[derive(Clone, Copy)]
@@ -30,6 +31,7 @@ struct Head {
     content_start: usize,
     end_tag_start: usize,
     prefix: String,
+    word: WordPrefix,
 }
 
 struct Props {
@@ -50,7 +52,7 @@ struct Splice {
 impl Runs {
     pub(in crate::edit) fn write_marked(
         &self,
-        part: &[u8],
+        part: &PackagePart,
         cuts: &Cuts<'_>,
         markup: Markup<'_>,
         ids: &mut FreshIds,
@@ -59,7 +61,8 @@ impl Runs {
         let cuts = cuts.0.as_slice();
         let pieces = self.run_text.pieces();
         let mut writer = Writer {
-            part,
+            part: &part.bytes,
+            tree: &part.tree,
             cuts,
             markup,
             ids,
@@ -112,6 +115,7 @@ fn touched_runs(pieces: &[RunPiece], cuts: &[Cut<'_>]) -> Vec<(Range<usize>, Vec
 
 struct Writer<'w, 'c> {
     part: &'w [u8],
+    tree: &'w PartTree,
     cuts: &'w [Cut<'c>],
     markup: Markup<'w>,
     ids: &'w mut FreshIds,
@@ -137,7 +141,7 @@ impl Writer<'_, '_> {
         let (Some(first), Some(last)) = (own.first(), own.last()) else {
             return Ok(());
         };
-        let head = head(self.part, run.clone()).ok_or_else(|| {
+        let head = head(self.part, self.tree, run.clone()).ok_or_else(|| {
             DocxEditError::verify(None, "a run with text has no start tag and end tag")
         })?;
         let leading_blank = self.blank(head.content_start..element(self.part, first).start);
@@ -199,7 +203,7 @@ impl Writer<'_, '_> {
             }
         }
         if let Some(Class::Delete(cut)) = state.open {
-            state.out.push_str(&format!("</{}del>", head.prefix));
+            state.out.push_str(&format!("</{}del>", head.word.prefix));
             self.push_insert(&mut state, cut)?;
         }
         let ends_at_run_end = pieces
@@ -303,7 +307,9 @@ impl Writer<'_, '_> {
         match state.open.take() {
             Some(Class::Keep) => state.out.push_str(&format!("</{prefix}r>")),
             Some(Class::Delete(cut)) => {
-                state.out.push_str(&format!("</{prefix}r></{prefix}del>"));
+                state
+                    .out
+                    .push_str(&format!("</{prefix}r></{}del>", state.head.word.prefix));
                 self.push_insert(state, cut)?;
             }
             None => {}
@@ -342,9 +348,9 @@ impl Writer<'_, '_> {
         sink: &impl Sink,
     ) -> Result<(), DocxEditError> {
         if let Markup::Track(by) = self.markup {
-            let prefix = &state.head.prefix;
-            state.out.push_str(&format!("<{prefix}del"));
-            by.push_attributes(prefix, self.ids.take()?, &mut state.out);
+            let word = &state.head.word;
+            state.out.push_str(&format!("<{}del", word.prefix));
+            by.push_attributes(word, self.ids.take()?, &mut state.out);
             state.out.push('>');
         }
         self.check(state, sink)
@@ -362,8 +368,8 @@ impl Writer<'_, '_> {
         let id = self.ids.take()?;
         let head = state.head;
         let prefix = &head.prefix;
-        state.out.push_str(&format!("<{prefix}ins"));
-        by.push_attributes(prefix, id, &mut state.out);
+        state.out.push_str(&format!("<{}ins", head.word.prefix));
+        by.push_attributes(&head.word, id, &mut state.out);
         state.out.push('>');
         state.out.push_str(self.text(head.start_tag.clone()));
         if let Some(props) = &head.props {
@@ -378,19 +384,21 @@ impl Writer<'_, '_> {
             }
         }
         push_text(prefix, cut.insert, &mut state.out);
-        state.out.push_str(&format!("</{prefix}r></{prefix}ins>"));
+        state
+            .out
+            .push_str(&format!("</{prefix}r></{}ins>", head.word.prefix));
         Ok(())
     }
 
     fn push_comment_start(&self, state: &mut RunState<'_>) {
         if let Markup::Comment { id } = self.markup {
-            state.out.push_str(&comment_start(&state.head.prefix, id));
+            state.out.push_str(&comment_start(&state.head.word, id));
         }
     }
 
     fn push_comment_end(&self, state: &mut RunState<'_>) {
         if let Markup::Comment { id } = self.markup {
-            state.out.push_str(&comment_end(&state.head.prefix, id));
+            state.out.push_str(&comment_end(&state.head.word, id));
         }
     }
 
@@ -440,17 +448,25 @@ impl Writer<'_, '_> {
     }
 }
 
-pub(in crate::edit) fn comment_start(prefix: &str, id: u32) -> String {
-    format!("<{prefix}commentRangeStart {prefix}id=\"{id}\"/>")
+pub(in crate::edit) fn comment_start(word: &WordPrefix, id: u32) -> String {
+    let WordPrefix {
+        prefix,
+        declaration,
+    } = word;
+    format!(r#"<{prefix}commentRangeStart{declaration} {prefix}id="{id}"/>"#)
 }
 
-pub(in crate::edit) fn comment_end(prefix: &str, id: u32) -> String {
+pub(in crate::edit) fn comment_end(word: &WordPrefix, id: u32) -> String {
+    let WordPrefix {
+        prefix,
+        declaration,
+    } = word;
     format!(
-        "<{prefix}commentRangeEnd {prefix}id=\"{id}\"/><{prefix}r><{prefix}commentReference {prefix}id=\"{id}\"/></{prefix}r>"
+        r#"<{prefix}commentRangeEnd{declaration} {prefix}id="{id}"/><{prefix}r{declaration}><{prefix}commentReference {prefix}id="{id}"/></{prefix}r>"#
     )
 }
 
-fn head(part: &[u8], run: Range<usize>) -> Option<Head> {
+fn head(part: &[u8], tree: &PartTree, run: Range<usize>) -> Option<Head> {
     let bytes = part.get(run.clone())?;
     let source = std::str::from_utf8(bytes).ok()?;
     let mut scanner = Scanner::new(bytes);
@@ -472,6 +488,7 @@ fn head(part: &[u8], run: Range<usize>) -> Option<Head> {
         let body = source.get(token.body.clone())?;
         match token.kind {
             Kind::Text if body.bytes().all(xml_scan::is_space) => {}
+            Kind::Comment | Kind::Pi => {}
             Kind::Start | Kind::Empty if local(xml_scan::split_name(body).0) == "rPr" => {
                 let range = if token.kind == Kind::Empty {
                     at..scanner.position()
@@ -497,6 +514,7 @@ fn head(part: &[u8], run: Range<usize>) -> Option<Head> {
         props,
         content_start,
         end_tag_start,
+        word: tree.word_prefix(run.start, &prefix),
         prefix,
     })
 }

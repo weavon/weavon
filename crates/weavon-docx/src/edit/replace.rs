@@ -376,7 +376,7 @@ fn find<'p, 'e>(
             }
             continue;
         }
-        let runs = Runs::read(&part.bytes, &part.path, &group)?;
+        let runs = Runs::read(&part.bytes, &part.path, &part.tree, &group)?;
         let mut cuts = Vec::new();
         for at in wanted {
             let own = at - group.paragraphs.start;
@@ -446,11 +446,9 @@ pub(super) fn write_part<'p>(
             .map_or(at..at, |paragraph| paragraph.xml_range.clone());
         out.copy(at..range.start)?;
         match markup {
-            Some(markup) => {
-                group
-                    .runs
-                    .write_marked(&part.bytes, &group.cuts, markup, ids, &mut out)?
-            }
+            Some(markup) => group
+                .runs
+                .write_marked(part, &group.cuts, markup, ids, &mut out)?,
             None => group.runs.write(&part.bytes, &group.cuts, &mut out)?,
         }
         at = range.end;

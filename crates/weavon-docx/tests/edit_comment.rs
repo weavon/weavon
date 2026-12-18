@@ -632,3 +632,47 @@ fn a_dangling_comments_relationship_stops_the_edit() {
     );
     assert!(matches!(result, Err(DocxEditError::MalformedPart { .. })));
 }
+
+#[test]
+fn a_default_namespace_needs_local_bindings_for_the_comment_ids() {
+    let types = content_types(&[(
+        "/word/document.xml".to_owned(),
+        format!("{MAIN}.document.main+xml"),
+    )]);
+    let root = relationship_part(&[(
+        "rId1".into(),
+        "officeDocument".into(),
+        "word/document.xml".into(),
+    )]);
+    for (extra, prefix) in [("", "w"), (r#" xmlns:w="urn:other""#, "w1")] {
+        let word = edit_support::W;
+        let props = "<rPr><b/></rPr>";
+        let document = format!(
+            r#"<document xmlns="{word}"{extra}><body><p><r><!-- fmt -->{props}<t>Hello world today</t></r></p></body></document>"#
+        );
+        let source = zip(&[
+            ("[Content_Types].xml", types.as_bytes()),
+            ("_rels/.rels", root.as_bytes()),
+            ("word/document.xml", document.as_bytes()),
+        ]);
+        let output = comment(
+            &source,
+            on_text(EditTarget::Block(block(1)), "world"),
+            "Note",
+        )
+        .unwrap();
+        let xml = entry_text(&output.bytes, "word/document.xml");
+        assert_eq!(
+            xml.matches(&format!(r#" xmlns:{prefix}="{word}""#)).count(),
+            3,
+            "{xml}"
+        );
+        assert_eq!(
+            xml.matches(&format!(r#" {prefix}:id="0""#)).count(),
+            3,
+            "{xml}"
+        );
+        assert_eq!(xml.matches(props).count(), 3, "{xml}");
+        assert_eq!(xml.matches("<!-- fmt -->").count(), 1);
+    }
+}

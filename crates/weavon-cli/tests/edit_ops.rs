@@ -969,3 +969,32 @@ fn inline_flags_accept_only_boolean_values() {
     let result = work.run_with(&[plain, &["--all=1"]].concat(), b"");
     assert_eq!(result.status.code(), Some(6));
 }
+
+#[cfg(feature = "office-edit")]
+#[test]
+fn inline_notes_flag_selects_the_notes_or_the_slide() {
+    let work = Work::new("notes");
+    let mut args = [
+        "edit",
+        "replace-text",
+        "deck.pptx",
+        "--slide",
+        "1",
+        "--shape",
+        "3",
+        "--find",
+        "Net",
+        "--replace",
+        "Gross",
+        "--notes=true",
+    ];
+    let notes = work.run_with(&args, b"");
+    assert_eq!(notes.status.code(), Some(4));
+    assert!(String::from_utf8_lossy(&notes.stderr).contains("no notes"));
+    args[11] = "--notes=false";
+    work.ok(&args);
+    assert!(
+        work.plain("deck.edited.pptx")
+            .contains("Gross revenue rose.")
+    );
+}

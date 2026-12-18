@@ -15,7 +15,7 @@ use crate::zip::crc32_bytes;
 /// The scope must hold well-formed XML content, so each element that starts
 /// in the scope also ends in it. An element is a run, a paragraph, or text
 /// when its namespace is the Transitional or the Strict OOXML namespace of
-/// the dialect. A prefix that no declaration in the scope binds keeps its
+/// the dialect. A prefix that no declaration in the part binds keeps its
 /// usual namespace, so `w:` is WordprocessingML and `a:` is DrawingML in a
 /// scope inside a part. The logical text joins the text of the runs in
 /// document order. A tab is `\t`, and a line break is `\n`. A `\n` also
@@ -28,6 +28,27 @@ pub fn extract_run_text(
     scope: Range<usize>,
     dialect: Dialect,
 ) -> Result<RunText, RunTextError> {
+    read_runs(part, scope, dialect, None)
+}
+
+/// Reads a scoped XML fragment with the namespace declarations of its ancestors.
+/// Give the prefix and URI pairs in order from the root to the parent.
+/// The empty prefix denotes the default namespace.
+pub fn extract_run_text_with_namespaces(
+    part: &[u8],
+    scope: Range<usize>,
+    dialect: Dialect,
+    bindings: &[(&str, &str)],
+) -> Result<RunText, RunTextError> {
+    read_runs(part, scope, dialect, Some(bindings))
+}
+
+fn read_runs(
+    part: &[u8],
+    scope: Range<usize>,
+    dialect: Dialect,
+    bindings: Option<&[(&str, &str)]>,
+) -> Result<RunText, RunTextError> {
     let bytes = part.get(scope.clone()).ok_or(RunTextError::Scope {
         scope: scope.clone(),
         len: part.len(),
@@ -39,6 +60,15 @@ pub fn extract_run_text(
         return Err(syntax(base + at, "the character is not allowed in XML 1.0"));
     }
     let mut scan = Scan::new(dialect.vocabulary());
+    if let Some(bindings) = bindings {
+        scan.bindings.extend(
+            bindings
+                .iter()
+                .map(|&(prefix, uri)| (prefix, Cow::Borrowed(uri))),
+        );
+    } else {
+        scan.inherit(part.get(..base).unwrap_or_default())?;
+    }
     let mut scanner = Scanner::new(bytes);
     loop {
         let start = scanner.position();
@@ -259,6 +289,31 @@ impl<'s> Scan<'s> {
             bindings: outer,
             role,
         });
+        Ok(())
+    }
+
+    fn inherit(&mut self, part: &'s [u8]) -> Result<(), RunTextError> {
+        let mut stack = Vec::new();
+        let mut scanner = Scanner::new(part);
+        loop {
+            let at = scanner.position();
+            let token = scanner
+                .read()
+                .map_err(|error| syntax(at, error.message()))?;
+            match token.kind {
+                Kind::Start => {
+                    stack.push(self.bindings.len());
+                    let body = std::str::from_utf8(part.get(token.body).unwrap_or_default())
+                        .map_err(|_| syntax(at, "the bytes are not UTF-8"))?;
+                    if body.contains("xmlns") {
+                        self.bind_namespaces(body, xml_scan::split_name(body).0, at)?;
+                    }
+                }
+                Kind::End => self.bindings.truncate(stack.pop().unwrap_or_default()),
+                Kind::Eof => break,
+                _ => {}
+            }
+        }
         Ok(())
     }
 
