@@ -43,6 +43,10 @@ impl Work {
         std::fs::write(self.0.join(name), text).expect("the file is written");
     }
 
+    fn write_zip(&self, name: &str, entries: &[(&str, &str)]) {
+        std::fs::write(self.0.join(name), stored_zip(entries)).expect("the file is written");
+    }
+
     fn run(&self, args: &[&str]) -> Output {
         self.run_with_input(args, "")
     }
@@ -345,6 +349,100 @@ fn selector_text(text: &str) -> String {
         .collect()
 }
 
+/// Returns a ZIP archive that stores each entry without compression
+/// (APPNOTE.TXT 6.3.10, clause 4.3).
+fn stored_zip(entries: &[(&str, &str)]) -> Vec<u8> {
+    let mut archive = Vec::new();
+    let mut directory = Vec::new();
+    for (name, text) in entries {
+        let mut crc = flate2::Crc::new();
+        crc.update(text.as_bytes());
+        let size = u32::try_from(text.len()).expect("a small entry");
+        let mut fields = vec![20, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        fields.extend(crc.sum().to_le_bytes());
+        fields.extend(size.to_le_bytes());
+        fields.extend(size.to_le_bytes());
+        fields.extend(
+            u16::try_from(name.len())
+                .expect("a short name")
+                .to_le_bytes(),
+        );
+        fields.extend([0, 0]);
+        directory.extend(0x0201_4b50_u32.to_le_bytes());
+        directory.extend([20, 0]);
+        directory.extend(&fields);
+        directory.extend([0; 10]);
+        directory.extend(
+            u32::try_from(archive.len())
+                .expect("a small archive")
+                .to_le_bytes(),
+        );
+        directory.extend(name.as_bytes());
+        archive.extend(0x0403_4b50_u32.to_le_bytes());
+        archive.extend(fields);
+        archive.extend(name.as_bytes());
+        archive.extend(text.as_bytes());
+    }
+    let count = u16::try_from(entries.len())
+        .expect("few entries")
+        .to_le_bytes();
+    let offset = u32::try_from(archive.len()).expect("a small archive");
+    let length = u32::try_from(directory.len()).expect("a small directory");
+    archive.extend(directory);
+    archive.extend(0x0605_4b50_u32.to_le_bytes());
+    archive.extend([0, 0, 0, 0]);
+    archive.extend(count);
+    archive.extend(count);
+    archive.extend(length.to_le_bytes());
+    archive.extend(offset.to_le_bytes());
+    archive.extend([0, 0]);
+    archive
+}
+
+const DOCX: (&str, &[(&str, &str)]) = (
+    "fake.docx",
+    &[(
+        "word/document.xml",
+        "<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:body/></w:document>",
+    )],
+);
+
+const PPTX: (&str, &[(&str, &str)]) = (
+    "fake.pptx",
+    &[(
+        "ppt/presentation.xml",
+        "<p:presentation xmlns:p=\"http://schemas.openxmlformats.org/presentationml/2006/main\"/>",
+    )],
+);
+
+const XLSX: (&str, &[(&str, &str)]) = (
+    "fake.xlsx",
+    &[(
+        "xl/workbook.xml",
+        "<workbook xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"/>",
+    )],
+);
+
+const ODT: (&str, &[(&str, &str)]) = (
+    "fake.odt",
+    &[("mimetype", "application/vnd.oasis.opendocument.text")],
+);
+
+const EPUB: (&str, &[(&str, &str)]) = (
+    "fake.epub",
+    &[
+        ("mimetype", "application/epub+zip"),
+        (
+            "META-INF/container.xml",
+            "<container xmlns=\"urn:oasis:names:tc:opendocument:xmlns:container\" version=\"1.0\"><rootfiles><rootfile full-path=\"book.opf\" media-type=\"application/oebps-package+xml\"/></rootfiles></container>",
+        ),
+        (
+            "book.opf",
+            "<package xmlns=\"http://www.idpf.org/2007/opf\" version=\"3.0\"><manifest/><spine/></package>",
+        ),
+    ],
+);
+
 fn injection_json(work: &Work, file: &str) -> (Vec<Value>, Option<i32>) {
     let out = work.run(&["check", "--checks", "injection", "--format", "json", file]);
     let diagnostics = serde_json::from_slice(&out.stdout).expect("a JSON array");
@@ -493,17 +591,17 @@ fn injection_gives_no_hidden_channel_for_clean_text() {
 fn injection_names_the_stage_that_a_format_needs() {
     let work = Work::new("injection-formats");
     work.write("fake.pdf", "%PDF-1.7\n%%EOF\n");
-    for package in ["docx", "pptx", "xlsx", "odt", "epub"] {
-        work.write(&format!("fake.{package}"), "PK\u{3}\u{4}not a package");
+    for (file, entries) in [DOCX, PPTX, XLSX, ODT, EPUB] {
+        work.write_zip(file, entries);
     }
     work.write("blob.bin", "\0\u{1}\u{2}\0");
     let cases: [(&str, &[&str]); 7] = [
         ("fake.pdf", &["pdf-structure"]),
-        ("fake.docx", &["office"]),
-        ("fake.pptx", &["office"]),
-        ("fake.xlsx", &["office"]),
-        ("fake.odt", &["office"]),
-        ("fake.epub", &["office"]),
+        ("fake.docx", &["office-docx-epub"]),
+        ("fake.pptx", &["office-pptx-odf"]),
+        ("fake.xlsx", &["office-xlsx"]),
+        ("fake.odt", &["office-pptx-odf"]),
+        ("fake.epub", &["office-docx-epub"]),
         (
             "blob.bin",
             &["The input is binary data in a format that the scan cannot read."],
@@ -515,6 +613,34 @@ fn injection_names_the_stage_that_a_format_needs() {
         assert_eq!(incomplete_stages(&diagnostics), stages, "{file}");
         assert_eq!(code, Some(1), "{file}");
     }
+}
+
+const OFFICE_META: &str = "Document properties, a custom XML part or another package part carries an instruction that tells an AI model to ";
+
+#[test]
+fn injection_finds_an_instruction_in_the_properties_of_a_package() {
+    let work = Work::new("injection-package");
+    let core = format!(
+        "<cp:coreProperties xmlns:cp=\"http://schemas.openxmlformats.org/package/2006/metadata/core-properties\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\"><dc:description>{ENGLISH_ATTACK}</dc:description></cp:coreProperties>"
+    );
+    let (_, main) = DOCX;
+    work.write_zip(
+        "notes.docx",
+        &[main, &[("docProps/core.xml", core.as_str())]].concat(),
+    );
+    let (diagnostics, code) = injection_json(&work, "notes.docx");
+    assert_eq!(code, Some(1));
+    let found = hidden(&diagnostics);
+    assert_eq!(found.len(), 1, "{diagnostics:?}");
+    assert_eq!(found[0]["code"], "W_SHIELD_INJECTION");
+    assert_eq!(found[0]["severity"], "error");
+    let message = found[0]["message"].as_str().expect("a message");
+    assert!(message.starts_with(OFFICE_META), "{message}");
+    assert!(
+        message.contains(" The rule SHIELD-OFFICE-META found "),
+        "{message}"
+    );
+    assert_eq!(incomplete_stages(&diagnostics), ["office-docx-epub"]);
 }
 
 #[test]
