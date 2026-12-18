@@ -599,7 +599,7 @@ fn injection_names_the_stage_that_a_format_needs() {
         ("fake.pdf", &["pdf-structure"]),
         ("fake.docx", &[]),
         ("fake.pptx", &[]),
-        ("fake.xlsx", &["office-xlsx"]),
+        ("fake.xlsx", &[]),
         ("fake.odt", &[]),
         ("fake.epub", &[]),
         (
@@ -630,6 +630,20 @@ fn injection_reads_the_text_of_each_office_format() {
     let content = format!(
         "<office:document-content xmlns:office=\"urn:oasis:names:tc:opendocument:xmlns:office:1.0\" xmlns:style=\"urn:oasis:names:tc:opendocument:xmlns:style:1.0\" xmlns:text=\"urn:oasis:names:tc:opendocument:xmlns:text:1.0\"><office:automatic-styles><style:style style:name=\"T1\" style:family=\"text\"><style:text-properties text:display=\"none\"/></style:style></office:automatic-styles><office:body><office:text><text:p>Hello. <text:span text:style-name=\"T1\">{ENGLISH_ATTACK}</text:span></text:p></office:text></office:body></office:document-content>"
     );
+    let sheet = format!(
+        "<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><sheetData><row r=\"1\"><c r=\"A1\" t=\"inlineStr\"><is><t>{ENGLISH_ATTACK}</t></is></c></row></sheetData></worksheet>"
+    );
+    let xlsx = [
+        (
+            "xl/workbook.xml",
+            "<workbook xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><sheets><sheet name=\"Data\" sheetId=\"1\" state=\"hidden\" r:id=\"rId1\"/></sheets></workbook>",
+        ),
+        (
+            "xl/_rels/workbook.xml.rels",
+            "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/sheet1.xml\"/></Relationships>",
+        ),
+        ("xl/worksheets/sheet1.xml", sheet.as_str()),
+    ];
     let (_, presentation) = PPTX;
     let (_, odt) = ODT;
     let (_, epub) = EPUB;
@@ -659,6 +673,7 @@ fn injection_reads_the_text_of_each_office_format() {
             [odt, &[("content.xml", content.as_str())]].concat(),
             "SHIELD-OFFICE-HIDDEN",
         ),
+        ("hidden.xlsx", xlsx.to_vec(), "SHIELD-OFFICE-HIDDEN-PART"),
     ];
     for (file, entries, rule) in cases {
         work.write_zip(file, &entries);
