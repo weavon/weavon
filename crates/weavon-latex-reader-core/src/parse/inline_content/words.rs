@@ -1,5 +1,4 @@
 use super::*;
-use weavon_core::shared::{IntoText, text_from};
 
 impl<'a, 'c> Parser<'a, 'c> {
     pub fn inline(&mut self, out: &mut Inlines, until: Until) -> R<()> {
@@ -131,7 +130,7 @@ impl<'a, 'c> Parser<'a, 'c> {
                         let url = parser.argument_text()?;
                         let url = unescape(&url, URL_ESCAPES);
                         out.push(Inline::link(
-                            Attr::new("", vec!["uri".into_text()], vec![]),
+                            Attr::new("", vec!["uri".into()], vec![]),
                             vec![Inline::Str(url.clone())],
                             weavon_ast::Target::new(url, ""),
                         ));
@@ -245,7 +244,7 @@ impl<'a, 'c> Parser<'a, 'c> {
                             if inner_buf.0.iter().any(|inline| matches!(inline, Inline::Str(text)
                                 if text.split([' ', '-']).any(|word| word.starts_with(char::is_lowercase))))
                             {
-                                attr.classes.push("nocase".into_text());
+                                attr.classes.push("nocase".into());
                             }
                             let inner = self.finish_inlines(inner_buf);
                             out.push(Inline::span(attr, inner));
@@ -294,18 +293,18 @@ impl<'a, 'c> Parser<'a, 'c> {
             }
             Kind::Symbol(c) => self.symbol(c, out)?,
             Kind::Verb { .. } => {
-                let body = text_from(self.verb_body(&tok));
+                let body = Text::new(self.verb_body(&tok));
                 out.push(Inline::code(Attr::default(), body));
             }
             Kind::InlineCode(idx) => {
                 let (language, text) = self.pool.inline_code(self.input, idx);
                 out.push(Inline::code(
                     Attr::new("", language.map(Text::new).into_iter().collect(), vec![]),
-                    text_from(text),
+                    Text::new(text),
                 ));
             }
             Kind::Verbatim => {
-                let body = text_from(self.tok_text(&tok));
+                let body = Text::new(self.tok_text(&tok));
                 out.push(Inline::code(Attr::default(), body));
             }
             Kind::Word => {}

@@ -1,5 +1,4 @@
 use std::ops::ControlFlow;
-use weavon_core::shared::text_from;
 
 use super::*;
 
@@ -282,7 +281,7 @@ impl FastRun<'_> {
     #[inline(always)]
     fn report_skipped(&mut self, word_start: usize, suffix_end: usize, next_start: usize) {
         if self.records_info {
-            let raw = text_from(&self.input[word_start..suffix_end]);
+            let raw = Text::new(&self.input[word_start..suffix_end]);
             let (line, column) = stream::advance_line_cursor(
                 self.input,
                 self.input_is_ascii,
@@ -306,7 +305,7 @@ impl FastRun<'_> {
         let s = &self.input[mid_start..mid_start + mid.span.len()];
         out.0.push(Inline::span(
             Attr::default(),
-            vec![Inline::Str(text_from(s))],
+            vec![Inline::Str(Text::new(s))],
         ));
         self.last_inline = LastInline::Other;
         self.pos += 3;
@@ -381,7 +380,7 @@ impl FastRun<'_> {
                     push_text(out, self.last_inline, word);
                 } else {
                     out.0.push(Inline::Space);
-                    out.0.push(Inline::Str(text_from(word)));
+                    out.0.push(Inline::Str(Text::new(word)));
                 }
                 w_start = idx + 1;
             }
@@ -391,7 +390,7 @@ impl FastRun<'_> {
             push_text(out, self.last_inline, tail);
         } else {
             out.0.push(Inline::Space);
-            out.0.push(Inline::Str(text_from(tail)));
+            out.0.push(Inline::Str(Text::new(tail)));
         }
         self.last_inline = LastInline::NonEmptyStr;
         self.pos += 1;
@@ -455,7 +454,7 @@ fn push_text(out: &mut Inlines, last_inline: LastInline, text: &str) {
             last.push_str(text);
         }
     } else {
-        out.0.push(Inline::Str(text_from(text)));
+        out.0.push(Inline::Str(Text::new(text)));
     }
 }
 
