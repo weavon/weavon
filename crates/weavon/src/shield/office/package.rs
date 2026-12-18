@@ -4,7 +4,7 @@ use weavon_archive::xml::{XmlBudget, XmlElement, XmlLimits, XmlNode, XmlOptions}
 use weavon_archive::zip::{Archive, ArchiveLimits};
 
 use crate::shield::markup::{self, check_url};
-use crate::shield::rules;
+use crate::shield::rules::{self, Rule};
 use crate::shield::stages::Stage;
 use crate::shield::{ShieldSeverity, Sink, Site, decode_lossy};
 
@@ -39,14 +39,14 @@ impl Package<'_> {
     pub(super) fn names(&self, prefix: &str, suffix: &str) -> Vec<String> {
         let prefix = prefix.to_ascii_lowercase();
         let suffix = suffix.to_ascii_lowercase();
-        self.names
-            .iter()
-            .filter(|name| {
-                let key = name.to_ascii_lowercase();
-                key.starts_with(&prefix) && key.ends_with(&suffix)
-            })
-            .cloned()
-            .collect()
+        let mut names = Vec::new();
+        for name in &self.names {
+            let key = name.to_ascii_lowercase();
+            if key.starts_with(&prefix) && key.ends_with(&suffix) {
+                names.push(name.clone());
+            }
+        }
+        names
     }
 
     pub(super) fn read(&mut self, sink: &mut Sink<'_>, name: &str) -> Option<Vec<u8>> {
@@ -57,11 +57,7 @@ impl Package<'_> {
             Err(error) => {
                 sink.incomplete(
                     &Site::part(name),
-                    weavon_ast::join_text!(
-                        "The scan could not read the part, because ",
-                        error,
-                        "."
-                    ),
+                    format!("The scan could not read the part, because {error}."),
                 );
                 None
             }
@@ -80,11 +76,7 @@ impl Package<'_> {
             Err(error) => {
                 sink.incomplete(
                     &Site::part(name),
-                    weavon_ast::join_text!(
-                        "The scan could not parse the XML of the part, because ",
-                        error,
-                        "."
-                    ),
+                    format!("The scan could not parse the XML of the part, because {error}."),
                 );
                 None
             }
@@ -93,38 +85,35 @@ impl Package<'_> {
 
     pub(super) fn relationships(&mut self, sink: &mut Sink<'_>, part: &str) -> Vec<Relationship> {
         let (folder, file) = part.rsplit_once('/').unwrap_or(("", part));
-        let rels = if folder.is_empty() {
-            weavon_ast::join_text!("_rels/", file, ".rels")
-        } else {
-            weavon_ast::join_text!(folder, "/_rels/", file, ".rels")
+        let slash = if folder.is_empty() { "" } else { "/" };
+        self.relationship_part(sink, &format!("{folder}{slash}_rels/{file}.rels"), folder)
+    }
+
+    fn relationship_part(
+        &mut self,
+        sink: &mut Sink<'_>,
+        name: &str,
+        folder: &str,
+    ) -> Vec<Relationship> {
+        let mut relationships = Vec::new();
+        let Some(root) = self.xml(sink, name) else {
+            return relationships;
         };
-        if !self.has(&rels) {
-            return Vec::new();
+        for relationship in root.children_local("Relationship") {
+            let attribute = |name| relationship.attr_unqualified(name).unwrap_or("");
+            let external = attribute("TargetMode").eq_ignore_ascii_case("External");
+            relationships.push(Relationship {
+                id: attribute("Id").to_owned(),
+                external,
+                kind: attribute("Type").to_owned(),
+                target: if external {
+                    attribute("Target").to_owned()
+                } else {
+                    resolve(folder, attribute("Target"))
+                },
+            });
         }
-        let Some(root) = self.xml(sink, &rels) else {
-            return Vec::new();
-        };
-        root.children_local("Relationship")
-            .map(|relationship| {
-                let target = relationship.attr_unqualified("Target").unwrap_or("");
-                let external = relationship
-                    .attr_unqualified("TargetMode")
-                    .is_some_and(|mode| mode.eq_ignore_ascii_case("External"));
-                Relationship {
-                    id: relationship.attr_unqualified("Id").unwrap_or("").to_owned(),
-                    external,
-                    kind: relationship
-                        .attr_unqualified("Type")
-                        .unwrap_or("")
-                        .to_owned(),
-                    target: if external {
-                        target.to_owned()
-                    } else {
-                        resolve(folder, target)
-                    },
-                }
-            })
-            .collect()
+        relationships
     }
 }
 
@@ -155,12 +144,13 @@ pub(super) fn related(
     part: &str,
     kinds: &[&str],
 ) -> Vec<String> {
-    package
-        .relationships(sink, part)
-        .into_iter()
-        .filter(|relationship| kinds.iter().any(|kind| relationship.is(kind)))
-        .map(|relationship| relationship.target)
-        .collect()
+    let mut targets = Vec::new();
+    for relationship in package.relationships(sink, part) {
+        if kinds.iter().any(|kind| relationship.is(kind)) {
+            targets.push(relationship.target);
+        }
+    }
+    targets
 }
 
 /// Returns the stored name of the first part of type `kind` that `main`
@@ -173,7 +163,7 @@ pub(super) fn first_part(
     usual: &str,
 ) -> Option<String> {
     let mut names = related(sink, package, main, &[kind]);
-    union(&mut names, [usual.to_owned()]);
+    names.push(usual.to_owned());
     names
         .iter()
         .find_map(|name| package.entry(name).map(str::to_owned))
@@ -181,7 +171,7 @@ pub(super) fn first_part(
 
 /// Adds each name of `more` that `parts` does not hold yet, without regard to
 /// ASCII case.
-pub(super) fn union(parts: &mut Vec<String>, more: impl IntoIterator<Item = String>) {
+pub(super) fn union(parts: &mut Vec<String>, more: Vec<String>) {
     for name in more {
         if !parts.iter().any(|part| part.eq_ignore_ascii_case(&name)) {
             parts.push(name);
@@ -189,14 +179,53 @@ pub(super) fn union(parts: &mut Vec<String>, more: impl IntoIterator<Item = Stri
     }
 }
 
-/// Returns the `r:id` attribute of an element, which is an attribute `id`
-/// in the relationships namespace.
-pub(super) fn relationship_id(element: &XmlElement) -> Option<&str> {
-    element
+pub(super) struct PartKind {
+    pub(super) relationship: &'static str,
+    pub(super) prefix: &'static str,
+    pub(super) rule: Option<Rule>,
+}
+
+pub(super) fn parts(
+    sink: &mut Sink<'_>,
+    package: &mut Package<'_>,
+    sources: &[String],
+    kinds: &[PartKind],
+) -> Vec<(String, Option<Rule>)> {
+    let mut parts: Vec<(String, Option<Rule>)> = Vec::new();
+    let mut add = |name: String, rule| {
+        if !parts
+            .iter()
+            .any(|(part, _)| part.eq_ignore_ascii_case(&name))
+        {
+            parts.push((name, rule));
+        }
+    };
+    for source in sources {
+        for relationship in package.relationships(sink, source) {
+            if let Some(kind) = kinds.iter().find(|kind| relationship.is(kind.relationship)) {
+                add(relationship.target, kind.rule);
+            }
+        }
+    }
+    for kind in kinds {
+        for name in package.names(kind.prefix, ".xml") {
+            if !name.to_ascii_lowercase().contains("/_rels/") {
+                add(name, kind.rule);
+            }
+        }
+    }
+    parts
+}
+
+pub(super) fn target_of(relationships: &[Relationship], element: &XmlElement) -> Option<String> {
+    let (_, id) = element
         .attrs
         .iter()
-        .find(|(name, _)| name.local == "id" && name.ns.is_some())
-        .map(|(_, value)| value.as_str())
+        .find(|(name, _)| name.local == "id" && name.ns.is_some())?;
+    relationships
+        .iter()
+        .find(|relationship| relationship.id == *id)
+        .map(|relationship| relationship.target.clone())
 }
 
 pub(super) fn resolve(folder: &str, target: &str) -> String {
@@ -229,11 +258,7 @@ pub(super) fn scan(sink: &mut Sink<'_>, bytes: &[u8], formats: Formats) {
         Err(error) => {
             sink.incomplete(
                 &Site::default(),
-                weavon_ast::join_text!(
-                    "The scan could not open the ZIP package, because ",
-                    error,
-                    "."
-                ),
+                format!("The scan could not open the ZIP package, because {error}."),
             );
             return;
         }
@@ -261,25 +286,29 @@ pub(super) fn scan(sink: &mut Sink<'_>, bytes: &[u8], formats: Formats) {
         by_key,
         read: HashSet::new(),
     };
-    let mimetype = if package.has("mimetype") {
-        package.text(sink, "mimetype").unwrap_or_default()
-    } else {
-        String::new()
-    };
+    let mimetype = package.text(sink, "mimetype").unwrap_or_default();
     let mimetype = mimetype.trim();
     let mut known = office_open_xml(sink, &mut package, formats);
-    if mimetype.starts_with("application/epub") || package.has("META-INF/container.xml") {
-        known = true;
-        match formats.epub {
-            Some(scan) => scan(sink, &mut package),
-            None => sink.missing(Stage::OfficeDocxEpub, &Site::default()),
-        }
-    }
-    if mimetype.starts_with("application/vnd.oasis.opendocument") || package.has("content.xml") {
-        known = true;
-        match formats.odf {
-            Some(scan) => scan(sink, &mut package),
-            None => sink.missing(Stage::OfficePptxOdf, &Site::default()),
+    let packages = [
+        (
+            mimetype.starts_with("application/epub") || package.has("META-INF/container.xml"),
+            formats.epub,
+            Stage::OfficeDocxEpub,
+        ),
+        (
+            mimetype.starts_with("application/vnd.oasis.opendocument")
+                || package.has("content.xml"),
+            formats.odf,
+            Stage::OfficePptxOdf,
+        ),
+    ];
+    for (found, scan, stage) in packages {
+        if found {
+            known = true;
+            match scan {
+                Some(scan) => scan(sink, &mut package),
+                None => sink.missing(stage, &Site::default()),
+            }
         }
     }
     if !known {
@@ -293,20 +322,22 @@ pub(super) fn scan(sink: &mut Sink<'_>, bytes: &[u8], formats: Formats) {
 /// so one package that holds the parts of more than one format gets each scan.
 fn office_open_xml(sink: &mut Sink<'_>, package: &mut Package<'_>, formats: Formats) -> bool {
     let mut mains = related(sink, package, "", &["officeDocument"]);
-    union(&mut mains, MAIN_PARTS.iter().map(|&name| name.to_owned()));
-    let mains: Vec<String> = mains
-        .iter()
-        .filter_map(|main| package.entry(main).map(str::to_owned))
-        .collect();
-    if mains.is_empty() {
+    union(&mut mains, MAIN_PARTS.map(str::to_owned).to_vec());
+    let mut stored = Vec::new();
+    for main in &mains {
+        if let Some(name) = package.entry(main) {
+            stored.push(name.to_owned());
+        }
+    }
+    if stored.is_empty() {
         return false;
     }
     properties(sink, package);
-    for main in &mains {
+    for main in &stored {
         let Some(root) = package.xml(sink, main) else {
             continue;
         };
-        let (scan, stage) = weavon_ast::match_name! { root.name.local.as_str(),
+        let (scan, stage) = match root.name.local.as_str() {
             "document" => (formats.docx, Stage::OfficeDocxEpub),
             "presentation" => (formats.pptx, Stage::OfficePptxOdf),
             "workbook" => (formats.xlsx, Stage::OfficeXlsx),
@@ -320,14 +351,46 @@ fn office_open_xml(sink: &mut Sink<'_>, package: &mut Package<'_>, formats: Form
             None => sink.missing(stage, &Site::part(main.as_str())),
         }
     }
-    unread_parts(sink, package, mains);
+    unread_parts(sink, package, stored);
     true
 }
 
 fn part_text(sink: &mut Sink<'_>, name: &str, root: &XmlElement) {
-    let text = paragraph_text(root);
+    report(
+        sink,
+        Some(rules::OFFICE_META),
+        &Site::part(name),
+        &paragraph_text(root),
+    );
+}
+
+pub(super) fn check_part(
+    sink: &mut Sink<'_>,
+    package: &mut Package<'_>,
+    name: &str,
+    rule: Option<Rule>,
+) {
+    if let Some(root) = package.xml(sink, name) {
+        report(sink, rule, &Site::part(name), &paragraph_text(&root));
+    }
+}
+
+pub(super) fn alternative_text(sink: &mut Sink<'_>, site: &Site, element: &XmlElement) {
+    for name in ["descr", "title"] {
+        for (attribute, value) in &element.attrs {
+            if attribute.local == name {
+                sink.hidden(rules::OFFICE_ATTR, site, value);
+            }
+        }
+    }
+}
+
+pub(super) fn report(sink: &mut Sink<'_>, rule: Option<Rule>, site: &Site, text: &str) {
     if text.chars().any(char::is_alphanumeric) {
-        sink.hidden(rules::OFFICE_META, &Site::part(name), &text);
+        match rule {
+            Some(rule) => sink.hidden(rule, site, text),
+            None => sink.visible(site, text),
+        }
     }
 }
 
@@ -371,25 +434,20 @@ fn properties(sink: &mut Sink<'_>, package: &mut Package<'_>) {
             "custom-properties",
         ],
     );
-    union(
-        &mut parts,
-        [
-            "docProps/core.xml",
-            "docProps/app.xml",
-            "docProps/custom.xml",
-        ]
-        .map(str::to_owned),
-    );
-    union(
-        &mut parts,
-        package
-            .names("customXml/", ".xml")
-            .into_iter()
-            .filter(|name| {
-                let key = name.to_ascii_lowercase();
-                !key.contains("/itemprops") && !key.contains("/_rels/")
-            }),
-    );
+    let mut more = [
+        "docProps/core.xml",
+        "docProps/app.xml",
+        "docProps/custom.xml",
+    ]
+    .map(str::to_owned)
+    .to_vec();
+    for name in package.names("customXml/", ".xml") {
+        let key = name.to_ascii_lowercase();
+        if !key.contains("/itemprops") && !key.contains("/_rels/") {
+            more.push(name);
+        }
+    }
+    union(&mut parts, more);
     for name in parts {
         let Some(name) = package.entry(&name).map(str::to_owned) else {
             continue;
@@ -398,7 +456,7 @@ fn properties(sink: &mut Sink<'_>, package: &mut Package<'_>) {
             leaves(sink, rules::OFFICE_META, &Site::part(name.as_str()), &root);
         }
     }
-    let names = package.names.clone();
+    let names = std::mem::take(&mut package.names);
     for name in &names {
         let lower = name.to_ascii_lowercase();
         if lower.ends_with("vbaproject.bin") || lower.ends_with("vbadata.xml") {
@@ -412,9 +470,22 @@ fn properties(sink: &mut Sink<'_>, package: &mut Package<'_>) {
                     .to_owned(),
             );
         } else if lower.ends_with(".rels") {
-            outside_links(sink, package, name);
+            for relationship in package.relationship_part(sink, name, "") {
+                if relationship.external {
+                    let loads = relationship.kind.ends_with("/image")
+                        || relationship.kind.ends_with("/frame");
+                    check_url(
+                        sink,
+                        &Site::part(name.as_str()),
+                        &relationship.target,
+                        "target of a package relationship",
+                        loads,
+                    );
+                }
+            }
         }
     }
+    package.names = names;
 }
 
 pub(super) fn macro_part(sink: &mut Sink<'_>, name: &str, what: &str, severity: ShieldSeverity) {
@@ -423,41 +494,15 @@ pub(super) fn macro_part(sink: &mut Sink<'_>, name: &str, what: &str, severity: 
         severity,
         &Site::part(name),
         name,
-        weavon_ast::join_text!(
-            "The package holds ",
-            what,
-            ", which can run code when a program opens it."
-        ),
+        format!("The package holds {what}, which can run code when a program opens it."),
     );
-}
-
-fn outside_links(sink: &mut Sink<'_>, package: &mut Package<'_>, name: &str) {
-    let Some(root) = package.xml(sink, name) else {
-        return;
-    };
-    for relationship in root.children_local("Relationship") {
-        let external = relationship
-            .attr_unqualified("TargetMode")
-            .is_some_and(|mode| mode.eq_ignore_ascii_case("External"));
-        let kind = relationship.attr_unqualified("Type").unwrap_or("");
-        if let (true, Some(target)) = (external, relationship.attr_unqualified("Target")) {
-            let loads = kind.ends_with("/image") || kind.ends_with("/frame");
-            check_url(
-                sink,
-                &Site::part(name),
-                target,
-                "target of a package relationship",
-                loads,
-            );
-        }
-    }
 }
 
 fn other(sink: &mut Sink<'_>, package: &mut Package<'_>) {
     const TEXT: &[&str] = &[
         ".xml", ".html", ".xhtml", ".htm", ".txt", ".md", ".json", ".csv",
     ];
-    let names = package.names.clone();
+    let names = std::mem::take(&mut package.names);
     for name in &names {
         let lower = name.to_ascii_lowercase();
         if !TEXT.iter().any(|suffix| lower.ends_with(suffix)) {
@@ -468,25 +513,22 @@ fn other(sink: &mut Sink<'_>, package: &mut Package<'_>) {
             markup::scan(sink, &text, kind, &Site::part(name.as_str()));
         }
     }
+    package.names = names;
     sink.incomplete(
         &Site::default(),
         "The ZIP package is of no kind that the scan knows, so the scan read only its text entries.".to_owned(),
     );
 }
 
-pub(super) fn leaves(sink: &mut Sink<'_>, rule: rules::Rule, site: &Site, root: &XmlElement) {
-    let mut stack = vec![root];
-    while let Some(element) = stack.pop() {
-        for (_, value) in &element.attrs {
-            if value.chars().any(char::is_alphabetic) {
-                sink.hidden(rule, site, value);
-            }
+pub(super) fn leaves(sink: &mut Sink<'_>, rule: Rule, site: &Site, element: &XmlElement) {
+    for (_, value) in &element.attrs {
+        if value.chars().any(char::is_alphabetic) {
+            sink.hidden(rule, site, value);
         }
-        let text = element.text();
-        if text.chars().any(char::is_alphanumeric) {
-            sink.hidden(rule, site, &text);
-        }
-        stack.extend(element.elements().collect::<Vec<_>>().into_iter().rev());
+    }
+    report(sink, Some(rule), site, &element.text());
+    for child in element.elements() {
+        leaves(sink, rule, site, child);
     }
 }
 

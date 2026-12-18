@@ -6,8 +6,12 @@ use crate::shield::color::{Rgb, parse_css, parse_hex};
 use crate::shield::rules::{self, Rule};
 use crate::shield::{Sink, Site};
 
-use super::package::{Package, first_part, paragraph_text, relationship_id, union};
+use super::package::{
+    Package, PartKind, alternative_text, check_part, first_part, paragraph_text, parts, report,
+    target_of,
+};
 use super::pptx::shape_text;
+use super::style::TINY_POINTS;
 
 #[derive(Debug, Clone, Copy)]
 struct Format {
@@ -109,7 +113,7 @@ fn formats(root: &XmlElement) -> Vec<Format> {
                     let color = format_color(code).or(font_color);
                     Format {
                         hidden: shows_nothing(code)
-                            || size <= 1.5
+                            || size <= TINY_POINTS
                             || color.is_some_and(|color| color.hides_on(background)),
                         background,
                     }
@@ -147,7 +151,7 @@ struct Run {
 impl Run {
     fn hides_on(&self, background: Rgb) -> bool {
         self.phonetic
-            || self.size.is_some_and(|size| size <= 1.5)
+            || self.size.is_some_and(|size| size <= TINY_POINTS)
             || self.color.is_some_and(|color| color.hides_on(background))
     }
 }
@@ -161,7 +165,7 @@ fn runs(item: &XmlElement) -> Vec<Run> {
                 .map(|text| text.text().to_string())
                 .collect::<String>()
         };
-        weavon_ast::match_name! { child.name.local.as_str(),
+        match child.name.local.as_str() {
             "t" => out.push(Run {
                 text: child.text().to_string(),
                 color: None,
@@ -181,7 +185,7 @@ fn runs(item: &XmlElement) -> Vec<Run> {
                         .and_then(|size| size.parse().ok()),
                     phonetic: false,
                 });
-            },
+            }
             "rPh" => out.push(Run {
                 text: text(child),
                 color: None,
@@ -219,6 +223,24 @@ struct Sheet<'a> {
     shared: &'a [Vec<Run>],
 }
 
+const PARTS: [PartKind; 3] = [
+    PartKind {
+        relationship: "comments",
+        prefix: "xl/comments",
+        rule: Some(rules::OFFICE_COMMENT),
+    },
+    PartKind {
+        relationship: "threadedComment",
+        prefix: "xl/threadedComments/",
+        rule: Some(rules::OFFICE_COMMENT),
+    },
+    PartKind {
+        relationship: "drawing",
+        prefix: "xl/drawings/drawing",
+        rule: None,
+    },
+];
+
 pub(super) fn scan(
     sink: &mut Sink<'_>,
     package: &mut Package<'_>,
@@ -243,39 +265,27 @@ pub(super) fn scan(
             }
         }
     }
-    let mut comments = Vec::new();
-    let mut drawings = Vec::new();
-    let sheets = workbook.child_local("sheets");
-    for sheet in sheets
-        .iter()
+    let mut sheets = Vec::new();
+    let mut targets = Vec::new();
+    for sheet in workbook
+        .child_local("sheets")
+        .into_iter()
         .flat_map(|sheets| sheets.children_local("sheet"))
     {
-        let Some(target) = relationship_id(sheet)
-            .and_then(|id| {
-                relationships
-                    .iter()
-                    .find(|relationship| relationship.id == id)
-            })
-            .map(|relationship| relationship.target.clone())
-        else {
-            continue;
-        };
-        if !package.has(&target) {
-            continue;
+        if let Some(target) = target_of(&relationships, sheet).filter(|target| package.has(target))
+        {
+            sheets.push(sheet);
+            targets.push(target);
         }
-        for relationship in package.relationships(sink, &target) {
-            if relationship.is("comments") || relationship.is("threadedComment") {
-                union(&mut comments, [relationship.target]);
-            } else if relationship.is("drawing") {
-                union(&mut drawings, [relationship.target]);
-            }
-        }
-        let Some(root) = package.xml(sink, &target) else {
+    }
+    let parts = parts(sink, package, &targets, &PARTS);
+    for (sheet, target) in sheets.iter().zip(&targets) {
+        let Some(root) = package.xml(sink, target) else {
             continue;
         };
         let sheet = Sheet {
             name: sheet.attr_unqualified("name").unwrap_or("Sheet"),
-            part: &target,
+            part: target,
             hidden: sheet
                 .attr_unqualified("state")
                 .is_some_and(|state| matches!(state, "hidden" | "veryHidden")),
@@ -284,22 +294,14 @@ pub(super) fn scan(
         };
         sheet.scan(sink, &root);
     }
-    union(&mut comments, package.names("xl/comments", ".xml"));
-    union(&mut comments, package.names("xl/threadedComments/", ".xml"));
-    union(&mut drawings, package.names("xl/drawings/drawing", ".xml"));
-    for name in comments {
-        if package.has(&name)
-            && let Some(root) = package.xml(sink, &name)
-        {
-            let text = paragraph_text(&root);
-            if text.chars().any(char::is_alphanumeric) {
-                sink.hidden(rules::OFFICE_COMMENT, &Site::part(name.as_str()), &text);
-            }
+    for (name, rule) in &parts {
+        if rule.is_some() {
+            check_part(sink, package, name, *rule);
         }
     }
-    for name in drawings {
-        if package.has(&name)
-            && let Some(root) = package.xml(sink, &name)
+    for (name, rule) in &parts {
+        if rule.is_none()
+            && let Some(root) = package.xml(sink, name)
         {
             drawing(sink, &Site::part(name.as_str()), &root);
         }
@@ -309,34 +311,19 @@ pub(super) fn scan(
 fn drawing(sink: &mut Sink<'_>, site: &Site, root: &XmlElement) {
     let mut stack = vec![root];
     while let Some(element) = stack.pop() {
-        weavon_ast::match_name! { element.name.local.as_str(),
-            "cNvPr" => {
-                for attribute in ["descr", "title"] {
-                    if let Some(text) = element.attr_unqualified(attribute) {
-                        sink.hidden(rules::OFFICE_ATTR, site, text);
-                    }
-                }
-            },
+        match element.name.local.as_str() {
+            "cNvPr" => alternative_text(sink, site, element),
             "sp" => {
                 let (visible, hidden) = shape_text(element);
-                if visible.chars().any(char::is_alphanumeric) {
-                    sink.visible(site, &visible);
-                }
-                if hidden.chars().any(char::is_alphanumeric) {
-                    sink.hidden(rules::OFFICE_HIDDEN, site, &hidden);
-                }
+                report(sink, None, site, &visible);
+                report(sink, Some(rules::OFFICE_HIDDEN), site, &hidden);
                 stack.extend(
                     element
                         .elements()
                         .filter(|child| child.name.local != "txBody"),
                 );
-            },
-            "txBody" => {
-                let text = paragraph_text(element);
-                if text.chars().any(char::is_alphanumeric) {
-                    sink.visible(site, &text);
-                }
-            },
+            }
+            "txBody" => report(sink, None, site, &paragraph_text(element)),
             _ => stack.extend(element.elements()),
         }
     }
@@ -467,11 +454,7 @@ impl Sheet<'_> {
         if line.text.is_empty() {
             return;
         }
-        let site = self.site(&line.first, &line.last);
-        match rule {
-            Some(rule) => sink.hidden(rule, &site, &line.text),
-            None => sink.visible(&site, &line.text),
-        }
+        report(sink, rule, &self.site(&line.first, &line.last), &line.text);
     }
 }
 

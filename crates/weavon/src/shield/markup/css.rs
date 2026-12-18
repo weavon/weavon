@@ -233,7 +233,7 @@ const UNIT_PIXELS: [f32; 15] = [
     10.0,
 ];
 
-fn pixels(value: &str) -> Option<f32> {
+pub(crate) fn pixels(value: &str) -> Option<f32> {
     let value = value.trim();
     let mut longest: Option<(&str, f32)> = None;
     for (unit, size) in UNITS.0.split(' ').zip(UNIT_PIXELS) {
