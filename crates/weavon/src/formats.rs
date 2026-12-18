@@ -405,71 +405,14 @@ pub fn is_http_url(input: &str) -> bool {
 
 /// The file extensions that <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> maps to a format, checked with the
 /// oracle. A digit extension from `.1` to `.9` is `man`.
-const EXTENSION_FORMATS: [(&str, &str); 63] = [
-    ("adoc", "asciidoc"),
-    ("asciidoc", "asciidoc"),
-    ("bib", "biblatex"),
-    ("context", "context"),
-    ("csv", "csv"),
-    ("ctx", "context"),
-    ("db", "docbook"),
-    ("dj", "djot"),
-    ("djvu", "djvu"),
-    ("doc", "doc"),
-    ("docx", "docx"),
-    ("dokuwiki", "dokuwiki"),
-    ("epub", "epub"),
-    ("fb2", "fb2"),
-    ("fodt", "fodt"),
-    ("htm", "html"),
-    ("html", "html"),
-    ("icml", "icml"),
-    ("ipynb", "ipynb"),
-    ("json", "json"),
-    ("latex", "latex"),
-    ("lhs", "markdown+lhs"),
-    ("ltx", "latex"),
-    ("markdown", "markdown"),
-    ("markua", "markua"),
-    ("md", "markdown"),
-    ("mdown", "markdown"),
-    ("mdwn", "markdown"),
-    ("mkd", "markdown"),
-    ("mkdn", "markdown"),
-    ("ms", "ms"),
-    ("muse", "muse"),
-    ("native", "native"),
-    ("odf", "odf"),
-    ("odp", "odp"),
-    ("ods", "ods"),
-    ("odt", "odt"),
-    ("opml", "opml"),
-    ("org", "org"),
-    ("pdf", "pdf"),
-    ("pod", "pod"),
-    ("pptx", "pptx"),
-    ("ris", "ris"),
-    ("roff", "ms"),
-    ("rst", "rst"),
-    ("rtf", "rtf"),
-    ("s5", "s5"),
-    ("t2t", "t2t"),
-    ("tei", "tei"),
-    ("tex", "latex"),
-    ("texi", "texinfo"),
-    ("texinfo", "texinfo"),
-    ("text", "markdown"),
-    ("textile", "textile"),
-    ("tsv", "tsv"),
-    ("txt", "markdown"),
-    ("typ", "typst"),
-    ("wiki", "mediawiki"),
-    ("xhtml", "html"),
-    ("xls", "xls"),
-    ("xlsx", "xlsx"),
-    ("xml", "xml"),
-    ("zip", "zip"),
-];
+/// An entry without `=` uses the extension as the format name.
+const EXTENSION_FORMATS: &str = "\
+    adoc=asciidoc asciidoc bib=biblatex context csv ctx=context db=docbook dj=djot djvu \
+    doc docx dokuwiki epub fb2 fodt htm=html html icml ipynb json latex lhs=markdown+lhs \
+    ltx=latex markdown markua md=markdown mdown=markdown mdwn=markdown mkd=markdown \
+    mkdn=markdown ms muse native odf odp ods odt opml org pdf pod pptx ris roff=ms rst \
+    rtf s5 t2t tei tex=latex texi=texinfo texinfo text=markdown textile tsv txt=markdown \
+    typ=typst wiki=mediawiki xhtml=html xls xlsx xml zip";
 
 /// Returns the format of a file name from its extension, as Pandoc guesses
 /// it.
@@ -493,10 +436,10 @@ pub fn format_from_extension(path: &str) -> Option<&'static str> {
     if matches!(extension.as_bytes(), [b'1'..=b'9']) {
         return Some("man");
     }
-    EXTENSION_FORMATS
-        .iter()
-        .find(|(known, _)| *known == extension)
-        .map(|&(_, format)| format)
+    EXTENSION_FORMATS.split(' ').find_map(|entry| {
+        let (ext, format) = entry.split_once('=').unwrap_or((entry, entry));
+        (extension == ext).then_some(format)
+    })
 }
 
 /// Returns the format of the file extension of `name` when native mode has

@@ -153,21 +153,8 @@ pub(super) fn png_chunk(
     bytes: &[u8],
     pos: usize,
 ) -> std::result::Result<(&[u8], &[u8], usize), Failure> {
-    let truncated = "the PNG file has a truncated chunk";
-    let Some(length) = be32(bytes, pos).and_then(|length| usize::try_from(length).ok()) else {
-        return skip(truncated);
-    };
-    let Some(kind) = bytes.get(pos + 4..pos + 8) else {
-        return skip(truncated);
-    };
-    let start = pos + 8;
-    let Some(end) = start
-        .checked_add(length)
-        .filter(|end| end.checked_add(4).is_some_and(|crc| crc <= bytes.len()))
-    else {
-        return skip(truncated);
-    };
-    Ok((kind, &bytes[start..end], end + 4))
+    weavon_vector::png::read_chunk(bytes, pos)
+        .ok_or_else(|| skip_str("the PNG file has a truncated chunk".into()))
 }
 
 pub(super) fn read_png_scanline<R: Read>(
@@ -747,68 +734,12 @@ pub(super) fn unfilter(
     previous: Option<&[u8]>,
     step: usize,
 ) -> std::result::Result<(), Failure> {
-    let above = |index: usize| {
-        previous
-            .and_then(|row| row.get(index).copied())
-            .unwrap_or(0)
-    };
-    match filter {
-        0 => {}
-        1 => {
-            for index in step..current.len() {
-                current[index] = current[index].wrapping_add(current[index - step]);
-            }
-        }
-        2 => {
-            if let Some(row) = previous {
-                for (value, up) in current.iter_mut().zip(row) {
-                    *value = value.wrapping_add(*up);
-                }
-            }
-        }
-        3 => {
-            for index in 0..current.len() {
-                let left = if index >= step {
-                    current[index - step]
-                } else {
-                    0
-                };
-                let mean = (u16::from(left) + u16::from(above(index))) / 2;
-                current[index] = current[index].wrapping_add(mean as u8);
-            }
-        }
-        4 => {
-            for index in 0..current.len() {
-                let (left, corner) = if index >= step {
-                    (current[index - step], above(index - step))
-                } else {
-                    (0, 0)
-                };
-                current[index] = current[index].wrapping_add(paeth(left, above(index), corner));
-            }
-        }
-        _ => {
-            return skip(weavon_ast::join_text!(
-                "the PNG file has the unknown row filter ",
-                filter
-            ));
-        }
-    }
-    Ok(())
-}
-
-pub(super) fn paeth(left: u8, above: u8, corner: u8) -> u8 {
-    let estimate = i16::from(left) + i16::from(above) - i16::from(corner);
-    let to_left = (estimate - i16::from(left)).abs();
-    let to_above = (estimate - i16::from(above)).abs();
-    let to_corner = (estimate - i16::from(corner)).abs();
-    if to_left <= to_above && to_left <= to_corner {
-        left
-    } else if to_above <= to_corner {
-        above
-    } else {
-        corner
-    }
+    weavon_vector::png::unfilter_scanline(filter, current, previous, step).ok_or_else(|| {
+        skip_str(weavon_ast::join_text!(
+            "the PNG file has the unknown row filter ",
+            filter
+        ))
+    })
 }
 
 /// Returns sample `index` of a row at the bit depth of the file.

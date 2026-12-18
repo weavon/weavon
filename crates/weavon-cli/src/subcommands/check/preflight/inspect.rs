@@ -1,5 +1,6 @@
+use crate::CliResult as Result;
+use weavon::Diagnostic;
 use weavon::ast::SortCold as _;
-use weavon::{Diagnostic, Result};
 use weavon_pages::{Color, Page, PageItem, Rect};
 
 use super::{Conversion, Finding, UNSUPPORTED, limit};
@@ -13,7 +14,7 @@ pub(super) fn whole(page: &Page, diagnostic: Diagnostic, out: &mut Vec<Finding>)
     out.push(Finding::new(
         page,
         bounds(page)?,
-        format!("#p{}", page.number.get()),
+        weavon::ast::join_text!("#p", page.number.get()),
         diagnostic,
     )?);
     Ok(())
@@ -31,8 +32,8 @@ pub(super) fn mark(
         return Err(limit());
     }
     let address = match page.items.get(index).and_then(PageItem::node_id) {
-        Some(id) => format!("NodeId {id}"),
-        None => format!("#p{}/b{}", page.number.get(), index + 1),
+        Some(id) => weavon::ast::join_text!("NodeId ", id),
+        None => weavon::ast::join_text!("#p", page.number.get(), "/b", index + 1),
     };
     out.push(Finding::new(
         page,
@@ -191,7 +192,7 @@ pub(super) fn source(
 ) -> Result<()> {
     let mut pending = Vec::new();
     for mut diagnostic in conversion.diagnostics.drain(..) {
-        if matches!(
+        if weavon::ast::is_name!(
             diagnostic.code.as_str(),
             "W_PDF_RAW_HTML_IGNORED"
                 | "W_PDF_UNSUPPORTED_RAW_LATEX"
@@ -207,7 +208,6 @@ pub(super) fn source(
         ) && let Some(span) = diagnostic.primary
         {
             let source = &conversion.sources;
-            let address = source.file_name(span.file).unwrap_or_default().to_owned();
             let text = source
                 .file_content(span.file)
                 .and_then(|source| source.get(span.start as usize..span.end as usize))
@@ -218,6 +218,7 @@ pub(super) fn source(
                 pending.push(diagnostic);
                 continue;
             }
+            let address = source.file_name(span.file).unwrap_or_default().to_owned();
             out.push(Finding::new(
                 page,
                 rect.unwrap_or(bounds(page)?),

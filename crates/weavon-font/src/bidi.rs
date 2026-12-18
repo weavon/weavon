@@ -9,7 +9,17 @@ pub(crate) struct Data;
 
 impl BidiDataSource for Data {
     fn bidi_class(&self, c: char) -> BidiClass {
-        let next = RUNS.partition_point(|&run| run >> classes::NUMBER_BITS <= u32::from(c));
+        let code = u32::from(c);
+        let block = (code >> classes::BLOCK_BITS) as usize;
+        let Some(&[start, end]) = BLOCKS.get(block..).and_then(|values| values.first_chunk())
+        else {
+            return BidiClass::L;
+        };
+        let start = usize::from(start);
+        let offset = (code & classes::BLOCK_MASK) as u16;
+        let next = start
+            + RUNS[start..usize::from(end)]
+                .partition_point(|&run| run >> classes::NUMBER_BITS <= offset);
         let number = next
             .checked_sub(1)
             .and_then(|run| RUNS.get(run))
@@ -21,11 +31,15 @@ impl BidiDataSource for Data {
     }
 
     fn bidi_matched_opening_bracket(&self, c: char) -> Option<BidiMatchedOpeningBracket> {
+        let c = u16::try_from(u32::from(c)).ok()?;
         let pair = BRACKETS
             .binary_search_by_key(&c, |&(bracket, ..)| bracket)
             .ok()?;
         let &(_, opening, is_open) = BRACKETS.get(pair)?;
-        Some(BidiMatchedOpeningBracket { opening, is_open })
+        Some(BidiMatchedOpeningBracket {
+            opening: char::from_u32(u32::from(opening))?,
+            is_open,
+        })
     }
 }
 

@@ -1,5 +1,7 @@
 //! Exact string matches for fixed sets of format and command names.
 
+use crate::pairs::{PAIRS, encode};
+
 type Groups = &'static [&'static [&'static str]];
 
 const fn bucket(word: &[u8], mask: usize) -> usize {
@@ -7,59 +9,21 @@ const fn bucket(word: &[u8], mask: usize) -> usize {
     (first + (word.len() & mask) * 7) & mask
 }
 
-// Three common ASCII characters fit in 15 bits. The high bit distinguishes
-// a pair of packed bytes from a literal. Unicode tables keep their UTF-8 bytes.
-const fn symbol(b: u8) -> u8 {
-    match b {
-        b'a'..=b'z' => b - b'a',
-        b'-' => 26,
-        b'_' => 27,
-        b'.' => 28,
-        b':' => 29,
-        b'/' => 30,
-        b' ' => 31,
-        _ => 255,
-    }
-}
-
-const fn encode(word: &[u8], out: &mut [u8; 255]) -> usize {
-    let mut i = 0;
-    let mut n = 0;
-    while i < word.len() {
-        if i + 2 < word.len() {
-            let a = symbol(word[i]);
-            let b = symbol(word[i + 1]);
-            let c = symbol(word[i + 2]);
-            if (a | b | c) < 32 {
-                out[n] = 128 | (a << 2) | (b >> 3);
-                out[n + 1] = (b << 5) | c;
-                i += 3;
-                n += 2;
-                continue;
-            }
-        }
-        out[n] = word[i];
-        i += 1;
-        n += 1;
-    }
-    n
-}
-
-// The high nibble of the header gives the number of length bits in an
-// entry. Zero selects separate length and arm bytes. The low nibble
-// gives log2 of the bucket count plus 9 for packed ASCII tables.
+// Bit 7 selects byte pairs. Bits 4 to 6 give the length field width.
+// Zero selects separate length and arm bytes. The low nibble gives log2
+// of the bucket count.
 struct Layout {
     buckets: usize,
-    ascii: bool,
     length_bits: u8,
     size: usize,
+    pairs: bool,
 }
 
-const fn index_end(buckets: usize) -> usize {
+const fn index_end(buckets: usize, width: usize) -> usize {
     if buckets == 1 {
         1
     } else {
-        1 + 2 * (buckets + 1)
+        1 + width * (buckets + 1)
     }
 }
 
@@ -67,8 +31,9 @@ const fn layout(groups: Groups) -> Layout {
     let mut count = 0;
     let mut bytes = 0;
     let mut longest = 0;
-    let mut encoded = 0;
-    let mut ascii = true;
+    let mut packed = 0;
+    let mut longest_packed = 0;
+    let mut pairs = true;
     let mut i = 0;
     while i < groups.len() {
         let mut j = 0;
@@ -78,27 +43,36 @@ const fn layout(groups: Groups) -> Layout {
             if len > longest {
                 longest = len;
             }
-            let word = groups[i][j].as_bytes();
-            ascii = ascii && word.is_ascii();
-            encoded += encode(word, &mut [0; 255]);
             bytes += len;
+            let word = groups[i][j].as_bytes();
+            pairs = pairs && word.is_ascii();
+            if pairs {
+                let encoded = encode(word, &mut []);
+                packed += encoded;
+                if encoded > longest_packed {
+                    longest_packed = encoded;
+                }
+            }
             count += 1usize;
             j += 1;
         }
         i += 1;
     }
     let buckets = (count / 4).next_power_of_two();
-    let bits = (usize::BITS - longest.leading_zeros()) as u8;
-    let compact = bits != 0 && groups.len() <= 1 << (8 - bits);
-    let ascii = ascii && buckets <= 64 && encoded < bytes;
-    if ascii {
-        bytes = encoded;
-    }
+    let max_len = if pairs { longest_packed } else { longest };
+    let bits = (usize::BITS - max_len.leading_zeros()) as u8;
+    let compact = bits != 0 && bits < 8 && groups.len() <= 1 << (8 - bits);
+    let payload = (if pairs { packed } else { bytes }) + count * if compact { 1 } else { 2 };
+    let width = if payload + index_end(buckets, 1) <= 255 {
+        1
+    } else {
+        2
+    };
     Layout {
-        ascii,
         buckets,
+        pairs,
         length_bits: if compact { bits } else { 0 },
-        size: index_end(buckets) + bytes + count * if compact { 1 } else { 2 },
+        size: index_end(buckets, width) + payload,
     }
 }
 
@@ -118,24 +92,24 @@ impl<const N: usize> Packed<N> {
 
 pub const fn pack<const N: usize>(groups: Groups) -> Packed<N> {
     let Layout {
-        ascii,
         buckets,
         length_bits,
         size,
+        pairs,
     } = layout(groups);
     assert!(groups.len() <= 255 && buckets <= 256 && N <= 65535 && N == size);
     let mut data = [0; N];
-    data[0] = length_bits << 4 | buckets.trailing_zeros() as u8;
-    if ascii {
-        data[0] += 9;
-    }
-    let mut pos = index_end(buckets);
+    data[0] = (pairs as u8) << 7 | length_bits << 4 | buckets.trailing_zeros() as u8;
+    let width = if N <= 255 { 1 } else { 2 };
+    let mut pos = index_end(buckets, width);
     let mut slot = 0;
     loop {
         if buckets != 1 {
             let [lo, hi] = (pos as u16).to_le_bytes();
-            data[1 + slot * 2] = lo;
-            data[2 + slot * 2] = hi;
+            data[1 + slot * width] = lo;
+            if width == 2 {
+                data[2 + slot * width] = hi;
+            }
         }
         if slot == buckets {
             break;
@@ -146,27 +120,25 @@ pub const fn pack<const N: usize>(groups: Groups) -> Packed<N> {
             while j < groups[i].len() {
                 let word = groups[i][j].as_bytes();
                 if bucket(word, buckets - 1) == slot {
-                    let mut buf = [0; 255];
-                    let len = if ascii {
-                        encode(word, &mut buf)
+                    let tag = pos;
+                    pos += if length_bits == 0 { 2 } else { 1 };
+                    let len = if pairs {
+                        encode(word, data.split_at_mut(pos).1)
                     } else {
+                        let mut k = 0;
+                        while k < word.len() {
+                            data[pos + k] = word[k];
+                            k += 1;
+                        }
                         word.len()
                     };
-                    let bytes = if ascii { &buf as &[u8] } else { word };
                     if length_bits == 0 {
-                        data[pos] = len as u8;
-                        data[pos + 1] = i as u8;
-                        pos += 2;
+                        data[tag] = len as u8;
+                        data[tag + 1] = i as u8;
                     } else {
-                        data[pos] = ((i << length_bits) | len) as u8;
-                        pos += 1;
+                        data[tag] = ((i << length_bits) | len) as u8;
                     }
-                    let mut k = 0;
-                    while k < len {
-                        data[pos] = bytes[k];
-                        pos += 1;
-                        k += 1;
-                    }
+                    pos += len;
                 }
                 j += 1;
             }
@@ -182,27 +154,18 @@ impl Names {
     pub const fn lookup(&self, word: &str) -> u8 {
         let data = self.0;
         let word = word.as_bytes();
-        let bits = data[0] >> 4;
-        let log = data[0] & 15;
-        let ascii = log >= 9;
-        let mask = (1 << if ascii { log - 9 } else { log }) - 1;
+        let bits = (data[0] >> 4) & 7;
+        let mask = (1 << (data[0] & 15)) - 1;
         let (mut pos, end) = if mask == 0 {
             (1, data.len())
+        } else if data.len() <= 255 {
+            let offset = 1 + bucket(word, mask);
+            (data[offset] as usize, data[offset + 1] as usize)
         } else {
             let offset = 1 + bucket(word, mask) * 2;
             let start = u16::from_le_bytes([data[offset], data[offset + 1]]);
             let end = u16::from_le_bytes([data[offset + 2], data[offset + 3]]);
             (start as usize, end as usize)
-        };
-        let mut buf = [0; 255];
-        let (word, word_len) = if ascii {
-            if word.len() > 255 || !word.is_ascii() {
-                return u8::MAX;
-            }
-            let len = encode(word, &mut buf);
-            (&buf as &[u8], len)
-        } else {
-            (word, word.len())
         };
         while pos < end {
             let tag = data[pos] as usize;
@@ -213,12 +176,29 @@ impl Names {
                 pos += 1;
                 (tag & ((1 << bits) - 1), (tag >> bits) as u8)
             };
-            if len == word_len {
+            if word.len() >= len && word.len() <= len * 2 {
                 let mut i = 0;
-                while i < len && data[pos + i] == word[i] {
+                let mut j = 0;
+                while i < len && j < word.len() {
+                    let byte = data[pos + i];
+                    if data[0] & byte & 128 != 0 {
+                        let pair = (byte as usize - 128) * 2;
+                        if PAIRS[pair] != word[j]
+                            || j + 1 >= word.len()
+                            || PAIRS[pair + 1] != word[j + 1]
+                        {
+                            break;
+                        }
+                        j += 2;
+                    } else {
+                        if byte != word[j] {
+                            break;
+                        }
+                        j += 1;
+                    }
                     i += 1;
                 }
-                if i == len {
+                if i == len && j == word.len() {
                     return arm;
                 }
             }
@@ -269,6 +249,25 @@ macro_rules! is_name {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn packed_names_require_every_byte_of_each_pair() {
+        for name in [
+            "the", "th", "t", "their", "another", "other", "é", "the\0", "",
+        ] {
+            assert_eq!(
+                crate::match_name! { name,
+                    "the" | "their" => 1, "other" => 2, "another" => 3, _ => 0,
+                },
+                match name {
+                    "the" | "their" => 1,
+                    "other" => 2,
+                    "another" => 3,
+                    _ => 0,
+                }
+            );
+        }
+    }
+
     #[test]
     fn packed_names_keep_literal_bytes_and_match_only_complete_words() {
         const NAMES: &[&str] = &[

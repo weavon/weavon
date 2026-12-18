@@ -31,10 +31,8 @@ macro_rules! format_ids {
             /// Returns the variant with the name `name`, or `None` when no
             /// format has this name. The case of each letter must match.
             pub fn from_name(name: &str) -> Option<Self> {
-                match name {
-                    $($name => Some(FormatId::$variant),)*
-                    _ => None,
-                }
+                let index = Self::ALL.binary_search_by_key(&name, |id| id.as_str()).ok()?;
+                Self::ALL.get(index).copied()
             }
         }
     };

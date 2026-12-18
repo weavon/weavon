@@ -8,7 +8,6 @@
 //! same font.
 
 use weavon_ast::SortCold as _;
-use weavon_ast::slicing::SliceExt as _;
 use weavon_core::{Context, PathKind};
 use weavon_font::normalize_nfc;
 
@@ -404,6 +403,23 @@ fn class_file_hints(lang: CjkLang, class: FontClass) -> &'static [&'static str] 
 }
 
 /// Returns the non-regular style penalty of `name` for regular-face discovery.
+// A Hiragino file can end in a weight code such as " W3" or "-W3".
+fn weight_code(stem: &str) -> Option<u8> {
+    match stem.as_bytes() {
+        [.., b' ' | b'-', b'w', digit @ b'0'..=b'9'] => Some(*digit - b'0'),
+        _ => None,
+    }
+}
+
+// Only the suffix after the family identifies the style. For example,
+// "gulim" is regular and "gulimb" is bold.
+fn style_suffix(stem: &str) -> Option<&str> {
+    crate::cold_tables::FONT_LETTER_STYLES
+        .names()
+        .iter()
+        .find_map(|family| stem.strip_prefix(family))
+}
+
 fn style_penalty(name: &str) -> usize {
     let styles = crate::cold_tables::FONT_STYLES.names();
     let mut penalty = styles.iter().filter(|style| name.contains(*style)).count();
@@ -411,54 +427,21 @@ fn style_penalty(name: &str) -> usize {
     if name.contains("light") || name.contains("thin") {
         penalty += 1;
     }
-    // Hiragino Kaku Gothic splits weights across `W0.ttc`..`W9.ttc`: W3/W4 are
-    // body text weights, while W0..W2 are hairline/ultra-light and W6..W9 are bold.
     if let Some((stem, _)) = name.rsplit_once('.') {
-        if stem.ends_with(" w0")
-            || stem.ends_with("-w0")
-            || stem.ends_with(" w1")
-            || stem.ends_with("-w1")
-            || stem.ends_with(" w2")
-            || stem.ends_with("-w2")
-        {
-            penalty += 3;
-        } else if stem.ends_with(" w5") || stem.ends_with("-w5") {
-            penalty += 1;
-        } else if stem.ends_with(" w6")
-            || stem.ends_with("-w6")
-            || stem.ends_with(" w7")
-            || stem.ends_with("-w7")
-            || stem.ends_with(" w8")
-            || stem.ends_with("-w8")
-            || stem.ends_with(" w9")
-            || stem.ends_with("-w9")
-        {
-            penalty += 2;
-        }
-    }
-    // Several Windows families mark the style with one trailing letter,
-    // for example `YuGothR.ttc` (regular) and `YuGothM.ttc` (medium).
-    let letter_styles = crate::cold_tables::FONT_LETTER_STYLES.names();
-    if let Some((stem, _)) = name.rsplit_once('.')
-        && let Some(family) = letter_styles
-            .iter()
-            .find(|family| stem.starts_with(**family))
-    {
-        // Check the suffix after the family name, not the last letter of the
-        // family itself: `gulim.ttc` and `dotum.ttc` end in `m` but are
-        // regular.
-        let suffix = stem.at(family.len()..);
-        penalty += if suffix.ends_with("bd") {
-            2
-        } else {
-            match suffix.chars().last() {
-                Some('r') => 0,
-                Some('m') => 1,
-                Some('b') => 2,
-                Some('l') => 3,
-                _ => 0,
-            }
+        penalty += match weight_code(stem) {
+            Some(0..=2) => 3,
+            Some(5) => 1,
+            Some(6..=9) => 2,
+            _ => 0,
         };
+        if let Some(suffix) = style_suffix(stem) {
+            penalty += match suffix.as_bytes() {
+                [.., b'b', b'd'] | [.., b'b'] => 2,
+                [.., b'm'] => 1,
+                [.., b'l'] => 3,
+                _ => 0,
+            };
+        }
     }
     penalty
 }
@@ -481,29 +464,13 @@ fn bold_style_penalty(name: &str) -> Option<usize> {
         return Some(0);
     }
     if let Some((stem, _)) = name.rsplit_once('.') {
-        if stem.ends_with(" w6")
-            || stem.ends_with("-w6")
-            || stem.ends_with(" w7")
-            || stem.ends_with("-w7")
-        {
+        match weight_code(stem) {
+            Some(6 | 7) => return Some(0),
+            Some(8 | 9) => return Some(2),
+            _ => {}
+        }
+        if style_suffix(stem).is_some_and(|s| s.ends_with("bd") || s.ends_with('b')) {
             return Some(0);
-        }
-        if stem.ends_with(" w8")
-            || stem.ends_with("-w8")
-            || stem.ends_with(" w9")
-            || stem.ends_with("-w9")
-        {
-            return Some(2);
-        }
-        let letter_styles = crate::cold_tables::FONT_LETTER_STYLES.names();
-        if let Some(family) = letter_styles
-            .iter()
-            .find(|family| stem.starts_with(**family))
-        {
-            let suffix = stem.at(family.len()..);
-            if suffix.ends_with("bd") || suffix.ends_with('b') {
-                return Some(0);
-            }
         }
     }
     if name.contains("heavy") || name.contains("black") {

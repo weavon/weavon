@@ -950,6 +950,7 @@ dependencies = [
  "serde",
  "serde_json",
  "weavon-ast",
+ "weavon-buildutil",
  "weavon-core",
  "weavon-highlight-core",
 ]

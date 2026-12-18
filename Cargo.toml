@@ -233,9 +233,14 @@ debug = false
 opt-level = 3
 
 # Release binaries for distribution. `release` stays fast for local benchmarks.
-# The dist profile uses "z" for size. The package overrides below keep
-# "s" for the main parsing, highlighting, writing and compression loops.
-# The index uses "s" because each search opens the whole index.
+# Most crates are compiled with `opt-level = "z"` for size. The 10 crates on
+# the hot paths of the speed benchmarks (AST, readers, writers, layout,
+# highlighting, LaTeX) use `opt-level = "s"` (saving ~1.7 MB over
+# `opt-level = 3` while keeping comfortable speed wins and lowering peak RSS).
+# For `weavon-highlight`, `"s"` adds 98 KB and makes the tokenizer about 35%
+# faster than `"z"` (measured on 2026-12-05),
+# and `zlib-rs` keeps `opt-level = 3` for fast decompression. `weavon-index`
+# uses `"s"` because `weavon grep --index` opens the whole index each time.
 # For the index of 10,000 files, one `weavon grep --index` run retires 347
 # million instructions at `"z"` and 211 million at `"s"` (measured on
 # 2026-12-17). Only a build with the `index` feature has the crate.
@@ -276,16 +281,25 @@ panic = "abort"
 [profile.dist.package.weavon-ast-core]
 opt-level = "s"
 
+[profile.dist.package.weavon-layout-core]
+opt-level = "s"
+
 [profile.dist.package.weavon-commonmark]
 opt-level = "s"
 
 [profile.dist.package.weavon-markdown-core]
 opt-level = "s"
 
+[profile.dist.package.weavon-html-reader]
+opt-level = "s"
+
 [profile.dist.package.weavon-tagsoup-core]
 opt-level = "s"
 
 [profile.dist.package.weavon-html-core]
+opt-level = "s"
+
+[profile.dist.package.weavon-latex-core]
 opt-level = "s"
 
 [profile.dist.package.weavon-latex-reader-core]
@@ -295,7 +309,7 @@ opt-level = "s"
 opt-level = "s"
 
 [profile.dist.package.zlib-rs]
-opt-level = "s"
+opt-level = 3
 
 [profile.dist.package.weavon-index]
 opt-level = "s"

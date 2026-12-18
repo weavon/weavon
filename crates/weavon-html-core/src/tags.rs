@@ -3,20 +3,22 @@ use super::*;
 /// Writes the start tag of an element with no attributes.
 #[inline]
 pub fn write_open_empty(out: &mut Sink, name: &str) {
-    if let Some(tag) = static_open_tag(name) {
-        out.text_sized(tag, tag.len());
-    } else {
-        out.text_parts(&["<", name, ">"]);
-    }
+    write_tag(out, "<", name, ">");
 }
 
 /// Writes the closing tag of an element.
 #[inline]
 pub fn write_close(out: &mut Sink, name: &str) {
-    if let Some(tag) = static_close_tag(name) {
-        out.text_sized(tag, tag.len());
+    write_tag(out, "</", name, ">");
+}
+
+fn write_tag(out: &mut Sink, prefix: &str, name: &str, suffix: &str) {
+    let parts = [prefix, name, suffix];
+    if text_flags(name) & 8 == 0 {
+        let width = prefix.len() + name.len() + suffix.len();
+        out.text_parts_sized(&parts, width, width);
     } else {
-        out.text_parts(&["</", name, ">"]);
+        out.text_parts(&parts);
     }
 }
 
@@ -68,7 +70,7 @@ pub fn write_tag_attrs_str(out: &mut Sink, name: &str, attrs: &[(&str, &str)], c
         }
         fast.rollback(cp);
     }
-    write_tag_open_prefix(out, name);
+    write_tag(out, "<", name, "");
     for (key, value) in init {
         out.space();
         write_attr_token(out, key, value, "\"");
@@ -92,58 +94,13 @@ pub fn write_tag_attrs_owned(
         }
         return;
     };
-    write_tag_open_prefix(out, name);
+    write_tag(out, "<", name, "");
     for (key, value) in init {
         out.space();
         write_attr_token(out, key, value, "\"");
     }
     out.space();
     write_attr_token(out, &last.0, &last.1, close_suffix);
-}
-
-#[inline]
-fn write_tag_open_prefix(out: &mut Sink, name: &str) {
-    let tag = weavon_ast::match_name! { name,
-        "a" => "<a",
-        "div" => "<div",
-        "span" => "<span",
-        "p" => "<p",
-        "pre" => "<pre",
-        "code" => "<code",
-        "th" => "<th",
-        "td" => "<td",
-        "tr" => "<tr",
-        "col" => "<col",
-        "h1" => "<h1",
-        "h2" => "<h2",
-        "h3" => "<h3",
-        "h4" => "<h4",
-        "h5" => "<h5",
-        "h6" => "<h6",
-        "li" => "<li",
-        "ol" => "<ol",
-        "ul" => "<ul",
-        "section" => "<section",
-        "table" => "<table",
-        "img" => "<img",
-        "sup" => "<sup",
-        _ => "",
-    };
-    if !tag.is_empty() {
-        out.text_sized(tag, tag.len());
-        return;
-    }
-    let nb = name.as_bytes();
-    if nb.len() < 31 && nb.iter().all(|&b| (0x20..=0x7e).contains(&b)) {
-        let mut buf = [0u8; 32];
-        buf[0] = b'<';
-        buf[1..1 + nb.len()].copy_from_slice(nb);
-        if let Ok(s) = std::str::from_utf8(&buf[..1 + nb.len()]) {
-            out.text_sized(s, s.len());
-            return;
-        }
-    }
-    out.text_parts(&["<", name]);
 }
 
 #[inline]
@@ -174,100 +131,4 @@ pub fn write_attr_name<'k>(out: &mut Sink, key: &'k str) -> &'k str {
         }
     }
     &key[start..]
-}
-
-fn static_open_tag(name: &str) -> Option<&'static str> {
-    Some(weavon_ast::match_name! { name,
-        "p" => "<p>",
-        "em" => "<em>",
-        "strong" => "<strong>",
-        "code" => "<code>",
-        "li" => "<li>",
-        "ul" => "<ul>",
-        "ol" => "<ol>",
-        "tr" => "<tr>",
-        "td" => "<td>",
-        "th" => "<th>",
-        "thead" => "<thead>",
-        "tbody" => "<tbody>",
-        "tfoot" => "<tfoot>",
-        "table" => "<table>",
-        "blockquote" => "<blockquote>",
-        "pre" => "<pre>",
-        "div" => "<div>",
-        "span" => "<span>",
-        "a" => "<a>",
-        "u" => "<u>",
-        "del" => "<del>",
-        "sup" => "<sup>",
-        "sub" => "<sub>",
-        "q" => "<q>",
-        "dt" => "<dt>",
-        "dd" => "<dd>",
-        "dl" => "<dl>",
-        "h1" => "<h1>",
-        "h2" => "<h2>",
-        "h3" => "<h3>",
-        "h4" => "<h4>",
-        "h5" => "<h5>",
-        "h6" => "<h6>",
-        "section" => "<section>",
-        "aside" => "<aside>",
-        "figure" => "<figure>",
-        "figcaption" => "<figcaption>",
-        "var" => "<var>",
-        "mark" => "<mark>",
-        "kbd" => "<kbd>",
-        "abbr" => "<abbr>",
-        "dfn" => "<dfn>",
-        _ => return None,
-    })
-}
-
-fn static_close_tag(name: &str) -> Option<&'static str> {
-    Some(weavon_ast::match_name! { name,
-        "p" => "</p>",
-        "em" => "</em>",
-        "strong" => "</strong>",
-        "code" => "</code>",
-        "li" => "</li>",
-        "ul" => "</ul>",
-        "ol" => "</ol>",
-        "tr" => "</tr>",
-        "td" => "</td>",
-        "th" => "</th>",
-        "thead" => "</thead>",
-        "tbody" => "</tbody>",
-        "tfoot" => "</tfoot>",
-        "table" => "</table>",
-        "blockquote" => "</blockquote>",
-        "pre" => "</pre>",
-        "div" => "</div>",
-        "span" => "</span>",
-        "a" => "</a>",
-        "u" => "</u>",
-        "del" => "</del>",
-        "sup" => "</sup>",
-        "sub" => "</sub>",
-        "q" => "</q>",
-        "dt" => "</dt>",
-        "dd" => "</dd>",
-        "dl" => "</dl>",
-        "h1" => "</h1>",
-        "h2" => "</h2>",
-        "h3" => "</h3>",
-        "h4" => "</h4>",
-        "h5" => "</h5>",
-        "h6" => "</h6>",
-        "section" => "</section>",
-        "aside" => "</aside>",
-        "figure" => "</figure>",
-        "figcaption" => "</figcaption>",
-        "var" => "</var>",
-        "mark" => "</mark>",
-        "kbd" => "</kbd>",
-        "abbr" => "</abbr>",
-        "dfn" => "</dfn>",
-        _ => return None,
-    })
 }

@@ -142,7 +142,7 @@ pub(super) fn prepare<'d>(doc: &'d Pandoc, context: &Context) -> PdfResult<Prepa
         });
     }
     let tables = HtmlTables {
-        origins,
+        origins: origins.finish(),
         roles: table::cell_addresses(&owned.blocks, roles),
         decorative: decorative
             .iter()

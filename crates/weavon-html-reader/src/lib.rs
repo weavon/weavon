@@ -236,7 +236,8 @@ fn read_document(
 
 use weavon_html_reader_cold::post::{canonicalize_compact, heading_owners, main_content};
 
-/// Skips notes with no nested note references, moves single-use notes instead
+/// Fast hot-crate note resolver compiled at `opt-level = "s"`. Skips walking
+/// notes that contain no nested note references, moves single-use notes instead
 /// of deep-cloning them, and stops walking once all references have been
 /// resolved. Uses randomized `HashMap` because note IDs come from untrusted HTML.
 fn resolve_notes_fast(

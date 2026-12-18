@@ -1,6 +1,9 @@
-//! Compresses the embedded data files in groups of up to 16 texts.
+//! Compresses groups of embedded data files.
 //! The index gives the compressed range of each group and the range of each
 //! text in that group. The label texts store their shared term names separately.
+
+#[path = "build/index.rs"]
+mod index;
 
 use std::env;
 use std::fmt::Write as _;
@@ -106,7 +109,7 @@ fn compress(texts: &[(String, bool)]) -> io::Result<(Vec<u8>, String, String)> {
             writeln!(slots, "    {end},").map_err(io::Error::other)?;
             slot_count += 1;
         }
-        blob.extend(weavon_buildutil::zlib(&raw)?);
+        blob.extend(weavon_buildutil::lzma_compress(&raw)?);
         writeln!(
             groups,
             "    ({start}, {}, {end}, {slot_count}),",
@@ -118,7 +121,7 @@ fn compress(texts: &[(String, bool)]) -> io::Result<(Vec<u8>, String, String)> {
 }
 
 /// Splits the `glyf` and `loca` tables of a TrueType font into homogeneous
-/// streams (similar to WOFF2) so solid zlib shares dictionary matches across
+/// streams (similar to WOFF2) to share dictionary matches across
 /// the three bundled Croscore fonts. The decoder in `fonts.rs` reconstructs
 /// every byte identically, including `loca` and simple-glyph bounding boxes.
 struct FontStreams {
@@ -474,7 +477,7 @@ fn encode_ttf(bytes: &[u8], s: &mut FontStreams) -> io::Result<()> {
     encode_hmtx(hmtx, &first_component_gids, num_hmetrics, s)
 }
 
-/// Compresses the embedded fonts and ICC profile into one solid zlib stream
+/// Compresses the embedded fonts and ICC profile into one LZMA stream
 /// using split TrueType outline streams so the Arimo regular/bold and Cousine
 /// tables share dictionary hits.
 /// The build stops if the compressed size is above `MAX_BINARY_BYTES`.
@@ -541,14 +544,14 @@ fn compress_binaries(data: &std::path::Path, out: &std::path::Path) -> io::Resul
     for part in parts {
         bundle.extend_from_slice(part);
     }
-    let stream = weavon_buildutil::zlib(&bundle)?;
+    let stream = weavon_buildutil::lzma_compress(&bundle)?;
     let total = stream.len();
     if total > MAX_BINARY_BYTES {
         return Err(io::Error::other(format!(
             "the compressed fonts and ICC profile have {total} bytes, more than {MAX_BINARY_BYTES}"
         )));
     }
-    fs::write(out.join("fonts-bundle.zlib"), stream)?;
+    fs::write(out.join("fonts-bundle.lzma"), stream)?;
     Ok(())
 }
 
@@ -567,8 +570,7 @@ fn public_templates(data: &std::path::Path) -> io::Result<Vec<String>> {
     Ok(public)
 }
 
-// Group files by format family before packing into zlib streams so sibling
-// templates share 32 KiB LZ77 dictionary matches.
+// Keep related templates together so they share dictionary entries.
 fn family_key(path: &str) -> (u8, &str) {
     let group = if path.ends_with(".html")
         || path.ends_with(".html4")
@@ -657,130 +659,6 @@ fn pack_texts(
     Ok((texts, text_slots))
 }
 
-fn write_index(
-    count: usize,
-    text_slots: &TextSlots,
-    groups: &str,
-    slots: &str,
-) -> io::Result<String> {
-    let TextSlots {
-        public: public_slots,
-        private: private_slots,
-        tags,
-        terms,
-    } = text_slots;
-    let mut index = String::new();
-    let fmt = io::Error::other;
-    let mut index_text = String::new();
-    let to_u16 = |n: usize| u16::try_from(n).map_err(io::Error::other);
-    let mut intern = |s: &str| -> io::Result<(u16, u16)> {
-        if let Some(pos) = index_text.find(s) {
-            Ok((to_u16(pos)?, to_u16(pos + s.len())?))
-        } else {
-            let start = to_u16(index_text.len())?;
-            index_text.push_str(s);
-            let end = to_u16(index_text.len())?;
-            Ok((start, end))
-        }
-    };
-    let term_spans: Vec<(u16, u16)> = terms.iter().map(|t| intern(t)).collect::<io::Result<_>>()?;
-    let tag_spans: Vec<((u16, u16), usize)> = tags
-        .iter()
-        .map(|(tag, slot)| Ok((intern(tag)?, *slot)))
-        .collect::<io::Result<_>>()?;
-    let file_spans: Vec<((u16, u16), usize)> = public_slots
-        .iter()
-        .map(|(path, slot)| Ok((intern(path)?, *slot)))
-        .collect::<io::Result<_>>()?;
-    writeln!(index, "/// The number of texts.").map_err(fmt)?;
-    writeln!(index, "const COUNT: usize = {count};").map_err(fmt)?;
-    writeln!(
-        index,
-        "/// The packed text of `TERM_NAMES`, `TERM_TAGS` and `FILES`."
-    )
-    .map_err(fmt)?;
-    writeln!(index, "const INDEX_TEXT: &str = {index_text:?};").map_err(fmt)?;
-    writeln!(
-        index,
-        "pub(crate) fn index_text((start, end): (u16, u16)) -> &'static str {{"
-    )
-    .map_err(fmt)?;
-    writeln!(
-        index,
-        "    INDEX_TEXT.get(usize::from(start)..usize::from(end)).unwrap_or_default()"
-    )
-    .map_err(fmt)?;
-    writeln!(index, "}}").map_err(fmt)?;
-    writeln!(
-        index,
-        "/// The terms of the label table, in the order of each stream."
-    )
-    .map_err(fmt)?;
-    writeln!(
-        index,
-        "pub(crate) static TERM_NAMES: [(u16, u16); {}] = [",
-        term_spans.len()
-    )
-    .map_err(fmt)?;
-    for (start, end) in &term_spans {
-        writeln!(index, "    ({start}, {end}),").map_err(fmt)?;
-    }
-    writeln!(index, "];").map_err(fmt)?;
-    writeln!(index, "/// The number of tags of the label table.").map_err(fmt)?;
-    writeln!(index, "pub(crate) const TAG_COUNT: usize = {};", tags.len()).map_err(fmt)?;
-    writeln!(
-        index,
-        "/// Each tag of the label table in ASCII lowercase and its slot, sorted by tag."
-    )
-    .map_err(fmt)?;
-    writeln!(
-        index,
-        "pub(crate) static TERM_TAGS: [((u16, u16), u16); TAG_COUNT] = ["
-    )
-    .map_err(fmt)?;
-    for ((start, end), slot) in &tag_spans {
-        writeln!(index, "    (({start}, {end}), {slot}),").map_err(fmt)?;
-    }
-    writeln!(index, "];").map_err(fmt)?;
-    writeln!(
-        index,
-        "/// The path of each public file and its slot, sorted by path."
-    )
-    .map_err(fmt)?;
-    writeln!(
-        index,
-        "pub(crate) static FILES: [((u16, u16), u16); {}] = [",
-        file_spans.len()
-    )
-    .map_err(fmt)?;
-    for ((start, end), slot) in &file_spans {
-        writeln!(index, "    (({start}, {end}), {slot}),").map_err(fmt)?;
-    }
-    writeln!(index, "];").map_err(fmt)?;
-    for (path, name) in PRIVATE {
-        let slot = private_slots
-            .iter()
-            .find(|(p, _)| p == path)
-            .map(|(_, slot)| *slot)
-            .ok_or_else(|| io::Error::other(format!("missing private slot for {path}")))?;
-        writeln!(index, "/// The slot of `data/{path}`.").map_err(fmt)?;
-        writeln!(index, "pub(crate) const {name}: usize = {slot};").map_err(fmt)?;
-    }
-    writeln!(index, "/// The end offset of each text within its group.").map_err(fmt)?;
-    writeln!(index, "static SLOTS: [u32; COUNT] = [\n{slots}];").map_err(fmt)?;
-    writeln!(
-        index,
-        "/// The compressed start and end of each group, its uncompressed length, and its exclusive end slot."
-    )
-    .map_err(fmt)?;
-    writeln!(
-        index,
-        "static GROUPS: &[(u32, u32, u32, u16)] = &[\n{groups}];"
-    )
-    .map_err(fmt)?;
-    Ok(index)
-}
-
 fn main() -> io::Result<()> {
     let manifest = env::var_os("CARGO_MANIFEST_DIR")
         .ok_or_else(|| io::Error::other("CARGO_MANIFEST_DIR is missing"))?;
@@ -797,14 +675,14 @@ fn main() -> io::Result<()> {
     }
     let (texts, text_slots) = pack_texts(&data, &public)?;
     let (blob, groups, slots) = compress(&texts)?;
-    let index = write_index(texts.len(), &text_slots, &groups, &slots)?;
+    let index = index::write_index(texts.len(), &text_slots, &groups, &slots)?;
     let out = PathBuf::from(
         env::var_os("OUT_DIR").ok_or_else(|| io::Error::other("OUT_DIR is missing"))?,
     );
     compress_binaries(&data, &out)?;
     pack_cold_tables(&data, &out)?;
     pack_csl_terms(&data, &out)?;
-    fs::write(out.join("data.zlib"), &blob)?;
+    fs::write(out.join("data.lzma"), &blob)?;
     fs::write(out.join("data-index.rs"), index)
 }
 

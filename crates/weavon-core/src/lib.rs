@@ -88,6 +88,8 @@ pub use spans::{
     SourceRange, SourceSpan, SpanRecorder, SpanTable,
 };
 pub use weavon_ast::Text;
+#[doc(hidden)]
+pub use weavon_data::lzma_decompress_prefix;
 /// Template parser, compiler and renderer.
 pub use weavon_templates as templates;
 

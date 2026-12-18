@@ -554,53 +554,7 @@ impl<'a> Source<'a> {
         if columns != row as f64 {
             return Err("the cross-reference stream predictor has the wrong columns".into());
         }
-        let mut out = Vec::with_capacity(data.len());
-        let mut previous = vec![0u8; row];
-        for line in data.chunks(row.saturating_add(1).max(1)) {
-            let (&kind, bytes) = line.split_first().ok_or("an empty predictor row")?;
-            if bytes.len() != row {
-                return Err("the cross-reference stream is damaged".into());
-            }
-            let mut current = vec![0u8; row];
-            for (i, &src) in bytes.iter().enumerate() {
-                let left = i
-                    .checked_sub(1)
-                    .and_then(|j| current.get(j).copied())
-                    .unwrap_or(0);
-                let up = previous.get(i).copied().unwrap_or(0);
-                let up_left = i
-                    .checked_sub(1)
-                    .and_then(|j| previous.get(j).copied())
-                    .unwrap_or(0);
-                let guess = match kind {
-                    0 => 0,
-                    1 => left,
-                    2 => up,
-                    3 => ((u16::from(left) + u16::from(up)) / 2) as u8,
-                    4 => {
-                        let p = i16::from(left) + i16::from(up) - i16::from(up_left);
-                        let (pa, pb, pc) = (
-                            (p - i16::from(left)).abs(),
-                            (p - i16::from(up)).abs(),
-                            (p - i16::from(up_left)).abs(),
-                        );
-                        if pa <= pb && pa <= pc {
-                            left
-                        } else if pb <= pc {
-                            up
-                        } else {
-                            up_left
-                        }
-                    }
-                    _ => return Err("the cross-reference stream is damaged".into()),
-                };
-                if let Some(slot) = current.get_mut(i) {
-                    *slot = src.wrapping_add(guess);
-                }
-            }
-            out.extend_from_slice(&current);
-            previous = current;
-        }
-        Ok(out)
+        crate::png_rows(&data, 1, row, true)
+            .ok_or_else(|| "the cross-reference stream is damaged".into())
     }
 }

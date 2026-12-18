@@ -170,6 +170,26 @@ pub fn reader(_format: &str) -> Option<Reader> {
     None
 }
 
+// Cross-reference streams require complete rows and known filter codes.
+// The page reader can recover a short final row or an unfiltered row.
+fn png_rows(data: &[u8], pixel_bytes: usize, row_len: usize, strict: bool) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(data.len());
+    for chunk in data.chunks(row_len.min(data.len()) + 1) {
+        let Some((&filter, source)) = chunk.split_first() else {
+            break;
+        };
+        let start = out.len();
+        out.extend_from_slice(source);
+        let (before, row) = out.split_at_mut(start);
+        let previous = start.checked_sub(row_len).and_then(|i| before.get(i..));
+        let decoded = weavon_vector::png::unfilter_scanline(filter, row, previous, pixel_bytes);
+        if strict && (row.len() != row_len || decoded.is_none()) {
+            return None;
+        }
+    }
+    Some(out)
+}
+
 /// O(1) `u32`-keyed map sharing one `HashMap<u32, usize>` monomorphization across `weavon-pdf`.
 pub(crate) struct U32Map<V> {
     idx: std::collections::HashMap<u32, usize>,

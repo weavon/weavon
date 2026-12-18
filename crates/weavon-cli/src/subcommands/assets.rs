@@ -21,13 +21,11 @@ mod image;
 
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
-use std::io::{Read as _, Write as _};
+use std::io::Read as _;
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
-use flate2::Compression;
 use flate2::read::ZlibDecoder;
-use flate2::write::ZlibEncoder;
 use image::{MAX_IMAGE_DIM, detect_verified_image, optimize_image_bytes};
 use weavon::ast::walk::walk_inlines_mut;
 use weavon::ast::{Inline, Pandoc, Text};
@@ -36,7 +34,7 @@ use weavon::shared::sha256_hex;
 use weavon::{Context, Error, MediaItem, Result};
 use weavon_archive::image::{ImageType, image_type};
 use weavon_archive::media::image_size_and_mime;
-use weavon_vector::png::paeth_predictor;
+use weavon_vector::png::{read_chunk as read_png_chunk, unfilter_scanline};
 
 /// Default maximum width (in pixels) before raster images are downscaled.
 pub(crate) const DEFAULT_MAX_IMAGE_WIDTH: u32 = 1_600;
@@ -516,6 +514,9 @@ mod tests {
         encode_png_best, write_png_chunk,
     };
     use super::*;
+    use flate2::Compression;
+    use flate2::write::ZlibEncoder;
+    use std::io::Write as _;
 
     fn synthetic_gradient_png(width: u32, height: u32) -> Vec<u8> {
         let mut data = Vec::with_capacity((width * height * 4) as usize);

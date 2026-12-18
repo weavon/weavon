@@ -33,7 +33,9 @@ mod png;
 use jpeg_info::parse_jpeg;
 use png::{PNG_SIGNATURE, decode_png};
 #[cfg(test)]
-use png::{inflate_reserve, paeth, sample, to_8_bits, unfilter};
+use png::{inflate_reserve, sample, to_8_bits, unfilter};
+#[cfg(test)]
+use weavon_vector::png::paeth_predictor as paeth;
 
 /// The largest width or height of an image, in pixels.
 pub(super) const MAX_DIMENSION: u32 = 8192;

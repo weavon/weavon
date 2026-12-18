@@ -1,4 +1,5 @@
-use weavon::Result;
+use crate::CliResult as Result;
+use weavon::ast::slicing::{CopyExt as _, SliceExt as _};
 use weavon_font::{Face, FontLimits};
 use weavon_pages::{Color, Page, PageItem, PathOp, VectorPath};
 use weavon_vector::{self as v, Item, Paint, PathSeg, Rgba8, Scene, Transform};
@@ -88,35 +89,13 @@ fn ink(f: &Finding) -> [u8; 4] {
     }
 }
 
-pub(super) fn images(
+pub(super) fn scene(
     page: &Page,
     pages: &mut weavon_pdf::PdfPages<'_>,
+    render: bool,
     findings: &mut Vec<Finding>,
-) -> Result<Vec<Option<Rgba8>>> {
-    let mut images = Vec::new();
+) -> Result<Scene> {
     let mut remaining = 64usize << 20;
-    for (index, item) in page.items.iter().enumerate() {
-        if let PageItem::Image(image) = item {
-            let pixels = pages.image_pixels(image, remaining)?;
-            if let Some(rgba) = &pixels {
-                remaining -= rgba.data.len();
-            } else if image.width != 0 && image.height != 0 {
-                super::inspect::mark(
-                    page,
-                    index,
-                    image.bbox,
-                    UNSUPPORTED,
-                    "The preview cannot decode this image.",
-                    findings,
-                )?;
-            }
-            images.push(pixels);
-        }
-    }
-    Ok(images)
-}
-
-pub(super) fn page(page: &Page, findings: &[Finding], images: Vec<Option<Rgba8>>) -> Result<Rgba8> {
     let (width, height) = page.boxes.display_size();
     let mut scene = Scene {
         width: width.into(),
@@ -124,15 +103,16 @@ pub(super) fn page(page: &Page, findings: &[Finding], images: Vec<Option<Rgba8>>
         ..Default::default()
     };
     let limits = v::SvgLimits::default();
-    let scale = f64::from(DPI / 72.);
-    let mut images = images.into_iter();
-    for item in page.items.iter().filter(|i| i.is_ink()) {
-        if scene.items.len() >= limits.max_elements {
+    for (index, item) in page.items.iter().enumerate() {
+        if !item.is_ink() {
+            continue;
+        }
+        if render && scene.items.len() >= limits.max_elements {
             return Err(limit());
         }
         match item {
-            PageItem::Path(p) => scene.items.push(path(p)),
-            PageItem::GlyphRun(run) => {
+            PageItem::Path(p) if render => scene.items.push(path(p)),
+            PageItem::GlyphRun(run) if render => {
                 if run.font_size == 0. {
                     continue;
                 }
@@ -168,7 +148,12 @@ pub(super) fn page(page: &Page, findings: &[Finding], images: Vec<Option<Rgba8>>
                 }
             }
             PageItem::Image(image) => {
-                if let Some(Some(rgba)) = images.next() {
+                let pixels = pages.image_pixels(image, remaining)?;
+                if let Some(rgba) = pixels {
+                    remaining -= rgba.data.len();
+                    if !render {
+                        continue;
+                    }
                     let matrix = Transform(image.transform.coefficients().map(f64::from));
                     scene.items.push(Item::Image {
                         x: 0.,
@@ -181,11 +166,26 @@ pub(super) fn page(page: &Page, findings: &[Finding], images: Vec<Option<Rgba8>>
                         transform: matrix.multiply(Transform([1., 0., 0., -1., 0., 1.])),
                         opacity: 1.,
                     });
+                } else if image.width != 0 && image.height != 0 {
+                    super::inspect::mark(
+                        page,
+                        index,
+                        image.bbox,
+                        UNSUPPORTED,
+                        "The preview cannot decode this image.",
+                        findings,
+                    )?;
                 }
             }
             _ => {}
         }
     }
+    Ok(scene)
+}
+
+pub(super) fn page(mut scene: Scene, findings: &[Finding]) -> Result<Rgba8> {
+    let limits = v::SvgLimits::default();
+    let scale = f64::from(DPI / 72.);
     for f in findings {
         let [r, g, b, a] = ink(f);
         let [x, y, _, h] = f.px();
@@ -229,17 +229,20 @@ pub(super) fn page(page: &Page, findings: &[Finding], images: Vec<Option<Rgba8>>
 fn border(image: &mut Rgba8, f: &Finding) {
     let [x, y, w, h] = f.px();
     let color = ink(f);
-    let mut pixel = |x, y| {
-        let i = 4 * (y * image.width + x) as usize;
-        image.data[i..i + 4].copy_from_slice(&color);
-    };
-    for col in x..x + w {
-        pixel(col, y);
-        pixel(col, y + h - 1);
-    }
-    for row in y..y + h {
-        pixel(x, row);
-        pixel(x + w - 1, row);
+    let pixels = image.data.as_chunks_mut::<4>().0;
+    for (i, row) in pixels
+        .chunks_exact_mut(image.width as usize)
+        .skip(y as usize)
+        .take(h as usize)
+        .enumerate()
+    {
+        let stripe = row.at_mut(x as usize..(x + w) as usize);
+        if i == 0 || i + 1 == h as usize {
+            stripe.fill(color);
+        } else {
+            *stripe.at_mut(0) = color;
+            *stripe.at_mut(w as usize - 1) = color;
+        }
     }
 }
 
@@ -264,7 +267,7 @@ pub(super) fn sheet(tiles: Vec<Rgba8>, findings: &mut [Finding]) -> Result<Rgba8
         let (x, y) = offset(i as u32);
         for (row, src) in tile.data.chunks_exact(4 * tile.width as usize).enumerate() {
             let start = 4 * ((row + y as usize) * width as usize + x as usize);
-            image.data[start..start + src.len()].copy_from_slice(src);
+            image.data.at_mut(start..start + src.len()).copy_all(src);
         }
     }
     for f in findings {

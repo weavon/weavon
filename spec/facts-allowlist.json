@@ -200,7 +200,25 @@
     },
     {
       "path": "Cargo.toml",
+      "text": "# For `weavon-highlight`, `\"s\"` adds 98 KB and makes the tokenizer about 35%",
+      "class": "not-a-fact",
+      "reason": "source code, header, or tool constant, limit, or example"
+    },
+    {
+      "path": "Cargo.toml",
+      "text": "# Most crates are compiled with `opt-level = \"z\"` for size. The 10 crates on",
+      "class": "not-a-fact",
+      "reason": "source code, header, or tool constant, limit, or example"
+    },
+    {
+      "path": "Cargo.toml",
       "text": "# drops from 1,952,445 to 1,798,658 bytes (-154 KB), while 100 KB of Markdown",
+      "class": "not-a-fact",
+      "reason": "source code, header, or tool constant, limit, or example"
+    },
+    {
+      "path": "Cargo.toml",
+      "text": "# highlighting, LaTeX) use `opt-level = \"s\"` (saving ~1.7 MB over",
       "class": "not-a-fact",
       "reason": "source code, header, or tool constant, limit, or example"
     },
@@ -1117,12 +1135,6 @@
       "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
     },
     {
-      "path": "crates/weavon-cli/src/subcommands/assets/image.rs",
-      "text": "/// type 2 (RGB) when every pixel is fully opaque to save 25% raw scanline size.",
-      "class": "not-a-fact",
-      "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
-    },
-    {
       "path": "crates/weavon-cli/src/subcommands/merge/data.rs",
       "text": "/// Maximum byte length of a single data file (64 MiB).",
       "class": "not-a-fact",
@@ -1439,12 +1451,6 @@
       "text": "| The font subsets `data/fonts/arimo-regular.ttf` and `data/fonts/arimo-bold.ttf` | Croscore Arimo, version 1.23, Google Fonts `google/fonts@5e49edbd1875f214e0decae1e24b200066780fa8`, `apache/arimo` | Apache-2.0 |",
       "class": "not-a-fact",
       "reason": "third-party upstream version or prose (version 1.23)"
-    },
-    {
-      "path": "crates/weavon-data/build.rs",
-      "text": "// templates share 32 KiB LZ77 dictionary matches.",
-      "class": "not-a-fact",
-      "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
     },
     {
       "path": "crates/weavon-data/data/cold/cli_batch_book_html.txt",

@@ -83,12 +83,10 @@ const FAILED_IN_PLAIN: u8 = 2;
 const FAILED_BLOCK: u8 = 4;
 const FAILED_DEFINITION_PART: u8 = 8;
 
-/// The tags of HTML that are block-level for Pandoc. The close tag of one of
-/// them ends an open `p` element.
-#[inline]
-fn is_html_block_tag(name: &str) -> bool {
-    weavon_ast::is_name!(
-        name,
+/// The extended set includes DocBook and EPUB tags and `title`.
+/// Only the HTML set can end a paragraph with a closing tag.
+fn is_html_block_tag(name: &str, extended: bool) -> bool {
+    weavon_ast::match_name! { name,
         "!DOCTYPE"
             | "?xml"
             | "address"
@@ -147,16 +145,7 @@ fn is_html_block_tag(name: &str) -> bool {
             | "th"
             | "thead"
             | "tr"
-            | "ul"
-    )
-}
-
-/// The other tags that are block-level for Pandoc: tags of DocBook, of EPUB,
-/// and `title`. Their close tag inside a `p` element makes the element fail.
-#[inline]
-fn is_other_block_tag(name: &str) -> bool {
-    weavon_ast::is_name!(
-        name,
+            | "ul" => true,
         "bibliolist"
             | "calloutlist"
             | "case"
@@ -199,8 +188,9 @@ fn is_other_block_tag(name: &str) -> bool {
             | "tip"
             | "title"
             | "variablelist"
-            | "warning"
-    )
+            | "warning" => extended,
+        _ => false,
+    }
 }
 
 /// The tags that are block-level or inline.
@@ -268,12 +258,12 @@ type BlockRule<P> = fn(&mut P, &mut Vec<Block>) -> Parse<()>;
 
 #[inline]
 fn is_block_name(name: &str) -> bool {
-    is_html_block_tag(name) || is_other_block_tag(name)
+    is_html_block_tag(name, true)
 }
 
 #[inline]
 fn is_heading(name: &str) -> bool {
-    weavon_ast::is_name!(name, "h1" | "h2" | "h3" | "h4" | "h5" | "h6")
+    matches!(name.as_bytes(), [b'h', b'1'..=b'6'])
 }
 
 /// Returns true when the open tag `opening` ends an open element `open`.
@@ -282,10 +272,10 @@ fn closes(opening: &str, open: &str) -> bool {
     weavon_ast::match_name! { open,
         "body" | "html" | "div" | "blockquote" | "ol" | "ul" => return false,
         "li" => return opening == "li",
+        "p" => return closes_p(opening),
         _ => {}
     }
     match (opening, open) {
-        (_, "body" | "html") => false,
         // Fast path for the most common inline tags: they never close
         // normal containers except raw-text/metadata elements.
         (
@@ -301,13 +291,12 @@ fn closes(opening: &str, open: &str) -> bool {
             open,
             "meta" | "option" | "style" | "script" | "textarea" | "title" | "select"
         ),
-        ("body", "head") | ("li", "li") => true,
+        ("body", "head") => true,
         ("th" | "td", "th" | "td") => true,
         ("tr", "th" | "td" | "tr" | "colgroup") => true,
         ("dd" | "dt", "dd" | "dt") => true,
         ("rt", "rb") => true,
         ("optgroup", "optgroup" | "option") | ("option", "option") => true,
-        (_, "p") if closes_p(opening) => true,
         (_, "meta") => true,
         ("form", "form") | ("label", "label") | ("map", "map") | ("object", "object") => true,
         (_, "option" | "style" | "script" | "textarea" | "title") => true,
@@ -320,7 +309,7 @@ fn closes(opening: &str, open: &str) -> bool {
                 opening,
                 "dl" | "ol" | "ul" | "table" | "div" | "main" | "p"
             ))
-            && (is_heading(open) || open == "p") =>
+            && is_heading(open) =>
         {
             true
         }
@@ -805,7 +794,7 @@ impl<'a> Parser<'a> {
                         "td" | "th" => name == "table",
                         "tr" => weavon_ast::is_name!(name, "tbody" | "thead" | "tfoot" | "table"),
                         "thead" | "tbody" | "tfoot" | "caption" | "colgroup" => name == "table",
-                        "p" => is_html_block_tag(name),
+                        "p" => is_html_block_tag(name, false),
                         _ => false,
                     }
                 }
