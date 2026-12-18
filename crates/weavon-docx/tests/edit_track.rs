@@ -338,3 +338,59 @@ fn a_tracked_edit_stops_at_the_entry_limit() {
         "{error:?}"
     );
 }
+
+#[test]
+fn revisions_in_a_default_namespace_get_qualified_distinct_ids() {
+    let source = docx(
+        &format!(
+            r#"<p xmlns="{}"><r><t>Hello world</t></r></p>"#,
+            edit_support::W
+        ),
+        &[],
+    );
+    let first = edit(
+        &source,
+        &TextEdit::new(block(1), "world", "earth").with_tracked_changes(ada()),
+    );
+    let second = edit(
+        &first.bytes,
+        &TextEdit::new(block(1), "Hello", "Hi").with_tracked_changes(ada()),
+    );
+    let xml = entry_text(&second.bytes, "word/document.xml");
+    let mut found = ids(&xml);
+    found.sort_unstable();
+    assert_eq!(found, [0, 1, 2, 3], "{xml}");
+    assert_eq!(xml.matches(BY_ADA).count(), 4);
+}
+
+#[test]
+fn replacement_uses_the_namespace_inherited_from_the_parent() {
+    for (binding, prefix) in [("xmlns", ""), ("xmlns:ns0", "ns0:")] {
+        let body = format!(
+            r#"<w:sdtContent {binding}="{}"><{prefix}p><{prefix}r><{prefix}t>Hello</{prefix}t></{prefix}r></{prefix}p></w:sdtContent>"#,
+            edit_support::W
+        );
+        let output = edit(&docx(&body, &[]), &TextEdit::new(block(1), "Hello", "Hi"));
+        assert!(
+            entry_text(&output.bytes, "word/document.xml").contains(&body.replace("Hello", "Hi"))
+        );
+    }
+}
+
+#[test]
+fn revision_splits_keep_run_properties_after_comments_and_processing_instructions() {
+    for before in ["<!-- format -->", "<?format bold?>"] {
+        let props = r#"<w:rPr><w:b/><w:color w:val="FF0000"/></w:rPr>"#;
+        let source = docx(
+            &format!("<w:p><w:r>{before}{props}<w:t>Hello world today</w:t></w:r></w:p>"),
+            &[],
+        );
+        let output = edit(
+            &source,
+            &TextEdit::new(block(1), "world", "earth").with_tracked_changes(ada()),
+        );
+        let xml = entry_text(&output.bytes, "word/document.xml");
+        assert_eq!(xml.matches(props).count(), 4, "{xml}");
+        assert_eq!(xml.matches(before).count(), 1);
+    }
+}

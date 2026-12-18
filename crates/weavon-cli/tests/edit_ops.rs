@@ -33,7 +33,7 @@ impl Work {
     }
 
     #[cfg(feature = "office-edit")]
-    fn with_book(name: &str) -> Self {
+    fn with_book(name: &str, sheet_name: &str) -> Self {
         let work = Self::new(name);
         let main = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
         let rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
@@ -73,7 +73,7 @@ impl Work {
             (
                 "xl/workbook.xml",
                 format!(
-                    r#"<workbook xmlns="{main}" xmlns:r="{rel}"><sheets><sheet name="Sales" sheetId="1" r:id="rId1"/></sheets></workbook>"#
+                    r#"<workbook xmlns="{main}" xmlns:r="{rel}"><sheets><sheet name="{sheet_name}" sheetId="1" r:id="rId1"/></sheets></workbook>"#
                 ),
             ),
             (
@@ -226,6 +226,10 @@ fn compat_mode_reads_edit_as_an_input_file() {
         work.ok(&["--help"]).contains("    edit "),
         cfg!(feature = "office-edit")
     );
+    assert_eq!(
+        work.ok(&["completions", "zsh"]).contains("'edit:"),
+        cfg!(feature = "office-edit")
+    );
     assert_eq!(work.ok(&["help", "edit"]), work.ok(&["edit", "--help"]));
 }
 
@@ -325,7 +329,7 @@ fn an_in_place_edit_needs_the_current_sha256_and_keeps_an_undo_copy() {
 
 #[cfg(all(unix, feature = "office-edit"))]
 #[test]
-fn in_place_preserves_permissions_and_keeps_the_undo_copy_private() {
+fn edits_preserve_permissions_and_keep_the_undo_copy_private() {
     use std::os::unix::fs::PermissionsExt;
 
     let work = Work::new("permissions");
@@ -333,6 +337,31 @@ fn in_place_preserves_permissions_and_keeps_the_undo_copy_private() {
     let hash = sha256_hex(&work.read("doc.docx"));
     let undo = input.with_extension(format!("{hash}.undo"));
     fs::set_permissions(&input, fs::Permissions::from_mode(0o644)).unwrap();
+
+    work.ok(&[
+        "edit",
+        "replace-text",
+        "doc.docx",
+        "--find",
+        "Net",
+        "--replace",
+        "Gross",
+    ]);
+    work.ok(&[
+        "edit",
+        "replace-text",
+        "doc.docx",
+        "--find",
+        "Net",
+        "--replace",
+        "Gross",
+        "-o",
+        "out.docx",
+    ]);
+    for name in ["doc.edited.docx", "out.docx"] {
+        let permissions = work.0.join(name).metadata().unwrap().permissions();
+        assert_eq!(permissions.mode() & 0o7777, 0o644, "{name}");
+    }
 
     work.ok(&[
         "edit",
@@ -390,7 +419,7 @@ fn an_in_place_edit_stops_while_another_edit_holds_the_lock() {
 #[cfg(feature = "office-edit")]
 #[test]
 fn a_spec_applies_each_operation_or_none() {
-    let work = Work::with_book("spec");
+    let work = Work::with_book("spec", "Sales");
     let book = work.read("book.xlsx");
     let spec = br#"[
         {"op": "insert-row", "sheet": "Sales", "row": 2},
@@ -451,7 +480,7 @@ fn a_spec_applies_each_operation_or_none() {
 #[cfg(feature = "office-edit")]
 #[test]
 fn each_format_edits_through_its_engine() {
-    let work = Work::with_book("formats");
+    let work = Work::with_book("formats", "Sales");
     work.ok(&[
         "edit",
         "insert-paragraph",
@@ -895,4 +924,48 @@ fn tracking_and_comment_fields_are_checked_before_any_write() {
     assert_eq!(work.read("doc.docx"), doc);
     assert!(!work.exists("doc.edited.docx"));
     assert_eq!(work.leftovers(), Vec::<String>::new());
+}
+
+#[cfg(feature = "office-edit")]
+#[test]
+fn sheet_names_accept_literal_and_encoded_number_signs() {
+    let work = Work::with_book("number-sign", "Sales #1");
+    for (at, name) in [
+        ("Sales #1/A2", "raw.xlsx"),
+        ("Sales %231/A2:A2", "encoded.xlsx"),
+    ] {
+        work.ok(&[
+            "edit",
+            "set-cell",
+            "book.xlsx",
+            "--at",
+            at,
+            "--value",
+            "West",
+            "-o",
+            name,
+        ]);
+        assert!(work.plain(name).contains("West"));
+    }
+}
+
+#[cfg(feature = "office-edit")]
+#[test]
+fn inline_flags_accept_only_boolean_values() {
+    let work = Work::new("booleans");
+    let mut args = tracked_replace("doc.docx", "Net", "Gross");
+    args[7] = "--track-changes=true";
+    args.push("--all=true");
+    work.ok(&args);
+    assert!(work.native("doc.edited.docx", "reject").contains("Net"));
+    assert!(work.native("doc.edited.docx", "accept").contains("Gross"));
+    let plain = &args[..7];
+    work.ok(&[
+        plain,
+        &["--track-changes=false", "--all=false", "-o", "plain.docx"],
+    ]
+    .concat());
+    assert!(work.native("plain.docx", "reject").contains("Gross"));
+    let result = work.run_with(&[plain, &["--all=1"]].concat(), b"");
+    assert_eq!(result.status.code(), Some(6));
 }

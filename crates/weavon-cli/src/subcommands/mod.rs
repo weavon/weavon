@@ -262,3 +262,20 @@ pub fn run(command: Subcommand, arguments: &[String]) -> Result<i32> {
         Subcommand::Edit => edit::run(arguments),
     }
 }
+
+#[cfg(all(test, unix, any(feature = "office-edit", feature = "pdf-edit")))]
+#[test]
+fn access_mode_rejects_a_symbolic_link_to_a_regular_file() -> std::io::Result<()> {
+    use std::fs;
+    use std::os::unix::fs::symlink;
+
+    let file = std::env::temp_dir().join(format!("weavon-mode-{}", std::process::id()));
+    let link = file.with_extension("link");
+    fs::File::create_new(&file)?;
+    symlink(&file, &link)?;
+    let result = copy_access_mode(&link, &file);
+    fs::remove_file(link)?;
+    fs::remove_file(file)?;
+    assert!(result.is_err());
+    Ok(())
+}

@@ -554,3 +554,81 @@ fn content_types_without_a_rels_default_get_one_for_a_new_relationship_part() {
         )
     );
 }
+
+#[test]
+fn default_namespaces_on_comments_and_paragraphs_use_bound_attribute_prefixes() {
+    let body = format!(r#"<p xmlns="{}"><r><t>Title</t></r></p>"#, edit_support::W);
+    let comments = format!(
+        r#"<comments xmlns="{0}" xmlns:q="{0}"><comment q:id="5" q:author="Ed"><p><r><t>Old</t></r></p></comment></comments>"#,
+        edit_support::W
+    );
+    let source = package(
+        &body,
+        Some(&[("rId1", "comments", "comments.xml")]),
+        &[("/word/comments.xml", "comments")],
+        &[("word/comments.xml", comments)],
+    );
+    let output = comment(
+        &source,
+        on_text(EditTarget::Block(block(1)), "Title"),
+        "Note",
+    )
+    .unwrap();
+    let document = entry_text(&output.bytes, "word/document.xml");
+    assert_eq!(document.matches(r#" w:id="6""#).count(), 3, "{document}");
+    let xml = entry_text(&output.bytes, "word/comments.xml");
+    assert!(
+        xml.contains(&format!(r#"q:id="6" q:author="Ada" q:date="{DATE}""#)),
+        "{xml}"
+    );
+}
+
+#[test]
+fn single_quoted_overrides_reserve_part_names() {
+    let types = content_types(&[
+        (
+            "/word/document.xml".into(),
+            format!("{MAIN}.document.main+xml"),
+        ),
+        ("/word/Comments.xml".into(), format!("{MAIN}.comments+xml")),
+    ])
+    .replace('"', "'");
+    let root = relationship_part(&[(
+        "rId1".into(),
+        "officeDocument".into(),
+        "word/document.xml".into(),
+    )]);
+    let document = xml_part(
+        "document",
+        "<w:body><w:p><w:r><w:t>Title</w:t></w:r></w:p></w:body>",
+    );
+    let source = zip(&[
+        ("[Content_Types].xml", types.as_bytes()),
+        ("_rels/.rels", root.as_bytes()),
+        ("word/document.xml", document.as_bytes()),
+    ]);
+    let output = comment(
+        &source,
+        on_text(EditTarget::Block(block(1)), "Title"),
+        "Note",
+    )
+    .unwrap();
+    let types = entry_text(&output.bytes, "[Content_Types].xml");
+    assert!(types.contains("/word/comments1.xml"), "{types}");
+}
+
+#[test]
+fn a_dangling_comments_relationship_stops_the_edit() {
+    let source = package(
+        &paragraph("000000A1", CLAUSE),
+        Some(&[("rId2", "comments", "missing.xml")]),
+        &[],
+        &[],
+    );
+    let result = comment(
+        &source,
+        on_text(EditTarget::Block(block(1)), "Notice"),
+        "Note",
+    );
+    assert!(matches!(result, Err(DocxEditError::MalformedPart { .. })));
+}
