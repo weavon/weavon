@@ -15,9 +15,10 @@ use crate::zip::crc32_bytes;
 /// The scope must hold well-formed XML content, so each element that starts
 /// in the scope also ends in it. An element is a run, a paragraph, or text
 /// when its namespace is the Transitional or the Strict OOXML namespace of
-/// the dialect. A prefix that no declaration in the part binds keeps its
-/// usual namespace, so `w:` is WordprocessingML and `a:` is DrawingML in a
-/// scope inside a part. The logical text joins the text of the runs in
+/// the dialect. The scanner inherits namespace declarations from the elements
+/// that enclose `scope`. If a prefix has no active binding, `w:` means
+/// WordprocessingML and `a:` means DrawingML.
+/// The logical text joins the text of the runs in
 /// document order. A tab is `\t`, and a line break is `\n`. A `\n` also
 /// separates the text of two paragraphs. References are decoded, and a CR
 /// or CRLF line end in the character data is `\n`. Text outside runs, the
@@ -31,7 +32,8 @@ pub fn extract_run_text(
     read_runs(part, scope, dialect, None)
 }
 
-/// Reads a scoped XML fragment with the namespace declarations of its ancestors.
+/// Reads only the bytes in `scope`. The caller supplies the namespace
+/// declarations of the enclosing elements in `bindings`.
 /// Give the prefix and URI pairs in order from the root to the parent.
 /// The empty prefix denotes the default namespace.
 pub fn extract_run_text_with_namespaces(
