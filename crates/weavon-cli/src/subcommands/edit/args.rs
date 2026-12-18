@@ -7,7 +7,7 @@ use weavon::{Error, Result};
 use super::USAGE;
 
 const MAX_SPEC_BYTES: usize = 16 << 20;
-const FLAGS: [&str; 2] = ["all", "notes"];
+const FLAGS: [&str; 3] = ["all", "notes", "track-changes"];
 
 pub(super) enum Destination<'a> {
     Copy(PathBuf),
