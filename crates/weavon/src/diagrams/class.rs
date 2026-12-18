@@ -223,7 +223,7 @@ pub(crate) fn render_class(
         }
 
         let first_word = line.split_whitespace().next().unwrap_or_default();
-        match first_word {
+        weavon_ast::match_name! { first_word,
             "direction" => {
                 let token = line
                     .split_whitespace()
@@ -232,13 +232,13 @@ pub(crate) fn render_class(
                 diagram.direction = Direction::parse(token)
                     .ok_or_else(|| fail(format!("unknown direction '{token}'").into()))?;
                 continue;
-            }
+            },
             "title" | "accTitle" | "accDescr" | "classDef" | "cssClass" | "style" | "link"
             | "click" | "callback" => continue,
             "note" => {
                 diagram.add_note(line).map_err(fail)?;
                 continue;
-            }
+            },
             "namespace" => {
                 if open_namespace.is_some() {
                     return Err(fail("a namespace block has no closing '}'".into()));
@@ -262,7 +262,7 @@ pub(crate) fn render_class(
                     open_namespace = Some(diagram.groups.len() - 1);
                 }
                 continue;
-            }
+            },
             "class" => {
                 let rest = line.strip_prefix("class").unwrap_or("").trim();
                 let (head, tail_opt) = match rest.split_once('{') {
@@ -286,7 +286,7 @@ pub(crate) fn render_class(
                     }
                 }
                 continue;
-            }
+            },
             _ => {}
         }
 

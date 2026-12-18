@@ -92,25 +92,25 @@ pub(crate) fn render_gantt(
             None => (line, ""),
         };
 
-        match first {
+        weavon_ast::match_name! { first,
             "title" => {
                 if !rest.is_empty() {
                     check_label(rest).map_err(fail)?;
                     title = Some(rest.to_owned());
                 }
                 continue;
-            }
+            },
             "dateFormat" => {
                 date_order = parse_date_format(rest).map_err(fail)?;
                 continue;
-            }
+            },
             "axisFormat" => {
                 if !rest.is_empty() {
                     check_label(rest).map_err(fail)?;
                     axis_format = Some(rest.to_owned());
                 }
                 continue;
-            }
+            },
             "section" => {
                 if sections.len() >= MAX_GROUPS {
                     return Err(fail(
@@ -124,24 +124,24 @@ pub(crate) fn render_gantt(
                 sections.push(rest.to_owned());
                 current_section = Some(sections.len() - 1);
                 continue;
-            }
+            },
             "tickInterval" => {
                 tick_interval = Some(parse_tick_interval(rest).map_err(fail)?);
                 continue;
-            }
+            },
             "weekday" => {
                 week_start = weekday_number(rest)
                     .ok_or_else(|| fail(format!("unknown weekday '{rest}'").into()))?;
                 continue;
-            }
+            },
             "excludes" => {
                 excludes.add(rest, date_order).map_err(fail)?;
                 continue;
-            }
+            },
             "weekend" => {
                 excludes.set_weekend(rest).map_err(fail)?;
                 continue;
-            }
+            },
             "todayMarker" | "accTitle" | "accDescr" | "click" => continue,
             _ => {}
         }
@@ -226,7 +226,7 @@ fn parse_date_format(fmt: &str) -> crate::StrResult<DateOrder> {
         .ok_or_else(unsupported)?;
     let mut order = String::with_capacity(3);
     for field in date.split(sep) {
-        let kind = match field {
+        let kind = weavon_ast::match_name! { field,
             "YYYY" => 'Y',
             "MM" | "M" => 'M',
             "DD" | "D" => 'D',
@@ -237,7 +237,7 @@ fn parse_date_format(fmt: &str) -> crate::StrResult<DateOrder> {
         }
         order.push(kind);
     }
-    match order.as_str() {
+    weavon_ast::match_name! { order.as_str(),
         "YMD" => Ok(DateOrder::Ymd),
         "DMY" => Ok(DateOrder::Dmy),
         "MDY" => Ok(DateOrder::Mdy),
@@ -266,12 +266,12 @@ fn parse_task(
         if tok.is_empty() {
             continue;
         }
-        match tok {
+        weavon_ast::match_name! { tok,
             "done" => flags.done = true,
             "active" => flags.active = true,
             "crit" => flags.crit = true,
             "milestone" => flags.milestone = true,
-            "vert" => {}
+            "vert" => {},
             _ => tokens.push(tok),
         }
     }

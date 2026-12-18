@@ -48,7 +48,7 @@ impl UserData for LuaChunk {
 }
 
 pub(crate) fn call(call: &Call) -> Peek<Value> {
-    match call.name {
+    weavon_ast::match_name! { call.name,
         "make_sections" => sections(call),
         "slide_level" | "unique_identifier" => crate::utils::call(call, call.name),
         "split_into_chunks" => split(call),
@@ -347,14 +347,14 @@ fn property(call: &Call) -> Peek<Value> {
 }
 
 fn doc_field(lua: &Lua, value: &LuaChunkedDoc, name: &str) -> mlua::Result<Value> {
-    match name {
+    weavon_ast::match_name! { name,
         "chunks" => {
             let chunks = lua.create_table_with_capacity(value.doc.chunks.len(), 0)?;
             for i in 0..value.doc.chunks.len() {
                 push::raw_set_index(&chunks, i + 1, chunk(lua, &value.doc, Some(i), View::Full)?)?;
             }
             Ok(Value::Table(chunks))
-        }
+        },
         "meta" => push::meta(lua, &value.meta),
         "toc" => Ok(Value::Table(toc_tree(lua, None, &value.doc.toc)?)),
         _ => Ok(Value::Nil),

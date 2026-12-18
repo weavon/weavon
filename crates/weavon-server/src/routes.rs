@@ -151,7 +151,7 @@ fn cap_response(response: Response, limit: usize) -> Response {
 }
 
 fn preflight(request: &Request, method: &str, cors: Cors<'_>) -> Response {
-    if !matches!(method, "GET" | "HEAD" | "POST") {
+    if !weavon_ast::is_name!(method, "GET" | "HEAD" | "POST") {
         return Response::with_body(
             400,
             CORS_ERROR,
@@ -518,7 +518,7 @@ fn babelmark(query: &str, scope: &Scope) -> Response {
             .split_once('=')
             .map_or((pair, None), |(key, value)| (key, Some(value)));
         let key = form_decode(key);
-        let slot = match key.as_str() {
+        let slot = weavon_ast::match_name! { key.as_str(),
             "text" => &mut text_val,
             "from" => &mut from_val,
             "to" => &mut to_val,

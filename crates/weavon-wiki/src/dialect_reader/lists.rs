@@ -34,7 +34,7 @@ impl Parser {
                     )
                 } else {
                     let (prefix, rest) = text.split_once(". ")?;
-                    kind = Some(match prefix {
+                    kind = Some(weavon_ast::match_name! { prefix,
                         "1" => ListNumberStyle::DefaultStyle,
                         "a" => ListNumberStyle::LowerAlpha,
                         "A" => ListNumberStyle::UpperAlpha,
@@ -47,8 +47,8 @@ impl Parser {
             }
             Dialect::Vim => {
                 let (prefix, rest) = text.split_once(char::is_whitespace)?;
-                match prefix {
-                    "*" | "-" => {}
+                weavon_ast::match_name! { prefix,
+                    "*" | "-" => {},
                     "#" => kind = Some(ListNumberStyle::DefaultStyle),
                     _ => {
                         if !vim_ordered_marker(prefix) {

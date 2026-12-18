@@ -65,12 +65,12 @@ pub(in super::super) fn never_a_section(attr: &Attr) -> bool {
 
 /// Returns `true` for a `csl-no-*` class.
 pub(in super::super) fn is_csl_style_class(class: &str) -> bool {
-    matches!(class, "csl-no-emph" | "csl-no-strong" | "csl-no-smallcaps")
+    weavon_ast::is_name!(class, "csl-no-emph" | "csl-no-strong" | "csl-no-smallcaps")
 }
 
 /// Returns `true` for a CSL class that makes a span a `div`.
 pub(in super::super) fn is_csl_block_class(class: &str) -> bool {
-    matches!(
+    weavon_ast::is_name!(
         class,
         "csl-block" | "csl-left-margin" | "csl-right-inline" | "csl-indent"
     )

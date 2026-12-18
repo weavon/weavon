@@ -113,7 +113,7 @@ impl LayoutPart {
             .chain(&root.ns_decls)
         {
             if let Some(prefix) = prefix
-                && !matches!(prefix.as_ref(), "a" | "r" | "p")
+                && !weavon_ast::is_name!(prefix.as_ref(), "a" | "r" | "p")
                 && declared.insert(prefix.as_ref())
             {
                 part.namespaces.push((prefix.clone(), uri.clone()));

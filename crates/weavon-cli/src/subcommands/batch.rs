@@ -94,7 +94,7 @@ const MAX_DEFAULT_JOBS: usize = 8;
 
 /// Returns `true` for file extensions that a folder walk takes as documents.
 fn is_document_extension(ext: &str) -> bool {
-    matches!(
+    weavon::ast::is_name!(
         ext,
         "adoc"
             | "asciidoc"
@@ -133,7 +133,7 @@ fn is_document_extension(ext: &str) -> bool {
 /// beside a markup source file (for example `notes.html` or `notes.docx`
 /// alongside `notes.md`).
 fn is_rendered_output_extension(ext: &str) -> bool {
-    matches!(
+    weavon::ast::is_name!(
         ext,
         "docx" | "epub" | "htm" | "html" | "odt" | "rtf" | "xhtml"
     )

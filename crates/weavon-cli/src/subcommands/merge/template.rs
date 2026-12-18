@@ -46,7 +46,7 @@ enum Filter {
 
 impl Filter {
     fn parse(name: &str) -> Option<Self> {
-        match name.trim() {
+        weavon::ast::match_name! { name.trim(),
             "slug" => Some(Self::Slug),
             "upper" | "uppercase" => Some(Self::Upper),
             "lower" | "lowercase" => Some(Self::Lower),
@@ -763,7 +763,7 @@ fn resolve_in_frame<'a>(frame: &Frame<'a>, segments: &[String]) -> Option<Resolv
 }
 
 fn resolve_meta_var(name: &str, frame: &Frame<'_>) -> Option<MergeValue> {
-    match name {
+    weavon::ast::match_name! { name,
         "@index" => Some(MergeValue::Number(frame.index.to_string())),
         "@row" | "@number" => Some(MergeValue::Number((frame.index + 1).to_string())),
         "@first" => Some(MergeValue::Bool(frame.index == 0)),

@@ -156,7 +156,8 @@ fn should_preserve_compound_hyphen(first: &str, second: &str) -> bool {
     if stem_lower == "anti" && next_word.starts_with('i') {
         return true;
     }
-    if stem_lower == "user" && !matches!(next_word.as_str(), "name" | "names" | "land") {
+    if stem_lower == "user" && !weavon_ast::is_name!(next_word.as_str(), "name" | "names" | "land")
+    {
         return true;
     }
     crate::cold_tables::text(crate::cold_tables::COMPOUND_PREFIXES)

@@ -931,7 +931,7 @@ fn native_settings() -> String {
 }
 
 fn fallback(name: &str) -> String {
-    match name {
+    weavon_ast::match_name! { name,
         "word/settings.xml" => format!(
             r#"{DECL}<w:settings xmlns:w="{W}"><w:footnotePr><w:footnote w:id="-1" /><w:footnote w:id="0" /></w:footnotePr></w:settings>"#
         ),

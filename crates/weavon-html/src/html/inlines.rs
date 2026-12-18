@@ -740,7 +740,7 @@ fn tracked_change_element(attr: &Attr) -> Option<&'static str> {
 
 /// Returns the element of a span class that Pandoc writes as its own element.
 fn special_span_element(class: &str) -> Option<&'static str> {
-    match class {
+    weavon_ast::match_name! { class,
         "smallcaps" => Some("span"),
         "underline" => Some("u"),
         "mark" => Some("mark"),
@@ -859,7 +859,7 @@ fn decode_references(text: &str) -> String {
         out.push_str(before);
         let decoded = reference.find(';').and_then(|end| {
             let name = reference.get(1..end)?;
-            let c = match name {
+            let c = weavon_ast::match_name! { name,
                 "lt" => '<',
                 "gt" => '>',
                 "amp" => '&',

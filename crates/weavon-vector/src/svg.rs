@@ -461,7 +461,7 @@ impl<'a> SvgParser<'a> {
         let mut style = apply_properties(parent_style, &props);
         let bbox_clip_id = self.apply_clip_path(&props, xform, depth, &mut style)?;
 
-        match tag.to_ascii_lowercase().as_str() {
+        weavon_ast::match_name! { tag.to_ascii_lowercase().as_str(),
             "svg" => self.visit_svg_element(node_id, &style, xform, depth, is_root_svg, items)?,
             "g" | "a" | "symbol" => {
                 if bbox_clip_id.is_some() {
@@ -471,7 +471,7 @@ impl<'a> SvgParser<'a> {
                     );
                 }
                 self.visit_children(node_id, &style, xform, depth, items)?;
-            }
+            },
             "use" => self.visit_use(node_id, &style, xform, depth, items)?,
             "rect" | "circle" | "ellipse" | "line" | "polyline" | "polygon" | "path" => {
                 if !style.visible {
@@ -518,7 +518,7 @@ impl<'a> SvgParser<'a> {
                 if let Some((me, ep)) = marker_end {
                     self.emit_marker(&me, ep, false, stroke_w, &style, xform, depth, items)?;
                 }
-            }
+            },
             "text" => {
                 if bbox_clip_id.is_some() {
                     self.note_unsupported(
@@ -530,7 +530,7 @@ impl<'a> SvgParser<'a> {
                     return Ok(());
                 }
                 self.emit_text_element(node_id, &style, xform, depth, items)?;
-            }
+            },
             // Unknown container element: still traverse children gracefully.
             _ => self.visit_children(node_id, &style, xform, depth, items)?,
         }

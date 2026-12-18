@@ -18,7 +18,7 @@ pub(super) fn vault(arguments: &[String]) -> Result<i32> {
         match arg {
             Arg::Positional(path) if dir.is_none() => dir = Some(path),
             Arg::Positional(path) => return Err(args.extra(&path)),
-            Arg::Option(name, value) => match name.as_str() {
+            Arg::Option(name, value) => weavon::ast::match_name! { name.as_str(),
                 "-t" | "--to" => {
                     let format = args.value(&name, value)?;
                     if format != "vault" {
@@ -26,7 +26,7 @@ pub(super) fn vault(arguments: &[String]) -> Result<i32> {
                             "weavon build: --to vault writes only a vault, not '{format}' too."
                         )));
                     }
-                }
+                },
                 "--output-dir" => output = Some(args.value(&name, value)?),
                 "--title" => options.title = args.value(&name, value)?,
                 _ => return Err(args.unknown(&name)),
@@ -95,7 +95,7 @@ pub(super) fn citations(arguments: &[String]) -> Result<i32> {
         match arg {
             Arg::Positional(path) if dir.is_none() => dir = Some(path),
             Arg::Positional(path) => return Err(args.extra(&path)),
-            Arg::Option(name, value) => match name.as_str() {
+            Arg::Option(name, value) => weavon::ast::match_name! { name.as_str(),
                 "--citations" => args.flag(&name, value)?,
                 "-t" | "--to" => {
                     let format = args.value(&name, value)?;
@@ -108,7 +108,7 @@ pub(super) fn citations(arguments: &[String]) -> Result<i32> {
                             )));
                         }
                     };
-                }
+                },
                 "-o" | "--output" => output = Some(args.value(&name, value)?),
                 _ => return Err(args.unknown(&name)),
             },
@@ -133,7 +133,7 @@ pub(super) fn schema(arguments: &[String]) -> Result<i32> {
         match arg {
             Arg::Positional(path) if input.is_none() => input = Some(path),
             Arg::Positional(path) => return Err(args.extra(&path)),
-            Arg::Option(name, value) => match name.as_str() {
+            Arg::Option(name, value) => weavon::ast::match_name! { name.as_str(),
                 "--schema" => schema = Some(args.value(&name, value)?),
                 "-o" | "--output" => output = Some(args.value(&name, value)?),
                 _ => return Err(args.unknown(&name)),

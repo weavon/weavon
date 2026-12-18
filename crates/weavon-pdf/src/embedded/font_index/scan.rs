@@ -96,7 +96,7 @@ pub(super) fn is_font_extension(lower: &str) -> bool {
 /// fonts during cold scans so indexing does not read 180+ MiB files that can
 /// never be embedded.
 pub(super) fn is_skipped_non_vector_file(lower: &str) -> bool {
-    matches!(
+    weavon_ast::is_name!(
         lower,
         "lastresort.otf"
             | "lastresort.ttf"

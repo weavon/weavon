@@ -5,7 +5,7 @@ pub(super) fn has_permitted_standard_encoding(doc: &mut Document<'_>, fdict: &Di
         return false;
     };
     let is_standard = |name: &str| {
-        matches!(
+        weavon_ast::is_name!(
             name,
             "WinAnsiEncoding" | "MacRomanEncoding" | "MacExpertEncoding"
         )
@@ -109,7 +109,8 @@ pub(super) fn check_fonts(doc: &mut Document<'_>, pages: &[Page]) -> (bool, Stri
                     unembedded.push(base_name.clone());
                 }
 
-                let is_simple_font = matches!(subtype.as_str(), "Type1" | "MMType1" | "TrueType");
+                let is_simple_font =
+                    weavon_ast::is_name!(subtype.as_str(), "Type1" | "MMType1" | "TrueType");
                 match is_valid_tounicode_stream(doc, fdict) {
                     Ok(true) => {}
                     Ok(false) => {

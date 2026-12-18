@@ -225,7 +225,10 @@ impl Parser<'_> {
             let key = self.identifier()?.to_lowercase();
             self.space();
             self.require('=')?;
-            let value = self.value(matches!(key.as_str(), "url" | "doi" | "file" | "eprint"))?;
+            let value = self.value(weavon_ast::is_name!(
+                key.as_str(),
+                "url" | "doi" | "file" | "eprint"
+            ))?;
             fields.insert(key, value);
             if self.eat('}') {
                 break;
@@ -371,7 +374,7 @@ fn inherit(entries: &mut [Entry], latex: bool, max_depth: usize, budget: &mut u6
                     }
                     current.parents.next();
                     for (key, value) in fields {
-                        if matches!(key.as_str(), "crossref" | "xref" | "xdata")
+                        if weavon_ast::is_name!(key.as_str(), "crossref" | "xref" | "xdata")
                             || latex && key == "options"
                         {
                             continue;
@@ -387,7 +390,7 @@ fn inherit(entries: &mut [Entry], latex: bool, max_depth: usize, budget: &mut u6
                             && crossref
                             && key == "author"
                             && matches!(entries[parent].kind.as_str(), "book" | "mvbook")
-                            && matches!(
+                            && weavon_ast::is_name!(
                                 entries[current.index].kind.as_str(),
                                 "book" | "inbook" | "bookinbook" | "suppbook"
                             )
@@ -438,7 +441,7 @@ fn inherit(entries: &mut [Entry], latex: bool, max_depth: usize, budget: &mut u6
 }
 
 fn inherited_key<'a>(child: &str, parent: &str, key: &'a str) -> &'a str {
-    if matches!(
+    if weavon_ast::is_name!(
         child,
         "inbook"
             | "incollection"
@@ -447,19 +450,19 @@ fn inherited_key<'a>(child: &str, parent: &str, key: &'a str) -> &'a str {
             | "bookinbook"
             | "suppbook"
             | "suppcollection"
-    ) && matches!(parent, "book" | "collection" | "reference" | "proceedings")
+    ) && weavon_ast::is_name!(parent, "book" | "collection" | "reference" | "proceedings")
     {
-        match key {
+        weavon_ast::match_name! { key,
             "title" => "booktitle",
             "subtitle" => "booksubtitle",
             "titleaddon" => "booktitleaddon",
             _ => key,
         }
-    } else if matches!(
+    } else if weavon_ast::is_name!(
         parent,
         "mvbook" | "mvcollection" | "mvproceedings" | "mvreference"
     ) {
-        match key {
+        weavon_ast::match_name! { key,
             "title" => "maintitle",
             "subtitle" => "mainsubtitle",
             "titleaddon" => "maintitleaddon",

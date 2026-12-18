@@ -30,7 +30,7 @@ pub(super) fn collect_xml_dom_text_and_attrs(root: &XmlElement) -> String {
         Break,
     }
     let is_block = |local: &str| {
-        matches!(
+        weavon::ast::is_name!(
             local,
             "p" | "tr"
                 | "tc"
@@ -164,7 +164,7 @@ pub(super) fn extract_markup_text_and_attrs(src: &str) -> String {
                 .take_while(char::is_ascii_alphanumeric)
                 .map(|ch| ch.to_ascii_lowercase())
                 .collect();
-            if matches!(
+            if weavon::ast::is_name!(
                 name.as_str(),
                 "img" | "br" | "hr" | "input" | "code" | "math" | "svg" | "video" | "audio"
             ) {

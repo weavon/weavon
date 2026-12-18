@@ -115,11 +115,13 @@ impl Cx<'_> {
     }
 
     pub(crate) fn citation_mode(&self, value: &Value) -> Peek<CitationMode> {
-        self.read(value, |name| match name {
-            "AuthorInText" => Some(CitationMode::AuthorInText),
-            "SuppressAuthor" => Some(CitationMode::SuppressAuthor),
-            "NormalCitation" => Some(CitationMode::NormalCitation),
-            _ => None,
+        self.read(value, |name| {
+            weavon_ast::match_name! { name,
+                "AuthorInText" => Some(CitationMode::AuthorInText),
+                "SuppressAuthor" => Some(CitationMode::SuppressAuthor),
+                "NormalCitation" => Some(CitationMode::NormalCitation),
+                _ => None,
+            }
         })
     }
 
@@ -140,35 +142,41 @@ impl Cx<'_> {
     }
 
     pub(crate) fn alignment(&self, value: &Value) -> Peek<Alignment> {
-        self.read(value, |name| match name {
-            "AlignLeft" => Some(Alignment::AlignLeft),
-            "AlignRight" => Some(Alignment::AlignRight),
-            "AlignCenter" => Some(Alignment::AlignCenter),
-            "AlignDefault" => Some(Alignment::AlignDefault),
-            _ => None,
+        self.read(value, |name| {
+            weavon_ast::match_name! { name,
+                "AlignLeft" => Some(Alignment::AlignLeft),
+                "AlignRight" => Some(Alignment::AlignRight),
+                "AlignCenter" => Some(Alignment::AlignCenter),
+                "AlignDefault" => Some(Alignment::AlignDefault),
+                _ => None,
+            }
         })
     }
 
     pub(crate) fn number_style(&self, value: &Value) -> Peek<ListNumberStyle> {
-        self.read(value, |name| match name {
-            "DefaultStyle" => Some(ListNumberStyle::DefaultStyle),
-            "Example" => Some(ListNumberStyle::Example),
-            "Decimal" => Some(ListNumberStyle::Decimal),
-            "LowerRoman" => Some(ListNumberStyle::LowerRoman),
-            "UpperRoman" => Some(ListNumberStyle::UpperRoman),
-            "LowerAlpha" => Some(ListNumberStyle::LowerAlpha),
-            "UpperAlpha" => Some(ListNumberStyle::UpperAlpha),
-            _ => None,
+        self.read(value, |name| {
+            weavon_ast::match_name! { name,
+                "DefaultStyle" => Some(ListNumberStyle::DefaultStyle),
+                "Example" => Some(ListNumberStyle::Example),
+                "Decimal" => Some(ListNumberStyle::Decimal),
+                "LowerRoman" => Some(ListNumberStyle::LowerRoman),
+                "UpperRoman" => Some(ListNumberStyle::UpperRoman),
+                "LowerAlpha" => Some(ListNumberStyle::LowerAlpha),
+                "UpperAlpha" => Some(ListNumberStyle::UpperAlpha),
+                _ => None,
+            }
         })
     }
 
     pub(crate) fn number_delim(&self, value: &Value) -> Peek<ListNumberDelim> {
-        self.read(value, |name| match name {
-            "DefaultDelim" => Some(ListNumberDelim::DefaultDelim),
-            "Period" => Some(ListNumberDelim::Period),
-            "OneParen" => Some(ListNumberDelim::OneParen),
-            "TwoParens" => Some(ListNumberDelim::TwoParens),
-            _ => None,
+        self.read(value, |name| {
+            weavon_ast::match_name! { name,
+                "DefaultDelim" => Some(ListNumberDelim::DefaultDelim),
+                "Period" => Some(ListNumberDelim::Period),
+                "OneParen" => Some(ListNumberDelim::OneParen),
+                "TwoParens" => Some(ListNumberDelim::TwoParens),
+                _ => None,
+            }
         })
     }
 

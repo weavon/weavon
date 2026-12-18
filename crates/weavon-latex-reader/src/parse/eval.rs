@@ -129,7 +129,7 @@ impl Expression<'_> {
             .count();
         let (name, rest) = self.rest.split_at(end);
         self.rest = rest;
-        match name {
+        weavon_ast::match_name! { name,
             "pi" => return Some(std::f64::consts::PI),
             "inf" | "nan" | "" => return None,
             _ => {}

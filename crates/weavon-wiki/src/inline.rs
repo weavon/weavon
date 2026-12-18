@@ -425,7 +425,7 @@ impl Parser<'_> {
         depth: usize,
     ) -> Result<Parsed> {
         let content = self.inlines(scan, region.body, region.close, depth)?;
-        let node = match name {
+        let node = weavon_ast::match_name! { name,
             "sup" => Inline::Superscript(content),
             "sub" => Inline::Subscript(content),
             "u" => Inline::Underline(content),
@@ -619,7 +619,7 @@ impl Parser<'_> {
                     ),
                     "code" | "tt" | "hask" | "samp" | "var" => {
                         let mut attr = attrs(tag.attrs);
-                        if let Some(class) = match name.as_str() {
+                        if let Some(class) = weavon_ast::match_name! { name.as_str(),
                             "hask" => Some("haskell"),
                             "samp" => Some("sample"),
                             "var" => Some("variable"),
@@ -977,7 +977,7 @@ impl InlineBuffer {
 }
 
 fn wrap(mark: &str, content: Vec<Inline>) -> Inline {
-    match mark {
+    weavon_ast::match_name! { mark,
         "''" | "//" | "_" | "{_}" => Inline::Emph(content),
         "__" | "+" | "{+}" => Inline::Underline(content),
         "-" | "{-}" => Inline::Strikeout(content),

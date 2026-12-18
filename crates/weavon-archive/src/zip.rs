@@ -350,7 +350,7 @@ impl ArchiveOpenError {
 }
 
 fn office_program(format: &str) -> &'static str {
-    match format {
+    weavon_ast::match_name! { format,
         "DOCX" => "Microsoft Word",
         "PPTX" => "Microsoft PowerPoint",
         "XLSX" => "Microsoft Excel",

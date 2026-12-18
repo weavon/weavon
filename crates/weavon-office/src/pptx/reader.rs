@@ -658,12 +658,12 @@ fn paragraph_text(para: &XmlElement) -> String {
         .elements()
         .filter(|el| el.name.ns.as_deref() == Some(A))
     {
-        match child.name.local.as_str() {
+        weavon_ast::match_name! { child.name.local.as_str(),
             "r" | "fld" => {
                 if let Some(run) = child.child(A, "t") {
                     text.push_str(&run.text());
                 }
-            }
+            },
             "br" => text.push('\n'),
             _ => {}
         }
@@ -689,7 +689,7 @@ fn cell_span(cell: &XmlElement, name: &str, limit: usize) -> i64 {
 }
 
 fn placeholder(shape: &XmlElement) -> Option<&XmlElement> {
-    let properties = match shape.name.local.as_str() {
+    let properties = weavon_ast::match_name! { shape.name.local.as_str(),
         "sp" => "nvSpPr",
         "pic" => "nvPicPr",
         "graphicFrame" => "nvGraphicFramePr",

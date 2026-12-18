@@ -569,7 +569,7 @@ fn textile_block(line: &str) -> Option<(&str, Attr, bool, &str)> {
             }
             if let Some(body) = tail.strip_prefix('.') {
                 let (extended, body) = body.strip_prefix('.').map_or((false, body), |s| (true, s));
-                if extended && !matches!(name, "bc" | "pre" | "p") {
+                if extended && !weavon_ast::is_name!(name, "bc" | "pre" | "p") {
                     continue;
                 }
                 if body.is_empty() || body.starts_with(char::is_whitespace) {
@@ -586,7 +586,7 @@ fn block_html(line: &str) -> bool {
         .map(|s| s.trim_start_matches('/'))
         .is_some_and(|s| {
             let name = s.split([' ', '>', '\t']).next().unwrap_or("");
-            matches!(
+            weavon_ast::is_name!(
                 name,
                 "div"
                     | "p"

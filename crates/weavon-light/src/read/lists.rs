@@ -283,7 +283,7 @@ impl State<'_> {
                 {
                     frame.loose = true;
                 }
-            } else if format == Format::T2t && matches!(line.trim(), "-" | "+" | ":") {
+            } else if format == Format::T2t && weavon_ast::is_name!(line.trim(), "-" | "+" | ":") {
                 let indent = line.len() - line.trim_start_matches(' ').len();
                 if frames.len() == 1 && frames.last().is_some_and(|frame| frame.indent == indent) {
                     break;

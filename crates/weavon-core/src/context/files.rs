@@ -24,7 +24,7 @@ pub(super) fn too_large(max_bytes: usize) -> io::Error {
 /// an ASCII control character.
 pub(super) fn is_plain_file_name(name: &str) -> bool {
     let mut components = Path::new(name).components();
-    !matches!(name, "" | "." | "..")
+    !weavon_ast::is_name!(name, "" | "." | "..")
         && !name
             .bytes()
             .any(|b| matches!(b, b'/' | b'\\' | b':') || b.is_ascii_control())
@@ -51,12 +51,12 @@ pub(super) fn is_windows_device_name(segment: &str) -> bool {
     let stem = segment.split('.').next().unwrap_or_default();
     let stem = stem.trim_end_matches(' ').to_ascii_uppercase();
     let port_number = |rest: &str| {
-        matches!(
+        weavon_ast::is_name!(
             rest,
             "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "\u{b9}" | "\u{b2}" | "\u{b3}"
         )
     };
-    matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+    weavon_ast::is_name!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
         || stem
             .strip_prefix("COM")
             .or_else(|| stem.strip_prefix("LPT"))
@@ -450,7 +450,7 @@ pub(super) fn without_verbatim_prefix(path: &str) -> Option<String> {
         let mut names = unc.split('\\');
         let server = names.next().unwrap_or_default();
         let share = names.next().unwrap_or_default();
-        if matches!(server, "" | "." | "?") || share.is_empty() {
+        if weavon_ast::is_name!(server, "" | "." | "?") || share.is_empty() {
             return None;
         }
         (format!(r"\\{unc}"), unc)

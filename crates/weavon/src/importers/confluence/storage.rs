@@ -174,11 +174,11 @@ fn render_storage_element(el: &XmlElement, depth: usize, out: &mut String) {
     let local = el.name.local.as_str();
 
     if prefix.eq_ignore_ascii_case("ac") {
-        match local {
+        weavon_ast::match_name! { local,
             "structured-macro" | "macro" => {
                 render_structured_macro(el, depth, out);
                 return;
-            }
+            },
             "task-list" => {
                 out.push_str(r#"<ul class="task-list">"#);
                 for child in &el.children {
@@ -190,31 +190,31 @@ fn render_storage_element(el: &XmlElement, depth: usize, out: &mut String) {
                 }
                 out.push_str("</ul>");
                 return;
-            }
+            },
             "task" => {
                 out.push_str(r#"<ul class="task-list">"#);
                 render_ac_task(el, depth + 1, out);
                 out.push_str("</ul>");
                 return;
-            }
+            },
             "link" => {
                 render_ac_link(el, depth, out);
                 return;
-            }
+            },
             "image" => {
                 render_ac_image(el, out);
                 return;
-            }
+            },
             "layout" | "layout-section" | "layout-cell" | "rich-text-body" => {
                 render_storage_children(&el.children, depth + 1, out);
                 return;
-            }
+            },
             "emoticon" => {
                 if let Some(name) = xml_attr(el, "name") {
                     out.push_str(emoticon_text(name));
                 }
                 return;
-            }
+            },
             _ => {
                 render_storage_children(&el.children, depth + 1, out);
                 return;
@@ -311,12 +311,12 @@ fn render_structured_macro(el: &XmlElement, depth: usize, out: &mut String) {
 
     for child in &el.children {
         if let XmlNode::Element(ch) = child {
-            match ch.name.local.as_str() {
+            weavon_ast::match_name! { ch.name.local.as_str(),
                 "parameter" => {
                     if let Some(pname) = xml_attr(ch, "name") {
                         params.insert(pname.to_ascii_lowercase(), xml_text_content(ch));
                     }
-                }
+                },
                 "rich-text-body" => rich_body = Some(ch),
                 "plain-text-body" => plain_body = Some(xml_text_content(ch)),
                 _ => {}
@@ -324,7 +324,7 @@ fn render_structured_macro(el: &XmlElement, depth: usize, out: &mut String) {
         }
     }
 
-    match macro_name.as_str() {
+    weavon_ast::match_name! { macro_name.as_str(),
         "info" | "note" | "warning" | "tip" | "caution" | "important" | "error" => {
             let kind = confluence_macro_to_callout_kind(&macro_name);
             let title = params
@@ -338,7 +338,7 @@ fn render_structured_macro(el: &XmlElement, depth: usize, out: &mut String) {
                 crate::util::push_parts(out, &["<p>", &escape_html_text(&text), "</p>"]);
             }
             out.push_str("</div>");
-        }
+        },
         "code" | "noformat" => {
             let lang = params
                 .get("language")
@@ -350,7 +350,7 @@ fn render_structured_macro(el: &XmlElement, depth: usize, out: &mut String) {
             out.push_str("<pre>");
             push_code_open(out, lang.as_deref());
             crate::util::push_parts(out, &[&escape_html_text(&code_text), "</code></pre>"]);
-        }
+        },
         "expand" => {
             let title = params
                 .get("title")
@@ -371,10 +371,10 @@ fn render_structured_macro(el: &XmlElement, depth: usize, out: &mut String) {
                 crate::util::push_parts(out, &["<p>", &escape_html_text(&text), "</p>"]);
             }
             out.push_str("</div>");
-        }
+        },
         "toc" | "children" | "pagetree" | "recently-updated" => {
             // Navigation/TOC macros are stripped as boilerplate.
-        }
+        },
         "panel" => {
             out.push_str(r#"<div class="panel""#);
             if let Some(t) = params
@@ -389,7 +389,7 @@ fn render_structured_macro(el: &XmlElement, depth: usize, out: &mut String) {
                 render_storage_children(&body.children, depth + 1, out);
             }
             out.push_str("</div>");
-        }
+        },
         "anchor" => {
             if let Some(name) = params.get("").or_else(|| params.get("name")) {
                 let id = slugify(name);
@@ -398,7 +398,7 @@ fn render_structured_macro(el: &XmlElement, depth: usize, out: &mut String) {
                     &[r#"<span id=""#, &escape_html_attr(&id), r#""></span>"#],
                 );
             }
-        }
+        },
         "status" => {
             if let Some(label) = params
                 .get("title")
@@ -412,7 +412,7 @@ fn render_structured_macro(el: &XmlElement, depth: usize, out: &mut String) {
                     .filter(|c| !c.is_empty());
                 push_status_span(out, label, colour.as_deref());
             }
-        }
+        },
         _ => {
             if let Some(body) = rich_body {
                 render_storage_children(&body.children, depth + 1, out);
@@ -474,19 +474,19 @@ fn render_ac_link(el: &XmlElement, depth: usize, out: &mut String) {
 
     for child in &el.children {
         if let XmlNode::Element(ch) = child {
-            match ch.name.local.as_str() {
+            weavon_ast::match_name! { ch.name.local.as_str(),
                 "page" => {
                     if let Some(title) = xml_attr(ch, "content-title") {
                         href = format!("{}.html", slugify(title));
                         default_label = title.to_owned();
                     }
-                }
+                },
                 "attachment" => {
                     if let Some(file) = xml_attr(ch, "filename") {
                         href = safe_attachment_href(file);
                         default_label = file.to_owned();
                     }
-                }
+                },
                 "url" => {
                     if let Some(val) = xml_attr(ch, "value")
                         && !is_unsafe_url(val)
@@ -494,19 +494,19 @@ fn render_ac_link(el: &XmlElement, depth: usize, out: &mut String) {
                         href = val.to_owned();
                         default_label = val.to_owned();
                     }
-                }
+                },
                 "user" => {
                     is_user_mention = true;
                     if let Some(ident) = user_mention_ident(ch) {
                         user_ident = Some(ident.to_owned());
                     }
-                }
+                },
                 "plain-text-link-body" => {
                     let txt = xml_text_content(ch);
                     if !txt.trim().is_empty() {
                         custom_plain = Some(txt);
                     }
-                }
+                },
                 "link-body" => custom_rich = Some(ch),
                 _ => {}
             }
@@ -851,7 +851,7 @@ pub(super) fn normalize_code_lang(raw: &str) -> String {
 }
 
 fn emoticon_text(name: &str) -> &'static str {
-    match name {
+    weavon_ast::match_name! { name,
         "tick" => "✅",
         "cross" => "❌",
         "warning" => "⚠️",

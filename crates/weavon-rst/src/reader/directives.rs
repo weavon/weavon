@@ -236,7 +236,7 @@ fn image_size(text: &str, scale: Option<f64>) -> Option<String> {
     if !value.is_finite() {
         return None;
     }
-    match unit {
+    weavon_ast::match_name! { unit,
         "%" => Some(crate::concat_slices(&[
             &weavon_ast::json::show_double(value),
             "%",
@@ -245,7 +245,7 @@ fn image_size(text: &str, scale: Option<f64>) -> Option<String> {
             let unit = if unit == "inch" { "in" } else { unit };
             let rounded = (value * 1e5).round_ties_even() / 1e5;
             Some(format!("{rounded}{unit}"))
-        }
+        },
         _ => None,
     }
 }
@@ -420,7 +420,7 @@ impl Parser<'_> {
             };
             return Ok((Vec::new(), end));
         }
-        let code = matches!(kind, "code" | "code-block" | "sourcecode" | "raw");
+        let code = weavon_ast::is_name!(kind, "code" | "code-block" | "sourcecode" | "raw");
         let DirectiveHead {
             arg,
             fields,

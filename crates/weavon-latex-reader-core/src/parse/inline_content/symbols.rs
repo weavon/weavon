@@ -31,7 +31,7 @@ pub fn letter_symbol(name: &str) -> Option<&'static str> {
     ) {
         return None;
     }
-    Some(match name {
+    Some(weavon_ast::match_name! { name,
         "ss" => "\u{df}",
         "o" => "\u{f8}",
         "O" => "\u{d8}",

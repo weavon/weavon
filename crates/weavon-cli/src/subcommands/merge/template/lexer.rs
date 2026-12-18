@@ -194,7 +194,7 @@ fn classify_tag(inner: &str, line: usize, name: &str) -> CliResult<TokenKind> {
     }
     if let Some(rest) = inner.strip_prefix('/') {
         let kw = rest.trim();
-        if !matches!(kw, "if" | "unless" | "each") {
+        if !weavon::ast::is_name!(kw, "if" | "unless" | "each") {
             return Err(crate::parse_err_fmt(format_args!(
                 "weavon merge: template '{name}' line {line}: unknown closing tag '/{kw}'."
             ))

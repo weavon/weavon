@@ -442,7 +442,7 @@ fn dimension(key: &str, value: &str, dpi: i64) -> Option<String> {
         .parse::<f64>()
         .ok()
         .filter(|value| value.is_finite())?;
-    let pixels = match unit.trim_start_matches(' ') {
+    let pixels = weavon_ast::match_name! { unit.trim_start_matches(' '),
         "%" => return Some(format!("scaled{key}={number:.1}%")),
         "" | "px" => number,
         "in" | "inch" => number * dpi as f64,

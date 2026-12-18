@@ -185,7 +185,8 @@ pub(super) fn harvest_input_sensitive_artifacts(bytes: &[u8]) -> (Vec<String>, V
         && let Ok(surface) = weavon_pdf::extract_pdf_audit_surface(bytes)
     {
         for (key, value) in surface.info_entries {
-            if matches!(key.as_str(), "Author" | "Subject" | "Keywords") && value.trim().len() >= 3
+            if weavon::ast::is_name!(key.as_str(), "Author" | "Subject" | "Keywords")
+                && value.trim().len() >= 3
             {
                 meta_vals.insert(value.trim().to_owned());
             }
@@ -219,7 +220,7 @@ pub fn deep_scrub_docx(bytes: &[u8], scrubs_metadata: bool) -> Result<Vec<u8>> {
         .collect();
     let mut writer = ArchiveWriter::new();
     for name in names {
-        if matches!(
+        if weavon::ast::is_name!(
             name.as_str(),
             "word/commentsExtended.xml" | "word/commentsIds.xml" | "word/commentsExtensible.xml"
         ) {

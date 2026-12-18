@@ -174,7 +174,7 @@ fn merge(mut image: Attributes, fallback: &[(Text, Text)]) -> Attributes {
             |image_classes| format!("{image_classes} {classes}"),
         )
     });
-    image.retain(|(name, _)| !matches!(name.as_str(), "src" | "id" | "class"));
+    image.retain(|(name, _)| !weavon_ast::is_name!(name.as_str(), "src" | "id" | "class"));
     if attribute(&image, "aria-label").is_none()
         && let Some(alt) = attribute(&image, "alt").filter(|alt| !alt.is_empty())
     {
@@ -184,7 +184,7 @@ fn merge(mut image: Attributes, fallback: &[(Text, Text)]) -> Attributes {
         image.insert(0, ("role".into_text(), "img".into_text()));
     }
     for (name, value) in fallback {
-        if !matches!(
+        if !weavon_ast::is_name!(
             name.as_str(),
             "id" | "role" | "class" | "version" | "xmlns" | "xmlns:xlink"
         ) && attribute(&image, name).is_none()

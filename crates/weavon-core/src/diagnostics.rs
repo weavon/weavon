@@ -80,7 +80,7 @@ impl DiagnosticFormat {
     /// Returns the format for a `--diagnostics` value: `human`, `json` or
     /// `sarif`.
     pub fn parse(value: &str) -> Option<Self> {
-        match value {
+        weavon_ast::match_name! { value,
             "human" => Some(Self::Human),
             "json" => Some(Self::Json),
             "sarif" => Some(Self::Sarif),

@@ -22,15 +22,15 @@ impl<'a> Evaluator<'a, '_> {
             if let Value::Element(item) = value
                 && let Some((_, name)) = item.name.split_once('.')
             {
-                match name {
+                weavon_ast::match_name! { name,
                     "header" => {
                         head.extend(item.pos.iter().cloned());
                         continue;
-                    }
+                    },
                     "footer" => {
                         foot.extend(item.pos.iter().cloned());
                         continue;
-                    }
+                    },
                     "hline" | "vline" => continue,
                     _ => {}
                 }
@@ -327,7 +327,7 @@ impl<'a> TableCell<'a> {
 fn alignment(text: &str) -> Alignment {
     match text
         .split(" + ")
-        .find(|s| matches!(*s, "left" | "right" | "center"))
+        .find(|s| weavon_ast::is_name!(*s, "left" | "right" | "center"))
     {
         Some("left") => Alignment::AlignLeft,
         Some("right") => Alignment::AlignRight,

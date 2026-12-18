@@ -372,7 +372,7 @@ const LABELS: &[(&str, &str, &str)] = &[
 /// Returns the CSL label of a locator term, for example `page` for `p.`,
 /// `pp.`, `page` or `pages`.
 fn label_of(word: &str) -> Option<&'static str> {
-    match word {
+    weavon_ast::match_name! { word,
         "\u{a7}" | "\u{a7}\u{a7}" => return Some("section"),
         "\u{b6}" | "\u{b6}\u{b6}" => return Some("paragraph"),
         _ => {}

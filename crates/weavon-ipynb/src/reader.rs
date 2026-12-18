@@ -303,7 +303,7 @@ impl Notebook<'_> {
             || self.options.output_format.as_deref() == Some(FormatId::Ipynb.as_str());
         let none = self.options.ipynb_output == IpynbOutput::None;
         let mut attr = Attr::new("", vec!["output".into_text(), kind.into_text()], vec![]);
-        let blocks = match kind {
+        let blocks = weavon_ast::match_name! { kind,
             "stream" | "error" => {
                 let text = if kind == "stream" {
                     attr.classes
@@ -333,7 +333,7 @@ impl Notebook<'_> {
                         },
                     )]
                 }
-            }
+            },
             "execute_result" | "display_data" => {
                 if kind == "execute_result" {
                     let count = required(
@@ -435,7 +435,7 @@ impl Notebook<'_> {
                     blocks.push(block);
                 }
                 blocks
-            }
+            },
             _ => return Err(invalid()),
         };
         Ok(Block::div(attr, blocks))
@@ -479,7 +479,7 @@ fn is_json(mime: &str) -> bool {
 }
 
 fn raw_format(mime: &str) -> Option<&str> {
-    match mime {
+    weavon_ast::match_name! { mime,
         "text/html" => Some("html"),
         "text/latex" | "application/pdf" => Some("latex"),
         "text/markdown" => Some("markdown"),

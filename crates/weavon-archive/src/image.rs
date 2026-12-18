@@ -242,7 +242,7 @@ fn svg_size(bytes: &[u8], dpi: u32) -> Option<ImageSize> {
         if names.insert(&attr).is_some() {
             return None;
         }
-        match attr.name {
+        weavon_ast::match_name! { attr.name,
             "width" | "height" => {
                 let value = svg_attribute_value(attr.value)?;
                 let px = svg_length(&value, dpi);
@@ -251,12 +251,12 @@ fn svg_size(bytes: &[u8], dpi: u32) -> Option<ImageSize> {
                 } else {
                     height = px;
                 }
-            }
+            },
             "viewBox" => {
                 let value = svg_attribute_value(attr.value)?;
                 viewbox_size = numbers(&value, |c: char| c.is_ascii_whitespace() || c == ',')
                     .and_then(|[_, _, width, height]| Some((pixels(width)?, pixels(height)?)));
-            }
+            },
             _ => {}
         }
     }

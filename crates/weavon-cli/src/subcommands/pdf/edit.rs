@@ -75,7 +75,7 @@ pub(super) fn invalid() -> Error {
 }
 
 fn allowed(command: &str) -> &'static [&'static str] {
-    match command {
+    weavon::ast::match_name! { command,
         "rotate" | "crop" => &["--output", "--expect-sha256", "--in-place", "--pages"],
         "fill" => &[
             "--output",

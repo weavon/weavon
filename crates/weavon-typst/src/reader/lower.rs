@@ -455,7 +455,7 @@ fn wrap_dyn(flow: Flow, wrapper: &mut dyn FnMut(Vec<Inline>) -> Inline) -> Flow 
 }
 
 pub(super) fn style(name: &str, xs: Vec<Inline>) -> Inline {
-    match name {
+    weavon_ast::match_name! { name,
         "emph" => Inline::Emph(xs),
         "strong" => Inline::Strong(xs),
         "underline" => Inline::Underline(xs),
@@ -627,10 +627,10 @@ impl<'a> Evaluator<'a, '_> {
 
     pub(super) fn document(&mut self, named: &Scope<'a>, depth: usize, pos: usize) -> Result<()> {
         for (key, val) in named {
-            let value = match key.as_ref() {
+            let value = weavon_ast::match_name! { key.as_ref(),
                 "title" | "date" => {
                     MetaValue::MetaInlines(inlines(self.content(val.clone(), depth, pos)?, true))
-                }
+                },
                 "author" | "keywords" => {
                     let values = match val {
                         Value::Array(values) => values.as_slice(),
@@ -644,7 +644,7 @@ impl<'a> Evaluator<'a, '_> {
                         )));
                     }
                     MetaValue::MetaList(list)
-                }
+                },
                 _ => continue,
             };
             self.meta
@@ -662,7 +662,7 @@ impl<'a> Evaluator<'a, '_> {
         }
         let depth = depth - 1;
         let name = element.name.as_str();
-        if matches!(
+        if weavon_ast::is_name!(
             name,
             "emph"
                 | "strong"
@@ -687,7 +687,7 @@ impl<'a> Evaluator<'a, '_> {
         let name = element.name.as_str();
         let settings = self.settings.get(name).cloned();
         let defaults = settings.as_deref();
-        Ok(match name {
+        Ok(weavon_ast::match_name! { name,
             "parbreak" => Flow::from([Item::Paragraph]),
             "linebreak" => inline(Inline::LineBreak),
             "divider" | "line" => block(Block::HorizontalRule),
@@ -714,7 +714,7 @@ impl<'a> Evaluator<'a, '_> {
                     Attr::default(),
                     inlines(self.content(body(element), depth, pos)?, true),
                 ))
-            }
+            },
             "title" => {
                 if !element.pos.is_empty() {
                     let title = inlines(self.content(body(element), depth, pos)?, true);
@@ -724,7 +724,7 @@ impl<'a> Evaluator<'a, '_> {
                     );
                 }
                 Flow::new()
-            }
+            },
             "text" => self.text_element(element, defaults, depth, pos)?,
             "link" => self.link_element(element, depth, pos)?,
             "ref" => {
@@ -733,7 +733,7 @@ impl<'a> Evaluator<'a, '_> {
                     &self.text(&first(element), pos)?,
                     inlines(self.content(supp, depth, pos)?, true),
                 ))
-            }
+            },
             "cite" => self.cite_element(element, defaults, pos)?,
             "bibliography" => self.bibliography_element(element, defaults, depth, pos)?,
             "raw" => {
@@ -743,7 +743,7 @@ impl<'a> Evaluator<'a, '_> {
                     .unwrap_or_default();
                 let block = matches!(setting(element, defaults, "block"), Some(Value::Bool(true)));
                 Flow::from([raw(&lang, &self.text(&first(element), pos)?, block)])
-            }
+            },
             "quote" => self.quote_element(element, defaults, depth, pos)?,
             "footnote" => inline(Inline::Note(finish(self.content(
                 body(element),
@@ -758,10 +758,10 @@ impl<'a> Evaluator<'a, '_> {
                 result.append(self.content(body(element), depth, pos)?);
                 result.push(Item::Paragraph);
                 result
-            }
+            },
             "columns" | "rect" | "circle" | "square" => {
                 self.columns_element(element, depth, pos)?
-            }
+            },
             "lower" | "upper" => self.case_element(element, depth, pos)?,
             "label" => inline(Inline::span(
                 Attr::new(self.text(&first(element), pos)?, vec![], vec![]),
@@ -773,7 +773,7 @@ impl<'a> Evaluator<'a, '_> {
                 block(Block::Table(Box::new(
                     self.table(element, cols, align, depth, pos)?,
                 )))
-            }
+            },
             "list" | "enum" => self.list_element(element, defaults, depth, pos)?,
             "terms" => self.terms_element(element, depth, pos)?,
             "pad" | "place" | "par" => self.content(body(element), depth, pos)?,

@@ -164,7 +164,7 @@ pub(crate) fn render_er(
         }
 
         let first_word = line.split_whitespace().next().unwrap_or_default();
-        match first_word {
+        weavon_ast::match_name! { first_word,
             "direction" => {
                 let dir_token = line
                     .split_whitespace()
@@ -173,7 +173,7 @@ pub(crate) fn render_er(
                 diagram.direction = Direction::parse(dir_token)
                     .ok_or_else(|| fail(format!("unknown direction '{dir_token}'").into()))?;
                 continue;
-            }
+            },
             "title" => {
                 let title = line.strip_prefix("title").unwrap_or("").trim();
                 if !title.is_empty() {
@@ -181,7 +181,7 @@ pub(crate) fn render_er(
                     diagram.title = Some(title.to_owned());
                 }
                 continue;
-            }
+            },
             "accTitle" | "accDescr" | "classDef" | "class" | "style" => continue,
             _ => {}
         }

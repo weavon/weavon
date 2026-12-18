@@ -87,11 +87,13 @@ fn closing(text: &str, start: usize, marker: &str) -> Option<usize> {
         let tail = weavon_core::shared::str_from(text, i).strip_prefix(marker);
         // Pandoc ends emphasis at the first marker, also after white space.
         if !escaped
-            && tail.is_some_and(|tail| match marker {
-                "*" | "**" => true,
-                "`" => first(tail).is_none_or(|c| !c.is_alphanumeric()),
-                "|" => after_text,
-                _ => after_text && after(first(tail)),
+            && tail.is_some_and(|tail| {
+                weavon_ast::match_name! { marker,
+                    "*" | "**" => true,
+                    "`" => first(tail).is_none_or(|c| !c.is_alphanumeric()),
+                    "|" => after_text,
+                    _ => after_text && after(first(tail)),
+                }
             })
         {
             return Some(i);
@@ -170,7 +172,7 @@ fn uri_end(text: &str) -> Option<usize> {
         .take(16)
         .take_while(u8::is_ascii_alphabetic)
         .count();
-    if !matches!(
+    if !weavon_ast::is_name!(
         text.get(..scheme)?,
         "http" | "https" | "ftp" | "ftps" | "mailto" | "tel" | "news" | "irc" | "file"
     ) || text.as_bytes().get(scheme) != Some(&b':')
@@ -788,7 +790,7 @@ impl Parser<'_> {
 }
 
 fn citation(role: &str, value: &str) -> Inline {
-    let mode = match role {
+    let mode = weavon_ast::match_name! { role,
         "cite:t" | "cite:ct" => CitationMode::AuthorInText,
         "cite:year" | "cite:yearpar" => CitationMode::SuppressAuthor,
         _ => CitationMode::NormalCitation,

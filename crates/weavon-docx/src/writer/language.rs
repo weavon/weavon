@@ -73,7 +73,7 @@ pub(super) fn default_language(lang: &str) -> Option<DefaultLanguage> {
             push(&mut tag, &subtag.to_ascii_lowercase());
         }
     }
-    let script = match language.as_str() {
+    let script = weavon_ast::match_name! { language.as_str(),
         "ar" | "he" => Script::Bidi,
         "ja" | "ko" | "zh" => Script::EastAsian,
         _ => Script::Latin,

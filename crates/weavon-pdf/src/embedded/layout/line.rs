@@ -623,7 +623,7 @@ pub(in super::super) enum Align {
 
 impl Align {
     pub(in super::super) fn parse(value: &str) -> Option<Self> {
-        match value.trim().to_ascii_lowercase().as_str() {
+        weavon_ast::match_name! { value.trim().to_ascii_lowercase().as_str(),
             "start" => Some(Align::Start),
             "end" => Some(Align::End),
             "left" => Some(Align::Left),

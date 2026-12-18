@@ -297,7 +297,7 @@ impl Renderer<'_> {
 
     fn division(&mut self, attr: &Attr, blocks: &[Block], list: ListDepth, table: usize) -> Doc {
         let style = attr.classes.iter().find(|class| {
-            matches!(
+            weavon_ast::is_name!(
                 class.as_str(),
                 "note" | "tip" | "important" | "warning" | "caution" | "sidebar" | "example"
             )

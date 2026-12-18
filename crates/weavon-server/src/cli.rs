@@ -80,7 +80,7 @@ fn push_option<'a>(
     options: &mut Vec<OptionValue<'a>>,
     errors: &mut String,
 ) {
-    let value = match name {
+    let value = weavon_ast::match_name! { name,
         "port" | "timeout" | "host" | "bind" | "ui" | "max-memory" | "cors-allow-origin" => {
             let Some(value) = attached.or_else(|| args.next()) else {
                 let argument = if matches!(name, "host" | "bind") {
@@ -99,7 +99,7 @@ fn push_option<'a>(
                 ));
                 return;
             };
-            match name {
+            weavon_ast::match_name! { name,
                 "ui" => OptionValue::Ui(value),
                 "port" => OptionValue::Port(value),
                 "timeout" => OptionValue::Timeout(value),
@@ -107,7 +107,7 @@ fn push_option<'a>(
                 "cors-allow-origin" => OptionValue::CorsAllowOrigin(value),
                 _ => OptionValue::Host(value),
             }
-        }
+        },
         _ => {
             if attached.is_some() {
                 errors.push_str(&weavon_data::concat3(

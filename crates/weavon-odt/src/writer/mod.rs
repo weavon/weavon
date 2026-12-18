@@ -130,7 +130,7 @@ fn render(
         None if language()
             .and_then(|value| parse_lang(&value).ok())
             .is_some_and(|lang| {
-                matches!(
+                weavon_ast::is_name!(
                     lang.language.as_str(),
                     "ar" | "ckb" | "dv" | "fa" | "he" | "sd" | "ur" | "yi"
                 )

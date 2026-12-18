@@ -452,7 +452,7 @@ fn is_unsafe_scheme(url: &str) -> bool {
 
 fn is_void_or_decl(lower: &str) -> bool {
     lower.starts_with(['!', '?'])
-        || matches!(
+        || weavon_ast::is_name!(
             lower,
             "area"
                 | "base"
@@ -610,12 +610,12 @@ fn parse_declarations(decls: &str) -> InlineStyle {
             .to_ascii_lowercase();
         match prop.as_str() {
             "font-weight" => {
-                if matches!(
+                if weavon_ast::is_name!(
                     val.as_str(),
                     "bold" | "bolder" | "600" | "700" | "800" | "900"
                 ) {
                     style.bold = Some(true);
-                } else if matches!(
+                } else if weavon_ast::is_name!(
                     val.as_str(),
                     "normal" | "lighter" | "100" | "200" | "300" | "400" | "500"
                 ) {
@@ -634,18 +634,18 @@ fn parse_declarations(decls: &str) -> InlineStyle {
                 let mut has_underline = false;
                 let mut has_keyword = false;
                 for tok in val.split_whitespace() {
-                    match tok {
+                    weavon_ast::match_name! { tok,
                         "line-through" => {
                             has_strike = true;
                             has_keyword = true;
-                        }
+                        },
                         "underline" => {
                             has_underline = true;
                             has_keyword = true;
-                        }
+                        },
                         "none" | "overline" => {
                             has_keyword = true;
-                        }
+                        },
                         _ => {}
                     }
                 }
@@ -659,7 +659,7 @@ fn parse_declarations(decls: &str) -> InlineStyle {
                     style.script = Some(Script::Super);
                 } else if val == "sub" {
                     style.script = Some(Script::Sub);
-                } else if matches!(
+                } else if weavon_ast::is_name!(
                     val.as_str(),
                     "baseline"
                         | "normal"
@@ -723,7 +723,7 @@ fn is_gdocs_heading_id(id: &str) -> bool {
 }
 
 fn is_heading_tag(lower: &str) -> bool {
-    matches!(lower, "h1" | "h2" | "h3" | "h4" | "h5" | "h6")
+    weavon_ast::is_name!(lower, "h1" | "h2" | "h3" | "h4" | "h5" | "h6")
 }
 
 fn extract_heading_id_map(tokens: &BorrowedTokens<'_>) -> HashMap<String, String> {

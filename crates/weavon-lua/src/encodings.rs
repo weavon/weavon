@@ -265,7 +265,7 @@ fn sjis_to_jis(b1: u8, b2: u8) -> Option<(u8, u8)> {
 /// into a [`LegacyKind`].
 pub(crate) fn parse_legacy(key: &str) -> Option<LegacyKind> {
     use LegacyKind::*;
-    Some(match key {
+    Some(weavon_ast::match_name! { key,
         "ISO88592" | "LATIN2" | "L2" => SingleByte(0),
         "ISO88593" | "LATIN3" | "L3" => SingleByte(1),
         "ISO88594" | "LATIN4" | "L4" => SingleByte(2),

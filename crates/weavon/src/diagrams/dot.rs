@@ -499,7 +499,7 @@ impl Operand {
 }
 
 fn shape(name: &str) -> Shape {
-    match name.to_ascii_lowercase().as_str() {
+    weavon_ast::match_name! { name.to_ascii_lowercase().as_str(),
         "box" | "rect" | "rectangle" | "square" | "record" | "component" | "note" | "tab"
         | "folder" => Shape::Box,
         "mrecord" => Shape::Rounded,
@@ -513,17 +513,17 @@ fn shape(name: &str) -> Shape {
 
 fn apply_edge(edge: &mut Edge, attributes: &[(String, String)]) {
     for (key, value) in attributes {
-        match key.as_str() {
+        weavon_ast::match_name! { key.as_str(),
             "label" | "xlabel" => edge.label = Some(value.clone()).filter(|text| !text.is_empty()),
             "style" => edge.stroke = edge_style(value),
             "dir" => {
-                (edge.head, edge.tail) = match value.as_str() {
+                (edge.head, edge.tail) = weavon_ast::match_name! { value.as_str(),
                     "back" => (None, Some(Marker::Arrow)),
                     "both" => (Some(Marker::Arrow), Some(Marker::Arrow)),
                     "none" => (None, None),
                     _ => (Some(Marker::Arrow), None),
                 }
-            }
+            },
             _ => {}
         }
     }
@@ -540,7 +540,7 @@ fn is_line_break(tag: &[char]) -> bool {
 }
 
 fn edge_style(value: &str) -> Stroke {
-    match value {
+    weavon_ast::match_name! { value,
         "dashed" | "dotted" => Stroke::Dashed,
         "bold" => Stroke::Thick,
         _ => Stroke::Solid,

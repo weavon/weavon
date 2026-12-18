@@ -349,7 +349,7 @@ pub(crate) fn listings_language(attr: &Attr) -> Option<&'static str> {
 
 pub(crate) fn listings_attributes(attr: &Attr) -> impl Iterator<Item = (&str, &str)> {
     attr.attributes.iter().filter_map(|(key, value)| {
-        (!matches!(key.as_str(), "exports" | "tangle" | "results"))
+        (!weavon_ast::is_name!(key.as_str(), "exports" | "tangle" | "results"))
             .then_some((key.as_str(), value.as_str()))
     })
 }

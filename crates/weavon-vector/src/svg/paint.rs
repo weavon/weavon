@@ -313,7 +313,7 @@ impl SvgParser<'_> {
             )
         };
         let xform = parent_xform.multiply(local_xform);
-        match tag.to_ascii_lowercase().as_str() {
+        weavon_ast::match_name! { tag.to_ascii_lowercase().as_str(),
             "rect" | "circle" | "ellipse" | "line" | "polyline" | "polygon" | "path" => {
                 let mut segs = self.extract_shape_path(node_id, &tag, 16.0)?;
                 if !segs.is_empty() {
@@ -322,7 +322,7 @@ impl SvgParser<'_> {
                     }
                     out.push((segs, clip_rule));
                 }
-            }
+            },
             "use" => {
                 if let Some(href) = href
                     && let Some(name) = href.trim().strip_prefix('#')
@@ -338,7 +338,7 @@ impl SvgParser<'_> {
                     self.use_stack.pop();
                     res?;
                 }
-            }
+            },
             _ => {}
         }
         Ok(())

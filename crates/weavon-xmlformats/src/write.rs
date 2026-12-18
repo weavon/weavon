@@ -375,7 +375,7 @@ impl Write<'_> {
                 }
                 if docbook
                     && let Some(kind) = a.classes.iter().find(|class| {
-                        matches!(
+                        weavon_ast::is_name!(
                             class.as_str(),
                             "note" | "tip" | "caution" | "warning" | "important"
                         )

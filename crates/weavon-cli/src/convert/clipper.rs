@@ -177,7 +177,7 @@ fn parse_media_type(header: &str) -> String {
 }
 
 fn format_from_media_type(media_type: &str, url: &str, body: &[u8]) -> String {
-    match media_type {
+    weavon::ast::match_name! { media_type,
         "text/markdown" | "text/x-markdown" => "markdown".to_owned(),
         "application/json" | "text/json" => {
             let sniffed = weavon::sniff_format(body).format;
@@ -186,14 +186,14 @@ fn format_from_media_type(media_type: &str, url: &str, body: &[u8]) -> String {
             } else {
                 "json".to_owned()
             }
-        }
+        },
         "application/x-ipynb+json" => "ipynb".to_owned(),
         "text/csv" => "csv".to_owned(),
         "text/tab-separated-values" => "tsv".to_owned(),
         "application/epub+zip" => "epub".to_owned(),
         "application/vnd.openxmlformats-officedocument.wordprocessingml.document" => {
             "docx".to_owned()
-        }
+        },
         "application/x-latex" | "text/x-tex" => "latex".to_owned(),
         _ => {
             let path = url.split(['?', '#']).next().unwrap_or(url);
@@ -484,7 +484,7 @@ fn detect_image_mime(header: Option<&str>, url: &str, bytes: &[u8]) -> String {
 fn strip_remote_attrs(attr: &mut weavon::ast::Attr) {
     attr.attributes.retain(|(key, value)| {
         let lower = key.to_ascii_lowercase();
-        if matches!(
+        if weavon::ast::is_name!(
             lower.as_str(),
             "src"
                 | "srcset"
@@ -680,7 +680,7 @@ fn extract_host(authority: &str) -> Option<&str> {
 }
 
 fn is_blocked_metadata_hostname(host: &str) -> bool {
-    matches!(
+    weavon::ast::is_name!(
         host,
         "metadata.google.internal"
             | "metadata.goog"

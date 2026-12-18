@@ -460,7 +460,7 @@ fn configure_highlighting(
     let Some(style) = options.highlight_style.as_deref() else {
         return Ok(());
     };
-    if matches!(
+    if weavon_ast::is_name!(
         style,
         "pygments"
             | "tango"

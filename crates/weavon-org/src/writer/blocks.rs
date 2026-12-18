@@ -302,12 +302,12 @@ impl Render<'_> {
                     + blankline())
             }
             [class]
-                if matches!(
+                if weavon_ast::is_name!(
                     class.to_ascii_lowercase().as_str(),
                     "note" | "tip" | "important" | "caution" | "warning" | "center" | "quote"
                 ) =>
             {
-                let admonition = matches!(
+                let admonition = weavon_ast::is_name!(
                     class.as_str(),
                     "note" | "tip" | "important" | "caution" | "warning"
                 );

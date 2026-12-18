@@ -22,7 +22,7 @@ impl CompatMode {
     /// (compatibility alias), or `pandoc` for compat mode, `native` or
     /// `weavon` for native mode.
     pub fn parse(value: &str) -> Option<Self> {
-        match value {
+        weavon_ast::match_name! { value,
             "pandoc-3.14" | "pandoc-3.13" | "pandoc" => Some(Self::Pandoc3_14),
             "native" | "weavon" => Some(Self::Native),
             _ => None,
@@ -44,7 +44,7 @@ impl CompatMode {
             }
             _ => base,
         };
-        match base {
+        weavon_ast::match_name! { base,
             "pandoc" | "pandoc-lua" | "pandoc-server" | "pandoc-server.cgi" => Self::Pandoc3_14,
             _ => Self::Native,
         }

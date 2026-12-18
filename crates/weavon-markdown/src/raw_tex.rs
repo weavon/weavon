@@ -6,7 +6,7 @@ use weavon_core::shared::text_from;
 use weavon_latex_reader::RawTex;
 
 fn valid_overlay(body: &str) -> bool {
-    if matches!(
+    if weavon_ast::is_name!(
         body,
         "beamer" | "handout" | "trans" | "article" | "second" | "presentation"
     ) {

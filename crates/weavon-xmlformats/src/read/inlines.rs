@@ -275,13 +275,14 @@ impl<'a> Read<'a, '_> {
         } else {
             formula.child_local("math")
         };
-        let kind = if matches!(name(el), "disp-formula" | "informalequation" | "equation")
-            || math.is_some_and(|math| attr(math, "display") == "block")
-        {
-            MathType::DisplayMath
-        } else {
-            MathType::InlineMath
-        };
+        let kind =
+            if weavon_ast::is_name!(name(el), "disp-formula" | "informalequation" | "equation")
+                || math.is_some_and(|math| attr(math, "display") == "block")
+            {
+                MathType::DisplayMath
+            } else {
+                MathType::InlineMath
+            };
         let value = if let Some(tex) = formula
             .child_local("tex-math")
             .or_else(|| formula.child_local("mathphrase"))
@@ -423,7 +424,7 @@ impl<'a> Read<'a, '_> {
                     label.into()
                 } else {
                     let tag = name(target);
-                    match tag {
+                    weavon_ast::match_name! { tag,
                         "book" | "chapter" | "part" | "figure" | "table" | "section" | "sect1"
                         | "sect2" | "sect3" | "sect4" | "sect5" => target
                             .child_local("title")
@@ -579,7 +580,7 @@ pub(super) fn jats_nested_block(el: &Element) -> bool {
         && el
             .elements()
             .any(|child| matches!(name(child), "abstract" | "graphic")))
-        || matches!(
+        || weavon_ast::is_name!(
             name(el),
             "p" | "disp-quote" | "list" | "def-list" | "table-wrap" | "fig" | "preformat" | "code"
         )

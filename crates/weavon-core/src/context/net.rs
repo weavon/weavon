@@ -222,7 +222,7 @@ pub(crate) fn check_native_url_guard(guard: &NetworkGuard, url: &str) -> Result<
     if normalized == "localhost" || normalized.ends_with(".localhost") {
         return Err(http_error(url, format!("blocked loopback host '{host}'")));
     }
-    if matches!(
+    if weavon_ast::is_name!(
         normalized.as_str(),
         "metadata.google.internal"
             | "metadata.goog"

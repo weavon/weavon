@@ -85,7 +85,7 @@ fn meta_flag(doc: &Pandoc, key: &str) -> Option<bool> {
         MetaValue::MetaBool(b) => Some(*b),
         value => {
             let text = stringify_meta(value).to_lowercase();
-            Some(matches!(text.as_str(), "true" | "yes" | "on"))
+            Some(weavon_ast::is_name!(text.as_str(), "true" | "yes" | "on"))
         }
     }
 }

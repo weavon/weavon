@@ -623,7 +623,7 @@ impl<'a> Tokenizer<'a, '_> {
             return;
         }
         self.take_to(Kind::Word, end);
-        match name {
+        weavon_ast::match_name! { name,
             "part" => self.has_part = true,
             "chapter" => self.has_chapter = true,
             "makeatletter" => self.at_letter = true,

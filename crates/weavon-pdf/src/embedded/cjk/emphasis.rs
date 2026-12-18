@@ -81,7 +81,7 @@ pub(in super::super) fn parse_emphasis_style(
     let mut fill: Option<EmphasisFill> = None;
     let mut shape: Option<EmphasisShape> = None;
     for tok in trimmed.split_whitespace() {
-        match tok.to_ascii_lowercase().as_str() {
+        weavon_ast::match_name! { tok.to_ascii_lowercase().as_str(),
             "filled" => fill = Some(EmphasisFill::Filled),
             "open" => fill = Some(EmphasisFill::Open),
             "dot" => shape = Some(EmphasisShape::Dot),
@@ -105,10 +105,10 @@ pub(in super::super) fn parse_emphasis_style(
 pub(in super::super) fn parse_emphasis_position(value: &str) -> Option<EmphasisPosition> {
     let mut pos = None;
     for tok in value.split_whitespace() {
-        match tok.to_ascii_lowercase().as_str() {
+        weavon_ast::match_name! { tok.to_ascii_lowercase().as_str(),
             "over" => pos = Some(EmphasisPosition::Over),
             "under" => pos = Some(EmphasisPosition::Under),
-            "right" | "left" => {}
+            "right" | "left" => {},
             _ => return None,
         }
     }

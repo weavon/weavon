@@ -157,7 +157,7 @@ fn pdf_standard(value: &Val, warnings: &mut Vec<LogMessage>) -> Val {
     for value in values {
         let text = val_text(value);
         let standard = text.trim().to_lowercase();
-        let version = match standard.as_str() {
+        let version = weavon_ast::match_name! { standard.as_str(),
             "1.4" => Some("1.4"),
             "1.5" => Some("1.5"),
             "1.6" => Some("1.6"),
@@ -169,20 +169,20 @@ fn pdf_standard(value: &Val, warnings: &mut Vec<LogMessage>) -> Val {
             explicit_version.get_or_insert(version);
             continue;
         }
-        match standard.as_str() {
+        weavon_ast::match_name! { standard.as_str(),
             "a-1b" => {
                 implied_version.get_or_insert("1.4");
-            }
+            },
             "a-2a" | "a-3a" => {
                 implied_version.get_or_insert("1.7");
                 tagging = true;
-            }
+            },
             "a-2b" | "a-2u" | "a-3b" | "a-3u" => {
                 implied_version.get_or_insert("1.7");
-            }
+            },
             "ua-1" | "ua-2" => tagging = true,
             "a-4" | "a-4e" | "a-4f" | "x-4" | "x-4p" | "x-5g" | "x-5n" | "x-5pg" | "x-6"
-            | "x-6p" | "x-6n" => {}
+            | "x-6p" | "x-6n" => {},
             _ => {
                 warnings.push(LogMessage::MakePdfWarning(
                     format!(

@@ -373,7 +373,7 @@ fn is_example_marker(text: &str) -> bool {
 /// Returns `true` when this escaped text starts a list item or a block
 /// quote that can interrupt a paragraph.
 pub(crate) fn is_interrupting_marker(text: &str, in_list: bool) -> bool {
-    if text.starts_with('>') || matches!(text, "-" | "+" | "*" | "1." | "1)") {
+    if text.starts_with('>') || weavon_ast::is_name!(text, "-" | "+" | "*" | "1." | "1)") {
         return true;
     }
     if !in_list {

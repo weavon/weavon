@@ -296,8 +296,9 @@ impl Parser<'_> {
                     .and_then(|area| area.checked_sub(1))
                     .ok_or_else(cell_error)?,
             )?;
-            attr.attributes
-                .retain(|(key, _)| !matches!(key.as_str(), "align" | "rowspan" | "colspan"));
+            attr.attributes.retain(|(key, _)| {
+                !weavon_ast::is_name!(key.as_str(), "align" | "rowspan" | "colspan")
+            });
             let mut content = if source.rescan {
                 // The table split a region which hid markup from the document scan.
                 let cell = Scan::new(

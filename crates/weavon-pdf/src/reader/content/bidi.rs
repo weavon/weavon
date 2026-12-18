@@ -27,7 +27,7 @@ pub(crate) fn is_rtl_lang(lang: &str) -> bool {
         .next()
         .unwrap_or("")
         .to_ascii_lowercase();
-    matches!(
+    weavon_ast::is_name!(
         primary.as_str(),
         "ar" | "he"
             | "iw"
@@ -96,7 +96,7 @@ pub(super) fn mirror_bidi_char(c: char) -> char {
 
 pub(super) fn is_number_separator(clusters: &[(String, bool)]) -> bool {
     clusters.len() == 1
-        && matches!(
+        && weavon_ast::is_name!(
             clusters[0].0.as_str(),
             "." | "," | ":" | "/" | "\u{066B}" | "\u{066C}"
         )

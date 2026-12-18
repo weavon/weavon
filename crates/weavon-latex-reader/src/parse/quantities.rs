@@ -6,7 +6,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         let options = self
             .bracket_tokens()
             .map_or_else(Text::default, |tokens| self.tokens_text(&tokens));
-        let per_symbol = matches!(name, "si" | "unit" | "SIlist" | "qtylist")
+        let per_symbol = weavon_ast::is_name!(name, "si" | "unit" | "SIlist" | "qtylist")
             && key_value_options(&options)
                 .any(|(key, value)| key == "per-mode" && value == "symbol");
         if name == "ang" {
@@ -21,7 +21,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             return Ok(());
         }
         let mut values = Vec::new();
-        let count = match name {
+        let count = weavon_ast::match_name! { name,
             "si" | "unit" => 0,
             "SIrange" | "qtyrange" | "numrange" => 2,
             _ => 1,
@@ -193,7 +193,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         let tok_text = self.tok_first_text(tok);
         let unit = tok_text.trim_start_matches(|c: char| c.is_ascii_digit());
         !(!integer && unit == tok_text)
-            && matches!(
+            && weavon_ast::is_name!(
                 unit,
                 "pt" | "pc" | "in" | "bp" | "cm" | "mm" | "dd" | "cc" | "sp" | "em" | "ex" | "mu"
             )
@@ -236,7 +236,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         let tok_text = self.tok_first_text(tok);
         let unit = tok_text.trim_start_matches(|c: char| c.is_ascii_digit());
         if (!integer && unit == tok_text)
-            || !matches!(
+            || !weavon_ast::is_name!(
                 unit,
                 "pt" | "pc" | "in" | "bp" | "cm" | "mm" | "dd" | "cc" | "sp" | "em" | "ex" | "mu"
             )
@@ -503,7 +503,7 @@ fn unit_power<'a>(
 
 fn unit_prefix(tok: &Tok, input: &str, pool: &TextPool) -> Option<&'static str> {
     let name = tok.word(input, pool)?;
-    Some(match name {
+    Some(weavon_ast::match_name! { name,
         "yocto" => "y",
         "zepto" => "z",
         "atto" => "a",
@@ -528,7 +528,7 @@ fn unit_prefix(tok: &Tok, input: &str, pool: &TextPool) -> Option<&'static str> 
 }
 
 fn unit_symbol(name: &str) -> &'static str {
-    match name {
+    weavon_ast::match_name! { name,
         "metre" | "meter" | "m" => "m",
         "ms" => "ms",
         "gram" => "g",

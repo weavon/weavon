@@ -26,7 +26,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         {
             let star_is_a_mode = citation_mode(name).is_some()
                 || multi_citation_mode(name).is_some()
-                || matches!(name, "enquote" | "foreignquote" | "hyphenquote")
+                || weavon_ast::is_name!(name, "enquote" | "foreignquote" | "hyphenquote")
                 || self.native_features && name == "nocite";
             if !is_latex_unknown_command(name, self.native_features)
                 && !star_is_a_mode
@@ -36,7 +36,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 self.skip_word_spaces();
             }
         }
-        match name {
+        weavon_ast::match_name! { name,
             "emph" | "textit" | "textsl" => self.wrapped_command(Inline::Emph, true, out),
             "textbf" => self.wrapped_command(Inline::Strong, true, out),
             "underline" | "uline" | "ul" => self.wrapped_command(Inline::Underline, false, out),
@@ -61,7 +61,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             ),
             "em" | "it" | "itshape" | "sl" | "slshape" => {
                 self.declaration(until, out, Inline::Emph)
-            }
+            },
             "bf" | "bfseries" => self.declaration(until, out, Inline::Strong),
             "scshape" => self.declaration(until, out, Inline::SmallCaps),
             "small" | "footnotesize" | "large" | "Large" | "tiny" | "scriptsize" | "normalsize"
@@ -70,11 +70,11 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             | "LaTeX" | "TeX" | "ldots" | "dots" | "vdots" | "newline" | "NeedsTeXFormat"
             | "nohyphens" | "textnhtt" | "nhttfamily" => {
                 self.text_command(name, source, out, until)
-            }
+            },
             "url" | "nolinkurl" | "hyperlink" | "hypertarget" | "hyperref" | "href" | "label"
             | "ref" | "vref" | "eqref" | "autoref" | "cref" | "Cref" | "includegraphics" => {
                 self.reference_command(name, source, out)
-            }
+            },
             "enquote" | "foreignquote" | "hyphenquote" => self.quoted_argument(name, out),
             "textcolor" | "colorbox" | "MakeUppercase" | "uppercase" | "MakeLowercase"
             | "lowercase" | "MakeTitlecase" | "NoCaseChange" | "SI" | "qty" | "si" | "unit"
@@ -888,7 +888,7 @@ fn acronym_form(name: &str) -> Option<&'static str> {
     if !matches!(name.as_bytes().first(), Some(b'a' | b'A' | b'g' | b'G')) {
         return None;
     }
-    Some(match name {
+    Some(weavon_ast::match_name! { name,
         "gls" | "Gls" | "ac" => "singular+short",
         "glspl" | "Glspl" | "acp" => "plural+short",
         "glsdesc" | "Glsdesc" | "acrlong" | "Acrlong" => "singular+long",

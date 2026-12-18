@@ -137,7 +137,7 @@ fn set_reader(
     key: &str,
     value: &Value,
 ) -> Peek<()> {
-    match key {
+    weavon_ast::match_name! { key,
         "abbreviations" => {
             let Value::Table(set) = value else {
                 return Err(PeekError::throw(format!(
@@ -153,11 +153,11 @@ fn set_reader(
                 }
             }
             options.abbreviations = items.into();
-        }
+        },
         "columns" => options.columns = integral(cx, value)?,
         "default_image_extension" => {
             options.default_image_extension = cx.text(value).map_err(PeekError::thrown)?;
-        }
+        },
         "extensions" => (options.extensions, *names) = extensions(cx, value)?,
         "indented_code_classes" => options.indented_code_classes = text_list(cx, value)?,
         "standalone" => options.standalone = truthy(value),
@@ -166,7 +166,7 @@ fn set_reader(
         "track_changes" => {
             options.track_changes = named(&TRACK_CHANGES, "track changes", value)
                 .map_err(|_| PeekError::throw("all choices failed".into()))?;
-        }
+        },
         _ => return Err(unknown_property()),
     }
     Ok(())

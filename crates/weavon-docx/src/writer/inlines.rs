@@ -736,7 +736,7 @@ fn is_east_asian_lang(lang: &str) -> bool {
 }
 
 fn is_bidi_or_cs_lang(lang: &str) -> bool {
-    matches!(
+    weavon_ast::is_name!(
         primary_lang_subtag(lang).to_ascii_lowercase().as_str(),
         "ar" | "he"
             | "iw"

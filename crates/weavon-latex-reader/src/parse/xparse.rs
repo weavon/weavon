@@ -58,7 +58,7 @@ pub(super) enum Redefinition {
 pub(super) fn definition_kind(name: &str) -> Option<Definition> {
     use Definition::*;
     use Redefinition::*;
-    Some(match name {
+    Some(weavon_ast::match_name! { name,
         "NewDocumentCommand" | "NewExpandableDocumentCommand" => Command(New),
         "ProvideDocumentCommand" | "ProvideExpandableDocumentCommand" => Command(Provide),
         "RenewDocumentCommand"
@@ -139,19 +139,19 @@ impl SignatureExt for Signature {
                 continue;
             }
             let text = token.text(input, pool);
-            let kind = match text {
+            let kind = weavon_ast::match_name! { text,
                 "+" => {
                     long = true;
                     continue;
-                }
+                },
                 "!" => {
                     adjacent = true;
                     continue;
-                }
+                },
                 "=" => {
                     spec_argument(&mut tokens)?;
                     continue;
-                }
+                },
                 ">" => {
                     if let Some(processor) =
                         Processor::read(spec_argument(&mut tokens)?, input, pool)
@@ -162,7 +162,7 @@ impl SignatureExt for Signature {
                         processors.push(processor);
                     }
                     continue;
-                }
+                },
                 "m" => ParameterKind::Mandatory,
                 "o" | "O" => ParameterKind::Delimited(
                     TokenPattern::Kind(Kind::Other('[')),
@@ -207,7 +207,7 @@ impl SignatureExt for Signature {
                         .collect::<Vec<_>>();
                     count += entries.len().saturating_sub(1);
                     ParameterKind::Embellishments(entries)
-                }
+                },
                 _ => return None,
             };
             count += 1;
@@ -286,7 +286,7 @@ impl ProcessorExt for Processor {
         let mut tokens = tokens.into_iter().filter(|tok| !blank(tok));
         let first = tokens.next()?;
         let word = first.word(input, pool)?;
-        match word {
+        weavon_ast::match_name! { word,
             "TrimSpaces" => Some(Self::Trim),
             "ReverseBoolean" => Some(Self::Reverse),
             "SplitList" | "SplitArgument" => {
@@ -309,7 +309,7 @@ impl ProcessorExt for Processor {
                     TokenPattern::from_tok(token, input, pool),
                     count,
                 ))
-            }
+            },
             _ => None,
         }
     }
@@ -792,7 +792,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     }
 
     pub(super) fn expand_document_helper(&mut self, name: &str, depth: u32) -> R<bool> {
-        let (condition, true_branch, false_branch) = match name {
+        let (condition, true_branch, false_branch) = weavon_ast::match_name! { name,
             "IfNoValueTF" => ("NoValue", true, true),
             "IfNoValueT" => ("NoValue", true, false),
             "IfNoValueF" => ("NoValue", false, true),

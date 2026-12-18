@@ -683,7 +683,7 @@ fn unescape(text: &str) -> Option<String> {
     while let Some(at) = rest.find('%') {
         out.push_str(&rest[..at]);
         let code = rest.get(at + 1..at + 3)?;
-        out.push(match code {
+        out.push(weavon::ast::match_name! { code,
             "25" => '%',
             "09" => '\t',
             "0A" => '\n',

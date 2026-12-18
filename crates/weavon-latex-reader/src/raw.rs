@@ -59,7 +59,7 @@ pub struct RawTex {
 pub fn command_class(name: &str) -> CommandClass {
     if parse::is_block_only(name) || matches!(name, "titleformat" | "write") {
         CommandClass::Block
-    } else if matches!(
+    } else if weavon_ast::is_name!(
         name,
         "newpage"
             | "clearpage"
@@ -438,7 +438,7 @@ impl<'t> Scan<'t> {
     /// the groups of the body.
     fn definition(&mut self, name: &str) -> Option<()> {
         self.spaces();
-        match name {
+        weavon_ast::match_name! { name,
             "def" | "gdef" | "edef" | "xdef" => {
                 let rest = self.rest();
                 let defined = control_word(rest, self.at_letter)?;
@@ -451,7 +451,7 @@ impl<'t> Scan<'t> {
                 self.take(open);
                 let len = self.group_len()?;
                 self.take(len);
-            }
+            },
             "let" => {
                 let rest = self.rest();
                 let defined = control_word(rest, self.at_letter)?;
@@ -470,7 +470,7 @@ impl<'t> Scan<'t> {
                     return None;
                 }
                 self.take(len);
-            }
+            },
             "global" => return None,
             _ => {
                 self.star();
@@ -530,7 +530,7 @@ fn argument_count(name: &str) -> usize {
     if caption_term(name).is_some() || parse::letter_symbol(name).is_some() {
         return 0;
     }
-    match name {
+    weavon_ast::match_name! { name,
         "ifstrequal" => 4,
         "textfrench" | "textgerman" | "textngerman" | "textswissgerman" | "textnswissgerman"
         | "textenglish" | "textitalian" | "textspanish" | "vref" => 1,
@@ -563,7 +563,7 @@ fn dimension_len(text: &str) -> usize {
         .find(|c: char| !c.is_alphabetic())
         .unwrap_or(unit.len())];
     if unit.is_empty()
-        || matches!(
+        || weavon_ast::is_name!(
             unit,
             "pt" | "pc" | "in" | "bp" | "cm" | "mm" | "dd" | "cc" | "sp" | "em" | "ex" | "mu"
         )

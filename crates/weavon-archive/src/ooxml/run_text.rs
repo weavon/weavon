@@ -43,7 +43,7 @@ impl Namespace {
     }
 
     fn of_unbound(prefix: &str) -> Self {
-        match prefix {
+        weavon_ast::match_name! { prefix,
             "w" => Self::Word,
             "a" => Self::Drawing,
             "mc" => Self::Compatibility,

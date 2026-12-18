@@ -71,7 +71,7 @@ impl Val {
     }
 
     pub(crate) fn as_bool(&self) -> Option<bool> {
-        match self.as_text()?.trim().to_ascii_lowercase().as_str() {
+        weavon_ast::match_name! { self.as_text()?.trim().to_ascii_lowercase().as_str(),
             "true" | "yes" | "on" => Some(true),
             "false" | "no" | "off" => Some(false),
             _ => None,
@@ -594,7 +594,7 @@ impl<'t> Cursor<'t> {
         };
         let text = rest.get(..end).unwrap_or_default().trim();
         self.at += end;
-        if text.is_empty() || matches!(text, "~" | "null" | "Null" | "NULL") {
+        if text.is_empty() || weavon_ast::is_name!(text, "~" | "null" | "Null" | "NULL") {
             Val::Null
         } else {
             Val::Plain(text.to_owned())

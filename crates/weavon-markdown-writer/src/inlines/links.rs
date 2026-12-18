@@ -172,7 +172,7 @@ impl W<'_> {
             parts.push(format!("title: \"{title}\""));
         }
         for (key, value) in &attr.attributes {
-            if matches!(key.as_str(), "alt" | "title" | "caption") {
+            if weavon_ast::is_name!(key.as_str(), "alt" | "title" | "caption") {
                 parts.push(format!("{key}: \"{value}\""));
             } else {
                 parts.push(format!("{key}: {value}"));

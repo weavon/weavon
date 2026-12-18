@@ -468,7 +468,7 @@ pub fn apply(extended: &ExtendedConfig, settings: &mut Settings, cwd: Option<&st
 }
 
 fn parse_wrap(value: &str) -> Option<WrapOption> {
-    match value {
+    weavon::ast::match_name! { value,
         "auto" => Some(WrapOption::WrapAuto),
         "none" => Some(WrapOption::WrapNone),
         "preserve" => Some(WrapOption::WrapPreserve),

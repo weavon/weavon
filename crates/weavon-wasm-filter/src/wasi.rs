@@ -95,7 +95,7 @@ pub(crate) fn link(module: &str, name: &str, ty: &FuncType) -> Res<HostFn> {
         }
         return Err(WasmError::Link(format!("unknown import {module}::{name}")));
     }
-    let (host, params): (HostFn, &[ValType]) = match name {
+    let (host, params): (HostFn, &[ValType]) = weavon_ast::match_name! { name,
         "args_get" => (HostFn::ArgsGet, &[I32, I32]),
         "args_sizes_get" => (HostFn::ArgsSizesGet, &[I32, I32]),
         "environ_get" => (HostFn::EnvironGet, &[I32, I32]),
@@ -115,7 +115,7 @@ pub(crate) fn link(module: &str, name: &str, ty: &FuncType) -> Res<HostFn> {
                 return wrong_type(name);
             }
             return Ok(HostFn::ProcExit);
-        }
+        },
         _ => {
             if ty.results != [I32] || ty.params.iter().any(|ty| ty.is_ref()) {
                 return wrong_type(name);

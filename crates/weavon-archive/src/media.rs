@@ -161,7 +161,7 @@ pub fn mime_from_extension(path: &str) -> Option<&'static str> {
 
 /// Returns the preferred filename extension for a MIME type.
 pub fn extension_for_mime(mime: &str) -> Option<&'static str> {
-    match mime.split(';').next()?.trim().to_ascii_lowercase().as_str() {
+    weavon_ast::match_name! { mime.split(';').next()?.trim().to_ascii_lowercase().as_str(),
         "image/png" => Some("png"),
         "image/jpeg" | "image/jpg" => Some("jpg"),
         "image/gif" => Some("gif"),

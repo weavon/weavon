@@ -157,7 +157,7 @@ fn block_kind(root: &Val) -> Result<ChartKind, ChartError> {
         .get_any(&["type", "chart", "kind"])
         .ok_or_else(|| ChartError::parse("The chart block has no type"))?;
     let name = text_of(raw, "chart type")?.trim().to_ascii_lowercase();
-    Ok(match name.as_str() {
+    Ok(weavon_ast::match_name! { name.as_str(),
         "bar" | "bars" | "column" | "columns" => ChartKind::Column,
         "hbar" | "barh" | "horizontal-bar" | "horizontal_bar" => ChartKind::Bar,
         "line" | "lines" => ChartKind::Line,
@@ -177,7 +177,7 @@ fn block_legend(value: Option<&Val>) -> Result<LegendPosition, ChartError> {
         return Ok(LegendPosition::Right);
     };
     let name = text_of(value, "legend")?.trim().to_ascii_lowercase();
-    Ok(match name.as_str() {
+    Ok(weavon_ast::match_name! { name.as_str(),
         "true" | "right" => LegendPosition::Right,
         "false" | "none" => LegendPosition::None,
         "bottom" => LegendPosition::Bottom,
@@ -210,11 +210,11 @@ fn block_grouping(root: &Val, kind: ChartKind) -> Result<ChartGrouping, ChartErr
         return Ok(unstacked);
     };
     let name = text_of(value, "grouping")?.trim().to_ascii_lowercase();
-    Ok(match name.as_str() {
+    Ok(weavon_ast::match_name! { name.as_str(),
         "stacked" | "true" => ChartGrouping::Stacked,
         "percent" | "percent_stacked" | "percentstacked" | "normalize" => {
             ChartGrouping::PercentStacked
-        }
+        },
         "clustered" => ChartGrouping::Clustered,
         "standard" | "none" | "false" => ChartGrouping::Standard,
         _ => {

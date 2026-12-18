@@ -294,7 +294,7 @@ fn office_open_xml(sink: &mut Sink<'_>, package: &mut Package<'_>, formats: Form
         let Some(root) = package.xml(sink, main) else {
             continue;
         };
-        let (scan, stage) = match root.name.local.as_str() {
+        let (scan, stage) = weavon_ast::match_name! { root.name.local.as_str(),
             "document" => (formats.docx, Stage::OfficeDocxEpub),
             "presentation" => (formats.pptx, Stage::OfficePptxOdf),
             "workbook" => (formats.xlsx, Stage::OfficeXlsx),

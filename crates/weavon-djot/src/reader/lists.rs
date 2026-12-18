@@ -59,9 +59,9 @@ pub(super) fn list_marker(text: &str) -> Option<Marker> {
         if !lower && !value.bytes().all(|b| b.is_ascii_uppercase()) {
             return None;
         }
-        if let Some(roman) = roman_value(value)
-            .filter(|_| value.len() > 1 || matches!(value, "i" | "I" | "v" | "V" | "x" | "X"))
-        {
+        if let Some(roman) = roman_value(value).filter(|_| {
+            value.len() > 1 || weavon_ast::is_name!(value, "i" | "I" | "v" | "V" | "x" | "X")
+        }) {
             (
                 roman,
                 if lower {

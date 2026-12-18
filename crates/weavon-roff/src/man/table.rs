@@ -91,9 +91,9 @@ impl Parser {
                     let mut sub = Cursor::new(cursor.lines.get(start..end).unwrap_or_default());
                     let mut content = self.blocks(&mut sub, Stop::Document, level)?;
                     if let [Block::Para(text)] = content.as_mut_slice()
-                        && !cursor.lines[start..end]
-                            .iter()
-                            .any(|line| matches!(line.request(true).0, "PP" | "P" | "LP"))
+                        && !cursor.lines[start..end].iter().any(|line| {
+                            weavon_ast::is_name!(line.request(true).0, "PP" | "P" | "LP")
+                        })
                     {
                         content = vec![Block::Plain(std::mem::take(text))];
                     }

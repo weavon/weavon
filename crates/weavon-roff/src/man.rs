@@ -71,7 +71,7 @@ fn stop_at(mode: Stop, mac: &str, rest: &str) -> bool {
         Stop::Document => false,
         Stop::Quote => mac == "RE",
         Stop::Item | Stop::Definition | Stop::Indent => {
-            matches!(
+            weavon_ast::is_name!(
                 mac,
                 "SH" | "SS" | "TP" | "TQ" | "HP" | "PP" | "P" | "LP" | "RE"
             ) || (mac == "IP" && (mode == Stop::Indent || !rest.is_empty()))
@@ -293,7 +293,9 @@ impl Parser {
             let Some(next) = cursor.peek() else {
                 break;
             };
-            if !matches!(next.request(true).0, "TP" | "TQ" | "IP") || !kind.same(list_item(next)) {
+            if !weavon_ast::is_name!(next.request(true).0, "TP" | "TQ" | "IP")
+                || !kind.same(list_item(next))
+            {
                 break;
             }
             cursor.next();
@@ -340,7 +342,7 @@ fn list_item(line: &Line) -> Kind {
     };
     let tag = decode(arg.text, true);
 
-    if matches!(tag.as_str(), "-" | "*" | "·" | "•" | "−") {
+    if weavon_ast::is_name!(tag.as_str(), "-" | "*" | "·" | "•" | "−") {
         return Kind::Bullet;
     }
     if let Some(attrs) = ordered(&tag) {
@@ -367,7 +369,7 @@ fn ordered(tag: &str) -> Option<ListAttributes> {
         });
     }
     let upper = number.bytes().all(|ch| ch.is_ascii_uppercase());
-    if matches!(
+    if weavon_ast::is_name!(
         number,
         "i" | "ii"
             | "iii"
@@ -419,7 +421,7 @@ fn request_words(rest: &str) -> Vec<Inline> {
 
 fn inline_request(cursor: &mut Cursor<'_>, line: &Line) -> Vec<Inline> {
     let (mac, rest) = line.request(true);
-    let fonts = match mac {
+    let fonts = weavon_ast::match_name! { mac,
         "B" | "SB" => "B",
         "I" => "I",
         "SM" => "R",
@@ -474,7 +476,7 @@ enum Font {
 
 impl Font {
     fn from(name: &str) -> Self {
-        match name {
+        weavon_ast::match_name! { name,
             "B" | "3" => Self::Bold,
             "I" | "2" => Self::Italic,
             "BI" | "4" => Self::BoldItalic,

@@ -83,9 +83,9 @@ impl MmlCtx {
         if depth > self.max_depth {
             return;
         }
-        match el.name.local.as_str() {
+        weavon_ast::match_name! { el.name.local.as_str(),
             "semantics" => self.parse_semantics(el, depth, out),
-            "annotation" | "annotation-xml" | "none" | "maligngroup" | "malignmark" => {}
+            "annotation" | "annotation-xml" | "none" | "maligngroup" | "malignmark" => {},
             "mrow" | "mstyle" | "mpadded" | "math" => self.parse_row(el, depth, out),
             "mi" => self.parse_mi(el, out),
             "mn" => self.parse_mn(el, out),
@@ -501,7 +501,7 @@ impl MmlCtx {
                 let tex = tex_delim(trimmed).to_owned();
                 if el.attr_local("stretchy") == Some("false") {
                     out.push(Tok::Raw(tex));
-                } else if matches!(trimmed, "(" | "[" | "{" | "⟨" | "〈") {
+                } else if weavon_ast::is_name!(trimmed, "(" | "[" | "{" | "⟨" | "〈") {
                     out.push(Tok::Open(tex));
                 } else {
                     out.push(Tok::Close(tex));
@@ -573,7 +573,7 @@ fn math_space(width: &str) -> String {
     let (name, sign) = width
         .strip_prefix("negative")
         .map_or((width, 1.0), |name| (name, -1.0));
-    let mu = match name {
+    let mu = weavon_ast::match_name! { name,
         "veryverythinmathspace" => sign,
         "verythinmathspace" => sign * 2.0,
         "thinmathspace" => sign * 3.0,
@@ -606,7 +606,7 @@ fn numeric_math_space(width: &str) -> f64 {
     {
         return 0.0;
     }
-    let mu_per_unit = match unit {
+    let mu_per_unit = weavon_ast::match_name! { unit,
         "mu" => 1.0,
         "em" => 18.0,
         "ex" => 7.2,
@@ -622,7 +622,9 @@ fn numeric_math_space(width: &str) -> f64 {
 
 fn wrap_script_base(tokens: &[Tok], element: &XmlElement) -> String {
     let rendered = render_tokens(tokens);
-    if tokens.len() == 1 && !matches!(element.name.local.as_str(), "msup" | "msub" | "msubsup") {
+    if tokens.len() == 1
+        && !weavon_ast::is_name!(element.name.local.as_str(), "msup" | "msub" | "msubsup")
+    {
         rendered
     } else {
         format!("{{{}}}", strip_outer_braces(rendered))
@@ -639,7 +641,7 @@ fn render_tokens(tokens: &[Tok]) -> String {
                 (Tok::Bin(_) | Tok::Rel(_), _) => true,
                 (_, Tok::Bin(_) | Tok::Rel(_)) => true,
                 (Tok::Space(_), _) => !out.is_empty() && text.starts_with(char::is_alphanumeric),
-                (_, _) if matches!(p.text(), "\\{" | "\\_" | "\\parallel") => true,
+                (_, _) if weavon_ast::is_name!(p.text(), "\\{" | "\\_" | "\\parallel") => true,
                 (_, _) if text == "\\parallel" => true,
                 _ => command_needs_space(p.text(), text),
             };
@@ -690,7 +692,7 @@ fn command_needs_space(previous: &str, next: &str) -> bool {
 }
 
 fn mathvariant_cmd(variant: Option<&str>) -> Option<&'static str> {
-    match variant? {
+    weavon_ast::match_name! { variant?,
         "bold" => Some("\\mathbf"),
         "bold-italic" => Some("\\mathbf"),
         "italic" => Some("\\mathit"),
@@ -705,7 +707,7 @@ fn mathvariant_cmd(variant: Option<&str>) -> Option<&'static str> {
 }
 
 fn over_accent_cmd(s: &str) -> Option<&'static str> {
-    match s {
+    weavon_ast::match_name! { s,
         "^" | "\u{0302}" | "\u{02C6}" => Some("\\hat"),
         "~" | "\u{0303}" | "\u{02DC}" => Some("\\tilde"),
         "\u{0304}" | "\u{203E}" => Some("\\bar"),
@@ -745,7 +747,7 @@ pub fn tex_delim(d: &str) -> &str {
 
 /// Returns `true` if `s` is the name of a TeX operator such as `sin` or `log`.
 pub fn is_known_func(s: &str) -> bool {
-    matches!(
+    weavon_ast::is_name!(
         s,
         "arccos"
             | "arcsin"

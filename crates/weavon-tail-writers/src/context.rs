@@ -755,7 +755,7 @@ pub(super) fn dimension(value: &str, dpi: i64) -> Option<String> {
             .unwrap_or(value.len()),
     );
     let number: f64 = number.trim().parse().ok()?;
-    let (number, unit) = match unit {
+    let (number, unit) = weavon_ast::match_name! { unit,
         "%" => (number / 100.0, "\\textwidth"),
         "" | "px" => (number / dpi.max(1) as f64, "in"),
         "in" | "cm" | "mm" | "pt" | "pc" | "em" => (number, unit),

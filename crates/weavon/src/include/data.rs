@@ -39,7 +39,7 @@ impl DataFormat {
                 .map(|(_, ext)| ext.to_ascii_lowercase())
                 .unwrap_or_default(),
         };
-        match name.as_str() {
+        weavon_ast::match_name! { name.as_str(),
             "csv" => Some(Self::Csv),
             "tsv" => Some(Self::Tsv),
             "xlsx" => Some(Self::Xlsx),

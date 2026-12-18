@@ -211,11 +211,11 @@ fn unique_id(
 fn matter(attr: &Attr) -> &'static str {
     let mut types = attr.get("epub:type").unwrap_or_default().split_whitespace();
     for kind in &mut types {
-        match kind {
+        weavon_ast::match_name! { kind,
             "prologue" | "foreword" | "preface" | "dedication" | "acknowledgments"
             | "titlepage" | "toc" | "introduction" | "halftitlepage" | "copyright-page" => {
                 return "frontmatter";
-            }
+            },
             "appendix" | "afterword" | "bibliography" | "colophon" | "epilogue" | "glossary"
             | "index" => return "backmatter",
             _ => {}

@@ -153,7 +153,7 @@ impl Parser<'_> {
             if tasks
                 && !definitions
                 && let Some((mark, text)) = body.split_at_checked(3)
-                && matches!(mark, "[ ]" | "[X]" | "[-]")
+                && weavon_ast::is_name!(mark, "[ ]" | "[X]" | "[-]")
             {
                 checkbox = Some(if mark == "[X]" { "☒" } else { "☐" });
                 body = text.trim_start();

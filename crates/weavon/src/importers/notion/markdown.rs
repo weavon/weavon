@@ -137,7 +137,7 @@ fn parse_property_line(line: &str) -> Option<(String, String)> {
 }
 
 fn is_known_notion_property(key: &str) -> bool {
-    matches!(
+    weavon_ast::is_name!(
         key.to_ascii_lowercase().as_str(),
         "created"
             | "created time"
@@ -159,17 +159,17 @@ fn is_known_notion_property(key: &str) -> bool {
 
 pub(super) fn apply_properties_to_meta(properties: &[(String, String)], meta: &mut Meta) {
     for (k, v) in properties {
-        match k.to_ascii_lowercase().as_str() {
+        weavon_ast::match_name! { k.to_ascii_lowercase().as_str(),
             "author" | "owner" | "created by" => {
                 if meta.get("author").is_none() {
                     meta.insert("author", MetaValue::MetaList(vec![meta_inlines(v)]));
                 }
-            }
+            },
             "date" | "created" | "created time" | "last edited" | "updated" => {
                 if meta.get("date").is_none() {
                     meta.insert("date", meta_inlines(v));
                 }
-            }
+            },
             "tags" | "tag" => {
                 let items: Vec<MetaValue> = v
                     .split(',')
@@ -180,7 +180,7 @@ pub(super) fn apply_properties_to_meta(properties: &[(String, String)], meta: &m
                 if !items.is_empty() && meta.get("tags").is_none() {
                     meta.insert("tags", MetaValue::MetaList(items));
                 }
-            }
+            },
             _ => {}
         }
     }
@@ -459,7 +459,7 @@ pub(super) fn match_callout_emoji(text: &str) -> Option<(CalloutKind, &str)> {
         if let Some((emoji, code)) = entry.split_once(':')
             && let Some(after) = text.strip_prefix(emoji)
         {
-            let kind = match code {
+            let kind = weavon_ast::match_name! { code,
                 "t" => CalloutKind::Tip,
                 "w" => CalloutKind::Warning,
                 "i" => CalloutKind::Info,

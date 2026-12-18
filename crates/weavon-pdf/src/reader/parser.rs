@@ -370,7 +370,7 @@ impl<'a> Lexer<'a> {
         if !real && let Ok(value) = text.parse::<i64>() {
             return Token::Int(value);
         }
-        let value = match text {
+        let value = weavon_ast::match_name! { text,
             "" | "+" | "-" | "." | "+." | "-." => 0.0,
             _ => text.parse::<f64>().unwrap_or(0.0),
         };

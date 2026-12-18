@@ -184,7 +184,7 @@ pub fn parse_dimension(text: &str) -> Option<Dimension> {
     } else {
         format!("{integer}.{fraction}").parse().ok()?
     };
-    match rest.trim_start_matches(' ') {
+    weavon_ast::match_name! { rest.trim_start_matches(' '),
         "" | "px" => Some(Dimension::Pixel(integer.parse().ok()?)),
         "%" => Some(Dimension::Percent(value)),
         "cm" => Some(Dimension::Unit(value, "cm")),

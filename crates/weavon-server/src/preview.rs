@@ -411,7 +411,7 @@ impl Watch {
 
 fn infer_from_extension(name: &str) -> Option<&'static str> {
     let ext = name.rsplit_once('.')?.1.to_ascii_lowercase();
-    match ext.as_str() {
+    weavon_ast::match_name! { ext.as_str(),
         "md" | "markdown" | "mdown" | "mdwn" | "mkd" | "mkdn" => Some("markdown"),
         "tex" | "latex" | "ltx" => Some("latex"),
         "html" | "htm" | "xhtml" => Some("html"),

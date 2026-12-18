@@ -15,7 +15,7 @@ pub(crate) fn check_grid(rows: usize, cols: usize, limit: usize) -> Result<usize
 }
 
 pub(crate) fn alignment(s: &str) -> Alignment {
-    match s {
+    weavon_ast::match_name! { s,
         "left" => Alignment::AlignLeft,
         "right" => Alignment::AlignRight,
         "center" => Alignment::AlignCenter,
@@ -38,7 +38,7 @@ fn rows(el: &XmlElement) -> impl Iterator<Item = &XmlElement> {
 
 fn cells(el: &XmlElement) -> impl Iterator<Item = &XmlElement> {
     el.elements()
-        .filter(|el| matches!(name(el), "entry" | "td" | "th"))
+        .filter(|el| weavon_ast::is_name!(name(el), "entry" | "td" | "th"))
 }
 
 pub(crate) fn read<'a>(

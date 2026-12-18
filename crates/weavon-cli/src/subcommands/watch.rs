@@ -76,7 +76,7 @@ fn parse(arguments: &[String]) -> Result<WatchOptions> {
                 .or_else(|| iter.next().cloned())
                 .ok_or_else(|| option_error(&weavon_data::concat2(&*name, " needs a value.")))
         };
-        match name {
+        weavon::ast::match_name! { name,
             "--once" => options.once = true,
             "--interval" => {
                 let text = value(name)?;
@@ -88,7 +88,7 @@ fn parse(arguments: &[String]) -> Result<WatchOptions> {
                     ))
                 })?;
                 options.interval = Duration::from_millis(millis).max(MIN_INTERVAL);
-            }
+            },
             "--max-rebuilds" => {
                 let text = value(name)?;
                 let count = text.parse().map_err(|_| {
@@ -99,7 +99,7 @@ fn parse(arguments: &[String]) -> Result<WatchOptions> {
                     ))
                 })?;
                 options.max_rebuilds = Some(count);
-            }
+            },
             _ => options.rest.push(arg.clone()),
         }
     }

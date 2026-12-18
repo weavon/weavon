@@ -343,7 +343,7 @@ impl<'a> Evaluator<'a, '_> {
             Value::Builtin(ref word) if word == "auto" => (0., ""),
             _ => (0., ""),
         };
-        let em = match unit {
+        let em = weavon_ast::match_name! { unit,
             "em" | "fr" => n,
             "pt" => n / 10.,
             _ => 0.,

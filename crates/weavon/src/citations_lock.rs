@@ -71,7 +71,7 @@ pub enum ResolveCitationsMode {
 impl ResolveCitationsMode {
     /// Reads `off`, `lockfile` or `update`.
     pub fn parse(value: &str) -> Option<Self> {
-        match value {
+        weavon_ast::match_name! { value,
             "off" => Some(Self::Off),
             "lockfile" => Some(Self::Lockfile),
             "update" => Some(Self::Update),
@@ -194,7 +194,7 @@ pub fn parse_persistent_id(cite_id: &str) -> Option<(&'static str, String)> {
         .iter()
         .find(|scheme| scheme.eq_ignore_ascii_case(prefix))?;
     let rest = rest.trim();
-    let id = match *scheme {
+    let id = weavon_ast::match_name! { *scheme,
         "doi" => {
             let lower = rest.to_lowercase();
             let lower = ["https://doi.org/", "http://doi.org/", "https://dx.doi.org/"]
@@ -202,16 +202,16 @@ pub fn parse_persistent_id(cite_id: &str) -> Option<(&'static str, String)> {
                 .find_map(|prefix| lower.strip_prefix(prefix))
                 .map_or(lower.clone(), str::to_owned);
             is_valid_doi(&lower).then_some(lower)?
-        }
+        },
         "arxiv" => {
             let lower = rest.to_lowercase();
             is_valid_arxiv(&lower).then_some(lower)?
-        }
+        },
         "pmid" => {
             let valid =
                 !rest.is_empty() && rest.len() <= 12 && rest.bytes().all(|b| b.is_ascii_digit());
             valid.then(|| rest.to_owned())?
-        }
+        },
         _ => {
             let digits: String = rest
                 .chars()
@@ -259,7 +259,7 @@ fn is_valid_doi(doi: &str) -> bool {
             .any(|c| c.is_whitespace() || c.is_control() || matches!(c, '?' | '#' | '&' | '\\'))
         && suffix
             .split('/')
-            .all(|part| !matches!(part, "" | "." | ".."))
+            .all(|part| !weavon_ast::is_name!(part, "" | "." | ".."))
 }
 
 /// Returns `true` for a lowercase arXiv identifier of at most 64 bytes: the

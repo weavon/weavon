@@ -151,7 +151,7 @@ impl Parser<'_> {
                     attr.classes = class.split_whitespace().map(Into::into).collect();
                     attr.attributes.retain(|(key, _)| key != "class");
                 }
-                if matches!(
+                if weavon_ast::is_name!(
                     kind.as_str(),
                     "note" | "tip" | "important" | "caution" | "warning"
                 ) {
@@ -322,7 +322,7 @@ pub(in crate::reader) fn language(lang: &str, attr: &mut Attr) {
         ]);
         return;
     }
-    let mapped = match lang {
+    let mapped = weavon_ast::match_name! { lang,
         "C" => "c",
         "R" => "r",
         "emacs-lisp" | "lisp" => "commonlisp",

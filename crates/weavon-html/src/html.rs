@@ -201,7 +201,7 @@ pub(crate) fn write_epub_chapter(
         }
         let end = after_open.find(|c: char| c == '>' || c.is_ascii_whitespace() || c == '/');
         let Some(end) = end else { break };
-        match &after_open[..end] {
+        weavon_ast::match_name! { &after_open[..end],
             "math" => chapter.has_math = true,
             "svg" => chapter.has_svg = true,
             "script" => chapter.has_script = true,

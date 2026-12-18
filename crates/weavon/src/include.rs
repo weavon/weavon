@@ -216,7 +216,7 @@ impl Directive {
         };
         for (key, value) in pairs {
             let value = Some(value.to_owned());
-            match key {
+            weavon_ast::match_name! { key,
                 "lines" => directive.lines = value,
                 "start" => directive.start = value,
                 "end" => directive.end = value,
@@ -468,7 +468,7 @@ fn format_for_path(path: &str) -> &'static str {
         .rsplit_once('.')
         .map(|(_, ext)| ext.to_ascii_lowercase())
         .unwrap_or_default();
-    match extension.as_str() {
+    weavon_ast::match_name! { extension.as_str(),
         "html" | "htm" => "html",
         "tex" | "latex" => "latex",
         "rst" => "rst",

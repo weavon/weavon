@@ -310,7 +310,8 @@ impl Reference {
                     .placeholders()
                     .iter()
                     .filter(|(kind, slot)| {
-                        *slot != 0 && matches!(*kind, "" | "obj" | "body" | "pic" | "tbl")
+                        *slot != 0
+                            && weavon_ast::is_name!(*kind, "" | "obj" | "body" | "pic" | "tbl")
                     })
                     .map(|(_, slot)| *slot)
                     .collect(),
@@ -491,7 +492,7 @@ fn unreached_entries(
             || !is_safe_media_path(&name)
             || name.starts_with("ppt/slides/")
             || name.starts_with("ppt/notesSlides/")
-            || matches!(
+            || weavon_ast::is_name!(
                 name.as_str(),
                 "[Content_Types].xml" | "_rels/.rels" | "docProps/custom.xml"
             )

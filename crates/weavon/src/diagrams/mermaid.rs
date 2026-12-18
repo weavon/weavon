@@ -53,7 +53,7 @@ pub(crate) fn parse_flowchart(
         }
         if first == "classDef" || first == "class" || first == "style" || first == "linkStyle" {
             let rest = statement.get(first.len()..).unwrap_or("");
-            match first {
+            weavon_ast::match_name! { first,
                 "classDef" => graph.styles.class_def(rest),
                 "class" => graph.styles.assign_class(rest),
                 "style" => graph.styles.direct(rest),
@@ -276,7 +276,7 @@ fn unescape_entities(text: &str) -> String {
             .unwrap_or_default();
         let decoded = window.iter().position(|&b| b == b';').and_then(|end| {
             let name = after.get(..end)?;
-            let c = match name {
+            let c = weavon_ast::match_name! { name,
                 "quot" => Some('"'),
                 "amp" => Some('&'),
                 "lt" => Some('<'),
@@ -327,7 +327,8 @@ fn parse_link(cursor: &mut Cursor) -> crate::StrResult<Option<Link>> {
     let mut text_label = None;
     let mut body = first.to_owned();
     // `-- text -->`, `== text ==>` and `-. text .->`.
-    let opens_text = matches!(first, "--" | "==" | "-.") && cursor.rest().starts_with(' ');
+    let opens_text =
+        weavon_ast::is_name!(first, "--" | "==" | "-.") && cursor.rest().starts_with(' ');
     let mut head = None;
     if opens_text && !cursor.rest().trim_start().starts_with(['>', '|']) {
         let closers: &[&str] = match first {

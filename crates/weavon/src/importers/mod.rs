@@ -437,7 +437,7 @@ pub(crate) fn merge_page_into(combined: &mut Pandoc, part: Pandoc, is_first: boo
 /// Returns `true` for HTML/XHTML void element names (already lowercase).
 #[cfg(feature = "format-html")]
 pub(crate) fn is_html_void(lower: &str) -> bool {
-    matches!(
+    weavon_ast::is_name!(
         lower,
         "area"
             | "base"

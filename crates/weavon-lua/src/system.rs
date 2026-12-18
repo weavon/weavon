@@ -639,7 +639,7 @@ fn xdg(cx: &Cx, os: &Os, call: &Call) -> Peek<Vec<Value>> {
             .flat_map(char::to_lowercase)
             .collect();
         let key = wanted.strip_prefix("xdg").unwrap_or(&wanted).to_string();
-        match key.as_str() {
+        weavon_ast::match_name! { key.as_str(),
             "config" | "data" | "cache" | "state" | "datadirs" | "configdirs" => Ok(key),
             _ => Err(PeekError::failure(format!(
                 "Expected 'cache', 'config', 'data', or 'state', got: {}",
@@ -691,7 +691,7 @@ fn xdg(cx: &Cx, os: &Os, call: &Call) -> Peek<Vec<Value>> {
             _ => defaults.iter().map(|d| d.to_string()).collect::<Vec<_>>(),
         }
     };
-    let result = match key.as_str() {
+    let result = weavon_ast::match_name! { key.as_str(),
         "config" => single("XDG_CONFIG_HOME", ".config", &mut variable),
         "data" => single("XDG_DATA_HOME", ".local/share", &mut variable),
         "cache" => single("XDG_CACHE_HOME", ".cache", &mut variable),
@@ -702,11 +702,11 @@ fn xdg(cx: &Cx, os: &Os, call: &Call) -> Peek<Vec<Value>> {
                 &mut variable,
             );
             return Ok(vec![push::list(lua, &dirs, |lua, d| push::text(lua, d))?]);
-        }
+        },
         "configdirs" => {
             let dirs = list("XDG_CONFIG_DIRS", &["/etc/xdg"], &mut variable);
             return Ok(vec![push::list(lua, &dirs, |lua, d| push::text(lua, d))?]);
-        }
+        },
         _ => single("XDG_STATE_HOME", ".local/state", &mut variable),
     };
     Ok(vec![push::text(lua, &result)?])

@@ -42,13 +42,15 @@ pub(crate) enum Direction {
 impl Direction {
     /// Reads `TD`, `TB`, `BT`, `LR` or `RL` (any case).
     pub(crate) fn parse(text: &str) -> Option<Direction> {
-        Some(match text.to_ascii_uppercase().as_str() {
-            "TD" | "TB" => Direction::TopBottom,
-            "BT" => Direction::BottomTop,
-            "LR" => Direction::LeftRight,
-            "RL" => Direction::RightLeft,
-            _ => return None,
-        })
+        Some(
+            weavon_ast::match_name! { text.to_ascii_uppercase().as_str(),
+                "TD" | "TB" => Direction::TopBottom,
+                "BT" => Direction::BottomTop,
+                "LR" => Direction::LeftRight,
+                "RL" => Direction::RightLeft,
+                _ => return None,
+            },
+        )
     }
 
     fn horizontal(self) -> bool {

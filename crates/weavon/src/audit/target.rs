@@ -690,7 +690,7 @@ fn missing_media(
 }
 
 fn is_standard_metadata_key(key: &str) -> bool {
-    matches!(
+    weavon_ast::is_name!(
         key,
         "title"
             | "subtitle"
@@ -718,7 +718,7 @@ fn is_standard_metadata_key(key: &str) -> bool {
 /// Returns `true` for a metadata field that the embedded PDF engine reads
 /// as a setting.
 fn is_embedded_pdf_metadata_key(key: &str) -> bool {
-    matches!(
+    weavon_ast::is_name!(
         key,
         "pdf-align"
             | "pdf-bates"

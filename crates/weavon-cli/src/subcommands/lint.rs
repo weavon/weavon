@@ -71,14 +71,14 @@ impl Lint {
         let mut inputs = Vec::new();
         while let Some(arg) = args.next_arg() {
             match arg {
-                Arg::Option(name, value) => match name.as_str() {
+                Arg::Option(name, value) => weavon::ast::match_name! { name.as_str(),
                     "-f" | "--from" => from = Some(args.value(&name, value)?),
                     "--config" => config_path = Some(args.value(&name, value)?),
                     "--bibliography" => bibliographies.push(args.value(&name, value)?),
                     "--no-config" => {
                         args.flag(&name, value)?;
                         no_config = true;
-                    }
+                    },
                     "--diagnostics" => {
                         let value = args.value(&name, value)?;
                         format = DiagnosticFormat::parse(&value).ok_or_else(|| {
@@ -86,7 +86,7 @@ impl Lint {
                                 "weavon lint: unknown --diagnostics value '{value}'. The values are human, json and sarif."
                             ))
                         })?;
-                    }
+                    },
                     "--disable" => {
                         let rules = args.value(&name, value)?;
                         for rule in rules
@@ -102,11 +102,11 @@ impl Lint {
                             }
                             disabled.insert(code);
                         }
-                    }
+                    },
                     "--no-check-files" => {
                         args.flag(&name, value)?;
                         check_files = false;
-                    }
+                    },
                     "--fail-on" => fail_on = FailOn::parse("lint", &args.value(&name, value)?)?,
                     _ => return Err(args.unknown(&name)),
                 },

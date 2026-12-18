@@ -342,7 +342,7 @@ fn build(frame: Frame, extensions: Extensions) -> Result<Parts> {
 }
 
 fn entity(text: &str) -> Option<String> {
-    match text {
+    weavon_ast::match_name! { text,
         "sol" => return Some("/".into()),
         "verbar" => return Some("|".into()),
         "lchevron" => return Some("«".into()),

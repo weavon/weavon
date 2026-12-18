@@ -949,7 +949,7 @@ fn emit_wrapped_moving_spaces(
 }
 
 fn is_default_char_style(name: &str) -> bool {
-    matches!(
+    weavon_ast::is_name!(
         name.to_ascii_lowercase().as_str(),
         "default paragraph font" | "hyperlink" | "footnote reference" | "endnote reference"
     )

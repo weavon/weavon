@@ -353,7 +353,7 @@ pub fn nodes(doc: &Pandoc) -> Vec<TreeNode<'_>> {
 }
 
 fn meta_role(name: &str) -> Role {
-    match name {
+    weavon_ast::match_name! { name,
         "title" => Role::Title,
         "subtitle" => Role::Subtitle,
         "author" => Role::Author,

@@ -50,14 +50,14 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         (None, None, Format::default(), 0, false);
     while let Some(arg) = args.next_arg() {
         match arg {
-            Arg::Option(name, value) => match name.as_str() {
+            Arg::Option(name, value) => weavon::ast::match_name! { name.as_str(),
                 "-f" | "--from" => from = Some(args.value(&name, value)?),
                 "--format" => format = Format::parse(&args.value(&name, value)?)?,
                 "--port" => port = args.number(&name, value)?,
                 "--open" => {
                     args.flag(&name, value)?;
                     open = true;
-                }
+                },
                 _ => return Err(args.unknown(&name)),
             },
             Arg::Positional(path) if input.is_none() => input = Some(path),
@@ -690,7 +690,7 @@ fn hex_nibble(b: u8) -> Option<u8> {
 #[cfg(feature = "server")]
 fn asset_mime(path: &std::path::Path) -> Option<&'static str> {
     let ext = path.extension()?.to_str()?.to_ascii_lowercase();
-    match ext.as_str() {
+    weavon::ast::match_name! { ext.as_str(),
         "png" => Some("image/png"),
         "jpg" | "jpeg" => Some("image/jpeg"),
         "gif" => Some("image/gif"),

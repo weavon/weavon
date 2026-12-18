@@ -363,7 +363,7 @@ impl LuaGuard {
             return true;
         };
         let (folder, name) = style.parent(&opened);
-        let in_folder = match name {
+        let in_folder = weavon::ast::match_name! { name,
             "" | "." | ".." => None,
             _ => host
                 .canonical_path(folder)

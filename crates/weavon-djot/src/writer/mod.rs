@@ -312,7 +312,7 @@ impl<'a> Render<'a> {
                     && !attr
                         .classes
                         .iter()
-                        .any(|c| matches!(c.as_str(), "cell" | "column" | "columns"))
+                        .any(|c| weavon_ast::is_name!(c.as_str(), "cell" | "column" | "columns"))
                     && let Some((Block::Header(b), rest)) = children.split_first()
                     && !rest.iter().any(|block| has_heading_at_most(block, b.0))
                 {
@@ -841,7 +841,7 @@ fn code_inline(text: &str) -> Doc {
 }
 
 fn delimiter_slot(delim: &str) -> usize {
-    match delim {
+    weavon_ast::match_name! { delim,
         "_" => 0,
         "*" => 1,
         "^" => 2,

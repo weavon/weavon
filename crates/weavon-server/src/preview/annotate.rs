@@ -377,7 +377,7 @@ fn inject_source_attributes(html: &str, queues: &mut AnnotationQueues) -> String
                 .find(|c: char| c.is_ascii_whitespace() || c == '/')
                 .unwrap_or(closing.len());
             let name = closing[..name_end].to_ascii_lowercase();
-            match name.as_str() {
+            weavon_ast::match_name! { name.as_str(),
                 "pre" => skip_pre = skip_pre.saturating_sub(1),
                 "svg" => skip_svg = skip_svg.saturating_sub(1),
                 "script" => skip_script = skip_script.saturating_sub(1),

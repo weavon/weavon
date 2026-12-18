@@ -227,7 +227,7 @@ fn add_field(
     value: &Json,
     max_depth: usize,
 ) -> Result<(), ReadError> {
-    match variable.folded.as_str() {
+    weavon_ast::match_name! { variable.folded.as_str(),
         "id" => reference.id = read_string(value)?,
         "type" => reference.kind = read_string(value)?,
         "journalabbreviation" | "shorttitle" => {
@@ -237,7 +237,7 @@ fn add_field(
                 value,
                 max_depth,
             )?;
-        }
+        },
         "note" => {
             let text = json::text(value)?;
             let all = NoteRange {
@@ -247,7 +247,7 @@ fn add_field(
                 no_brace: false,
             };
             add_note(reference, text, all, max_depth)?;
-        }
+        },
         _ => {
             let parsed = match variable.kind() {
                 VariableType::String => Some(Val::Text(read_string(value)?)),

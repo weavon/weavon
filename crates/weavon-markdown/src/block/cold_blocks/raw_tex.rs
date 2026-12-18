@@ -305,7 +305,7 @@ fn arguments_after(line: &str) -> Arguments {
     let definer_start = definer.trim_end_matches(char::is_alphabetic);
     let definer_name = definer.get(definer_start.len()..).unwrap_or("");
     if definer_start.ends_with('\\')
-        && !matches!(definer_name, "def" | "gdef" | "edef" | "xdef" | "let")
+        && !weavon_ast::is_name!(definer_name, "def" | "gdef" | "edef" | "xdef" | "let")
         && DEFINITIONS.iter().any(|d| d.get(1..) == Some(definer_name))
     {
         Arguments::AfterLineBreak

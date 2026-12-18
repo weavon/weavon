@@ -109,7 +109,7 @@ impl Eqn {
                 let (open, close) = if style.upright_bold {
                     ("roman {bold ", "}")
                 } else {
-                    match style.other {
+                    weavon_ast::match_name! { style.other,
                         "bold" => ("bold ", ""),
                         "italic" => ("italic ", ""),
                         "bold-italic" => ("bold italic ", ""),
@@ -139,7 +139,10 @@ impl Eqn {
             Exp::Group(..) => value,
             Exp::Styled(style, items)
                 if !style.upright_bold
-                    && !matches!(style.other, "normal" | "bold" | "italic" | "bold-italic")
+                    && !weavon_ast::is_name!(
+                        style.other,
+                        "normal" | "bold" | "italic" | "bold-italic"
+                    )
                     && empty_or_one_atom(items) =>
             {
                 value

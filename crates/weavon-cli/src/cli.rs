@@ -540,7 +540,7 @@ fn variable_json(arg: &str) -> CliResult<(String, VarValue)> {
 }
 
 fn wrap_option(arg: &str) -> CliResult<WrapOption> {
-    Ok(match arg {
+    Ok(weavon::ast::match_name! { arg,
         "auto" => WrapOption::WrapAuto,
         "none" => WrapOption::WrapNone,
         "preserve" => WrapOption::WrapPreserve,
@@ -565,7 +565,7 @@ fn apply_number_offset(s: &mut Settings, arg: &str) -> CliResult<()> {
 }
 
 fn top_level_division(arg: &str) -> CliResult<TopLevelDivision> {
-    Ok(match arg {
+    Ok(weavon::ast::match_name! { arg,
         "section" => TopLevelDivision::TopLevelSection,
         "chapter" => TopLevelDivision::TopLevelChapter,
         "part" => TopLevelDivision::TopLevelPart,
@@ -579,16 +579,18 @@ fn top_level_division(arg: &str) -> CliResult<TopLevelDivision> {
 }
 
 fn eol(arg: &str) -> CliResult<Eol> {
-    Ok(match arg.to_ascii_lowercase().as_str() {
-        "crlf" => Eol::Crlf,
-        "lf" => Eol::Lf,
-        "native" => Eol::Native,
-        _ => {
-            return Err(option_error(
-                "Argument of --eol must be crlf, lf, or native",
-            ));
-        }
-    })
+    Ok(
+        weavon::ast::match_name! { arg.to_ascii_lowercase().as_str(),
+            "crlf" => Eol::Crlf,
+            "lf" => Eol::Lf,
+            "native" => Eol::Native,
+            _ => {
+                return Err(option_error(
+                    "Argument of --eol must be crlf, lf, or native",
+                ));
+            }
+        },
+    )
 }
 
 fn pdf_engine(arg: &str, native: bool) -> CliResult<String> {
@@ -655,7 +657,7 @@ fn shift_heading_level_by(arg: &str) -> CliResult<i64> {
 }
 
 fn track_changes(arg: &str) -> CliResult<TrackChanges> {
-    Ok(match arg {
+    Ok(weavon::ast::match_name! { arg,
         "accept" => TrackChanges::AcceptChanges,
         "reject" => TrackChanges::RejectChanges,
         "all" => TrackChanges::AllChanges,
@@ -668,7 +670,7 @@ fn track_changes(arg: &str) -> CliResult<TrackChanges> {
 }
 
 fn reference_location(arg: &str) -> CliResult<ReferenceLocation> {
-    Ok(match arg {
+    Ok(weavon::ast::match_name! { arg,
         "block" => ReferenceLocation::EndOfBlock,
         "section" => ReferenceLocation::EndOfSection,
         "document" => ReferenceLocation::EndOfDocument,
@@ -713,7 +715,7 @@ fn slide_level(arg: &str) -> CliResult<i64> {
 }
 
 fn email_obfuscation(arg: &str) -> CliResult<ObfuscationMethod> {
-    Ok(match arg {
+    Ok(weavon::ast::match_name! { arg,
         "references" => ObfuscationMethod::ReferenceObfuscation,
         "javascript" => ObfuscationMethod::JavascriptObfuscation,
         "none" => ObfuscationMethod::NoObfuscation,
@@ -732,7 +734,7 @@ fn apply_title_prefix(s: &mut Settings, arg: &str) {
 }
 
 fn ipynb_output(arg: &str) -> CliResult<IpynbOutput> {
-    Ok(match arg {
+    Ok(weavon::ast::match_name! { arg,
         "all" => IpynbOutput::All,
         "none" => IpynbOutput::None,
         "best" => IpynbOutput::Best,
@@ -753,7 +755,7 @@ fn apply_citation_abbreviations(s: &mut Settings, arg: &str) {
 }
 
 fn completion_shell(arg: &str) -> CliResult<Shell> {
-    Ok(match arg {
+    Ok(weavon::ast::match_name! { arg,
         "bash" => Shell::Bash,
         "zsh" => Shell::Zsh,
         "fish" => Shell::Fish,

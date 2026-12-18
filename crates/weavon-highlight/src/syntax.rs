@@ -10,7 +10,7 @@ use crate::token::TokenType;
 use crate::xml::Element;
 
 fn v_bool(default: bool, value: &str) -> bool {
-    match value {
+    weavon_ast::match_name! { value,
         "true" | "yes" | "1" => true,
         "false" | "no" | "0" => false,
         _ => default,
@@ -326,7 +326,7 @@ fn read_char(t: &str) -> char {
 
 fn read_haskell_char_escape(t: &str) -> Option<char> {
     let rest = t.strip_prefix('\\')?;
-    let simple = match rest {
+    let simple = weavon_ast::match_name! { rest,
         "\\" => Some('\\'),
         "'" => Some('\''),
         "\"" => Some('"'),

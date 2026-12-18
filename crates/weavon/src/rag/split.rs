@@ -63,7 +63,7 @@ fn split_chars_with_atomic(text: &str, max_tokens: usize, atomic_max_tokens: usi
                 counter = next_counter;
             }
             current.push_str(cluster);
-            if matches!(cluster, "。" | "！" | "？" | "；")
+            if weavon_ast::is_name!(cluster, "。" | "！" | "？" | "；")
                 && counter.tokens().saturating_mul(3) >= max_tokens.saturating_mul(2)
             {
                 parts.push(std::mem::take(&mut current));

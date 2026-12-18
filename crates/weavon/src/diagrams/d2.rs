@@ -176,10 +176,10 @@ pub(crate) fn parse_d2(source: &str, limits: Limits) -> crate::StrResult<Graph> 
             && is_property(last)
             && let Some(owner) = path.rsplit_once('.').map(|(owner, _)| owner.to_owned())
         {
-            match last {
+            weavon_ast::match_name! { last,
                 "shape" => {
                     parser.set_shape(&owner, value.map(unquote).unwrap_or_default().as_str())
-                }
+                },
                 "label" => parser.set_label(&owner, value.map(unquote).unwrap_or_default()),
                 "width" => parser.set_size(
                     &owner,
@@ -490,7 +490,7 @@ fn last_segment(path: &str) -> &str {
 
 /// Keys that set properties, not children.
 fn is_property(key: &str) -> bool {
-    matches!(
+    weavon_ast::is_name!(
         key,
         "shape"
             | "label"
@@ -511,7 +511,7 @@ fn is_property(key: &str) -> bool {
 }
 
 fn shape(name: &str) -> Shape {
-    match name {
+    weavon_ast::match_name! { name,
         "circle" => Shape::Circle,
         "oval" => Shape::Ellipse,
         "diamond" => Shape::Diamond,

@@ -381,7 +381,7 @@ impl Parser<'_> {
                     || line.starts_with(' ') && !line.starts_with(" <!--"))
                     || scan.tables.contains_key(&first)
                     || scan.tags.get(&first).is_some_and(|tag| {
-                        matches!(
+                        weavon_ast::is_name!(
                             tag.name.to_ascii_lowercase().as_str(),
                             "blockquote"
                                 | "div"
@@ -399,10 +399,9 @@ impl Parser<'_> {
             Wiki::Doku => {
                 quote_marker(line).is_some()
                     || line.starts_with("  ")
-                    || scan
-                        .tags
-                        .get(&first)
-                        .is_some_and(|tag| matches!(tag.name, "code" | "file" | "HTML" | "PHP"))
+                    || scan.tags.get(&first).is_some_and(|tag| {
+                        weavon_ast::is_name!(tag.name, "code" | "file" | "HTML" | "PHP")
+                    })
             }
             Wiki::Jira => {
                 line.starts_with("bq.")
@@ -608,7 +607,7 @@ impl Parser<'_> {
         {
             let body = weavon_core::shared::str_range(scan.text, r.body, r.close);
             let block = if self.wiki == Wiki::Media {
-                match name.as_str() {
+                weavon_ast::match_name! { name.as_str(),
                     "pre" | "source" | "syntaxhighlight" | "haskell" => {
                         let tags = attrs(tag.attrs);
                         let mut attr = Attr::default();
@@ -632,13 +631,13 @@ impl Parser<'_> {
                             attr,
                             weavon_core::shared::text_from(body.trim_matches('\n')),
                         )
-                    }
+                    },
                     "blockquote" => {
                         Block::BlockQuote(self.block_range(scan, r.body, r.close, depth + 1)?)
-                    }
+                    },
                     "ol" | "ul" => {
                         self.html_list(scan, r.body, r.close, depth + 1, &name, tag.attrs)?
-                    }
+                    },
                     _ => return Ok(None),
                 }
             } else {

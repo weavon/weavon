@@ -211,10 +211,12 @@ impl<'a> Tree<'a> {
     /// for example a `<p>` before a `<div>`, or an `<li>` before an `<li>`.
     fn close_implied(&mut self, name: &str, stack: &mut Vec<usize>, index: usize) {
         let (targets, through): (&[&str], fn(&str) -> bool) = match name {
-            "li" => (&["li"], |open| !matches!(open, "ul" | "ol" | "menu")),
+            "li" => (&["li"], |open| {
+                !weavon_ast::is_name!(open, "ul" | "ol" | "menu")
+            }),
             "dt" | "dd" => (&["dt", "dd"], |open| open != "dl"),
             "tr" => (&["tr", "td", "th"], |open| {
-                !matches!(open, "table" | "thead" | "tbody" | "tfoot")
+                !weavon_ast::is_name!(open, "table" | "thead" | "tbody" | "tfoot")
             }),
             "td" | "th" => (&["td", "th"], |open| !matches!(open, "tr" | "table")),
             "option" => (&["option"], |open| open != "select"),
@@ -490,7 +492,7 @@ enum Level {
 }
 
 fn is_boilerplate(name: &str, attributes: &[BorrowedAttr<'_>], level: Level) -> bool {
-    if matches!(
+    if weavon_ast::is_name!(
         name,
         "head"
             | "title"
@@ -514,15 +516,17 @@ fn is_boilerplate(name: &str, attributes: &[BorrowedAttr<'_>], level: Level) -> 
     if level == Level::Lenient {
         return false;
     }
-    if matches!(name, "nav" | "footer" | "aside" | "form") {
+    if weavon_ast::is_name!(name, "nav" | "footer" | "aside" | "form") {
         return true;
     }
-    if matches!(name, "html" | "body" | "main" | "article") || has_positive_name(attributes) {
+    if weavon_ast::is_name!(name, "html" | "body" | "main" | "article")
+        || has_positive_name(attributes)
+    {
         return false;
     }
     let role = attribute(attributes, "role").unwrap_or_default();
     let negative_role = role.split_whitespace().any(|role| {
-        matches!(
+        weavon_ast::is_name!(
             role.to_ascii_lowercase().as_str(),
             "navigation" | "banner" | "contentinfo" | "complementary" | "search" | "dialog"
         )
@@ -614,15 +618,15 @@ fn is_candidate(name: &str, attributes: &[BorrowedAttr<'_>]) -> bool {
 }
 
 fn is_container(name: &str) -> bool {
-    matches!(name, "main" | "article" | "section" | "div" | "td" | "body")
+    weavon_ast::is_name!(name, "main" | "article" | "section" | "div" | "td" | "body")
 }
 
 fn is_paragraph(name: &str) -> bool {
-    matches!(name, "p" | "pre" | "table" | "li" | "blockquote")
+    weavon_ast::is_name!(name, "p" | "pre" | "table" | "li" | "blockquote")
 }
 
 fn is_inline(name: &str) -> bool {
-    matches!(
+    weavon_ast::is_name!(
         name,
         "a" | "abbr"
             | "b"
@@ -660,7 +664,7 @@ fn is_inline(name: &str) -> bool {
 }
 
 fn is_void(name: &str) -> bool {
-    matches!(
+    weavon_ast::is_name!(
         name,
         "area"
             | "base"
@@ -680,7 +684,7 @@ fn is_void(name: &str) -> bool {
 }
 
 fn closes_paragraph(name: &str) -> bool {
-    matches!(
+    weavon_ast::is_name!(
         name,
         "address"
             | "article"

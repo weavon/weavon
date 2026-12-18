@@ -687,7 +687,7 @@ fn space_count(el: &XmlElement) -> usize {
 }
 
 fn ext_for_mime(mime: &str) -> &'static str {
-    match mime {
+    weavon_ast::match_name! { mime,
         "image/jpeg" | "image/jpg" => "jpg",
         "image/png" => "png",
         "image/gif" => "gif",

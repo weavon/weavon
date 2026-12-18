@@ -147,7 +147,7 @@ impl NativeAnchor {
         let relative = !document.contains('\\')
             && document
                 .split('/')
-                .all(|segment| !matches!(segment, "" | "." | ".."));
+                .all(|segment| !weavon_ast::is_name!(segment, "" | "." | ".."));
         if !relative {
             return Err(AnchorError::DocumentPath { document });
         }

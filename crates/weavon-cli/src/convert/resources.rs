@@ -477,7 +477,7 @@ fn rewrite_media_urls(
 }
 
 fn extension_for_mime(mime: &str) -> Option<&'static str> {
-    match mime {
+    weavon::ast::match_name! { mime,
         "image/png" => Some("png"),
         "image/jpeg" => Some("jpg"),
         "image/gif" => Some("gif"),

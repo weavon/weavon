@@ -272,7 +272,7 @@ fn text_tokens(text: &str) -> Vec<Tok> {
 
 /// The TeX of a character that `\left`, `\middle` and `\right` take.
 fn fence(text: &str) -> Option<&'static str> {
-    Some(match text {
+    Some(weavon_ast::match_name! { text,
         "(" => "(",
         ")" => ")",
         "[" => "\\lbrack",
@@ -315,8 +315,8 @@ fn delimiter(open: &str, close: &str, sep: &str, parts: &[Vec<Exp>], out: &mut V
         return;
     }
     let small = parts.len() <= 1
-        && matches!(open.as_str(), "(" | "[" | "|")
-        && matches!(close.as_str(), ")" | "]" | "|")
+        && weavon_ast::is_name!(open.as_str(), "(" | "[" | "|")
+        && weavon_ast::is_name!(close.as_str(), ")" | "]" | "|")
         && parts.iter().flatten().all(is_small);
     if small {
         out.push(if open == "[" {
@@ -410,7 +410,7 @@ fn left_right(open: &str, close: &str, sep: &str, parts: &[Vec<Exp>], out: &mut 
 
 /// The accent command for a character above one item and above more items.
 fn accent(mark: &str) -> Option<(&'static str, &'static str)> {
-    Some(match mark {
+    Some(weavon_ast::match_name! { mark,
         "^" => ("\\hat", "\\hat"),
         "ˆ" | "\u{302}" => ("\\hat", "\\widehat"),
         "˜" | "\u{303}" => ("\\tilde", "\\widetilde"),

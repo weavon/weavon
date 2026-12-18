@@ -309,11 +309,11 @@ impl<'a> Parser<'a> {
         let (command, tail) = weavon_core::shared::str_from(line, 1)
             .split_once(HORIZONTAL_SPACE)
             .unwrap_or((weavon_core::shared::str_from(line, 1), ""));
-        match command {
+        weavon_ast::match_name! { command,
             "pod" | "encoding" | "cut" => {
                 self.active = command != "cut";
                 self.paragraph();
-            }
+            },
             "head1" | "head2" | "head3" | "head4" | "head5" | "head6" => {
                 let level = i64::from(command.as_bytes().get(4).copied().unwrap_or(0) - b'0');
                 let tail = tail.trim_start_matches(HORIZONTAL_SPACE);
@@ -350,11 +350,11 @@ impl<'a> Parser<'a> {
                     }
                 }
                 self.block(Block::header(level, attr, parts));
-            }
+            },
             "over" => {
                 self.end_command_line()?;
                 self.enter(Region::List)?;
-            }
+            },
             "item" => self.item(line, tail)?,
             "back" => {
                 if !matches!(
@@ -365,7 +365,7 @@ impl<'a> Parser<'a> {
                 }
                 self.end_command_line()?;
                 self.leave();
-            }
+            },
             "begin" => self.begin(line, tail)?,
             "for" => self.for_block(line, tail)?,
             "end" => {
@@ -380,7 +380,7 @@ impl<'a> Parser<'a> {
                 } else {
                     return Err(self.diagnostic(self.pos, 4, "\"end\"", Some("Pod paragraph")));
                 }
-            }
+            },
             _ => return Err(self.unknown_command(command)),
         }
         Ok(())

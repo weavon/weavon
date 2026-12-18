@@ -129,7 +129,7 @@ impl State<'_> {
                 if !content.is_empty() {
                     content.push('\n');
                 }
-                if matches!(attributes.style(), "latexmath" | "asciimath" | "stem") {
+                if weavon_ast::is_name!(attributes.style(), "latexmath" | "asciimath" | "stem") {
                     vec![Block::Para(vec![Inline::Math(
                         MathType::DisplayMath,
                         content.into(),
@@ -253,7 +253,7 @@ impl State<'_> {
             return Ok(());
         }
         if let Some((marker, language)) = code_fence(text)
-            && !matches!(attributes.style(), "source" | "literal" | "listing")
+            && !weavon_ast::is_name!(attributes.style(), "source" | "literal" | "listing")
         {
             let (_, lines) = take_fence(lines, i, marker);
             let mut attr = Attr::default();
@@ -328,7 +328,7 @@ impl State<'_> {
             return Ok(());
         }
         if text.starts_with([' ', '\t']) && !text.trim().is_empty()
-            || matches!(attributes.style(), "source" | "literal" | "listing")
+            || weavon_ast::is_name!(attributes.style(), "source" | "literal" | "listing")
         {
             return self.literal_paragraph(lines, i, path, depth, attributes, output);
         }
@@ -664,7 +664,8 @@ impl State<'_> {
     ) -> Block {
         let mut attr = attributes.attr.clone();
         if let Some(style) = attributes.position.first().filter(|value| {
-            !value.is_empty() && !matches!(value.as_str(), "source" | "listing" | "literal")
+            !value.is_empty()
+                && !weavon_ast::is_name!(value.as_str(), "source" | "listing" | "literal")
         }) {
             attr.classes
                 .insert(0, weavon_core::shared::text_from(style.as_str()));
@@ -815,7 +816,7 @@ fn take_fence<'a, 'b>(lines: &'a [&'b str], i: &mut usize, fence: &str) -> (usiz
 
 fn horizontal(line: &str) -> bool {
     (line.len() >= 3 && line.bytes().all(|ch| ch == b'\''))
-        || matches!(line, "---" | "***" | "- - -" | "* * *" | "_ _ _")
+        || weavon_ast::is_name!(line, "---" | "***" | "- - -" | "* * *" | "_ _ _")
 }
 
 /// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> continues the text
@@ -841,7 +842,7 @@ fn interrupt(line: &str, sections: bool, mode: CompatMode) -> bool {
 }
 
 fn admonition(style: &str) -> Option<&'static str> {
-    Some(match style {
+    Some(weavon_ast::match_name! { style,
         "NOTE" => "Note",
         "TIP" => "Tip",
         "IMPORTANT" => "Important",

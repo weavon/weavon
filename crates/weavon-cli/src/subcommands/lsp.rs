@@ -19,12 +19,12 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     let (mut preview, mut port, mut format) = (false, 0, super::preview::Format::default());
     while let Some(arg) = args.next_arg() {
         match arg {
-            Arg::Option(name, value) => match name.as_str() {
+            Arg::Option(name, value) => weavon::ast::match_name! { name.as_str(),
                 "--stdio" => args.flag(&name, value)?,
                 "--preview" => {
                     args.flag(&name, value)?;
                     preview = true;
-                }
+                },
                 "--port" => port = args.number(&name, value)?,
                 "--format" => format = super::preview::Format::parse(&args.value(&name, value)?)?,
                 _ => return Err(args.unknown(&name)),

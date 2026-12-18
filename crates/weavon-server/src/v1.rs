@@ -873,7 +873,7 @@ fn chunk(request: &Request, query: &str, scope: &Scope) -> Outcome {
 fn lint(request: &Request, query: &str, scope: &Scope) -> Outcome {
     let query = Query::parse(query, &["from", "format"])?;
     let format = query.get("format").unwrap_or("sarif");
-    if !matches!(format, "sarif" | "json" | "human" | "text") {
+    if !weavon_ast::is_name!(format, "sarif" | "json" | "human" | "text") {
         return Err(Failure::bad(
             "The query parameter 'format' must be sarif, json, human or text.",
         ));
@@ -890,7 +890,7 @@ fn lint(request: &Request, query: &str, scope: &Scope) -> Outcome {
         .check_deadline()
         .map_err(|error| Failure::from_error(error, scope))?;
     let sources = context.source_map();
-    let (content_type, text) = match format {
+    let (content_type, text) = weavon_ast::match_name! { format,
         "json" => (JSON, render_json(&findings, sources)),
         "human" | "text" => (PLAIN, render_human(&findings, sources, false)),
         _ => (

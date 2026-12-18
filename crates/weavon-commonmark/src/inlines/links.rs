@@ -38,7 +38,7 @@ impl<'a, 'e> Parser<'a, 'e> {
                     end = Some(self.link_path(p));
                     prefix = "http://";
                 }
-            } else if matches!(word, "http" | "https" | "ftp")
+            } else if weavon_ast::is_name!(word, "http" | "https" | "ftp")
                 && self.s.get(word_end..word_end + 3) == Some(b"://")
                 && let Some(p) = self.valid_domain(word_end + 3)
             {

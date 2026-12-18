@@ -223,7 +223,7 @@ pub(super) fn load_notes_part(
     let mut count = 0usize;
     for el in ns.w_children(doc.root(), elem_local) {
         if let Some(ty) = ns.w_attr(el, "type")
-            && matches!(
+            && weavon_ast::is_name!(
                 ty,
                 "separator" | "continuationSeparator" | "continuationNotice"
             )

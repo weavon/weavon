@@ -302,28 +302,28 @@ fn extract_json_ld_value(
             let mut headline = None;
             let mut name = None;
             for (key, item) in value.entries() {
-                match key {
+                weavon::ast::match_name! { key,
                     "@graph" => extract_json_ld_value(item, out, depth + 1),
                     "headline" => {
                         if let Some(text) = item.as_str() {
                             set_if_empty(&mut headline, text.to_owned());
                         }
-                    }
+                    },
                     "name" => {
                         if let Some(text) = item.as_str() {
                             set_if_empty(&mut name, text.to_owned());
                         }
-                    }
+                    },
                     "description" => {
                         if let Some(text) = item.as_str() {
                             set_if_empty(&mut out.ld_description, text.to_owned());
                         }
-                    }
+                    },
                     "datePublished" => {
                         if let Some(text) = item.as_str() {
                             set_if_empty(&mut out.ld_date, text.to_owned());
                         }
-                    }
+                    },
                     "author" => extract_json_ld_authors(item, &mut out.ld_authors, 0),
                     _ => {}
                 }
@@ -380,7 +380,7 @@ fn decode_html_entities(input: &str) -> String {
             continue;
         };
         let entity = &after_amp[..semi];
-        let decoded = match entity {
+        let decoded = weavon::ast::match_name! { entity,
             "amp" => Some('&'),
             "lt" => Some('<'),
             "gt" => Some('>'),

@@ -235,14 +235,14 @@ fn parse_target_body(
     for (k_node, v_node) in entries {
         let key = k_node.scalar_text().unwrap_or_default();
         let full_key = format!("targets.{format}.{key}");
-        match key {
-            "format" => {}
+        weavon_ast::match_name! { key,
+            "format" => {},
             "output-file" => cfg.output_file = Some(text(path, &full_key, v_node)?),
             "preset" | "pdf-preset" => cfg.preset = Some(text(path, &full_key, v_node)?),
             "standard" | "pdf-standard" => {
                 let items = texts(path, &full_key, v_node)?;
                 cfg.standard = Some(items.join(","));
-            }
+            },
             "css" => cfg.css = texts(path, &full_key, v_node)?,
             "search" => cfg.search = Some(flag(path, &full_key, v_node)?),
             "template" => cfg.template = Some(text(path, &full_key, v_node)?),
@@ -251,7 +251,7 @@ fn parse_target_body(
             "number-sections" => cfg.number_sections = Some(flag(path, &full_key, v_node)?),
             "syntax-definitions" | "syntax_definitions" | "syntax-definition" => {
                 cfg.syntax_definitions = texts(path, &full_key, v_node)?;
-            }
+            },
             _ => {
                 let mut warning = format!(
                     "{path}: line {}: unknown key `{full_key}`",
@@ -276,7 +276,7 @@ pub(super) fn apply(
     origin: &ConfigOrigin,
     path: &str,
 ) -> Result<()> {
-    match key {
+    weavon_ast::match_name! { key,
         "pdf-preset" => config.pdf_preset = Some(text(path, key, node)?),
         "pdf-standard" => config.pdf_standard = Some(texts(path, key, node)?.join(",")),
         "pdf-fallback" => config.pdf_fallback = Some(pdf_fallback(path, key, node)?),
@@ -295,140 +295,140 @@ fn apply_base(
     origin: &ConfigOrigin,
     path: &str,
 ) -> Result<()> {
-    let name = match key {
+    let name = weavon_ast::match_name! { key,
         "from" | "reader" => {
             config.from = Some(text(path, key, node)?);
             "from"
-        }
+        },
         "to" | "writer" => {
             config.to = Some(text(path, key, node)?);
             "to"
-        }
+        },
         "standalone" => {
             config.standalone = Some(flag(path, key, node)?);
             key
-        }
+        },
         "output-file" => {
             config.output_file = Some(text(path, key, node)?);
             key
-        }
+        },
         "output-dir" => {
             config.output_dir = Some(text(path, key, node)?);
             key
-        }
+        },
         "title" => {
             config.title = Some(text(path, key, node)?);
             key
-        }
+        },
         "author" => {
             config.author = texts(path, key, node)?;
             key
-        }
+        },
         "chapters" => {
             config.chapters = texts(path, key, node)?;
             key
-        }
+        },
         "targets" => {
             config.targets = parse_targets(path, node, &mut config.unknown_key_warnings)?;
             key
-        }
+        },
         "search" => {
             config.search = Some(flag(path, key, node)?);
             key
-        }
+        },
         "citeproc" => {
             config.citeproc = Some(flag(path, key, node)?);
             key
-        }
+        },
         "toc" | "table-of-contents" => {
             config.toc = Some(flag(path, key, node)?);
             "toc"
-        }
+        },
         "number-sections" => {
             config.number_sections = Some(flag(path, key, node)?);
             key
-        }
+        },
         "pdf-engine" => {
             config.pdf_engine = Some(text(path, key, node)?);
             key
-        }
+        },
         "include-in-header" => {
             config.include_in_header = texts(path, key, node)?;
             key
-        }
+        },
         "css" => {
             config.css = texts(path, key, node)?;
             key
-        }
+        },
         "template" => {
             config.template = Some(text(path, key, node)?);
             key
-        }
+        },
         "syntax-definitions" | "syntax_definitions" | "syntax-definition" => {
             config.syntax_definitions = texts(path, key, node)?;
             "syntax-definitions"
-        }
+        },
         "columns" => {
             config.columns = Some(count(path, key, node)?);
             key
-        }
+        },
         "wrap" => {
             config.wrap = Some(text(path, key, node)?);
             key
-        }
+        },
         "clean" => {
             config.clean = Some(flag(path, key, node)?);
             key
-        }
+        },
         "main-content" => {
             config.main_content = Some(flag(path, key, node)?);
             key
-        }
+        },
         "base-url" => {
             config.base_url = Some(text(path, key, node)?);
             key
-        }
+        },
         "diagnostics" => {
             config.diagnostics = Some(text(path, key, node)?);
             key
-        }
+        },
         "filter-api" => {
             config.filter_api = Some(filter_api(path, key, node)?);
             key
-        }
+        },
         "compat" => return Err(compat_error(path, node)),
         "jobs" => {
             config.jobs = Some(count(path, key, node)?);
             key
-        }
+        },
         "keep-going" => {
             config.keep_going = Some(flag(path, key, node)?);
             key
-        }
+        },
         "emit-llms-txt" => {
             config.emit_llms_txt = Some(flag(path, key, node)?);
             key
-        }
+        },
         "optimize-assets" | "optimize_assets" => {
             config.optimize_assets = Some(flag(path, key, node)?);
             "optimize-assets"
-        }
+        },
         "max-image-width" | "max_image_width" => {
             config.max_image_width = Some(max_image_width(path, key, node)?);
             "max-image-width"
-        }
+        },
         "csl" => {
             config.csl = Some(text(path, key, node)?);
             key
-        }
+        },
         "reference-doc" => {
             config.reference_doc = Some(text(path, key, node)?);
             key
-        }
+        },
         "bibliography" => {
             config.bibliography = texts(path, key, node)?;
             key
-        }
+        },
         "filters" => return apply_filters(config, node, origin, path),
         "lua-filters" => return apply_lua_filters(config, key, node, origin, path),
         "metadata" | "variables" => return apply_text_map(config, key, node, origin, path),

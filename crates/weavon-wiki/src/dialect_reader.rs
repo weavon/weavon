@@ -311,7 +311,7 @@ impl Parser {
                 Dialect::Tiki => line.starts_with("{CODE(") || tiki_table_start(line).is_some(),
                 Dialect::TWiki => {
                     let line = line.trim();
-                    matches!(
+                    weavon_ast::is_name!(
                         line,
                         "<noautolink>" | "</noautolink>" | "<blockquote>" | "</blockquote>"
                     ) || line.starts_with("<verbatim")

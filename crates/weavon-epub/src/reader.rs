@@ -314,7 +314,7 @@ fn read_metadata(metadata: Option<&XmlElement>, native: bool) -> Meta {
         if element.name.ns.as_deref() != Some(DC) {
             continue;
         }
-        let name = match element.name.local.as_str() {
+        let name = weavon_ast::match_name! { element.name.local.as_str(),
             "creator" => "author",
             "title" | "language" | "contributor" | "coverage" | "date" | "description"
             | "format" | "identifier" | "publisher" | "relation" | "rights" | "source"

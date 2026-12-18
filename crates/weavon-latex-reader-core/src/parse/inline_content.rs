@@ -570,7 +570,7 @@ impl<'a, 'c> Parser<'a, 'c> {
     }
 
     fn starts_block(&self, name: &str) -> bool {
-        match name {
+        weavon_ast::match_name! { name,
             "begin" => self
                 .environment_name_ahead_cow()
                 .is_none_or(|environment| !(self.cold.is_inline_environment)(&environment)),
@@ -595,7 +595,7 @@ impl<'a, 'c> Parser<'a, 'c> {
 /// True for a declaration such as `\bf` that in Pandoc reads the rest of
 /// the paragraph, also a group word that closes its group.
 pub fn is_declaration(name: &str) -> bool {
-    matches!(
+    weavon_ast::is_name!(
         name,
         "em" | "it"
             | "itshape"

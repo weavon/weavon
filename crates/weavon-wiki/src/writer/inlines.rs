@@ -548,11 +548,11 @@ fn image_pixels(value: &str, dpi: i64) -> Option<String> {
     {
         return None;
     }
-    let factor = match unit.trim_start() {
+    let factor = weavon_ast::match_name! { unit.trim_start(),
         "" | "px" => {
             let integer = integer.trim_start_matches('0');
             return Some(if integer.is_empty() { "0" } else { integer }.into());
-        }
+        },
         "in" | "inch" => 1.0,
         "cm" => 2.54,
         "mm" => 25.4,

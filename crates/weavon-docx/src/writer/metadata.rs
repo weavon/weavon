@@ -339,7 +339,7 @@ pub(super) fn custom(budget: &Budget, meta: &Meta) -> Result<String> {
         .0
         .iter()
         .filter(|(name, _)| {
-            !matches!(
+            !weavon_ast::is_name!(
                 name.as_str(),
                 "title" | "author" | "description" | "lang" | "subject" | "keywords"
             )

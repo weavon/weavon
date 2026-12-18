@@ -14,10 +14,10 @@ struct Environment {
 }
 
 fn environment(name: &str) -> Option<Environment> {
-    let (open, close, aligns) = match name {
+    let (open, close, aligns) = weavon_ast::match_name! { name,
         "matrix" | "smallmatrix" | "gather" | "gathered" | "multline" => {
             (None, None, Aligns::All("center"))
-        }
+        },
         "pmatrix" => (Some("("), Some(")"), Aligns::All("center")),
         "bmatrix" => (Some("["), Some("]"), Aligns::All("center")),
         "Bmatrix" => (Some("{"), Some("}"), Aligns::All("center")),

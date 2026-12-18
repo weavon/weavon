@@ -132,14 +132,14 @@ pub(in super::super) fn is_bundled_core_family(role: Role, family: &str) -> bool
     let key = normalize_font_key(family);
     match role {
         Role::Main | Role::MainBold => {
-            matches!(key.as_str(), "arimo" | "arimoregular" | "arimobold")
+            weavon_ast::is_name!(key.as_str(), "arimo" | "arimoregular" | "arimobold")
         }
         Role::Mono => matches!(key.as_str(), "cousine" | "cousineregular"),
         Role::Fallback
         | Role::FallbackBold
         | Role::StyledFallback
         | Role::StyledFallbackBold
-        | Role::Family => matches!(
+        | Role::Family => weavon_ast::is_name!(
             key.as_str(),
             "arimo" | "arimoregular" | "arimobold" | "cousine" | "cousineregular"
         ),
@@ -263,7 +263,7 @@ pub(in super::super) fn resolve_system_font_family(
             let Some((stem, ext)) = name.rsplit_once('.') else {
                 continue;
             };
-            if !matches!(
+            if !weavon_ast::is_name!(
                 ext.to_ascii_lowercase().as_str(),
                 "ttf" | "otf" | "ttc" | "otc"
             ) {

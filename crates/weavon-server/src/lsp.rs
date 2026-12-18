@@ -564,7 +564,7 @@ impl Lsp<'_> {
         let Some(uri) = str_at(call.params, &["textDocument", "uri"]) else {
             return;
         };
-        match call.method {
+        weavon_ast::match_name! { call.method,
             "textDocument/didOpen" => {
                 let text = str_at(call.params, &["textDocument", "text"]).unwrap_or_default();
                 let language =
@@ -580,7 +580,7 @@ impl Lsp<'_> {
                 let doc = Doc::new(text, from.map(str::to_owned));
                 self.docs.retain(|(u, _)| u != uri);
                 self.docs.push((uri.to_owned(), doc));
-            }
+            },
             "textDocument/didChange" => {
                 // Full sync: the last change holds the whole text.
                 let text = call
@@ -590,8 +590,8 @@ impl Lsp<'_> {
                 if let (Some(doc), Some(text)) = (self.doc_mut(uri), text) {
                     doc.set_text(text);
                 }
-            }
-            "textDocument/didSave" => {}
+            },
+            "textDocument/didSave" => {},
             "textDocument/didClose" => {
                 self.docs.retain(|(u, _)| u != uri);
                 notices.push(rpc::notification(
@@ -599,7 +599,7 @@ impl Lsp<'_> {
                     &format!("{{\"uri\":{},\"diagnostics\":[]}}", json_str(uri)),
                 ));
                 return;
-            }
+            },
             _ => return,
         }
         notices.push(self.diagnose(uri));

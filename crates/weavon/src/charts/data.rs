@@ -100,7 +100,7 @@ fn detect_format(path: &str, explicit: Option<&str>) -> Option<ExternalFormat> {
             .map(|(_, e)| e.to_ascii_lowercase())
             .unwrap_or_default(),
     };
-    match ext.as_str() {
+    weavon_ast::match_name! { ext.as_str(),
         "csv" => Some(ExternalFormat::Csv),
         "tsv" => Some(ExternalFormat::Tsv),
         "xlsx" => Some(ExternalFormat::Xlsx),

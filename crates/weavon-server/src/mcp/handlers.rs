@@ -410,7 +410,7 @@ fn output_with_standalone(output: Output, to: &str, is_standalone: bool) -> Out 
 
 fn math_method(name: &str) -> Result<HtmlMathMethod, ToolError> {
     let url = |default: &str| HtmlMathMethod::default_url(name).unwrap_or(default).into();
-    Ok(match name {
+    Ok(weavon_ast::match_name! { name,
         "mathml" => HtmlMathMethod::MathMl,
         "plain" => HtmlMathMethod::PlainMath,
         "svg" => HtmlMathMethod::MathSvg,

@@ -562,7 +562,7 @@ fn bcp47_script(lang: &str) -> Option<&str> {
 }
 
 fn is_rtl_script(script: &str) -> bool {
-    matches!(
+    weavon::ast::is_name!(
         script.to_ascii_lowercase().as_str(),
         "arab"
             | "aran"
@@ -607,7 +607,7 @@ pub(super) fn is_rtl_language(lang: &str) -> bool {
         return is_rtl_script(script);
     }
     let primary = lang.split(['-', '_']).next().unwrap_or("");
-    matches!(
+    weavon::ast::is_name!(
         primary.to_ascii_lowercase().as_str(),
         "ar" | "he" | "iw" | "fa" | "ur" | "ps" | "yi" | "dv" | "ug" | "syr"
     )

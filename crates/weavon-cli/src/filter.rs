@@ -59,7 +59,7 @@ pub(crate) const ENVIRONMENT_VARIABLES: [&str; 4] = [
 /// that is not executable.
 pub(crate) fn interpreter(path: &str) -> Option<&'static str> {
     let extension = path.rsplit_once('.').map(|(_, e)| e)?;
-    Some(match extension {
+    Some(weavon::ast::match_name! { extension,
         "py" => "python",
         "hs" => "runhaskell",
         "pl" => "perl",

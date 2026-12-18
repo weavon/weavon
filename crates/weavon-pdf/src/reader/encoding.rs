@@ -20,7 +20,7 @@ pub(crate) enum BaseEncoding {
 
 impl BaseEncoding {
     pub(crate) fn from_name(name: &str) -> Option<Self> {
-        match name {
+        weavon_ast::match_name! { name,
             "StandardEncoding" => Some(Self::Standard),
             "WinAnsiEncoding" => Some(Self::WinAnsi),
             "MacRomanEncoding" | "MacExpertEncoding" => Some(Self::MacRoman),

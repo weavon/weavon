@@ -290,7 +290,7 @@ impl Scanner<'_> {
             "textbf" | "emph" | "textit" | "texttt" | "textrm" | "textsf" | "textmd" | "textup"
             | "textsl" | "underline" | "mbox" => {
                 let argument = self.argument();
-                let inner = match name {
+                let inner = weavon_ast::match_name! { name,
                     "textbf" => styled(Some(true), None, None),
                     "emph" => styled(None, Some(!flags.italic), None),
                     "textit" | "textsl" => styled(None, Some(true), None),

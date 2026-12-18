@@ -516,7 +516,7 @@ pub(super) fn extract_sheet_values_inner(
 }
 
 pub(super) fn parse_excel_bool(value: &str) -> Option<bool> {
-    match value.trim() {
+    weavon_ast::match_name! { value.trim(),
         "1" | "true" | "TRUE" => Some(true),
         "0" | "false" | "FALSE" => Some(false),
         _ => None,

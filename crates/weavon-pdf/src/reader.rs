@@ -325,7 +325,9 @@ fn is_bare_page_number_text(trimmed: &str) -> bool {
         });
         if !stripped.is_empty() && stripped.chars().all(|c| c.is_ascii_digit()) {
             saw_digit = true;
-        } else if stripped.is_empty() || matches!(lower.as_str(), "page" | "p." | "pp." | "of") {
+        } else if stripped.is_empty()
+            || weavon_ast::is_name!(lower.as_str(), "page" | "p." | "pp." | "of")
+        {
             continue;
         } else {
             return false;

@@ -73,7 +73,7 @@ impl ComplianceStandard {
             .chars()
             .filter(|c| !matches!(c, '-' | '_' | '/' | ' '))
             .collect();
-        match compact.as_str() {
+        weavon_ast::match_name! { compact.as_str(),
             "pdfa2b" | "a2b" => Some(Self::PdfA2b),
             "pdfa2u" | "a2u" | "pdfa" => Some(Self::PdfA2u),
             "pdfua1" | "ua1" | "pdfua" => Some(Self::PdfUa1),

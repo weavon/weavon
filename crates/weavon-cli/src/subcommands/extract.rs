@@ -37,7 +37,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         match arg {
             Arg::Positional(path) if input.is_none() => input = Some(path),
             Arg::Positional(path) => return Err(args.extra(&path)),
-            Arg::Option(name, value) => match name.as_str() {
+            Arg::Option(name, value) => weavon::ast::match_name! { name.as_str(),
                 "-f" | "--from" => load.from = Some(args.value(&name, value)?),
                 "-o" | "--output" => output = Some(args.value(&name, value)?),
                 "-t" | "--to" | "--format" => format = args.value(&name, value)?,
@@ -48,13 +48,13 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
                 "--ocr-max-pages" => ocr_max_pages = Some(args.number(&name, value)?),
                 "--clean" | "--main-content" | "--allow-network" | "--envelope" => {
                     args.flag(&name, value)?;
-                    match name.as_str() {
+                    weavon::ast::match_name! { name.as_str(),
                         "--clean" => load.clean = true,
                         "--main-content" => load.main_content = true,
                         "--envelope" => envelope = true,
                         _ => allow_network = true,
                     }
-                }
+                },
                 _ => return Err(args.unknown(&name)),
             },
         }

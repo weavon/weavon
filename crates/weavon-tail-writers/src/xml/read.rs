@@ -354,7 +354,7 @@ fn number(element: &XmlElement, key: &str, default: i64) -> i64 {
 }
 
 fn align(element: &XmlElement) -> Alignment {
-    match get(element, "alignment") {
+    weavon_ast::match_name! { get(element, "alignment"),
         "AlignLeft" => Alignment::AlignLeft,
         "AlignRight" => Alignment::AlignRight,
         "AlignCenter" => Alignment::AlignCenter,
@@ -365,7 +365,7 @@ fn align(element: &XmlElement) -> Alignment {
 fn list_attrs(element: &XmlElement) -> ListAttributes {
     ListAttributes {
         start: number(element, "start", 1),
-        style: match get(element, "number-style") {
+        style: weavon_ast::match_name! { get(element, "number-style"),
             "Example" => ListNumberStyle::Example,
             "Decimal" => ListNumberStyle::Decimal,
             "LowerRoman" => ListNumberStyle::LowerRoman,
@@ -374,7 +374,7 @@ fn list_attrs(element: &XmlElement) -> ListAttributes {
             "UpperAlpha" => ListNumberStyle::UpperAlpha,
             _ => ListNumberStyle::DefaultStyle,
         },
-        delim: match get(element, "number-delim") {
+        delim: weavon_ast::match_name! { get(element, "number-delim"),
             "Period" => ListNumberDelim::Period,
             "OneParen" => ListNumberDelim::OneParen,
             "TwoParens" => ListNumberDelim::TwoParens,
@@ -475,7 +475,7 @@ fn build(element: &XmlElement, mut children: Vec<Value>, budget: &mut usize) -> 
     let name = element.name.local.as_str();
     let raw = || Format::new(get(element, "format"));
     charge(budget, 1)?;
-    let value = match name {
+    let value = weavon_ast::match_name! { name,
         "Plain" => Value::Block(Block::Plain(inlines(children)?)),
         "Para" => Value::Block(Block::Para(inlines(children)?)),
         "Header" => Value::Block(Block::header(
@@ -494,7 +494,7 @@ fn build(element: &XmlElement, mut children: Vec<Value>, budget: &mut usize) -> 
                 lines.push(inlines(part(value, "line")?)?);
             }
             Value::Block(Block::LineBlock(lines))
-        }
+        },
         "BulletList" | "OrderedList" => {
             let mut items = Vec::with_capacity(children.len());
             for value in children {
@@ -505,7 +505,7 @@ fn build(element: &XmlElement, mut children: Vec<Value>, budget: &mut usize) -> 
             } else {
                 Block::ordered_list(list_attrs(element), items)
             })
-        }
+        },
         "DefinitionList" => definition_list(children)?,
         "Figure" => figure(element, children)?,
         "Table" => Value::Block(Block::Table(Box::new(table(element, children)?))),
@@ -545,7 +545,7 @@ fn build(element: &XmlElement, mut children: Vec<Value>, budget: &mut usize) -> 
                     ..TableBody::default()
                 }))],
             )))
-        }
+        },
         "MetaMap" => Value::Meta(MetaValue::MetaMap(entries_map(children)?)),
         "MetaList" => Value::Meta(MetaValue::MetaList(collect(
             children,
@@ -583,7 +583,7 @@ fn build(element: &XmlElement, mut children: Vec<Value>, budget: &mut usize) -> 
             };
             charge(budget, count)?;
             return Ok((0..count).map(|_| Value::Inline(inline.clone())).collect());
-        }
+        },
         "Str" => Value::Inline(Inline::Str(weavon_core::shared::text_from(get(
             element, "content",
         )))),
@@ -622,7 +622,7 @@ fn build(element: &XmlElement, mut children: Vec<Value>, budget: &mut usize) -> 
             } else {
                 Inline::image(attr, label, target)
             })
-        }
+        },
         "Note" => Value::Inline(Inline::Note(blocks(children)?)),
         "Span" => Value::Inline(Inline::span(attrs(element, &[]), inlines(children)?)),
         "Cite" => cite(children)?,

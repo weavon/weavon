@@ -554,7 +554,7 @@ pub fn discover_config(start_dir: &str, host: &mut dyn Host) -> Discovery {
             host.path_kind(&git, false),
             Ok(PathKind::Directory | PathKind::File | PathKind::SymbolicLink)
         ) || home.as_deref() == Some(join_path("", &dir).as_str())
-            || matches!(dir.as_str(), "/" | "" | "." | "..")
+            || weavon_ast::is_name!(dir.as_str(), "/" | "" | "." | "..")
             || dir.ends_with("/..")
         {
             break None;

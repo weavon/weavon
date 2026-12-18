@@ -142,7 +142,7 @@ fn read_label(text: &str, budget: &XmlBudget, smart: bool) -> Result<Vec<Inline>
             let trimmed = text.trim();
             if let Some((tag, closing, token)) = label_tag(trimmed)
                 && token == trimmed
-                && !matches!(tag, "html" | "head" | "body")
+                && !weavon_ast::is_name!(tag, "html" | "head" | "body")
                 && (closing || !matches!(tag, "div" | "p"))
             {
                 vec![Inline::raw_inline(
@@ -194,7 +194,7 @@ fn close_void_tags(text: &str) -> String {
         let name_end = rest
             .find(|c: char| !c.is_ascii_alphanumeric())
             .unwrap_or(rest.len());
-        if matches!(
+        if weavon_ast::is_name!(
             weavon_core::shared::str_to(rest, name_end)
                 .to_ascii_lowercase()
                 .as_str(),
@@ -266,13 +266,14 @@ fn recover_label(mut text: &str, budget: &XmlBudget) -> Result<Vec<XmlNode>> {
                         XmlNode::Text(_) => None,
                     })
                     .unwrap_or(element);
-                if token.ends_with("/>") || matches!(tag.as_str(), "br" | "img" | "hr") {
+                if token.ends_with("/>") || weavon_ast::is_name!(tag.as_str(), "br" | "img" | "hr")
+                {
                     content.push(XmlNode::Element(element));
                 } else {
                     check_depth(open.len() + 1, budget.limits.max_depth)?;
                     open.push(element);
                 }
-            } else if !matches!(tag.as_str(), "html" | "head" | "body" | "div" | "p") {
+            } else if !weavon_ast::is_name!(tag.as_str(), "html" | "head" | "body" | "div" | "p") {
                 // An empty element name marks raw HTML for label_nodes.
                 content.push(XmlNode::Element(XmlElement {
                     name: QName {
@@ -741,7 +742,7 @@ fn label_tags(element: &XmlElement) -> (String, Option<String>) {
         opening.push('"');
     }
     opening.push('>');
-    let closing = (!matches!(
+    let closing = (!weavon_ast::is_name!(
         element.name.local.as_str(),
         "meta" | "link" | "hr" | "input"
     ))

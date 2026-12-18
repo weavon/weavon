@@ -345,11 +345,11 @@ impl Collator {
             },
             upper_first: match keyword("kf") {
                 Some(value) => value.is_empty() || value == "upper",
-                None => matches!(language, "mt" | "da" | "cu"),
+                None => weavon_ast::is_name!(language, "mt" | "da" | "cu"),
             },
             normalize: keyword("kk") != Some("false"),
             spanish: language == "es",
-            nordic: match language {
+            nordic: weavon_ast::match_name! { language,
                 "sv" => Some(Nordic::Swedish),
                 "da" => Some(Nordic::Danish),
                 "nb" | "nn" => Some(Nordic::Norwegian),

@@ -318,7 +318,7 @@ impl<'a, 'c> Parser<'a, 'c> {
         if let Some(&name_tok) = self.tokens.get(scan)
             && name_tok.tag() == KindTag::Word
             && let Some(def_name) = self.tok_word(&name_tok)
-            && !matches!(
+            && !weavon_ast::is_name!(
                 def_name,
                 "pandocbounded" | "pandocfootnotemark" | "pandocfootnotetext"
             )

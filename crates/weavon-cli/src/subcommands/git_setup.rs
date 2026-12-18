@@ -43,7 +43,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     while let Some(arg) = args.next_arg() {
         match arg {
             Arg::Positional(path) => return Err(args.extra(&path)),
-            Arg::Option(name, value) => match name.as_str() {
+            Arg::Option(name, value) => weavon::ast::match_name! { name.as_str(),
                 "--dir" => dir = PathBuf::from(args.value(&name, value)?),
                 "--global" | "--pre-commit" | "--dry-run" => {
                     args.flag(&name, value)?;
@@ -52,7 +52,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
                         "--pre-commit" => hook = true,
                         _ => dry = true,
                     }
-                }
+                },
                 _ => return Err(args.unknown(&name)),
             },
         }
@@ -212,9 +212,9 @@ fn diff_attr<'a>(line: &'a str, pattern: &str) -> Option<&'a str> {
     {
         return None;
     }
-    fields
-        .rev()
-        .find(|attr| attr.starts_with("diff=") || matches!(*attr, "diff" | "-diff" | "!diff"))
+    fields.rev().find(|attr| {
+        attr.starts_with("diff=") || weavon::ast::is_name!(*attr, "diff" | "-diff" | "!diff")
+    })
 }
 
 fn pre_commit(path: &Path, dry: bool) -> CliResult<()> {

@@ -86,7 +86,7 @@ impl Index {
             }
             if before != Some('\\') || weavon_core::shared::str_to(text, offset).ends_with("\\\\") {
                 for (kind, delimiter) in DELIMITERS.iter().enumerate() {
-                    let opener = match *delimiter {
+                    let opener = weavon_ast::match_name! { *delimiter,
                         "`\"" => "\"`",
                         "`'" => "'`",
                         ">>" => "<<",
@@ -106,11 +106,11 @@ impl Index {
                     }
                     let has_boundary = !weavon_core::shared::str_from(tail, delimiter.len())
                         .starts_with(char::is_alphanumeric);
-                    if match *delimiter {
+                    if weavon_ast::match_name! { *delimiter,
                         "+" => before != Some('+') && has_boundary,
                         "*" | "_" | "#" | "`" => {
                             before.is_some_and(|ch| !ch.is_whitespace()) && has_boundary
-                        }
+                        },
                         _ => true,
                     } {
                         next[kind].rotate_right(1);
@@ -363,7 +363,7 @@ impl State<'_> {
             });
         let i = style.map_or(start, |close| close + 1);
         for (kind, delimiter) in DELIMITERS.iter().enumerate() {
-            let opener = match *delimiter {
+            let opener = weavon_ast::match_name! { *delimiter,
                 "`\"" => "\"`",
                 "`'" => "'`",
                 ">>" => "<<",
@@ -381,7 +381,7 @@ impl State<'_> {
                 continue;
             };
             let value = weavon_core::shared::str_range(text, inner, close);
-            if matches!(*delimiter, "*" | "_" | "#" | "`")
+            if weavon_ast::is_name!(*delimiter, "*" | "_" | "#" | "`")
                 && (style.is_none() && before.is_some_and(char::is_alphanumeric)
                     || value.starts_with(char::is_whitespace)
                     || value.ends_with(char::is_whitespace))
@@ -424,17 +424,17 @@ impl State<'_> {
             } else {
                 attributes.clone()
             };
-            let nodes = match *delimiter {
+            let nodes = weavon_ast::match_name! { *delimiter,
                 "+" | "++" => plain_text(value),
                 "+++" => html_inlines(self.html(value, depth)?),
                 "`" | "``" => {
                     let parsed = self.inline_range(text, index, inner, close, depth + 1, false)?;
                     monospace(parsed)
-                }
+                },
                 ">>" => {
                     let (id, label) = value.split_once(',').unwrap_or((value, ""));
                     vec![self.xref(id, label, depth + 1)?]
-                }
+                },
                 _ => {
                     let contents =
                         self.inline_range(text, index, inner, close, depth + 1, false)?;

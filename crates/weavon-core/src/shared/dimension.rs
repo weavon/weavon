@@ -53,12 +53,12 @@ impl Dimension {
             }
             None => ("", rest),
         };
-        let unit = match rest.trim_start_matches(char::is_whitespace) {
+        let unit = weavon_ast::match_name! { rest.trim_start_matches(char::is_whitespace),
             "" | "px" => {
                 let digits = integer.trim_start_matches('0');
                 let digits = if digits.is_empty() { "0" } else { digits };
                 return Some(Dimension::Pixel(digits.to_owned()));
-            }
+            },
             "cm" => Unit::Centimeter,
             "mm" => Unit::Millimeter,
             "in" | "inch" => Unit::Inch,

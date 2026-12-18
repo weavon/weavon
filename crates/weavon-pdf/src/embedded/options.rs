@@ -82,7 +82,7 @@ impl PageSize {
     pub fn parse(text: &str) -> Option<Self> {
         let name = text.trim().to_ascii_lowercase();
         let name = name.strip_suffix("paper").unwrap_or(&name);
-        match name {
+        weavon_ast::match_name! { name,
             "letter" | "us-letter" | "usletter" => return Some(PageSize::Letter),
             "a4" => return Some(PageSize::A4),
             "a3" => return Some(custom(841.89, 1190.55)),
@@ -153,7 +153,7 @@ pub(super) fn parse_points(text: &str) -> Option<f64> {
         .unwrap_or(text.len());
     let (number, unit) = text.split_at(split);
     let number: f64 = number.trim().parse().ok()?;
-    let factor = match unit.trim() {
+    let factor = weavon_ast::match_name! { unit.trim(),
         "" | "pt" | "bp" => 1.0,
         "mm" => 72.0 / 25.4,
         "cm" => 72.0 / 2.54,

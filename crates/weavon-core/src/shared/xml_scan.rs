@@ -315,7 +315,7 @@ impl BadReference {
 /// predefined entities or a character reference. Returns `None` for
 /// other names, which a document type declaration must declare.
 pub fn predefined_or_char_reference(name: &str) -> Option<Result<char, BadReference>> {
-    let ch = match name {
+    let ch = weavon_ast::match_name! { name,
         "amp" => '&',
         "lt" => '<',
         "gt" => '>',

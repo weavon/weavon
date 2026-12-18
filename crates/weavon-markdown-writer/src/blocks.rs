@@ -103,7 +103,7 @@ fn has_line_break(inlines: &[Inline]) -> bool {
 
 /// The marker of a GitHub alert for the first class of a div.
 fn alert_kind(class: &str) -> Option<&'static str> {
-    Some(match class {
+    Some(weavon_ast::match_name! { class,
         "note" => "NOTE",
         "tip" => "TIP",
         "important" => "IMPORTANT",

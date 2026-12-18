@@ -665,7 +665,7 @@ fn prepare_writer(
     let syntax_definitions = read_syntax_definitions(settings, context)?;
     // Pandoc reads the template, then the theme file, then the include files.
     let style = settings.syntax_highlighting.as_str();
-    let highlight_theme = if !matches!(style, "none" | "default" | "idiomatic") {
+    let highlight_theme = if !weavon::ast::is_name!(style, "none" | "default" | "idiomatic") {
         load_highlight_theme(style, |path| {
             context
                 .host()

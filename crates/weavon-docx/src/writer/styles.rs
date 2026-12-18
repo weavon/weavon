@@ -577,7 +577,7 @@ fn set_default_language(root: &mut XmlElement, language: &DefaultLanguage) {
 }
 
 fn native_paragraph(id: &str) -> Option<&'static str> {
-    let idx = match id {
+    let idx = weavon_ast::match_name! { id,
         "Normal" | "BodyText" | "FirstParagraph" => 0,
         "Title" => 1,
         "Subtitle" => 2,

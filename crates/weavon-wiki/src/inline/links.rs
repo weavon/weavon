@@ -161,7 +161,7 @@ impl Parser<'_> {
     ) -> Result<Option<Inline>> {
         if !name.starts_with(':')
             && let Some((prefix, file)) = name.split_once(':')
-            && matches!(
+            && weavon_ast::is_name!(
                 prefix.to_ascii_lowercase().as_str(),
                 "file" | "image" | "archivo"
             )

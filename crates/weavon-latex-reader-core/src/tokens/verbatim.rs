@@ -2,7 +2,7 @@ use super::*;
 use weavon_core::shared::{IntoText, text_from};
 
 pub fn listings_language(value: &str) -> Text {
-    let mapped = match value {
+    let mapped = weavon_ast::match_name! { value,
         "ABAP" => "abap",
         "ACSL" => "acsl",
         "Ada" => "ada",
@@ -347,7 +347,7 @@ impl<'a> Tokenizer<'a, '_> {
             return;
         };
         let name = &self.input[name_start..name_end];
-        let is_verbatim_env = matches!(
+        let is_verbatim_env = weavon_ast::is_name!(
             name,
             "Verbatim"
                 | "comment"

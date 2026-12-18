@@ -644,7 +644,7 @@ pub(crate) fn to_attr_excluding(attributes: &[(&str, &str)], exclude: &[&str]) -
     let mut epub_types: Option<&str> = None;
     let mut rest = Vec::new();
     for &(key, value) in attributes {
-        match key {
+        weavon_ast::match_name! { key,
             "id" => id = Text::new(value),
             "class" => {
                 if !value.is_empty() {
@@ -654,13 +654,13 @@ pub(crate) fn to_attr_excluding(attributes: &[(&str, &str)], exclude: &[&str]) -
                         classes.extend(value.split_whitespace().map(Text::new));
                     }
                 }
-            }
+            },
             "epub:type" => {
                 epub_types = Some(value);
                 if !exclude.contains(&key) {
                     rest.push((Text::new(key), Text::new(value)));
                 }
-            }
+            },
             _ => {
                 if !exclude.contains(&key) {
                     rest.push((Text::new(key), Text::new(value)));

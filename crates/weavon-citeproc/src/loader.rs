@@ -558,7 +558,7 @@ pub(crate) mod bibliography {
             .and_then(|name| name.rsplit_once('.'))
             .map(|(_, extension)| extension.to_ascii_lowercase())
             .unwrap_or_default();
-        match extension.as_str() {
+        weavon_ast::match_name! { extension.as_str(),
             "json" => Some(Format::Json),
             "yaml" | "yml" => Some(Format::Yaml),
             "bib" | "biblatex" => Some(Format::Bib(BibFormat::BibLaTeX)),

@@ -83,7 +83,7 @@ pub(crate) fn decode(
         };
         *budget = budget.saturating_sub(output.len());
         result?;
-        current = Some(match &**filter {
+        current = Some(weavon_ast::match_name! { &**filter,
             // The predictor output is never larger than its input, which
             // the budget already counts.
             "FlateDecode" | "Fl" | "LZWDecode" | "LZW" => predict(output, parms)?,

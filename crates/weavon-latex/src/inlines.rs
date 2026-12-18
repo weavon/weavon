@@ -750,7 +750,7 @@ fn uses_cancel(math: &str) -> bool {
         let name_end = rest
             .find(|c: char| !c.is_ascii_alphabetic())
             .unwrap_or(rest.len());
-        matches!(&rest[..name_end], "cancel" | "bcancel" | "xcancel")
+        weavon_ast::is_name!(&rest[..name_end], "cancel" | "bcancel" | "xcancel")
     })
 }
 

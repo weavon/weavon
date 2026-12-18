@@ -351,7 +351,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 continue;
             }
             if self.math_mode.is_some()
-                && matches!(
+                && weavon_ast::is_name!(
                     name_str,
                     "newtoggle" | "toggletrue" | "togglefalse" | "iftoggle"
                 )
@@ -787,7 +787,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
 
 #[inline]
 fn is_document_helper_candidate(name: &str) -> bool {
-    matches!(
+    weavon_ast::is_name!(
         name,
         "IfNoValueTF"
             | "IfNoValueT"

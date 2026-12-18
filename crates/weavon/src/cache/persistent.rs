@@ -528,7 +528,7 @@ pub fn is_valid_hex_key(key: &str) -> bool {
 }
 
 fn is_valid_namespace(namespace: &str) -> bool {
-    matches!(namespace, "ast" | "diagrams" | "crossref")
+    weavon_ast::is_name!(namespace, "ast" | "diagrams" | "crossref")
 }
 
 /// Returns `true` when `dir` is a safe cache directory path (non-empty, not a

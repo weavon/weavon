@@ -715,7 +715,7 @@ impl<'a, 'c> Parser<'a, 'c> {
     /// The end of the input, or a paragraph break, is `unexpected ()`.
     pub fn check_argument(&self, name: &str, skip: usize) -> R<()> {
         let skip = skip + self.overlay_len(skip, true).unwrap_or(0);
-        if matches!(
+        if weavon_ast::is_name!(
             name,
             "item"
                 | "end"
@@ -745,7 +745,7 @@ impl<'a, 'c> Parser<'a, 'c> {
                     if !matches!(
                         b0,
                         b'd' | b'g' | b'e' | b'x' | b'l' | b'n' | b'r' | b'p' | b'D' | b'i'
-                    ) || !matches!(
+                    ) || !weavon_ast::is_name!(
                         name,
                         "includegraphics"
                             | "def"
@@ -762,7 +762,7 @@ impl<'a, 'c> Parser<'a, 'c> {
                     }
                 }
                 KindTag::Word | KindTag::Symbol
-                    if matches!(name, "def" | "gdef" | "edef" | "xdef" | "let") =>
+                    if weavon_ast::is_name!(name, "def" | "gdef" | "edef" | "xdef" | "let") =>
                 {
                     return Ok(());
                 }

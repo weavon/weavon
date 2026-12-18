@@ -125,7 +125,9 @@ pub(super) fn write_chunked_html_dir(dir: &str, zip: &[u8]) -> Result<()> {
         let safe = !name.is_empty()
             && !name.starts_with('/')
             && !name.contains(['\\', ':'])
-            && name.split('/').all(|part| !matches!(part, "" | "." | ".."));
+            && name
+                .split('/')
+                .all(|part| !weavon::ast::is_name!(part, "" | "." | ".."));
         if !safe {
             return Err(Error::Io(
                 weavon_data::concat3(dir, ": unsafe path in the chunkedhtml archive: ", &name)

@@ -55,7 +55,7 @@ pub(super) fn resolve_role<'a>(role_map: &'a [(String, String)], tag: &'a str) -
 }
 
 pub(super) fn numbered_heading_level(tag: &str) -> Option<u8> {
-    match tag {
+    weavon_ast::match_name! { tag,
         "H1" => Some(1),
         "H2" => Some(2),
         "H3" => Some(3),

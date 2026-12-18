@@ -254,10 +254,10 @@ pub(in crate::writer) fn for_each_word_id(
             continue;
         };
         let name = &attributes[..name_end];
-        let kind = match name {
+        let kind = weavon_ast::match_name! { name,
             "w:comment" | "w:commentRangeStart" | "w:commentRangeEnd" | "w:commentReference" => {
                 Some(IdKind::Comment)
-            }
+            },
             "w:bookmarkStart" | "w:bookmarkEnd" => Some(IdKind::Bookmark),
             "w:ins" | "w:del" | "w:moveFrom" | "w:moveTo" => Some(IdKind::Revision),
             _ => None,

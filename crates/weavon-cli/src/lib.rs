@@ -237,7 +237,7 @@ fn on_conversion_thread(work: impl FnOnce() -> i32 + Send + 'static) -> i32 {
 }
 
 fn is_main_thread_info_request(program: &str, rest: &[String]) -> bool {
-    if matches!(
+    if weavon::ast::is_name!(
         program,
         "pandoc-server"
             | "weavon-server"
@@ -277,7 +277,7 @@ fn server_dispatch<'a>(
     arguments: &'a [String],
     variable: Option<&str>,
 ) -> Option<ServerDispatch<'a>> {
-    match program {
+    weavon::ast::match_name! { program,
         "weavon-server.cgi" | "pandoc-server.cgi" => Some(ServerDispatch::Cgi(arguments)),
         "pandoc-server" => Some(ServerDispatch::Http(
             CompatMode::Pandoc3_14,
@@ -299,7 +299,7 @@ fn server_dispatch<'a>(
 
 #[cfg(feature = "server")]
 fn server_program(program: &str) -> &str {
-    if matches!(program, "pandoc" | "pandoc-server" | "pandoc-server.cgi") {
+    if weavon::ast::is_name!(program, "pandoc" | "pandoc-server" | "pandoc-server.cgi") {
         "pandoc"
     } else {
         "weavon"

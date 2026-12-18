@@ -141,7 +141,7 @@ fn verify_pdf(
         let loc = weavon_data::concat2("pdf:info:/", key);
         verifier.scan_metadata_text(&loc, val, leaks);
         if verifier.scrubs_metadata()
-            && matches!(key.as_str(), "Title" | "Author" | "Subject" | "Keywords")
+            && weavon::ast::is_name!(key.as_str(), "Title" | "Author" | "Subject" | "Keywords")
             && !val.trim().is_empty()
         {
             leaks.push(RedactionLeak {

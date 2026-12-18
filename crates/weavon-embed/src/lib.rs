@@ -154,7 +154,7 @@ fn rewrite_external(
 fn rewrite_attributes(attributes: &mut [(Text, Text)], fetcher: &mut Fetcher<'_>) -> Result<()> {
     let hint = attribute(attributes, "type").map(str::to_owned);
     for (name, value) in attributes {
-        if matches!(
+        if weavon_ast::is_name!(
             name.as_str(),
             "src" | "poster" | "data-src" | "data-background-image"
         ) && let Fetched::Item(item) = fetcher.fetch(value, hint.as_deref())?

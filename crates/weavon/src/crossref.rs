@@ -86,7 +86,7 @@ pub enum CrossrefKind {
 impl CrossrefKind {
     /// Parses a lowercase cross-reference prefix (`fig`, `tbl`, `eq`, `lst`, `sec`).
     pub fn from_prefix(prefix: &str) -> Option<CrossrefKind> {
-        Some(match prefix {
+        Some(weavon_ast::match_name! { prefix,
             "fig" => CrossrefKind::Figure,
             "tbl" => CrossrefKind::Table,
             "eq" => CrossrefKind::Equation,

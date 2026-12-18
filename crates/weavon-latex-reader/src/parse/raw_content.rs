@@ -344,7 +344,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
 
 /// The options of `lstlisting` (`[language=X]`) and of `minted` (`{X}`) at
 pub(super) fn listing_extension(path: &str) -> Option<&'static str> {
-    match std::path::Path::new(path).extension()?.to_str()? {
+    weavon_ast::match_name! { std::path::Path::new(path).extension()?.to_str()?,
         "tex" | "ltx" => Some("latex"),
         "py" => Some("python"),
         "rs" => Some("rust"),
@@ -367,7 +367,7 @@ pub(super) fn code_attributes<'a>(name: &str, body: &'a str) -> (Attr, &'a str) 
         );
     }
     let mut attr = Attr::default();
-    if !matches!(name, "Verbatim" | "lstlisting" | "minted") {
+    if !weavon_ast::is_name!(name, "Verbatim" | "lstlisting" | "minted") {
         return (attr, body);
     }
     let mut body = body;

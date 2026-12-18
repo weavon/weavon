@@ -37,7 +37,7 @@ impl State<'_> {
                 }
                 let text = joined(body, lines.get(start..i).unwrap_or_default());
                 let text = text.trim_end_matches('\n');
-                let block = match name {
+                let block = weavon_ast::match_name! { name,
                     "bc" | "pre" => Block::code_block(
                         Attr::default(),
                         weavon_core::shared::text_owned(expand_tabs(
@@ -47,7 +47,7 @@ impl State<'_> {
                     ),
                     "bq" => {
                         Block::BlockQuote(vec![Block::Para(self.inline.parse(text, depth + 1)?)])
-                    }
+                    },
                     _ => {
                         let para = Block::Para(self.inline.parse(text, depth)?);
                         if attr.is_empty() {

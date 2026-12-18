@@ -142,7 +142,7 @@ fn expression(exp: &Exp) -> String {
         Exp::Sized(size, body) => format!("#scale(x: {size}, y: {size})[${}$]", expression(body)),
         Exp::Enclose(notation, body) => {
             let body = expression(body);
-            let (open, close) = match *notation {
+            let (open, close) = weavon_ast::match_name! { *notation,
                 "box" => ("#box(stroke: black, inset: 3pt, [$ ", " $])"),
                 "updiagonalstrike" => ("cancel(", ")"),
                 "downdiagonalstrike" => ("cancel(", ", inverted: #true)"),
@@ -213,7 +213,7 @@ fn scripts(
 }
 
 fn accent(body: &Exp, mark: &str) -> String {
-    let name = match mark {
+    let name = weavon_ast::match_name! { mark,
         "\u{0300}" => "grave",
         "\u{0301}" => "acute",
         "\u{0302}" => "hat",
@@ -237,13 +237,13 @@ fn accent(body: &Exp, mark: &str) -> String {
                 _ => "_paren.b",
             };
             return format!("{}{suffix}", expression(body));
-        }
+        },
         _ => "",
     };
     let value = expression(body);
     if name.is_empty()
         || (compound(body)
-            && !matches!(
+            && !weavon_ast::is_name!(
                 name,
                 "overline" | "underline" | "overbrace" | "underbrace" | "overbracket"
             ))
@@ -322,14 +322,14 @@ fn fenced(open: Option<&str>, body: &[Exp], close: Option<&str>) -> String {
 }
 
 fn unpaired_delimiter(text: &str) -> String {
-    match text {
+    weavon_ast::match_name! { text,
         "(" | ")" | "[" | "]" | "|" => format!("\\{text}"),
         _ => text.into(),
     }
 }
 
 fn styled(style: &str, body: &str) -> String {
-    let (open, close) = match style {
+    let (open, close) = weavon_ast::match_name! { style,
         "normal" => ("upright(", ")"),
         "bold" => ("bold(", ")"),
         "italic" => ("italic(", ")"),
@@ -363,11 +363,11 @@ fn symbol(text: &str) -> String {
     if primes > 0 {
         return "'".repeat(primes);
     }
-    match text {
+    weavon_ast::match_name! { text,
         // `\setminus` is a backslash: <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> escapes it with no spaces.
         "(" | ")" | "[" | "]" | "|" | "," | ";" | "/" | "$" | "#" | "_" | "^" | "\\" => {
             format!("\\{text}")
-        }
+        },
         _ => crate::typst_symbols::name(text).unwrap_or(text).into(),
     }
 }

@@ -101,7 +101,7 @@ impl Val {
     fn as_bool(&self) -> Option<bool> {
         match self {
             Val::Bool(b) => Some(*b),
-            Val::Str(s) => match s.trim().to_ascii_lowercase().as_str() {
+            Val::Str(s) => weavon_ast::match_name! { s.trim().to_ascii_lowercase().as_str(),
                 "true" | "yes" | "on" => Some(true),
                 "false" | "no" | "off" => Some(false),
                 _ => None,

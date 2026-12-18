@@ -24,7 +24,7 @@ impl Parser<'_> {
         output: &mut Output,
         link: Option<&str>,
     ) -> Result<bool> {
-        match name {
+        weavon_ast::match_name! { name,
             "fonttbl" => self.fonts(tokens, start, end),
             "stylesheet" => self.stylesheet(tokens, start, end),
             "listtable" => {
@@ -42,7 +42,7 @@ impl Parser<'_> {
                         vec_map_set(&mut self.definitions.lists, id, levels);
                     }
                 }
-            }
+            },
             "listoverridetable" => {
                 for (_, start, end) in
                     groups(tokens, start, end).filter(|(name, _, _)| *name == "listoverride")
@@ -58,7 +58,7 @@ impl Parser<'_> {
                         vec_map_set(&mut self.definitions.overrides, id, (list, start));
                     }
                 }
-            }
+            },
             "pn" => {
                 if let Some(id) = number(tokens, start, end, "ls") {
                     let mut kind = 0;
@@ -75,11 +75,11 @@ impl Parser<'_> {
                     let start = number(tokens, start, end, "pnstart").unwrap_or(1);
                     vec_map_set(&mut self.definitions.legacy, id, Level { kind, start });
                 }
-            }
+            },
             "listtext" | "pntext" => {
                 self.paragraph(output, link)?;
                 output.marker = true;
-            }
+            },
             "info" => self.info(tokens, start, end, state)?,
             "generator" => self.metadata(name, tokens, start, end, state)?,
             "bkmkstart" | "bkmkend" => {
@@ -88,7 +88,7 @@ impl Parser<'_> {
                     output.bookmark_part(link);
                     output.bookmark = if name == "bkmkstart" { Some(id) } else { None };
                 }
-            }
+            },
             "footnote" => {
                 output.high_surrogate = None;
                 if state.hidden {
@@ -117,17 +117,17 @@ impl Parser<'_> {
                 output.inline_depth = output.inline_depth.max(note_depth + 1);
                 output.para = state.para;
                 output.runs.inline(Inline::Note(blocks), 0, link);
-            }
+            },
             "field" => {
                 if !state.html_rtf {
                     self.field(tokens, start, end, state, output)?;
                 }
-            }
+            },
             "pict" => {
                 if let Some(image) = self.picture(tokens, start, end)? {
                     self.inline(output, state, image, link);
                 }
-            }
+            },
             "shp" | "shpinst" | "shppict" | "nonshppict" => {
                 let mut cursor = start;
                 while cursor < end {
@@ -147,14 +147,14 @@ impl Parser<'_> {
                     }
                     cursor += 1;
                 }
-            }
+            },
             "nesttableprops" => {
                 self.walk(tokens, start, end, state, output, link, false)?;
-            }
+            },
             "colortbl" | "filetbl" | "revtbl" | "rsidtbl" | "header" | "headerl" | "headerr"
             | "headerf" | "footer" | "footerl" | "footerr" | "footerf" | "nonesttables"
             | "object" | "annotation" | "fldinst" | "datafield" | "xmlnstbl" | "themedata"
-            | "colorschememapping" | "mmathpr" | "listpicture" => {}
+            | "colorschememapping" | "mmathpr" | "listpicture" => {},
             _ => return Ok(false),
         }
         Ok(true)
@@ -177,7 +177,7 @@ impl Parser<'_> {
                     if format_enabled(name, value) {
                         style.flags |= flag;
                     }
-                    match name {
+                    weavon_ast::match_name! { name,
                         "sbasedon" => style.base = number,
                         "outlinelevel" => style.outline = number,
                         "itap" => style.table = number,
@@ -217,11 +217,11 @@ impl Parser<'_> {
 
     fn info(&mut self, tokens: &[Token<'_>], start: usize, end: usize, state: State) -> Result<()> {
         for (name, start, end) in groups(tokens, start, end) {
-            match name {
+            weavon_ast::match_name! { name,
                 "title" | "author" | "subject" | "keywords" | "operator" | "company"
                 | "manager" | "category" | "comment" | "doccomm" | "hlinkbase" | "generator" => {
                     self.metadata(name, tokens, start, end, state)?;
-                }
+                },
                 "upr" => {
                     if let Some((_, start, end)) =
                         groups(tokens, start, end).find(|(name, _, _)| *name == "ud")
@@ -232,7 +232,7 @@ impl Parser<'_> {
                         }
                         self.info(tokens, start, end, state)?;
                     }
-                }
+                },
                 _ => {}
             }
         }

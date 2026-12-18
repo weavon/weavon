@@ -62,7 +62,7 @@ pub(super) fn parse_an_plus_b(expr: &str) -> Option<(i64, i64)> {
         .filter(|c| !c.is_whitespace())
         .map(|c| c.to_ascii_lowercase())
         .collect();
-    match compact.as_str() {
+    weavon_ast::match_name! { compact.as_str(),
         "odd" => return Some((2, 1)),
         "even" => return Some((2, 0)),
         "" => return None,
@@ -214,7 +214,7 @@ pub(super) fn parse_page_block(body: &str, rule: &mut PageRule) {
         if let Some((name, value)) = decl.split_once(':') {
             let name = name.trim().to_ascii_lowercase();
             let value = value.trim().trim_end_matches("!important").trim();
-            match name.as_str() {
+            weavon_ast::match_name! { name.as_str(),
                 "size" => rule.size = parse_page_size(value).or(rule.size),
                 "margin" => {
                     if let Some((t, r, b, l)) = parse_four_margins(value) {
@@ -223,23 +223,23 @@ pub(super) fn parse_page_block(body: &str, rule: &mut PageRule) {
                         rule.margin_bottom = Some(b);
                         rule.margin_left = Some(l);
                     }
-                }
+                },
                 "margin-top" => {
                     rule.margin_top = parse_non_neg_pts(value).or(rule.margin_top);
-                }
+                },
                 "margin-right" => {
                     rule.margin_right = parse_non_neg_pts(value).or(rule.margin_right);
-                }
+                },
                 "margin-bottom" => {
                     rule.margin_bottom = parse_non_neg_pts(value).or(rule.margin_bottom);
-                }
+                },
                 "margin-left" => {
                     rule.margin_left = parse_non_neg_pts(value).or(rule.margin_left);
-                }
+                },
                 "counter-reset" => {
                     rule.page_counter_start =
                         parse_page_counter_reset(value).or(rule.page_counter_start);
-                }
+                },
                 _ => {}
             }
         }
@@ -252,12 +252,12 @@ pub(super) fn parse_page_block(body: &str, rule: &mut PageRule) {
 pub(super) fn apply_margin_box(mbox: &mut MarginBoxRule, decls: &[(String, String)]) {
     for (name, value) in decls {
         let lower = value.to_ascii_lowercase();
-        match name.as_str() {
+        weavon_ast::match_name! { name.as_str(),
             "content" => {
                 if let Some(parsed) = parse_content(value) {
                     mbox.content = Some(parsed);
                 }
-            }
+            },
             "font-size" => mbox.font_size = size(value).or(mbox.font_size),
             "color" => mbox.color = parse_color(value).or(mbox.color),
             "font-weight" => {
@@ -265,7 +265,7 @@ pub(super) fn apply_margin_box(mbox: &mut MarginBoxRule, decls: &[(String, Strin
                     matches!(lower.as_str(), "bold" | "bolder")
                         || lower.parse::<u32>().is_ok_and(|w| w >= 600),
                 );
-            }
+            },
             "font-style" => mbox.italic = Some(lower == "italic" || lower == "oblique"),
             "font-family" => mbox.family = FontFamily::parse(value).or(mbox.family.take()),
             "text-align" => mbox.text_align = Align::parse(value).or(mbox.text_align),
@@ -274,13 +274,13 @@ pub(super) fn apply_margin_box(mbox: &mut MarginBoxRule, decls: &[(String, Strin
                     mbox.border_top =
                         Some(parsed.map(|(c, w)| (c.unwrap_or([0.78, 0.80, 0.84]), w)));
                 }
-            }
+            },
             "border-bottom" => {
                 if let Some(parsed) = parse_border_value(value) {
                     mbox.border_bottom =
                         Some(parsed.map(|(c, w)| (c.unwrap_or([0.78, 0.80, 0.84]), w)));
                 }
-            }
+            },
             _ => {}
         }
     }
@@ -478,7 +478,7 @@ pub(in super::super) fn parse_content(value: &str) -> Option<Option<Vec<ContentI
         if bytes.get(i) == Some(&b'(') {
             let (args, next_i) = scan_parens(trimmed, i)?;
             i = next_i;
-            match func.to_ascii_lowercase().as_str() {
+            weavon_ast::match_name! { func.to_ascii_lowercase().as_str(),
                 "counter" => {
                     let parts = split_top_level_commas(args);
                     let first = parts.first().map_or("", |p| p.trim());
@@ -496,7 +496,7 @@ pub(in super::super) fn parse_content(value: &str) -> Option<Option<Vec<ContentI
                         items.push(ContentItem::CounterGroupPages);
                         parsed_any = true;
                     }
-                }
+                },
                 "string" => {
                     let mut parts = args.split(',');
                     let name = parts.next().unwrap_or("").trim();
@@ -516,19 +516,19 @@ pub(in super::super) fn parse_content(value: &str) -> Option<Option<Vec<ContentI
                         items.push(ContentItem::StringRef(name.to_owned(), policy));
                         parsed_any = true;
                     }
-                }
+                },
                 "target-counter" => {
                     if let Some(style) = parse_target_counter_page(args) {
                         items.push(ContentItem::TargetCounterPage(style));
                         parsed_any = true;
                     }
-                }
+                },
                 "leader" => {
                     if let Some(kind) = parse_leader(args) {
                         items.push(ContentItem::Leader(kind));
                         parsed_any = true;
                     }
-                }
+                },
                 _ => {}
             }
             continue;

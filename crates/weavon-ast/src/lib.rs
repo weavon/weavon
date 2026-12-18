@@ -48,6 +48,8 @@ pub mod callout;
 pub mod diff;
 mod drop;
 pub mod json;
+#[doc(hidden)]
+pub mod keyword;
 pub mod sort;
 pub mod source;
 #[cfg(test)]

@@ -60,11 +60,13 @@ pub fn build_cell(clean: &[(&str, &str)], attr: Attr, content: Vec<Block>) -> Ce
     let find = |name: &str| clean.iter().find(|(k, _)| *k == name).map(|(_, v)| *v);
     let span = |name: &str| find(name).and_then(read_integer).unwrap_or(1);
     let (row_span, col_span) = (span("rowspan"), span("colspan"));
-    let alignment = |name: &str| match name {
-        "left" => Some(Alignment::AlignLeft),
-        "right" => Some(Alignment::AlignRight),
-        "center" => Some(Alignment::AlignCenter),
-        _ => None,
+    let alignment = |name: &str| {
+        weavon_ast::match_name! { name,
+            "left" => Some(Alignment::AlignLeft),
+            "right" => Some(Alignment::AlignRight),
+            "center" => Some(Alignment::AlignCenter),
+            _ => None,
+        }
     };
     let mut align = find("align").and_then(alignment);
     let mut style_out: Option<Text> = None;

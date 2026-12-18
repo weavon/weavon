@@ -826,7 +826,7 @@ fn read_trailers(
             break;
         }
         let (name, _) = parse_field(line)?;
-        if matches!(
+        if weavon_ast::is_name!(
             name.as_str(),
             "transfer-encoding" | "content-length" | "host"
         ) {

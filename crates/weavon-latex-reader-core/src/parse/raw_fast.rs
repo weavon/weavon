@@ -582,7 +582,7 @@ pub(super) fn may_start_raw_dimension(
 }
 
 fn is_raw_dimension_unit(unit: &str) -> bool {
-    matches!(
+    weavon_ast::is_name!(
         unit,
         "pt" | "pc" | "in" | "bp" | "cm" | "mm" | "dd" | "cc" | "sp" | "em" | "ex" | "mu" | "px"
     )

@@ -427,7 +427,7 @@ impl Scrubber<'_> {
             self.text(&mut name);
             if name != *path {
                 // A generated name preserves the file extension and cannot contain source text.
-                let extension = match image.mime_type.as_str() {
+                let extension = weavon_ast::match_name! { image.mime_type.as_str(),
                     "image/jpeg" => ".jpg",
                     "image/png" => ".png",
                     "image/gif" => ".gif",

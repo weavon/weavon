@@ -137,7 +137,7 @@ impl Tagger {
             .map_or(DOCUMENT, |elem| elem.parent);
         while let Some(elem) = self.elems.get(id)
             && id != DOCUMENT
-            && matches!(
+            && weavon_ast::is_name!(
                 elem.tag,
                 "Table" | "THead" | "TBody" | "TFoot" | "TR" | "L" | "LI" | "Link" | "TOC" | "TOCI"
             )

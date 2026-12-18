@@ -250,14 +250,14 @@ impl CjkLang {
     pub(super) fn from_tag(tag: &str) -> Option<Self> {
         let mut parts = tag.split(['-', '_']);
         let primary = parts.next()?.to_ascii_lowercase();
-        match primary.as_str() {
+        weavon_ast::match_name! { primary.as_str(),
             "zh" => {
                 let subtag = parts.next().unwrap_or("").to_ascii_lowercase();
-                Some(match subtag.as_str() {
+                Some(weavon_ast::match_name! { subtag.as_str(),
                     "hant" | "tw" | "hk" | "mo" => Self::ChineseTraditional,
                     _ => Self::ChineseSimplified,
                 })
-            }
+            },
             "ja" => Some(Self::Japanese),
             "ko" => Some(Self::Korean),
             _ => None,

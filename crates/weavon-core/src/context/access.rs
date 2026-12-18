@@ -626,7 +626,7 @@ fn local_name_service(nsswitch: &str) -> bool {
         let Some((database, sources)) = line.split_once(':') else {
             return true;
         };
-        if !matches!(
+        if !weavon_ast::is_name!(
             database.trim(),
             "passwd" | "group" | "initgroups" | "passwd_compat" | "group_compat"
         ) {

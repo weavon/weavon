@@ -717,7 +717,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         } else {
             text.trim_start_matches('\n').trim_end()
         };
-        let math = match name {
+        let math = weavon_ast::match_name! { name,
             "math" => Inline::Math(MathType::InlineMath, text_from(text)),
             "displaymath" | "subequations" => Inline::Math(MathType::DisplayMath, text_from(text)),
             _ => {
@@ -753,7 +753,7 @@ fn list_label(label: &str) -> (ListNumberStyle, ListNumberDelim) {
     } else {
         return default;
     };
-    let style = match number {
+    let style = weavon_ast::match_name! { number,
         "1" => ListNumberStyle::Decimal,
         "a" => ListNumberStyle::LowerAlpha,
         "A" => ListNumberStyle::UpperAlpha,

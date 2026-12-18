@@ -443,7 +443,7 @@ impl FailOn {
     /// Returns the threshold for a `--fail-on` value: `dropped`, `degraded`,
     /// `any` or `never`.
     pub fn parse(value: &str) -> Option<Self> {
-        match value {
+        weavon_ast::match_name! { value,
             "dropped" => Some(FailOn::Dropped),
             "degraded" => Some(FailOn::Degraded),
             "any" => Some(FailOn::Any),

@@ -223,7 +223,7 @@ impl PathStyle {
         let resolved_cwd = host.canonical_path(cwd).ok();
         let cwd_ref = resolved_cwd.as_ref().map_or(cwd, weavon::ast::Text::as_str);
         let (folder, name) = self.parent(&absolute);
-        let resolved = match name {
+        let resolved = weavon::ast::match_name! { name,
             "" | "." | ".." => host.canonical_path(&absolute).ok().map(String::from),
             _ => host.canonical_path(folder).ok().map(|p| {
                 let dir = p.as_str().trim_end_matches(|c| self.is_separator(c));

@@ -120,7 +120,8 @@ pub(super) fn walk(dir: &Path, prefix: &str, skip: Option<&Path>, found: &mut Ve
     }
     entries.sort_cold_by(|a, b| a.0.cmp(&b.0));
     for (name, path, kind) in entries {
-        let is_default_build_dir = matches!(name.as_str(), "dist" | "target" | "node_modules");
+        let is_default_build_dir =
+            weavon::ast::is_name!(name.as_str(), "dist" | "target" | "node_modules");
         let relative = if prefix.is_empty() {
             name
         } else {

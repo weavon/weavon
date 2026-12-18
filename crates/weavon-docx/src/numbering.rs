@@ -614,7 +614,7 @@ fn resolve_level_kind(lvl: &LevelDef, start: i64) -> Option<ListKind> {
             Some(ListKind::Bullet { checkbox })
         }
         fmt => {
-            let style = match fmt {
+            let style = weavon_ast::match_name! { fmt,
                 "decimal" | "decimalZero" => ListNumberStyle::Decimal,
                 "lowerLetter" => ListNumberStyle::LowerAlpha,
                 "upperLetter" => ListNumberStyle::UpperAlpha,

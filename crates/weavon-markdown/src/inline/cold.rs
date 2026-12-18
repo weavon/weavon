@@ -330,7 +330,7 @@ impl<'a, 's> ColdInl<'_, 'a, 's> {
         let Some(scheme) = rest.get(..scheme_len) else {
             return false;
         };
-        if !matches!(
+        if !weavon_ast::is_name!(
             scheme.to_ascii_lowercase().as_str(),
             "http" | "https" | "ftp" | "mailto" | "file" | "data" | "irc" | "tel"
         ) {

@@ -530,7 +530,7 @@ impl<'s> Inl<'_, 's> {
         let limit = self.p.max_depth.saturating_sub(self.depth) + 1;
         let mut wrappers = Vec::new();
         attr.classes.retain(|class| {
-            let wrap = match class.as_str() {
+            let wrap = weavon_ast::match_name! { class.as_str(),
                 "smallcaps" => Inline::SmallCaps as fn(Vec<Inline>) -> Inline,
                 "underline" | "ul" => Inline::Underline,
                 _ => return true,

@@ -109,7 +109,7 @@ fn latex_env(line: &str) -> Option<&str> {
 
 /// Returns `true` for a LaTeX math environment, which Org reads as inline text.
 pub(super) fn math_environment(name: &str) -> bool {
-    matches!(
+    weavon_ast::is_name!(
         name.trim_end_matches('*'),
         "equation"
             | "align"

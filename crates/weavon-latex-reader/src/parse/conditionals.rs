@@ -43,7 +43,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
 
     #[inline]
     pub(super) fn toggle_command(&mut self, name: &str, depth: u32) -> R<bool> {
-        let arguments = match name {
+        let arguments = weavon_ast::match_name! { name,
             "newtoggle" | "toggletrue" | "togglefalse" => 1,
             "iftoggle" => 3,
             _ => return Ok(false),
@@ -54,7 +54,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         self.bump();
         let flag = self.argument_source_text();
         let level = self.group_level;
-        match name {
+        weavon_ast::match_name! { name,
             "newtoggle" => self.toggles.define(flag, false, level, false),
             "toggletrue" | "togglefalse" => {
                 if self.toggles.contains_key(&flag) {
@@ -64,7 +64,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                     let pos = self.position_of_next();
                     self.context.report(LogMessage::UndefinedToggle(flag, pos));
                 }
-            }
+            },
             _ => {
                 let yes = self.argument_tokens().unwrap_or_default();
                 let no = self.argument_tokens().unwrap_or_default();

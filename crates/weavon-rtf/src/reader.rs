@@ -259,7 +259,7 @@ struct Style {
 }
 
 fn format_flag(name: &str) -> u8 {
-    match name {
+    weavon_ast::match_name! { name,
         "b" => BOLD,
         "i" => ITALIC,
         "ul" | "ulnone" => UNDERLINE,

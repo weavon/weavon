@@ -124,9 +124,9 @@ impl Shape {
 fn color_of(holder: &XmlElement) -> Option<Rgb> {
     let element = holder.elements().next()?;
     let value = element.attr_unqualified("val");
-    let mut color = match element.name.local.as_str() {
+    let mut color = weavon_ast::match_name! { element.name.local.as_str(),
         "srgbClr" => value.and_then(parse_hex)?,
-        "schemeClr" => match value? {
+        "schemeClr" => weavon_ast::match_name! { value?,
             "bg1" | "lt1" => Rgb::WHITE,
             "tx1" | "dk1" => Rgb::new(0.0, 0.0, 0.0),
             _ => return None,
@@ -150,14 +150,14 @@ fn color_of(holder: &XmlElement) -> Option<Rgb> {
 }
 
 fn fill_of(holder: &XmlElement) -> Option<Fill> {
-    holder
-        .elements()
-        .find_map(|element| match element.name.local.as_str() {
+    holder.elements().find_map(|element| {
+        weavon_ast::match_name! { element.name.local.as_str(),
             "noFill" => Some(Fill::Clear),
             "solidFill" => Some(color_of(element).map_or(Fill::Opaque, Fill::Solid)),
             "gradFill" | "blipFill" | "pattFill" => Some(Fill::Opaque),
             _ => None,
-        })
+        }
+    })
 }
 
 fn background_of(root: &XmlElement) -> Option<Fill> {
@@ -337,14 +337,14 @@ fn slide_background(
 impl Slide<'_, '_> {
     fn tree(&mut self, tree: &XmlElement, transform: Transform) {
         for element in tree.elements() {
-            match element.name.local.as_str() {
+            weavon_ast::match_name! { element.name.local.as_str(),
                 "grpSp" => {
                     let inner = element
                         .child_local("grpSpPr")
                         .and_then(|properties| properties.child_local("xfrm"))
                         .map_or(transform, |xfrm| transform.group(xfrm));
                     self.tree(element, inner);
-                }
+                },
                 "sp" | "pic" | "graphicFrame" | "cxnSp" => self.shape(element, transform),
                 "AlternateContent" => {
                     let shown = element
@@ -359,7 +359,7 @@ impl Slide<'_, '_> {
                             self.fallback -= 1;
                         }
                     }
-                }
+                },
                 _ => {}
             }
         }
@@ -561,14 +561,14 @@ impl Look {
             size: properties
                 .attr_unqualified("sz")
                 .and_then(|size| size.parse().ok()),
-            ink: properties
-                .elements()
-                .find_map(|element| match element.name.local.as_str() {
+            ink: properties.elements().find_map(|element| {
+                weavon_ast::match_name! { element.name.local.as_str(),
                     "noFill" => Some(Ink::None),
                     "solidFill" => Some(color_of(element).map_or(Ink::Unknown, Ink::Color)),
                     "gradFill" | "pattFill" | "blipFill" => Some(Ink::Unknown),
                     _ => None,
-                }),
+                }
+            }),
         }
     }
 
@@ -610,7 +610,7 @@ fn body(body: &XmlElement, background: Fill, shape: &mut Shape) {
     for paragraph in body.children_local("p") {
         let base = list_look(body, paragraph);
         for run in paragraph.elements() {
-            let text = match run.name.local.as_str() {
+            let text = weavon_ast::match_name! { run.name.local.as_str(),
                 "r" | "fld" => run
                     .child_local("t")
                     .map(|text| text.text().to_string())

@@ -616,7 +616,7 @@ fn inches(value: &str, dpi: f64, max: f64) -> Option<f64> {
         .find(|ch: char| !ch.is_ascii_digit() && ch != '.')
         .unwrap_or(value.len());
     let number = value[..split].parse::<f64>().ok()?;
-    let factor = match value[split..].trim() {
+    let factor = weavon_ast::match_name! { value[split..].trim(),
         "in" => 1.0,
         "cm" => 1.0 / 2.54,
         "mm" => 1.0 / 25.4,
@@ -755,17 +755,19 @@ impl Dimension {
             }
         }
         let number = value[..end].parse::<f64>().ok()?;
-        Some(match value[end..].trim_start_matches(is_haskell_space) {
-            "" | "px" => Self::Pixel(number.floor()),
-            "in" => Self::Inch(number),
-            "cm" => Self::Centimeter(number),
-            "mm" => Self::Millimeter(number),
-            "pt" => Self::Point(number),
-            "pc" => Self::Pica(number),
-            "em" => Self::Em(number),
-            "%" => Self::Percent(number),
-            _ => return None,
-        })
+        Some(
+            weavon_ast::match_name! { value[end..].trim_start_matches(is_haskell_space),
+                "" | "px" => Self::Pixel(number.floor()),
+                "in" => Self::Inch(number),
+                "cm" => Self::Centimeter(number),
+                "mm" => Self::Millimeter(number),
+                "pt" => Self::Point(number),
+                "pc" => Self::Pica(number),
+                "em" => Self::Em(number),
+                "%" => Self::Percent(number),
+                _ => return None,
+            },
+        )
     }
 
     /// Returns an absolute length in points at `dpi` pixels per inch;

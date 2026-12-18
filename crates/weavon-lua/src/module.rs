@@ -377,7 +377,7 @@ fn dispatch(cx: &Cx, arguments: &[Value]) -> Peek<Vec<Value>> {
                 name: &name,
                 arguments: rest.get(1..).unwrap_or_default(),
             };
-            match operation.as_str() {
+            weavon_ast::match_name! { operation.as_str(),
                 "structure" => crate::structure::call(&call),
                 "layout" => crate::layout::call(&call),
                 "options" => crate::options::call(&call),
@@ -403,7 +403,7 @@ fn dispatch(cx: &Cx, arguments: &[Value]) -> Peek<Vec<Value>> {
                 name: &name,
                 arguments: rest.get(1..).unwrap_or_default(),
             };
-            match operation.as_str() {
+            weavon_ast::match_name! { operation.as_str(),
                 "path" => path::call(&call, &name),
                 "text" => text::call(&call, &name),
                 "format" => formats::call(&call, &name),

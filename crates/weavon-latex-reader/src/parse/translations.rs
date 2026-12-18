@@ -17,7 +17,7 @@ pub(crate) fn caption_term(name: &str) -> Option<Term> {
     if !name.ends_with("name") {
         return None;
     }
-    Some(match name {
+    Some(weavon_ast::match_name! { name,
         "figurename" => Term::Figure,
         "tablename" => Term::Table,
         "contentsname" => Term::Contents,
@@ -168,7 +168,7 @@ fn label_scalar(text: &str) -> Option<Text> {
     let value = text[..end].trim_end();
     if value.is_empty()
         || value.starts_with(['[', '{', '&', '*', '!', '|', '>'])
-        || matches!(
+        || weavon_ast::is_name!(
             value.to_ascii_lowercase().as_str(),
             "null" | "~" | "true" | "false"
         )

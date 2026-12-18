@@ -117,7 +117,7 @@ fn fence_symbol(item: &Exp) -> Option<(&str, bool)> {
     match item {
         Exp::Sym(_, symbol) => Some((symbol.as_str(), false)),
         Exp::Scripts { base, .. } => match &**base {
-            Exp::Sym(_, symbol) if matches!(symbol.as_str(), "|" | "∣" | "‖" | "∥") => {
+            Exp::Sym(_, symbol) if weavon_ast::is_name!(symbol.as_str(), "|" | "∣" | "‖" | "∥") => {
                 Some((symbol.as_str(), true))
             }
             _ => None,
@@ -228,7 +228,7 @@ fn group(items: &[Exp], display: bool) -> Result<String, Unsupported> {
     // A group that starts with a space, as `\pmod` and `\bmod` give, keeps a
     // space after its brace.
     if let [Exp::Space(space), tail @ ..] = items
-        && !matches!(space.width.as_str(), "1.0em" | "2.0em" | "-0.167em")
+        && !weavon_ast::is_name!(space.width.as_str(), "1.0em" | "2.0em" | "-0.167em")
     {
         Ok(format!("{{ {}}}", group_list(tail, display)?))
     } else {
@@ -327,7 +327,7 @@ fn text_item(style: Option<&Alphabet>, text: &str) -> String {
 
 /// The TeX command of an enclosure that Pandoc writes in TeX.
 fn enclose_command(notation: &str) -> Option<&'static str> {
-    match notation {
+    weavon_ast::match_name! { notation,
         "box" => Some("boxed"),
         "updiagonalstrike" => Some("cancel"),
         "downdiagonalstrike" => Some("bcancel"),
@@ -373,7 +373,7 @@ fn table(
 /// The accents that Pandoc writes in TeX: StarMath has `acute` and
 /// `grave`, but Pandoc does not use them.
 fn tex_accent(mark: &str) -> Option<&'static str> {
-    match mark {
+    weavon_ast::match_name! { mark,
         "\u{0301}" | "´" => Some("acute"),
         "\u{0300}" | "`" => Some("grave"),
         "\u{030a}" | "˚" => Some("mathring"),
@@ -517,7 +517,7 @@ fn scripts(
     };
     if limits {
         let (name, centered) = match base {
-            Exp::Sym(_, text) => match text.as_str() {
+            Exp::Sym(_, text) => weavon_ast::match_name! { text.as_str(),
                 "∑" => ("sum", false),
                 "∏" => ("prod", false),
                 "⋃" => ("oper ∪", false),
@@ -620,7 +620,7 @@ fn operand(item: &Exp, display: bool) -> Result<String, Unsupported> {
 }
 
 fn function(text: &str) -> String {
-    if matches!(
+    if weavon_ast::is_name!(
         text,
         "sin" | "cos" | "cot" | "sinh" | "cosh" | "exp" | "ln" | "log"
     ) {
@@ -649,7 +649,7 @@ fn symbol(text: &str) -> String {
 }
 
 fn accent(mark: &str) -> Option<&'static str> {
-    Some(match mark {
+    Some(weavon_ast::match_name! { mark,
         "\u{0302}" => "hat",
         "\u{203e}" => "bar",
         "\u{2192}" => "vec",

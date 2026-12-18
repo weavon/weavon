@@ -601,7 +601,7 @@ fn sentence(text: &str) -> bool {
     let text = text.trim_end_matches(['"', '\'', '”', '’', ')', ']']);
     text.ends_with(['.', '?', '!', '…'])
         && !(text.len() == 2 && text.as_bytes()[0].is_ascii_uppercase())
-        && !matches!(
+        && !weavon_ast::is_name!(
             text,
             "Mr." | "Mrs." | "Dr." | "Ms." | "e.g." | "i.e." | "vs."
         )
@@ -668,7 +668,7 @@ fn image_points(width: &str, dpi: i64) -> Option<f64> {
         .unwrap_or(width.len());
     let (number, unit) = width.split_at(end);
     let number: f64 = number.parse().ok()?;
-    let scale = match unit.trim_start() {
+    let scale = weavon_ast::match_name! { unit.trim_start(),
         "" | "px" => 72.0 / dpi.max(1) as f64,
         "cm" => 72.0 / 2.54,
         "mm" => 72.0 / 25.4,
