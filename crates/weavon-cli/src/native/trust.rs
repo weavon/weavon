@@ -485,14 +485,10 @@ pub fn check(
         )));
     }
     let project = style.parent(&canonical).0.to_owned();
-    let named = config
-        .clone()
-        .split()
-        .1
-        .local_scripts()
-        .iter()
-        .map(|script| script.path.to_owned())
-        .collect();
+    let mut named = BTreeSet::new();
+    for script in config.clone().split().1.local_scripts() {
+        named.insert(script.path.to_owned());
+    }
     let scripts = read_scripts(config, folders, &project, host).map_err(Refusal::Changed)?;
     let mut lua = BTreeMap::new();
     let mut roots = vec![
