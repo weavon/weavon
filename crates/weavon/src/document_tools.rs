@@ -7,7 +7,6 @@
 //! and the WebAssembly module use this module, so each interface gives the
 //! same addresses, text and revision.
 
-use std::convert::Infallible;
 use std::ops::Range;
 use std::path::Path;
 
@@ -25,7 +24,8 @@ use weavon_core::{
 use crate::WEAVON_VERSION;
 use crate::formats;
 use crate::pipeline::read_bytes;
-use crate::rag::{CHECK_INTERVAL, estimate_tokens_with_check};
+pub use crate::rag::upper_token_estimate;
+use crate::rag::upper_token_estimate_with_check;
 use crate::shield::{EnvelopeMeta, UntrustedEnvelope};
 
 /// The source name of an input that has no name.
@@ -455,39 +455,6 @@ fn plain(inlines: &Vec<Inline>) -> String {
     out
 }
 
-/// Returns an estimate of the tokens of `text` that is at least the estimate
-/// of a word tokenizer.
-pub fn upper_token_estimate(text: &str) -> usize {
-    let Ok(tokens) = upper_token_estimate_with_check(text, &mut || Ok::<_, Infallible>(()));
-    tokens
-}
-
-fn upper_token_estimate_with_check<E>(
-    text: &str,
-    check: &mut dyn FnMut() -> Result<(), E>,
-) -> Result<usize, E> {
-    let mut words_and_marks = 0;
-    let mut in_word = false;
-    for (index, c) in text.chars().enumerate() {
-        if index.is_multiple_of(CHECK_INTERVAL) {
-            check()?;
-        }
-        let word = c.is_ascii_alphanumeric();
-        words_and_marks += match c {
-            _ if word => usize::from(!in_word),
-            _ if c.is_whitespace() => 0,
-            _ if c.is_ascii() => 1,
-            _ => c.len_utf8() - 1,
-        };
-        in_word = word;
-    }
-    Ok(text
-        .len()
-        .div_ceil(4)
-        .max(words_and_marks)
-        .max(estimate_tokens_with_check(text, check)?))
-}
-
 #[derive(Debug, PartialEq)]
 struct Capped<'t> {
     text: &'t str,
@@ -544,6 +511,8 @@ fn cap_tokens<'t, E>(
 
 #[cfg(test)]
 mod tests {
+    use std::convert::Infallible;
+
     use super::*;
 
     fn capped(text: &str, cap: usize) -> Capped<'_> {
