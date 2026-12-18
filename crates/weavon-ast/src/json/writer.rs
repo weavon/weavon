@@ -397,17 +397,17 @@ impl JsonWriter {
     }
 
     #[inline(never)]
-    fn begin_container(&mut self, open: char) -> bool {
+    fn open_container(&mut self, open: char) -> bool {
         self.out.push(open);
         self.depth += 1;
         std::mem::take(&mut self.needs_comma)
     }
 
     #[inline(never)]
-    fn end_container(&mut self, close: char, prev_comma: bool, complete: bool) {
-        let had_items = std::mem::replace(&mut self.needs_comma, prev_comma);
+    fn close_container(&mut self, close: char, prev_comma: bool, success: bool) {
         self.depth -= 1;
-        if complete {
+        let had_items = std::mem::replace(&mut self.needs_comma, prev_comma);
+        if success {
             if self.indent > 0 && had_items {
                 self.newline_indent();
             }
@@ -417,9 +417,9 @@ impl JsonWriter {
 
     /// Writes a JSON object `{ ... }`.
     pub fn object(&mut self, body: impl FnOnce(&mut Self)) -> &mut Self {
-        let prev_comma = self.begin_container('{');
+        let prev_comma = self.open_container('{');
         body(self);
-        self.end_container('}', prev_comma, true);
+        self.close_container('}', prev_comma, true);
         self
     }
 
@@ -428,18 +428,18 @@ impl JsonWriter {
         &mut self,
         body: impl FnOnce(&mut Self) -> Result<(), E>,
     ) -> Result<&mut Self, E> {
-        let prev_comma = self.begin_container('{');
+        let prev_comma = self.open_container('{');
         let result = body(self);
-        self.end_container('}', prev_comma, result.is_ok());
+        self.close_container('}', prev_comma, result.is_ok());
         result?;
         Ok(self)
     }
 
     /// Writes a JSON array `[ ... ]`.
     pub fn array(&mut self, body: impl FnOnce(&mut Self)) -> &mut Self {
-        let prev_comma = self.begin_container('[');
+        let prev_comma = self.open_container('[');
         body(self);
-        self.end_container(']', prev_comma, true);
+        self.close_container(']', prev_comma, true);
         self
     }
 
@@ -448,9 +448,9 @@ impl JsonWriter {
         &mut self,
         body: impl FnOnce(&mut Self) -> Result<(), E>,
     ) -> Result<&mut Self, E> {
-        let prev_comma = self.begin_container('[');
+        let prev_comma = self.open_container('[');
         let result = body(self);
-        self.end_container(']', prev_comma, result.is_ok());
+        self.close_container(']', prev_comma, result.is_ok());
         result?;
         Ok(self)
     }
